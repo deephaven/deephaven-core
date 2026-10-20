@@ -968,6 +968,10 @@
                     "path": "how-to-guides/performance/formula-threads.md"
                   },
                   {
+                    "label": "Run stateful queries safely",
+                    "path": "how-to-guides/performance/run-stateful-queries-safely.md"
+                  },
+                  {
                     "label": "Track processing time",
                     "path": "how-to-guides/performance/track-processing-time.md"
                   },

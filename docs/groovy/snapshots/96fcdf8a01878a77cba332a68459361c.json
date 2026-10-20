@@ -1,0 +1,1 @@
+{"file":"how-to-guides/performance/run-stateful-queries-safely.md","objects":{"result":{"type":"Table","data":{"columns":[{"name":"Rows","type":"long"},{"name":"FirstX","type":"long"},{"name":"LastX","type":"long"}],"rows":[[{"value":"100"},{"value":"0"},{"value":"99"}]]}}}}
