@@ -19,10 +19,63 @@ Use this table to choose when a formula or filter is stateful:
 | Must wait until another column or filter has processed all of its rows                           | A [Barrier](#order-two-columns-with-a-barrier)                                        |
 | Modifies shared state that another column or filter also uses, and must wait for that expression | `with_serial` on each expression, plus a [Barrier](#order-two-columns-with-a-barrier) |
 
-To check a formula, ask three questions. Does it modify a variable that other rows also use? Does it write to a file or another external resource? Does its result for one row depend on what happened for earlier rows? A "yes" to any of them means the formula is stateful.
+To check a formula, ask three questions. Does it modify a variable that other rows also use? Does it write to a file or another external resource? Does its result for one row depend on what happened for earlier rows? A "yes" to any of them means the formula is stateful. [Prefer stateless functions](#prefer-stateless-functions) shows the difference with an example.
 
 > [!NOTE]
 > A formula or filter that calls a Python function runs in parallel only on a [free-threaded](../../conceptual/query-engine/parallelization.md#python-formulas-and-free-threading) Python build. On a build that is not free-threaded, Python callbacks never race. Mark them serial anyway, so the query stays correct when the build changes.
+
+## Prefer stateless functions
+
+Know whether each Python function you call in a query string is stateless or stateful. A stateless function has no side effects: it doesn't modify any object outside its own scope. Its result also doesn't depend on execution order, so the engine can evaluate the calls in any order. The following stateless function extracts elements from a list.
+
+```python test-set=2
+from deephaven import empty_table
+
+my_list = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+
+
+def get_element_stateless(idx) -> int:
+    return my_list[idx]
+
+
+t_stateless = empty_table(10).update("X = get_element_stateless(ii)")
+```
+
+`get_element_stateless` is stateless because it reads `my_list` but never changes it. It could be evaluated in any order and give the same result.
+
+A stateful function modifies objects outside its local scope: it doesn't leave the world as it found it. Its result can also depend on execution order. The engine assumes functions in query strings are stateless, so it may evaluate rows in any order, including in parallel.
+
+To make the engine evaluate a query string in row order, wrap it with [`Selectable.parse`](/core/pydoc/code/deephaven.table.html#deephaven.table.Selectable) and call [`with_serial`](../../reference/query-language/types/ConcurrencyControl.md#with_serial) on the result. In the following example, the `update` call that uses a stateful function produces the same table as `t_stateless` because the query string is marked serial.
+
+```python test-set=2
+from deephaven.table import Selectable
+
+my_list = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+idx = 0
+
+
+def get_element_stateful() -> int:
+    global idx
+    idx += 1  # This modifies idx!
+    return my_list[idx - 1]
+
+
+t_stateful = empty_table(10).update(
+    Selectable.parse("X = get_element_stateful()").with_serial()
+)
+```
+
+Print `idx` to verify that `get_element_stateful` changed it.
+
+```python test-set=2 order=:log
+print(idx)
+```
+
+Queries should use stateless functions whenever possible because:
+
+- They minimize side effects when called.
+- Their result does not depend on the order of evaluation, so you don't need [`with_serial`](../../reference/query-language/types/ConcurrencyControl.md#with_serial).
+- The engine is free to choose the execution order, including evaluating them in parallel where it supports it.
 
 ## Run a formula in row order
 

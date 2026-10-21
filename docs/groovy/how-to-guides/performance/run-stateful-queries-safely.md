@@ -19,7 +19,56 @@ Use this table to choose when a formula or filter is stateful:
 | Must wait until another column or filter has processed all of its rows                           | A [Barrier](#order-two-columns-with-a-barrier)                                       |
 | Modifies shared state that another column or filter also uses, and must wait for that expression | `withSerial` on each expression, plus a [Barrier](#order-two-columns-with-a-barrier) |
 
-To check a formula, ask three questions. Does it modify a variable that other rows also use? Does it write to a file or another external resource? Does its result for one row depend on what happened for earlier rows? A "yes" to any of them means the formula is stateful.
+To check a formula, ask three questions. Does it modify a variable that other rows also use? Does it write to a file or another external resource? Does its result for one row depend on what happened for earlier rows? A "yes" to any of them means the formula is stateful. [Prefer stateless functions](#prefer-stateless-functions) shows the difference with an example.
+
+## Prefer stateless functions
+
+Know whether each Groovy closure you call in a query string is stateless or stateful. A stateless function has no side effects: it doesn't modify any object outside its own scope. Its result also doesn't depend on execution order, so the engine can evaluate the calls in any order. The following stateless function extracts elements from a list.
+
+```groovy test-set=2
+myList = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+
+getElementStateless = { idx ->
+    return myList[idx]
+}
+
+tStateless = emptyTable(10).update("X = getElementStateless(ii)")
+```
+
+`getElementStateless` is stateless because it reads `myList` but never changes it. It could be evaluated in any order and give the same result.
+
+A stateful function modifies objects outside its local scope: it doesn't leave the world as it found it. Its result can also depend on execution order. The engine assumes functions in query strings are stateless, so it may evaluate rows in any order, including in parallel.
+
+To make the engine evaluate a query string in row order, wrap it with [`Selectable.parse`](/core/javadoc/io/deephaven/api/Selectable.html#parse(java.lang.String)) and call [`withSerial`](../../reference/query-language/types/ConcurrencyControl.md#withserial) on the result. In the following example, the `update` call that uses a stateful closure produces the same table as `tStateless` because the query string is marked serial.
+
+```groovy test-set=2
+import io.deephaven.api.Selectable
+
+myList = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+idx = 0
+
+getElementStateful = {
+    idx += 1  // This modifies idx!
+    return myList[idx - 1]
+}
+
+tStateful = emptyTable(10).update(
+    // update accepts a list of Selectable objects, so wrap the serial Selectable in List.of
+    List.of(Selectable.parse("X = getElementStateful()").withSerial())
+)
+```
+
+Print `idx` to verify that `getElementStateful` changed it.
+
+```groovy test-set=2 order=:log
+println idx
+```
+
+Queries should use stateless functions whenever possible because:
+
+- They minimize side effects when called.
+- Their result does not depend on the order of evaluation, so you don't need [`withSerial`](../../reference/query-language/types/ConcurrencyControl.md#withserial).
+- The engine is free to choose the execution order, including evaluating them in parallel where it supports it.
 
 ## Run a formula in row order
 
