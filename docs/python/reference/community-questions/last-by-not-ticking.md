@@ -2,25 +2,23 @@
 title: Why isn't `last_by` updating when called on ticking data?
 ---
 
-_I'm calling [`last_by`](../table-operations/group-and-aggregate/lastBy.md) on a ticking table. The result table isn't ticking with the upstream ticking table. What's going on?_
+_I'm calling [`last_by`](../table-operations/group-and-aggregate/lastBy.md) on a ticking table. The result table isn't ticking with the upstream table. What's going on?_
 
-The `last_by` operation returns the last row for each group as specified by the given key column(s). Queries on ticking data often call [`reverse`](../table-operations/sort/reverse.md) on ticking tables so that new rows appear at the top. This enables users to see new data arrive without having to scroll down to the bottom. After `reverse`, new rows have the lowest row keys, so `last_by` returns the oldest row in each group instead of the newest. In an append-only table that row never changes, so existing groups look static even though new rows keep arriving.
+The [`last_by`](../table-operations/group-and-aggregate/lastBy.md) operation returns the last row for each group as specified by the given key column(s). Queries on ticking data often call [`reverse`](../table-operations/sort/reverse.md) so that new rows appear at the top, where you can see them arrive without scrolling to the bottom. After `reverse`, the last row in each group is the oldest one, so new rows for existing keys never change the `last_by` result. The result updates only when a row with a new key arrives or when the oldest rows change, making it appear static.
 
-For example:
+If you [`reverse`](../table-operations/sort/reverse.md) a ticking table, use [`first_by`](../table-operations/group-and-aggregate/firstBy.md) instead. Alternatively, call `last_by` first and reverse the result, or don't reverse the table at all.
 
-```python ticking-table order=null
+```python order=source,reversed_first,last_reversed
 from deephaven import time_table
 
-t = time_table("PT1s").update("Key = ii % 3")
+source = time_table("PT1s").update(["Key = ii % 3", "Value = ii"])
 
-# Shows the OLDEST row per group (not what you want)
-wrong = t.reverse().last_by("Key")
+# Use first_by after reverse to get the newest row per key
+reversed_first = source.reverse().first_by("Key")
 
-# Shows the NEWEST row per group
-right = t.reverse().first_by("Key")
+# Or call last_by first, then reverse the result
+last_reversed = source.last_by("Key").reverse()
 ```
-
-If you `reverse` a ticking table, use [`first_by`](../table-operations/group-and-aggregate/firstBy.md) instead of `last_by`. Alternatively, call `last_by` first and then `reverse` the result.
 
 > [!NOTE]
 > These FAQ pages contain answers to questions about Deephaven Community Core that our users have asked in our [Community Slack](/slack). If you have a question that is not in our documentation, [join our Community](/slack) and we'll be happy to help.
