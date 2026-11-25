@@ -108,7 +108,7 @@ def to_numpy(
 
     Args:
         table (Table): the source table
-        cols (Optional[Sequence[str]]): the names of the columns; if None, all columns are included, default is
+        cols (Sequence[str] | None): the names of the columns; if None, all columns are included, default is
             None
         bool_str_null_as_none (bool): whether Boolean and String columns become object arrays that hold None for
             a null. Default is False, meaning a null Boolean reads as True and a null String reads as 'None'.
