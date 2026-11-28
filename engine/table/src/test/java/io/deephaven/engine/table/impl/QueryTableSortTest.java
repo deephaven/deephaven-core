@@ -14,6 +14,7 @@ import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.rowset.RowSequence;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.rowset.RowSetFactory;
+import io.deephaven.engine.rowset.RowSetShiftData;
 import io.deephaven.engine.rowset.TrackingWritableRowSet;
 import io.deephaven.chunk.WritableChunk;
 import io.deephaven.chunk.attributes.Values;
@@ -22,6 +23,7 @@ import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.table.SharedContext;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableDefinition;
+import io.deephaven.engine.table.TableUpdate;
 import io.deephaven.engine.table.impl.indexer.DataIndexer;
 import io.deephaven.engine.table.impl.sources.ConvertibleTimeSource;
 import io.deephaven.engine.table.impl.sources.LongArraySource;
@@ -614,6 +616,64 @@ public class QueryTableSortTest extends QueryTableTestBase {
             assertTrue(source.getRowSet().containsRange(inner, inner));
             assertEquals(outer, reverse.applyAsLong(inner));
         });
+    }
+
+    /**
+     * Past the window that started it, spread mode skips a gap only while the backlog and the rows to add near it fit
+     * in the free keys ahead. Each update here adds a cluster of rows, then more rows past the first check's window,
+     * and frees just enough keys beyond them to pass that check, in front of a long dense run. A respread of the dense
+     * run leaves it at most three quarters dense, so updates of the same shape shift a bounded total of rows rather
+     * than the whole run each time.
+     */
+    @Test
+    public void testBoundedSpreadBeforeDenseRun() {
+        // The initial layout is a single dense run of rows.
+        final int initial = 40_000;
+        final QueryTable table = testRefreshingTable(RowSetFactory.flat(initial).toTracking(),
+                intCol("A", IntStream.range(0, initial).map(ii -> ii * 10).toArray()));
+        final QueryTable sorted = (QueryTable) table.sort("A");
+        final SimpleListener listener = new SimpleListener(sorted);
+        sorted.addUpdateListener(listener);
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        final int cycles = 10;
+        final long[] shiftedRows = new long[cycles];
+        long nextKey = initial;
+        for (int cycle = 0; cycle < cycles; ++cycle) {
+            // Source row key ii holds 10 * ii; these rows sort above the median, so they are placed forward.
+            final int first = initial / 2 + 2000 + 1000 * cycle;
+            final RowSet removed = RowSetFactory.fromRange(first + 550, first + 699);
+            final int[] values = new int[164];
+            // A cluster right after row first, then rows past the first check's window.
+            Arrays.fill(values, 0, 64, 10 * first + 5);
+            Arrays.fill(values, 64, values.length, 10 * (first + 400) + 5);
+            final RowSet added = RowSetFactory.fromRange(nextKey, nextKey + values.length - 1);
+            nextKey += values.length;
+            try (final RowSet before = sorted.getRowSet().copy()) {
+                updateGraph.runWithinUnitTestCycle(() -> {
+                    removeRows(table, removed);
+                    addToTable(table, added, intCol("A", values));
+                    table.notifyListeners(added, removed, i());
+                });
+                final TableUpdate update = listener.getUpdate();
+                try (final RowSet kept = before.minus(update.removed())) {
+                    final RowSetShiftData shifted = update.shifted();
+                    for (int ii = 0; ii < shifted.size(); ++ii) {
+                        try (final RowSet moved =
+                                kept.subSetByKeyRange(shifted.getBeginRange(ii), shifted.getEndRange(ii))) {
+                            shiftedRows[cycle] += moved.size();
+                        }
+                    }
+                }
+            }
+            assertTableEquals(table.snapshot().sort("A"), sorted);
+        }
+        // A respread ends once its backlog fits ahead in keys at most three quarters full, so it leaves at most three
+        // quarters of the run dense, and the run's respreads shift at most four times its rows in all. Each cycle's own
+        // placement shifts fewer than a thousand rows.
+        final long denseRun = initial - (initial / 2 + 2000);
+        assertTrue("shifted rows per cycle " + Arrays.toString(shiftedRows),
+                Arrays.stream(shiftedRows).sum() < 4 * denseRun + 1000L * cycles);
     }
 
     @Test
