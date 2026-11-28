@@ -22,13 +22,6 @@ const _ = grpc.SupportPackageIsVersion7
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type SessionServiceClient interface {
-	// Deprecated: Do not use.
-	//
-	// Keep-alive a given token to ensure that a session is not cleaned prematurely. The response may include an updated
-	// token that should replace the existing token for subsequent requests.
-	//
-	// Deprecated: Please use Flight's Handshake with an empty payload.
-	RefreshSessionToken(ctx context.Context, in *HandshakeRequest, opts ...grpc.CallOption) (*HandshakeResponse, error)
 	//
 	// Proactively close an open session. Sessions will automatically close on timeout. When a session is closed, all
 	// unreleased exports will be automatically released.
@@ -66,16 +59,6 @@ type sessionServiceClient struct {
 
 func NewSessionServiceClient(cc grpc.ClientConnInterface) SessionServiceClient {
 	return &sessionServiceClient{cc}
-}
-
-// Deprecated: Do not use.
-func (c *sessionServiceClient) RefreshSessionToken(ctx context.Context, in *HandshakeRequest, opts ...grpc.CallOption) (*HandshakeResponse, error) {
-	out := new(HandshakeResponse)
-	err := c.cc.Invoke(ctx, "/io.deephaven.proto.backplane.grpc.SessionService/RefreshSessionToken", in, out, opts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
 }
 
 func (c *sessionServiceClient) CloseSession(ctx context.Context, in *HandshakeRequest, opts ...grpc.CallOption) (*CloseSessionResponse, error) {
@@ -159,13 +142,6 @@ func (c *sessionServiceClient) TerminationNotification(ctx context.Context, in *
 // All implementations must embed UnimplementedSessionServiceServer
 // for forward compatibility
 type SessionServiceServer interface {
-	// Deprecated: Do not use.
-	//
-	// Keep-alive a given token to ensure that a session is not cleaned prematurely. The response may include an updated
-	// token that should replace the existing token for subsequent requests.
-	//
-	// Deprecated: Please use Flight's Handshake with an empty payload.
-	RefreshSessionToken(context.Context, *HandshakeRequest) (*HandshakeResponse, error)
 	//
 	// Proactively close an open session. Sessions will automatically close on timeout. When a session is closed, all
 	// unreleased exports will be automatically released.
@@ -202,9 +178,6 @@ type SessionServiceServer interface {
 type UnimplementedSessionServiceServer struct {
 }
 
-func (UnimplementedSessionServiceServer) RefreshSessionToken(context.Context, *HandshakeRequest) (*HandshakeResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method RefreshSessionToken not implemented")
-}
 func (UnimplementedSessionServiceServer) CloseSession(context.Context, *HandshakeRequest) (*CloseSessionResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CloseSession not implemented")
 }
@@ -234,24 +207,6 @@ type UnsafeSessionServiceServer interface {
 
 func RegisterSessionServiceServer(s grpc.ServiceRegistrar, srv SessionServiceServer) {
 	s.RegisterService(&SessionService_ServiceDesc, srv)
-}
-
-func _SessionService_RefreshSessionToken_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(HandshakeRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(SessionServiceServer).RefreshSessionToken(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: "/io.deephaven.proto.backplane.grpc.SessionService/RefreshSessionToken",
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(SessionServiceServer).RefreshSessionToken(ctx, req.(*HandshakeRequest))
-	}
-	return interceptor(ctx, in, info, handler)
 }
 
 func _SessionService_CloseSession_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -372,10 +327,6 @@ var SessionService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "io.deephaven.proto.backplane.grpc.SessionService",
 	HandlerType: (*SessionServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
-		{
-			MethodName: "RefreshSessionToken",
-			Handler:    _SessionService_RefreshSessionToken_Handler,
-		},
 		{
 			MethodName: "CloseSession",
 			Handler:    _SessionService_CloseSession_Handler,
