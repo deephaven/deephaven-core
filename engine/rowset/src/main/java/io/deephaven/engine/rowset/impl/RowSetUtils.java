@@ -4,6 +4,7 @@
 package io.deephaven.engine.rowset.impl;
 
 import io.deephaven.base.log.LogOutput;
+import io.deephaven.configuration.Configuration;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeyRanges;
 import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeys;
@@ -114,6 +115,57 @@ public class RowSetUtils {
          * @return -1 if target &lt; value; 0 if value == target; +1 if value &lt; target.
          */
         int directionToTargetFrom(final long value);
+    }
+
+    /**
+     * When true, forward searches that continue from a search iterator's current position gallop rather than bisect to
+     * the end of the row set.
+     */
+    public static boolean GALLOP_SEARCH = Configuration.getInstance()
+            .getBooleanForClassWithDefault(RowSetUtils.class, "gallopSearch", true);
+
+    /**
+     * Same contract as {@link #rangeSearch(long, long, Comparator)}, galloping forward from {@code begin}.
+     */
+    public static long gallopRangeSearch(final long begin, final long end, final Comparator comp) {
+        long low = begin;
+        int c = comp.directionToTargetFrom(low);
+        if (c <= 0) {
+            return low;
+        }
+        // A target at or past end takes two comparisons, as with rangeSearch.
+        if (low == end || comp.directionToTargetFrom(end) >= 0) {
+            return end;
+        }
+        // Keys at or above high compare below the target.
+        long high = end;
+        long step = 1;
+        while (step < high - low) {
+            final long probe = low + step;
+            c = comp.directionToTargetFrom(probe);
+            if (c < 0) {
+                high = probe;
+                break;
+            }
+            if (c == 0) {
+                return probe;
+            }
+            low = probe;
+            // Each probe advances low by step, so a probing step is at most (end - begin) / 2 and doubling it fits.
+            step <<= 1;
+        }
+        while (high - low > 1) {
+            final long mid = low + (high - low) / 2;
+            c = comp.directionToTargetFrom(mid);
+            if (c < 0) {
+                high = mid;
+            } else if (c > 0) {
+                low = mid;
+            } else {
+                return mid;
+            }
+        }
+        return low;
     }
 
     /**
