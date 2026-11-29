@@ -474,6 +474,73 @@ public class QueryTableSortTest extends QueryTableTestBase {
         }
     }
 
+    /**
+     * A refreshing sort laid out with the largest run size holds every row, and stays sorted as rows are added past
+     * both ends.
+     */
+    @Test
+    public void testInitialLayoutLargestRunSize() {
+        final int savedRunSize = SortOperation.INITIAL_LAYOUT_RUN_SIZE;
+        try {
+            SortOperation.INITIAL_LAYOUT_RUN_SIZE = Integer.MAX_VALUE;
+            checkSortAddingAtBothEnds(100);
+        } finally {
+            SortOperation.INITIAL_LAYOUT_RUN_SIZE = savedRunSize;
+        }
+    }
+
+    /**
+     * A refreshing sort whose initial layout spans more keys than lie below the rebalance midpoint starts one stride
+     * above key 0, and accepts rows that sort before all of its rows.
+     */
+    @Test
+    public void testInitialLayoutWiderThanMidpoint() {
+        final int savedRunSize = SortOperation.INITIAL_LAYOUT_RUN_SIZE;
+        final int savedStride = SortOperation.INITIAL_LAYOUT_STRIDE;
+        try {
+            SortOperation.INITIAL_LAYOUT_RUN_SIZE = 1;
+            SortOperation.INITIAL_LAYOUT_STRIDE = 1 << 30;
+            final int initial = 1000;
+            // 1000 runs every 2^30 keys span about 2^40 keys, more than twice the midpoint.
+            assertTrue(999L * SortOperation.INITIAL_LAYOUT_STRIDE > 2 * SortListener.REBALANCE_MIDPOINT);
+            final QueryTable sorted = checkSortAddingAtBothEnds(initial);
+            assertTrue(sorted.getRowSet().firstRowKey() > 0);
+        } finally {
+            SortOperation.INITIAL_LAYOUT_RUN_SIZE = savedRunSize;
+            SortOperation.INITIAL_LAYOUT_STRIDE = savedStride;
+        }
+    }
+
+    /**
+     * Sort a refreshing table of {@code initial} rows, then add rows that sort before and after all of them, checking
+     * the sorted result and its reverse lookup after each step.
+     */
+    private static QueryTable checkSortAddingAtBothEnds(final int initial) {
+        final QueryTable table = testRefreshingTable(RowSetFactory.flat(initial).toTracking(),
+                intCol("A", IntStream.range(0, initial).map(ii -> ii * 10).toArray()));
+        final QueryTable sorted = (QueryTable) table.sort("A");
+        final LongUnaryOperator reverse = SortOperation.getReverseLookup(table, sorted);
+        final RowRedirection forward = SortOperation.getRowRedirection(sorted);
+        assertNotNull(forward);
+        checkReverseLookup(table, sorted, forward, reverse);
+        assertTableEquals(table.snapshot().sort("A"), sorted);
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        for (int cycle = 0; cycle < 3; ++cycle) {
+            final long firstKey = initial + 2L * cycle;
+            final int low = -10 * (cycle + 1);
+            final int high = initial * 10 + cycle;
+            updateGraph.runWithinUnitTestCycle(() -> {
+                final RowSet added = RowSetFactory.fromRange(firstKey, firstKey + 1);
+                addToTable(table, added, intCol("A", low, high));
+                table.notifyListeners(added, i(), i());
+            });
+            checkReverseLookup(table, sorted, forward, reverse);
+            assertTableEquals(table.snapshot().sort("A"), sorted);
+        }
+        return sorted;
+    }
+
     private static void checkReverseLookup(final QueryTable source, final QueryTable sorted,
             final RowRedirection forward, final LongUnaryOperator reverse) {
         assertEquals(RowSequence.NULL_ROW_KEY, reverse.applyAsLong(RowSequence.NULL_ROW_KEY));
@@ -494,53 +561,59 @@ public class QueryTableSortTest extends QueryTableTestBase {
      */
     @Test
     public void testBoundedSpreadBeforeDenseRun() {
-        // The initial layout is a single dense run of rows.
-        final int initial = 40_000;
-        final QueryTable table = testRefreshingTable(RowSetFactory.flat(initial).toTracking(),
-                intCol("A", IntStream.range(0, initial).map(ii -> ii * 10).toArray()));
-        final QueryTable sorted = (QueryTable) table.sort("A");
-        final SimpleListener listener = new SimpleListener(sorted);
-        sorted.addUpdateListener(listener);
+        final int savedRunSize = SortOperation.INITIAL_LAYOUT_RUN_SIZE;
+        try {
+            // A single dense run of rows.
+            SortOperation.INITIAL_LAYOUT_RUN_SIZE = 0;
+            final int initial = 40_000;
+            final QueryTable table = testRefreshingTable(RowSetFactory.flat(initial).toTracking(),
+                    intCol("A", IntStream.range(0, initial).map(ii -> ii * 10).toArray()));
+            final QueryTable sorted = (QueryTable) table.sort("A");
+            final SimpleListener listener = new SimpleListener(sorted);
+            sorted.addUpdateListener(listener);
 
-        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
-        final int cycles = 10;
-        final long[] shiftedRows = new long[cycles];
-        long nextKey = initial;
-        for (int cycle = 0; cycle < cycles; ++cycle) {
-            // Source row key ii holds 10 * ii; these rows sort above the median, so they are placed forward.
-            final int first = initial / 2 + 2000 + 1000 * cycle;
-            final RowSet removed = RowSetFactory.fromRange(first + 550, first + 699);
-            final int[] values = new int[164];
-            // A cluster right after row first, then rows past the first check's window.
-            Arrays.fill(values, 0, 64, 10 * first + 5);
-            Arrays.fill(values, 64, values.length, 10 * (first + 400) + 5);
-            final RowSet added = RowSetFactory.fromRange(nextKey, nextKey + values.length - 1);
-            nextKey += values.length;
-            try (final RowSet before = sorted.getRowSet().copy()) {
-                updateGraph.runWithinUnitTestCycle(() -> {
-                    removeRows(table, removed);
-                    addToTable(table, added, intCol("A", values));
-                    table.notifyListeners(added, removed, i());
-                });
-                final TableUpdate update = listener.getUpdate();
-                try (final RowSet kept = before.minus(update.removed())) {
-                    final RowSetShiftData shifted = update.shifted();
-                    for (int ii = 0; ii < shifted.size(); ++ii) {
-                        try (final RowSet moved =
-                                kept.subSetByKeyRange(shifted.getBeginRange(ii), shifted.getEndRange(ii))) {
-                            shiftedRows[cycle] += moved.size();
+            final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+            final int cycles = 10;
+            final long[] shiftedRows = new long[cycles];
+            long nextKey = initial;
+            for (int cycle = 0; cycle < cycles; ++cycle) {
+                // Source row key ii holds 10 * ii; these rows sort above the median, so they are placed forward.
+                final int first = initial / 2 + 2000 + 1000 * cycle;
+                final RowSet removed = RowSetFactory.fromRange(first + 550, first + 699);
+                final int[] values = new int[164];
+                // A cluster right after row first, then rows past the first check's window.
+                Arrays.fill(values, 0, 64, 10 * first + 5);
+                Arrays.fill(values, 64, values.length, 10 * (first + 400) + 5);
+                final RowSet added = RowSetFactory.fromRange(nextKey, nextKey + values.length - 1);
+                nextKey += values.length;
+                try (final RowSet before = sorted.getRowSet().copy()) {
+                    updateGraph.runWithinUnitTestCycle(() -> {
+                        removeRows(table, removed);
+                        addToTable(table, added, intCol("A", values));
+                        table.notifyListeners(added, removed, i());
+                    });
+                    final TableUpdate update = listener.getUpdate();
+                    try (final RowSet kept = before.minus(update.removed())) {
+                        final RowSetShiftData shifted = update.shifted();
+                        for (int ii = 0; ii < shifted.size(); ++ii) {
+                            try (final RowSet moved =
+                                    kept.subSetByKeyRange(shifted.getBeginRange(ii), shifted.getEndRange(ii))) {
+                                shiftedRows[cycle] += moved.size();
+                            }
                         }
                     }
                 }
+                assertTableEquals(table.snapshot().sort("A"), sorted);
             }
-            assertTableEquals(table.snapshot().sort("A"), sorted);
+            // A respread ends once its backlog fits ahead in keys at most three quarters full, so it leaves at most
+            // three quarters of the run dense, and the run's respreads shift at most four times its rows in all. Each
+            // cycle's own placement shifts fewer than a thousand rows.
+            final long denseRun = initial - (initial / 2 + 2000);
+            assertTrue("shifted rows per cycle " + Arrays.toString(shiftedRows),
+                    Arrays.stream(shiftedRows).sum() < 4 * denseRun + 1000L * cycles);
+        } finally {
+            SortOperation.INITIAL_LAYOUT_RUN_SIZE = savedRunSize;
         }
-        // A respread ends once its backlog fits ahead in keys at most three quarters full, so it leaves at most three
-        // quarters of the run dense, and the run's respreads shift at most four times its rows in all. Each cycle's own
-        // placement shifts fewer than a thousand rows.
-        final long denseRun = initial - (initial / 2 + 2000);
-        assertTrue("shifted rows per cycle " + Arrays.toString(shiftedRows),
-                Arrays.stream(shiftedRows).sum() < 4 * denseRun + 1000L * cycles);
     }
 
     @Test
