@@ -43,8 +43,8 @@ and 10, `+` gives `"910"` and `<` is `false`, and two wrappers of the same value
 
 ## Dates and times
 
-A {@link dh.DateWrapper} holds an instant in nanoseconds; {@link dh.DateWrapper.asDate | asDate} converts it to a
-`Date`, keeping milliseconds, and {@link dh.DateWrapper.ofJsDate | DateWrapper.ofJsDate} goes the other way. A
+A {@link dh.DateWrapper} holds a point in time, in nanoseconds; {@link dh.DateWrapper.asDate | asDate} converts it to
+a `Date`, keeping milliseconds, and {@link dh.DateWrapper.ofJsDate | DateWrapper.ofJsDate} goes the other way. A
 {@link dh.LocalDateWrapper} gives its year, month and day, and a {@link dh.LocalTimeWrapper} its hour, minute, second,
 and nanosecond, with no time zone.
 
