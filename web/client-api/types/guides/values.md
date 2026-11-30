@@ -12,6 +12,8 @@ Column types that do not fit arrive wrapped, so no precision is lost on the way 
 The API does not use JavaScript's
 [`BigInt`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/BigInt) at this time.
 
+This table shows how every column type arrives in JavaScript:
+
 | Column type | Value in JavaScript |
 |---|---|
 | `int`, `short`, `byte`, `float`, `double` | `number` |
@@ -19,15 +21,13 @@ The API does not use JavaScript's
 | `boolean` | `boolean` |
 | `String` | `string` |
 | `long` | {@link dh.LongWrapper} |
-| `Instant`, `ZonedDateTime` | {@link dh.DateWrapper} |
+| `Instant`, `ZonedDateTime` | {@link dh.DateWrapper}, the point in time; a `ZonedDateTime`'s time zone is not sent |
 | `LocalDate` | {@link dh.LocalDateWrapper} |
 | `LocalTime` | {@link dh.LocalTimeWrapper} |
 | `BigDecimal` | {@link dh.BigDecimalWrapper} |
 | `BigInteger` | {@link dh.BigIntegerWrapper} |
 | arrays | a JavaScript array of the element values |
-| other types, such as `Duration` | `string`, the server's text for the value |
-
-A `ZonedDateTime` arrives as the point in time it names; its time zone is not sent.
+| all other types, such as `Duration` | `string`, the server's text for the value |
 
 {@includeCode ../examples/use-cases.ts#readValues}
 
