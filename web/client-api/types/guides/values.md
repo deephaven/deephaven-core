@@ -29,6 +29,9 @@ This table shows how every column type arrives in JavaScript:
 | arrays | a JavaScript array of the element values |
 | all other types, such as `Duration` | `string`, the server's text for the value |
 
+This example reads one row with a value of each wrapped type, and prints what each wrapper gives: exact text, the
+nearest JavaScript value, or the value's fields:
+
 {@includeCode ../examples/use-cases.ts#readValues}
 
 ## 64-bit integers

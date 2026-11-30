@@ -11,6 +11,9 @@ always sent as a value, never parsed as part of an expression. Both {@link dh.Ta
 {@link dh.Table.applyFilter | Table.applyFilter} take an array of conditions, and any resulting data will match all of
 them.
 
+This example filters a table with three conditions: a set test, two comparisons joined with `or`, and a negated
+comparison. It prints the rows that pass all three:
+
 {@includeCode ../examples/use-cases.ts#filterConditions}
 
 ## Comparisons

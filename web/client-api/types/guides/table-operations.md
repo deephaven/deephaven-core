@@ -14,6 +14,8 @@ The examples use an {@link dh.IdeSession} named `session`, and server tables nam
 Several await more than one table at once with {@link dh.resolveAll}, which closes the tables that arrived if any fails;
 see [Several tables at once](#several-tables-at-once).
 
+This first example makes a five-row table with a computed column, then reads one cell from a snapshot of it:
+
 {@includeCode ../examples/use-cases.ts#createAndTransform}
 
 [Reading data](read-data.md) covers snapshots, subscriptions, and the other ways to read a table's data.
@@ -29,6 +31,9 @@ columns. They differ in which columns the new table keeps, and in when formulas 
 | Computes a formula each time a value is read | `view` | `updateView` |
 | Computes formulas up front and stores the results | `select` | `update` |
 
+This example runs all four with the same formula and prints each result's columns, showing which methods keep the
+others:
+
 {@includeCode ../examples/use-cases.ts#selectColumns}
 
 {@link dh.TableOperations.selectDistinct | selectDistinct} keeps one row for each distinct value of the given columns.
@@ -37,8 +42,9 @@ columns. They differ in which columns the new table keeps, and in when formulas 
 
 ## Filtering
 
-{@link dh.TableOperations.where | where} takes conditions built with {@link dh.FilterValue}; [Filters](filters.md)
-covers them.
+{@link dh.TableOperations.where | where} takes conditions built with {@link dh.FilterValue}, which
+[Filters](filters.md) covers. A condition names its columns, so this example filters a fetched table without awaiting
+it first.
 
 {@includeCode ../examples/use-cases.ts#filterNamed}
 
@@ -138,7 +144,8 @@ groups with more than one distinct value; a group of only nulls gives null.
 
 {@includeCode ../examples/use-cases.ts#updateBy}
 
-A {@link dh.updateby.UpdateByRollingSum} over a window of rows.
+A {@link dh.updateby.UpdateByRollingSum} sums over a window of rows; this example sums each row and the four before it
+in its group.
 
 {@includeCode ../examples/use-cases.ts#rollingUpdateBy}
 
@@ -159,7 +166,8 @@ A {@link dh.updateby.UpdateByRollingWAvg} weights each window's average by anoth
 
 ## Downsampling for charts
 
-{@link dh.TableOperations.downsample | downsample} takes {@link dh.DownsampleTableOptions}.
+{@link dh.TableOperations.downsample | downsample} takes {@link dh.DownsampleTableOptions}. This example keeps only
+the rows needed to draw a ticking column as a line across a chart 800 pixels wide.
 
 {@includeCode ../examples/use-cases.ts#downsampleForChart}
 
@@ -202,5 +210,8 @@ A function lent a {@link dh.ResolvedTable} reads it and closes only what it made
 [Working with a dh.Table](mutable-table.md) covers the mutable table.
 
 {@includeCode ../examples/use-cases.ts#readEither}
+
+This example chains table operations on a {@link dh.Table}, joins the result back to the table, and lends a resolved
+copy to a function that reads it:
 
 {@includeCode ../examples/use-cases.ts#mutableTable}
