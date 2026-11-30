@@ -22,8 +22,7 @@ This error typically indicates that you're using an incompatible Java version.
 
 The Deephaven server wheel requires Java 17 or later because:
 
-- Jetty 12 (used by Deephaven) requires Java 17 or later.
-- Jetty 11 reached end-of-life, prompting the upgrade.
+- The default Jetty 12 server requires Java 17 or later. Jetty 11 is end-of-life.
 
 ### How to fix
 
@@ -86,20 +85,17 @@ If you're using Docker, make sure to install the correct Java version:
 ```dockerfile
 FROM ubuntu:24.04
 
-RUN apt-get update && \
-    apt-get install -y software-properties-common && \
-    add-apt-repository ppa:deadsnakes/ppa && \
-    apt-get update
+RUN apt-get update
 
 RUN apt-get install -y \
-    python3.12 \
-    python3.12-venv \
-    python3.12-dev \
+    python3 \
+    python3-venv \
+    python3-dev \
     g++ \
     openjdk-17-jdk  # Use Java 17, not Java 11
 
 # Create and activate virtual environment
-RUN python3.12 -m venv /venv
+RUN python3 -m venv /venv
 RUN /venv/bin/pip install deephaven-server
 
 # Start server
