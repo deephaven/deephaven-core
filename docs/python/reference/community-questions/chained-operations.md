@@ -20,7 +20,7 @@ t2 = some_other_table
 t_final = t1.where("X > 10").sum_by("Y").natural_join(t2, on="Y")
 ```
 
-Chaining operations, as in the second example, is mostly a matter of style. A notable exception is [`update_by`](../table-operations/update-by-operations/updateBy.md): passing several operations to a single `update_by` call is faster than applying them one at a time in separate calls, whether those calls are chained or not:
+Chaining operations, as in the second example, is mostly a matter of style. A notable exception is [`update_by`](../table-operations/update-by-operations/updateBy.md): passing several operations to a single [`update_by`](../table-operations/update-by-operations/updateBy.md) call is faster than applying them one at a time in separate calls, whether those calls are chained or not:
 
 ```python order=:log,result6,result5,result4,result3,result2,result1,source
 from deephaven import updateby as ub
@@ -113,7 +113,7 @@ end = time()
 print(f"Total time elapsed: {(end - start):.4f} seconds.")
 ```
 
-The single `update_by` call finishes faster because it groups the rows by `ID` once and computes all five operations together.
+The single [`update_by`](../table-operations/update-by-operations/updateBy.md) call finishes faster because it groups the rows by `ID` once and computes all five operations together.
 
 > [!NOTE]
 > These FAQ pages contain answers to questions about Deephaven Community Core that our users have asked in our [Community Slack](/slack). If you have a question that is not in our documentation, [join our Community](/slack) and we'll be happy to help!

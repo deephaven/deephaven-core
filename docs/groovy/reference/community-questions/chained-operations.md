@@ -20,7 +20,7 @@ t2 = someOtherTable
 tFinal = t1.where("X > 10").sumBy("Y").naturalJoin(t2, "Y")
 ```
 
-Chaining operations, as in the second example, is mostly a matter of style. A notable exception is [`updateBy`](../table-operations/update-by-operations/updateBy.md): passing several operations to a single `updateBy` call is faster than applying them one at a time in separate calls, whether those calls are chained or not:
+Chaining operations, as in the second example, is mostly a matter of style. A notable exception is [`updateBy`](../table-operations/update-by-operations/updateBy.md): passing several operations to a single [`updateBy`](../table-operations/update-by-operations/updateBy.md) call is faster than applying them one at a time in separate calls, whether those calls are chained or not:
 
 ```groovy order=:log,result6,result5,result4,result3,result2,result1,source
 import java.time.*
@@ -95,7 +95,7 @@ elapsed = Duration.between(start, end).toMillis() / 1000.0
 println String.format("Total time elapsed: %.4f seconds.", elapsed)
 ```
 
-The single `updateBy` call finishes faster because it groups the rows by `ID` once and computes all five operations together.
+The single [`updateBy`](../table-operations/update-by-operations/updateBy.md) call finishes faster because it groups the rows by `ID` once and computes all five operations together.
 
 > [!NOTE]
 > These FAQ pages contain answers to questions about Deephaven Community Core that our users have asked in our [Community Slack](/slack). If you have a question that is not in our documentation, [join our Community](/slack) and we'll be happy to help!
