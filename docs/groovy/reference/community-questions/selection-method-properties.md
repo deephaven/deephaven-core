@@ -8,11 +8,11 @@ _How much memory do my [`select`](../table-operations/select/select.md) and [`up
 
 Deephaven recommends using [`select`](../table-operations/select/select.md) and [`update`](../table-operations/select/update.md) when calculations are expensive, or the results are needed for multiple downstream operations. These methods can cause issues when data gets sufficiently large, as they can consume a lot of memory.
 
-Run the following Groovy script in the console to measure how efficiently your tables use memory.
+Run the following Groovy script in the console to estimate how tightly each table's row keys are packed into the blocks its in-memory columns use. The score shows how compact the row keys are, not how much memory the table uses: a filtered table such as one created with [`where`](../table-operations/filter/where.md) shares its parent's columns, so those columns can hold blocks for rows the filter removed.
 
-### What the script measures
+## What the script measures
 
-The script checks columns backed by a [`SparseArrayColumnSource`](https://deephaven.io/core/javadoc/io/deephaven/engine/table/impl/sources/SparseArrayColumnSource.html) or its time-type variant `NanosBasedTimeSparseArraySource`, which store data in blocks of 1,024 consecutive row keys. Tables that have computed in-memory columns (created by [`select`](../table-operations/select/select.md) or [`update`](../table-operations/select/update.md)) typically use these column sources. The script skips tables that have no sparse-backed columns and tables with an empty row set.
+The script checks columns backed by a [`SparseArrayColumnSource`](https://deephaven.io/core/javadoc/io/deephaven/engine/table/impl/sources/SparseArrayColumnSource.html) or, for `Instant` and other time columns, a [`NanosBasedTimeSparseArraySource`](https://deephaven.io/core/javadoc/io/deephaven/engine/table/impl/sources/NanosBasedTimeSparseArraySource.html). Both store data in blocks of 1,024 consecutive row keys. Columns that [`select`](../table-operations/select/select.md) or [`update`](../table-operations/select/update.md) compute on a refreshing table, or on a static table that isn't flat, typically use these column sources. On a static flat table, `select` and `update` use flat arrays instead, so the script skips those tables. The script also skips tables that have no sparse-backed columns and tables with an empty row set.
 
 The script computes three values for each table:
 
@@ -20,15 +20,15 @@ The script computes three values for each table:
 - **Actual blocks**: the number of blocks the table's row keys actually occupy.
 - **Efficiency**: ideal blocks divided by actual blocks, as a percentage. An efficiency of 100% means the table's row keys are packed into the fewest possible blocks.
 
-### Example setup
+## Example setup
 
-First, create a table with `SparseArrayColumnSource` columns so the script has something to measure:
+First, create a table with [`SparseArrayColumnSource`](https://deephaven.io/core/javadoc/io/deephaven/engine/table/impl/sources/SparseArrayColumnSource.html) columns so the script has something to measure:
 
 ```groovy ticking-table order=null
 t1 = timeTable("PT1s").update("X = randomDouble(-1, 1)").where("X > -0.75")
 ```
 
-### Diagnostic script
+## Diagnostic script
 
 ```groovy skip-test
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet
@@ -77,4 +77,11 @@ t1: ideal blocks=1, actual blocks=1, efficiency=100.0%
 ## Related documentation
 
 - [Select, view, and update data](../../how-to-guides/use-select-view-update.md)
+- [`select`](../table-operations/select/select.md)
+- [`update`](../table-operations/select/update.md)
+- [`view`](../table-operations/select/view.md)
+- [`updateView`](../table-operations/select/update-view.md)
+- [`lazyUpdate`](../table-operations/select/lazy-update.md)
 - [`isFlat`](../table-operations/metadata/isFlat.md)
+- [`SparseArrayColumnSource` Javadoc](https://deephaven.io/core/javadoc/io/deephaven/engine/table/impl/sources/SparseArrayColumnSource.html)
+- [`NanosBasedTimeSparseArraySource` Javadoc](https://deephaven.io/core/javadoc/io/deephaven/engine/table/impl/sources/NanosBasedTimeSparseArraySource.html)
