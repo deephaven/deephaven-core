@@ -13,9 +13,9 @@ import io.deephaven.chunk.WritableFloatChunk;
 import io.deephaven.engine.rowset.chunkattributes.RowKeys;
 
 /**
- * A leaf of a {@link io.deephaven.engine.table.impl.sources.FloatAdaptiveSparseArraySource} that holds fewer values
- * than a full block. Values are addressed by their offset within the block, from 0 to
- * {@link SparseConstants#BLOCK_SIZE} - 1; an offset without a value reads as null.
+ * A leaf of a {@link io.deephaven.engine.table.impl.sources.FloatAdaptiveSparseSource} that holds fewer values than
+ * a full block. Values are addressed by their offset within the block, from 0 to {@link SparseConstants#BLOCK_SIZE} -
+ * 1; an offset without a value reads as null.
  * <p>
  * The offsets a leaf holds never change. Setting the value of an offset the leaf holds writes it in place; adding or
  * removing offsets makes a new leaf, which the caller puts in place of this one. A reader of this leaf therefore finds

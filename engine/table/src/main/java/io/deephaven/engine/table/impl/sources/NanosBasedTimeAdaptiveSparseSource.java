@@ -31,19 +31,19 @@ import java.time.ZonedDateTime;
 /**
  * Array-backed ColumnSource for TIME_TYPEs. Allows reinterpret as long.
  */
-public abstract class NanosBasedTimeAdaptiveSparseArraySource<TIME_TYPE> extends AbstractColumnSource<TIME_TYPE>
+public abstract class NanosBasedTimeAdaptiveSparseSource<TIME_TYPE> extends AbstractColumnSource<TIME_TYPE>
         implements FillUnordered<Values>, WritableColumnSource<TIME_TYPE>, InMemoryColumnSource,
         PossiblyImmutableColumnSource, WritableSourceWithPrepareForParallelPopulation, RowSetShiftCallback,
         ConvertibleTimeSource {
 
-    protected final LongAdaptiveSparseArraySource nanoSource;
+    protected final LongAdaptiveSparseSource nanoSource;
 
-    public NanosBasedTimeAdaptiveSparseArraySource(@NotNull final Class<TIME_TYPE> type) {
-        this(type, new LongAdaptiveSparseArraySource());
+    public NanosBasedTimeAdaptiveSparseSource(@NotNull final Class<TIME_TYPE> type) {
+        this(type, new LongAdaptiveSparseSource());
     }
 
-    public NanosBasedTimeAdaptiveSparseArraySource(@NotNull final Class<TIME_TYPE> type,
-            @NotNull final LongAdaptiveSparseArraySource nanoSource) {
+    public NanosBasedTimeAdaptiveSparseSource(@NotNull final Class<TIME_TYPE> type,
+            @NotNull final LongAdaptiveSparseSource nanoSource) {
         super(type);
         this.nanoSource = nanoSource;
     }
@@ -311,7 +311,7 @@ public abstract class NanosBasedTimeAdaptiveSparseArraySource<TIME_TYPE> extends
 
     @Override
     public ColumnSource<ZonedDateTime> toZonedDateTime(@NotNull final ZoneId zone) {
-        return new ZonedDateTimeAdaptiveSparseArraySource(Require.neqNull(zone, "zone"), nanoSource);
+        return new ZonedDateTimeAdaptiveSparseSource(Require.neqNull(zone, "zone"), nanoSource);
     }
 
     @Override
@@ -326,7 +326,7 @@ public abstract class NanosBasedTimeAdaptiveSparseArraySource<TIME_TYPE> extends
 
     @Override
     public ColumnSource<Instant> toInstant() {
-        return new InstantAdaptiveSparseArraySource(nanoSource);
+        return new InstantAdaptiveSparseSource(nanoSource);
     }
 
     @Override

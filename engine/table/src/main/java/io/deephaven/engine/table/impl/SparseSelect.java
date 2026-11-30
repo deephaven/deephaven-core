@@ -14,7 +14,7 @@ import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.table.*;
 import io.deephaven.engine.table.impl.perf.QueryPerformanceRecorder;
 import io.deephaven.engine.table.impl.sources.ArrayBackedColumnSource;
-import io.deephaven.engine.table.impl.sources.ObjectAdaptiveSparseArraySource;
+import io.deephaven.engine.table.impl.sources.ObjectAdaptiveSparseSource;
 import io.deephaven.engine.table.impl.sources.ObjectSparseArraySource;
 import io.deephaven.engine.table.impl.sources.ReinterpretUtils;
 import io.deephaven.engine.table.impl.sources.SparseArrayColumnSource;
@@ -206,7 +206,7 @@ public class SparseSelect {
                         outputSourcesList.forEach(ColumnSource::startTrackingPrevValues);
                         final WritableColumnSource<?>[] sparseObjectSources = outputSourcesList.stream()
                                 .filter(x -> x instanceof ObjectSparseArraySource
-                                        || x instanceof ObjectAdaptiveSparseArraySource)
+                                        || x instanceof ObjectAdaptiveSparseSource)
                                 .toArray(WritableColumnSource[]::new);
                         source.addUpdateListener(new BaseTable.ListenerImpl(
                                 "sparseSelect(" + Arrays.toString(columnNames) + ")", source, resultTable) {

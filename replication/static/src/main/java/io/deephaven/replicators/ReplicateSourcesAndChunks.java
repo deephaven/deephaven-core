@@ -434,15 +434,15 @@ public class ReplicateSourcesAndChunks {
         charToAllButBoolean(TASK,
                 "engine/table/src/main/java/io/deephaven/engine/table/impl/sources/sparse/CharBitmapLeaf.java");
         charToAllButBooleanAndLong(TASK,
-                "engine/table/src/main/java/io/deephaven/engine/table/impl/sources/CharacterAdaptiveSparseArraySource.java");
-        replicateLongAdaptiveSparseArraySource();
-        replicateByteAdaptiveSparseArraySource();
-        replicateObjectAdaptiveSparseArraySource();
+                "engine/table/src/main/java/io/deephaven/engine/table/impl/sources/CharacterAdaptiveSparseSource.java");
+        replicateLongAdaptiveSparseSource();
+        replicateByteAdaptiveSparseSource();
+        replicateObjectAdaptiveSparseSource();
     }
 
-    private static void replicateByteAdaptiveSparseArraySource() throws IOException {
+    private static void replicateByteAdaptiveSparseSource() throws IOException {
         final File classFile = new File(replicatedOutputPath(TASK,
-                "engine/table/src/main/java/io/deephaven/engine/table/impl/sources/ByteAdaptiveSparseArraySource.java"));
+                "engine/table/src/main/java/io/deephaven/engine/table/impl/sources/ByteAdaptiveSparseSource.java"));
         List<String> lines = FileUtils.readLines(classFile, Charset.defaultCharset());
         lines = addImport(lines, "import io.deephaven.engine.table.ColumnSource;");
         lines = replaceRegion(lines, "reinterpretation", Arrays.asList(
@@ -455,14 +455,14 @@ public class ReplicateSourcesAndChunks {
                 "    @Override",
                 "    protected <ALTERNATE_DATA_TYPE> ColumnSource<ALTERNATE_DATA_TYPE> doReinterpret(@NotNull final Class<ALTERNATE_DATA_TYPE> alternateDataType) {",
                 "        if (alternateDataType == Boolean.class) {",
-                "            return (ColumnSource<ALTERNATE_DATA_TYPE>) new BooleanAdaptiveSparseArraySource(this);",
+                "            return (ColumnSource<ALTERNATE_DATA_TYPE>) new BooleanAdaptiveSparseSource(this);",
                 "        }",
                 "        return super.doReinterpret(alternateDataType);",
                 "    }"));
         FileUtils.writeLines(classFile, lines);
     }
 
-    private static void replicateObjectAdaptiveSparseArraySource() throws IOException {
+    private static void replicateObjectAdaptiveSparseSource() throws IOException {
         for (final String leaf : new String[] {"CharCompactLeaf", "CharSortedLeaf", "CharBitmapLeaf"}) {
             final File leafFile = new File(charToObject(TASK,
                     "engine/table/src/main/java/io/deephaven/engine/table/impl/sources/sparse/" + leaf + ".java"));
@@ -481,14 +481,14 @@ public class ReplicateSourcesAndChunks {
         }
 
         final File sourceFile = new File(charToObject(TASK,
-                "engine/table/src/main/java/io/deephaven/engine/table/impl/sources/CharacterAdaptiveSparseArraySource.java"));
+                "engine/table/src/main/java/io/deephaven/engine/table/impl/sources/CharacterAdaptiveSparseSource.java"));
         List<String> lines = FileUtils.readLines(sourceFile, Charset.defaultCharset());
         lines = removeRegion(lines, "boxed methods");
         lines = removeRegion(lines, "boxing imports");
         lines = removeImport(lines, "import static io.deephaven.util.QueryConstants.NULL_OBJECT;");
         lines = globalReplacements(lines,
-                "public class ObjectAdaptiveSparseArraySource extends SparseArrayColumnSource<Object>",
-                "public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<T>",
+                "public class ObjectAdaptiveSparseSource extends SparseArrayColumnSource<Object>",
+                "public class ObjectAdaptiveSparseSource<T> extends SparseArrayColumnSource<T>",
                 "MutableColumnSourceGetDefaults.ForObject ", "MutableColumnSourceGetDefaults.ForObject<T> ",
                 "WritableColumnSource<Object>", "WritableColumnSource<T>",
                 "WritableObjectChunk<\\? super Values>", "WritableObjectChunk<Object, ? super Values>",
@@ -509,16 +509,16 @@ public class ReplicateSourcesAndChunks {
                 m.group(1) + " * the recycler holds no references to previous values.",
                 m.group(1) + " */"));
         lines = simpleFixup(lines, "constructor",
-                "ObjectAdaptiveSparseArraySource\\(\\)",
-                "ObjectAdaptiveSparseArraySource(final Class<T> type, final Class<?> componentType)",
+                "ObjectAdaptiveSparseSource\\(\\)",
+                "ObjectAdaptiveSparseSource(final Class<T> type, final Class<?> componentType)",
                 "this\\(DEFAULT_SORTED_THRESHOLD", "this(type, componentType, DEFAULT_SORTED_THRESHOLD",
                 "\\(final int sortedThreshold",
                 "(final Class<T> type, final Class<?> componentType, final int sortedThreshold",
                 "super\\(Object.class\\)", "super(type, componentType)",
-                "static ObjectAdaptiveSparseArraySource fullBlocks\\(\\)",
-                "static <T> ObjectAdaptiveSparseArraySource<T> fullBlocks(final Class<T> type, final Class<?> componentType)",
-                "new ObjectAdaptiveSparseArraySource\\(DEFAULT_SORTED_THRESHOLD",
-                "new ObjectAdaptiveSparseArraySource<>(type, componentType, DEFAULT_SORTED_THRESHOLD");
+                "static ObjectAdaptiveSparseSource fullBlocks\\(\\)",
+                "static <T> ObjectAdaptiveSparseSource<T> fullBlocks(final Class<T> type, final Class<?> componentType)",
+                "new ObjectAdaptiveSparseSource\\(DEFAULT_SORTED_THRESHOLD",
+                "new ObjectAdaptiveSparseSource<>(type, componentType, DEFAULT_SORTED_THRESHOLD");
         lines = applyFixup(lines, "constructor", "(\\s*\\* )(@param sortedThreshold|@return a source).*",
                 m -> Arrays.asList(
                         m.group(1) + "@param type the type of the values",
@@ -1419,9 +1419,9 @@ public class ReplicateSourcesAndChunks {
         FileUtils.writeLines(classFile, lines);
     }
 
-    private static void replicateLongAdaptiveSparseArraySource() throws IOException {
+    private static void replicateLongAdaptiveSparseSource() throws IOException {
         final String className = charToLong(TASK,
-                "engine/table/src/main/java/io/deephaven/engine/table/impl/sources/CharacterAdaptiveSparseArraySource.java");
+                "engine/table/src/main/java/io/deephaven/engine/table/impl/sources/CharacterAdaptiveSparseSource.java");
         final File classFile = new File(className);
         List<String> lines = FileUtils.readLines(classFile, Charset.defaultCharset());
         lines = addImport(lines, Instant.class, ZonedDateTime.class, LocalDate.class, LocalTime.class, Require.class,
@@ -1429,7 +1429,7 @@ public class ReplicateSourcesAndChunks {
         lines = addImport(lines, "import io.deephaven.engine.table.ColumnSource;");
         lines = globalReplacements(lines, "/\\*\\s*MIXIN_IMPLS\\s*\\*/", ", ConvertibleTimeSource");
         lines = replaceRegion(lines, "reinterpretation",
-                longTimeReinterpretation("ZonedDateTimeAdaptiveSparseArraySource", "InstantAdaptiveSparseArraySource"));
+                longTimeReinterpretation("ZonedDateTimeAdaptiveSparseSource", "InstantAdaptiveSparseSource"));
         FileUtils.writeLines(classFile, lines);
     }
 

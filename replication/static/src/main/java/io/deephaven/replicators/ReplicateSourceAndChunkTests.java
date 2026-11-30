@@ -46,11 +46,11 @@ public class ReplicateSourceAndChunkTests {
                 "engine/table/src/test/java/io/deephaven/engine/table/impl/sources/TestCharacterSparseArraySource.java",
                 Collections.emptyMap()));
         charToAllButBoolean(TASK,
-                "engine/table/src/test/java/io/deephaven/engine/table/impl/sources/TestCharacterAdaptiveSparseArraySource.java");
+                "engine/table/src/test/java/io/deephaven/engine/table/impl/sources/TestCharacterAdaptiveSparseSource.java");
         charToAllButBoolean(TASK,
                 "engine/table/src/test/java/io/deephaven/engine/table/impl/sources/sparse/TestCharCompactLeaf.java");
-        fixupObjectAdaptiveSparseArraySourceTest(charToObject(TASK,
-                "engine/table/src/test/java/io/deephaven/engine/table/impl/sources/TestCharacterAdaptiveSparseArraySource.java"));
+        fixupObjectAdaptiveSparseSourceTest(charToObject(TASK,
+                "engine/table/src/test/java/io/deephaven/engine/table/impl/sources/TestCharacterAdaptiveSparseSource.java"));
         fixupObjectCompactLeafTest(charToObject(TASK,
                 "engine/table/src/test/java/io/deephaven/engine/table/impl/sources/sparse/TestCharCompactLeaf.java"));
         charToAllButBoolean(TASK,
@@ -114,19 +114,19 @@ public class ReplicateSourceAndChunkTests {
         FileUtils.writeLines(objectFile, lines);
     }
 
-    private static void fixupObjectAdaptiveSparseArraySourceTest(final String objectPath) throws IOException {
+    private static void fixupObjectAdaptiveSparseSourceTest(final String objectPath) throws IOException {
         final File objectFile = new File(objectPath);
         List<String> lines = FileUtils.readLines(objectFile, Charset.defaultCharset());
         lines = removeImport(lines, "import static io.deephaven.util.QueryConstants.NULL_OBJECT;");
         lines = globalReplacements(lines,
                 "NULL_OBJECT", "null",
                 "\\(Object\\) random.nextInt\\(1000\\)", "Integer.toString(random.nextInt(1000))",
-                "ObjectAdaptiveSparseArraySource makeTestSource",
-                "ObjectAdaptiveSparseArraySource<Object> makeTestSource",
-                "new ObjectAdaptiveSparseArraySource\\(\\)", "new ObjectAdaptiveSparseArraySource<>(Object.class)",
-                "new ObjectAdaptiveSparseArraySource\\((\\w+), (\\w+)\\)",
-                "new ObjectAdaptiveSparseArraySource<>(Object.class, null, $1, $2)",
-                "final ObjectAdaptiveSparseArraySource source", "final ObjectAdaptiveSparseArraySource<Object> source",
+                "ObjectAdaptiveSparseSource makeTestSource",
+                "ObjectAdaptiveSparseSource<Object> makeTestSource",
+                "new ObjectAdaptiveSparseSource\\(\\)", "new ObjectAdaptiveSparseSource<>(Object.class)",
+                "new ObjectAdaptiveSparseSource\\((\\w+), (\\w+)\\)",
+                "new ObjectAdaptiveSparseSource<>(Object.class, null, $1, $2)",
+                "final ObjectAdaptiveSparseSource source", "final ObjectAdaptiveSparseSource<Object> source",
                 "Long2ObjectOpenHashMap expected", "Long2ObjectOpenHashMap<Object> expected",
                 "Long2ObjectOpenHashMap shifted", "Long2ObjectOpenHashMap<Object> shifted",
                 "Long2ObjectOpenHashMap expectedPrev", "Long2ObjectOpenHashMap<Object> expectedPrev",

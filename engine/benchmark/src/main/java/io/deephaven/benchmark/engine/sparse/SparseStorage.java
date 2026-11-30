@@ -11,7 +11,7 @@ import io.deephaven.engine.rowset.RowSequence;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.table.ChunkSink;
 import io.deephaven.engine.table.WritableColumnSource;
-import io.deephaven.engine.table.impl.sources.DoubleAdaptiveSparseArraySource;
+import io.deephaven.engine.table.impl.sources.DoubleAdaptiveSparseSource;
 import io.deephaven.engine.table.impl.sources.DoubleArraySource;
 import io.deephaven.engine.table.impl.sources.DoubleSparseArraySource;
 import io.deephaven.engine.table.impl.sources.SparseArrayColumnSource;
@@ -35,9 +35,9 @@ import java.util.function.Supplier;
  * <li>Sparse: {@link DoubleSparseArraySource}, which holds every leaf as a full block</li>
  * <li>Redirected: a {@link DoubleArraySource} of dense positions behind the hash {@link WritableRowRedirection} that
  * {@code QueryTable.redirectUpdate} uses</li>
- * <li>Adaptive: {@link DoubleAdaptiveSparseArraySource} with the default thresholds, whose leaves are sorted, bitmap or
- * full blocks by the number of values they hold</li>
- * <li>AdaptiveFull: {@link DoubleAdaptiveSparseArraySource} with every leaf a full block, as the factory methods of
+ * <li>Adaptive: {@link DoubleAdaptiveSparseSource} with the default thresholds, whose leaves are sorted, bitmap or full
+ * blocks by the number of values they hold</li>
+ * <li>AdaptiveFull: {@link DoubleAdaptiveSparseSource} with every leaf a full block, as the factory methods of
  * {@link SparseArrayColumnSource} create it</li>
  * </ul>
  */
@@ -56,9 +56,9 @@ final class SparseStorage {
             case "Sparse":
                 return new DoubleSparseArraySource();
             case "Adaptive":
-                return new DoubleAdaptiveSparseArraySource();
+                return new DoubleAdaptiveSparseSource();
             case "AdaptiveFull":
-                return DoubleAdaptiveSparseArraySource.fullBlocks();
+                return DoubleAdaptiveSparseSource.fullBlocks();
             case "Redirected": {
                 final DoubleArraySource dense = new DoubleArraySource();
                 dense.ensureCapacity(expectedSize);

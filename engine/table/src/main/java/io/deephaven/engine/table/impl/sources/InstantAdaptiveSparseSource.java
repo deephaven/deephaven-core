@@ -15,13 +15,13 @@ import java.time.Instant;
 /**
  * Sparse Array-backed ColumnSource for {@link Instant}s. Allows reinterpret as long.
  */
-public class InstantAdaptiveSparseArraySource extends NanosBasedTimeAdaptiveSparseArraySource<Instant>
+public class InstantAdaptiveSparseSource extends NanosBasedTimeAdaptiveSparseSource<Instant>
         implements MutableColumnSourceGetDefaults.ForLongAsInstant, DefaultChunkSource<Values>, ConvertibleTimeSource {
-    public InstantAdaptiveSparseArraySource() {
+    public InstantAdaptiveSparseSource() {
         super(Instant.class);
     }
 
-    public InstantAdaptiveSparseArraySource(@NotNull final LongAdaptiveSparseArraySource nanoSource) {
+    public InstantAdaptiveSparseSource(@NotNull final LongAdaptiveSparseSource nanoSource) {
         super(Instant.class, nanoSource);
     }
 

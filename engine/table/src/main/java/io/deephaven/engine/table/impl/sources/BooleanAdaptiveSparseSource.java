@@ -12,23 +12,23 @@ import org.jetbrains.annotations.NotNull;
 
 /**
  * A sparse in-memory column source of Booleans, which stores each value as a byte, as
- * {@link io.deephaven.util.BooleanUtils#booleanAsByte(Boolean)} encodes it, in a {@link ByteAdaptiveSparseArraySource}.
- * It may be reinterpreted as that byte source.
+ * {@link io.deephaven.util.BooleanUtils#booleanAsByte(Boolean)} encodes it, in a {@link ByteAdaptiveSparseSource}. It
+ * may be reinterpreted as that byte source.
  */
-public class BooleanAdaptiveSparseArraySource extends WritableByteAsBooleanColumnSource
+public class BooleanAdaptiveSparseSource extends WritableByteAsBooleanColumnSource
         implements InMemoryColumnSource, PossiblyImmutableColumnSource, RowSetShiftCallback,
         WritableSourceWithPrepareForParallelPopulation {
 
-    private final ByteAdaptiveSparseArraySource byteSource;
+    private final ByteAdaptiveSparseSource byteSource;
 
-    public BooleanAdaptiveSparseArraySource() {
-        this(new ByteAdaptiveSparseArraySource());
+    public BooleanAdaptiveSparseSource() {
+        this(new ByteAdaptiveSparseSource());
     }
 
     /**
      * @param byteSource the source of the byte encodings of the values
      */
-    public BooleanAdaptiveSparseArraySource(@NotNull final ByteAdaptiveSparseArraySource byteSource) {
+    public BooleanAdaptiveSparseSource(@NotNull final ByteAdaptiveSparseSource byteSource) {
         super(byteSource);
         this.byteSource = byteSource;
     }

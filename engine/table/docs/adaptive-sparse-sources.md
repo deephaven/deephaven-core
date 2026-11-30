@@ -1,6 +1,6 @@
 # Adaptive sparse array sources
 
-This document describes how the adaptive sparse array sources (`CharacterAdaptiveSparseArraySource` and its replicas)
+This document describes how the adaptive sparse array sources (`CharacterAdaptiveSparseSource` and its replicas)
 store values, record previous values, prepare for parallel population and release memory, and which performance traps
 shaped them. The sources address row keys through a page table whose levels and leaves adapt to the row keys they hold:
 a leaf with few values is a compact leaf, and a fuller leaf is a full block. The sources that `select` and `update`
@@ -14,7 +14,7 @@ its performance.
 
 | | |
 |---|---|
-| **Sources** | `CharacterAdaptiveSparseArraySource`, replicated to Byte, Short, Integer, Long, Float, Double and Object; `BooleanAdaptiveSparseArraySource` over Byte; `InstantAdaptiveSparseArraySource` and `ZonedDateTimeAdaptiveSparseArraySource` over Long, through `NanosBasedTimeAdaptiveSparseArraySource` |
+| **Sources** | `CharacterAdaptiveSparseSource`, replicated to Byte, Short, Integer, Long, Float, Double and Object; `BooleanAdaptiveSparseSource` over Byte; `InstantAdaptiveSparseSource` and `ZonedDateTimeAdaptiveSparseSource` over Long, through `NanosBasedTimeAdaptiveSparseSource` |
 | **Full block sources** | `CharacterSparseArraySource` and its replicas, `BooleanSparseArraySource`, and the time sources over `LongSparseArraySource`, on `OneOrNSparseArrayColumnSource` and the page table levels of `sparse/CharOneOrN` and its replicas |
 | **Compact leaves** | `sparse/CharCompactLeaf`, with `CharSortedLeaf` (at most 16 values) and `CharBitmapLeaf` (at most 128 values), replicated per type |
 | **Page table levels** | `Level0`, `Level1` and `Level2`, nested in each source, each holding its children in a window, or ranked when sparse; `sparse/ChildPositions`, with a sorted tier (at most 16 children) and a ranked bitmap tier, ranks the children of `Level1` and `Level2` for every type; `sparse/PageTableLevels` holds the window limits and the helpers that move children between the forms, shared by every level and type |
@@ -22,7 +22,7 @@ its performance.
 | **Configuration** | `SparseMemoryColumnSourceFactory.adaptive` (default true) makes `select` and `update` create adaptive sources with the default thresholds, and the factory methods create adaptive sources of full blocks; false makes both create the full block sources |
 | **Parallel population** | `WritableSourceWithPrepareForParallelPopulation.parallelPopulationAlignment` and `prepareForParallelPopulation(rows, alignedDivisions)`; `SelectColumnLayer.divideAligned` |
 | **Benchmarks** | `SparseStorageBenchmark` (`jmhRunSparseStorage`), `SparseStorageMemory` (`sparseStorageMemory`), `SparseUpdateBenchmark` (`jmhRunSparseUpdate`), and for results of few leaves `SparseSmallBenchmark` (`jmhRunSparseSmall`) and `SparseSmallMemory` (`sparseSmallMemory`), all in `io.deephaven.benchmark.engine.sparse` |
-| **Tests** | `TestCharCompactLeaf` and `TestCharacterAdaptiveSparseArraySource` and their replicas, checked against reference maps; `TestChildPositions`; `TestBooleanAdaptiveSparseArraySource`, `TestInstantAdaptiveSparseArraySource`, `TestSparseArraySourceNullBlocks`; the `Abstract*ColumnSourceTest` suites |
+| **Tests** | `TestCharCompactLeaf` and `TestCharacterAdaptiveSparseSource` and their replicas, checked against reference maps; `TestChildPositions`; `TestBooleanAdaptiveSparseSource`, `TestInstantAdaptiveSparseSource`, `TestSparseArraySourceNullBlocks`; the `Abstract*ColumnSourceTest` suites |
 
 ## Why leaves adapt
 
@@ -361,14 +361,14 @@ block with no live rows returns its memory.
 
 ## Boolean and time sources
 
-`BooleanAdaptiveSparseArraySource` stores each value as a byte in a `ByteAdaptiveSparseArraySource` and reinterprets
+`BooleanAdaptiveSparseSource` stores each value as a byte in a `ByteAdaptiveSparseSource` and reinterprets
 to it, so `SelectColumnLayer`, which writes through the primitive source, and the byte source share the same leaves.
-Likewise the adaptive time sources store epoch nanoseconds in a `LongAdaptiveSparseArraySource`. These wrappers delegate previous values,
+Likewise the adaptive time sources store epoch nanoseconds in a `LongAdaptiveSparseSource`. These wrappers delegate previous values,
 immutability, shifts and parallel population to the primitive source.
 
 ## Replication
 
-`CharacterAdaptiveSparseArraySource`, `CharCompactLeaf`, `CharSortedLeaf`, `CharBitmapLeaf` and their tests are the
+`CharacterAdaptiveSparseSource`, `CharCompactLeaf`, `CharSortedLeaf`, `CharBitmapLeaf` and their tests are the
 templates; `ReplicateSourcesAndChunks` and `ReplicateSourceAndChunkTests` generate the other types, and the full block
 sources from `CharacterSparseArraySource` and `CharOneOrN` beside them. The Object source keeps
 references in its leaves and recyclers, and nulls each array slot it releases so that the recyclers retain no values.

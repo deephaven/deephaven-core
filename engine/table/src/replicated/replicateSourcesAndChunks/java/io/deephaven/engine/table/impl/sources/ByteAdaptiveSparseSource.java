@@ -2,18 +2,20 @@
 // Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 // ****** AUTO-GENERATED CLASS - DO NOT EDIT MANUALLY
-// ****** Edit CharacterAdaptiveSparseArraySource and run "./gradlew replicateSourcesAndChunks" to regenerate
+// ****** Edit CharacterAdaptiveSparseSource and run "./gradlew replicateSourcesAndChunks" to regenerate
 //
 // @formatter:off
 package io.deephaven.engine.table.impl.sources;
 
+import io.deephaven.engine.table.ColumnSource;
+
 import io.deephaven.base.verify.Assert;
 import io.deephaven.base.verify.Require;
-import io.deephaven.chunk.ObjectChunk;
+import io.deephaven.chunk.ByteChunk;
 import io.deephaven.chunk.Chunk;
 import io.deephaven.chunk.LongChunk;
 import io.deephaven.chunk.WritableChunk;
-import io.deephaven.chunk.WritableObjectChunk;
+import io.deephaven.chunk.WritableByteChunk;
 import io.deephaven.chunk.WritableLongChunk;
 import io.deephaven.chunk.attributes.Values;
 import io.deephaven.engine.rowset.RowSequence;
@@ -24,9 +26,9 @@ import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeys;
 import io.deephaven.engine.rowset.chunkattributes.RowKeys;
 import io.deephaven.engine.table.impl.DefaultGetContext;
 import io.deephaven.engine.table.impl.MutableColumnSourceGetDefaults;
-import io.deephaven.engine.table.impl.sources.sparse.ObjectBitmapLeaf;
-import io.deephaven.engine.table.impl.sources.sparse.ObjectCompactLeaf;
-import io.deephaven.engine.table.impl.sources.sparse.ObjectSortedLeaf;
+import io.deephaven.engine.table.impl.sources.sparse.ByteBitmapLeaf;
+import io.deephaven.engine.table.impl.sources.sparse.ByteCompactLeaf;
+import io.deephaven.engine.table.impl.sources.sparse.ByteSortedLeaf;
 import io.deephaven.engine.table.impl.sources.sparse.ChildPositions;
 import io.deephaven.engine.table.impl.sources.sparse.PageTableLevels;
 import io.deephaven.engine.updategraph.UpdateCommitter;
@@ -40,18 +42,20 @@ import java.util.Arrays;
 
 import static io.deephaven.engine.table.impl.sources.sparse.PageTableLevels.*;
 import static io.deephaven.engine.table.impl.sources.sparse.SparseConstants.*;
+import static io.deephaven.util.QueryConstants.NULL_BYTE;
 // region boxing imports
+import static io.deephaven.util.type.TypeUtils.unbox;
 // endregion boxing imports
 
 /**
- * A sparse in-memory column source of Objects whose leaves adapt to the number of values they hold.
+ * A sparse in-memory column source of bytes whose leaves adapt to the number of values they hold.
  * <p>
  * Row keys are addressed through three page table levels above leaves that each cover
  * {@link io.deephaven.engine.table.impl.sources.sparse.SparseConstants#BLOCK_SIZE} consecutive row keys. A leaf is one
  * of:
  * <ul>
- * <li>a {@link ObjectSortedLeaf}, for at most {@link #DEFAULT_SORTED_THRESHOLD} values</li>
- * <li>a {@link ObjectBitmapLeaf}, for at most {@link #DEFAULT_COMPACT_THRESHOLD} values</li>
+ * <li>a {@link ByteSortedLeaf}, for at most {@link #DEFAULT_SORTED_THRESHOLD} values</li>
+ * <li>a {@link ByteBitmapLeaf}, for at most {@link #DEFAULT_COMPACT_THRESHOLD} values</li>
  * <li>a full block of {@code BLOCK_SIZE} values</li>
  * </ul>
  * A leaf takes the next representation when a write would take it past its threshold, and never returns to a smaller
@@ -90,10 +94,8 @@ import static io.deephaven.engine.table.impl.sources.sparse.SparseConstants.*;
  * also builds each leaf with every offset to be written, holding null, and records the previous values, so that writers
  * only store values.
  */
-public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<T>
-        implements MutableColumnSourceGetDefaults.ForObject<T> /* MIXIN_IMPLS */ {
-    private static final int REFERENCE_SIZE = 8;
-
+public class ByteAdaptiveSparseSource extends SparseArrayColumnSource<Byte>
+        implements MutableColumnSourceGetDefaults.ForByte /* MIXIN_IMPLS */ {
 
     /** The largest number of values a sorted leaf holds. */
     public static final int DEFAULT_SORTED_THRESHOLD = 16;
@@ -109,32 +111,29 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
     private static final long PREPARE_PIECE_MASK = (64L << LOG_BLOCK_SIZE) - 1;
 
     // region recycler
-    /**
-     * Blocks for complete copies of previous values, which are not null-filled when borrowed. A returned block is cleared, so that
-     * the recycler holds no references to previous values.
-     */
-    private static final SoftRecycler<Object[]> completeCopyRecycler =
-            SoftRecyclerWindow.register(new SoftRecycler<>(SparseArrayColumnSourceConfiguration.OBJECT_RECYCLER_CAPACITY,
-                    SparseArrayColumnSourceConfiguration.OBJECT_RECYCLER_MAXIMUM_CAPACITY,
-                    () -> new Object[BLOCK_SIZE], block -> Arrays.fill(block, null)));
+    /** Blocks for complete copies of previous values, which are not null-filled when borrowed. */
+    private static final SoftRecycler<byte[]> completeCopyRecycler =
+            SoftRecyclerWindow.register(new SoftRecycler<>(SparseArrayColumnSourceConfiguration.BYTE_RECYCLER_CAPACITY,
+                    SparseArrayColumnSourceConfiguration.BYTE_RECYCLER_MAXIMUM_CAPACITY,
+                    () -> new byte[BLOCK_SIZE], null));
     // endregion recycler
     /**
      * Stands in the previous value page table for the full block of a leaf whose compact leaf there holds the previous
      * values of the whole leaf, rather than the recorded offsets of the leaf.
      */
-    private static final Object[] WHOLE_LEAF = new Object[0];
+    private static final byte[] WHOLE_LEAF = new byte[0];
     // The arrays of the previous value page table, which are returned with every entry null.
-    private static final SoftRecycler<Object[][]> blocksArrayRecycler =
-            SoftRecyclerWindow.register(new SoftRecycler<>(SparseArrayColumnSourceConfiguration.OBJECT_RECYCLER_CAPACITY2,
-                    SparseArrayColumnSourceConfiguration.OBJECT_RECYCLER_MAXIMUM_CAPACITY2,
-                    () -> new Object[BLOCK2_SIZE][], null));
-    private static final SoftRecycler<ObjectCompactLeaf[]> compactsArrayRecycler =
-            SoftRecyclerWindow.register(new SoftRecycler<>(SparseArrayColumnSourceConfiguration.OBJECT_RECYCLER_CAPACITY2,
-                    SparseArrayColumnSourceConfiguration.OBJECT_RECYCLER_MAXIMUM_CAPACITY2,
-                    () -> new ObjectCompactLeaf[BLOCK2_SIZE], null));
+    private static final SoftRecycler<byte[][]> blocksArrayRecycler =
+            SoftRecyclerWindow.register(new SoftRecycler<>(SparseArrayColumnSourceConfiguration.BYTE_RECYCLER_CAPACITY2,
+                    SparseArrayColumnSourceConfiguration.BYTE_RECYCLER_MAXIMUM_CAPACITY2,
+                    () -> new byte[BLOCK2_SIZE][], null));
+    private static final SoftRecycler<ByteCompactLeaf[]> compactsArrayRecycler =
+            SoftRecyclerWindow.register(new SoftRecycler<>(SparseArrayColumnSourceConfiguration.BYTE_RECYCLER_CAPACITY2,
+                    SparseArrayColumnSourceConfiguration.BYTE_RECYCLER_MAXIMUM_CAPACITY2,
+                    () -> new ByteCompactLeaf[BLOCK2_SIZE], null));
     private static final SoftRecycler<Level2[]> level2ArrayRecycler =
-            SoftRecyclerWindow.register(new SoftRecycler<>(SparseArrayColumnSourceConfiguration.OBJECT_RECYCLER_CAPACITY1,
-                    SparseArrayColumnSourceConfiguration.OBJECT_RECYCLER_MAXIMUM_CAPACITY1,
+            SoftRecyclerWindow.register(new SoftRecycler<>(SparseArrayColumnSourceConfiguration.BYTE_RECYCLER_CAPACITY1,
+                    SparseArrayColumnSourceConfiguration.BYTE_RECYCLER_MAXIMUM_CAPACITY1,
                     () -> new Level2[BLOCK1_SIZE], null));
 
     private final int sortedThreshold;
@@ -147,7 +146,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
      * Commits the previous values at the end of each cycle in which a value changed; null when not tracking previous
      * values.
      */
-    private transient UpdateCommitter<ObjectAdaptiveSparseArraySource> prevFlusher;
+    private transient UpdateCommitter<ByteAdaptiveSparseSource> prevFlusher;
     /**
      * The previous values recorded this cycle, or null if none have been recorded.
      */
@@ -180,28 +179,24 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
     /**
      * Make a source with the default thresholds, whose leaves may be compact.
      */
-    public ObjectAdaptiveSparseArraySource(final Class<T> type, final Class<?> componentType) {
-        this(type, componentType, DEFAULT_SORTED_THRESHOLD, DEFAULT_COMPACT_THRESHOLD);
+    public ByteAdaptiveSparseSource() {
+        this(DEFAULT_SORTED_THRESHOLD, DEFAULT_COMPACT_THRESHOLD);
     }
 
     /**
-     * @param type the type of the values
-     * @param componentType the component type of the values, if they are arrays or vectors
      * @return a source whose leaves are all full blocks
      */
-    public static <T> ObjectAdaptiveSparseArraySource<T> fullBlocks(final Class<T> type, final Class<?> componentType) {
-        return new ObjectAdaptiveSparseArraySource<>(type, componentType, DEFAULT_SORTED_THRESHOLD, 0);
+    public static ByteAdaptiveSparseSource fullBlocks() {
+        return new ByteAdaptiveSparseSource(DEFAULT_SORTED_THRESHOLD, 0);
     }
 
     /**
-     * @param type the type of the values
-     * @param componentType the component type of the values, if they are arrays or vectors
      * @param sortedThreshold the largest number of values a sorted leaf holds
      * @param compactThreshold the largest number of values a sorted or bitmap leaf holds, from 0, when every leaf is a
      *        full block, to the block size
      */
-    public ObjectAdaptiveSparseArraySource(final Class<T> type, final Class<?> componentType, final int sortedThreshold, final int compactThreshold) {
-        super(type, componentType);
+    public ByteAdaptiveSparseSource(final int sortedThreshold, final int compactThreshold) {
+        super(byte.class);
         this.sortedThreshold = checkSortedThreshold(sortedThreshold, compactThreshold);
         this.compactThreshold = compactThreshold;
         this.recordThreshold = compactThreshold > 0 ? compactThreshold : DEFAULT_COMPACT_THRESHOLD;
@@ -618,26 +613,26 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
         /** The length of the arrays of leaves, or of the window of a level of one leaf. */
         private final int capacity;
         /** The full blocks, or null if no leaf may be one. */
-        private final Object[][] blocks;
+        private final byte[][] blocks;
         /** The compact leaves, or null if no leaf may be one. */
-        private final ObjectCompactLeaf[] compacts;
+        private final ByteCompactLeaf[] compacts;
         /**
          * For a level holding one leaf in its own fields, the index of the leaf; otherwise
          * {@link PageTableLevels#NO_CHILD}.
          */
         private final int onlyIndex;
         /** The leaf of a level holding one leaf in its own fields, if it is a full block. */
-        private Object[] onlyBlock;
+        private byte[] onlyBlock;
         /** The leaf of a level holding one leaf in its own fields, if it is a compact leaf. */
-        private ObjectCompactLeaf onlyCompact;
+        private ByteCompactLeaf onlyCompact;
 
         private Level2(
                 final boolean recycled,
                 final ChildPositions positions,
                 final int base,
                 final int capacity,
-                final Object[][] blocks,
-                final ObjectCompactLeaf[] compacts) {
+                final byte[][] blocks,
+                final ByteCompactLeaf[] compacts) {
             this.recycled = recycled;
             this.positions = positions;
             this.base = base;
@@ -679,8 +674,8 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
         /**
          * @return the full block at position {@code slot}, or null if there is none
          */
-        private Object[] blockAt(final int slot) {
-            final Object[][] localBlocks = blocks;
+        private byte[] blockAt(final int slot) {
+            final byte[][] localBlocks = blocks;
             if (localBlocks == null) {
                 // a level of one leaf holds it at position 0; any other level with no array holds no full block
                 return slot == 0 ? onlyBlock : null;
@@ -692,8 +687,8 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
         /**
          * @return the compact leaf at position {@code slot}, or null if there is none
          */
-        private ObjectCompactLeaf compactAt(final int slot) {
-            final ObjectCompactLeaf[] localCompacts = compacts;
+        private ByteCompactLeaf compactAt(final int slot) {
+            final ByteCompactLeaf[] localCompacts = compacts;
             if (localCompacts == null) {
                 // a level of one leaf holds it at position 0; any other level with no array holds no compact leaf
                 return slot == 0 ? onlyCompact : null;
@@ -701,11 +696,11 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
             return slot < 0 || slot >= localCompacts.length ? null : localCompacts[slot];
         }
 
-        private Object[] getBlock(final int index) {
+        private byte[] getBlock(final int index) {
             return blockAt(slot(index));
         }
 
-        private ObjectCompactLeaf getCompact(final int index) {
+        private ByteCompactLeaf getCompact(final int index) {
             return compactAt(slot(index));
         }
 
@@ -713,7 +708,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
          * Make {@code block} the leaf at {@code index}, which has a position and room for a full block, replacing any
          * compact leaf there.
          */
-        private void putBlock(final int index, final Object[] block) {
+        private void putBlock(final int index, final byte[] block) {
             if (index == onlyIndex) {
                 onlyBlock = block;
                 onlyCompact = null;
@@ -730,7 +725,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
          * Make {@code compact} the leaf at {@code index}, which has a position and room for a compact leaf, and is not
          * a full block.
          */
-        private void putCompact(final int index, final ObjectCompactLeaf compact) {
+        private void putCompact(final int index, final ByteCompactLeaf compact) {
             if (index == onlyIndex) {
                 onlyCompact = compact;
                 return;
@@ -742,14 +737,14 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
             return positions == null && capacity == BLOCK2_SIZE;
         }
 
-        private Object[][] newBlocks(final boolean window, final int length) {
-            return recycled && window && length == BLOCK2_SIZE ? blocksArrayRecycler.borrowItem() : new Object[length][];
+        private byte[][] newBlocks(final boolean window, final int length) {
+            return recycled && window && length == BLOCK2_SIZE ? blocksArrayRecycler.borrowItem() : new byte[length][];
         }
 
-        private ObjectCompactLeaf[] newCompacts(final boolean window, final int length) {
+        private ByteCompactLeaf[] newCompacts(final boolean window, final int length) {
             return recycled && window && length == BLOCK2_SIZE
                     ? compactsArrayRecycler.borrowItem()
-                    : new ObjectCompactLeaf[length];
+                    : new ByteCompactLeaf[length];
         }
 
         /**
@@ -757,8 +752,8 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
          */
         private Level2 toArrays() {
             return new Level2(recycled, null, onlyIndex, 1,
-                    onlyBlock == null ? null : new Object[][] {onlyBlock},
-                    onlyCompact == null ? null : new ObjectCompactLeaf[] {onlyCompact});
+                    onlyBlock == null ? null : new byte[][] {onlyBlock},
+                    onlyCompact == null ? null : new ByteCompactLeaf[] {onlyCompact});
         }
 
         /**
@@ -833,8 +828,8 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
                 final int newLength = windowLength(high - low, capacity, newCount, BLOCK2_SIZE);
                 final boolean down = first >= 0 && indices[0] < base + first;
                 final int newBase = windowBase(low, high, down, newLength, BLOCK2_SIZE);
-                final Object[][] newBlocks = blocks == null ? null : newBlocks(true, newLength);
-                final ObjectCompactLeaf[] newCompacts = compacts == null ? null : newCompacts(true, newLength);
+                final byte[][] newBlocks = blocks == null ? null : newBlocks(true, newLength);
+                final ByteCompactLeaf[] newCompacts = compacts == null ? null : newCompacts(true, newLength);
                 if (first >= 0) {
                     if (newBlocks != null) {
                         System.arraycopy(blocks, first, newBlocks, base + first - newBase, last - first + 1);
@@ -858,8 +853,8 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
             final int[] movedTo = new int[held];
             final int[] merged = ChildPositions.merge(heldIndices, indices, count, movedTo);
             final int newCapacity = grownCapacity(newCount, newCount);
-            final Object[][] newBlocks = blocks == null ? null : new Object[newCapacity][];
-            final ObjectCompactLeaf[] newCompacts = compacts == null ? null : new ObjectCompactLeaf[newCapacity];
+            final byte[][] newBlocks = blocks == null ? null : new byte[newCapacity][];
+            final ByteCompactLeaf[] newCompacts = compacts == null ? null : new ByteCompactLeaf[newCapacity];
             for (int ii = 0; ii < held; ++ii) {
                 if (newBlocks != null) {
                     newBlocks[movedTo[ii]] = blocks[heldSlots[ii]];
@@ -888,8 +883,8 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
             }
             if (high - low <= maxWindow(newSize)) {
                 final int newLength = high - low;
-                final Object[][] newBlocks = blocks == null ? null : newBlocks(true, newLength);
-                final ObjectCompactLeaf[] newCompacts = compacts == null ? null : newCompacts(true, newLength);
+                final byte[][] newBlocks = blocks == null ? null : newBlocks(true, newLength);
+                final ByteCompactLeaf[] newCompacts = compacts == null ? null : newCompacts(true, newLength);
                 for (int ii = 0; ii < held.length; ++ii) {
                     if (newBlocks != null && ii < blocks.length) {
                         newBlocks[held[ii] - low] = blocks[ii];
@@ -934,10 +929,10 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
             final int[] merged = ChildPositions.merge(held, indices, count, movedTo);
             final int newCapacity = grownCapacity(capacity, newSize);
             return new Level2(recycled, ChildPositions.of(merged, newSize), 0, newCapacity,
-                    blocks == null ? null : scatter(blocks, new Object[newCapacity][], movedTo, held.length),
+                    blocks == null ? null : scatter(blocks, new byte[newCapacity][], movedTo, held.length),
                     compacts == null
                             ? null
-                            : scatter(compacts, new ObjectCompactLeaf[newCapacity], movedTo, held.length));
+                            : scatter(compacts, new ByteCompactLeaf[newCapacity], movedTo, held.length));
         }
 
         /**
@@ -957,7 +952,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
             // a compact leaf that becomes a full block is cleared from the compact leaves of the new level, so the new
             // level copies them, leaving the leaf in place for a reader of this level
             final boolean window = positions == null;
-            ObjectCompactLeaf[] newCompacts = null;
+            ByteCompactLeaf[] newCompacts = null;
             if (compacts != null) {
                 newCompacts = newCompacts(window, capacity);
                 System.arraycopy(compacts, 0, newCompacts, 0, capacity);
@@ -1032,8 +1027,8 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
             }
             // the remaining leaves move into new arrays, so that a reader of this level finds each where it was
             return new Level2(recycled, ChildPositions.of(kept, keptCount), 0, keptCount,
-                    blocks == null ? null : gather(blocks, new Object[keptCount][], keptFrom, keptCount),
-                    compacts == null ? null : gather(compacts, new ObjectCompactLeaf[keptCount], keptFrom, keptCount));
+                    blocks == null ? null : gather(blocks, new byte[keptCount][], keptFrom, keptCount),
+                    compacts == null ? null : gather(compacts, new ByteCompactLeaf[keptCount], keptFrom, keptCount));
         }
 
         /**
@@ -1046,7 +1041,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
                 completeCopyRecycler.returnItem(onlyBlock);
             }
             if (blocks != null) {
-                for (final Object[] completeCopy : blocks) {
+                for (final byte[] completeCopy : blocks) {
                     if (completeCopy != null && completeCopy != WHOLE_LEAF) {
                         completeCopyRecycler.returnItem(completeCopy);
                     }
@@ -1068,22 +1063,22 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
         private long estimateSize() {
             long estimate = positions == null ? 0 : positions.estimateSize();
             if (onlyBlock != null) {
-                estimate += (long) BLOCK_SIZE * REFERENCE_SIZE;
+                estimate += (long) BLOCK_SIZE * Byte.BYTES;
             }
             if (onlyCompact != null) {
                 estimate += onlyCompact.estimateSize();
             }
             if (blocks != null) {
                 estimate += (long) blocks.length * Long.BYTES;
-                for (final Object[] block : blocks) {
+                for (final byte[] block : blocks) {
                     if (block != null) {
-                        estimate += (long) BLOCK_SIZE * REFERENCE_SIZE;
+                        estimate += (long) BLOCK_SIZE * Byte.BYTES;
                     }
                 }
             }
             if (compacts != null) {
                 estimate += (long) compacts.length * Long.BYTES;
-                for (final ObjectCompactLeaf compact : compacts) {
+                for (final ByteCompactLeaf compact : compacts) {
                     if (compact != null) {
                         estimate += compact.estimateSize();
                     }
@@ -1188,7 +1183,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
      *
      * @return the bottom level covering {@code key}, which replaces {@code level2} if that had no room for the block
      */
-    private Level2 setBlock(final boolean prev, final long key, final Level2 level2, final Object[] block) {
+    private Level2 setBlock(final boolean prev, final long key, final Level2 level2, final byte[] block) {
         final int index = block2(key);
         final Level2 updated = level2.reserveOne(index).withBlocks();
         if (updated != level2) {
@@ -1208,7 +1203,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
             final boolean prev,
             final long key,
             final Level2 level2,
-            final ObjectCompactLeaf compact) {
+            final ByteCompactLeaf compact) {
         final int index = block2(key);
         final Level2 updated = level2.reserveOne(index).withCompacts();
         if (updated != level2) {
@@ -1230,17 +1225,17 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
      * @return the compact leaf to write, which is {@code compact} or, for an absent leaf, the empty sorted leaf, or
      *         null if the leaf is now a full block
      */
-    private ObjectCompactLeaf makeRoomInLeaf(
+    private ByteCompactLeaf makeRoomInLeaf(
             final long key,
             final Level2 level2,
-            final ObjectCompactLeaf compact,
+            final ByteCompactLeaf compact,
             final int count) {
         if (compact == null) {
             if (count > compactThreshold) {
                 setBlock(false, key, level2, newBlock());
                 return null;
             }
-            return ObjectSortedLeaf.EMPTY;
+            return ByteSortedLeaf.EMPTY;
         }
         if (compact.size() + count > compactThreshold) {
             setBlock(false, key, level2, toBlock(compact));
@@ -1271,7 +1266,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
          * Copy the values of the current leaf's row keys, which start at {@code srcOffset} in {@code values}, into
          * {@code block} at their offsets.
          */
-        abstract void copyTo(ObjectChunk<Object, ? extends Values> values, int srcOffset, Object[] block);
+        abstract void copyTo(ByteChunk<? extends Values> values, int srcOffset, byte[] block);
 
         /** Return to the first leaf. */
         abstract void rewind();
@@ -1335,7 +1330,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
         }
 
         @Override
-        void copyTo(final ObjectChunk<Object, ? extends Values> values, final int srcOffset, final Object[] block) {
+        void copyTo(final ByteChunk<? extends Values> values, final int srcOffset, final byte[] block) {
             for (int ii = 0; ii < count; ++ii) {
                 block[(int) (keys.get(firstIndex + ii) & INDEX_MASK)] = values.get(srcOffset + ii);
             }
@@ -1425,12 +1420,12 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
         }
 
         @Override
-        void copyTo(final ObjectChunk<Object, ? extends Values> values, final int srcOffset, final Object[] block) {
+        void copyTo(final ByteChunk<? extends Values> values, final int srcOffset, final byte[] block) {
             int position = srcOffset;
             for (int ri = firstRange; ri < endRange; ri += 2) {
                 final int firstOffset = firstOffset(ri);
                 final int length = lastOffset(ri) - firstOffset + 1;
-                values.copyToArray(position, block, firstOffset, length);
+                values.copyToTypedArray(position, block, firstOffset, length);
                 position += length;
             }
         }
@@ -1442,16 +1437,16 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
      */
     private static final class PrevScratch {
         private final int[] offsets;
-        private final Object[] values;
-        private final ObjectChunk<Object, ? extends Values> valuesChunk;
+        private final byte[] values;
+        private final ByteChunk<? extends Values> valuesChunk;
 
         /**
          * @param capacity the most offsets a compact leaf holds
          */
         private PrevScratch(final int capacity) {
             offsets = new int[capacity];
-            values = new Object[capacity];
-            valuesChunk = ObjectChunk.chunkWrap(values);
+            values = new byte[capacity];
+            valuesChunk = ByteChunk.chunkWrap(values);
         }
     }
 
@@ -1546,7 +1541,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
                     mayRecordBlocks = false;
                 }
                 final int block2 = block2(firstKey);
-                final ObjectCompactLeaf compact = level2.getCompact(block2);
+                final ByteCompactLeaf compact = level2.getCompact(block2);
                 final boolean isBlock = level2.getBlock(block2) != null;
                 final boolean mayBeBlock =
                         !isBlock && (compact == null ? 0 : compact.size()) + keyCount > compactThreshold;
@@ -1555,7 +1550,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
                 if (trackPrevious) {
                     // the previous values of a leaf get a block for the marker of a whole leaf, when nothing is
                     // recorded for a leaf that is not a full block, or for a complete copy
-                    final ObjectCompactLeaf recorded = prevLevel2.getCompact(block2);
+                    final ByteCompactLeaf recorded = prevLevel2.getCompact(block2);
                     mayRecordBlocks |= prevLevel2.getBlock(block2) == null && ((recorded == null && !isBlock)
                             || (recorded == null ? 0 : recorded.size()) + keyCount > recordThreshold);
                 }
@@ -1653,21 +1648,21 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
         final int block2 = block2(firstKey);
         final Level2 level2 = ensureLevel2(firstKey);
         leaves.offsets(offsets);
-        final Object[] block = level2.getBlock(block2);
+        final byte[] block = level2.getBlock(block2);
         if (block != null) {
             if (trackPrevious) {
                 recordPrevious(firstKey, block2, block, null, offsets, count, false, scratch);
             }
             return;
         }
-        final ObjectCompactLeaf compact = level2.getCompact(block2);
+        final ByteCompactLeaf compact = level2.getCompact(block2);
         final int absent = compact == null ? count : compact.countAbsent(offsets, count);
         if (trackPrevious) {
             recordPrevious(firstKey, block2, null, compact, offsets, count, absent > 0, scratch);
         }
-        final ObjectCompactLeaf target = makeRoomInLeaf(firstKey, level2, compact, absent);
+        final ByteCompactLeaf target = makeRoomInLeaf(firstKey, level2, compact, absent);
         if (target != null) {
-            final ObjectCompactLeaf prepared = target.insertAbsent(offsets, count, sortedThreshold);
+            final ByteCompactLeaf prepared = target.insertAbsent(offsets, count, sortedThreshold);
             if (prepared != compact) {
                 setCompact(false, firstKey, level2, prepared);
             }
@@ -1690,8 +1685,8 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
     private void recordPrevious(
             final long key,
             final int block2,
-            final Object[] block,
-            final ObjectCompactLeaf compact,
+            final byte[] block,
+            final ByteCompactLeaf compact,
             final int offset,
             final boolean replacesLeaf) {
         final Level2 prevLevel2 = ensurePrevLevel2(key);
@@ -1700,7 +1695,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
             // the previous values of the whole leaf are recorded
             return;
         }
-        final ObjectCompactLeaf recorded = prevLevel2.compactAt(slot);
+        final ByteCompactLeaf recorded = prevLevel2.compactAt(slot);
         if (recorded == null && block == null && replacesLeaf) {
             recordWholeLeaf(key, prevLevel2, compact);
             return;
@@ -1708,8 +1703,8 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
         if (recorded != null && recorded.contains(offset)) {
             return;
         }
-        final Object value = block != null ? block[offset] : compact == null ? null : compact.get(offset);
-        final ObjectCompactLeaf target = makeRoomInPrevLeaf(key, prevLevel2, recorded, 1, block, compact,
+        final byte value = block != null ? block[offset] : compact == null ? NULL_BYTE : compact.get(offset);
+        final ByteCompactLeaf target = makeRoomInPrevLeaf(key, prevLevel2, recorded, 1, block, compact,
                 block != null ? sortedThreshold : recordThreshold);
         if (target != null) {
             setCompact(true, key, prevLevel2, target.put(offset, value, sortedThreshold));
@@ -1731,8 +1726,8 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
     private void recordPrevious(
             final long key,
             final int block2,
-            final Object[] block,
-            final ObjectCompactLeaf compact,
+            final byte[] block,
+            final ByteCompactLeaf compact,
             final int[] offsets,
             final int count,
             final boolean replacesLeaf,
@@ -1743,7 +1738,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
             // the previous values of the whole leaf are recorded
             return;
         }
-        final ObjectCompactLeaf alreadyRecorded = prevLevel2.compactAt(slot);
+        final ByteCompactLeaf alreadyRecorded = prevLevel2.compactAt(slot);
         if (alreadyRecorded == null && block == null && replacesLeaf) {
             recordWholeLeaf(key, prevLevel2, compact);
             return;
@@ -1752,7 +1747,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
         if (absent == 0) {
             return;
         }
-        final ObjectCompactLeaf recorded =
+        final ByteCompactLeaf recorded =
                 makeRoomInPrevLeaf(key, prevLevel2, alreadyRecorded, absent, block, compact, recordThreshold);
         if (recorded == null) {
             // the leaf's previous values are now a complete copy
@@ -1767,7 +1762,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
                 if (block != null) {
                     scratch.values[next] = block[offset];
                 } else {
-                    scratch.values[next] = compact == null ? null : compact.get(offset);
+                    scratch.values[next] = compact == null ? NULL_BYTE : compact.get(offset);
                 }
                 ++next;
             }
@@ -1781,12 +1776,12 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
      * Record {@code compact}, or the empty sorted leaf if null, as the previous values of the whole leaf covering
      * {@code key} in {@code prevLevel2}, for a write that puts a new leaf in its place.
      */
-    private void recordWholeLeaf(final long key, final Level2 prevLevel2, final ObjectCompactLeaf compact) {
+    private void recordWholeLeaf(final long key, final Level2 prevLevel2, final ByteCompactLeaf compact) {
         // a reader that finds the leaf without the offset it reads must find the marker that distinguishes the leaf
         // from recorded offsets, so the marker is stored first
         final Level2 marked = setBlock(true, key, prevLevel2, WHOLE_LEAF);
         VarHandle.storeStoreFence();
-        setCompact(true, key, marked, compact == null ? ObjectSortedLeaf.EMPTY : compact);
+        setCompact(true, key, marked, compact == null ? ByteSortedLeaf.EMPTY : compact);
         VarHandle.releaseFence();
     }
 
@@ -1799,22 +1794,22 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
      * @return the leaf to record into, which the caller puts in place of {@code recorded} once written, or null if the
      *         previous value leaf is now a complete copy of the whole leaf
      */
-    private ObjectCompactLeaf makeRoomInPrevLeaf(
+    private ByteCompactLeaf makeRoomInPrevLeaf(
             final long key,
             final Level2 prevLevel2,
-            final ObjectCompactLeaf recorded,
+            final ByteCompactLeaf recorded,
             final int count,
-            final Object[] block,
-            final ObjectCompactLeaf compact,
+            final byte[] block,
+            final ByteCompactLeaf compact,
             final int threshold) {
         final int newSize = (recorded == null ? 0 : recorded.size()) + count;
         if (newSize > threshold) {
             // the offsets not yet recorded have not changed this cycle, so their current values are previous values
-            final Object[] completeCopy = completeCopyRecycler.borrowItem();
+            final byte[] completeCopy = completeCopyRecycler.borrowItem();
             if (block != null) {
                 System.arraycopy(block, 0, completeCopy, 0, BLOCK_SIZE);
             } else {
-                Arrays.fill(completeCopy, null);
+                Arrays.fill(completeCopy, NULL_BYTE);
                 if (compact != null) {
                     compact.copyTo(completeCopy);
                 }
@@ -1825,35 +1820,35 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
             setBlock(true, key, prevLevel2, completeCopy);
             return null;
         }
-        return recorded == null ? ObjectSortedLeaf.EMPTY : recorded;
+        return recorded == null ? ByteSortedLeaf.EMPTY : recorded;
     }
 
     /**
      * @return the current value at {@code offset} of the leaf at {@code block2} of {@code level2}, which may be null
      */
-    private static Object getValue(final Level2 level2, final int block2, final int offset) {
+    private static byte getValue(final Level2 level2, final int block2, final int offset) {
         if (level2 == null) {
-            return null;
+            return NULL_BYTE;
         }
         final int slot = level2.slot(block2);
-        final Object[] block = level2.blockAt(slot);
+        final byte[] block = level2.blockAt(slot);
         if (block != null) {
             return block[offset];
         }
-        final ObjectCompactLeaf compact = level2.compactAt(slot);
-        return compact == null ? null : compact.get(offset);
+        final ByteCompactLeaf compact = level2.compactAt(slot);
+        return compact == null ? NULL_BYTE : compact.get(offset);
     }
 
     /**
      * @return the value of {@code rowKey} at the start of this cycle
      */
-    private Object getPrevValue(final long rowKey) {
+    private byte getPrevValue(final long rowKey) {
         if (rowKey < 0) {
-            return null;
+            return NULL_BYTE;
         }
         final int block2 = block2(rowKey);
         final int offset = (int) (rowKey & INDEX_MASK);
-        Object current = null;
+        byte current = NULL_BYTE;
         // a row without a recorded value has not changed this cycle, unless a writer records and writes it while it is
         // read; the writer records it first, so if the current value read here is the new one, the second look finds
         // the recorded value
@@ -1865,16 +1860,16 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
                 // the marker of a whole leaf is stored before the leaf, and a complete copy is stored before the
                 // recorded offsets it replaces are cleared, so reading the compact leaf first, then the block, finds
                 // the marker with a whole leaf, and finds the complete copy once the recorded offsets are cleared
-                final ObjectCompactLeaf recorded = prevLevel2.compactAt(slot);
+                final ByteCompactLeaf recorded = prevLevel2.compactAt(slot);
                 if (recorded != null) {
                     if (recorded.contains(offset)) {
                         return recorded.get(offset);
                     }
                     VarHandle.loadLoadFence();
-                    final Object[] prevBlock = prevLevel2.blockAt(slot);
+                    final byte[] prevBlock = prevLevel2.blockAt(slot);
                     if (prevBlock == WHOLE_LEAF) {
                         // the previous values of the whole leaf, which held no value at the offset
-                        return null;
+                        return NULL_BYTE;
                     }
                     if (prevBlock != null) {
                         return prevBlock[offset];
@@ -1882,7 +1877,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
                 } else {
                     // a marker of a whole leaf without the leaf is a whole leaf being recorded, which records nothing
                     // until the leaf is stored
-                    final Object[] completeCopy = prevLevel2.blockAt(slot);
+                    final byte[] completeCopy = prevLevel2.blockAt(slot);
                     if (completeCopy != null && completeCopy != WHOLE_LEAF) {
                         return completeCopy[offset];
                     }
@@ -1904,47 +1899,45 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
      *
      * @return the current value, which may be null
      */
-    private static Object getCurrentValueCompactFirst(final Level2 level2, final int block2, final int offset) {
+    private static byte getCurrentValueCompactFirst(final Level2 level2, final int block2, final int offset) {
         if (level2 == null) {
-            return null;
+            return NULL_BYTE;
         }
         final int slot = level2.slot(block2);
-        final ObjectCompactLeaf compact = level2.compactAt(slot);
+        final ByteCompactLeaf compact = level2.compactAt(slot);
         if (compact != null) {
             return compact.get(offset);
         }
-        final Object[] block = level2.blockAt(slot);
-        return block == null ? null : block[offset];
+        final byte[] block = level2.blockAt(slot);
+        return block == null ? NULL_BYTE : block[offset];
     }
 
     // region allocateNullFilledBlock
-    private static Object[] newBlock() {
-        final Object[] block = new Object[BLOCK_SIZE];
-        Arrays.fill(block, null);
+    private static byte[] newBlock() {
+        final byte[] block = new byte[BLOCK_SIZE];
+        Arrays.fill(block, NULL_BYTE);
         return block;
     }
     // endregion allocateNullFilledBlock
 
-    private static Object[] toBlock(final ObjectCompactLeaf compact) {
-        final Object[] block = newBlock();
+    private static byte[] toBlock(final ByteCompactLeaf compact) {
+        final byte[] block = newBlock();
         compact.copyTo(block);
         return block;
     }
 
     // region primitive get
-    @SuppressWarnings("unchecked")
     @Override
-    public final T get(final long rowKey) {
+    public final byte getByte(final long rowKey) {
         if (rowKey < 0) {
-            return null;
+            return NULL_BYTE;
         }
-        return (T) getValue(getLevel2(rowKey), block2(rowKey), (int) (rowKey & INDEX_MASK));
+        return getValue(getLevel2(rowKey), block2(rowKey), (int) (rowKey & INDEX_MASK));
     }
 
-    @SuppressWarnings("unchecked")
     @Override
-    public final T getPrev(final long rowKey) {
-        return (T) getPrevValue(rowKey);
+    public final byte getPrevByte(final long rowKey) {
+        return getPrevValue(rowKey);
     }
     // endregion primitive get
 
@@ -1954,7 +1947,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
             throw new IllegalStateException(
                     "Can't call startTrackingPrevValues() twice: " + getClass().getCanonicalName());
         }
-        prevFlusher = new UpdateCommitter<>(this, updateGraph, ObjectAdaptiveSparseArraySource::commitUpdates);
+        prevFlusher = new UpdateCommitter<>(this, updateGraph, ByteAdaptiveSparseSource::commitUpdates);
     }
 
     private void commitUpdates() {
@@ -2115,15 +2108,19 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
     }
 
     // region boxed methods
+    @Override
+    public void set(final long key, final Byte value) {
+        set(key, unbox(value));
+    }
     // endregion boxed methods
 
     @Override
-    public final void set(final long key, final T value) {
+    public final void set(final long key, final byte value) {
         final Level2 level2 = ensureLevel2(key);
         final int block2 = block2(key);
         final int offset = (int) (key & INDEX_MASK);
         final boolean trackPrevious = shouldTrackPrevious();
-        final Object[] block = level2.getBlock(block2);
+        final byte[] block = level2.getBlock(block2);
         if (block != null) {
             if (trackPrevious) {
                 recordPrevious(key, block2, block, null, offset, false);
@@ -2132,7 +2129,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
             return;
         }
         if (trackPrevious) {
-            final ObjectCompactLeaf compact = level2.getCompact(block2);
+            final ByteCompactLeaf compact = level2.getCompact(block2);
             recordPrevious(key, block2, null, compact, offset, compact == null || !compact.contains(offset));
         }
         setInCompactLeaf(key, level2, offset, value);
@@ -2144,15 +2141,15 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
      * @return the bottom level covering {@code key}, which replaces {@code level2} if the write changed the leaves it
      *         holds
      */
-    private Level2 setInCompactLeaf(final long key, final Level2 level2, final int offset, final Object value) {
+    private Level2 setInCompactLeaf(final long key, final Level2 level2, final int offset, final byte value) {
         final int block2 = block2(key);
-        final ObjectCompactLeaf compact = level2.getCompact(block2);
+        final ByteCompactLeaf compact = level2.getCompact(block2);
         if (compact != null && compact.contains(offset)) {
             // the leaf holds the offset, so the value is written in place
             compact.put(offset, value, sortedThreshold);
             return level2;
         }
-        final ObjectCompactLeaf target = makeRoomInLeaf(key, level2, compact, 1);
+        final ByteCompactLeaf target = makeRoomInLeaf(key, level2, compact, 1);
         if (target == null) {
             final Level2 current = getLevel2(key);
             current.getBlock(block2)[offset] = value;
@@ -2169,17 +2166,17 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
         }
         final int block2 = block2(key);
         final int offset = (int) (key & INDEX_MASK);
-        final Object[] block = level2.getBlock(block2);
+        final byte[] block = level2.getBlock(block2);
         if (block != null) {
-            if (block[offset] != null) {
+            if (block[offset] != NULL_BYTE) {
                 if (shouldTrackPrevious()) {
                     recordPrevious(key, block2, block, null, offset, false);
                 }
-                block[offset] = null;
+                block[offset] = NULL_BYTE;
             }
             return;
         }
-        final ObjectCompactLeaf compact = level2.getCompact(block2);
+        final ByteCompactLeaf compact = level2.getCompact(block2);
         if (compact != null && compact.contains(offset)) {
             if (shouldTrackPrevious()) {
                 recordPrevious(key, block2, null, compact, offset, true);
@@ -2204,7 +2201,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
                     continue;
                 }
                 final int block2 = block2(firstKey);
-                final Object[] block = level2.getBlock(block2);
+                final byte[] block = level2.getBlock(block2);
                 if (block != null) {
                     if (trackPrevious) {
                         // the offsets that already hold null are unchanged, so need no previous value
@@ -2212,7 +2209,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
                         for (int ri = 0; ri < ranges.size(); ri += 2) {
                             final int lastOffset = (int) (ranges.get(ri + 1) & INDEX_MASK);
                             for (int offset = (int) (ranges.get(ri) & INDEX_MASK); offset <= lastOffset; ++offset) {
-                                if (block[offset] != null) {
+                                if (block[offset] != NULL_BYTE) {
                                     offsets[count++] = offset;
                                 }
                             }
@@ -2223,11 +2220,11 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
                     }
                     for (int ri = 0; ri < ranges.size(); ri += 2) {
                         Arrays.fill(block, (int) (ranges.get(ri) & INDEX_MASK),
-                                (int) (ranges.get(ri + 1) & INDEX_MASK) + 1, null);
+                                (int) (ranges.get(ri + 1) & INDEX_MASK) + 1, NULL_BYTE);
                     }
                     continue;
                 }
-                final ObjectCompactLeaf compact = level2.getCompact(block2);
+                final ByteCompactLeaf compact = level2.getCompact(block2);
                 if (compact == null) {
                     continue;
                 }
@@ -2245,7 +2242,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
                         recordPrevious(firstKey, block2, null, compact, offsets, count, true, scratch);
                     }
                 }
-                ObjectCompactLeaf remaining = compact;
+                ByteCompactLeaf remaining = compact;
                 for (int ri = 0; ri < ranges.size() && remaining != null; ri += 2) {
                     remaining = remaining.removeRange((int) (ranges.get(ri) & INDEX_MASK),
                             (int) (ranges.get(ri + 1) & INDEX_MASK), sortedThreshold);
@@ -2362,21 +2359,21 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
         private static final byte KIND_WHOLE = 1;
         private static final byte KIND_OFFSETS = 2;
 
-        private final ObjectAdaptiveSparseArraySource source;
+        private final ByteAdaptiveSparseSource source;
         /**
          * Whether the fill reads previous values, which it may read from current leaves that this cycle is changing.
          */
         private final boolean previous;
         private long maxKeyInCurrentLeaf = -1;
-        private Object[] block;
-        private ObjectCompactLeaf compact;
+        private byte[] block;
+        private ByteCompactLeaf compact;
         /** The previous values of the whole leaf, when the leaf was a full block with many changes. */
-        private Object[] prevCompleteCopy;
+        private byte[] prevCompleteCopy;
         /**
          * The previous values of the whole leaf, when it was compact or absent and a write replaced it, or else the
          * recorded offsets of the leaf, whose other offsets are unchanged; {@link #recordedWhole()} tells which.
          */
-        private ObjectCompactLeaf prevRecorded;
+        private ByteCompactLeaf prevRecorded;
         /** The bottom level of previous values and the position in it where {@link #prevRecorded} was found. */
         private Level2 prevLevel2;
         private int prevSlot;
@@ -2393,7 +2390,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
          * @param source the source to read
          * @param previous whether to read previous values
          */
-        private FillState(final ObjectAdaptiveSparseArraySource source, final boolean previous) {
+        private FillState(final ByteAdaptiveSparseSource source, final boolean previous) {
             this.source = source;
             this.previous = previous;
         }
@@ -2432,8 +2429,8 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
         private boolean readPrevious() {
             final Level0 prevRoot = source.prevRoot;
             final Level2 level2 = prevRoot == null ? null : getLevel2(prevRoot, maxKeyInCurrentLeaf);
-            ObjectCompactLeaf recorded = null;
-            Object[] completeCopy = null;
+            ByteCompactLeaf recorded = null;
+            byte[] completeCopy = null;
             int slot = -1;
             if (level2 != null) {
                 // as in getPrevValue, the compact leaf is read before the block
@@ -2442,7 +2439,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
                 if (recorded == null) {
                     // a marker of a whole leaf without the leaf is a whole leaf being recorded, which records nothing
                     // until the leaf is stored
-                    final Object[] prevBlock = level2.blockAt(slot);
+                    final byte[] prevBlock = level2.blockAt(slot);
                     completeCopy = prevBlock == WHOLE_LEAF ? null : prevBlock;
                 }
             }
@@ -2484,18 +2481,18 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
             return readPrevious();
         }
 
-        private Object get(final int offset) {
+        private byte get(final int offset) {
             if (block != null) {
                 return block[offset];
             }
-            return compact == null ? null : compact.get(offset);
+            return compact == null ? NULL_BYTE : compact.get(offset);
         }
 
         /**
          * @return the previous value at {@code offset}, as far as the previous values read for the current leaf show;
          *         the caller then checks for rows recorded while it was read
          */
-        private Object getPrev(final int offset) {
+        private byte getPrev(final int offset) {
             if (prevCompleteCopy != null) {
                 return prevCompleteCopy[offset];
             }
@@ -2505,7 +2502,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
                 }
                 if (recordedWhole()) {
                     // the previous values of the whole leaf, which held no value at the offset
-                    return null;
+                    return NULL_BYTE;
                 }
             }
             readCurrentForPrevious = true;
@@ -2517,7 +2514,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
          * ascending order, with their values.
          */
         private void fillKeys(
-                final WritableObjectChunk<Object, ? super Values> chunk,
+                final WritableByteChunk<? super Values> chunk,
                 final LongChunk<OrderedRowKeys> keys,
                 final int start,
                 final int end) {
@@ -2559,7 +2556,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
          * ascending order, with the previous values of the whole leaf.
          */
         private void fillWholeLeafKeys(
-                final WritableObjectChunk<Object, ? super Values> chunk,
+                final WritableByteChunk<? super Values> chunk,
                 final LongChunk<OrderedRowKeys> keys,
                 final int start,
                 final int end) {
@@ -2576,13 +2573,13 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
          * Fill {@code chunk} at {@link #destOffset} with the values of offsets {@code firstOffset} through
          * {@code firstOffset + length - 1}.
          */
-        private void fillRange(final WritableObjectChunk<Object, ? super Values> chunk, final int firstOffset, final int length) {
+        private void fillRange(final WritableByteChunk<? super Values> chunk, final int firstOffset, final int length) {
             if (holdsWholeLeaf()) {
                 fillWholeLeafRange(chunk, firstOffset, length);
                 return;
             }
             if (block != null) {
-                chunk.copyFromArray(block, firstOffset, destOffset, length);
+                chunk.copyFromTypedArray(block, firstOffset, destOffset, length);
             } else if (compact != null) {
                 compact.fillRange(firstOffset, firstOffset + length - 1, chunk, destOffset);
             } else {
@@ -2605,14 +2602,14 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
          * {@code firstOffset} through {@code firstOffset + length - 1}.
          */
         private void fillWholeLeafRange(
-                final WritableObjectChunk<Object, ? super Values> chunk,
+                final WritableByteChunk<? super Values> chunk,
                 final int firstOffset,
                 final int length) {
             if (prevCompleteCopy == null) {
                 prevRecorded.fillRange(firstOffset, firstOffset + length - 1, chunk, destOffset);
                 return;
             }
-            chunk.copyFromArray(prevCompleteCopy, firstOffset, destOffset, length);
+            chunk.copyFromTypedArray(prevCompleteCopy, firstOffset, destOffset, length);
         }
     }
 
@@ -2621,7 +2618,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
             @NotNull final FillContext context,
             @NotNull final WritableChunk<? super Values> dest,
             @NotNull final RowSequence rowSequence) {
-        fill(dest.asWritableObjectChunk(), rowSequence, false);
+        fill(dest.asWritableByteChunk(), rowSequence, false);
     }
 
     @Override
@@ -2629,14 +2626,14 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
             @NotNull final FillContext context,
             @NotNull final WritableChunk<? super Values> dest,
             @NotNull final RowSequence rowSequence) {
-        fill(dest.asWritableObjectChunk(), rowSequence, true);
+        fill(dest.asWritableByteChunk(), rowSequence, true);
     }
 
     /**
      * Fill {@code chunk} with the values of {@code rowSequence}, previous values if {@code previous}.
      */
     private void fill(
-            final WritableObjectChunk<Object, ? super Values> chunk,
+            final WritableByteChunk<? super Values> chunk,
             final RowSequence rowSequence,
             final boolean previous) {
         if (rowSequence.getAverageRunLengthEstimate() < USE_RANGES_AVERAGE_RUN_LENGTH) {
@@ -2647,7 +2644,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
     }
 
     private void fillByRanges(
-            final WritableObjectChunk<Object, ? super Values> chunk,
+            final WritableByteChunk<? super Values> chunk,
             final RowSequence rowSequence,
             final boolean previous) {
         final FillState state = new FillState(this, previous);
@@ -2675,7 +2672,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
      * is read in one pass over the leaf.
      */
     private void fillByKeys(
-            final WritableObjectChunk<Object, ? super Values> chunk,
+            final WritableByteChunk<? super Values> chunk,
             final RowSequence rowSequence,
             final boolean previous) {
         final FillState state = new FillState(this, previous);
@@ -2698,9 +2695,9 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
 
     // region getChunk
     @Override
-    public ObjectChunk<T, Values> getChunk(@NotNull final GetContext context, @NotNull final RowSequence rowSequence) {
+    public ByteChunk<Values> getChunk(@NotNull final GetContext context, @NotNull final RowSequence rowSequence) {
         if (rowSequence.isEmpty()) {
-            return ObjectChunk.getEmptyChunk();
+            return ByteChunk.getEmptyChunk();
         }
         final long firstKey = rowSequence.firstRowKey();
         final long lastKey = rowSequence.lastRowKey();
@@ -2716,17 +2713,17 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
                         (int) rowSequence.size());
             }
         }
-        return getChunkByFilling(context, rowSequence).asObjectChunk();
+        return getChunkByFilling(context, rowSequence).asByteChunk();
     }
 
     @Override
-    public ObjectChunk<T, Values> getPrevChunk(@NotNull final GetContext context, @NotNull final RowSequence rowSequence) {
+    public ByteChunk<Values> getPrevChunk(@NotNull final GetContext context, @NotNull final RowSequence rowSequence) {
         if (prevFlusher == null) {
             // a source that does not track previous values has only its current values
             return getChunk(context, rowSequence);
         }
         // a writer may change the current values while they are read, so they are copied rather than aliased
-        return getPrevChunkByFilling(context, rowSequence).asObjectChunk();
+        return getPrevChunkByFilling(context, rowSequence).asByteChunk();
     }
     // endregion getChunk
 
@@ -2735,7 +2732,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
             @NotNull final FillContext context,
             @NotNull final WritableChunk<? super Values> dest,
             @NotNull final LongChunk<? extends RowKeys> keys) {
-        fillUnordered(dest.asWritableObjectChunk(), keys, false);
+        fillUnordered(dest.asWritableByteChunk(), keys, false);
     }
 
     @Override
@@ -2743,14 +2740,14 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
             @NotNull final FillContext context,
             @NotNull final WritableChunk<? super Values> dest,
             @NotNull final LongChunk<? extends RowKeys> keys) {
-        fillUnordered(dest.asWritableObjectChunk(), keys, true);
+        fillUnordered(dest.asWritableByteChunk(), keys, true);
     }
 
     /**
      * Fill {@code chunk} with the values of {@code keys}, previous values if {@code previous}.
      */
     private void fillUnordered(
-            final WritableObjectChunk<Object, ? super Values> chunk,
+            final WritableByteChunk<? super Values> chunk,
             final LongChunk<? extends RowKeys> keys,
             final boolean previous) {
         final FillState state = new FillState(this, previous);
@@ -2759,7 +2756,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
         for (int ki = 0; ki < size; ++ki) {
             final long key = keys.get(ki);
             if (key == RowSequence.NULL_ROW_KEY) {
-                chunk.set(ki, null);
+                chunk.set(ki, NULL_BYTE);
                 continue;
             }
             final long leafKey = key & ~INDEX_MASK;
@@ -2785,7 +2782,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
      * its keys are read, rather than one for each key.
      */
     private void overlayChangedDuringRead(
-            final WritableObjectChunk<Object, ? super Values> chunk,
+            final WritableByteChunk<? super Values> chunk,
             final LongChunk<? extends RowKeys> keys) {
         VarHandle.acquireFence();
         final Level0 localPrevRoot = prevRoot;
@@ -2794,9 +2791,9 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
             return;
         }
         long currentLeafKey = -1;
-        ObjectCompactLeaf leaf = null;
-        ObjectCompactLeaf recorded = null;
-        Object[] completeCopy = null;
+        ByteCompactLeaf leaf = null;
+        ByteCompactLeaf recorded = null;
+        byte[] completeCopy = null;
         final int size = keys.size();
         for (int ki = 0; ki < size; ++ki) {
             final long key = keys.get(ki);
@@ -2813,9 +2810,9 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
                 if (prevLevel2 != null) {
                     // as in getPrevValue, the compact leaf is read before the block
                     final int slot = prevLevel2.slot(block2(key));
-                    final ObjectCompactLeaf compactLeaf = prevLevel2.compactAt(slot);
+                    final ByteCompactLeaf compactLeaf = prevLevel2.compactAt(slot);
                     VarHandle.loadLoadFence();
-                    final Object[] prevBlock = prevLevel2.blockAt(slot);
+                    final byte[] prevBlock = prevLevel2.blockAt(slot);
                     if (prevBlock == WHOLE_LEAF) {
                         // null if the whole leaf is still being recorded, which records nothing until it is stored
                         leaf = compactLeaf;
@@ -2875,7 +2872,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
         final AdaptiveFillFromContext fillFromContext = (AdaptiveFillFromContext) context;
         final LeafCursor leaves = leafCursor(rowSequence, fillFromContext.ranges, fillFromContext.keys);
         final int[] offsets = fillFromContext.offsets;
-        final ObjectChunk<Object, ? extends Values> values = src.asObjectChunk();
+        final ByteChunk<? extends Values> values = src.asByteChunk();
         final boolean trackPrevious = shouldTrackPrevious();
         final boolean alignedDivisions = writesAlignedDivisions();
         if (!writesPreparedRows()) {
@@ -2890,8 +2887,8 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
             final Level2 level2 = ensureLevel2(firstKey);
             final int block2 = block2(firstKey);
             final int slot = level2.slot(block2);
-            Object[] block = level2.blockAt(slot);
-            final ObjectCompactLeaf existing = block == null ? level2.compactAt(slot) : null;
+            byte[] block = level2.blockAt(slot);
+            final ByteCompactLeaf existing = block == null ? level2.compactAt(slot) : null;
             // a new leaf of more values than a compact leaf holds becomes a full block, which needs no offsets, and
             // previous values need them only to record offsets of a leaf
             if (trackPrevious || (block == null && (existing != null || count <= compactThreshold))) {
@@ -2913,9 +2910,9 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
                 setBlock(false, firstKey, level2, block);
             }
             if (block == null) {
-                final ObjectCompactLeaf target = makeRoomInLeaf(firstKey, level2, existing, absent);
+                final ByteCompactLeaf target = makeRoomInLeaf(firstKey, level2, existing, absent);
                 if (target != null) {
-                    final ObjectCompactLeaf written =
+                    final ByteCompactLeaf written =
                             target.putSorted(offsets, values, srcOffset, count, sortedThreshold);
                     if (written != existing) {
                         setCompact(false, firstKey, level2, written);
@@ -2978,7 +2975,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
             @NotNull final FillFromContext context,
             @NotNull final Chunk<? extends Values> src,
             @NotNull final LongChunk<RowKeys> keys) {
-        final ObjectChunk<Object, ? extends Values> values = src.asObjectChunk();
+        final ByteChunk<? extends Values> values = src.asByteChunk();
         final boolean trackPrevious = shouldTrackPrevious();
         final int size = keys.size();
         long currentLeafKey = -1;
@@ -2991,13 +2988,13 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
                 level2 = ensureLevel2(key);
                 block2 = block2(key);
                 currentLeafKey = leafKey;
-                final Object[] block = level2.getBlock(block2);
+                final byte[] block = level2.getBlock(block2);
                 if (block != null && values.isAlias(block)) {
                     throw new UnsupportedOperationException("Source chunk is an alias for target data");
                 }
             }
             final int offset = (int) (key & INDEX_MASK);
-            final Object[] block = level2.getBlock(block2);
+            final byte[] block = level2.getBlock(block2);
             if (block != null) {
                 if (trackPrevious) {
                     recordPrevious(key, block2, block, null, offset, false);
@@ -3005,7 +3002,7 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
                 block[offset] = values.get(ki);
             } else {
                 if (trackPrevious) {
-                    final ObjectCompactLeaf compact = level2.getCompact(block2);
+                    final ByteCompactLeaf compact = level2.getCompact(block2);
                     recordPrevious(key, block2, null, compact, offset, compact == null || !compact.contains(offset));
                 }
                 level2 = setInCompactLeaf(key, level2, offset, values.get(ki));
@@ -3020,5 +3017,18 @@ public class ObjectAdaptiveSparseArraySource<T> extends SparseArrayColumnSource<
     }
 
     // region reinterpretation
+    @Override
+    public <ALTERNATE_DATA_TYPE> boolean allowsReinterpret(@NotNull final Class<ALTERNATE_DATA_TYPE> alternateDataType) {
+        return alternateDataType == Boolean.class || super.allowsReinterpret(alternateDataType);
+    }
+
+    @SuppressWarnings("unchecked")
+    @Override
+    protected <ALTERNATE_DATA_TYPE> ColumnSource<ALTERNATE_DATA_TYPE> doReinterpret(@NotNull final Class<ALTERNATE_DATA_TYPE> alternateDataType) {
+        if (alternateDataType == Boolean.class) {
+            return (ColumnSource<ALTERNATE_DATA_TYPE>) new BooleanAdaptiveSparseSource(this);
+        }
+        return super.doReinterpret(alternateDataType);
+    }
     // endregion reinterpretation
 }

@@ -32,8 +32,8 @@ import java.util.Collection;
  * indexed by the high bits of the row key.
  * <p>
  * The page table and its blocks take one of two forms. {@link OneOrNSparseArrayColumnSource} allocates every block it
- * reaches in full. The adaptive sources, such as {@link DoubleAdaptiveSparseArraySource}, adapt each page table level
- * and leaf to the row keys it holds. {@link SparseMemoryColumnSourceFactory#USE_ADAPTIVE} chooses which form the static
+ * reaches in full. The adaptive sources, such as {@link DoubleAdaptiveSparseSource}, adapt each page table level and
+ * leaf to the row keys it holds. {@link SparseMemoryColumnSourceFactory#USE_ADAPTIVE} chooses which form the static
  * factory methods of this class make.
  * </p>
  * <p>
@@ -234,7 +234,7 @@ public abstract class SparseArrayColumnSource<T>
 
     public static SparseArrayColumnSource<Byte> getSparseMemoryColumnSource(byte[] data) {
         final SparseArrayColumnSource<Byte> result = USE_ADAPTIVE
-                ? ByteAdaptiveSparseArraySource.fullBlocks()
+                ? ByteAdaptiveSparseSource.fullBlocks()
                 : new ByteSparseArraySource();
         result.ensureCapacity(data.length);
         long i = 0;
@@ -246,7 +246,7 @@ public abstract class SparseArrayColumnSource<T>
 
     public static SparseArrayColumnSource<Character> getSparseMemoryColumnSource(char[] data) {
         final SparseArrayColumnSource<Character> result = USE_ADAPTIVE
-                ? CharacterAdaptiveSparseArraySource.fullBlocks()
+                ? CharacterAdaptiveSparseSource.fullBlocks()
                 : new CharacterSparseArraySource();
         result.ensureCapacity(data.length);
         long i = 0;
@@ -258,7 +258,7 @@ public abstract class SparseArrayColumnSource<T>
 
     public static SparseArrayColumnSource<Double> getSparseMemoryColumnSource(double[] data) {
         final SparseArrayColumnSource<Double> result = USE_ADAPTIVE
-                ? DoubleAdaptiveSparseArraySource.fullBlocks()
+                ? DoubleAdaptiveSparseSource.fullBlocks()
                 : new DoubleSparseArraySource();
         result.ensureCapacity(data.length);
         long i = 0;
@@ -270,7 +270,7 @@ public abstract class SparseArrayColumnSource<T>
 
     public static SparseArrayColumnSource<Float> getSparseMemoryColumnSource(float[] data) {
         final SparseArrayColumnSource<Float> result = USE_ADAPTIVE
-                ? FloatAdaptiveSparseArraySource.fullBlocks()
+                ? FloatAdaptiveSparseSource.fullBlocks()
                 : new FloatSparseArraySource();
         result.ensureCapacity(data.length);
         long i = 0;
@@ -282,7 +282,7 @@ public abstract class SparseArrayColumnSource<T>
 
     public static SparseArrayColumnSource<Integer> getSparseMemoryColumnSource(int[] data) {
         final SparseArrayColumnSource<Integer> result = USE_ADAPTIVE
-                ? IntegerAdaptiveSparseArraySource.fullBlocks()
+                ? IntegerAdaptiveSparseSource.fullBlocks()
                 : new IntegerSparseArraySource();
         result.ensureCapacity(data.length);
         long i = 0;
@@ -294,7 +294,7 @@ public abstract class SparseArrayColumnSource<T>
 
     public static SparseArrayColumnSource<Long> getSparseMemoryColumnSource(long[] data) {
         final SparseArrayColumnSource<Long> result = USE_ADAPTIVE
-                ? LongAdaptiveSparseArraySource.fullBlocks()
+                ? LongAdaptiveSparseSource.fullBlocks()
                 : new LongSparseArraySource();
         result.ensureCapacity(data.length);
         long i = 0;
@@ -306,7 +306,7 @@ public abstract class SparseArrayColumnSource<T>
 
     public static WritableColumnSource<Instant> getInstantMemoryColumnSource(long[] data) {
         final WritableColumnSource<Instant> result = USE_ADAPTIVE
-                ? new InstantAdaptiveSparseArraySource(LongAdaptiveSparseArraySource.fullBlocks())
+                ? new InstantAdaptiveSparseSource(LongAdaptiveSparseSource.fullBlocks())
                 : new InstantSparseArraySource();
         result.ensureCapacity(data.length);
         long i = 0;
@@ -318,7 +318,7 @@ public abstract class SparseArrayColumnSource<T>
 
     public static SparseArrayColumnSource<Short> getSparseMemoryColumnSource(short[] data) {
         final SparseArrayColumnSource<Short> result = USE_ADAPTIVE
-                ? ShortAdaptiveSparseArraySource.fullBlocks()
+                ? ShortAdaptiveSparseSource.fullBlocks()
                 : new ShortSparseArraySource();
         result.ensureCapacity(data.length);
         long i = 0;
@@ -344,27 +344,27 @@ public abstract class SparseArrayColumnSource<T>
             @Nullable Class<?> componentType) {
         final WritableColumnSource<?> result;
         if (type == byte.class || type == Byte.class) {
-            result = USE_ADAPTIVE ? ByteAdaptiveSparseArraySource.fullBlocks() : new ByteSparseArraySource();
+            result = USE_ADAPTIVE ? ByteAdaptiveSparseSource.fullBlocks() : new ByteSparseArraySource();
         } else if (type == char.class || type == Character.class) {
-            result = USE_ADAPTIVE ? CharacterAdaptiveSparseArraySource.fullBlocks() : new CharacterSparseArraySource();
+            result = USE_ADAPTIVE ? CharacterAdaptiveSparseSource.fullBlocks() : new CharacterSparseArraySource();
         } else if (type == double.class || type == Double.class) {
-            result = USE_ADAPTIVE ? DoubleAdaptiveSparseArraySource.fullBlocks() : new DoubleSparseArraySource();
+            result = USE_ADAPTIVE ? DoubleAdaptiveSparseSource.fullBlocks() : new DoubleSparseArraySource();
         } else if (type == float.class || type == Float.class) {
-            result = USE_ADAPTIVE ? FloatAdaptiveSparseArraySource.fullBlocks() : new FloatSparseArraySource();
+            result = USE_ADAPTIVE ? FloatAdaptiveSparseSource.fullBlocks() : new FloatSparseArraySource();
         } else if (type == int.class || type == Integer.class) {
-            result = USE_ADAPTIVE ? IntegerAdaptiveSparseArraySource.fullBlocks() : new IntegerSparseArraySource();
+            result = USE_ADAPTIVE ? IntegerAdaptiveSparseSource.fullBlocks() : new IntegerSparseArraySource();
         } else if (type == long.class || type == Long.class) {
-            result = USE_ADAPTIVE ? LongAdaptiveSparseArraySource.fullBlocks() : new LongSparseArraySource();
+            result = USE_ADAPTIVE ? LongAdaptiveSparseSource.fullBlocks() : new LongSparseArraySource();
         } else if (type == short.class || type == Short.class) {
-            result = USE_ADAPTIVE ? ShortAdaptiveSparseArraySource.fullBlocks() : new ShortSparseArraySource();
+            result = USE_ADAPTIVE ? ShortAdaptiveSparseSource.fullBlocks() : new ShortSparseArraySource();
         } else if (type == boolean.class || type == Boolean.class) {
-            result = USE_ADAPTIVE ? new BooleanAdaptiveSparseArraySource(ByteAdaptiveSparseArraySource.fullBlocks())
+            result = USE_ADAPTIVE ? new BooleanAdaptiveSparseSource(ByteAdaptiveSparseSource.fullBlocks())
                     : new BooleanSparseArraySource();
         } else if (type == Instant.class) {
-            result = USE_ADAPTIVE ? new InstantAdaptiveSparseArraySource(LongAdaptiveSparseArraySource.fullBlocks())
+            result = USE_ADAPTIVE ? new InstantAdaptiveSparseSource(LongAdaptiveSparseSource.fullBlocks())
                     : new InstantSparseArraySource();
         } else if (USE_ADAPTIVE) {
-            result = ObjectAdaptiveSparseArraySource.fullBlocks(type, componentType);
+            result = ObjectAdaptiveSparseSource.fullBlocks(type, componentType);
         } else if (componentType != null) {
             result = new ObjectSparseArraySource<>(type, componentType);
         } else {

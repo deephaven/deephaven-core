@@ -2,14 +2,13 @@
 // Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 // ****** AUTO-GENERATED CLASS - DO NOT EDIT MANUALLY
-// ****** Edit TestCharacterAdaptiveSparseArraySource and run "./gradlew replicateSourceAndChunkTests" to regenerate
+// ****** Edit TestCharacterAdaptiveSparseSource and run "./gradlew replicateSourceAndChunkTests" to regenerate
 //
 // @formatter:off
 package io.deephaven.engine.table.impl.sources;
 
-import io.deephaven.chunk.IntChunk;
+import io.deephaven.chunk.LongChunk;
 import io.deephaven.chunk.Chunk;
-import io.deephaven.chunk.WritableIntChunk;
 import io.deephaven.chunk.WritableLongChunk;
 import io.deephaven.chunk.attributes.Values;
 import io.deephaven.engine.context.ExecutionContext;
@@ -24,7 +23,7 @@ import io.deephaven.engine.table.ChunkSink;
 import io.deephaven.engine.table.ChunkSource;
 import io.deephaven.engine.testutil.ControlledUpdateGraph;
 import io.deephaven.util.mutable.MutableInt;
-import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import org.jetbrains.annotations.NotNull;
 import org.junit.Test;
 
@@ -47,32 +46,32 @@ import static io.deephaven.engine.table.impl.sources.sparse.SparseConstants.BLOC
 import static io.deephaven.engine.table.impl.sources.sparse.SparseConstants.BLOCK1_SIZE;
 import static io.deephaven.engine.table.impl.sources.sparse.SparseConstants.BLOCK2_SIZE;
 import static io.deephaven.engine.table.impl.sources.sparse.SparseConstants.BLOCK_SIZE;
-import static io.deephaven.util.QueryConstants.NULL_INT;
+import static io.deephaven.util.QueryConstants.NULL_LONG;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
-public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnSourceTest {
+public class TestLongAdaptiveSparseSource extends AbstractLongColumnSourceTest {
 
     /** Row keys near zero, spread over many leaves, and far away, so that each page table level holds many nodes. */
     private static final long[] KEY_REGION_STARTS = {0, 1L << 26, 1L << 41};
     private static final int KEY_REGION_SIZE = 40 * BLOCK_SIZE;
-    private static final int SORTED_THRESHOLD = IntegerAdaptiveSparseArraySource.DEFAULT_SORTED_THRESHOLD;
-    private static final int COMPACT_THRESHOLD = IntegerAdaptiveSparseArraySource.DEFAULT_COMPACT_THRESHOLD;
+    private static final int SORTED_THRESHOLD = LongAdaptiveSparseSource.DEFAULT_SORTED_THRESHOLD;
+    private static final int COMPACT_THRESHOLD = LongAdaptiveSparseSource.DEFAULT_COMPACT_THRESHOLD;
 
     /**
      * @return a source with the default thresholds, whose leaves may be compact
      */
     @NotNull
     @Override
-    IntegerAdaptiveSparseArraySource makeTestSource() {
-        return new IntegerAdaptiveSparseArraySource(SORTED_THRESHOLD, COMPACT_THRESHOLD);
+    LongAdaptiveSparseSource makeTestSource() {
+        return new LongAdaptiveSparseSource(SORTED_THRESHOLD, COMPACT_THRESHOLD);
     }
 
     @Test
     public void confirmAliasingForbidden() {
-        final IntegerAdaptiveSparseArraySource source = makeTestSource();
+        final LongAdaptiveSparseSource source = makeTestSource();
         final Random random = new Random(0);
         // a full leaf, which getChunk aliases
         for (int ii = 0; ii < BLOCK_SIZE; ++ii) {
@@ -100,12 +99,12 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
     @Override
     @Test
     public void testFillEmptyChunkWithPrev() {
-        final IntegerAdaptiveSparseArraySource source = makeTestSource();
+        final LongAdaptiveSparseSource source = makeTestSource();
         source.startTrackingPrevValues();
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         updateGraph.startCycleForUnitTests();
         try (final RowSet keys = RowSetFactory.empty();
-                final WritableIntChunk<Values> chunk = WritableIntChunk.makeWritableChunk(0);
+                final WritableLongChunk<Values> chunk = WritableLongChunk.makeWritableChunk(0);
                 final ChunkSink.FillFromContext context = source.makeFillFromContext(0)) {
             source.fillFromChunk(context, chunk, keys);
         }
@@ -121,17 +120,17 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
     public void testThresholds() {
         for (final int compactThreshold : new int[] {0, 1, 4, 64, BLOCK_SIZE}) {
             for (final int sortedThreshold : new int[] {1, 4, 16}) {
-                checkAgainstMap(new IntegerAdaptiveSparseArraySource(sortedThreshold, compactThreshold),
+                checkAgainstMap(new LongAdaptiveSparseSource(sortedThreshold, compactThreshold),
                         compactThreshold * 37 + sortedThreshold);
             }
         }
     }
 
-    private static int randomValue(final Random random) {
-        return (int) random.nextInt(1000);
+    private static long randomValue(final Random random) {
+        return (long) random.nextInt(1000);
     }
 
-    private static void checkValue(final String message, final int expected, final int actual) {
+    private static void checkValue(final String message, final long expected, final long actual) {
         if (expected != actual) {
             fail(message + ": expected " + expected + " but was " + actual);
         }
@@ -186,10 +185,10 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
         }
     }
 
-    private static void checkAgainstMap(final IntegerAdaptiveSparseArraySource source, final int seed) {
+    private static void checkAgainstMap(final LongAdaptiveSparseSource source, final int seed) {
         final Random random = new Random(seed);
-        final Long2IntOpenHashMap expected = new Long2IntOpenHashMap();
-        expected.defaultReturnValue(NULL_INT);
+        final Long2LongOpenHashMap expected = new Long2LongOpenHashMap();
+        expected.defaultReturnValue(NULL_LONG);
 
         for (int step = 0; step < 400; ++step) {
             applyRandomOperation(source, expected, random);
@@ -203,9 +202,9 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
     @Test
     public void testPreviousValues() {
         for (final int compactThreshold : new int[] {0, 4, 64,
-                IntegerAdaptiveSparseArraySource.DEFAULT_COMPACT_THRESHOLD}) {
+                LongAdaptiveSparseSource.DEFAULT_COMPACT_THRESHOLD}) {
             for (final int sortedThreshold : new int[] {1, 16}) {
-                checkPreviousValues(new IntegerAdaptiveSparseArraySource(sortedThreshold, compactThreshold),
+                checkPreviousValues(new LongAdaptiveSparseSource(sortedThreshold, compactThreshold),
                         compactThreshold * 37 + sortedThreshold);
             }
         }
@@ -215,15 +214,15 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
      * Apply random operations in update cycles, checking that previous values are the values at the start of each
      * cycle.
      */
-    private static void checkPreviousValues(final IntegerAdaptiveSparseArraySource source, final int seed) {
+    private static void checkPreviousValues(final LongAdaptiveSparseSource source, final int seed) {
         final Random random = new Random(seed);
-        final Long2IntOpenHashMap expected = new Long2IntOpenHashMap();
-        expected.defaultReturnValue(NULL_INT);
+        final Long2LongOpenHashMap expected = new Long2LongOpenHashMap();
+        expected.defaultReturnValue(NULL_LONG);
         source.startTrackingPrevValues();
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         for (int cycle = 0; cycle < 30; ++cycle) {
-            final Long2IntOpenHashMap expectedPrev = new Long2IntOpenHashMap(expected);
-            expectedPrev.defaultReturnValue(NULL_INT);
+            final Long2LongOpenHashMap expectedPrev = new Long2LongOpenHashMap(expected);
+            expectedPrev.defaultReturnValue(NULL_LONG);
             updateGraph.startCycleForUnitTests();
             final int operations = random.nextInt(15);
             for (int step = 0; step < operations; ++step) {
@@ -262,20 +261,20 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
         for (final int initialSize : new int[] {0, 4, 40, 400}) {
             for (int first = 0; first < CHANGES; ++first) {
                 for (int second = 0; second < CHANGES; ++second) {
-                    final IntegerAdaptiveSparseArraySource source = makeTestSource();
+                    final LongAdaptiveSparseSource source = makeTestSource();
                     source.startTrackingPrevValues();
-                    final Long2IntOpenHashMap expected = new Long2IntOpenHashMap();
-                    expected.defaultReturnValue(NULL_INT);
+                    final Long2LongOpenHashMap expected = new Long2LongOpenHashMap();
+                    expected.defaultReturnValue(NULL_LONG);
                     final MutableInt nextValue = new MutableInt(1);
                     updateGraph.runWithinUnitTestCycle(() -> {
                         for (int ii = 0; ii < initialSize; ++ii) {
-                            final int value = (int) nextValue.getAndIncrement();
+                            final long value = (long) nextValue.getAndIncrement();
                             source.set(ii * 3L, value);
                             expected.put(ii * 3L, value);
                         }
                     });
-                    final Long2IntOpenHashMap expectedPrev = new Long2IntOpenHashMap(expected);
-                    expectedPrev.defaultReturnValue(NULL_INT);
+                    final Long2LongOpenHashMap expectedPrev = new Long2LongOpenHashMap(expected);
+                    expectedPrev.defaultReturnValue(NULL_LONG);
                     final String message = "initialSize " + initialSize + ", changes " + first + ", " + second;
                     updateGraph.startCycleForUnitTests();
                     applyLeafChange(source, expected, first, nextValue);
@@ -301,20 +300,20 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
             for (final int modify : new int[] {MODIFY, MODIFY_CHUNK}) {
                 for (final boolean removeEachRow : new boolean[] {false, true}) {
                     for (final int add : new int[] {ADD, ADD_CHUNK, PROMOTE}) {
-                        final IntegerAdaptiveSparseArraySource source = makeTestSource();
+                        final LongAdaptiveSparseSource source = makeTestSource();
                         source.startTrackingPrevValues();
-                        final Long2IntOpenHashMap expected = new Long2IntOpenHashMap();
-                        expected.defaultReturnValue(NULL_INT);
+                        final Long2LongOpenHashMap expected = new Long2LongOpenHashMap();
+                        expected.defaultReturnValue(NULL_LONG);
                         final MutableInt nextValue = new MutableInt(1);
                         updateGraph.runWithinUnitTestCycle(() -> {
                             for (int ii = 0; ii < initialSize; ++ii) {
-                                final int value = (int) nextValue.getAndIncrement();
+                                final long value = (long) nextValue.getAndIncrement();
                                 source.set(ii * 3L, value);
                                 expected.put(ii * 3L, value);
                             }
                         });
-                        final Long2IntOpenHashMap expectedPrev = new Long2IntOpenHashMap(expected);
-                        expectedPrev.defaultReturnValue(NULL_INT);
+                        final Long2LongOpenHashMap expectedPrev = new Long2LongOpenHashMap(expected);
+                        expectedPrev.defaultReturnValue(NULL_LONG);
                         final String message = "initialSize " + initialSize + ", modify " + modify
                                 + ", removeEachRow " + removeEachRow + ", add " + add;
                         updateGraph.startCycleForUnitTests();
@@ -346,8 +345,8 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
      * new value from {@code nextValue}.
      */
     private static void applyLeafChange(
-            final IntegerAdaptiveSparseArraySource source,
-            final Long2IntOpenHashMap expected,
+            final LongAdaptiveSparseSource source,
+            final Long2LongOpenHashMap expected,
             final int change,
             final MutableInt nextValue) {
         switch (change) {
@@ -387,28 +386,28 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
     }
 
     private static void setRows(
-            final IntegerAdaptiveSparseArraySource source,
-            final Long2IntOpenHashMap expected,
+            final LongAdaptiveSparseSource source,
+            final Long2LongOpenHashMap expected,
             final MutableInt nextValue,
             final long... keys) {
         for (final long key : keys) {
-            final int value = (int) nextValue.getAndIncrement();
+            final long value = (long) nextValue.getAndIncrement();
             source.set(key, value);
             expected.put(key, value);
         }
     }
 
     private static void fillRows(
-            final IntegerAdaptiveSparseArraySource source,
-            final Long2IntOpenHashMap expected,
+            final LongAdaptiveSparseSource source,
+            final Long2LongOpenHashMap expected,
             final MutableInt nextValue,
             final long... keys) {
         try (final RowSet rows = RowSetFactory.fromKeys(keys);
-                final WritableIntChunk<Values> values = WritableIntChunk.makeWritableChunk(keys.length);
+                final WritableLongChunk<Values> values = WritableLongChunk.makeWritableChunk(keys.length);
                 final ChunkSink.FillFromContext context = source.makeFillFromContext(keys.length)) {
             final MutableInt position = new MutableInt(0);
             rows.forAllRowKeys(key -> {
-                final int value = (int) nextValue.getAndIncrement();
+                final long value = (long) nextValue.getAndIncrement();
                 values.set(position.getAndIncrement(), value);
                 expected.put(key, value);
             });
@@ -422,12 +421,12 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
      */
     private static void assertLeafMatches(
             final String message,
-            final IntegerAdaptiveSparseArraySource source,
-            final Long2IntOpenHashMap expected,
-            final Long2IntOpenHashMap expectedPrev) {
+            final LongAdaptiveSparseSource source,
+            final Long2LongOpenHashMap expected,
+            final Long2LongOpenHashMap expectedPrev) {
         for (long key = 0; key < BLOCK_SIZE; ++key) {
-            checkValue(message + ", key " + key, expected.get(key), source.getInt(key));
-            checkValue(message + ", previous key " + key, expectedPrev.get(key), source.getPrevInt(key));
+            checkValue(message + ", key " + key, expected.get(key), source.getLong(key));
+            checkValue(message + ", previous key " + key, expectedPrev.get(key), source.getPrevLong(key));
         }
         final RowSetBuilderSequential everyOther = RowSetFactory.builderSequential();
         for (long key = 0; key < BLOCK_SIZE; key += 2) {
@@ -435,7 +434,7 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
         }
         try (final RowSet all = RowSetFactory.fromRange(0, BLOCK_SIZE - 1);
                 final RowSet sparse = everyOther.build();
-                final WritableIntChunk<Values> values = WritableIntChunk.makeWritableChunk(BLOCK_SIZE);
+                final WritableLongChunk<Values> values = WritableLongChunk.makeWritableChunk(BLOCK_SIZE);
                 final WritableLongChunk<RowKeys> unorderedKeys = WritableLongChunk.makeWritableChunk(BLOCK_SIZE);
                 final ChunkSource.FillContext context = source.makeFillContext(BLOCK_SIZE)) {
             for (final RowSet rows : new RowSet[] {all, sparse}) {
@@ -461,8 +460,8 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
     public void testParallelPopulation() throws Exception {
         for (final Preparation preparation : Preparation.values()) {
             for (final int compactThreshold : new int[] {0, 4,
-                    IntegerAdaptiveSparseArraySource.DEFAULT_COMPACT_THRESHOLD}) {
-                checkParallelPopulation(new IntegerAdaptiveSparseArraySource(16, compactThreshold), preparation,
+                    LongAdaptiveSparseSource.DEFAULT_COMPACT_THRESHOLD}) {
+                checkParallelPopulation(new LongAdaptiveSparseSource(16, compactThreshold), preparation,
                         compactThreshold * 3 + preparation.ordinal());
             }
         }
@@ -497,26 +496,26 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
      * the current and previous values.
      */
     private static void checkParallelPopulation(
-            final IntegerAdaptiveSparseArraySource source,
+            final LongAdaptiveSparseSource source,
             final Preparation preparation,
             final int seed) throws Exception {
         final boolean aligned = preparation == Preparation.ALIGNED;
         final Random random = new Random(seed);
-        final Long2IntOpenHashMap expected = new Long2IntOpenHashMap();
-        expected.defaultReturnValue(NULL_INT);
+        final Long2LongOpenHashMap expected = new Long2LongOpenHashMap();
+        expected.defaultReturnValue(NULL_LONG);
         source.startTrackingPrevValues();
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         final ExecutorService executor = Executors.newFixedThreadPool(4);
         try {
             for (int cycle = 0; cycle < 20; ++cycle) {
-                final Long2IntOpenHashMap expectedPrev = new Long2IntOpenHashMap(expected);
-                expectedPrev.defaultReturnValue(NULL_INT);
+                final Long2LongOpenHashMap expectedPrev = new Long2LongOpenHashMap(expected);
+                expectedPrev.defaultReturnValue(NULL_LONG);
                 updateGraph.startCycleForUnitTests();
                 try (final RowSet rows = randomRowSetAcrossRegions(random, 4000)) {
-                    final int[] values = new int[rows.intSize()];
+                    final long[] values = new long[rows.intSize()];
                     final MutableInt position = new MutableInt(0);
                     rows.forAllRowKeys(key -> {
-                        final int value = randomValue(random);
+                        final long value = randomValue(random);
                         values[position.get()] = value;
                         position.increment();
                         expected.put(key, value);
@@ -577,24 +576,24 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
     public void testParallelPopulationOfSplitFullLeaves() throws Exception {
         final int threads = 4;
         final int leavesPerThread = 4;
-        final int rowsPerLeaf = IntegerAdaptiveSparseArraySource.DEFAULT_COMPACT_THRESHOLD + 72;
-        final int pieceSize = IntegerAdaptiveSparseArraySource.DEFAULT_COMPACT_THRESHOLD - 31;
+        final int rowsPerLeaf = LongAdaptiveSparseSource.DEFAULT_COMPACT_THRESHOLD + 72;
+        final int pieceSize = LongAdaptiveSparseSource.DEFAULT_COMPACT_THRESHOLD - 31;
         final ExecutorService executor = Executors.newFixedThreadPool(threads);
         try {
             for (int trial = 0; trial < 200; ++trial) {
                 final Random random = new Random(trial);
-                final IntegerAdaptiveSparseArraySource source = makeTestSource();
+                final LongAdaptiveSparseSource source = makeTestSource();
                 final RowSetBuilderSequential builder = RowSetFactory.builderSequential();
                 for (int leaf = 0; leaf < threads * leavesPerThread; ++leaf) {
                     builder.appendRange((long) leaf * BLOCK_SIZE, (long) leaf * BLOCK_SIZE + rowsPerLeaf - 1);
                 }
                 try (final RowSet rows = builder.build()) {
-                    final Long2IntOpenHashMap expected = new Long2IntOpenHashMap();
-                    expected.defaultReturnValue(NULL_INT);
-                    final int[] values = new int[rows.intSize()];
+                    final Long2LongOpenHashMap expected = new Long2LongOpenHashMap();
+                    expected.defaultReturnValue(NULL_LONG);
+                    final long[] values = new long[rows.intSize()];
                     final MutableInt position = new MutableInt(0);
                     rows.forAllRowKeys(key -> {
-                        final int value = randomValue(random);
+                        final long value = randomValue(random);
                         values[position.get()] = value;
                         position.increment();
                         expected.put(key, value);
@@ -629,15 +628,15 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
      * {@code pieceSize} rows at a time.
      */
     private static void fillDivision(
-            final IntegerAdaptiveSparseArraySource source,
+            final LongAdaptiveSparseSource source,
             final RowSet rows,
-            final int[] values,
+            final long[] values,
             final long start,
             final long end,
             final int pieceSize) {
         try (final RowSet division = rows.subSetByPositionRange(start, end);
                 final RowSequence.Iterator pieces = division.getRowSequenceIterator();
-                final WritableIntChunk<Values> chunk = WritableIntChunk.makeWritableChunk(pieceSize);
+                final WritableLongChunk<Values> chunk = WritableLongChunk.makeWritableChunk(pieceSize);
                 final ChunkSink.FillFromContext context = source.makeFillFromContext(pieceSize)) {
             int position = (int) start;
             while (pieces.hasMore()) {
@@ -652,7 +651,7 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
 
     @Test
     public void testClearBlocks() {
-        final IntegerAdaptiveSparseArraySource source = makeTestSource();
+        final LongAdaptiveSparseSource source = makeTestSource();
         source.startTrackingPrevValues();
         final Random random = new Random(0);
         // a full leaf, a bitmap leaf and a sorted leaf, in that order
@@ -662,7 +661,7 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
                 source.set(li * (long) BLOCK_SIZE + ii, randomValue(random));
             }
         }
-        final int liveValue = source.getInt(2L * BLOCK_SIZE);
+        final long liveValue = source.getLong(2L * BLOCK_SIZE);
         final long sizeBefore = source.estimateSize();
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         updateGraph.runWithinUnitTestCycle(() -> {
@@ -673,15 +672,15 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
             }
         });
         assertTrue(source.estimateSize() < sizeBefore);
-        checkValue("live", liveValue, source.getInt(2L * BLOCK_SIZE));
-        checkValue("cleared", NULL_INT, source.getInt(0));
-        checkValue("cleared", NULL_INT, source.getInt(BLOCK_SIZE));
+        checkValue("live", liveValue, source.getLong(2L * BLOCK_SIZE));
+        checkValue("cleared", NULL_LONG, source.getLong(0));
+        checkValue("cleared", NULL_LONG, source.getLong(BLOCK_SIZE));
     }
 
     @Test
     public void testClearNeverWrittenStructures() {
-        final IntegerAdaptiveSparseArraySource source = makeTestSource();
-        final int value = randomValue(new Random(0));
+        final LongAdaptiveSparseSource source = makeTestSource();
+        final long value = randomValue(new Random(0));
         source.set(0, value);
         source.startTrackingPrevValues();
         final long sizeBefore = source.estimateSize();
@@ -694,7 +693,7 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
             }
         });
         assertEquals(sizeBefore, source.estimateSize());
-        checkValue("live", value, source.getInt(0));
+        checkValue("live", value, source.getLong(0));
     }
 
     /**
@@ -703,13 +702,13 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
      */
     @Test
     public void testAppendAfterClearingRankedTopLevel() {
-        final IntegerAdaptiveSparseArraySource source = makeTestSource();
+        final LongAdaptiveSparseSource source = makeTestSource();
         final Random random = new Random(0);
-        final Long2IntOpenHashMap expected = new Long2IntOpenHashMap();
-        expected.defaultReturnValue(NULL_INT);
+        final Long2LongOpenHashMap expected = new Long2LongOpenHashMap();
+        expected.defaultReturnValue(NULL_LONG);
         // top level children too far apart for a window
         for (final long level1 : new long[] {0, 100, 200}) {
-            final int value = randomValue(random);
+            final long value = randomValue(random);
             source.set(level1 << BLOCK0_SHIFT, value);
             expected.put(level1 << BLOCK0_SHIFT, value);
         }
@@ -724,13 +723,13 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
             }
         });
         updateGraph.runWithinUnitTestCycle(() -> {
-            final int value = randomValue(random);
+            final long value = randomValue(random);
             source.set(300L << BLOCK0_SHIFT, value);
             expected.put(300L << BLOCK0_SHIFT, value);
         });
         for (final long level1 : new long[] {0, 100, 200, 300}) {
             checkValue("key " + (level1 << BLOCK0_SHIFT), expected.get(level1 << BLOCK0_SHIFT),
-                    source.getInt(level1 << BLOCK0_SHIFT));
+                    source.getLong(level1 << BLOCK0_SHIFT));
         }
     }
 
@@ -740,9 +739,9 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
     private static final class CheckedRows {
         private final int cycle;
         private final long[] keys;
-        private final int[] values;
+        private final long[] values;
 
-        private CheckedRows(final int cycle, final long[] keys, final int[] values) {
+        private CheckedRows(final int cycle, final long[] keys, final long[] values) {
             this.cycle = cycle;
             this.keys = keys;
             this.values = values;
@@ -758,26 +757,26 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
      */
     @Test
     public void testConcurrentPreviousReadsOfChangingLeaves() throws Exception {
-        final IntegerAdaptiveSparseArraySource source = makeTestSource();
+        final LongAdaptiveSparseSource source = makeTestSource();
         final Random random = new Random(0);
         final int leafCount = 16;
         // full blocks, of each of which each cycle changes more rows than a compact leaf of previous values records
         final int busyLeafCount = 16;
         final long busyLeavesStart = 4096L * BLOCK_SIZE;
-        final Long2IntOpenHashMap expected = new Long2IntOpenHashMap();
-        expected.defaultReturnValue(NULL_INT);
+        final Long2LongOpenHashMap expected = new Long2LongOpenHashMap();
+        expected.defaultReturnValue(NULL_LONG);
         for (int leaf = 0; leaf < leafCount; ++leaf) {
             final int count = 8 + random.nextInt(72);
             for (int ii = 0; ii < count; ++ii) {
                 final long key = (long) leaf * BLOCK_SIZE + random.nextInt(BLOCK_SIZE);
-                final int value = randomValue(random);
+                final long value = randomValue(random);
                 source.set(key, value);
                 expected.put(key, value);
             }
         }
         for (int ii = 0; ii < 400 * busyLeafCount; ++ii) {
             final long key = busyLeavesStart + random.nextInt(busyLeafCount * BLOCK_SIZE);
-            final int value = randomValue(random);
+            final long value = randomValue(random);
             source.set(key, value);
             expected.put(key, value);
         }
@@ -794,7 +793,7 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
         for (int ri = 0; ri < readerCount; ++ri) {
             final Random readerRandom = new Random(ri + 1);
             readerFutures.add(readers.submit(() -> {
-                try (final WritableIntChunk<Values> chunk = WritableIntChunk.makeWritableChunk(maxChunk);
+                try (final WritableLongChunk<Values> chunk = WritableLongChunk.makeWritableChunk(maxChunk);
                         final WritableLongChunk<RowKeys> unorderedKeys = WritableLongChunk.makeWritableChunk(maxChunk);
                         final ChunkSource.FillContext context = source.makeFillContext(maxChunk)) {
                     while (!done.get()) {
@@ -809,9 +808,9 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
                         try {
                             switch (readerRandom.nextInt(3)) {
                                 case 0: {
-                                    final int value = source.getPrevInt(rows.keys[first]);
+                                    final long value = source.getPrevLong(rows.keys[first]);
                                     if (value != rows.values[first]) {
-                                        problem = "getPrevInt key " + rows.keys[first] + ": expected "
+                                        problem = "getPrevLong key " + rows.keys[first] + ": expected "
                                                 + rows.values[first] + " but was " + value;
                                     }
                                     break;
@@ -894,7 +893,7 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
                 final CheckedRows checked;
                 try (final RowSet keys = checkedBuilder.build()) {
                     final long[] keyArray = new long[keys.intSize()];
-                    final int[] values = new int[keyArray.length];
+                    final long[] values = new long[keyArray.length];
                     final MutableInt position = new MutableInt(0);
                     keys.forAllRowKeys(key -> {
                         keyArray[position.get()] = key;
@@ -916,13 +915,13 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
                             source.setNull(removed);
                             removed.forAllRowKeys(expected::remove);
                             final RowSet added = addedByRound.get(round);
-                            try (final WritableIntChunk<Values> chunk =
-                                    WritableIntChunk.makeWritableChunk(added.intSize());
+                            try (final WritableLongChunk<Values> chunk =
+                                    WritableLongChunk.makeWritableChunk(added.intSize());
                                     final ChunkSink.FillFromContext context =
                                             source.makeFillFromContext(added.intSize())) {
                                 final MutableInt position = new MutableInt(0);
                                 added.forAllRowKeys(key -> {
-                                    final int value = randomValue(random);
+                                    final long value = randomValue(random);
                                     chunk.set(position.getAndIncrement(), value);
                                     expected.put(key, value);
                                 });
@@ -944,7 +943,7 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
             readers.shutdown();
         }
         assertNull(failure.get());
-        expected.forEach((key, value) -> checkValue("key " + key, value, source.getInt(key)));
+        expected.forEach((key, value) -> checkValue("key " + key, value, source.getLong(key)));
     }
 
     /**
@@ -957,7 +956,7 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
             final CheckedRows rows,
             final int first,
             final int count,
-            final IntChunk<? extends Values> chunk,
+            final LongChunk<? extends Values> chunk,
             final boolean reversed) {
         for (int ii = 0; ii < count; ++ii) {
             final int index = reversed ? first + count - 1 - ii : first + ii;
@@ -1063,10 +1062,10 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
      * the leaves already held, then release some of those, checking current and previous values throughout.
      */
     private void checkManyChildren(final List<Long> leafStarts) {
-        final IntegerAdaptiveSparseArraySource source = makeTestSource();
+        final LongAdaptiveSparseSource source = makeTestSource();
         final Random random = new Random(0);
-        final Long2IntOpenHashMap expected = new Long2IntOpenHashMap();
-        expected.defaultReturnValue(NULL_INT);
+        final Long2LongOpenHashMap expected = new Long2LongOpenHashMap();
+        expected.defaultReturnValue(NULL_LONG);
         final List<Long> leaves = new ArrayList<>(leafStarts);
         Collections.shuffle(leaves, random);
         final List<Long> firstLeaves = leaves.subList(0, leaves.size() / 3);
@@ -1079,8 +1078,8 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         // release every other leaf written so far
         updateGraph.runWithinUnitTestCycle(() -> {
-            final Long2IntOpenHashMap previous = new Long2IntOpenHashMap(expected);
-            previous.defaultReturnValue(NULL_INT);
+            final Long2LongOpenHashMap previous = new Long2LongOpenHashMap(expected);
+            previous.defaultReturnValue(NULL_LONG);
             releaseLeaves(source, expected, firstLeaves, 2);
             checkLeaves(source, expected, previous);
         });
@@ -1089,11 +1088,11 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
         // write the remaining leaves, past the number at which a level indexes its children by child index, and change
         // a value in each leaf already held
         updateGraph.runWithinUnitTestCycle(() -> {
-            final Long2IntOpenHashMap previous = new Long2IntOpenHashMap(expected);
-            previous.defaultReturnValue(NULL_INT);
+            final Long2LongOpenHashMap previous = new Long2LongOpenHashMap(expected);
+            previous.defaultReturnValue(NULL_LONG);
             for (final long key : previous.keySet().toLongArray()) {
                 if ((key & (BLOCK_SIZE - 1)) == 0) {
-                    final int value = randomValue(random);
+                    final long value = randomValue(random);
                     source.set(key, value);
                     expected.put(key, value);
                 }
@@ -1105,8 +1104,8 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
 
         // release some of the later leaves
         updateGraph.runWithinUnitTestCycle(() -> {
-            final Long2IntOpenHashMap previous = new Long2IntOpenHashMap(expected);
-            previous.defaultReturnValue(NULL_INT);
+            final Long2LongOpenHashMap previous = new Long2LongOpenHashMap(expected);
+            previous.defaultReturnValue(NULL_LONG);
             releaseLeaves(source, expected, laterLeaves, 3);
             checkLeaves(source, expected, previous);
         });
@@ -1118,8 +1117,8 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
      * release the structures that hold no remaining row.
      */
     private static void releaseLeaves(
-            final IntegerAdaptiveSparseArraySource source,
-            final Long2IntOpenHashMap expected,
+            final LongAdaptiveSparseSource source,
+            final Long2LongOpenHashMap expected,
             final List<Long> leafStarts,
             final int step) {
         final RowSetBuilderRandom removedBuilder = RowSetFactory.builderRandom();
@@ -1141,8 +1140,8 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
      * values in most leaves, more in some, and every value in a few.
      */
     private static void writeLeavesInChunks(
-            final IntegerAdaptiveSparseArraySource source,
-            final Long2IntOpenHashMap expected,
+            final LongAdaptiveSparseSource source,
+            final Long2LongOpenHashMap expected,
             final Random random,
             final List<Long> leafStarts) {
         int next = 0;
@@ -1159,11 +1158,11 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
                 builder.addKey(leafStart);
             }
             try (final RowSet keys = builder.build();
-                    final WritableIntChunk<Values> values = WritableIntChunk.makeWritableChunk(keys.intSize());
+                    final WritableLongChunk<Values> values = WritableLongChunk.makeWritableChunk(keys.intSize());
                     final ChunkSink.FillFromContext context = source.makeFillFromContext(keys.intSize())) {
                 final MutableInt position = new MutableInt(0);
                 keys.forAllRowKeys(key -> {
-                    final int value = randomValue(random);
+                    final long value = randomValue(random);
                     values.set(position.getAndIncrement(), value);
                     expected.put(key, value);
                 });
@@ -1178,18 +1177,18 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
      * {@code source}, one at a time and in a chunk.
      */
     private static void checkLeaves(
-            final IntegerAdaptiveSparseArraySource source,
-            final Long2IntOpenHashMap current,
-            final Long2IntOpenHashMap previous) {
+            final LongAdaptiveSparseSource source,
+            final Long2LongOpenHashMap current,
+            final Long2LongOpenHashMap previous) {
         final RowSetBuilderRandom builder = RowSetFactory.builderRandom();
         current.keySet().forEach(builder::addKey);
         previous.keySet().forEach(builder::addKey);
         try (final RowSet keys = builder.build();
-                final WritableIntChunk<Values> values = WritableIntChunk.makeWritableChunk(keys.intSize());
+                final WritableLongChunk<Values> values = WritableLongChunk.makeWritableChunk(keys.intSize());
                 final ChunkSource.FillContext context = source.makeFillContext(keys.intSize())) {
             keys.forAllRowKeys(key -> {
-                checkValue("key " + key, current.get(key), source.getInt(key));
-                checkValue("prev key " + key, previous.get(key), source.getPrevInt(key));
+                checkValue("key " + key, current.get(key), source.getLong(key));
+                checkValue("prev key " + key, previous.get(key), source.getPrevLong(key));
             });
             source.fillChunk(context, values, keys);
             final MutableInt position = new MutableInt(0);
@@ -1203,13 +1202,13 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
     }
 
     private static void applyRandomOperation(
-            final IntegerAdaptiveSparseArraySource source,
-            final Long2IntOpenHashMap expected,
+            final LongAdaptiveSparseSource source,
+            final Long2LongOpenHashMap expected,
             final Random random) {
         switch (random.nextInt(6)) {
             case 0: {
                 final long key = randomKey(random);
-                final int value = randomValue(random);
+                final long value = randomValue(random);
                 source.set(key, value);
                 expected.put(key, value);
                 break;
@@ -1236,17 +1235,17 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
                         break;
                     }
                     source.shift(keys, delta);
-                    final Long2IntOpenHashMap shifted = new Long2IntOpenHashMap();
-                    shifted.defaultReturnValue(NULL_INT);
+                    final Long2LongOpenHashMap shifted = new Long2LongOpenHashMap();
+                    shifted.defaultReturnValue(NULL_LONG);
                     keys.forAllRowKeys(key -> {
                         if (expected.containsKey(key)) {
                             shifted.put(key + delta, expected.remove(key));
                         } else {
-                            shifted.put(key + delta, NULL_INT);
+                            shifted.put(key + delta, NULL_LONG);
                         }
                     });
                     shifted.forEach((key, value) -> {
-                        if (value == NULL_INT) {
+                        if (value == NULL_LONG) {
                             expected.remove((long) key);
                         } else {
                             expected.put((long) key, value);
@@ -1257,12 +1256,12 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
             }
             case 4: {
                 try (final RowSet keys = randomRowSet(random, 3000);
-                        final WritableIntChunk<Values> values =
-                                WritableIntChunk.makeWritableChunk(keys.intSize());
+                        final WritableLongChunk<Values> values =
+                                WritableLongChunk.makeWritableChunk(keys.intSize());
                         final ChunkSink.FillFromContext context = source.makeFillFromContext(keys.intSize())) {
                     final MutableInt position = new MutableInt(0);
                     keys.forAllRowKeys(key -> {
-                        final int value = randomValue(random);
+                        final long value = randomValue(random);
                         values.set(position.getAndIncrement(), value);
                         expected.put(key, value);
                     });
@@ -1273,11 +1272,11 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
             default: {
                 final int count = 1 + random.nextInt(200);
                 try (final WritableLongChunk<RowKeys> keys = WritableLongChunk.makeWritableChunk(count);
-                        final WritableIntChunk<Values> values = WritableIntChunk.makeWritableChunk(count);
+                        final WritableLongChunk<Values> values = WritableLongChunk.makeWritableChunk(count);
                         final ChunkSink.FillFromContext context = source.makeFillFromContext(count)) {
                     for (int ii = 0; ii < count; ++ii) {
                         final long key = randomKey(random);
-                        final int value = randomValue(random);
+                        final long value = randomValue(random);
                         keys.set(ii, key);
                         values.set(ii, value);
                         expected.put(key, value);
@@ -1293,21 +1292,21 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
      * through each way of reading them.
      */
     private static void assertMatches(
-            final IntegerAdaptiveSparseArraySource source,
-            final Long2IntOpenHashMap expected,
+            final LongAdaptiveSparseSource source,
+            final Long2LongOpenHashMap expected,
             final Random random,
             final boolean usePrev) {
         for (int ii = 0; ii < 500; ++ii) {
             final long key = randomKey(random);
-            checkValue("key " + key, expected.get(key), usePrev ? source.getPrevInt(key) : source.getInt(key));
+            checkValue("key " + key, expected.get(key), usePrev ? source.getPrevLong(key) : source.getLong(key));
         }
         for (final long key : expected.keySet()) {
-            checkValue("key " + key, expected.get(key), usePrev ? source.getPrevInt(key) : source.getInt(key));
+            checkValue("key " + key, expected.get(key), usePrev ? source.getPrevLong(key) : source.getLong(key));
         }
 
         // a row set with runs takes the by-ranges path, and one of single keys the by-keys path
         try (final RowSet keys = randomRowSet(random, 5000);
-                final WritableIntChunk<Values> values = WritableIntChunk.makeWritableChunk(keys.intSize());
+                final WritableLongChunk<Values> values = WritableLongChunk.makeWritableChunk(keys.intSize());
                 final ChunkSource.FillContext context = source.makeFillContext(keys.intSize())) {
             if (usePrev) {
                 source.fillPrevChunk(context, values, keys);
@@ -1320,7 +1319,7 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
                     key -> checkValue("key " + key, expected.get(key), values.get(position.getAndIncrement())));
         }
         try (final RowSet keys = RowSetFactory.fromKeys(expected.keySet().toLongArray());
-                final WritableIntChunk<Values> values = WritableIntChunk.makeWritableChunk(keys.intSize());
+                final WritableLongChunk<Values> values = WritableLongChunk.makeWritableChunk(keys.intSize());
                 final ChunkSource.FillContext context = source.makeFillContext(keys.intSize())) {
             if (usePrev) {
                 source.fillPrevChunk(context, values, keys);
@@ -1335,8 +1334,8 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
         final long leafStart = randomKey(random) & ~(BLOCK_SIZE - 1L);
         try (final RowSet keys = RowSetFactory.fromRange(leafStart + 10, leafStart + 500);
                 final ChunkSource.GetContext context = source.makeGetContext(keys.intSize())) {
-            final IntChunk<? extends Values> values =
-                    (usePrev ? source.getPrevChunk(context, keys) : source.getChunk(context, keys)).asIntChunk();
+            final LongChunk<? extends Values> values =
+                    (usePrev ? source.getPrevChunk(context, keys) : source.getChunk(context, keys)).asLongChunk();
             final MutableInt position = new MutableInt(0);
             keys.forAllRowKeys(
                     key -> checkValue("key " + key, expected.get(key), values.get(position.getAndIncrement())));
@@ -1344,7 +1343,7 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
 
         final int count = 300;
         try (final WritableLongChunk<RowKeys> keys = WritableLongChunk.makeWritableChunk(count);
-                final WritableIntChunk<Values> values = WritableIntChunk.makeWritableChunk(count);
+                final WritableLongChunk<Values> values = WritableLongChunk.makeWritableChunk(count);
                 final ChunkSource.FillContext context = source.makeFillContext(count)) {
             for (int ii = 0; ii < count; ++ii) {
                 keys.set(ii, random.nextInt(10) == 0 ? RowSequence.NULL_ROW_KEY : randomKey(random));
@@ -1357,7 +1356,7 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
             }
             for (int ii = 0; ii < count; ++ii) {
                 final long key = keys.get(ii);
-                final int value = key == RowSequence.NULL_ROW_KEY ? NULL_INT : expected.get(key);
+                final long value = key == RowSequence.NULL_ROW_KEY ? NULL_LONG : expected.get(key);
                 checkValue("key " + key, value, values.get(ii));
             }
         }
@@ -1390,7 +1389,7 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
         WritableRowSet keys = keysBuilder.build();
         assertTrue(keys.size() > 4096);
 
-        final IntegerAdaptiveSparseArraySource source = makeTestSource();
+        final LongAdaptiveSparseSource source = makeTestSource();
         keys.forAllRowKeys(key -> source.set(key, randomValue(random)));
         final long beforeWindow = windowStart - 5;
         final long afterWindow = windowStart + windowSize + 5;
@@ -1443,7 +1442,7 @@ public class TestIntegerAdaptiveSparseArraySource extends AbstractIntegerColumnS
 
     private void checkShiftAtMaxRowKey(final int runLength) {
         final long firstKey = Long.MAX_VALUE - runLength + 1;
-        final IntegerAdaptiveSparseArraySource source = makeTestSource();
+        final LongAdaptiveSparseSource source = makeTestSource();
         final Random random = new Random(0);
         for (int ii = 0; ii < runLength; ++ii) {
             source.set(firstKey + ii, randomValue(random));

@@ -14,20 +14,20 @@ import java.time.ZonedDateTime;
 /**
  * Array-backed ColumnSource for {@link ZonedDateTime}s. Allows reinterpretation as long.
  */
-public class ZonedDateTimeAdaptiveSparseArraySource extends NanosBasedTimeAdaptiveSparseArraySource<ZonedDateTime>
+public class ZonedDateTimeAdaptiveSparseSource extends NanosBasedTimeAdaptiveSparseSource<ZonedDateTime>
         implements MutableColumnSourceGetDefaults.ForObject<ZonedDateTime>, ConvertibleTimeSource.Zoned {
     private final ZoneId zone;
 
-    public ZonedDateTimeAdaptiveSparseArraySource(@NotNull final String zone) {
+    public ZonedDateTimeAdaptiveSparseSource(@NotNull final String zone) {
         this(ZoneId.of(zone));
     }
 
-    public ZonedDateTimeAdaptiveSparseArraySource(@NotNull final ZoneId zone) {
-        this(zone, new LongAdaptiveSparseArraySource());
+    public ZonedDateTimeAdaptiveSparseSource(@NotNull final ZoneId zone) {
+        this(zone, new LongAdaptiveSparseSource());
     }
 
-    public ZonedDateTimeAdaptiveSparseArraySource(@NotNull final ZoneId zone,
-            @NotNull final LongAdaptiveSparseArraySource nanoSource) {
+    public ZonedDateTimeAdaptiveSparseSource(@NotNull final ZoneId zone,
+            @NotNull final LongAdaptiveSparseSource nanoSource) {
         super(ZonedDateTime.class, nanoSource);
         this.zone = zone;
     }
@@ -48,7 +48,7 @@ public class ZonedDateTimeAdaptiveSparseArraySource extends NanosBasedTimeAdapti
             return this;
         }
 
-        return new ZonedDateTimeAdaptiveSparseArraySource(zone, this.nanoSource);
+        return new ZonedDateTimeAdaptiveSparseSource(zone, this.nanoSource);
     }
 
     @Override

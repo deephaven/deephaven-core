@@ -23,8 +23,8 @@ import io.deephaven.engine.rowset.*;
 import io.deephaven.engine.table.*;
 import io.deephaven.engine.table.impl.select.*;
 import io.deephaven.engine.table.impl.sources.InMemoryColumnSource;
-import io.deephaven.engine.table.impl.sources.IntegerAdaptiveSparseArraySource;
-import io.deephaven.engine.table.impl.sources.LongAdaptiveSparseArraySource;
+import io.deephaven.engine.table.impl.sources.IntegerAdaptiveSparseSource;
+import io.deephaven.engine.table.impl.sources.LongAdaptiveSparseSource;
 import io.deephaven.engine.table.impl.sources.LongSparseArraySource;
 import io.deephaven.engine.table.impl.sources.RedirectedColumnSource;
 import io.deephaven.engine.table.impl.sources.SparseArrayColumnSource;
@@ -1100,7 +1100,7 @@ public class QueryTableSelectUpdateTest {
         assertSame(selected.getColumnSource("Value"), selected2.getColumnSource("Value"));
         assertNotSame(withUpdateView.getColumnSource("Value2"), selected2.getColumnSource("Value2"));
         final Class<?> expectedSourceClass = SparseMemoryColumnSourceFactory.USE_ADAPTIVE
-                ? LongAdaptiveSparseArraySource.class
+                ? LongAdaptiveSparseSource.class
                 : LongSparseArraySource.class;
         assertTrue(expectedSourceClass.isInstance(selected2.getColumnSource("Value2")));
 
@@ -1341,7 +1341,7 @@ public class QueryTableSelectUpdateTest {
 
     @Test
     public void testAppendOnlySelect() {
-        final IntegerAdaptiveSparseArraySource aSource = new IntegerAdaptiveSparseArraySource();
+        final IntegerAdaptiveSparseSource aSource = new IntegerAdaptiveSparseSource();
         aSource.ensureCapacity(31);
         aSource.set(10, 1);
         aSource.set(20, 2);

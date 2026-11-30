@@ -2,7 +2,7 @@
 // Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 // ****** AUTO-GENERATED CLASS - DO NOT EDIT MANUALLY
-// ****** Edit CharacterAdaptiveSparseArraySource and run "./gradlew replicateSourcesAndChunks" to regenerate
+// ****** Edit CharacterAdaptiveSparseSource and run "./gradlew replicateSourcesAndChunks" to regenerate
 //
 // @formatter:off
 package io.deephaven.engine.table.impl.sources;
@@ -92,7 +92,7 @@ import static io.deephaven.util.type.TypeUtils.unbox;
  * also builds each leaf with every offset to be written, holding null, and records the previous values, so that writers
  * only store values.
  */
-public class IntegerAdaptiveSparseArraySource extends SparseArrayColumnSource<Integer>
+public class IntegerAdaptiveSparseSource extends SparseArrayColumnSource<Integer>
         implements MutableColumnSourceGetDefaults.ForInt /* MIXIN_IMPLS */ {
 
     /** The largest number of values a sorted leaf holds. */
@@ -144,7 +144,7 @@ public class IntegerAdaptiveSparseArraySource extends SparseArrayColumnSource<In
      * Commits the previous values at the end of each cycle in which a value changed; null when not tracking previous
      * values.
      */
-    private transient UpdateCommitter<IntegerAdaptiveSparseArraySource> prevFlusher;
+    private transient UpdateCommitter<IntegerAdaptiveSparseSource> prevFlusher;
     /**
      * The previous values recorded this cycle, or null if none have been recorded.
      */
@@ -177,15 +177,15 @@ public class IntegerAdaptiveSparseArraySource extends SparseArrayColumnSource<In
     /**
      * Make a source with the default thresholds, whose leaves may be compact.
      */
-    public IntegerAdaptiveSparseArraySource() {
+    public IntegerAdaptiveSparseSource() {
         this(DEFAULT_SORTED_THRESHOLD, DEFAULT_COMPACT_THRESHOLD);
     }
 
     /**
      * @return a source whose leaves are all full blocks
      */
-    public static IntegerAdaptiveSparseArraySource fullBlocks() {
-        return new IntegerAdaptiveSparseArraySource(DEFAULT_SORTED_THRESHOLD, 0);
+    public static IntegerAdaptiveSparseSource fullBlocks() {
+        return new IntegerAdaptiveSparseSource(DEFAULT_SORTED_THRESHOLD, 0);
     }
 
     /**
@@ -193,7 +193,7 @@ public class IntegerAdaptiveSparseArraySource extends SparseArrayColumnSource<In
      * @param compactThreshold the largest number of values a sorted or bitmap leaf holds, from 0, when every leaf is a
      *        full block, to the block size
      */
-    public IntegerAdaptiveSparseArraySource(final int sortedThreshold, final int compactThreshold) {
+    public IntegerAdaptiveSparseSource(final int sortedThreshold, final int compactThreshold) {
         super(int.class);
         this.sortedThreshold = checkSortedThreshold(sortedThreshold, compactThreshold);
         this.compactThreshold = compactThreshold;
@@ -1945,7 +1945,7 @@ public class IntegerAdaptiveSparseArraySource extends SparseArrayColumnSource<In
             throw new IllegalStateException(
                     "Can't call startTrackingPrevValues() twice: " + getClass().getCanonicalName());
         }
-        prevFlusher = new UpdateCommitter<>(this, updateGraph, IntegerAdaptiveSparseArraySource::commitUpdates);
+        prevFlusher = new UpdateCommitter<>(this, updateGraph, IntegerAdaptiveSparseSource::commitUpdates);
     }
 
     private void commitUpdates() {
@@ -2357,7 +2357,7 @@ public class IntegerAdaptiveSparseArraySource extends SparseArrayColumnSource<In
         private static final byte KIND_WHOLE = 1;
         private static final byte KIND_OFFSETS = 2;
 
-        private final IntegerAdaptiveSparseArraySource source;
+        private final IntegerAdaptiveSparseSource source;
         /**
          * Whether the fill reads previous values, which it may read from current leaves that this cycle is changing.
          */
@@ -2388,7 +2388,7 @@ public class IntegerAdaptiveSparseArraySource extends SparseArrayColumnSource<In
          * @param source the source to read
          * @param previous whether to read previous values
          */
-        private FillState(final IntegerAdaptiveSparseArraySource source, final boolean previous) {
+        private FillState(final IntegerAdaptiveSparseSource source, final boolean previous) {
             this.source = source;
             this.previous = previous;
         }

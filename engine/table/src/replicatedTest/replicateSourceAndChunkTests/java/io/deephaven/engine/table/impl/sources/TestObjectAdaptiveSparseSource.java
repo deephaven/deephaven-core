@@ -2,14 +2,14 @@
 // Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 // ****** AUTO-GENERATED CLASS - DO NOT EDIT MANUALLY
-// ****** Edit TestCharacterAdaptiveSparseArraySource and run "./gradlew replicateSourceAndChunkTests" to regenerate
+// ****** Edit TestCharacterAdaptiveSparseSource and run "./gradlew replicateSourceAndChunkTests" to regenerate
 //
 // @formatter:off
 package io.deephaven.engine.table.impl.sources;
 
-import io.deephaven.chunk.ByteChunk;
+import io.deephaven.chunk.ObjectChunk;
 import io.deephaven.chunk.Chunk;
-import io.deephaven.chunk.WritableByteChunk;
+import io.deephaven.chunk.WritableObjectChunk;
 import io.deephaven.chunk.WritableLongChunk;
 import io.deephaven.chunk.attributes.Values;
 import io.deephaven.engine.context.ExecutionContext;
@@ -24,7 +24,7 @@ import io.deephaven.engine.table.ChunkSink;
 import io.deephaven.engine.table.ChunkSource;
 import io.deephaven.engine.testutil.ControlledUpdateGraph;
 import io.deephaven.util.mutable.MutableInt;
-import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import org.jetbrains.annotations.NotNull;
 import org.junit.Test;
 
@@ -47,32 +47,31 @@ import static io.deephaven.engine.table.impl.sources.sparse.SparseConstants.BLOC
 import static io.deephaven.engine.table.impl.sources.sparse.SparseConstants.BLOCK1_SIZE;
 import static io.deephaven.engine.table.impl.sources.sparse.SparseConstants.BLOCK2_SIZE;
 import static io.deephaven.engine.table.impl.sources.sparse.SparseConstants.BLOCK_SIZE;
-import static io.deephaven.util.QueryConstants.NULL_BYTE;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
-public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceTest {
+public class TestObjectAdaptiveSparseSource extends AbstractObjectColumnSourceTest {
 
     /** Row keys near zero, spread over many leaves, and far away, so that each page table level holds many nodes. */
     private static final long[] KEY_REGION_STARTS = {0, 1L << 26, 1L << 41};
     private static final int KEY_REGION_SIZE = 40 * BLOCK_SIZE;
-    private static final int SORTED_THRESHOLD = ByteAdaptiveSparseArraySource.DEFAULT_SORTED_THRESHOLD;
-    private static final int COMPACT_THRESHOLD = ByteAdaptiveSparseArraySource.DEFAULT_COMPACT_THRESHOLD;
+    private static final int SORTED_THRESHOLD = ObjectAdaptiveSparseSource.DEFAULT_SORTED_THRESHOLD;
+    private static final int COMPACT_THRESHOLD = ObjectAdaptiveSparseSource.DEFAULT_COMPACT_THRESHOLD;
 
     /**
      * @return a source with the default thresholds, whose leaves may be compact
      */
     @NotNull
     @Override
-    ByteAdaptiveSparseArraySource makeTestSource() {
-        return new ByteAdaptiveSparseArraySource(SORTED_THRESHOLD, COMPACT_THRESHOLD);
+    ObjectAdaptiveSparseSource<Object> makeTestSource() {
+        return new ObjectAdaptiveSparseSource<>(Object.class, null, SORTED_THRESHOLD, COMPACT_THRESHOLD);
     }
 
     @Test
     public void confirmAliasingForbidden() {
-        final ByteAdaptiveSparseArraySource source = makeTestSource();
+        final ObjectAdaptiveSparseSource<Object> source = makeTestSource();
         final Random random = new Random(0);
         // a full leaf, which getChunk aliases
         for (int ii = 0; ii < BLOCK_SIZE; ++ii) {
@@ -100,12 +99,12 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
     @Override
     @Test
     public void testFillEmptyChunkWithPrev() {
-        final ByteAdaptiveSparseArraySource source = makeTestSource();
+        final ObjectAdaptiveSparseSource<Object> source = makeTestSource();
         source.startTrackingPrevValues();
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         updateGraph.startCycleForUnitTests();
         try (final RowSet keys = RowSetFactory.empty();
-                final WritableByteChunk<Values> chunk = WritableByteChunk.makeWritableChunk(0);
+                final WritableObjectChunk<Object, Values> chunk = WritableObjectChunk.makeWritableChunk(0);
                 final ChunkSink.FillFromContext context = source.makeFillFromContext(0)) {
             source.fillFromChunk(context, chunk, keys);
         }
@@ -121,17 +120,17 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
     public void testThresholds() {
         for (final int compactThreshold : new int[] {0, 1, 4, 64, BLOCK_SIZE}) {
             for (final int sortedThreshold : new int[] {1, 4, 16}) {
-                checkAgainstMap(new ByteAdaptiveSparseArraySource(sortedThreshold, compactThreshold),
+                checkAgainstMap(new ObjectAdaptiveSparseSource<>(Object.class, null, sortedThreshold, compactThreshold),
                         compactThreshold * 37 + sortedThreshold);
             }
         }
     }
 
-    private static byte randomValue(final Random random) {
-        return (byte) random.nextInt(1000);
+    private static Object randomValue(final Random random) {
+        return Integer.toString(random.nextInt(1000));
     }
 
-    private static void checkValue(final String message, final byte expected, final byte actual) {
+    private static void checkValue(final String message, final Object expected, final Object actual) {
         if (expected != actual) {
             fail(message + ": expected " + expected + " but was " + actual);
         }
@@ -186,10 +185,10 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
         }
     }
 
-    private static void checkAgainstMap(final ByteAdaptiveSparseArraySource source, final int seed) {
+    private static void checkAgainstMap(final ObjectAdaptiveSparseSource<Object> source, final int seed) {
         final Random random = new Random(seed);
-        final Long2ByteOpenHashMap expected = new Long2ByteOpenHashMap();
-        expected.defaultReturnValue(NULL_BYTE);
+        final Long2ObjectOpenHashMap<Object> expected = new Long2ObjectOpenHashMap<>();
+        expected.defaultReturnValue(null);
 
         for (int step = 0; step < 400; ++step) {
             applyRandomOperation(source, expected, random);
@@ -203,9 +202,9 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
     @Test
     public void testPreviousValues() {
         for (final int compactThreshold : new int[] {0, 4, 64,
-                ByteAdaptiveSparseArraySource.DEFAULT_COMPACT_THRESHOLD}) {
+                ObjectAdaptiveSparseSource.DEFAULT_COMPACT_THRESHOLD}) {
             for (final int sortedThreshold : new int[] {1, 16}) {
-                checkPreviousValues(new ByteAdaptiveSparseArraySource(sortedThreshold, compactThreshold),
+                checkPreviousValues(new ObjectAdaptiveSparseSource<>(Object.class, null, sortedThreshold, compactThreshold),
                         compactThreshold * 37 + sortedThreshold);
             }
         }
@@ -215,15 +214,15 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
      * Apply random operations in update cycles, checking that previous values are the values at the start of each
      * cycle.
      */
-    private static void checkPreviousValues(final ByteAdaptiveSparseArraySource source, final int seed) {
+    private static void checkPreviousValues(final ObjectAdaptiveSparseSource<Object> source, final int seed) {
         final Random random = new Random(seed);
-        final Long2ByteOpenHashMap expected = new Long2ByteOpenHashMap();
-        expected.defaultReturnValue(NULL_BYTE);
+        final Long2ObjectOpenHashMap<Object> expected = new Long2ObjectOpenHashMap<>();
+        expected.defaultReturnValue(null);
         source.startTrackingPrevValues();
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         for (int cycle = 0; cycle < 30; ++cycle) {
-            final Long2ByteOpenHashMap expectedPrev = new Long2ByteOpenHashMap(expected);
-            expectedPrev.defaultReturnValue(NULL_BYTE);
+            final Long2ObjectOpenHashMap<Object> expectedPrev = new Long2ObjectOpenHashMap<>(expected);
+            expectedPrev.defaultReturnValue(null);
             updateGraph.startCycleForUnitTests();
             final int operations = random.nextInt(15);
             for (int step = 0; step < operations; ++step) {
@@ -262,20 +261,20 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
         for (final int initialSize : new int[] {0, 4, 40, 400}) {
             for (int first = 0; first < CHANGES; ++first) {
                 for (int second = 0; second < CHANGES; ++second) {
-                    final ByteAdaptiveSparseArraySource source = makeTestSource();
+                    final ObjectAdaptiveSparseSource<Object> source = makeTestSource();
                     source.startTrackingPrevValues();
-                    final Long2ByteOpenHashMap expected = new Long2ByteOpenHashMap();
-                    expected.defaultReturnValue(NULL_BYTE);
+                    final Long2ObjectOpenHashMap<Object> expected = new Long2ObjectOpenHashMap<>();
+                    expected.defaultReturnValue(null);
                     final MutableInt nextValue = new MutableInt(1);
                     updateGraph.runWithinUnitTestCycle(() -> {
                         for (int ii = 0; ii < initialSize; ++ii) {
-                            final byte value = (byte) nextValue.getAndIncrement();
+                            final Object value = (Object) nextValue.getAndIncrement();
                             source.set(ii * 3L, value);
                             expected.put(ii * 3L, value);
                         }
                     });
-                    final Long2ByteOpenHashMap expectedPrev = new Long2ByteOpenHashMap(expected);
-                    expectedPrev.defaultReturnValue(NULL_BYTE);
+                    final Long2ObjectOpenHashMap<Object> expectedPrev = new Long2ObjectOpenHashMap<>(expected);
+                    expectedPrev.defaultReturnValue(null);
                     final String message = "initialSize " + initialSize + ", changes " + first + ", " + second;
                     updateGraph.startCycleForUnitTests();
                     applyLeafChange(source, expected, first, nextValue);
@@ -301,20 +300,20 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
             for (final int modify : new int[] {MODIFY, MODIFY_CHUNK}) {
                 for (final boolean removeEachRow : new boolean[] {false, true}) {
                     for (final int add : new int[] {ADD, ADD_CHUNK, PROMOTE}) {
-                        final ByteAdaptiveSparseArraySource source = makeTestSource();
+                        final ObjectAdaptiveSparseSource<Object> source = makeTestSource();
                         source.startTrackingPrevValues();
-                        final Long2ByteOpenHashMap expected = new Long2ByteOpenHashMap();
-                        expected.defaultReturnValue(NULL_BYTE);
+                        final Long2ObjectOpenHashMap<Object> expected = new Long2ObjectOpenHashMap<>();
+                        expected.defaultReturnValue(null);
                         final MutableInt nextValue = new MutableInt(1);
                         updateGraph.runWithinUnitTestCycle(() -> {
                             for (int ii = 0; ii < initialSize; ++ii) {
-                                final byte value = (byte) nextValue.getAndIncrement();
+                                final Object value = (Object) nextValue.getAndIncrement();
                                 source.set(ii * 3L, value);
                                 expected.put(ii * 3L, value);
                             }
                         });
-                        final Long2ByteOpenHashMap expectedPrev = new Long2ByteOpenHashMap(expected);
-                        expectedPrev.defaultReturnValue(NULL_BYTE);
+                        final Long2ObjectOpenHashMap<Object> expectedPrev = new Long2ObjectOpenHashMap<>(expected);
+                        expectedPrev.defaultReturnValue(null);
                         final String message = "initialSize " + initialSize + ", modify " + modify
                                 + ", removeEachRow " + removeEachRow + ", add " + add;
                         updateGraph.startCycleForUnitTests();
@@ -346,8 +345,8 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
      * new value from {@code nextValue}.
      */
     private static void applyLeafChange(
-            final ByteAdaptiveSparseArraySource source,
-            final Long2ByteOpenHashMap expected,
+            final ObjectAdaptiveSparseSource<Object> source,
+            final Long2ObjectOpenHashMap<Object> expected,
             final int change,
             final MutableInt nextValue) {
         switch (change) {
@@ -387,28 +386,28 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
     }
 
     private static void setRows(
-            final ByteAdaptiveSparseArraySource source,
-            final Long2ByteOpenHashMap expected,
+            final ObjectAdaptiveSparseSource<Object> source,
+            final Long2ObjectOpenHashMap<Object> expected,
             final MutableInt nextValue,
             final long... keys) {
         for (final long key : keys) {
-            final byte value = (byte) nextValue.getAndIncrement();
+            final Object value = (Object) nextValue.getAndIncrement();
             source.set(key, value);
             expected.put(key, value);
         }
     }
 
     private static void fillRows(
-            final ByteAdaptiveSparseArraySource source,
-            final Long2ByteOpenHashMap expected,
+            final ObjectAdaptiveSparseSource<Object> source,
+            final Long2ObjectOpenHashMap<Object> expected,
             final MutableInt nextValue,
             final long... keys) {
         try (final RowSet rows = RowSetFactory.fromKeys(keys);
-                final WritableByteChunk<Values> values = WritableByteChunk.makeWritableChunk(keys.length);
+                final WritableObjectChunk<Object, Values> values = WritableObjectChunk.makeWritableChunk(keys.length);
                 final ChunkSink.FillFromContext context = source.makeFillFromContext(keys.length)) {
             final MutableInt position = new MutableInt(0);
             rows.forAllRowKeys(key -> {
-                final byte value = (byte) nextValue.getAndIncrement();
+                final Object value = (Object) nextValue.getAndIncrement();
                 values.set(position.getAndIncrement(), value);
                 expected.put(key, value);
             });
@@ -422,12 +421,12 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
      */
     private static void assertLeafMatches(
             final String message,
-            final ByteAdaptiveSparseArraySource source,
-            final Long2ByteOpenHashMap expected,
-            final Long2ByteOpenHashMap expectedPrev) {
+            final ObjectAdaptiveSparseSource<Object> source,
+            final Long2ObjectOpenHashMap<Object> expected,
+            final Long2ObjectOpenHashMap<Object> expectedPrev) {
         for (long key = 0; key < BLOCK_SIZE; ++key) {
-            checkValue(message + ", key " + key, expected.get(key), source.getByte(key));
-            checkValue(message + ", previous key " + key, expectedPrev.get(key), source.getPrevByte(key));
+            checkValue(message + ", key " + key, expected.get(key), source.get(key));
+            checkValue(message + ", previous key " + key, expectedPrev.get(key), source.getPrev(key));
         }
         final RowSetBuilderSequential everyOther = RowSetFactory.builderSequential();
         for (long key = 0; key < BLOCK_SIZE; key += 2) {
@@ -435,7 +434,7 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
         }
         try (final RowSet all = RowSetFactory.fromRange(0, BLOCK_SIZE - 1);
                 final RowSet sparse = everyOther.build();
-                final WritableByteChunk<Values> values = WritableByteChunk.makeWritableChunk(BLOCK_SIZE);
+                final WritableObjectChunk<Object, Values> values = WritableObjectChunk.makeWritableChunk(BLOCK_SIZE);
                 final WritableLongChunk<RowKeys> unorderedKeys = WritableLongChunk.makeWritableChunk(BLOCK_SIZE);
                 final ChunkSource.FillContext context = source.makeFillContext(BLOCK_SIZE)) {
             for (final RowSet rows : new RowSet[] {all, sparse}) {
@@ -461,8 +460,8 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
     public void testParallelPopulation() throws Exception {
         for (final Preparation preparation : Preparation.values()) {
             for (final int compactThreshold : new int[] {0, 4,
-                    ByteAdaptiveSparseArraySource.DEFAULT_COMPACT_THRESHOLD}) {
-                checkParallelPopulation(new ByteAdaptiveSparseArraySource(16, compactThreshold), preparation,
+                    ObjectAdaptiveSparseSource.DEFAULT_COMPACT_THRESHOLD}) {
+                checkParallelPopulation(new ObjectAdaptiveSparseSource<>(Object.class, null, 16, compactThreshold), preparation,
                         compactThreshold * 3 + preparation.ordinal());
             }
         }
@@ -497,26 +496,26 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
      * the current and previous values.
      */
     private static void checkParallelPopulation(
-            final ByteAdaptiveSparseArraySource source,
+            final ObjectAdaptiveSparseSource<Object> source,
             final Preparation preparation,
             final int seed) throws Exception {
         final boolean aligned = preparation == Preparation.ALIGNED;
         final Random random = new Random(seed);
-        final Long2ByteOpenHashMap expected = new Long2ByteOpenHashMap();
-        expected.defaultReturnValue(NULL_BYTE);
+        final Long2ObjectOpenHashMap<Object> expected = new Long2ObjectOpenHashMap<>();
+        expected.defaultReturnValue(null);
         source.startTrackingPrevValues();
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         final ExecutorService executor = Executors.newFixedThreadPool(4);
         try {
             for (int cycle = 0; cycle < 20; ++cycle) {
-                final Long2ByteOpenHashMap expectedPrev = new Long2ByteOpenHashMap(expected);
-                expectedPrev.defaultReturnValue(NULL_BYTE);
+                final Long2ObjectOpenHashMap<Object> expectedPrev = new Long2ObjectOpenHashMap<>(expected);
+                expectedPrev.defaultReturnValue(null);
                 updateGraph.startCycleForUnitTests();
                 try (final RowSet rows = randomRowSetAcrossRegions(random, 4000)) {
-                    final byte[] values = new byte[rows.intSize()];
+                    final Object[] values = new Object[rows.intSize()];
                     final MutableInt position = new MutableInt(0);
                     rows.forAllRowKeys(key -> {
-                        final byte value = randomValue(random);
+                        final Object value = randomValue(random);
                         values[position.get()] = value;
                         position.increment();
                         expected.put(key, value);
@@ -577,24 +576,24 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
     public void testParallelPopulationOfSplitFullLeaves() throws Exception {
         final int threads = 4;
         final int leavesPerThread = 4;
-        final int rowsPerLeaf = ByteAdaptiveSparseArraySource.DEFAULT_COMPACT_THRESHOLD + 72;
-        final int pieceSize = ByteAdaptiveSparseArraySource.DEFAULT_COMPACT_THRESHOLD - 31;
+        final int rowsPerLeaf = ObjectAdaptiveSparseSource.DEFAULT_COMPACT_THRESHOLD + 72;
+        final int pieceSize = ObjectAdaptiveSparseSource.DEFAULT_COMPACT_THRESHOLD - 31;
         final ExecutorService executor = Executors.newFixedThreadPool(threads);
         try {
             for (int trial = 0; trial < 200; ++trial) {
                 final Random random = new Random(trial);
-                final ByteAdaptiveSparseArraySource source = makeTestSource();
+                final ObjectAdaptiveSparseSource<Object> source = makeTestSource();
                 final RowSetBuilderSequential builder = RowSetFactory.builderSequential();
                 for (int leaf = 0; leaf < threads * leavesPerThread; ++leaf) {
                     builder.appendRange((long) leaf * BLOCK_SIZE, (long) leaf * BLOCK_SIZE + rowsPerLeaf - 1);
                 }
                 try (final RowSet rows = builder.build()) {
-                    final Long2ByteOpenHashMap expected = new Long2ByteOpenHashMap();
-                    expected.defaultReturnValue(NULL_BYTE);
-                    final byte[] values = new byte[rows.intSize()];
+                    final Long2ObjectOpenHashMap<Object> expected = new Long2ObjectOpenHashMap<>();
+                    expected.defaultReturnValue(null);
+                    final Object[] values = new Object[rows.intSize()];
                     final MutableInt position = new MutableInt(0);
                     rows.forAllRowKeys(key -> {
-                        final byte value = randomValue(random);
+                        final Object value = randomValue(random);
                         values[position.get()] = value;
                         position.increment();
                         expected.put(key, value);
@@ -629,15 +628,15 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
      * {@code pieceSize} rows at a time.
      */
     private static void fillDivision(
-            final ByteAdaptiveSparseArraySource source,
+            final ObjectAdaptiveSparseSource<Object> source,
             final RowSet rows,
-            final byte[] values,
+            final Object[] values,
             final long start,
             final long end,
             final int pieceSize) {
         try (final RowSet division = rows.subSetByPositionRange(start, end);
                 final RowSequence.Iterator pieces = division.getRowSequenceIterator();
-                final WritableByteChunk<Values> chunk = WritableByteChunk.makeWritableChunk(pieceSize);
+                final WritableObjectChunk<Object, Values> chunk = WritableObjectChunk.makeWritableChunk(pieceSize);
                 final ChunkSink.FillFromContext context = source.makeFillFromContext(pieceSize)) {
             int position = (int) start;
             while (pieces.hasMore()) {
@@ -652,7 +651,7 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
 
     @Test
     public void testClearBlocks() {
-        final ByteAdaptiveSparseArraySource source = makeTestSource();
+        final ObjectAdaptiveSparseSource<Object> source = makeTestSource();
         source.startTrackingPrevValues();
         final Random random = new Random(0);
         // a full leaf, a bitmap leaf and a sorted leaf, in that order
@@ -662,7 +661,7 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
                 source.set(li * (long) BLOCK_SIZE + ii, randomValue(random));
             }
         }
-        final byte liveValue = source.getByte(2L * BLOCK_SIZE);
+        final Object liveValue = source.get(2L * BLOCK_SIZE);
         final long sizeBefore = source.estimateSize();
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         updateGraph.runWithinUnitTestCycle(() -> {
@@ -673,15 +672,15 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
             }
         });
         assertTrue(source.estimateSize() < sizeBefore);
-        checkValue("live", liveValue, source.getByte(2L * BLOCK_SIZE));
-        checkValue("cleared", NULL_BYTE, source.getByte(0));
-        checkValue("cleared", NULL_BYTE, source.getByte(BLOCK_SIZE));
+        checkValue("live", liveValue, source.get(2L * BLOCK_SIZE));
+        checkValue("cleared", null, source.get(0));
+        checkValue("cleared", null, source.get(BLOCK_SIZE));
     }
 
     @Test
     public void testClearNeverWrittenStructures() {
-        final ByteAdaptiveSparseArraySource source = makeTestSource();
-        final byte value = randomValue(new Random(0));
+        final ObjectAdaptiveSparseSource<Object> source = makeTestSource();
+        final Object value = randomValue(new Random(0));
         source.set(0, value);
         source.startTrackingPrevValues();
         final long sizeBefore = source.estimateSize();
@@ -694,7 +693,7 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
             }
         });
         assertEquals(sizeBefore, source.estimateSize());
-        checkValue("live", value, source.getByte(0));
+        checkValue("live", value, source.get(0));
     }
 
     /**
@@ -703,13 +702,13 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
      */
     @Test
     public void testAppendAfterClearingRankedTopLevel() {
-        final ByteAdaptiveSparseArraySource source = makeTestSource();
+        final ObjectAdaptiveSparseSource<Object> source = makeTestSource();
         final Random random = new Random(0);
-        final Long2ByteOpenHashMap expected = new Long2ByteOpenHashMap();
-        expected.defaultReturnValue(NULL_BYTE);
+        final Long2ObjectOpenHashMap<Object> expected = new Long2ObjectOpenHashMap<>();
+        expected.defaultReturnValue(null);
         // top level children too far apart for a window
         for (final long level1 : new long[] {0, 100, 200}) {
-            final byte value = randomValue(random);
+            final Object value = randomValue(random);
             source.set(level1 << BLOCK0_SHIFT, value);
             expected.put(level1 << BLOCK0_SHIFT, value);
         }
@@ -724,13 +723,13 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
             }
         });
         updateGraph.runWithinUnitTestCycle(() -> {
-            final byte value = randomValue(random);
+            final Object value = randomValue(random);
             source.set(300L << BLOCK0_SHIFT, value);
             expected.put(300L << BLOCK0_SHIFT, value);
         });
         for (final long level1 : new long[] {0, 100, 200, 300}) {
             checkValue("key " + (level1 << BLOCK0_SHIFT), expected.get(level1 << BLOCK0_SHIFT),
-                    source.getByte(level1 << BLOCK0_SHIFT));
+                    source.get(level1 << BLOCK0_SHIFT));
         }
     }
 
@@ -740,9 +739,9 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
     private static final class CheckedRows {
         private final int cycle;
         private final long[] keys;
-        private final byte[] values;
+        private final Object[] values;
 
-        private CheckedRows(final int cycle, final long[] keys, final byte[] values) {
+        private CheckedRows(final int cycle, final long[] keys, final Object[] values) {
             this.cycle = cycle;
             this.keys = keys;
             this.values = values;
@@ -758,26 +757,26 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
      */
     @Test
     public void testConcurrentPreviousReadsOfChangingLeaves() throws Exception {
-        final ByteAdaptiveSparseArraySource source = makeTestSource();
+        final ObjectAdaptiveSparseSource<Object> source = makeTestSource();
         final Random random = new Random(0);
         final int leafCount = 16;
         // full blocks, of each of which each cycle changes more rows than a compact leaf of previous values records
         final int busyLeafCount = 16;
         final long busyLeavesStart = 4096L * BLOCK_SIZE;
-        final Long2ByteOpenHashMap expected = new Long2ByteOpenHashMap();
-        expected.defaultReturnValue(NULL_BYTE);
+        final Long2ObjectOpenHashMap<Object> expected = new Long2ObjectOpenHashMap<>();
+        expected.defaultReturnValue(null);
         for (int leaf = 0; leaf < leafCount; ++leaf) {
             final int count = 8 + random.nextInt(72);
             for (int ii = 0; ii < count; ++ii) {
                 final long key = (long) leaf * BLOCK_SIZE + random.nextInt(BLOCK_SIZE);
-                final byte value = randomValue(random);
+                final Object value = randomValue(random);
                 source.set(key, value);
                 expected.put(key, value);
             }
         }
         for (int ii = 0; ii < 400 * busyLeafCount; ++ii) {
             final long key = busyLeavesStart + random.nextInt(busyLeafCount * BLOCK_SIZE);
-            final byte value = randomValue(random);
+            final Object value = randomValue(random);
             source.set(key, value);
             expected.put(key, value);
         }
@@ -794,7 +793,7 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
         for (int ri = 0; ri < readerCount; ++ri) {
             final Random readerRandom = new Random(ri + 1);
             readerFutures.add(readers.submit(() -> {
-                try (final WritableByteChunk<Values> chunk = WritableByteChunk.makeWritableChunk(maxChunk);
+                try (final WritableObjectChunk<Object, Values> chunk = WritableObjectChunk.makeWritableChunk(maxChunk);
                         final WritableLongChunk<RowKeys> unorderedKeys = WritableLongChunk.makeWritableChunk(maxChunk);
                         final ChunkSource.FillContext context = source.makeFillContext(maxChunk)) {
                     while (!done.get()) {
@@ -809,9 +808,9 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
                         try {
                             switch (readerRandom.nextInt(3)) {
                                 case 0: {
-                                    final byte value = source.getPrevByte(rows.keys[first]);
+                                    final Object value = source.getPrev(rows.keys[first]);
                                     if (value != rows.values[first]) {
-                                        problem = "getPrevByte key " + rows.keys[first] + ": expected "
+                                        problem = "getPrevObject key " + rows.keys[first] + ": expected "
                                                 + rows.values[first] + " but was " + value;
                                     }
                                     break;
@@ -894,7 +893,7 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
                 final CheckedRows checked;
                 try (final RowSet keys = checkedBuilder.build()) {
                     final long[] keyArray = new long[keys.intSize()];
-                    final byte[] values = new byte[keyArray.length];
+                    final Object[] values = new Object[keyArray.length];
                     final MutableInt position = new MutableInt(0);
                     keys.forAllRowKeys(key -> {
                         keyArray[position.get()] = key;
@@ -916,13 +915,13 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
                             source.setNull(removed);
                             removed.forAllRowKeys(expected::remove);
                             final RowSet added = addedByRound.get(round);
-                            try (final WritableByteChunk<Values> chunk =
-                                    WritableByteChunk.makeWritableChunk(added.intSize());
+                            try (final WritableObjectChunk<Object, Values> chunk =
+                                    WritableObjectChunk.makeWritableChunk(added.intSize());
                                     final ChunkSink.FillFromContext context =
                                             source.makeFillFromContext(added.intSize())) {
                                 final MutableInt position = new MutableInt(0);
                                 added.forAllRowKeys(key -> {
-                                    final byte value = randomValue(random);
+                                    final Object value = randomValue(random);
                                     chunk.set(position.getAndIncrement(), value);
                                     expected.put(key, value);
                                 });
@@ -944,7 +943,7 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
             readers.shutdown();
         }
         assertNull(failure.get());
-        expected.forEach((key, value) -> checkValue("key " + key, value, source.getByte(key)));
+        expected.forEach((key, value) -> checkValue("key " + key, value, source.get(key)));
     }
 
     /**
@@ -957,7 +956,7 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
             final CheckedRows rows,
             final int first,
             final int count,
-            final ByteChunk<? extends Values> chunk,
+            final ObjectChunk<Object, ? extends Values> chunk,
             final boolean reversed) {
         for (int ii = 0; ii < count; ++ii) {
             final int index = reversed ? first + count - 1 - ii : first + ii;
@@ -1063,10 +1062,10 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
      * the leaves already held, then release some of those, checking current and previous values throughout.
      */
     private void checkManyChildren(final List<Long> leafStarts) {
-        final ByteAdaptiveSparseArraySource source = makeTestSource();
+        final ObjectAdaptiveSparseSource<Object> source = makeTestSource();
         final Random random = new Random(0);
-        final Long2ByteOpenHashMap expected = new Long2ByteOpenHashMap();
-        expected.defaultReturnValue(NULL_BYTE);
+        final Long2ObjectOpenHashMap<Object> expected = new Long2ObjectOpenHashMap<>();
+        expected.defaultReturnValue(null);
         final List<Long> leaves = new ArrayList<>(leafStarts);
         Collections.shuffle(leaves, random);
         final List<Long> firstLeaves = leaves.subList(0, leaves.size() / 3);
@@ -1079,8 +1078,8 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         // release every other leaf written so far
         updateGraph.runWithinUnitTestCycle(() -> {
-            final Long2ByteOpenHashMap previous = new Long2ByteOpenHashMap(expected);
-            previous.defaultReturnValue(NULL_BYTE);
+            final Long2ObjectOpenHashMap previous = new Long2ObjectOpenHashMap<>(expected);
+            previous.defaultReturnValue(null);
             releaseLeaves(source, expected, firstLeaves, 2);
             checkLeaves(source, expected, previous);
         });
@@ -1089,11 +1088,11 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
         // write the remaining leaves, past the number at which a level indexes its children by child index, and change
         // a value in each leaf already held
         updateGraph.runWithinUnitTestCycle(() -> {
-            final Long2ByteOpenHashMap previous = new Long2ByteOpenHashMap(expected);
-            previous.defaultReturnValue(NULL_BYTE);
+            final Long2ObjectOpenHashMap previous = new Long2ObjectOpenHashMap<>(expected);
+            previous.defaultReturnValue(null);
             for (final long key : previous.keySet().toLongArray()) {
                 if ((key & (BLOCK_SIZE - 1)) == 0) {
-                    final byte value = randomValue(random);
+                    final Object value = randomValue(random);
                     source.set(key, value);
                     expected.put(key, value);
                 }
@@ -1105,8 +1104,8 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
 
         // release some of the later leaves
         updateGraph.runWithinUnitTestCycle(() -> {
-            final Long2ByteOpenHashMap previous = new Long2ByteOpenHashMap(expected);
-            previous.defaultReturnValue(NULL_BYTE);
+            final Long2ObjectOpenHashMap previous = new Long2ObjectOpenHashMap<>(expected);
+            previous.defaultReturnValue(null);
             releaseLeaves(source, expected, laterLeaves, 3);
             checkLeaves(source, expected, previous);
         });
@@ -1118,8 +1117,8 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
      * release the structures that hold no remaining row.
      */
     private static void releaseLeaves(
-            final ByteAdaptiveSparseArraySource source,
-            final Long2ByteOpenHashMap expected,
+            final ObjectAdaptiveSparseSource<Object> source,
+            final Long2ObjectOpenHashMap<Object> expected,
             final List<Long> leafStarts,
             final int step) {
         final RowSetBuilderRandom removedBuilder = RowSetFactory.builderRandom();
@@ -1141,8 +1140,8 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
      * values in most leaves, more in some, and every value in a few.
      */
     private static void writeLeavesInChunks(
-            final ByteAdaptiveSparseArraySource source,
-            final Long2ByteOpenHashMap expected,
+            final ObjectAdaptiveSparseSource<Object> source,
+            final Long2ObjectOpenHashMap<Object> expected,
             final Random random,
             final List<Long> leafStarts) {
         int next = 0;
@@ -1159,11 +1158,11 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
                 builder.addKey(leafStart);
             }
             try (final RowSet keys = builder.build();
-                    final WritableByteChunk<Values> values = WritableByteChunk.makeWritableChunk(keys.intSize());
+                    final WritableObjectChunk<Object, Values> values = WritableObjectChunk.makeWritableChunk(keys.intSize());
                     final ChunkSink.FillFromContext context = source.makeFillFromContext(keys.intSize())) {
                 final MutableInt position = new MutableInt(0);
                 keys.forAllRowKeys(key -> {
-                    final byte value = randomValue(random);
+                    final Object value = randomValue(random);
                     values.set(position.getAndIncrement(), value);
                     expected.put(key, value);
                 });
@@ -1178,18 +1177,18 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
      * {@code source}, one at a time and in a chunk.
      */
     private static void checkLeaves(
-            final ByteAdaptiveSparseArraySource source,
-            final Long2ByteOpenHashMap current,
-            final Long2ByteOpenHashMap previous) {
+            final ObjectAdaptiveSparseSource<Object> source,
+            final Long2ObjectOpenHashMap current,
+            final Long2ObjectOpenHashMap previous) {
         final RowSetBuilderRandom builder = RowSetFactory.builderRandom();
         current.keySet().forEach(builder::addKey);
         previous.keySet().forEach(builder::addKey);
         try (final RowSet keys = builder.build();
-                final WritableByteChunk<Values> values = WritableByteChunk.makeWritableChunk(keys.intSize());
+                final WritableObjectChunk<Object, Values> values = WritableObjectChunk.makeWritableChunk(keys.intSize());
                 final ChunkSource.FillContext context = source.makeFillContext(keys.intSize())) {
             keys.forAllRowKeys(key -> {
-                checkValue("key " + key, current.get(key), source.getByte(key));
-                checkValue("prev key " + key, previous.get(key), source.getPrevByte(key));
+                checkValue("key " + key, current.get(key), source.get(key));
+                checkValue("prev key " + key, previous.get(key), source.getPrev(key));
             });
             source.fillChunk(context, values, keys);
             final MutableInt position = new MutableInt(0);
@@ -1203,13 +1202,13 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
     }
 
     private static void applyRandomOperation(
-            final ByteAdaptiveSparseArraySource source,
-            final Long2ByteOpenHashMap expected,
+            final ObjectAdaptiveSparseSource<Object> source,
+            final Long2ObjectOpenHashMap<Object> expected,
             final Random random) {
         switch (random.nextInt(6)) {
             case 0: {
                 final long key = randomKey(random);
-                final byte value = randomValue(random);
+                final Object value = randomValue(random);
                 source.set(key, value);
                 expected.put(key, value);
                 break;
@@ -1236,17 +1235,17 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
                         break;
                     }
                     source.shift(keys, delta);
-                    final Long2ByteOpenHashMap shifted = new Long2ByteOpenHashMap();
-                    shifted.defaultReturnValue(NULL_BYTE);
+                    final Long2ObjectOpenHashMap<Object> shifted = new Long2ObjectOpenHashMap<>();
+                    shifted.defaultReturnValue(null);
                     keys.forAllRowKeys(key -> {
                         if (expected.containsKey(key)) {
                             shifted.put(key + delta, expected.remove(key));
                         } else {
-                            shifted.put(key + delta, NULL_BYTE);
+                            shifted.put(key + delta, null);
                         }
                     });
                     shifted.forEach((key, value) -> {
-                        if (value == NULL_BYTE) {
+                        if (value == null) {
                             expected.remove((long) key);
                         } else {
                             expected.put((long) key, value);
@@ -1257,12 +1256,12 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
             }
             case 4: {
                 try (final RowSet keys = randomRowSet(random, 3000);
-                        final WritableByteChunk<Values> values =
-                                WritableByteChunk.makeWritableChunk(keys.intSize());
+                        final WritableObjectChunk<Object, Values> values =
+                                WritableObjectChunk.makeWritableChunk(keys.intSize());
                         final ChunkSink.FillFromContext context = source.makeFillFromContext(keys.intSize())) {
                     final MutableInt position = new MutableInt(0);
                     keys.forAllRowKeys(key -> {
-                        final byte value = randomValue(random);
+                        final Object value = randomValue(random);
                         values.set(position.getAndIncrement(), value);
                         expected.put(key, value);
                     });
@@ -1273,11 +1272,11 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
             default: {
                 final int count = 1 + random.nextInt(200);
                 try (final WritableLongChunk<RowKeys> keys = WritableLongChunk.makeWritableChunk(count);
-                        final WritableByteChunk<Values> values = WritableByteChunk.makeWritableChunk(count);
+                        final WritableObjectChunk<Object, Values> values = WritableObjectChunk.makeWritableChunk(count);
                         final ChunkSink.FillFromContext context = source.makeFillFromContext(count)) {
                     for (int ii = 0; ii < count; ++ii) {
                         final long key = randomKey(random);
-                        final byte value = randomValue(random);
+                        final Object value = randomValue(random);
                         keys.set(ii, key);
                         values.set(ii, value);
                         expected.put(key, value);
@@ -1293,21 +1292,21 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
      * through each way of reading them.
      */
     private static void assertMatches(
-            final ByteAdaptiveSparseArraySource source,
-            final Long2ByteOpenHashMap expected,
+            final ObjectAdaptiveSparseSource<Object> source,
+            final Long2ObjectOpenHashMap<Object> expected,
             final Random random,
             final boolean usePrev) {
         for (int ii = 0; ii < 500; ++ii) {
             final long key = randomKey(random);
-            checkValue("key " + key, expected.get(key), usePrev ? source.getPrevByte(key) : source.getByte(key));
+            checkValue("key " + key, expected.get(key), usePrev ? source.getPrev(key) : source.get(key));
         }
         for (final long key : expected.keySet()) {
-            checkValue("key " + key, expected.get(key), usePrev ? source.getPrevByte(key) : source.getByte(key));
+            checkValue("key " + key, expected.get(key), usePrev ? source.getPrev(key) : source.get(key));
         }
 
         // a row set with runs takes the by-ranges path, and one of single keys the by-keys path
         try (final RowSet keys = randomRowSet(random, 5000);
-                final WritableByteChunk<Values> values = WritableByteChunk.makeWritableChunk(keys.intSize());
+                final WritableObjectChunk<Object, Values> values = WritableObjectChunk.makeWritableChunk(keys.intSize());
                 final ChunkSource.FillContext context = source.makeFillContext(keys.intSize())) {
             if (usePrev) {
                 source.fillPrevChunk(context, values, keys);
@@ -1320,7 +1319,7 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
                     key -> checkValue("key " + key, expected.get(key), values.get(position.getAndIncrement())));
         }
         try (final RowSet keys = RowSetFactory.fromKeys(expected.keySet().toLongArray());
-                final WritableByteChunk<Values> values = WritableByteChunk.makeWritableChunk(keys.intSize());
+                final WritableObjectChunk<Object, Values> values = WritableObjectChunk.makeWritableChunk(keys.intSize());
                 final ChunkSource.FillContext context = source.makeFillContext(keys.intSize())) {
             if (usePrev) {
                 source.fillPrevChunk(context, values, keys);
@@ -1335,8 +1334,8 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
         final long leafStart = randomKey(random) & ~(BLOCK_SIZE - 1L);
         try (final RowSet keys = RowSetFactory.fromRange(leafStart + 10, leafStart + 500);
                 final ChunkSource.GetContext context = source.makeGetContext(keys.intSize())) {
-            final ByteChunk<? extends Values> values =
-                    (usePrev ? source.getPrevChunk(context, keys) : source.getChunk(context, keys)).asByteChunk();
+            final ObjectChunk<Object, ? extends Values> values =
+                    (usePrev ? source.getPrevChunk(context, keys) : source.getChunk(context, keys)).asObjectChunk();
             final MutableInt position = new MutableInt(0);
             keys.forAllRowKeys(
                     key -> checkValue("key " + key, expected.get(key), values.get(position.getAndIncrement())));
@@ -1344,7 +1343,7 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
 
         final int count = 300;
         try (final WritableLongChunk<RowKeys> keys = WritableLongChunk.makeWritableChunk(count);
-                final WritableByteChunk<Values> values = WritableByteChunk.makeWritableChunk(count);
+                final WritableObjectChunk<Object, Values> values = WritableObjectChunk.makeWritableChunk(count);
                 final ChunkSource.FillContext context = source.makeFillContext(count)) {
             for (int ii = 0; ii < count; ++ii) {
                 keys.set(ii, random.nextInt(10) == 0 ? RowSequence.NULL_ROW_KEY : randomKey(random));
@@ -1357,7 +1356,7 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
             }
             for (int ii = 0; ii < count; ++ii) {
                 final long key = keys.get(ii);
-                final byte value = key == RowSequence.NULL_ROW_KEY ? NULL_BYTE : expected.get(key);
+                final Object value = key == RowSequence.NULL_ROW_KEY ? null : expected.get(key);
                 checkValue("key " + key, value, values.get(ii));
             }
         }
@@ -1390,7 +1389,7 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
         WritableRowSet keys = keysBuilder.build();
         assertTrue(keys.size() > 4096);
 
-        final ByteAdaptiveSparseArraySource source = makeTestSource();
+        final ObjectAdaptiveSparseSource<Object> source = makeTestSource();
         keys.forAllRowKeys(key -> source.set(key, randomValue(random)));
         final long beforeWindow = windowStart - 5;
         final long afterWindow = windowStart + windowSize + 5;
@@ -1443,7 +1442,7 @@ public class TestByteAdaptiveSparseArraySource extends AbstractByteColumnSourceT
 
     private void checkShiftAtMaxRowKey(final int runLength) {
         final long firstKey = Long.MAX_VALUE - runLength + 1;
-        final ByteAdaptiveSparseArraySource source = makeTestSource();
+        final ObjectAdaptiveSparseSource<Object> source = makeTestSource();
         final Random random = new Random(0);
         for (int ii = 0; ii < runLength; ++ii) {
             source.set(firstKey + ii, randomValue(random));

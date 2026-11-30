@@ -13,9 +13,9 @@ import java.time.Instant;
  * Creates the in-memory column sources that select and update write at the row keys of their results.
  * <p>
  * When {@link #USE_ADAPTIVE} is set, as it is by default, the sources are adaptive sparse array sources, such as
- * {@link DoubleAdaptiveSparseArraySource}, that hold a leaf with few values in a compact leaf, with the default
- * thresholds. Otherwise they are sparse array sources, such as {@link DoubleSparseArraySource}, that hold every leaf as
- * a full block.
+ * {@link DoubleAdaptiveSparseSource}, that hold a leaf with few values in a compact leaf, with the default thresholds.
+ * Otherwise they are sparse array sources, such as {@link DoubleSparseArraySource}, that hold every leaf as a full
+ * block.
  */
 public final class SparseMemoryColumnSourceFactory {
 
@@ -47,25 +47,25 @@ public final class SparseMemoryColumnSourceFactory {
         }
         final WritableColumnSource<?> result;
         if (type == byte.class || type == Byte.class) {
-            result = new ByteAdaptiveSparseArraySource();
+            result = new ByteAdaptiveSparseSource();
         } else if (type == char.class || type == Character.class) {
-            result = new CharacterAdaptiveSparseArraySource();
+            result = new CharacterAdaptiveSparseSource();
         } else if (type == double.class || type == Double.class) {
-            result = new DoubleAdaptiveSparseArraySource();
+            result = new DoubleAdaptiveSparseSource();
         } else if (type == float.class || type == Float.class) {
-            result = new FloatAdaptiveSparseArraySource();
+            result = new FloatAdaptiveSparseSource();
         } else if (type == int.class || type == Integer.class) {
-            result = new IntegerAdaptiveSparseArraySource();
+            result = new IntegerAdaptiveSparseSource();
         } else if (type == long.class || type == Long.class) {
-            result = new LongAdaptiveSparseArraySource();
+            result = new LongAdaptiveSparseSource();
         } else if (type == short.class || type == Short.class) {
-            result = new ShortAdaptiveSparseArraySource();
+            result = new ShortAdaptiveSparseSource();
         } else if (type == boolean.class || type == Boolean.class) {
-            result = new BooleanAdaptiveSparseArraySource();
+            result = new BooleanAdaptiveSparseSource();
         } else if (type == Instant.class) {
-            result = new InstantAdaptiveSparseArraySource();
+            result = new InstantAdaptiveSparseSource();
         } else {
-            result = new ObjectAdaptiveSparseArraySource<>(type, componentType);
+            result = new ObjectAdaptiveSparseSource<>(type, componentType);
         }
         // noinspection unchecked
         return (WritableColumnSource<T>) result;
