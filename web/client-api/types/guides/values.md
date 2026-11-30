@@ -27,15 +27,15 @@ The API does not use JavaScript's
 | arrays | a JavaScript array of the element values |
 | other types, such as `Duration` | `string`, the server's text for the value |
 
-A `ZonedDateTime` arrives as the instant it names; its time zone is not sent.
+A `ZonedDateTime` arrives as the point in time it names; its time zone is not sent.
 
 {@includeCode ../examples/use-cases.ts#readValues}
 
 ## 64-bit integers
 
 {@link dh.LongWrapper.toString | toString} gives the exact value, and {@link dh.LongWrapper.asNumber | asNumber} the
-nearest `number`, which differs past 2^53. {@link dh.LongWrapper.ofString | LongWrapper.ofString} makes one to pass
-back, wherever a row position or a `long` value is taken.
+nearest `number`, which differs past 2^53. {@link dh.LongWrapper.ofString | LongWrapper.ofString} makes a
+`LongWrapper` from a string, for any method that takes a row position or a `long` value.
 
 To retain precision, wrapper's `valueOf` is its text, so JavaScript operators treat it as a string: with wrappers of 9
 and 10, `+` gives `"910"` and `<` is `false`, and two wrappers of the same value are not `===`. Compare and add
