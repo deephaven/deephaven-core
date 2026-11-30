@@ -343,7 +343,7 @@ public class RspRangeIterator implements LongRangeIterator, SafeCloseable {
         }
         final long spanKey = p.spanKey();
         final ContainerUtil.TargetComparator rcomp = (int v) -> comp.directionToTargetFrom(spanKey | v);
-        final boolean found = gallop && oldSpanKey == targetSpanKey ? ri.gallopSearch(rcomp) : ri.search(rcomp);
+        final boolean found = gallop && (oldSpanKey == targetSpanKey) ? ri.gallopSearch(rcomp) : ri.search(rcomp);
         if (found) {
             nextInterval();
             return;

@@ -371,7 +371,8 @@ public abstract class SingleRange implements OrderedLongSet {
                 return -1;
             }
             final RowSetUtils.Comparator comp = (long k) -> tc.compareTargetTo(k, dir);
-            return curr = RowSetUtils.GALLOP_SEARCH ? RowSetUtils.gallopRangeSearch(curr, last, comp)
+            return curr = RowSetUtils.GALLOP_SEARCH
+                    ? RowSetUtils.gallopRangeSearch(curr, last, comp)
                     : RowSetUtils.rangeSearch(curr, last, comp);
         }
     }

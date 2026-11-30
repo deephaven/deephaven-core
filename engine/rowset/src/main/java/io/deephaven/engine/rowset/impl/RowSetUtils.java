@@ -152,7 +152,7 @@ public class RowSetUtils {
             }
             low = probe;
             // Each probe advances low by step, so a probing step is at most (end - begin) / 2 and doubling it fits.
-            step <<= 1;
+            step *= 2;
         }
         while (high - low > 1) {
             final long mid = low + (high - low) / 2;

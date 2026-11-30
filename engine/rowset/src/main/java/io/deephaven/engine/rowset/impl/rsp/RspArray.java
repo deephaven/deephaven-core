@@ -1603,7 +1603,7 @@ public abstract class RspArray<T extends RspArray> extends RefCountedCow<T> {
                 return probe;
             }
             low = probe;
-            step <<= 1;
+            step *= 2;
         }
         while (high - low > 1) {
             final int mid = (low + high) >>> 1;

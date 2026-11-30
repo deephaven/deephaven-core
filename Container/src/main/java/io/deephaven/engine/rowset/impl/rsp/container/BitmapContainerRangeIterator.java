@@ -261,14 +261,14 @@ final class BitmapContainerRangeIterator implements SearchRangeIterator {
                     return true;
                 }
                 iv = probe;
-                step <<= 1;
+                step *= 2;
             }
             j = jv >>> 6;
             joffset = jv & 63;
         }
         // (i,ioffset) will be our cursor to the lower words with invariant directionToTarget >= 0.
-        int i = iv >>> 6; // v / 64.
-        int ioffset = iv & 63; // v % 64.
+        int i = iv >>> 6;
+        int ioffset = iv & 63;
         while (true) {
             int mv = (iv + jv) / 2;
             int m = mv >>> 6; // mv / 64.
