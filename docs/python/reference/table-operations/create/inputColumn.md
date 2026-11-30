@@ -12,9 +12,9 @@ The `*_col` helper functions, such as [`int_col`](./intCol.md), [`double_col`](.
 InputColumn(
     name: str,
     data_type: DType,
-    component_type: Optional[DType] = None,
+    component_type: DType | None = None,
     column_type: ColumnType = ColumnType.NORMAL,
-    input_data: Optional[Any] = None,
+    input_data: Any | None = None,
 ) -> InputColumn
 ```
 
@@ -27,13 +27,13 @@ The name of the new column.
 <Param name="data_type" type="DType">
 The column data type. Pass a [`deephaven.dtypes.DType`](../../python/deephaven-python-types.md) value, such as `dtypes.int32` or `dtypes.int32_array`. See [Python data types](../../python/deephaven-python-types.md) for the available types.
 </Param>
-<Param name="component_type" type="Optional[DType]" optional>
+<Param name="component_type" type="DType | None" optional>
 The column component type for array and vector columns. The default is `None`, which infers the component type from `data_type`, such as `dtypes.int32` for `dtypes.int32_array`. [`new_table`](./newTable.md) sets each column's type from `data_type` only, so this value does not change the table it returns. A `component_type` that does not match `data_type`, such as `dtypes.int64` for `dtypes.int32_array`, raises a `DHError`.
 </Param>
 <Param name="column_type" type="ColumnType" optional>
 The column type, a [`deephaven.column.ColumnType`](/core/pydoc/code/deephaven.column.html#deephaven.column.ColumnType): `ColumnType.NORMAL` or `ColumnType.PARTITIONING`. The default is `ColumnType.NORMAL`. [`new_table`](./newTable.md) creates every column as a normal column, so this value does not change the table it returns.
 </Param>
-<Param name="input_data" type="Optional[Any]" optional>
+<Param name="input_data" type="Any | None" optional>
 The column values, such as a list, tuple, NumPy ndarray, or pandas Series. The default is `None`, which creates an empty column. [`new_table`](./newTable.md) requires every column to have the same number of values.
 </Param>
 </ParamTable>
