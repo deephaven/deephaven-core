@@ -97,6 +97,16 @@ deniro = read_csv(
 )
 ```
 
+> [!WARNING]
+> Only `headless` decides whether the file has a header row. Passing `header` doesn't change that. With the default `headless=False`, [`read_csv`](../../reference/data-import-export/CSV/readCsv.md) always treats the first row as a header row and drops it, even when you pass `header`. Take this headerless file:
+>
+> ```text
+> 1,Apple
+> 2,Banana
+> ```
+>
+> `read_csv(path, header=["Id", "Fruit"])` returns one row, `2,Banana`. The `1,Apple` row is lost, and no error is raised. Pass `headless=True` to keep it. The reverse mistake is also silent: `headless=True` on a file that has a header row reads the header as a row of data.
+
 ### Set column types
 
 [`read_csv`](../../reference/data-import-export/CSV/readCsv.md) infers each column's type from its data. To set the types yourself, pass `col_types` a dict that maps column names to types. It matches columns by name, so the keys can be in any order, and you only list the columns you want to set. The other columns keep their inferred types.
