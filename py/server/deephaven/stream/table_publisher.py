@@ -65,7 +65,8 @@ class TablePublisher(JObjectWrapper):
         on-shutdown callback will be invoked if it hasn't already been, this publisher will no longer be alive, and
         future calls to add will silently return without publishing. These effects may resolve asynchronously.
 
-        The failure is passed to listeners as a Java RuntimeException whose message is str(failure).
+        The failure is converted to a Java RuntimeException whose message is str(failure). If more than one failure is
+        pending when the update cycle delivers them, listeners receive a MultiException that wraps them instead.
 
         Args:
             failure (Exception): the failure
