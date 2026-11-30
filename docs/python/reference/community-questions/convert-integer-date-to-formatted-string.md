@@ -34,8 +34,8 @@ This approach works by:
 This is the recommended approach because:
 
 - It produces both a human-readable string (`DateString`) and a typed `LocalDate` (`Date`) that works with Deephaven's other date and time functions.
-- `String.format` gives you full control over the output format — change the format string to produce any date layout you need.
-- `parseLocalDate` catches fully out-of-range values (such as month 13 or day 32) with an error, and adjusts a day past the end of its month (such as Feb 30) to the last valid day rather than silently producing a wrong date.
+- `String.format` gives you full control over the string layout. If you change it to a non-ISO layout, build `Date` from a separate ISO string (or drop that step), because `parseLocalDate` only accepts `YYYY-MM-DD`.
+- `parseLocalDate` rejects fully out-of-range values (such as month 13 or day 32) with an error. A day past the end of its month (such as Feb 30) is silently adjusted to the last valid day, so validate the input first if you need to catch those values.
 
 > [!NOTE]
 > These FAQ pages contain answers to questions about Deephaven Community Core that our users have asked in our [Community Slack](/slack). If you have a question that is not in our documentation, [join our Community](/slack) and we'll be happy to help!

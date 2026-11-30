@@ -24,7 +24,7 @@ The `Timestamp` column is now a `PyObject`. Downstream operations that expect a 
 result = source.update(["MillisSinceEpoch = epochMillis(Timestamp)"])
 ```
 
-The error occurs because the query language has no `epochMillis` overload that accepts a `PyObject`.
+The error occurs because the query language has no [`epochMillis`](/core/javadoc/io/deephaven/time/DateTimeUtils.html#epochMillis(java.time.Instant)) overload that accepts a `PyObject`.
 
 The simplest fix is to use the built-in [`DateTimeUtils`](/core/javadoc/io/deephaven/time/DateTimeUtils.html) methods in query strings instead of Python functions. These methods run in Java without crossing into Python, and they return properly typed columns. `DateTimeUtils` is auto-imported into the query language, so no imports are needed:
 
@@ -35,7 +35,7 @@ source = empty_table(1).update(["Timestamp = parseInstant(`2024-01-01T00:00:00 E
 result = source.update(["MillisSinceEpoch = epochMillis(Timestamp)"])
 ```
 
-If you must call a Python function in a query string, a return type hint can help the engine infer the column type, but only for types that have a NumPy mapping, such as `Instant`. For example, `to_j_instant` has a return type of `Instant`, so calling it directly (rather than wrapping it in an unannotated function) produces a properly typed column. Other date-time types like `ZonedDateTime` and `LocalDate` do not have NumPy mappings, so their type hints still produce `PyObject` columns. For those types, use the built-in query-language methods instead.
+If you must call a Python function in a query string, a return type hint can help the engine infer the column type, but only for types that have a NumPy mapping, such as `Instant` (for example, `def make_ts() -> dtypes.Instant:` with `from deephaven import dtypes`). For example, [`to_j_instant`](../time/datetime/to_j_instant.md) has a return type of `Instant`, so calling it directly (rather than wrapping it in an unannotated function) produces a properly typed column. Other date-time types like `ZonedDateTime` and `LocalDate` do not have NumPy mappings, so their type hints still produce `PyObject` columns. For those types, use the built-in query-language methods instead.
 
 For more information on this topic, see the following guides:
 
