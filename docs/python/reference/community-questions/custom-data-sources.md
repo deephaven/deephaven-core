@@ -20,7 +20,7 @@ Each Deephaven table consists of:
 - A [`RowSet`](/core/javadoc/io/deephaven/engine/rowset/RowSet.html) — An ordered set of long keys representing valid row addresses.
 - Named [`ColumnSources`](/core/javadoc/io/deephaven/engine/table/ColumnSource.html) — A map from column name to `ColumnSource`, which acts as a dictionary from row key to cell value.
 
-In Python, you typically use higher-level APIs like [`new_table`](../table-operations/create/newTable.md), [`table_publisher`](../table-operations/create/TablePublisher.md), or pandas integration rather than working directly with `RowSet`s and `ColumnSource`s.
+In Python, you typically use higher-level APIs like [`new_table`](../table-operations/create/newTable.md), [`table_publisher`](../table-operations/create/TablePublisher.md), or [pandas integration](../../how-to-guides/use-pandas.md) rather than working directly with `RowSet`s and `ColumnSource`s.
 
 ## Static in-memory tables
 
@@ -51,7 +51,7 @@ The `new_table` function requires explicit column type objects (such as `string_
 
 ### Alternative: Using pandas
 
-You can also create tables from pandas DataFrames:
+You can also create tables from [pandas DataFrames using `dhpd.to_table`](../../how-to-guides/use-pandas.md):
 
 ```python order=custom_table
 import pandas as pd
@@ -239,8 +239,13 @@ thread.start()
 - [Deephaven Core Javadoc](https://deephaven.io/core/javadoc/)
 - [`DynamicTableWriter`](../table-operations/create/DynamicTableWriter.md)
 - [Iceberg](../../how-to-guides/data-import-export/iceberg.md)
+- [Import Parquet files](../../how-to-guides/data-import-export/parquet-import.md)
 - [`new_table`](../table-operations/create/newTable.md)
-- [Parquet](../../how-to-guides/data-import-export/parquet-export.md)
+- [Table types](../../conceptual/table-types.md)
+- [`table_publisher`](../table-operations/create/TablePublisher.md)
+- [`TableReplayer`](../table-operations/create/Replayer.md)
+- [Table update model](../../conceptual/table-update-model.md)
+- [Use pandas](../../how-to-guides/use-pandas.md)
 - [Write data to a real-time table](../../how-to-guides/table-publisher.md)
 
 > [!NOTE]

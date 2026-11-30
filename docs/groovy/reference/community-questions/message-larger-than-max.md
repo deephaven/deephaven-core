@@ -1,17 +1,15 @@
 ---
 id: message-larger-than-max
-title: How do I fix client errors saying "Received message larger than max"?
+title: How do I fix client errors saying "gRPC message exceeds maximum size"?
 ---
 
-_I have a client query that gives an error `Received message larger than max`. How can I fix this?_
+_I have a client query that gives an error `gRPC message exceeds maximum size`. How can I fix this?_
 
-The Deephaven server and the Java client each accept messages up to 100 MiB by default. [gRPC's](https://grpc.io) default receive limit is 4 MiB. When a message exceeds the receiving side's limit, the receiver fails with `Received message larger than max`.
-
-To fix this, raise the limit on whichever side reports the error:
+The Deephaven server and the Java client each accept messages up to 100 MiB by default. When a response exceeds the client's limit, the client fails with `gRPC message exceeds maximum size`. To fix this, raise the limit on the side that reports the error:
 
 ### Java client
 
-For the Java client (usable from Groovy), set the limit with the [`maxInboundMessageSize`](/core/javadoc/io/deephaven/client/impl/ClientConfig.html#maxInboundMessageSize()) method of the `ClientConfig` builder, then use that config to create the session:
+Set the limit with the [`maxInboundMessageSize`](/core/javadoc/io/deephaven/client/impl/ClientConfig.html#maxInboundMessageSize()) method of the [`ClientConfig`](/core/javadoc/io/deephaven/client/impl/ClientConfig.html) builder, then pass the config when creating the session through [`DeephavenTarget`](/core/javadoc/io/deephaven/uri/DeephavenTarget.html):
 
 ```groovy skip-test
 import io.deephaven.client.impl.ClientConfig
@@ -34,7 +32,7 @@ Set the `grpc.maxInboundMessageSize` [configuration property](../../how-to-guide
 
 ### Alternative: fetch less data
 
-Instead of raising the limit, you can reduce message sizes by filtering data or selecting fewer columns before fetching. For example, apply `where` or `select` on the server side so each message carries less data.
+Instead of raising the limit, you can reduce message sizes by filtering data or selecting fewer columns before fetching. For example, apply [`where`](../table-operations/filter/where.md) or [`select`](../table-operations/select/select.md) on the server side so each message carries less data.
 
 > [!NOTE]
 > These FAQ pages contain answers to questions about Deephaven Community Core that our users have asked in our [Community Slack](/slack). If you have a question that is not in our documentation, [join our Community](/slack) and we'll be happy to help!

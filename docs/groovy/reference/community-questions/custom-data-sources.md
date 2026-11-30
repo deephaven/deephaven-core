@@ -18,7 +18,7 @@ Each Deephaven table consists of:
 - A [`RowSet`](/core/javadoc/io/deephaven/engine/rowset/RowSet.html) — An ordered set of long keys representing valid row addresses.
 - Named [`ColumnSources`](/core/javadoc/io/deephaven/engine/table/ColumnSource.html) — A Java map from column name to `ColumnSource`, which acts as a dictionary from row key to cell value.
 
-To construct a table for use by Deephaven engine operations, create a [`QueryTable`](/core/javadoc/io/deephaven/engine/table/impl/QueryTable.html) by passing in a [`RowSet`](/core/javadoc/io/deephaven/engine/rowset/RowSet.html) and `Map<String, ColumnSource>`. Use a `LinkedHashMap` to preserve column order.
+To construct a table for use by Deephaven engine operations, create a [`QueryTable`](/core/javadoc/io/deephaven/engine/table/impl/QueryTable.html) by passing in a [`TrackingRowSet`](/core/javadoc/io/deephaven/engine/rowset/TrackingRowSet.html) and `Map<String, ColumnSource>`. Use a [`LinkedHashMap`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/LinkedHashMap.html) to preserve column order.
 
 ## Static in-memory tables
 
@@ -50,7 +50,7 @@ columnSources.put("Volume", ArrayBackedColumnSource.getMemoryColumnSource(volume
 customTable = new QueryTable(rowSet, columnSources)
 ```
 
-The [`ArrayBackedColumnSource`](https://deephaven.io/core/javadoc/io/deephaven/engine/table/impl/sources/ArrayBackedColumnSource.html) automatically determines the column type for primitive arrays (e.g., `int[]`, `double[]`). For object arrays (e.g., `String[]`), you must explicitly specify the type using `getMemoryColumnSource(array, Type.class, null)`.
+[`ArrayBackedColumnSource`](/core/javadoc/io/deephaven/engine/table/impl/sources/ArrayBackedColumnSource.html) automatically determines the column type for primitive arrays such as `int[]` and `double[]`. For object arrays such as `String[]`, you must explicitly specify the type using `getMemoryColumnSource(array, Type.class, null)`.
 
 ## Dynamic in-memory tables
 
@@ -78,7 +78,7 @@ publisher.add(newTable(stringCol("Symbol", "AAPL"), doubleCol("Price", 150.25)))
 
 ### Advanced: raw QueryTable approach
 
-For cases that require direct control over column sources — such as integrating a custom data store or implementing a lazy-loading [`ColumnSource`](/core/javadoc/io/deephaven/engine/table/ColumnSource.html) — you can build a dynamic table manually using [`QueryTable`](/core/javadoc/io/deephaven/engine/table/impl/QueryTable.html) and `notifyListeners`. This approach is significantly more complex than [`TablePublisher`](../table-operations/create/TablePublisher.md), and most use cases do not need it.
+For cases that require direct control over column sources — such as integrating a custom data store or implementing a lazy-loading [`ColumnSource`](/core/javadoc/io/deephaven/engine/table/ColumnSource.html) — you can build a dynamic table manually using [`QueryTable`](/core/javadoc/io/deephaven/engine/table/impl/QueryTable.html) and [`notifyListeners`](/core/javadoc/io/deephaven/engine/table/impl/QueryTable.html#notifyListeners(io.deephaven.engine.table.TableUpdate)). This approach is significantly more complex than [`TablePublisher`](../table-operations/create/TablePublisher.md), and most use cases do not need it.
 
 ```groovy order=dynamicTable
 import io.deephaven.engine.rowset.RowSetFactory
@@ -242,9 +242,13 @@ Deephaven's Apache Parquet integration combines lazy loading, caching, and data 
 
 ## Related documentation
 
+- [Data indexes](../../how-to-guides/data-indexes.md)
 - [Deephaven Core Javadoc](https://deephaven.io/core/javadoc/)
 - [Iceberg](../../how-to-guides/data-import-export/iceberg.md)
-- [Parquet](../../how-to-guides/data-import-export/parquet-export.md)
+- [Import Parquet files](../../how-to-guides/data-import-export/parquet-import.md)
+- [Table types](../../conceptual/table-types.md)
+- [`TablePublisher`](../table-operations/create/TablePublisher.md)
+- [Table update model](../../conceptual/table-update-model.md)
 - [Write data to a real-time table](../../how-to-guides/table-publisher.md)
 
 > [!NOTE]
