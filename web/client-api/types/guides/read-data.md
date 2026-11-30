@@ -4,8 +4,14 @@ title: Reading data
 
 # Reading data
 
-{@link dh.Table}, {@link dh.TotalsTable}, and {@link dh.ResolvedTable} read data the same way: a one-off snapshot, a
-subscription to a window of rows, or a subscription to the whole table.
+{@link dh.Table}, {@link dh.TotalsTable}, and {@link dh.ResolvedTable} have the same methods for reading data. Each
+offers three ways to read:
+
+- [a one-off snapshot](#one-off-reads), with {@link dh.ResolvedTable.createSnapshot | createSnapshot}
+- [a subscription to a window of rows](#viewport-subscriptions), with
+  {@link dh.ResolvedTable.createViewportSubscription | createViewportSubscription}
+- [a subscription to the whole table](#full-table-subscriptions), with
+  {@link dh.ResolvedTable.createSubscription | createSubscription}
 
 ## One-off reads
 
