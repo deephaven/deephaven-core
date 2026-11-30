@@ -30,7 +30,7 @@ Before diving into the details, let's define the key concepts:
 - **Append-only tables**: A special type of refreshing table where new rows are only added (never moved or deleted), making positional indices safe to use. See [Table types - Append-only](../../conceptual/table-types.md#specialization-1-append-only) for more information.
 
 > [!CAUTION]
-> **Formulas using positional indices (`i`, `ii`, `k`) or [column array variables](../../how-to-guides/work-with-arrays.md#using-the-underscore-operator) are unsafe on refreshing tables and will cause `IllegalArgumentException` errors.** The engine blocks these formulas by default to prevent incorrect results. While you can override this with the system property `AbstractFormulaColumn.allowUnsafeRefreshingFormulas=true`, doing so **will produce incorrect results** when table shifts occur. Additionally, any table operations that add or remove rows can also cause positional indices to become incorrect. **Note that shifts can happen with any table operation, not just merges** - including joins, updates, selects, and other operations on live/refreshing tables. Positional indices `i` and `ii` are safe on static tables and [append-only tables](../../conceptual/table-types.md#specialization-1-append-only) (like `timeTable("PT1s").update("X = ii")`), where rows are only added, never moved. The row key `k` is safe on static tables and [add-only tables](../../conceptual/table-types.md#specialization-2-add-only). [Column array variables](../../how-to-guides/work-with-arrays.md#using-the-underscore-operator) have stricter rules and are safe only on static tables or [blink tables](../../conceptual/table-types.md#specialization-3-blink).
+> **Formulas using positional indices (`i`, `ii`, `k`) or [column array variables](../../how-to-guides/work-with-arrays.md#using-the-underscore-operator) are unsafe on most refreshing tables, and the engine rejects them with an `IllegalArgumentException`.** The engine blocks these formulas by default to prevent incorrect results. While you can override this with the system property `AbstractFormulaColumn.allowUnsafeRefreshingFormulas=true`, doing so **will produce incorrect results** when table shifts occur. Additionally, any table operations that add or remove rows can also cause positional indices to become incorrect. **Note that shifts can happen with any table operation, not just merges** - including joins, updates, selects, and other operations on live/refreshing tables. `i` and `ii` are safe on static, [append-only](../../conceptual/table-types.md#specialization-1-append-only), and [blink](../../conceptual/table-types.md#specialization-3-blink) tables (like `timeTable("PT1s").update("X = ii")`). `k` is safe on static, [add-only](../../conceptual/table-types.md#specialization-2-add-only), and blink tables. Column array variables are safe on static and blink tables, and simple constant-offset accesses such as `X_[ii - 1]` are safe on all tables. See [Refreshing table restrictions](../../query-language/variables/special-variables.md#refreshing-table-restrictions) for the full rules.
 
 ## Row key allocation and shifts
 
@@ -94,7 +94,7 @@ During a shift, moved rows get new row keys but keep their original data. The `z
 
 ## Impact on formulas using positional index (i)
 
-Because shifts change row keys without re-evaluating formulas, any formula that references the positional index `i` can produce stale or incorrect results. Consider what would happen if you tried to add a formula that depends on `i`:
+When rows are added or removed ahead of a row, its positional index `i` changes, but the engine doesn't re-evaluate formulas for rows that weren't modified. Any formula that references `i` can therefore produce stale or incorrect results. Consider what would happen if you tried to add a formula that depends on `i`:
 
 ```groovy should-fail
 // This will fail with IllegalArgumentException unless you enable unsafe formulas
@@ -123,7 +123,7 @@ This demonstrates the key insight: downstream operations don't know that the pos
 | `tableB`    | `zebra`   | 3 | 4096 | zebra2   |
 | `tableB`    | `bear`    | 4 | 4097 | bear3    |
 
-Notice that both the new `orange` row and the existing `zebra` row appear to have the same positional index behavior, but the `zebra` and `bear` rows retain their original `MyRowIdx` values ("zebra2", "bear3") because those rows were never actually modified.
+The `zebra` and `bear` rows now have positional indices 3 and 4, but they keep their original `MyRowIdx` values (`zebra2`, `bear3`) because those rows were never modified.
 
 **After a major shift (4098 rows in `tableA`):**
 
