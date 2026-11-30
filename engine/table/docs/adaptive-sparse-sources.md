@@ -185,6 +185,10 @@ leaf it knows how many row keys the write puts there before touching the leaf, s
 
 `fillFromChunkUnordered` writes one key at a time, reusing the `Level2` while consecutive keys share a leaf.
 
+`shift` moves up to 4096 rows at a time: it reads them with `fillChunk`, nulls them with `setNull`, and writes them at
+the shifted row keys with `fillFromChunk`. Rows moving down are moved from the first, and rows moving up from the last,
+so no chunk overwrites rows not yet moved. Each leaf is then rebuilt, and its previous values recorded, once per chunk.
+
 ## Reads
 
 `getChar` reads the block, the compact leaf, or null. Chunked fills (`fillChunk`, `fillPrevChunk`, `fillChunkUnordered`)
@@ -510,6 +514,11 @@ the cache) and was no faster.
 **Removing a range one offset at a time.** Each removal from a compact leaf moves the values above it, so removing a
 range by single removals is quadratic in the leaf's size: clearing a 128-value bitmap leaf moved more than 8,000 values.
 `removeRange` moves the values once.
+
+**Shifting one row at a time.** Moving each row with `set` and `setNull` looks up its leaf for every row, and replaces a
+compact leaf for every row moved, since each write adds or removes an offset. `shift` moves a chunk of rows with the
+chunked fills, so each leaf is rebuilt once per chunk. On the full block sources, the same change made an `update_by`
+cycle shifting 2^16 consecutive rows take 0.4x as long (#9304).
 
 **Allocating both `Level2` arrays.** An array of a `Level2` indexed by leaf index has 32,768 entries, 128 KB. When the
 parallel preparation allocated the array of compact leaves for every leaf not yet a full block, in case a writer's first
