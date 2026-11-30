@@ -6,7 +6,7 @@ title: How do I automatically execute Python code based on a Deephaven table col
 
 <p></p>
 
-Yes. This is common in algorithmic trading, and you can do it in two ways. Use [`where`](../../reference/table-operations/filter/where.md) and [`update`](../../reference/table-operations/select/update.md) when you want a live result table of matching rows — on an append-only source like `time_table`, qualifying rows accumulate as a running record. Use a [table listener](../../how-to-guides/table-listeners-python.md) when the action is a side effect outside the query engine, such as sending an alert, and you don't need a result table.
+Yes. This is common in algorithmic trading, and you can do it in two ways. Use [`where`](../../reference/table-operations/filter/where.md) and [`update`](../../reference/table-operations/select/update.md) when you want a live result table of matching rows — on an append-only source like `time_table`, qualifying rows accumulate as a running record. Use a [table listener](../../how-to-guides/table-listeners-python.md) when you need to trigger an external action (such as sending an alert or writing to a file) rather than produce a result table.
 
 The first approach uses `where` and `update`. The following example prints to the console when new data in the `X` column is greater than 0.5:
 
@@ -24,9 +24,9 @@ def do_something(x) -> bool:
 events = t.where("X > 0.5").update("DidIt = do_something(X)")
 ```
 
-You can also use a [table listener](../../how-to-guides/table-listeners-python.md). The listener function receives a `TableUpdate` object. Its `added` method returns a dictionary that maps each column name to a NumPy array of the newly added values. Table listeners are notified every time a ticking table changes, and receive the added, removed, and modified rows. You can set the listener to trigger code based on new data meeting one or more criteria such as a value being in a certain range or a string containing a particular substring.
+You can also use a [table listener](../../how-to-guides/table-listeners-python.md). The listener function receives a [`TableUpdate`](../../how-to-guides/table-listeners-python.md) object. Its `added` method returns a dictionary that maps each column name to a NumPy array of the newly added values. Table listeners are notified every time a ticking table changes, and receive the added, removed, and modified rows. You can set the listener to trigger code based on new data meeting one or more criteria such as a value being in a certain range or a string containing a particular substring.
 
-The following example prints `Doing stuff` any time a new value in the `X` column of our table is greater than 0.5:
+The following example uses [`listen`](../../how-to-guides/table-listeners-python.md) to print `Doing stuff` any time a new value in the `X` column of our table is greater than 0.5:
 
 ```python ticking-table order=t
 from deephaven import time_table
