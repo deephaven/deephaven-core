@@ -21,9 +21,9 @@ doSomething = { x ->
 events = t.where("X > 0.5").update("DidIt = doSomething(X)")
 ```
 
-Alternatively, use a [table listener](../../how-to-guides/table-listeners-groovy.md) to get the same behavior. Table listeners watch ticking tables for new data and can trigger external actions, such as Groovy code, when the table updates. The listener's `onUpdate` method receives a `TableUpdate`. Iterate over its added row keys and read each value from the table's column source.
+Alternatively, use a [table listener](../../how-to-guides/table-listeners-groovy.md) to get the same behavior. Table listeners watch ticking tables for new data and can trigger external actions, such as Groovy code, when the table updates. The listener's `onUpdate` method receives a [`TableUpdate`](/core/javadoc/io/deephaven/engine/table/TableUpdate.html). Iterate over its [`added`](/core/javadoc/io/deephaven/engine/table/TableUpdate.html#added()) row keys and read each value from the table's column source.
 
-The following example uses an `InstrumentedTableUpdateListenerAdapter` to print `Doing stuff` any time a new value in the `X` column of our table is greater than 0.5:
+The following example uses an [`InstrumentedTableUpdateListenerAdapter`](/core/javadoc/io/deephaven/engine/table/impl/InstrumentedTableUpdateListenerAdapter.html) to print `Doing stuff` any time a new value in the `X` column of our table is greater than 0.5:
 
 ```groovy order=t
 import io.deephaven.engine.table.TableUpdate
