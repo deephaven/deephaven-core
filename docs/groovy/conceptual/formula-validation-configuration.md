@@ -190,13 +190,13 @@ When designing your annotations, follow these recommendations:
 
 Use this approach to permit methods from libraries you don't control, such as the JDK's built-in classes or third-party libraries.
 
-Since you can't add annotations to external code, you use pointcut expressions instead: patterns that match method signatures. The pattern syntax is adapted from AspectJ method patterns. One pattern can match one Java method or many.
+Since you can't add annotations to external code, you use pointcut expressions instead: patterns that match method signatures. The pattern syntax is adapted from [AspectJ](https://eclipse.dev/aspectj/) method patterns. One pattern can match one Java method or many.
 
 ### Understanding pointcut patterns
 
 A pointcut expression has three parts. Separate the class name from the method name with a space or `#` (`java.lang.String length()` and `java.lang.String#length()` are the same).
 
-1. **Class name**: The fully qualified class name, for example `java.util.Collections`. A class in `java.lang` may omit its package (`String` is the same as `java.lang.String`). Write a nested class as `java.util.Map.Entry` or `java.util.Map$Entry`, and use `*..*` for every class. Only a name without dots or wildcards is taken to be in `java.lang`, so a nested `java.lang` class without its package must use `$`: `Thread$State` works, but `Thread.State` is taken as a fully qualified name and does not match `java.lang.Thread.State` (write that instead).
+1. **Class name**: The fully qualified class name — for example, `java.util.Collections`. A class in `java.lang` may omit its package (`String` is the same as `java.lang.String`). Write a nested class as `java.util.Map.Entry` or `java.util.Map$Entry`, and use `*..*` for every class. Only a name without dots or wildcards is taken to be in `java.lang`, so a nested `java.lang` class without its package must use `$`: `Thread$State` works, but `Thread.State` is taken as a fully qualified name and does not match `java.lang.Thread.State` (write that instead).
 2. **Method name**: The specific method, a name with `*` wildcards such as `to*Case`, `<constructor>` for a constructor, or `*` for any method or constructor.
 3. **Parameters**: The parameter types or `(..)` for any parameters. Write primitive types by their keyword (`int`, `double`). Other types must be fully qualified, except for types in `java.lang` such as `String`. Write an array parameter as `T[]` in any position, such as `java.util.Arrays fill(int[], int)`. The last parameter may instead be written `T...`, which is the same as `T[]`; `...` is rejected anywhere else.
 

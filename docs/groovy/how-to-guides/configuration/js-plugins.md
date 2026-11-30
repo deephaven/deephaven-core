@@ -4,7 +4,7 @@ title: Configure JS plugins
 
 The Deephaven server supports custom JavaScript (JS) plugins that extend the functionality of the [web client UI](https://github.com/deephaven/web-client-ui). The server serves them to the browser.
 
-This guide shows you how to install JS plugins in the [`server-slim`](../../getting-started/docker-install.md#choose-a-deployment) image, the Deephaven server image that runs Groovy and doesn't include Python, and on a server that doesn't run in Docker. It uses the [Keycloak](https://www.keycloak.org/) authentication plugin as the example. It also explains where the server looks for JS plugins and how to point it at another directory.
+This guide shows you how to install JS plugins in the [`server-slim`](../../getting-started/docker-install.md#choose-a-deployment) image — the Deephaven server image that runs Groovy and doesn't include Python — and on a server that doesn't run in Docker. It uses the [Keycloak](https://www.keycloak.org/) authentication plugin as the example. It also explains where the server looks for JS plugins and how to point it at another directory.
 
 ## Install JS plugins with Docker
 
