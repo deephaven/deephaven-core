@@ -5,9 +5,9 @@ title: Working with a dh.Table
 # Working with a dh.Table
 
 A {@link dh.Table} is built for user interfaces. It is one object standing for a view of a server-side table whose sort,
-filter, and custom columns change as the user works, such as clicking a grid's column header or typing in a filter box,
-and it fires events so the interface can redraw. Changes apply on the server asynchronously: the table's properties
-return the new values at once, and an event fires once the server has applied them.
+filter, and custom columns change as the user makes changes — such as clicking a grid's column header or typing in a
+filter box — and it fires events so the interface can redraw. Changes apply on the server asynchronously: the table's
+properties return the new values at once, and an event fires once the server has applied them.
 
 To build queries in code instead, where each step makes a new table in arbitrary order and with more operations and
 control, see [Table operations by example](table-operations.md).
