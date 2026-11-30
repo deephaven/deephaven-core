@@ -21,7 +21,7 @@ control, see [Table operations by example](table-operations.md).
 
 A bare `dh.PendingTable` means `PendingTable<ResolvedTable>`, what table operations produce. Given a
 {@link dh.ResolvedTable}, invoke {@link dh.ResolvedTable.createMutableTable | createMutableTable} to get a
-{@link dh.Table}. Changing the new table does not affect the {@link dh.ResolvedTable}, the two are closed separately.
+{@link dh.Table}. Changing the new table does not affect the {@link dh.ResolvedTable}; the two are closed separately.
 
 ## Changing the sort, filter and columns
 

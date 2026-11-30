@@ -6,22 +6,22 @@ title: Table operations by example
 
 The interface {@link dh.TableOperations} exposes methods for each table operation. Each returns a new
 {@link dh.PendingTable} for a server-side table still being made, and awaiting it will give a {@link dh.ResolvedTable}
-which represents the finished server side table, and can provide details about the table's definitions and its data.
+which represents the finished server-side table, and can provide details about the table's definitions and its data.
 Each example here shows an operation, awaits the work, then {@link dh.ResolvedTable#close | closes the table} when
 finished.
 
-The examples use an {@link dh.IdeSession} named `session`, and server tables named `source`, `left` and `right`. Several
-await more than one table at once with {@link dh.resolveAll}, which closes the tables that arrived if any fails; see
-[Several tables at once](#several-tables-at-once).
+The examples use an {@link dh.IdeSession} named `session`, and server tables named `source`, `left`, and `right`.
+Several await more than one table at once with {@link dh.resolveAll}, which closes the tables that arrived if any fails;
+see [Several tables at once](#several-tables-at-once).
 
 {@includeCode ../examples/use-cases.ts#createAndTransform}
 
-[Reading data](read-data.md) covers snapshots, subscriptions and the other ways to read a table's data.
+[Reading data](read-data.md) covers snapshots, subscriptions, and the other ways to read a table's data.
 
 ## Selecting and computing columns
 
 {@link dh.TableOperations.view | view}, {@link dh.TableOperations.select | select},
-{@link dh.TableOperations.updateView | updateView} and {@link dh.TableOperations.update | update} choose and compute
+{@link dh.TableOperations.updateView | updateView}, and {@link dh.TableOperations.update | update} choose and compute
 columns. They differ in which columns the new table keeps, and in when formulas are computed:
 
 | | Keeps only the listed columns | Keeps the other columns, adding or replacing the listed ones |
@@ -54,7 +54,7 @@ in another table.
 
 {@includeCode ../examples/use-cases.ts#tickingSorted}
 
-## Head, tail, slice and reverse
+## Head, tail, slice, and reverse
 
 {@link dh.TableOperations.head | head} and {@link dh.TableOperations.tail | tail} keep the first or last rows.
 
@@ -126,14 +126,14 @@ groups with more than one distinct value; a group of only nulls gives null.
 
 {@includeCode ../examples/use-cases.ts#aggregateAll}
 
-{@link dh.TableOperations.sumBy | sumBy}, {@link dh.TableOperations.wavgBy | wavgBy} and the other shorthands here are
+{@link dh.TableOperations.sumBy | sumBy}, {@link dh.TableOperations.wavgBy | wavgBy}, and the other shorthands here are
 {@link dh.TableOperations.aggAllBy | aggAllBy} with one aggregation.
 
 {@includeCode ../examples/use-cases.ts#shorthandAggregations}
 
 ## Update-by
 
-{@link dh.TableOperations.updateBy | updateBy} takes {@link dh.updateby.UpdateByOptions}; here a
+{@link dh.TableOperations.updateBy | updateBy} takes {@link dh.updateby.UpdateByOptions}; in this case, it takes a
 {@link dh.updateby.UpdateByCumulativeSum} per key.
 
 {@includeCode ../examples/use-cases.ts#updateBy}
@@ -148,11 +148,11 @@ A {@link dh.updateby.UpdateByRollingWAvg} weights each window's average by anoth
 
 ## Snapshots
 
-{@link dh.TableOperations.snapshot | snapshot} copies a table's current rows into one that does not tick.
+{@link dh.TableOperations.snapshot | snapshot} copies a table's current rows into a table that does not tick.
 
 {@includeCode ../examples/use-cases.ts#snapshot}
 
-{@link dh.TableOperations.snapshotWhen | snapshotWhen} takes a copy each time a trigger table ticks, with
+{@link dh.TableOperations.snapshotWhen | snapshotWhen} takes a copy of a table each time a trigger table ticks, with
 {@link dh.SnapshotWhenOptions}.
 
 {@includeCode ../examples/use-cases.ts#snapshotWhen}
@@ -197,7 +197,7 @@ A function lent a {@link dh.ResolvedTable} reads it and closes only what it made
 
 ## With the mutable Table
 
-{@link dh.Table}, {@link dh.TotalsTable} and {@link dh.ResolvedTable} share their read members;
+{@link dh.Table}, {@link dh.TotalsTable}, and {@link dh.ResolvedTable} share their read members;
 {@link dh.Table.operations | operations} chains on a {@link dh.Table} as it is now.
 [Working with a dh.Table](mutable-table.md) covers the mutable table.
 

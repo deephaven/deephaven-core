@@ -4,7 +4,7 @@ title: Reading data
 
 # Reading data
 
-{@link dh.Table}, {@link dh.TotalsTable} and {@link dh.ResolvedTable} read data the same way: a one-off snapshot, a
+{@link dh.Table}, {@link dh.TotalsTable}, and {@link dh.ResolvedTable} read data the same way: a one-off snapshot, a
 subscription to a window of rows, or a subscription to the whole table.
 
 ## One-off reads
@@ -23,8 +23,8 @@ window can be moved with {@link dh.TableViewportSubscription.update | update}.
 
 {@link dh.ResolvedTable.createSubscription | createSubscription} takes {@link dh.SubscriptionOptions} and returns a
 {@link dh.TableSubscription}, which fires an `"updated"` event with a {@link dh.SubscriptionTableData} listing the rows
-added, removed and modified. Neither subscription type has a constant for the event's name yet, so listen for the string
-`"updated"`.
+added, removed, and modified. Neither subscription type has a constant for the event's name yet, so listen for the
+string `"updated"`.
 
 ## Reading table data
 
