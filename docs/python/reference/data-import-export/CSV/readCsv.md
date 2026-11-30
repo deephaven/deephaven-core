@@ -35,7 +35,7 @@ read_csv(
 The file path or URL to load into a table. `read_csv` accepts compressed files: it decompresses local files that end in `.tar.zip`, `.tar.bz2`, `.tar.gz`, `.tar.7z`, `.tar.zst`, `.zip`, `.bz2`, `.gz`, `.7z`, `.zst`, or `.tar` before reading them.
 
 </Param>
-<Param name="header" type="dict" optional>
+<Param name="header" type="dict | None" optional>
 
 A `dict[str, DType]` that defines the table's columns. Each key is a column name, and each value is a data type from the `deephaven.dtypes` module. This page imports that module as `dht`. See [Deephaven Python data types](../../python/deephaven-python-types.md). Default is `None`, in which case `read_csv` takes column names from the header row and infers each column's type from the data.
 

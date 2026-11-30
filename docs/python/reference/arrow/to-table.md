@@ -18,7 +18,7 @@ to_table(pa_table: pyarrow.Table, cols: Sequence[str] | None = None) -> Table
 A PyArrow table. Every column that `to_table` converts must have a [supported column type](#supported-column-types).
 
 </Param>
-<Param name="cols" type="Sequence[str]" optional>
+<Param name="cols" type="Sequence[str] | None" optional>
 
 The columns to convert, in the order they appear in the result. Default is `None`, which means all columns. An empty sequence also converts all columns.
 

@@ -10,7 +10,7 @@ The `write_csv` function writes a table to a standard CSV file. `write_csv` writ
 ## Syntax
 
 ```python syntax
-write_csv(table: Table, path: str, cols: Sequence[str] = []) -> None
+write_csv(table: Table, path: str, cols: Sequence[str] | None = None) -> None
 ```
 
 > [!NOTE]
@@ -30,9 +30,9 @@ The path of the file to write the table to. If the file exists, `write_csv` over
 
 </Param>
 
-<Param name="cols" type="Sequence[str]" optional>
+<Param name="cols" type="Sequence[str] | None" optional>
 
-The source column(s) to include in the CSV file. The default value is all source columns.
+The source column(s) to include in the CSV file. The default is `None`, which writes every column.
 
 </Param>
 </ParamTable>

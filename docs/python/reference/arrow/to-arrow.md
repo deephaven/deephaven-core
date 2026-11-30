@@ -18,7 +18,7 @@ to_arrow(table: Table, cols: Sequence[str] | None = None) -> pyarrow.Table
 A Deephaven table.
 
 </Param>
-<Param name="cols" type="Sequence[str]" optional>
+<Param name="cols" type="Sequence[str] | None" optional>
 
 The names of the columns to convert, in the order they appear in the result. Default is `None`, which means all columns. An empty sequence also converts all columns.
 
