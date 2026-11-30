@@ -48,7 +48,7 @@ Each table registered with a replayer through [`add_table`](/core/pydoc/code/dee
 For the grouped replay methods, `replayGrouped` and `replayGroupedLastBy`, the timestamp column must contain no null values and must be sorted within each group.
 
 > [!NOTE]
-> Grouped replay does not check the timestamps. In the current release, a row whose timestamp is earlier than `start_time`, or a null timestamp at the head of a group, makes the replay fail with an error, such as an engine assertion failure or a `NullPointerException`, depending on the data. With `replayGrouped`, a later null or a value that decreases within its group is added in the same update cycle as the row before it, out of time order, and the table does not fail. With `replayGroupedLastBy`, such a row is skipped and never appears, and when several rows of one group become due in the same update cycle, the table can show one of the earlier rows rather than the latest.
+> Grouped replay does not check the timestamps. In version 43.0, a row whose timestamp is earlier than `start_time`, or a null timestamp at the head of a group, makes the replay fail with an error, such as an engine assertion failure or a `NullPointerException`, depending on the data. With `replayGrouped`, a later null or a value that decreases within its group is added in the same update cycle as the row before it, out of time order, and the table does not fail. With `replayGroupedLastBy`, such a row is skipped and never appears, and when several rows of one group become due in the same update cycle, the table can show one of the earlier rows rather than the latest.
 
 ## Examples
 

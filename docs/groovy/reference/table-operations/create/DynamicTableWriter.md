@@ -33,7 +33,7 @@ Column names. Used with `columnTypes`; each name pairs with the type at the same
 </Param>
 <Param name="columnTypes" type="Type[]">
 
-Column data types, as [`io.deephaven.qst.type.Type`](/core/javadoc/io/deephaven/qst/type/Type.html) objects, such as `Type.intType()` or `Type.stringType()`. Used with `columnNames`; each type applies to the name at the same position.
+Column data types, as [`io.deephaven.qst.type.Type`](/core/javadoc/io/deephaven/qst/type/Type.html) objects, such as `Type.intType` or `Type.stringType`. Used with `columnNames`; each type applies to the name at the same position.
 
 </Param>
 <Param name="definition" type="TableDefinition">
@@ -46,7 +46,7 @@ The table definition to create the `DynamicTableWriter` for.
 Optional. A map of column names to values. Each listed column holds that single value in every row. The writer does not write to these columns, so `logRow` and [`logRowPermissive`](/core/javadoc/io/deephaven/engine/table/impl/util/DynamicTableWriter.html#logRowPermissive(java.lang.Object...)) take values only for the other columns, and [`getSetter`](/core/javadoc/io/deephaven/engine/table/impl/util/DynamicTableWriter.html#getSetter(java.lang.String)) throws an exception for a constant column.
 
 > [!WARNING]
-> In the current release, writing a row to a `DynamicTableWriter` created with `constantValues` throws a `NullPointerException`. Create the writer without `constantValues` and add constant columns afterward, for example with [`update`](../select/update.md).
+> In version 43.0, writing a row to a `DynamicTableWriter` created with `constantValues` throws a `NullPointerException`. Create the writer without `constantValues` and add constant columns afterward, for example with [`update`](../select/update.md).
 
 </Param>
 </ParamTable>

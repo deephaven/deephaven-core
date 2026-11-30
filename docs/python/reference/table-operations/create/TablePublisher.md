@@ -64,7 +64,7 @@ A tuple containing the resulting blink [`Table`](/core/pydoc/code/deephaven.tabl
   - `table` must contain every column in the blink table's definition, in any order.
   - `add` ignores columns in `table` that are not in the blink table's definition.
 - [`is_alive`](/core/pydoc/code/deephaven.stream.table_publisher.html#deephaven.stream.table_publisher.TablePublisher.is_alive) - A property that is `True` while the publisher is alive. Once it is `False`, it remains `False`, and the caller should stop adding data.
-- [`publish_failure(failure)`](/core/pydoc/code/deephaven.stream.table_publisher.html#deephaven.stream.table_publisher.TablePublisher.publish_failure) - Indicates that data publication has failed. The publisher notifies the blink table's listeners of the failure. Listeners receive a Java `RuntimeException` whose message is `str(failure)`, not the Python exception itself. The on-shutdown callback runs if it has not already run, `is_alive` becomes `False`, and later calls to `add` return without publishing. These effects can take place asynchronously, on a later update cycle.
+- [`publish_failure(failure)`](/core/pydoc/code/deephaven.stream.table_publisher.html#deephaven.stream.table_publisher.TablePublisher.publish_failure) - Indicates that data publication has failed. The publisher notifies the blink table's listeners of the failure. The Python exception is converted to a Java `RuntimeException` whose message is `str(failure)`. If more than one failure is pending when the update cycle delivers them, listeners receive a [`MultiException`](/core/javadoc/io/deephaven/util/MultiException.html) that wraps them instead. The on-shutdown callback runs if it has not already run, `is_alive` becomes `False`, and later calls to `add` return without publishing. These effects can take place asynchronously, on a later update cycle.
 
 ## Examples
 
@@ -119,5 +119,6 @@ add_to_table()
 - [Directed acyclic graph (DAG)](../../../conceptual/dag.md)
 - [`new_table`](./newTable.md)
 - [`TableDefinitionLike`](./TableDefinitionLike.md)
+- [`MultiException`](/core/javadoc/io/deephaven/util/MultiException.html)
 - [Javadoc](/core/javadoc/io/deephaven/stream/TablePublisher.html)
 - [Pydoc](/core/pydoc/code/deephaven.stream.table_publisher.html#deephaven.stream.table_publisher.TablePublisher)
