@@ -189,5 +189,4 @@ result_tsv = read_csv(
 - [`read` (Parquet)](../Parquet/readTable.md)
 - [Docker bind mounts](../../../conceptual/docker-data-volumes.md)
 - [Deephaven Python data types](../../python/deephaven-python-types.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/csv/CsvTools.html#readCsv(java.lang.String,io.deephaven.csv.CsvSpecs))
 - [Pydoc](/core/pydoc/code/deephaven.html#deephaven.read_csv)
