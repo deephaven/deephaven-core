@@ -45,8 +45,8 @@ variant.
 {@link dh.FilterCondition.and | and} combines a condition with any number of others into one that holds when all of them
 hold. {@link dh.FilterCondition.or | or} does the same, holding when any of them holds.
 
-{@link dh.FilterCondition.not | not} negates a condition. A condition made by {@link dh.FilterCondition.search | search}
-cannot be negated: the server rejects it.
+{@link dh.FilterCondition.not | not} negates a condition. The server rejects a negated condition that contains a
+{@link dh.FilterCondition.search | search} condition, even one combined with `and` or `or`.
 
 ## Methods and searches
 
