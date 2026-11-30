@@ -9,7 +9,7 @@ The Deephaven `rollup` method creates a [rollup table](../../../how-to-guides/ro
 ```python syntax
 result = source.rollup(
     aggs: list[Aggregation],
-    by: list[str] = None,
+    by: list[str] | None = None,
     include_constituents: bool = False,
 ) -> RollupTable
 ```
@@ -47,7 +47,7 @@ The following aggregations are supported:
 A rollup of a [blink table](../../../conceptual/table-types.md#specialization-3-blink) does not support `first`, `last`, `sorted_first`, `sorted_last`, `group`, or `formula`.
 
 </Param>
-<Param name="by" optional type="list[str]">
+<Param name="by" optional type="list[str] | None">
 
 Zero or more column names to group on and create a hierarchy from. If `None`, no hierarchy is created.
 

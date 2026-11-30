@@ -21,13 +21,13 @@ The `select` method creates a new [in-memory](../../../how-to-guides/use-select-
 ## Syntax
 
 ```
-select(formulas: Optional[Union[str, Sequence[str], Selectable, Sequence[Selectable]]] = None) -> Table
+select(formulas: str | Sequence[str] | Selectable | Sequence[Selectable] | None = None) -> Table
 ```
 
 ## Parameters
 
 <ParamTable>
-<Param name="formulas" type="Optional[Union[str, Sequence[str], Selectable, Sequence[Selectable]]]" optional>
+<Param name="formulas" type="str | Sequence[str] | Selectable | Sequence[Selectable] | None" optional>
 
 Formulas to compute columns in the new table:
 

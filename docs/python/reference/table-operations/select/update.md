@@ -21,13 +21,13 @@ When using `update`, the new columns are evaluated and [stored in memory](../../
 ## Syntax
 
 ```
-update(formulas: Union[str, Sequence[str], Selectable, Sequence[Selectable]]) -> Table
+update(formulas: str | Sequence[str] | Selectable | Sequence[Selectable]) -> Table
 ```
 
 ## Parameters
 
 <ParamTable>
-<Param name="formulas" type="Union[str, Sequence[str], Selectable, Sequence[Selectable]]">
+<Param name="formulas" type="str | Sequence[str] | Selectable | Sequence[Selectable]">
 
 Formulas to compute columns in the new table; e.g., `"X = A * sqrt(B)"`. A [`Selectable`](../../query-language/types/Selectable.md) pairs a formula with [concurrency controls](../../query-language/types/ConcurrencyControl.md) such as [`with_serial`](../../query-language/types/Selectable.md#with_serial).
 

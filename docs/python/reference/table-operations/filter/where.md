@@ -10,13 +10,13 @@ The [`where`](#syntax) method filters rows of data from the source table.
 ## Syntax
 
 ```python syntax
-table.where(filters: Optional[Union[str, Filter, Sequence[str], Sequence[Filter]]] = None) -> Table
+table.where(filters: str | Filter | Sequence[str] | Sequence[Filter] | None = None) -> Table
 ```
 
 ## Parameters
 
 <ParamTable>
-<Param name="filters" type="Optional[Union[str, Filter, Sequence[str], Sequence[Filter]]]" optional>
+<Param name="filters" type="str | Filter | Sequence[str] | Sequence[Filter] | None" optional>
 
 Formulas for filtering as a list of [Strings](../../query-language/types/strings.md), or [`Filter`](../../query-language/types/Filter.md) objects, such as a serial filter or one that declares or respects [Barriers](../../query-language/types/Barrier.md).
 
