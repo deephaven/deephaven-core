@@ -778,6 +778,53 @@ public class TestBitmapContainer extends TestContainerBase {
         assertFalse(it.hasNext());
     }
 
+    /**
+     * gallopSearch leaves a bitmap container's iterator where search does, over ascending targets searched with one
+     * iterator, and probes only values in the container.
+     */
+    @Test
+    public void testGallopSearchMatchesSearch() {
+        final Random random = new Random(0x6A110B);
+        for (final double density : new double[] {0.1, 0.5, 0.95}) {
+            Container container = new BitmapContainer();
+            for (int value = 0; value <= Container.MAX_VALUE; ++value) {
+                if (random.nextDouble() < density) {
+                    container = container.iset((short) value);
+                }
+            }
+            assertEquals("bitmap", container.getContainerName());
+            final Container values = container;
+            for (int trial = 0; trial < 200; ++trial) {
+                final SearchRangeIterator searched = values.getShortRangeIterator(0);
+                final SearchRangeIterator galloped = values.getShortRangeIterator(0);
+                final int skips = random.nextInt(100);
+                for (int skip = 0; skip <= skips && searched.hasNext(); ++skip) {
+                    searched.next();
+                    galloped.next();
+                }
+                final int maxGap = 1 << random.nextInt(17);
+                int target = searched.start() - 2 + random.nextInt(maxGap);
+                while (target <= Container.MAX_VALUE + 2) {
+                    final int targetValue = target;
+                    final ContainerUtil.TargetComparator comp = (final int value) -> {
+                        assertTrue("probe of a value outside the container: " + value, values.contains((short) value));
+                        return Integer.compare(targetValue, value);
+                    };
+                    final String message = "density=" + density + ", trial=" + trial + ", target=" + target;
+                    final boolean found = searched.search(comp);
+                    assertEquals(message, found, galloped.gallopSearch(comp));
+                    if (!found) {
+                        break;
+                    }
+                    assertEquals(message, searched.start(), galloped.start());
+                    assertEquals(message, searched.end(), galloped.end());
+                    assertEquals(message, searched.hasNext(), galloped.hasNext());
+                    target += 1 + random.nextInt(maxGap);
+                }
+            }
+        }
+    }
+
     @Test
     public void testReverseIteratorAdvanceRegression0() {
         Container c = new BitmapContainer();

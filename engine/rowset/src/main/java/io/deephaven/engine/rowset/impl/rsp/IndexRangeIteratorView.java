@@ -106,6 +106,11 @@ public class IndexRangeIteratorView implements SearchRangeIterator {
         throw new UnsupportedOperationException("search is not supported on RangeIteratorView");
     }
 
+    @Override
+    public boolean gallopSearch(final ContainerUtil.TargetComparator comp) {
+        throw new UnsupportedOperationException("gallopSearch is not supported on RangeIteratorView");
+    }
+
     public boolean underlyingIterFinished() {
         return itFinished;
     }
