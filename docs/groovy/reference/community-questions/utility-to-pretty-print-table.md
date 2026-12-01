@@ -2,12 +2,12 @@
 title: Is there a utility to pretty-print a table to the log?
 ---
 
-Yes. [`TableTools.show(table)`](https://deephaven.io/core/javadoc/io/deephaven/engine/util/TableTools.html#show(io.deephaven.engine.table.Table,java.lang.String...)) prints the first 10 rows of a table to standard output, which appears in the IDE's [**Log** panel](../../how-to-guides/logs.md#log-panel) and the server log. To print more rows, pass a row count, for example [`show(table, 100)`](https://deephaven.io/core/javadoc/io/deephaven/engine/util/TableTools.html#show(io.deephaven.engine.table.Table,long,java.lang.String...)). To get the formatted text as a `String`, for example to pass to your own logger, use [`TableTools.string(table)`](https://deephaven.io/core/javadoc/io/deephaven/engine/util/TableTools.html#string(io.deephaven.engine.table.Table,java.lang.String...)). `string` also defaults to 10 rows; use [`string(table, 100)`](https://deephaven.io/core/javadoc/io/deephaven/engine/util/TableTools.html#string(io.deephaven.engine.table.Table,int,java.lang.String...)) for more.
+Yes. `TableTools.show(table)` prints the first 10 rows of a table to standard output, which appears in the IDE's [**Log** panel](../../how-to-guides/logs.md#log-panel) and the server log. Pass a row count for more rows, such as `show(table, 100)`. To get the formatted text as a `String` instead, use `TableTools.string(table)` (also defaults to 10 rows).
 
-`TableTools` is statically imported in the Groovy console, so [`show`](https://deephaven.io/core/javadoc/io/deephaven/engine/util/TableTools.html#show(io.deephaven.engine.table.Table,java.lang.String...)) and [`string`](https://deephaven.io/core/javadoc/io/deephaven/engine/util/TableTools.html#string(io.deephaven.engine.table.Table,java.lang.String...)) can be called directly:
+`TableTools` is statically imported in the Groovy console, so `show` and `string` can be called directly:
 
 ```groovy order=:log,t
-t = emptyTable(20).update("X = i")
+t = emptyTable(20).update("X = ii")
 show(t)
 show(t, 20)
 ```
