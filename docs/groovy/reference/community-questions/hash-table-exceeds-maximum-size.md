@@ -2,7 +2,7 @@
 title: How do I solve a `hash table exceeds maximum size` error?
 ---
 
-<em>I am getting an UnsupportedOperationException: Hash table exceeds maximum size! error when running an aggregation or join on a huge table. What's going on?</em>
+<em>I am getting an `UnsupportedOperationException: Hash table exceeds maximum size!` error when running an aggregation or join on a huge table. What's going on?</em>
 
 <p></p>
 
