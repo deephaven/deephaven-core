@@ -115,6 +115,10 @@ class IcebergReadInstructions(JObjectWrapper):
     """
     `IcebergReadInstructions` specifies the instructions for reading an Iceberg table into Deephaven. These include
     special data instructions for loading data files from the cloud.
+
+    Passing an `IcebergReadInstructions` to :meth:`IcebergTableAdapter.table` or
+    :meth:`IcebergTableAdapter.definition` is deprecated; pass the individual parameters to
+    :meth:`IcebergTableAdapter.table` instead.
     """
 
     j_object_type = _JIcebergReadInstructions
@@ -747,7 +751,8 @@ class IcebergTableAdapter(JObjectWrapper):
             )
         elif instructions:
             warn(
-                "instructions on table are deprecated, prefer settings the other parameters",
+                "The instructions parameter is deprecated; pass snapshot_id, update_mode, "
+                "data_instructions, and ignore_resolving_errors directly",
                 DeprecationWarning,
                 stacklevel=2,
             )
