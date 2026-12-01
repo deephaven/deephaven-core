@@ -58,19 +58,18 @@ runs:
         cache-provider: external
 
     # Resolve Maven Central through Google's public mirror, to avoid its rate limiting (HTTP 429). Gradle reads <mirror>
-    # entries from ~/.m2/settings.xml when org.gradle.mirror.maven.settings is true (a Gradle property, set here in the
-    # user home so that it covers every Gradle invocation in the job, buildSrc included). Needs no credentials, so it
-    # also works for pull requests from forks. Local builds are unaffected.
+    # entries from Maven's settings.xml files when the Gradle property org.gradle.mirror.maven.settings is true; it is set
+    # in the user home so that it covers every Gradle invocation in the job, buildSrc included. The mirror is installed
+    # as Maven's *global* settings (found through M2_HOME) rather than as ~/.m2/settings.xml, which actions/setup-java
+    # always writes, and overwrites. Needs no credentials, so it also works for pull requests from forks. Local builds
+    # are unaffected.
     - name: Mirror Maven Central
       shell: bash
       run: |
-        settings="$HOME/.m2/settings.xml"
-        if [[ -e "$settings" ]] && ! cmp -s .github/gradle/maven-central-mirror.settings.xml "$settings"; then
-          echo "::error::$settings already exists; refusing to overwrite it with the Maven Central mirror settings"
-          exit 1
-        fi
-        mkdir -p "$HOME/.m2"
-        cp .github/gradle/maven-central-mirror.settings.xml "$settings"
+        m2_home="${RUNNER_TEMP:?}/maven-central-mirror"
+        mkdir -p "$m2_home/conf"
+        cp .github/gradle/maven-central-mirror.settings.xml "$m2_home/conf/settings.xml"
+        echo "M2_HOME=$m2_home" >> "${GITHUB_ENV:?}"
         gradle_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
         mkdir -p "$gradle_home"
         echo "org.gradle.mirror.maven.settings=true" >> "$gradle_home/gradle.properties"

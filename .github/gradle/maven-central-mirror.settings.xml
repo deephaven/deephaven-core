@@ -3,7 +3,8 @@
   Maven settings that point Maven Central at Google's public mirror, so CI avoids Maven Central's rate limiting (HTTP 429).
   No credentials are needed, so this works for pull requests from forks too.
 
-  Not used by local builds. .github/actions/gradle-setup copies it to ~/.m2/settings.xml and sets
+  Not used by local builds. .github/actions/gradle-setup installs it as Maven's global settings (M2_HOME/conf/settings.xml,
+  so that it does not collide with the ~/.m2/settings.xml that actions/setup-java writes) and sets
   org.gradle.mirror.maven.settings=true, which makes Gradle (9.8 or later) honor <mirror> entries. See
   https://docs.gradle.org/current/userguide/centralizing_repositories.html
 
