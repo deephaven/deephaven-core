@@ -20,9 +20,10 @@ Deephaven's Iceberg integration works with many types of catalogs, including:
 - Hive
 - Hadoop
 - Nessie
+- BigQuery
 
 > [!NOTE]
-> Hive and Nessie catalogs require adding their Iceberg catalog modules (`iceberg-hive-metastore` or `iceberg-nessie`) to your classpath, and a JDBC catalog requires a JDBC driver for its database.
+> Deephaven does not include the Iceberg catalog modules for Hive, Nessie, and BigQuery catalogs. To use one of them, add its module (`iceberg-hive-metastore`, `iceberg-nessie`, or `iceberg-bigquery`) and the libraries that module requires to the server classpath. A JDBC catalog requires a JDBC driver for its database on the server classpath. See [Install and use Java packages](../install-and-use-java-packages.md).
 
 ## Deephaven's Iceberg module
 
@@ -95,7 +96,7 @@ To load the `nyc.taxis` Iceberg table, call [`load_table`](../../reference/icebe
 iceberg_taxis = rest_adapter.load_table(table_identifier="nyc.taxis")
 ```
 
-Now that you have the table adapter, read the table into a Deephaven table with [`table`](../../reference/iceberg/iceberg-table-adapter.md#methods). The `update_mode` argument is optional and defaults to [`IcebergUpdateMode.static`](../../reference/iceberg/iceberg-update-mode.md#methods), which loads the table once without refreshing it. [Read a refreshing Iceberg table](#read-a-refreshing-iceberg-table) covers the other modes. The following code sets the static mode explicitly:
+Now that you have the table adapter, read the table into a Deephaven table with [`table`](../../reference/iceberg/iceberg-table-adapter.md#methods). The `update_mode` argument is optional and defaults to [`IcebergUpdateMode.static`](../../reference/iceberg/iceberg-update-mode.md#constructors), which loads the table once without refreshing it. [Read a refreshing Iceberg table](#read-a-refreshing-iceberg-table) covers the other modes. The following code sets the static mode explicitly:
 
 ```python docker-config=iceberg test-set=1
 taxis = iceberg_taxis.table(update_mode=iceberg.IcebergUpdateMode.static())
@@ -170,13 +171,13 @@ Set the table definition and column names with the resolver when you call [`load
 
 Deephaven can also read an Iceberg table as a live, refreshing table. When Deephaven loads a new snapshot of the Iceberg table, the Deephaven table updates, and so does every query built on it. The [`IcebergUpdateMode`](../../reference/iceberg/iceberg-update-mode.md) class has three update modes:
 
-- [`static`](../../reference/iceberg/iceberg-update-mode.md#methods): Deephaven loads the Iceberg table once and never refreshes it.
-- [`manual_refresh`](../../reference/iceberg/iceberg-update-mode.md#methods): Deephaven loads the table once and refreshes it only when you request a refresh.
-- [`auto_refresh`](../../reference/iceberg/iceberg-update-mode.md#methods): Deephaven loads the table once and refreshes it at a set interval, which defaults to once per minute.
+- [`static`](../../reference/iceberg/iceberg-update-mode.md#constructors): Deephaven loads the Iceberg table once and never refreshes it.
+- [`manual_refresh`](../../reference/iceberg/iceberg-update-mode.md#constructors): Deephaven loads the table once and refreshes it only when you request a refresh.
+- [`auto_refresh`](../../reference/iceberg/iceberg-update-mode.md#constructors): Deephaven loads the table once and refreshes it at a set interval, which defaults to once per minute.
 
 The examples above use static Iceberg tables. To refresh a manually refreshing table, call [`update`](../../reference/iceberg/iceberg-table.md#methods) on the [`IcebergTable`](../../reference/iceberg/iceberg-table.md) that [`table`](../../reference/iceberg/iceberg-table-adapter.md#methods) returns. Without an argument, `update` refreshes the table to the latest snapshot. To refresh to a specific snapshot instead, pass its ID. The snapshot must be newer than the one the table currently shows. [Read a specific snapshot](#read-a-specific-snapshot) shows how to list snapshot IDs, and [Refresh a table after a write](#refresh-a-table-after-a-write) shows a manual refresh picking up new data.
 
-To set a refresh interval other than one minute, pass it in milliseconds to the `auto_refresh_ms` argument of [`auto_refresh`](../../reference/iceberg/iceberg-update-mode.md#methods).
+To set a refresh interval other than one minute, pass it in milliseconds to the `auto_refresh_ms` argument of [`auto_refresh`](../../reference/iceberg/iceberg-update-mode.md#constructors).
 
 The following code block reads the same Iceberg table in the other two modes:
 
@@ -248,7 +249,7 @@ When writing data to an unpartitioned Iceberg table, you need the Deephaven tabl
 source_def = source_2024.definition
 ```
 
-Then, create the Iceberg table with [`create_table`](/core/pydoc/code/deephaven.experimental.iceberg.html#deephaven.experimental.iceberg.IcebergCatalogAdapter.create_table), which returns an [`IcebergTableAdapter`](../../reference/iceberg/iceberg-table-adapter.md). It takes a table identifier of the form `namespace.table` and a table definition. This example creates the table in the `nyc` namespace, which `create_table` would create if it didn't exist.
+Then, create the Iceberg table with [`create_table`](../../reference/iceberg/iceberg-catalog-adapter.md#methods), which returns an [`IcebergTableAdapter`](../../reference/iceberg/iceberg-table-adapter.md). It takes a table identifier of the form `namespace.table` and a table definition. This example creates the table in the `nyc` namespace, which `create_table` would create if it didn't exist.
 
 `create_table` fails if the table already exists. So that you can run this guide more than once, the following code first drops any existing `nyc.source` table. The Python module has no function for dropping a table, so the code calls the [`dropTable`](https://iceberg.apache.org/javadoc/latest/org/apache/iceberg/catalog/Catalog.html#dropTable(org.apache.iceberg.catalog.TableIdentifier,boolean)) method of the Java Iceberg catalog behind the adapter. Its second argument, `True`, also deletes the table's data files. If the table doesn't exist, `dropTable` returns `False` instead of failing.
 
@@ -287,7 +288,7 @@ source_writer.append(iceberg.IcebergWriteInstructions([source_2024, source_2025]
 
 To write data to a partitioned Iceberg table, you must build the table definition yourself and mark one or more columns as partitioning columns. Create each column with [`col_def`](/core/pydoc/code/deephaven.column.html#deephaven.column.col_def), and set the `column_type` parameter to [`ColumnType.PARTITIONING`](/core/pydoc/code/deephaven.column.html#deephaven.column.ColumnType) for each partitioning column.
 
-Deephaven can write only to partitioned Iceberg tables whose partition values are plain column values (identity partitioning), with partitioning columns of type boolean, int, long, float, double, `String`, or `LocalDate`. For example, it can't append to `nyc.taxis`, which is partitioned by the day of `tpep_pickup_datetime`. Tables you create with [`create_table`](/core/pydoc/code/deephaven.experimental.iceberg.html#deephaven.experimental.iceberg.IcebergCatalogAdapter.create_table) always use identity partitioning.
+Deephaven can write only to partitioned Iceberg tables whose partition values are plain column values (identity partitioning), with partitioning columns of type boolean, int, long, float, double, `String`, or `LocalDate`. For example, it can't append to `nyc.taxis`, which is partitioned by the day of `tpep_pickup_datetime`. Tables you create with [`create_table`](../../reference/iceberg/iceberg-catalog-adapter.md#methods) always use identity partitioning.
 
 The following code defines a table with the partitioning column `Year`:
 
@@ -303,7 +304,7 @@ source_def_partitioned = [
 ]
 ```
 
-Then, create the partitioned Iceberg table with [`create_table`](/core/pydoc/code/deephaven.experimental.iceberg.html#deephaven.experimental.iceberg.IcebergCatalogAdapter.create_table), which returns an [`IcebergTableAdapter`](../../reference/iceberg/iceberg-table-adapter.md). As before, the code first drops any existing table with the same identifier:
+Then, create the partitioned Iceberg table with [`create_table`](../../reference/iceberg/iceberg-catalog-adapter.md#methods), which returns an [`IcebergTableAdapter`](../../reference/iceberg/iceberg-table-adapter.md). As before, the code first drops any existing table with the same identifier:
 
 ```python docker-config=iceberg test-set=1 order=null
 # Drop nyc.source_partitioned if it exists, so that this example can run more than once
@@ -373,7 +374,7 @@ source_writer.append(iceberg.IcebergWriteInstructions([source_2025]))
 source_manual.update()
 ```
 
-Any query you build on `source_manual` updates along with it. With [`auto_refresh`](../../reference/iceberg/iceberg-update-mode.md#methods), Deephaven checks for new snapshots on its own, so your queries keep up with the Iceberg table as other systems write to it.
+Any query you build on `source_manual` updates along with it. With [`auto_refresh`](../../reference/iceberg/iceberg-update-mode.md#constructors), Deephaven checks for new snapshots on its own, so your queries keep up with the Iceberg table as other systems write to it.
 
 ## Next steps
 
@@ -381,6 +382,7 @@ This guide connected Deephaven to an Iceberg catalog, read an Iceberg table as a
 
 ## Related documentation
 
+- [Install and use Java packages](../install-and-use-java-packages.md)
 - [`adapter`](../../reference/iceberg/adapter.md)
 - [`IcebergCatalogAdapter`](../../reference/iceberg/iceberg-catalog-adapter.md)
 - [`IcebergTable`](../../reference/iceberg/iceberg-table.md)
@@ -395,3 +397,7 @@ This guide connected Deephaven to an Iceberg catalog, read an Iceberg table as a
 - [`UnboundResolver`](../../reference/iceberg/unbound-resolver.md)
 - [Iceberg Pydoc](/core/pydoc/code/deephaven.experimental.iceberg.html)
 - [S3 Pydoc](/core/pydoc/code/deephaven.experimental.s3.html)
+- [Application Mode](../application-mode.md)
+- [`col_def`](/core/pydoc/code/deephaven.column.html#deephaven.column.col_def)
+- [`drop_columns`](../../reference/table-operations/select/drop-columns.md)
+- [`snapshot`](../../reference/table-operations/snapshot/snapshot.md)
