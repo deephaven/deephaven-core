@@ -591,7 +591,9 @@ class TableParquetWriterOptions(JObjectWrapper):
             self._j_object = builder.build()
 
         except Exception as e:
-            raise DHError(e, "Failed to build Iceberg table Parquet writer options") from e
+            raise DHError(
+                e, "Failed to build Iceberg table Parquet writer options"
+            ) from e
 
     @property
     def j_object(self) -> jpy.JType:
