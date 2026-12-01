@@ -2,8 +2,8 @@ name: Nightly Python Wheels CI
 
 on:
   schedule:
-    # 1:30AM EST == 5:30AM UTC -- offset from nightly-publish-ci.yml so the two do not contend
-    # for runners.
+    # 1:30AM EST is 5:30AM UTC. The time is offset from nightly-publish-ci.yml so the two do
+    # not contend for runners.
     - cron:  '30 5 * * *'
   workflow_dispatch:
 
@@ -29,9 +29,9 @@ jobs:
       GAR_PROJECT: deephaven-testing
       GAR_LOCATION: us-central1
       # Set this repository variable to the Artifact Registry repository name to start
-      # publishing. While it is empty the authentication and upload steps are skipped and the job
-      # still builds and archives the wheels, so it never fails (and pages Slack) before GCP is
-      # wired up -- and it doubles as a kill switch that needs no revert PR.
+      # publishing. While it is empty, the authentication and upload steps are skipped. The job
+      # still builds and archives the wheels, so it never fails and pages Slack before GCP is
+      # wired up. The variable also works as a kill switch that needs no revert PR.
       GAR_REPOSITORY: ${{ vars.NIGHTLY_WHEELS_GAR_REPOSITORY }}
       # A pool for public repositories only, and a service account that can only upload to the
       # nightly wheel repository. GCP accepts tokens only from this workflow on main, for the
@@ -61,7 +61,7 @@ jobs:
       - name: Build wheels
         # Only the two pure-Python wheels are published nightly. `deephaven-server` bundles the
         # full server classpath and `pydeephaven-ticking` is a Cython/C++ extension needing a
-        # platform matrix; both are out of scope here.
+        # platform matrix. Both are out of scope here.
         #
         # `assemble` pulls in the buildWheel task without re-running the check suite, which
         # nightly-check-ci.yml already covers.
@@ -129,12 +129,26 @@ jobs:
             # The project name is the part before the first "-", with "_" written as "-".
             project="$(echo "${name%%-*}" | tr '_' '-' | tr '[:upper:]' '[:lower:]')"
             # A project that has never been uploaded has no page yet, so a 404 means "not there".
-            page="$(curl -sS -H "Authorization: Bearer ${TWINE_PASSWORD}" "${index}/simple/${project}/" || true)"
-            if grep -qF "${name}" <<< "${page}"; then
-              echo "Already published, skipping: ${name}"
-            else
-              to_upload+=("${wheel}")
-            fi
+            # Any other error stops the job. Treating it as "not there" would re-upload a
+            # published wheel, get a 400 and send a false Slack alert.
+            status="$(curl -sS -o simple.html -w '%{http_code}' \
+              -H "Authorization: Bearer ${TWINE_PASSWORD}" "${index}/simple/${project}/")"
+            case "${status}" in
+              200)
+                if grep -qF "${name}" simple.html; then
+                  echo "Already published, skipping: ${name}"
+                else
+                  to_upload+=("${wheel}")
+                fi
+                ;;
+              404)
+                to_upload+=("${wheel}")
+                ;;
+              *)
+                echo "Reading ${index}/simple/${project}/ returned HTTP ${status}." >&2
+                exit 1
+                ;;
+            esac
           done
           if [ "${#to_upload[@]}" -eq 0 ]; then
             echo "Every wheel is already published."
@@ -150,7 +164,7 @@ jobs:
           webhook-type: webhook-trigger
           payload: |
             {
-              "slack_message": "Nightly wheel publish failure @ ${{ github.head_ref }} ${{ github.sha }} ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+              "slack_message": "Nightly wheel publish failure @ ${{ github.head_ref || github.ref_name }} ${{ github.sha }} ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
             }
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_NIGHTLY_FAILURE }}
