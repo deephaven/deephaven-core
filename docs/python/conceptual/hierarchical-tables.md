@@ -2,7 +2,7 @@
 title: Hierarchical tables
 ---
 
-A hierarchical table shows a table's rows as a tree that you expand and collapse, so you can start from a summary and drill down only into the parts you care about. Deephaven has two kinds: [rollup tables](../how-to-guides/rollup-table.md), which aggregate rows into levels of groups, and [tree tables](../how-to-guides/tree-table.md), which arrange rows by a parent-child relationship stored in the data. Both are built from an ordinary source table, and both keep updating as that source ticks, so a live feed of millions of rows becomes a few summary rows that stay current. This guide explains what hierarchical tables are, how the two kinds differ, and how they behave with ticking data and in the UI.
+A hierarchical table shows a table's rows as a structure that you expand and collapse, so you can start from a summary and drill down only into the parts you care about. Deephaven has two kinds: [rollup tables](../how-to-guides/rollup-table.md), which aggregate rows into levels of groups, and [tree tables](../how-to-guides/tree-table.md), which arrange rows by a parent-child relationship stored in the data. Both are built from an ordinary source table, and both keep updating as that source ticks, so a live feed of millions of rows becomes a few summary rows that stay current. This guide explains what hierarchical tables are, how the two kinds differ, and how they behave with ticking data and in the UI.
 
 ## What is a hierarchical table?
 
@@ -60,7 +60,7 @@ rollup_result = employees.rollup(
 tree_result = employees.tree(id_col="ID", parent_col="ManagerID")
 ```
 
-In `rollup_result`, the top row is the company total. Expanding it shows one row per department, and expanding a department shows its teams. A rollup table keeps every group-by column at every level, so each level has the same columns, and a level that doesn't group by a column shows null in it: the total row shows null in both `Dept` and `Team`, and the department rows show null in `Team`. In `tree_result`, Ana is the only top-level row, because she is the only employee with a null `ManagerID`.
+In `rollup_result`, the top row is the company total. Expanding it shows one row per department, and expanding a department shows its teams. A rollup table keeps every group-by column at every level, so each level has the same columns, and a level that doesn't group by a column shows `null`: the total row shows `null` in both `Dept` and `Team`, and the department rows show `null` in `Team`. In `tree_result`, Ana is the only top-level row, because she is the only employee with a `null` `ManagerID`.
 
 ## Work with a hierarchical table
 
@@ -118,7 +118,7 @@ The web UI shows a hierarchical table as a grid with an arrow next to each row t
 
 When you open a rollup table, its root row is expanded one level, so you see the grand total and the first level of groups. When you open a tree table, its top-level rows are showing, all collapsed.
 
-When a client such as the web UI displays a ticking hierarchical table, the server sends a fresh copy of every row the client can see whenever the source table changes, not only the rows that changed. It sends these no more often than the subscription's update interval. The JavaScript API requests an interval of one second unless the client asks for a different one. The server's default interval, also one second, applies only to a subscription that doesn't request one. See [What is Barrage?](./what-is-barrage.md#update-intervals-and-batching) for how the update interval works.
+When a client such as the web UI displays a ticking hierarchical table, the server sends a fresh copy of every row the client can see whenever the source table changes, not only the rows that changed. It sends these no more often than the subscription's update interval. The JavaScript API requests an interval of one second unless the client asks for a different one. The server's default interval — also one second — applies only to a subscription that doesn't request one. See [What is Barrage?](./what-is-barrage.md#update-intervals-and-batching) for how the update interval works.
 
 From the JavaScript API, a client works with both kinds through [`dh.TreeTable`](/core/client-api/javascript/classes/dh.TreeTable.html), which can expand, collapse, sort, and filter rows on the server.
 
