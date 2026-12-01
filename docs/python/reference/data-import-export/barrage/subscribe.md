@@ -10,6 +10,7 @@ A [ticket](../../../conceptual/what-is-barrage.md#shared-tickets) is a reference
 > A shared ticket stays valid until the published table is released. Any of these releases the table and invalidates the `ticket`:
 >
 > - The publishing client calls the published table's [`close`](/core/client-api/python/code/pydeephaven.table.html#pydeephaven.table.Table.close) method.
+> - The publishing client passes the published table's ticket to [`Session.release`](/core/client-api/python/code/pydeephaven.session.html#pydeephaven.session.Session.release).
 > - The client's reference to the table is garbage collected.
 > - The session that published the table closes.
 >
@@ -122,3 +123,4 @@ services:
 - [`pydeephaven` API reference](/core/client-api/python/)
 - [`SharedTicket` (Python client)](/core/client-api/python/code/pydeephaven.ticket.html#pydeephaven.ticket.SharedTicket)
 - [`pydeephaven.table.Table.close` (Python client)](/core/client-api/python/code/pydeephaven.table.html#pydeephaven.table.Table.close)
+- [`pydeephaven.session.Session.release` (Python client)](/core/client-api/python/code/pydeephaven.session.html#pydeephaven.session.Session.release)
