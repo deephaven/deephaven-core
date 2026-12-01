@@ -1,6 +1,6 @@
 ---
 id: message-larger-than-max
-title: How do I fix "RESOURCE_EXHAUSTED: gRPC message exceeds maximum size"?
+title: 'How do I fix "RESOURCE_EXHAUSTED: gRPC message exceeds maximum size"?'
 ---
 
 _I have a client query that gives an error `RESOURCE_EXHAUSTED: gRPC message exceeds maximum size`. How can I fix this?_
