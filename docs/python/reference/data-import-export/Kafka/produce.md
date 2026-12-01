@@ -14,7 +14,7 @@ The source table must never modify its key columns (the columns in `key_spec`). 
 
 - A blink table.
 - A table that only adds rows.
-- The result of an aggregation such as [`last_by`](../../table-operations/group-and-aggregate/lastBy.md). Setting `last_by_key_columns=True` performs that aggregation.
+- The result of an aggregation such as [`last_by`](../../table-operations/group-and-aggregate/lastBy.md) that groups by every key column. Setting `last_by_key_columns=True` performs that aggregation.
 
 ## Syntax
 

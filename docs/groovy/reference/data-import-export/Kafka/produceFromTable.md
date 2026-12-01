@@ -14,7 +14,7 @@ The source table must never modify its key columns (the columns in `keySpec`). I
 
 - A blink table.
 - A table that only adds rows.
-- The result of an aggregation such as [`lastBy`](../../table-operations/group-and-aggregate/lastBy.md). Setting the `lastBy` option or the `lastByKeyColumns` argument to `true` performs that aggregation.
+- The result of an aggregation such as [`lastBy`](../../table-operations/group-and-aggregate/lastBy.md) that groups by every key column. Setting the `lastBy` option or the `lastByKeyColumns` argument to `true` performs that aggregation.
 
 ## Syntax
 
