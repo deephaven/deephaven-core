@@ -40,7 +40,7 @@ The example uses the Docker deployment from [Iceberg and Deephaven](../../../how
 
 `taxisBefore` uses the [`snapshot`](../../table-operations/snapshot/snapshot.md) table operation to keep a static copy of `taxis` as it is before the refresh. After `update` runs and the next update cycle completes, `taxis` contains the rows from the latest Iceberg snapshot:
 
-```groovy docker-config=iceberg ticking-table order=taxisBefore,taxis
+```groovy docker-config=iceberg ticking-table order=null
 import io.deephaven.iceberg.util.*
 
 restAdapter = IcebergTools.createAdapter(

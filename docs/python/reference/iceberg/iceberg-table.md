@@ -61,7 +61,7 @@ The example uses the Docker deployment from [Iceberg and Deephaven](../../how-to
 
 `taxis_before` uses the [`snapshot`](../table-operations/snapshot/snapshot.md) table operation to keep a static copy of `taxis` as it is before the refresh. After `update` runs and the next update cycle completes, `taxis` contains the rows from the latest Iceberg snapshot:
 
-```python docker-config=iceberg ticking-table order=taxis_before,taxis
+```python docker-config=iceberg ticking-table order=null
 from deephaven.experimental import iceberg
 from deephaven.numpy import to_numpy
 
