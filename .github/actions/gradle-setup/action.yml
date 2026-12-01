@@ -56,3 +56,20 @@ runs:
       uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
       with:
         cache-provider: external
+
+    # Resolve Maven Central through Google's public mirror, to avoid its rate limiting (HTTP 429). Gradle reads <mirror>
+    # entries from Maven's settings.xml files when the Gradle property org.gradle.mirror.maven.settings is true; it is set
+    # in the user home so that it covers every Gradle invocation in the job, buildSrc included. The mirror is installed
+    # as Maven's *global* settings (found through M2_HOME) rather than as ~/.m2/settings.xml, which actions/setup-java
+    # always writes, and overwrites. Needs no credentials, so it also works for pull requests from forks. Local builds
+    # are unaffected.
+    - name: Mirror Maven Central
+      shell: bash
+      run: |
+        m2_home="${RUNNER_TEMP:?}/maven-central-mirror"
+        mkdir -p "$m2_home/conf"
+        cp .github/gradle/maven-central-mirror.settings.xml "$m2_home/conf/settings.xml"
+        echo "M2_HOME=$m2_home" >> "${GITHUB_ENV:?}"
+        gradle_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+        mkdir -p "$gradle_home"
+        echo "org.gradle.mirror.maven.settings=true" >> "$gradle_home/gradle.properties"
