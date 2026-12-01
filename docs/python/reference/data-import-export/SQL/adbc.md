@@ -26,7 +26,7 @@ A cursor from the Python [DB-API](https://peps.python.org/pep-0249/) interface o
 
 ## Returns
 
-A new in-memory table.
+A new static, in-memory table that holds the cursor's result set. The table does not update if the database changes.
 
 Raises a `TypeError` if `cursor` is not an `adbc_driver_manager.dbapi.Cursor`, and a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError) if the result cannot be fetched as an Arrow table or cannot be converted to a Deephaven table.
 

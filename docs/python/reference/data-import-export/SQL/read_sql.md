@@ -51,7 +51,7 @@ The driver to use: `connectorx` (the default), `odbc`, or `adbc`. `read_sql` ign
 
 ## Returns
 
-A new in-memory table.
+A new static, in-memory table that holds the query's result set. The table does not update if the database changes.
 
 Raises a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError) when:
 
