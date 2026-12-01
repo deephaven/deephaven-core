@@ -9,7 +9,7 @@ The Deephaven server and the Java client each accept messages up to 100 MiB by d
 
 ### Java client
 
-Set the limit with the [`maxInboundMessageSize`](/core/javadoc/io/deephaven/client/impl/ClientConfig.html#maxInboundMessageSize()) method of the [`ClientConfig`](/core/javadoc/io/deephaven/client/impl/ClientConfig.html) builder, then pass the config when creating the session through [`DeephavenTarget`](/core/javadoc/io/deephaven/uri/DeephavenTarget.html):
+Set the limit with [`maxInboundMessageSize`](/core/javadoc/io/deephaven/client/impl/ClientConfig.Builder.html#maxInboundMessageSize(int)) on the [`ClientConfig`](/core/javadoc/io/deephaven/client/impl/ClientConfig.html) builder. See [Capture tables from a running server](../../how-to-guides/capture-tables.md) for a full connection example:
 
 ```groovy skip-test
 import io.deephaven.client.impl.ClientConfig

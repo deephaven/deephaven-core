@@ -78,7 +78,7 @@ publisher.add(newTable(stringCol("Symbol", "AAPL"), doubleCol("Price", 150.25)))
 
 ### Advanced: raw QueryTable approach
 
-For cases that require direct control over column sources — such as integrating a custom data store or implementing a lazy-loading [`ColumnSource`](/core/javadoc/io/deephaven/engine/table/ColumnSource.html) — you can build a dynamic table manually using [`QueryTable`](/core/javadoc/io/deephaven/engine/table/impl/QueryTable.html) and [`notifyListeners`](/core/javadoc/io/deephaven/engine/table/impl/QueryTable.html#notifyListeners(io.deephaven.engine.table.TableUpdate)). This approach is significantly more complex than [`TablePublisher`](../table-operations/create/TablePublisher.md), and most use cases do not need it.
+For cases that require direct control over column sources — such as integrating a custom data store or implementing a lazy-loading [`ColumnSource`](/core/javadoc/io/deephaven/engine/table/ColumnSource.html) — you can build a dynamic table manually using [`QueryTable`](/core/javadoc/io/deephaven/engine/table/impl/QueryTable.html) and [`notifyListeners`](/core/javadoc/io/deephaven/engine/table/impl/BaseTable.html#notifyListeners(io.deephaven.engine.table.TableUpdate)). This approach is significantly more complex than [`TablePublisher`](../table-operations/create/TablePublisher.md), and most use cases do not need it.
 
 ```groovy order=dynamicTable
 import io.deephaven.engine.rowset.RowSetFactory
