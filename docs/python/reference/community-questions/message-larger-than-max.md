@@ -6,7 +6,7 @@ _I have a client query that gives an error `Received message larger than max`. H
 
 The Python client's [gRPC](https://grpc.io) channel has a default receive limit of 4 MiB. When a response exceeds this limit, the client fails with `Received message larger than max`. The Deephaven server accepts messages up to 100 MiB by default.
 
-The `client_opts` parameter applies to both the gRPC channel and the [Arrow Flight](https://arrow.apache.org/docs/format/Flight.html) connection. Arrow Flight's own default receive limit is unlimited, so only the gRPC receive limit normally needs raising:
+To fix this, raise the limit on whichever side reports the error:
 
 ### Python client
 

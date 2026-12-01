@@ -1,9 +1,9 @@
 ---
 id: message-larger-than-max
-title: How do I fix client errors saying "gRPC message exceeds maximum size"?
+title: How do I fix "RESOURCE_EXHAUSTED: gRPC message exceeds maximum size"?
 ---
 
-_I have a client query that gives an error `gRPC message exceeds maximum size`. How can I fix this?_
+_I have a client query that gives an error `RESOURCE_EXHAUSTED: gRPC message exceeds maximum size`. How can I fix this?_
 
 The Deephaven server and the Java client each accept messages up to 100 MiB by default. When a response exceeds the client's limit, the client fails with `gRPC message exceeds maximum size`. To fix this, raise the limit on the side that reports the error:
 

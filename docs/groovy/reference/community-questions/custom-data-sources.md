@@ -18,7 +18,7 @@ Each Deephaven table consists of:
 - A [`RowSet`](/core/javadoc/io/deephaven/engine/rowset/RowSet.html) — An ordered set of long keys representing valid row addresses.
 - Named [`ColumnSources`](/core/javadoc/io/deephaven/engine/table/ColumnSource.html) — A Java map from column name to `ColumnSource`, which acts as a dictionary from row key to cell value.
 
-To construct a table for use by Deephaven engine operations, create a [`QueryTable`](/core/javadoc/io/deephaven/engine/table/impl/QueryTable.html) by passing in a [`TrackingRowSet`](/core/javadoc/io/deephaven/engine/rowset/TrackingRowSet.html) and `Map<String, ColumnSource>`. Use a [`LinkedHashMap`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/LinkedHashMap.html) to preserve column order.
+To construct a table for use by Deephaven engine operations, create a [`QueryTable`](/core/javadoc/io/deephaven/engine/table/impl/QueryTable.html) by passing in a [`TrackingRowSet`](/core/javadoc/io/deephaven/engine/rowset/TrackingRowSet.html) and `Map<String, ColumnSource>`. Use a `LinkedHashMap` to preserve column order.
 
 ## Static in-memory tables
 
@@ -54,7 +54,7 @@ customTable = new QueryTable(rowSet, columnSources)
 
 ## Dynamic in-memory tables
 
-Dynamic tables allow you to integrate real-time data feeds. These tables are processed during each Deephaven [update cycle](../../conceptual/table-update-model.md), a periodic pass (targeting once per second by default) in which the engine processes any pending changes and notifies downstream operations.
+Dynamic tables allow you to integrate real-time data feeds. These tables are processed during each Deephaven [update cycle](../../conceptual/table-update-model.md).
 
 For most use cases, [`TablePublisher`](../table-operations/create/TablePublisher.md) is the recommended way to create dynamic tables. It produces a [blink table](../../conceptual/table-types.md#specialization-3-blink) and exposes an `add` method for publishing data. See the [how-to guide](../../how-to-guides/table-publisher.md) for full details.
 
@@ -228,7 +228,7 @@ Deephaven tables can be "coalesced" or "uncoalesced":
 - **Uncoalesced tables** — Reference data but defer the work of assembling a full `QueryTable`. Most query operations coalesce the table automatically before executing.
 - **Coalesced tables** — Fully formed `QueryTable` instances ready for query operations.
 
-When reading partitioned on-disk data, the table starts uncoalesced. A `where` filter on a partition column (like `"Date=today()"`) can select matching partitions and coalesce only those, avoiding the need to assemble rows for excluded partitions. Some operations on partition columns, such as `selectDistinct`, can also work directly on partition metadata without coalescing the data at all. Operations that need the full row set coalesce the remaining partitions before executing.
+Reading partitioned on-disk data starts uncoalesced, and most operations coalesce it automatically.
 
 ### Data indexes for performance
 
