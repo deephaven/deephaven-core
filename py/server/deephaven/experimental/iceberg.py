@@ -319,7 +319,9 @@ class SortOrderProvider(JObjectWrapper):
     order. This class consists of factory methods to create different sort order providers.
 
     Deephaven sorts new data by the values of the sort order's source columns; transforms such as `day` are not
-    applied when sorting.
+    applied when sorting. New data files record the sort order in the Iceberg metadata only when every sort field is
+    on a boolean, integer, date, time, or timestamp column and uses the identity transform; the last field may use any
+    order-preserving transform, such as `day`. Otherwise, the files record no sort order.
     """
 
     j_object_type = _JSortOrderProvider

@@ -9,7 +9,9 @@ import org.apache.iceberg.SortOrder;
  * A specification for providing {@link org.apache.iceberg.SortOrder} while writing to an iceberg table.
  * <p>
  * Deephaven sorts new data by the values of the sort order's source columns; transforms such as {@code day} are not
- * applied when sorting.
+ * applied when sorting. New data files record the sort order in the Iceberg metadata only when every sort field is on a
+ * boolean, integer, date, time, or timestamp column and uses the identity transform; the last field may use any
+ * order-preserving transform, such as {@code day}. Otherwise, the files record no sort order.
  */
 public interface SortOrderProvider {
 
