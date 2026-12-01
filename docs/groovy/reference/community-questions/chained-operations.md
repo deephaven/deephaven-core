@@ -95,7 +95,7 @@ elapsed = Duration.between(start, end).toMillis() / 1000.0
 println String.format("Total time elapsed: %.4f seconds.", elapsed)
 ```
 
-The single [`updateBy`](../table-operations/update-by-operations/updateBy.md) call finishes faster because it groups the rows by `ID` once and computes all five operations together.
+The single [`updateBy`](../table-operations/update-by-operations/updateBy.md) call finishes faster because the operations share one pass over each group.
 
 > [!NOTE]
 > These FAQ pages contain answers to questions about Deephaven Community Core that our users have asked in our [Community Slack](/slack). If you have a question that is not in our documentation, [join our Community](/slack) and we'll be happy to help!

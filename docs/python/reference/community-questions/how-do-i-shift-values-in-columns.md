@@ -2,7 +2,7 @@
 title: How do I shift values in columns?
 ---
 
-Use the special variables [`i` or `ii`](../query-language/variables/special-variables.md) with the [`_` array suffix and a constant offset](../../how-to-guides/work-with-arrays.md#using-the-underscore-operator), such as `Col_[ii - 1]` (previous row) or `Col_[ii + 1]` (next row). The engine handles this simple constant-offset form on both [static](../../conceptual/table-types.md#static-tables) and [ticking](../../conceptual/table-types.md#standard-streaming-tables) tables. More complex index expressions, such as `Col_[(ii) - 1]`, are only safe on static and blink tables; for those on refreshing tables, see [Alternatives for refreshing tables](../../how-to-guides/built-in-variables.md#alternatives-for-refreshing-tables).
+Use the special variables [`i` or `ii`](../query-language/variables/special-variables.md) with the [`_` array suffix and a constant offset](../../how-to-guides/work-with-arrays.md#using-the-underscore-operator), such as `Col_[ii - 1]` (previous row) or `Col_[ii + 1]` (next row). The engine handles this simple constant-offset form on both [static](../../conceptual/table-types.md#static-tables) and [ticking](../../conceptual/table-types.md#standard-streaming-tables) tables. More complex index expressions, such as `Col_[(ii) - 1]`, are only safe on static and blink tables; for those on refreshing tables, use [`update_by`](../table-operations/update-by-operations/updateBy.md) with [`rolling_group_tick`](../table-operations/update-by-operations/rolling-group-tick.md) or see [Alternatives for refreshing tables](../../how-to-guides/built-in-variables.md#alternatives-for-refreshing-tables).
 
 For example:
 
