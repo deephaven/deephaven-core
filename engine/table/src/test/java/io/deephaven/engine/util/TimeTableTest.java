@@ -430,12 +430,12 @@ public class TimeTableTest extends RefreshingTableTestCase {
                 WhereFilterInvertedImpl.of(WhereFilterFactory.getExpression("Timestamp > '1970-01-01T00:00:00Z'"));
         invertedRange.init(timeTable.getDefinition());
 
-        Assert.assertEquals(PushdownResult.TABLE_KEY_LOOKUP_COST, estimate(dtColumn, oneValue, selection));
+        Assert.assertEquals(PushdownResult.TABLE_ROW_SET_COST, estimate(dtColumn, oneValue, selection));
         Assert.assertEquals(PushdownResult.UNSUPPORTED_ACTION_COST, estimate(dtColumn, threeValues, selection));
         Assert.assertEquals(PushdownResult.UNSUPPORTED_ACTION_COST, estimate(dtColumn, invertedRange, selection));
 
         try (final PushdownResult declined =
-                pushdown(dtColumn, oneValue, selection, PushdownResult.TABLE_KEY_LOOKUP_COST - 1)) {
+                pushdown(dtColumn, oneValue, selection, PushdownResult.TABLE_ROW_SET_COST - 1)) {
             Assert.assertEquals(selection, declined.maybeMatch());
             Assert.assertTrue(declined.match().isEmpty());
         }
@@ -506,7 +506,7 @@ public class TimeTableTest extends RefreshingTableTestCase {
                 "Timestamp < '1960-01-01T00:00:00Z'"}) {
             final WhereFilter filter = WhereFilterFactory.getExpression(expression);
             filter.init(timeTable.getDefinition());
-            Assert.assertEquals(expression, PushdownResult.TABLE_KEY_LOOKUP_COST,
+            Assert.assertEquals(expression, PushdownResult.TABLE_ROW_SET_COST,
                     estimate(dtColumn, filter, timeTable.getRowSet()));
             assertTableEquals(scanned(filter), pushedDown(filter));
         }

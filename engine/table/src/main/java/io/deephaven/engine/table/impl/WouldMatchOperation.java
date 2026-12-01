@@ -400,7 +400,7 @@ public class WouldMatchOperation implements QueryTable.MemoizableOperation<Query
                 final Consumer<Exception> onError) {
             final boolean supported =
                     MatchFilter.extractMatchFilter(WhereFilterDelegating.maybeUnwrapFilter(filter)).isPresent();
-            final long cost = supported ? PushdownResult.TABLE_KEY_LOOKUP_COST : PushdownResult.UNSUPPORTED_ACTION_COST;
+            final long cost = supported ? PushdownResult.TABLE_ROW_SET_COST : PushdownResult.UNSUPPORTED_ACTION_COST;
             onComplete.accept(cost);
         }
 
@@ -417,7 +417,7 @@ public class WouldMatchOperation implements QueryTable.MemoizableOperation<Query
                 final JobScheduler jobScheduler,
                 final Consumer<PushdownResult> onComplete,
                 final Consumer<Exception> onError) {
-            if (costCeiling < PushdownResult.TABLE_KEY_LOOKUP_COST) {
+            if (costCeiling < PushdownResult.TABLE_ROW_SET_COST) {
                 onComplete.accept(PushdownResult.allMaybeMatch(selection));
                 return;
             }

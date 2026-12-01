@@ -294,7 +294,7 @@ public final class TimeTable extends QueryTable implements Runnable, HasRefreshi
             final boolean supported = matchFilter != null
                     ? matchFilter.getValues().length <= selection.size()
                     : RangeFilter.extractRangeFilter(unwrapped).orElse(null) instanceof LongRangeFilter;
-            final long cost = supported ? PushdownResult.TABLE_KEY_LOOKUP_COST : PushdownResult.UNSUPPORTED_ACTION_COST;
+            final long cost = supported ? PushdownResult.TABLE_ROW_SET_COST : PushdownResult.UNSUPPORTED_ACTION_COST;
             onComplete.accept(cost);
         }
 
@@ -312,7 +312,7 @@ public final class TimeTable extends QueryTable implements Runnable, HasRefreshi
                 final JobScheduler jobScheduler,
                 final Consumer<PushdownResult> onComplete,
                 final Consumer<Exception> onError) {
-            if (costCeiling < PushdownResult.TABLE_KEY_LOOKUP_COST) {
+            if (costCeiling < PushdownResult.TABLE_ROW_SET_COST) {
                 onComplete.accept(PushdownResult.allMaybeMatch(selection));
                 return;
             }
