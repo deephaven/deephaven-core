@@ -2,11 +2,15 @@
 title: adbc.read_cursor
 ---
 
-`deephaven.dbc.adbc.read_cursor` converts the results of a provided cursor into a Deephaven table.
+`deephaven.dbc.adbc.read_cursor` converts the result set of an ADBC cursor into a Deephaven table.
+
+The `deephaven.dbc.adbc` module requires the `adbc-driver-manager` package. Importing the module without it raises a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError).
+
+Opening a cursor to pass to this function also requires the [ADBC (Arrow Database Connectivity)](https://arrow.apache.org/adbc/) driver package for the target database, such as `adbc-driver-postgresql`. See [Supported drivers and required packages](../../../how-to-guides/data-import-export/execute-sql-queries.md#supported-drivers-and-required-packages) for the ADBC driver packages that the SQL guide covers.
 
 ## Syntax
 
-```
+```python syntax
 read_cursor(cursor: adbc_driver_manager.dbapi.Cursor) -> Table
 ```
 
@@ -15,7 +19,7 @@ read_cursor(cursor: adbc_driver_manager.dbapi.Cursor) -> Table
 <ParamTable>
 <Param name="cursor" type="adbc_driver_manager.dbapi.Cursor">
 
-An ADBC DB-API cursor. Prior to it being passed in, its `execute` method must be called to run a query operation that produces an Arrow table.
+A cursor from the Python [DB-API](https://peps.python.org/pep-0249/) interface of an ADBC driver, such as a cursor opened from a connection that `adbc_driver_postgresql.dbapi.connect` returns. The cursor's `execute` method must already have run a query that returns a result set, such as a `SELECT` statement. The function fetches that result set as an Arrow table.
 
 </Param>
 </ParamTable>
@@ -24,9 +28,11 @@ An ADBC DB-API cursor. Prior to it being passed in, its `execute` method must be
 
 A new in-memory table.
 
+Raises a `TypeError` if `cursor` is not an `adbc_driver_manager.dbapi.Cursor`, and a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError) if the result cannot be fetched as an Arrow table or cannot be converted to a Deephaven table.
+
 ## Examples
 
-The following example executes a SQL query on a Postgres DB and converts the result into a Deephaven table.
+The following example runs a SQL query on a PostgreSQL database and converts the result into a Deephaven table. It reads the database's username, password, host, and port from environment variables. It URL-encodes the username and password with `quote` before it builds the connection URI.
 
 ```python skip-test
 from deephaven.dbc import adbc as dhadbc
@@ -54,9 +60,12 @@ with dbapi.connect(uri) as conn:
         crypto_trades = dhadbc.read_cursor(cursor)
 ```
 
+PostgreSQL converts unquoted identifiers such as `Timestamp` to lowercase, so the columns of `crypto_trades` are `timestamp`, `id`, `instrument`, `exchange`, `price`, and `size`. To keep the capitalized names, put the aliases in double quotes, for example `AS "Timestamp"`.
+
 ## Related documentation
 
-- [How to execute SQL queries](../../../how-to-guides/data-import-export/execute-sql-queries.md)
+- [Execute SQL queries in Deephaven](../../../how-to-guides/data-import-export/execute-sql-queries.md)
 - [`odbc.read_cursor`](./odbc.md)
 - [`read_sql`](./read_sql.md)
-- [Pydoc](https://docs.deephaven.io/core/pydoc/code/deephaven.dbc.adbc.html#deephaven.dbc.adbc.read_cursor)
+- [`adbc.read_cursor` Pydoc](/core/pydoc/code/deephaven.dbc.adbc.html#deephaven.dbc.adbc.read_cursor)
+- [`DHError` Pydoc](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError)
