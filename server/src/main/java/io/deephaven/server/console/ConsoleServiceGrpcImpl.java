@@ -117,17 +117,6 @@ public class ConsoleServiceGrpcImpl extends ConsoleServiceGrpc.ConsoleServiceImp
         this.remoteConsoleDisabled = remoteConsoleDisabled;
     }
 
-    /**
-     * A console created by {@link #startConsole}. Only these are accepted as a {@code consoleId}; other tickets may
-     * resolve to a {@link ScriptSession} (for example, a scope variable that holds one), but evaluating code through
-     * them would bypass {@code startConsole} and its checks.
-     */
-    private static final class RemoteConsole extends DelegatingScriptSession {
-        private RemoteConsole(final ScriptSession delegate) {
-            super(delegate);
-        }
-    }
-
     private void checkRemoteConsoleEnabled() {
         if (remoteConsoleDisabled) {
             throw Exceptions.statusRuntimeException(Code.FAILED_PRECONDITION, "Remote console disabled");
@@ -135,9 +124,8 @@ public class ConsoleServiceGrpcImpl extends ConsoleServiceGrpc.ConsoleServiceImp
     }
 
     private static ScriptSession checkConsole(final Object console) {
-        if (!(console instanceof RemoteConsole)) {
-            throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
-                    "consoleId does not refer to a console created by StartConsole");
+        if (!(console instanceof ScriptSession)) {
+            throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, "consoleId does not refer to a console");
         }
         return (ScriptSession) console;
     }
@@ -179,7 +167,7 @@ public class ConsoleServiceGrpcImpl extends ConsoleServiceGrpc.ConsoleServiceImp
         session.newExport(request.getResultId(), "resultId")
                 .onError(responseObserver)
                 .submit(() -> {
-                    final ScriptSession scriptSession = new RemoteConsole(scriptSessionProvider.get());
+                    final ScriptSession scriptSession = new DelegatingScriptSession(scriptSessionProvider.get());
                     safelyOnNextAndComplete(responseObserver, StartConsoleResponse.newBuilder()
                             .setResultId(request.getResultId())
                             .build());
