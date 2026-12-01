@@ -9,7 +9,7 @@ The `read_csv` method reads a CSV file into an in-memory table.
 ```python syntax
 read_csv(
     path: str,
-    header: dict[str, DType] | None = None,
+    header: Sequence[str] | Mapping[str, DType] | None = None,
     headless: bool = False,
     header_row: int = 0,
     skip_rows: int = 0,
@@ -21,6 +21,7 @@ read_csv(
     quote: str = '"',
     ignore_surrounding_spaces: bool = True,
     trim: bool = False,
+    col_types: dict[str, DType] | None = None,
 ) -> Table
 ```
 
@@ -29,21 +30,24 @@ read_csv(
 
 ## Parameters
 
+The column names come from the file's header row, from `header`, or are `Column1`, `Column2`, and so on for a headless file. Deephaven turns names that aren't legal column names into legal ones; for example, `my venue` becomes `my_venue`. The column types are inferred from the data, unless a `header` dict or `col_types` sets them.
+
+`header` applies names by position. The first name goes to the first column, the second to the second, and so on. The names replace the file's header names and are not matched against them. `col_types` matches by name, in any order, and uses the names before Deephaven makes them legal.
+
 <ParamTable>
 <Param name="path" type="str">
 
 The file path or URL to load into a table. `read_csv` accepts compressed files: it decompresses local files that end in `.tar.zip`, `.tar.bz2`, `.tar.gz`, `.tar.7z`, `.tar.zst`, `.zip`, `.bz2`, `.gz`, `.7z`, `.zst`, or `.tar` before reading them.
 
 </Param>
-<Param name="header" type="dict | None" optional>
+<Param name="header" type="Sequence[str] | Mapping[str, DType] | None" optional>
 
-A `dict[str, DType]` that defines the table's columns. Each key is a column name, and each value is a data type from the `deephaven.dtypes` module. This page imports that module as `dht`. See [Deephaven Python data types](../../python/deephaven-python-types.md). Default is `None`, in which case `read_csv` takes column names from the header row and infers each column's type from the data.
+The column names, applied by position. The number of names sets the number of columns. A row with more cells is an error, unless `ignore_excess_columns` is `True`. Default is `None`, which takes the names from the file.
 
-`read_csv` rewrites column names that are not valid Deephaven column names, such as names that contain spaces, into valid ones.
+- A sequence of names only renames the columns.
+- A `dict[str, DType]` also sets each column's type. Each value is a data type from the `deephaven.dtypes` module, which this page imports as `dht`. See [Deephaven Python data types](../../python/deephaven-python-types.md). The keys must be in the file's column order, or the names and types go to the wrong columns. To set types by name, use `col_types`. A dict can't be combined with `col_types`.
 
-Keys apply by position: the first key names and types the first column of the file, the second key the second column, and so on. If the file has a header row, these names replace the names in that row. `read_csv` does not match the keys against the header row, so list the columns in the file's order.
-
-Supported types are `dht.bool_`, `dht.byte`, `dht.char`, `dht.short`, `dht.int32`, `dht.long`, `dht.float32`, `dht.double`, `dht.string`, and `dht.Instant`, plus their aliases, such as `dht.int64`. Any other type raises an error.
+Supported types, in a `header` dict or in `col_types`, are `dht.bool_`, `dht.byte`, `dht.char`, `dht.short`, `dht.int32`, `dht.long`, `dht.float32`, `dht.double`, `dht.string`, and `dht.Instant`, plus their aliases, such as `dht.int64`. Any other type raises an error.
 
 </Param>
 <Param name="headless" type="bool" optional>
@@ -107,6 +111,11 @@ Whether to trim leading and trailing spaces and tabs from non-quoted values. Def
 Whether to trim leading and trailing spaces and tabs from inside quoted values. Default is `False`.
 
 </Param>
+<Param name="col_types" type="dict[str, DType] | None" optional>
+
+The data types of some or all columns, matched by name. A name that matches no column raises an error. Default is `None`, which infers the types, except those a `header` dict sets.
+
+</Param>
 </ParamTable>
 
 ## Returns
@@ -163,6 +172,18 @@ from deephaven import read_csv
 
 result = read_csv(
     "https://media.githubusercontent.com/media/deephaven/examples/main/DeNiro/csv/deniro.csv"
+)
+```
+
+In the following example, `col_types` sets the types of two columns by name. The keys can be in any order, and the `Year` column, which is left out, keeps its inferred type.
+
+```python
+from deephaven import read_csv
+import deephaven.dtypes as dht
+
+result = read_csv(
+    "https://media.githubusercontent.com/media/deephaven/examples/main/DeNiro/csv/deniro.csv",
+    col_types={"Title": dht.string, "Score": dht.double},
 )
 ```
 
