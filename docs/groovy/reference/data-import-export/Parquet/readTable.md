@@ -108,11 +108,14 @@ The `pems` directory contains `_metadata` and `_common_metadata` files, so `read
 
 The following example set reads a partitioned directory into a [refreshing table](../../../conceptual/table-types.md). To make the result refresh, pass [`ParquetInstructions`](/core/javadoc/io/deephaven/parquet/table/ParquetInstructions.html) built with [`setIsRefreshing(true)`](/core/javadoc/io/deephaven/parquet/table/ParquetInstructions.Builder.html#setIsRefreshing(boolean)).
 
-First, [`writeTable`](./writeTable.md) writes two tables to `part1.parquet` and `part2.parquet` in `/data/grades`. Each file is one partition of the dataset. Then `readTable` reads the directory twice: once with the refreshing instructions and once without them.
+First, the example empties `/data/grades` so that earlier runs leave no extra files. Then [`writeTable`](./writeTable.md) writes two tables to `part1.parquet` and `part2.parquet` in `/data/grades`. Each file is one partition of the dataset. Then `readTable` reads the directory twice: once with the refreshing instructions and once without them.
 
 ```groovy test-set=1 order=null
 import io.deephaven.parquet.table.ParquetInstructions
 import io.deephaven.parquet.table.ParquetTools
+
+// Start from an empty directory
+new File("/data/grades").deleteDir()
 
 // Create new tables
 grades1 = newTable(

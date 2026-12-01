@@ -125,13 +125,16 @@ The `pems` directory contains `_metadata` and `_common_metadata` files, so `read
 
 The following example set reads a partitioned directory into a [refreshing table](../../../conceptual/table-types.md).
 
-First, [`write`](./writeTable.md) writes two tables to `part1.parquet` and `part2.parquet` in `/data/grades`. Each file is one partition of the dataset. Then `read` reads the directory twice: once with `is_refreshing=True` and once with `is_refreshing=False`.
+First, the example empties `/data/grades` so that earlier runs leave no extra files. Then [`write`](./writeTable.md) writes two tables to `part1.parquet` and `part2.parquet` in `/data/grades`. Each file is one partition of the dataset. Then `read` reads the directory twice: once with `is_refreshing=True` and once with `is_refreshing=False`.
 
 ```python test-set=1 order=null
 from deephaven import new_table
 from deephaven.column import int_col, double_col, string_col
 from deephaven.parquet import read, write
 import shutil
+
+# Start from an empty directory
+shutil.rmtree("/data/grades", ignore_errors=True)
 
 # Create new tables
 grades1 = new_table(
