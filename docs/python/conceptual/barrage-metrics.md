@@ -60,7 +60,7 @@ Barrage holds each recorded change as a pending delta until the next Barrage upd
 
 When the table ticks, Barrage waits until the update interval has elapsed since the last update it sent before sending again. The update interval is separate from the update graph's cycle, so many update graph cycles can elapse between Barrage updates. Because the cycle's [target duration](./periodic-update-graph-configuration.md#targetcycledurationmillis) is not a guarantee, the number of cycles in one update interval varies. Three rules decide when Barrage sends:
 
-- Every subscription to a table that requests the same interval shares it. Subscriptions that request different intervals are served separately. Each interval records its own statistics under the same `TableId`, so one table can have more than one row per statistic in a reporting interval.
+- Every subscription to a table that requests the same interval shares that interval. Subscriptions that request different intervals are served separately. Each interval records its own statistics under the same `TableId`, so one table can have more than one row per statistic in a reporting interval.
 - A subscription that requests no interval uses the publisher's [default update interval](../how-to-guides/performance/barrage-performance.md#update-interval).
 - Barrage sends right away when a subscription is added, changed, or removed, and at each step of the initial snapshot that a new or changed subscription receives (see [step 3](#3-barrage-snapshots-the-table-for-new-or-changed-subscriptions)). Each of these sends also flushes pending deltas to existing subscribers.
 
@@ -82,7 +82,7 @@ The snapshot appears within the stream of updates and reflects the table as of o
 - Deltas from cycles up to the one the snapshot reflects come before it.
 - Deltas from later cycles, including cycles that finish while Barrage takes the snapshot, come after it.
 
-Barrage coalesces each range separately and records an `AggregateNanos` value for each, as described in [step 2](#2-barrage-waits-for-the-update-interval-and-coalesces-deltas). When the snapshot activates the first subscription, so no subscriber at that update interval was active before it, Barrage drops the deltas before the snapshot instead of coalescing and sending them: no subscriber needs them, and the snapshot already contains their changes. A snapshot for a subscription that is already active, such as one that changes its viewport or receives a later snapshot step, still coalesces the earlier range and records its `AggregateNanos` value.
+Barrage coalesces each range separately and records an `AggregateNanos` value for each, as described in [step 2](#2-barrage-waits-for-the-update-interval-and-coalesces-deltas). When the snapshot activates the first subscription, so no subscriber at that update interval was active before it, Barrage drops the deltas before the snapshot instead of coalescing and sending them: no subscriber needs them, and the snapshot already contains their changes. A snapshot for a subscription that is already active — such as one that changes its viewport or receives a later snapshot step — still coalesces the earlier range and records its `AggregateNanos` value.
 
 ![Diagram reading "Coalesced Delta -> Snapshot -> Coalesced Delta"](../assets/how-to/barrage-coalesced-snapshot.png)
 

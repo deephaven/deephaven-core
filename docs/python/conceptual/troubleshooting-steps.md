@@ -60,7 +60,7 @@ Tick amplification occurs when the [row change notification](#row-change-notific
 
 ### High update-cycle ratio
 
-When the [ratio](#update-cycle-ratio) nears 1, update cycles take up most or all of the time between cycle starts, so ticking results refresh less often. The following subsections describe some steps to reduce the ratio in your queries. [Filter before joins](#filter-before-joins), under Insufficient memory, also lowers the ratio when a query uses [keyed joins](../how-to-guides/joins-exact-relational.md).
+When the [ratio](#update-cycle-ratio) nears 1, update cycles take up most or all of the time between cycle starts, so ticking results refresh less often. The following subsections describe some steps to reduce the ratio in your queries. [Filter before joins](#filter-before-joins), under [Insufficient memory](#insufficient-memory), also lowers the ratio when a query uses [keyed joins](../how-to-guides/joins-exact-relational.md).
 
 #### Create in-memory columns
 
@@ -200,7 +200,7 @@ For [joins](../how-to-guides/joins-exact-relational.md), the extra changes are r
 
 Every Deephaven server has a configured [maximum amount of memory](../how-to-guides/heap-size.md). When memory usage approaches that maximum, query performance can degrade significantly. If a query requires more memory than is available, it fails with a Java `OutOfMemoryError`, and the server can become unstable.
 
-On [ticking tables](./table-types.md), a query's memory use usually grows over time. How fast depends on how quickly the data grows, which operations the query uses, and its [table types](./table-types.md). Large datasets often need a lot of memory, but the following steps can reduce it.
+With [ticking tables](./table-types.md), a query's memory use usually grows over time. How fast depends on how quickly the data grows, which operations the query uses, and its [table types](./table-types.md). Large datasets often need a lot of memory, but the following steps can reduce it.
 
 #### Create formula columns
 
