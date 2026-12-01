@@ -29,19 +29,12 @@ public class PskAuthenticationHandler implements AuthenticationRequestHandler {
         // If this feature is enabled but no value is given, generate a 64-bit number and encode as
         // base-36 (lower case and numbers).
         PSK = Optional.ofNullable(pskFromConfig).map(String::trim).filter(s -> !s.isEmpty())
-                .orElseGet(PskAuthenticationHandler::generatePsk);
+                .orElseGet(() -> Long.toString(Math.abs(new SecureRandom().nextLong()), 36));
 
         // limit to ascii for better log and url support
         if (!StandardCharsets.US_ASCII.newEncoder().canEncode(PSK)) {
             throw new IllegalArgumentException("Provided pre-shared key isn't valid ASCII, cannot be used: " + PSK);
         }
-    }
-
-    /**
-     * Generates a 64-bit number and encodes it as base-36 (lower case and numbers).
-     */
-    static String generatePsk() {
-        return Long.toString(Math.abs(new SecureRandom().nextLong()), 36);
     }
 
     @Override
