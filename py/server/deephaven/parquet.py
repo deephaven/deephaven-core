@@ -40,13 +40,13 @@ _JUnsignedLongTarget = jpy.get_type(
 
 
 class UnsignedLongTarget(Enum):
-    """The Deephaven type to read a parquet UINT_64 column as; such values have no  Java primitive."""
+    """The Deephaven type to read a parquet UINT_64 column as; such values have no Java primitive."""
 
     BIG_INTEGER = _JUnsignedLongTarget.BIG_INTEGER
     """ Read as a Java BigInteger, representing every value exactly. The default. """
 
     LONG = _JUnsignedLongTarget.LONG
-    """ Read as a  Java long; values exceeding 2**63 - 1 raise an error when the page containing them is read. """
+    """ Read as a Java long; values exceeding 2**63 - 1 raise an error when the page containing them is read. """
 
     SIGNED_LONG = _JUnsignedLongTarget.SIGNED_LONG
     """ Read as a Java long, reinterpreting the bits as signed, so values exceeding 2**63 - 1 read as negative. Note that
@@ -58,9 +58,9 @@ class ColumnInstruction:
     """This class specifies the instructions for reading/writing a Parquet column."""
 
     column_name: str | None = None
-    """ The Deephaven column name. Required when writing. """
+    """ The Deephaven column name. Required when reading and writing. """
     parquet_column_name: str | None = None
-    """ The corresponding column name in the Parquet file. Required when reading. """
+    """ The corresponding column name in the Parquet file. Required when reading and writing. """
     codec_name: str | None = None
     """ The fully qualified name of an ObjectCodec class that serializes this column's values to and from bytes, for
     types with no language-agnostic Parquet representation. This is not the compression codec, which is set per file
