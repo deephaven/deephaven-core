@@ -8,12 +8,8 @@ import org.apache.iceberg.SortOrder;
 /**
  * A specification for providing {@link org.apache.iceberg.SortOrder} while writing to an iceberg table.
  * <p>
- * Deephaven sorts new data by the provided sort order with its own comparisons, which differ from the Iceberg
- * specification's for strings and floating point values. New data files declare the sort order in the Iceberg metadata
- * only where the two agree: every field of the sort order must be on a boolean, integer, date, time or timestamp
- * column, and use the identity transform, except that the last field may use any order preserving transform, such as
- * {@code day}. Otherwise new data files declare no sort order. Either way, Deephaven also records the sort's leading
- * column in its own metadata in each data file.
+ * Deephaven sorts new data by the values of the sort order's source columns; transforms such as {@code day} are not
+ * applied when sorting.
  */
 public interface SortOrderProvider {
 
@@ -67,6 +63,9 @@ public interface SortOrderProvider {
     /**
      * Returns a sort order provider configured to fail (or not) if the sort order cannot be applied to the tables being
      * written. By default, all providers fail if the sort order cannot be applied.
+     * <p>
+     * This modifies this provider in place and returns it. Not supported on a provider created by {@link #unsorted()},
+     * which throws an {@link UnsupportedOperationException}.
      *
      * @param failOnUnmapped whether to fail if the sort order cannot be applied to the tables being written. If
      *        {@code false} and the sort order cannot be applied, the tables will be written without sorting.
