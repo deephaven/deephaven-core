@@ -1,1 +1,11 @@
-// No extra dependencies or setup required
+configurations {
+    // The server provides the shadow dependencies at runtime; tests need them directly
+    testImplementation.extendsFrom shadow
+}
+
+dependencies {
+    testImplementation libs.junit4
+    testRuntimeOnly project(':log-to-slf4j')
+    testRuntimeOnly project(':configs')
+    testRuntimeOnly project(':test-configs')
+}
