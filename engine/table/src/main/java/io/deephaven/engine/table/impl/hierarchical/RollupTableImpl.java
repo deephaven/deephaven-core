@@ -429,23 +429,21 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
                 continue;
             }
             final RollupNodeOperationsRecorder recorderTyped = (RollupNodeOperationsRecorder) recorder;
-            // Each recorder must be made from a table with this table's node definition; the definitions of the
-            // recorders accumulated so far in this call do not matter.
-            if (!recorderTyped.getCreationDefinition().equals(getNodeDefinition(recorderTyped.getNodeType()))) {
-                throw new IllegalArgumentException(
-                        "Incompatible operation recorders; compatible recorders must be created from the same table");
-            }
             if (!recorderTyped.getRecordedFormats().isEmpty() || !recorderTyped.getRecordedUpdateViews().isEmpty()) {
                 // Need to rebuild the available column definitions.
                 newAvailableColumnDefinitions = null;
             }
             switch (recorderTyped.getNodeType()) {
                 case Aggregated:
-                    newAggregatedNodeOperations = accumulateOperations(newAggregatedNodeOperations, recorderTyped);
+                    // Each recorder must be made from a table with this table's node definition; the recorders
+                    // accumulated so far in this call do not change it.
+                    newAggregatedNodeOperations = RollupNodeOperationsRecorder.accumulate(newAggregatedNodeOperations,
+                            recorderTyped, getNodeDefinition(NodeType.Aggregated));
                     break;
                 case Constituent:
                     assertIncludesConstituents();
-                    newConstituentNodeOperations = accumulateOperations(newConstituentNodeOperations, recorderTyped);
+                    newConstituentNodeOperations = RollupNodeOperationsRecorder.accumulate(
+                            newConstituentNodeOperations, recorderTyped, getNodeDefinition(NodeType.Constituent));
                     break;
                 default:
                     return unexpectedNodeType(recorderTyped.getNodeType());
@@ -581,12 +579,6 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
         }
         // Let the logic in SortRecordingTableAdapter handle absolute views and column repetition filtering.
         return (RollupNodeOperationsRecorder) constituent.sort(constituentSortColumns);
-    }
-
-    private static RollupNodeOperationsRecorder accumulateOperations(
-            @Nullable final RollupNodeOperationsRecorder existing,
-            @NotNull final RollupNodeOperationsRecorder added) {
-        return existing == null ? added : existing.withOperations(added);
     }
 
     private void assertIncludesConstituents() {

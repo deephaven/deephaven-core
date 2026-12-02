@@ -146,6 +146,9 @@ public class TestTreeTable extends RefreshingTableTestCase {
         // a recorder made from a node definition without the first format does not apply to tree2
         Assert.assertThrows(IllegalArgumentException.class, () -> tree2.withNodeOperations(
                 tree1.makeNodeOperationsRecorder().formatColumns("ID = Decimal(`0`)")));
+        // nor does one made from tree2 apply to tree1, which has no node operations yet
+        Assert.assertThrows(IllegalArgumentException.class, () -> tree1.withNodeOperations(
+                tree2.makeNodeOperationsRecorder().sortDescending("Sentinel")));
     }
 
     @Test

@@ -177,10 +177,23 @@ class RollupNodeOperationsRecorder extends BaseNodeOperationsRecorder<RollupTabl
     }
 
     /**
-     * Merge {@code other} into this recorder. The caller must check that {@code other} was created from a table with
-     * the same node definition as the table this recorder's operations were accumulated on.
+     * Accumulate {@code added} onto the node operations of a table.
+     *
+     * @param existing the node operations already on the table for {@code added}'s node type, or {@code null}
+     * @param added the node operations to accumulate, which must have been made from a table with the same node
+     *        definition
+     * @param nodeDefinition the table's node definition for {@code added}'s node type
+     * @return the accumulated node operations
      */
-    RollupNodeOperationsRecorder withOperations(@NotNull final RollupNodeOperationsRecorder other) {
+    static RollupNodeOperationsRecorder accumulate(
+            @Nullable final RollupNodeOperationsRecorder existing,
+            @NotNull final RollupNodeOperationsRecorder added,
+            @NotNull final TableDefinition nodeDefinition) {
+        added.checkCreatedFrom(nodeDefinition);
+        return existing == null ? added : existing.withOperations(added);
+    }
+
+    private RollupNodeOperationsRecorder withOperations(@NotNull final RollupNodeOperationsRecorder other) {
         if (nodeType != other.nodeType) {
             throw new IllegalArgumentException(
                     "Incompatible operation recorders; compatible recorders must have the same node type");

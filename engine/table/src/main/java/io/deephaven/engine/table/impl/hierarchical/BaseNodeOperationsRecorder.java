@@ -44,8 +44,8 @@ abstract class BaseNodeOperationsRecorder<TYPE> {
     /**
      * @param creationDefinition the node definition of the table this recorder was made from, including that table's
      *        own node operations but none of the operations recorded here. Fluent copies keep it unchanged;
-     *        {@code withNodeOperations} compares it with the receiving table's node definition to decide whether this
-     *        recorder's operations can be applied there.
+     *        {@link #checkCreatedFrom(TableDefinition)} compares it with the node definition of the table this
+     *        recorder's operations are to be applied to.
      * @param definition the definition that {@link #getResultDefinition()} applies the recorded operations to. For a
      *        recorder made directly from a table it is the same as {@code creationDefinition}; a fluent copy is given
      *        the result definition of the recorder it was copied from, which may already contain columns that the
@@ -73,6 +73,19 @@ abstract class BaseNodeOperationsRecorder<TYPE> {
      */
     TableDefinition getCreationDefinition() {
         return creationDefinition;
+    }
+
+    /**
+     * Check that this recorder was made from a table whose node definition is {@code nodeDefinition}, so that its
+     * operations were compiled and checked against the nodes they are to be applied to.
+     *
+     * @param nodeDefinition the node definition of the table this recorder's operations are to be applied to
+     */
+    void checkCreatedFrom(@NotNull final TableDefinition nodeDefinition) {
+        if (!creationDefinition.equals(nodeDefinition)) {
+            throw new IllegalArgumentException(
+                    "Incompatible operation recorders; compatible recorders must be created from the same table");
+        }
     }
 
     /**

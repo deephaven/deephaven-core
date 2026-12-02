@@ -88,10 +88,26 @@ class TreeNodeOperationsRecorder extends BaseNodeOperationsRecorder<TreeTable.No
     }
 
     /**
-     * Merge {@code other} into this recorder. The caller must check that {@code other} was created from a table with
-     * the same node definition as the table this recorder's operations were accumulated on.
+     * Accumulate {@code added} onto the node operations of a table.
+     *
+     * @param existing the node operations already on the table, or {@code null}
+     * @param added the node operations to accumulate, which must have been made from a table with the same node
+     *        definition, or {@code null}
+     * @param nodeDefinition the table's node definition
+     * @return the accumulated node operations
      */
-    TreeNodeOperationsRecorder withOperations(@NotNull final TreeNodeOperationsRecorder other) {
+    static TreeNodeOperationsRecorder accumulate(
+            @Nullable final TreeNodeOperationsRecorder existing,
+            @Nullable final TreeNodeOperationsRecorder added,
+            @NotNull final TableDefinition nodeDefinition) {
+        if (added == null) {
+            return existing;
+        }
+        added.checkCreatedFrom(nodeDefinition);
+        return existing == null ? added : existing.withOperations(added);
+    }
+
+    private TreeNodeOperationsRecorder withOperations(@NotNull final TreeNodeOperationsRecorder other) {
         if (other.isEmpty()) {
             return this;
         }

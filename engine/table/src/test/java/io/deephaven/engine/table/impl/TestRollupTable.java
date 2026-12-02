@@ -940,6 +940,9 @@ public class TestRollupTable extends RefreshingTableTestCase {
         Assert.assertThrows(IllegalArgumentException.class, () -> rollup2.withNodeOperations(
                 rollup1.makeNodeOperationsRecorder(RollupTable.NodeType.Aggregated)
                         .formatColumns("Total = Decimal(`0.00`)")));
+        // nor does one made from rollup2 apply to rollup1, which has no node operations yet
+        Assert.assertThrows(IllegalArgumentException.class, () -> rollup1.withNodeOperations(
+                rollup2.makeNodeOperationsRecorder(RollupTable.NodeType.Aggregated).sortDescending("Total")));
 
         final Table keyTable = newTable(
                 intCol(rollup4.getRowDepthColumn().name(), 0),
