@@ -337,6 +337,39 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
     }
 
     /**
+     * The definition that a new update view {@link #makeNodeOperationsRecorder(NodeType) recorded} for {@code nodeType}
+     * is compiled against: the node table before any node operations, plus the update views already recorded. Recorded
+     * formats are applied to a node after its update views, so their columns are not included.
+     *
+     * @param nodeType The node type
+     * @return The definition that a new update view is compiled against
+     */
+    public TableDefinition getUpdateViewInputDefinition(@NotNull final NodeType nodeType) {
+        final RollupNodeOperationsRecorder operations;
+        switch (nodeType) {
+            case Aggregated:
+                operations = aggregatedNodeOperations;
+                break;
+            case Constituent:
+                assertIncludesConstituents();
+                operations = constituentNodeOperations;
+                break;
+            default:
+                return unexpectedNodeType(nodeType);
+        }
+        return operations == null ? getBaseNodeDefinition(nodeType) : operations.getUpdateViewInputDefinition();
+    }
+
+    /**
+     * @return the definition of a node table of {@code nodeType} before any node operations
+     */
+    private TableDefinition getBaseNodeDefinition(@NotNull final NodeType nodeType) {
+        return nodeType == NodeType.Aggregated
+                ? computeAggregatedNodeDefinition(getRoot(), null)
+                : computeConstituentNodeDefinition(source, null);
+    }
+
+    /**
      * Initialize and validate the supplied filters for this RollupTable.
      *
      * @param source The rollup {@link #getSource() source}
@@ -381,7 +414,8 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
 
     @Override
     public RollupNodeOperationsRecorder makeNodeOperationsRecorder(@NotNull final NodeType nodeType) {
-        return new RollupNodeOperationsRecorder(getNodeDefinition(nodeType), nodeType);
+        return new RollupNodeOperationsRecorder(getUpdateViewInputDefinition(nodeType), getNodeDefinition(nodeType),
+                nodeType);
     }
 
     @Override
@@ -397,6 +431,12 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
                 continue;
             }
             final RollupNodeOperationsRecorder recorderTyped = (RollupNodeOperationsRecorder) recorder;
+            // Each recorder must be made from a table with this table's node definition; the definitions of the
+            // recorders accumulated so far in this call do not matter.
+            if (!recorderTyped.getCreationDefinition().equals(getNodeDefinition(recorderTyped.getNodeType()))) {
+                throw new IllegalArgumentException(
+                        "Incompatible operation recorders; compatible recorders must be created from the same table");
+            }
             if (!recorderTyped.getRecordedFormats().isEmpty() || !recorderTyped.getRecordedUpdateViews().isEmpty()) {
                 // Need to rebuild the available column definitions.
                 newAvailableColumnDefinitions = null;

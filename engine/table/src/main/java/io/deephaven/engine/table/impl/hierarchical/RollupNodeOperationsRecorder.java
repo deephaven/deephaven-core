@@ -28,23 +28,34 @@ import java.util.stream.Stream;
 class RollupNodeOperationsRecorder extends BaseNodeOperationsRecorder<RollupTable.NodeOperationsRecorder>
         implements RollupTable.NodeOperationsRecorder {
 
+    private final TableDefinition updateViewBaseDefinition;
     private final Collection<? extends SelectColumn> recordedUpdateViews;
     private final RollupTable.NodeType nodeType;
 
+    /**
+     * @param updateViewBaseDefinition the definition that the update views recorded here build on: the node table
+     *        before any node operations, plus the update views already recorded on the table this recorder is made from
+     * @param definition the node definition of the table this recorder is made from
+     * @param nodeType the node type
+     */
     RollupNodeOperationsRecorder(
+            @NotNull final TableDefinition updateViewBaseDefinition,
             @NotNull final TableDefinition definition,
             @NotNull final RollupTable.NodeType nodeType) {
-        this(definition, nodeType, List.of(), List.of(), List.of(), List.of());
+        this(updateViewBaseDefinition, definition, definition, nodeType, List.of(), List.of(), List.of(), List.of());
     }
 
     private RollupNodeOperationsRecorder(
+            @NotNull final TableDefinition updateViewBaseDefinition,
+            @NotNull final TableDefinition creationDefinition,
             @NotNull final TableDefinition definition,
             @NotNull final RollupTable.NodeType nodeType,
             @NotNull final Collection<? extends SelectColumn> recordedFormats,
             @NotNull final Collection<SortColumn> recordedSorts,
             @NotNull final Collection<? extends SelectColumn> recordedAbsoluteViews,
             @NotNull final Collection<? extends SelectColumn> recordedUpdateViews) {
-        super(definition, recordedFormats, recordedSorts, recordedAbsoluteViews);
+        super(creationDefinition, definition, recordedFormats, recordedSorts, recordedAbsoluteViews);
+        this.updateViewBaseDefinition = updateViewBaseDefinition;
         this.recordedUpdateViews = recordedUpdateViews;
         this.nodeType = nodeType;
     }
@@ -71,24 +82,47 @@ class RollupNodeOperationsRecorder extends BaseNodeOperationsRecorder<RollupTabl
         return input;
     }
 
-    @Override
-    TableDefinition getResultDefinition() {
-        // Get the base results and apply recorded updateViews to get the final result definition
-        final TableDefinition baseDefinition = super.getResultDefinition();
+    /**
+     * The definition that recorded update views are compiled against: the node table before any node operations, plus
+     * the recorded update views. Formats are applied to a node after its update views, so their columns are not
+     * included.
+     *
+     * @return the definition that a new update view is compiled against
+     */
+    TableDefinition getUpdateViewInputDefinition() {
         if (getRecordedUpdateViews().isEmpty()) {
-            // No new column definitions will be created
-            return baseDefinition;
+            return updateViewBaseDefinition;
         }
         try (final SafeCloseable ignored = LivenessScopeStack.open()) {
-            final Table emptyTable = new QueryTable(baseDefinition, RowSetFactory.empty().toTracking(),
-                    NullValueColumnSource.createColumnSourceMap(baseDefinition));
-            return emptyTable.updateView(getRecordedUpdateViews()).getDefinition();
+            return emptyTable(updateViewBaseDefinition).updateView(getRecordedUpdateViews()).getDefinition();
         }
     }
 
     @Override
+    TableDefinition getResultDefinition() {
+        if (getRecordedUpdateViews().isEmpty()) {
+            // No new column definitions will be created
+            return super.getResultDefinition();
+        }
+        // Apply the recorded update views and then the recorded formats, in the order applyNodeFormatsAndFilters uses
+        try (final SafeCloseable ignored = LivenessScopeStack.open()) {
+            final Table withUpdateViews = emptyTable(getInitialDefinition()).updateView(getRecordedUpdateViews());
+            return (getRecordedFormats().isEmpty()
+                    ? withUpdateViews
+                    : withUpdateViews.updateView(getRecordedFormats())).getDefinition();
+        }
+    }
+
+    private static Table emptyTable(@NotNull final TableDefinition definition) {
+        return new QueryTable(definition, RowSetFactory.empty().toTracking(),
+                NullValueColumnSource.createColumnSourceMap(definition));
+    }
+
+    @Override
     RollupTable.NodeOperationsRecorder withFormats(@NotNull final Stream<? extends SelectColumn> formats) {
-        return new RollupNodeOperationsRecorder(getResultDefinition(), nodeType,
+        return new RollupNodeOperationsRecorder(updateViewBaseDefinition, getCreationDefinition(),
+                getResultDefinition(),
+                nodeType,
                 mergeFormats(getRecordedFormats().stream(), formats),
                 getRecordedSorts(),
                 getRecordedAbsoluteViews(),
@@ -101,7 +135,9 @@ class RollupNodeOperationsRecorder extends BaseNodeOperationsRecorder<RollupTabl
             @NotNull final Stream<? extends SelectColumn> absoluteViews) {
         // Arguably, we might want to look for duplicate absolute views, but that would imply that there were also
         // duplicative sorts, which we don't really expect to happen.
-        return new RollupNodeOperationsRecorder(getResultDefinition(), nodeType,
+        return new RollupNodeOperationsRecorder(updateViewBaseDefinition, getCreationDefinition(),
+                getResultDefinition(),
+                nodeType,
                 getRecordedFormats(),
                 mergeSortColumns(getRecordedSorts().stream(), sorts),
                 mergeAbsoluteViews(getRecordedAbsoluteViews().stream(), absoluteViews),
@@ -109,17 +145,22 @@ class RollupNodeOperationsRecorder extends BaseNodeOperationsRecorder<RollupTabl
     }
 
     private RollupTable.NodeOperationsRecorder withUpdateView(@NotNull final Stream<? extends SelectColumn> columns) {
-        return new RollupNodeOperationsRecorder(getResultDefinition(), nodeType,
+        return new RollupNodeOperationsRecorder(updateViewBaseDefinition, getCreationDefinition(),
+                getResultDefinition(),
+                nodeType,
                 getRecordedFormats(),
                 getRecordedSorts(),
                 getRecordedAbsoluteViews(),
                 mergeUpdateViews(getRecordedUpdateViews().stream(), columns));
     }
 
+    /**
+     * Every update view is kept, in order, and applied with a single {@code updateView}: as there, a column may read an
+     * earlier column of the same name, and replaces it in the result.
+     */
     private static Collection<? extends SelectColumn> mergeUpdateViews(
-            @NotNull final Stream<? extends SelectColumn> avs1, @NotNull final Stream<? extends SelectColumn> avs2) {
-        return new ArrayList<>(Stream.concat(avs1, avs2).collect(Collectors.toMap(
-                SelectColumn::getName, sc -> sc, (sc1, sc2) -> sc1, LinkedHashMap::new)).values());
+            @NotNull final Stream<? extends SelectColumn> uvs1, @NotNull final Stream<? extends SelectColumn> uvs2) {
+        return Stream.concat(uvs1, uvs2).collect(Collectors.toList());
     }
 
     public RollupTable.NodeOperationsRecorder updateView(String... columns) {
@@ -134,15 +175,20 @@ class RollupNodeOperationsRecorder extends BaseNodeOperationsRecorder<RollupTabl
                 throw new IllegalArgumentException("Column " + column.newColumn().name() + " already exists");
             }
         }
-        final UpdateViewRecordingTableAdapter adapter = new UpdateViewRecordingTableAdapter(getResultDefinition());
+        final UpdateViewRecordingTableAdapter adapter =
+                new UpdateViewRecordingTableAdapter(getUpdateViewInputDefinition());
         adapter.updateView(columns);
         return adapter.hasSelectColumns() ? withUpdateView(adapter.selectColumns()) : self();
     }
 
+    /**
+     * Merge {@code other} into this recorder. The caller must check that {@code other} was created from a table with
+     * the same node definition as the table this recorder's operations were accumulated on.
+     */
     RollupNodeOperationsRecorder withOperations(@NotNull final RollupNodeOperationsRecorder other) {
-        if (!getResultDefinition().equals(other.getResultDefinition()) || nodeType != other.nodeType) {
+        if (nodeType != other.nodeType) {
             throw new IllegalArgumentException(
-                    "Incompatible operation recorders; compatible recorders must be created from the same table, with the same node type");
+                    "Incompatible operation recorders; compatible recorders must have the same node type");
         }
         if (other.isEmpty()) {
             return this;
@@ -150,7 +196,9 @@ class RollupNodeOperationsRecorder extends BaseNodeOperationsRecorder<RollupTabl
         if (isEmpty()) {
             return other;
         }
-        return new RollupNodeOperationsRecorder(getResultDefinition(), nodeType,
+        return new RollupNodeOperationsRecorder(updateViewBaseDefinition, getCreationDefinition(),
+                getResultDefinition(),
+                nodeType,
                 mergeFormats(getRecordedFormats().stream(), other.getRecordedFormats().stream()),
                 mergeSortColumns(getRecordedSorts().stream(), other.getRecordedSorts().stream()),
                 mergeAbsoluteViews(getRecordedAbsoluteViews().stream(), other.getRecordedAbsoluteViews().stream()),

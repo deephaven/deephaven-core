@@ -29,16 +29,17 @@ class TreeNodeOperationsRecorder extends BaseNodeOperationsRecorder<TreeTable.No
     private final Collection<? extends WhereFilter> recordedFilters;
 
     TreeNodeOperationsRecorder(@NotNull final TableDefinition definition) {
-        this(definition, List.of(), List.of(), List.of(), List.of());
+        this(definition, definition, List.of(), List.of(), List.of(), List.of());
     }
 
     private TreeNodeOperationsRecorder(
+            @NotNull final TableDefinition creationDefinition,
             @NotNull final TableDefinition definition,
             @NotNull final Collection<? extends SelectColumn> recordedFormats,
             @NotNull final Collection<SortColumn> recordedSorts,
             @NotNull final Collection<? extends SelectColumn> recordedAbsoluteViews,
             @NotNull final Collection<? extends WhereFilter> recordedFilters) {
-        super(definition, recordedFormats, recordedSorts, recordedAbsoluteViews);
+        super(creationDefinition, definition, recordedFormats, recordedSorts, recordedAbsoluteViews);
         this.recordedFilters = recordedFilters;
     }
 
@@ -60,7 +61,7 @@ class TreeNodeOperationsRecorder extends BaseNodeOperationsRecorder<TreeTable.No
 
     @Override
     TreeTable.NodeOperationsRecorder withFormats(@NotNull final Stream<? extends SelectColumn> formats) {
-        return new TreeNodeOperationsRecorder(getResultDefinition(),
+        return new TreeNodeOperationsRecorder(getCreationDefinition(), getResultDefinition(),
                 mergeFormats(getRecordedFormats().stream(), formats),
                 getRecordedSorts(),
                 getRecordedAbsoluteViews(),
@@ -71,7 +72,7 @@ class TreeNodeOperationsRecorder extends BaseNodeOperationsRecorder<TreeTable.No
     TreeTable.NodeOperationsRecorder withSorts(
             @NotNull final Stream<SortColumn> sorts,
             @NotNull final Stream<? extends SelectColumn> absoluteViews) {
-        return new TreeNodeOperationsRecorder(getResultDefinition(),
+        return new TreeNodeOperationsRecorder(getCreationDefinition(), getResultDefinition(),
                 getRecordedFormats(),
                 mergeSortColumns(getRecordedSorts().stream(), sorts),
                 mergeAbsoluteViews(getRecordedAbsoluteViews().stream(), absoluteViews),
@@ -79,25 +80,25 @@ class TreeNodeOperationsRecorder extends BaseNodeOperationsRecorder<TreeTable.No
     }
 
     TreeTable.NodeOperationsRecorder withFilters(@NotNull final Stream<? extends WhereFilter> filters) {
-        return new TreeNodeOperationsRecorder(getResultDefinition(),
+        return new TreeNodeOperationsRecorder(getCreationDefinition(), getResultDefinition(),
                 getRecordedFormats(),
                 getRecordedSorts(),
                 getRecordedAbsoluteViews(),
                 mergeFilters(getRecordedFilters().stream(), filters));
     }
 
+    /**
+     * Merge {@code other} into this recorder. The caller must check that {@code other} was created from a table with
+     * the same node definition as the table this recorder's operations were accumulated on.
+     */
     TreeNodeOperationsRecorder withOperations(@NotNull final TreeNodeOperationsRecorder other) {
-        if (!getResultDefinition().equals(other.getResultDefinition())) {
-            throw new IllegalArgumentException(
-                    "Incompatible operation recorders; compatible recorders must be created from the same table");
-        }
         if (other.isEmpty()) {
             return this;
         }
         if (isEmpty()) {
             return other;
         }
-        return new TreeNodeOperationsRecorder(getResultDefinition(),
+        return new TreeNodeOperationsRecorder(getCreationDefinition(), getResultDefinition(),
                 mergeFormats(getRecordedFormats().stream(), other.getRecordedFormats().stream()),
                 mergeSortColumns(getRecordedSorts().stream(), other.getRecordedSorts().stream()),
                 mergeAbsoluteViews(getRecordedAbsoluteViews().stream(), other.getRecordedAbsoluteViews().stream()),

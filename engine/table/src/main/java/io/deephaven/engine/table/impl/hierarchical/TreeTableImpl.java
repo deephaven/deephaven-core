@@ -208,6 +208,10 @@ public class TreeTableImpl extends HierarchicalTableImpl<TreeTable, TreeTableImp
         if (nodeOperations.isEmpty()) {
             return noopResult();
         }
+        if (!((TreeNodeOperationsRecorder) nodeOperations).getCreationDefinition().equals(getNodeDefinition())) {
+            throw new IllegalArgumentException(
+                    "Incompatible operation recorders; compatible recorders must be created from the same table");
+        }
         return new TreeTableImpl(getAttributes(), source, tree, sourceRowLookup, identifierColumn,
                 parentIdentifierColumn, nodeFilterColumns, accumulateOperations(this.nodeOperations, nodeOperations),
                 ((TreeNodeOperationsRecorder) nodeOperations).getRecordedFormats().isEmpty()
