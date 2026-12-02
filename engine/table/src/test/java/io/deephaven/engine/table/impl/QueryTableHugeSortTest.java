@@ -199,8 +199,6 @@ public class QueryTableHugeSortTest {
                     ? ExecutionContext.newBuilder()
                             .captureQueryLibrary()
                             .captureQueryScope()
-                            .captureUpdateGraph()
-                            .setOperationInitializer(ExecutionContext.getContext().getOperationInitializer())
                             .setQueryCompiler(PoisonedQueryCompiler.INSTANCE)
                             .build()
                     : ExecutionContext.getContext();
