@@ -118,7 +118,7 @@ See [Capture Python client tables with Barrage](../how-to-guides/capture-tables.
 
 A viewport defines a window over a table: a set of row positions, typically a contiguous range, and a subset of columns. Viewports are essential for interactive applications where users scroll through large tables. Rather than streaming millions of rows, the server sends only the data visible in the current view.
 
-Deephaven's web UI manages viewports for you. When a user scrolls or resizes a table view, the UI updates its viewport subscription. Applications built on the [JavaScript client](../how-to-guides/use-jsapi.md) set the viewport themselves with [`setViewport`](/core/client-api/javascript/classes/dh.Table.html#setViewport).
+Deephaven's web UI manages viewports for you. When a user scrolls or resizes a table view, the UI updates its viewport subscription. Applications built on the [JavaScript client](../how-to-guides/use-jsapi.md) set the viewport themselves with [`setViewport`](/core/client-api/javascript/classes/dh.Table.html#setviewport).
 
 Viewports are also available from:
 
