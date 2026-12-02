@@ -22,6 +22,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     # Publishing must only ever happen from the canonical repository's main branch. The
     # `schedule` trigger already only fires on the default branch, but `workflow_dispatch` can be
     # invoked from any branch, so the ref is checked explicitly here. The publish job needs this
@@ -75,6 +76,8 @@ jobs:
         with:
           name: nightly-wheels
           path: build/nightly-wheels/
+          # The publish job reads it in the same run. A new one is made every night.
+          retention-days: 1
 
   publish:
     needs: build
@@ -83,6 +86,7 @@ jobs:
     # only builds and archives the wheels. Clearing it stops publishing without a revert PR.
     if: ${{ vars.NIGHTLY_WHEELS_GAR_REPOSITORY != '' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       # Required to mint the OIDC token that Workload Identity Federation exchanges for Google
       # credentials. Without it the auth step fails. The job needs no other permission, because
