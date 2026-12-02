@@ -15,7 +15,6 @@ import io.deephaven.chunk.WritableLongChunk;
 import io.deephaven.chunk.attributes.Values;
 import io.deephaven.engine.rowset.chunkattributes.RowKeys;
 import io.deephaven.engine.rowset.RowSet;
-import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.rowset.TrackingRowSet;
 import io.deephaven.engine.table.*;
 import io.deephaven.engine.table.hierarchical.RollupTable;
@@ -30,6 +29,7 @@ import io.deephaven.engine.table.impl.select.SelectColumn;
 import io.deephaven.engine.table.impl.select.WhereFilter;
 import io.deephaven.engine.table.impl.sources.NullValueColumnSource;
 import io.deephaven.engine.table.impl.util.RowRedirection;
+import io.deephaven.engine.util.TableTools;
 import io.deephaven.util.annotations.InternalUseOnly;
 import io.deephaven.util.annotations.VisibleForTesting;
 import io.deephaven.util.type.TypeUtils;
@@ -192,9 +192,7 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
                 groupByColumnDefinitions.stream())
                 .collect(Collectors.toList());
         final TableDefinition keyTableDefinition = TableDefinition.of(keyTableColumnDefinitions);
-        // noinspection resource
-        return new QueryTable(keyTableDefinition, RowSetFactory.empty().toTracking(),
-                NullValueColumnSource.createColumnSourceMap(keyTableDefinition), null, null);
+        return TableTools.newTable(keyTableDefinition);
     }
 
     @Override

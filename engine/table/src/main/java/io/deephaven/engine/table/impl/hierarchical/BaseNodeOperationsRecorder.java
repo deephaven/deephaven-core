@@ -7,7 +7,6 @@ import io.deephaven.api.Selectable;
 import io.deephaven.api.SortColumn;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.liveness.LivenessScopeStack;
-import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.table.ColumnDefinition;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableDefinition;
@@ -16,9 +15,9 @@ import io.deephaven.engine.table.hierarchical.TreeTable;
 import io.deephaven.engine.table.impl.*;
 import io.deephaven.engine.table.impl.select.SelectColumn;
 import io.deephaven.engine.table.impl.select.analyzers.SelectAndViewAnalyzer;
-import io.deephaven.engine.table.impl.sources.NullValueColumnSource;
 import io.deephaven.engine.updategraph.UpdateGraph;
 import io.deephaven.engine.util.ColumnFormatting;
+import io.deephaven.engine.util.TableTools;
 import io.deephaven.util.SafeCloseable;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -135,9 +134,8 @@ abstract class BaseNodeOperationsRecorder<TYPE> {
                 return resultDefinition = initialDefinition;
             }
             try (final SafeCloseable ignored = LivenessScopeStack.open()) {
-                final Table emptyTable = new QueryTable(initialDefinition, RowSetFactory.empty().toTracking(),
-                        NullValueColumnSource.createColumnSourceMap(initialDefinition));
-                return resultDefinition = emptyTable.updateView(getRecordedFormats()).getDefinition();
+                return resultDefinition =
+                        TableTools.newTable(initialDefinition).updateView(getRecordedFormats()).getDefinition();
             }
         }
     }

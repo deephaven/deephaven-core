@@ -6,14 +6,12 @@ package io.deephaven.engine.table.impl.hierarchical;
 import io.deephaven.api.Selectable;
 import io.deephaven.api.SortColumn;
 import io.deephaven.engine.liveness.LivenessScopeStack;
-import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableDefinition;
 import io.deephaven.engine.table.hierarchical.RollupTable;
-import io.deephaven.engine.table.impl.QueryTable;
 import io.deephaven.engine.table.impl.select.SelectColumn;
 import io.deephaven.engine.table.impl.select.analyzers.SelectAndViewAnalyzer;
-import io.deephaven.engine.table.impl.sources.NullValueColumnSource;
+import io.deephaven.engine.util.TableTools;
 import io.deephaven.util.SafeCloseable;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -94,7 +92,8 @@ class RollupNodeOperationsRecorder extends BaseNodeOperationsRecorder<RollupTabl
             return updateViewBaseDefinition;
         }
         try (final SafeCloseable ignored = LivenessScopeStack.open()) {
-            return emptyTable(updateViewBaseDefinition).updateView(getRecordedUpdateViews()).getDefinition();
+            return TableTools.newTable(updateViewBaseDefinition).updateView(getRecordedUpdateViews())
+                    .getDefinition();
         }
     }
 
@@ -106,16 +105,12 @@ class RollupNodeOperationsRecorder extends BaseNodeOperationsRecorder<RollupTabl
         }
         // Apply the recorded update views and then the recorded formats, in the order applyNodeFormatsAndFilters uses
         try (final SafeCloseable ignored = LivenessScopeStack.open()) {
-            final Table withUpdateViews = emptyTable(getInitialDefinition()).updateView(getRecordedUpdateViews());
+            final Table withUpdateViews =
+                    TableTools.newTable(getInitialDefinition()).updateView(getRecordedUpdateViews());
             return (getRecordedFormats().isEmpty()
                     ? withUpdateViews
                     : withUpdateViews.updateView(getRecordedFormats())).getDefinition();
         }
-    }
-
-    private static Table emptyTable(@NotNull final TableDefinition definition) {
-        return new QueryTable(definition, RowSetFactory.empty().toTracking(),
-                NullValueColumnSource.createColumnSourceMap(definition));
     }
 
     @Override
