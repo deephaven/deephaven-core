@@ -90,7 +90,7 @@ def pyClientTickingWheel = { String pythonTag -> Docker.registerDockerTask(proje
         environmentVariable([
                 PREFIX: prefix,
                 PYTHON_TAG: pythonTag,
-                DEEPHAVEN_VERSION: PythonVersion.deephavenVersion(project)
+                DEEPHAVEN_VERSION: project.version.toString()
         ])
     }
     parentContainers = [ project.tasks.getByPath(':cpp-client:cppClientPy') ]

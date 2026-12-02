@@ -29,9 +29,8 @@ jobs:
       GAR_PROJECT: deephaven-testing
       GAR_LOCATION: us-central1
       # Set this repository variable to the Artifact Registry repository name to start
-      # publishing. While it is empty, the authentication and upload steps are skipped. The job
-      # still builds and archives the wheels, so it never fails and pages Slack before GCP is
-      # wired up. The variable also works as a kill switch that needs no revert PR.
+      # publishing. While it is empty, the authentication and upload steps are skipped, and the
+      # job only builds and archives the wheels. Clearing it stops publishing without a revert PR.
       GAR_REPOSITORY: ${{ vars.NIGHTLY_WHEELS_GAR_REPOSITORY }}
       # A pool for public repositories only, and a service account that can only upload to the
       # nightly wheel repository. GCP accepts tokens only from this workflow on main, for the
@@ -68,7 +67,7 @@ jobs:
         #
         # -PnightlyWheels stamps both wheels with the same version made from the checked-out
         # commit, such as 44.0.dev20261124053012+g1a2b3c4d5e6f: the committer time in UTC, then
-        # the hash. PythonVersion in buildSrc documents the scheme. Deephaven Enterprise's
+        # the hash. NightlyWheelVersion in buildSrc documents the scheme. Deephaven Enterprise's
         # nightly CI depends on it.
         run: ./gradlew -PnightlyWheels py-server:assemble py-client:assemble
 
