@@ -1923,7 +1923,8 @@ public class BarrageMessageProducer extends LivenessArtifact
                         rowsRemaining -= inTable;
                         // Positions past the table's end hold no rows when planned, so cost the full subscriptions
                         // nothing, but count against the request's own cap: rows the table gains before the snapshot
-                        // land there, and the cap keeps the request's rows within the budget however many land.
+                        // land there, and the cap keeps the rows the request reserves within the budget however many
+                        // land. The request can still receive more, through positions other requests reserved.
                         reserveSnapshotPositions(subscription, currentSet, directionViewportBuilder,
                                 Long.MAX_VALUE - 1, rowBudget - inTable);
                     } else if (rowsRemaining > 0) {

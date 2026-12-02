@@ -108,9 +108,11 @@ round right after.
    budget, not what remains of the budget, so a viewport request never waits for another viewport
    request. Only the positions below `T` count against `B`, which may go below zero, leaving
    nothing for full subscriptions. The positions at or past `T` hold no rows at planning and cost
-   the full subscriptions nothing, but count against the request's own cap, so the request's rows
-   stay within `B` however many rows the table gains before the snapshot. When the viewport requests
-   together exceed `B`, the producer logs the overrun at debug level.
+   the full subscriptions nothing, but count against the request's own cap, so the rows the
+   request's reservations snapshot stay within `B` however many rows the table gains before the
+   snapshot. The cap limits what a request reserves, not what the request receives: positions other
+   requests reserved come free, so a request can receive more than `B` rows in a round. When the
+   viewport requests together exceed `B`, the producer logs the overrun at debug level.
 3. **Growing full subscriptions.** While budget remains, each growing full subscription takes the
    positions already reserved, then reserves remaining positions below `T`, up to the budget left. A
    full subscription never reserves a position at or past `T`.
@@ -133,9 +135,10 @@ round right after.
 
 Rows the table gains between planning (step 1, `T`) and the snapshot (step 5) sit at positions from
 `T` up to the snapshot's table size. No full subscription reserved those positions, and each
-viewport request reserved at most `B` positions in all, so each viewport request's rows and the
-full-subscription rows stay within `B` however fast the table grows. The positions no subscription
-reserved stay in the remaining set until a later round, which plans with a larger `T`.
+viewport request reserved at most `B` positions in all, so the rows each viewport request's
+reservations snapshot and the full-subscription rows stay within `B` however fast the table grows.
+The positions no subscription reserved stay in the remaining set until a later round, which plans
+with a larger `T`.
 
 ### Position space for a growing full subscription
 
@@ -171,11 +174,12 @@ handles ends the phase before any full write starts.
 
 **A viewport request is served first, a budget at a time.** Every round reserves up to `B` of a
 viewport request's remaining positions, whatever the other viewport requests and the growing full
-subscriptions need, and writes the rows before any full subscriber. Every round takes
-`min(B, remaining)` of the request's positions, whether below or past the end of the table, so a
-viewport of at most `B` positions arrives in the round that picks up the request, and a larger
-viewport of `N` positions arrives within `⌈N / B⌉` rounds, where `B` is the smallest budget over
-those rounds, however the table changes.
+subscriptions need, and writes the rows before any full subscriber. Every round gives the request
+at least `min(B, remaining)` of the request's positions, whether below or past the end of the
+table, and more when other requests reserved positions the request needs. So a viewport of at most
+`B` positions arrives in the round that picks up the request, and a larger viewport of `N`
+positions arrives within at most `⌈N / B⌉` rounds, where `B` is the smallest budget over those
+rounds, however the table changes.
 
 **A round's snapshot is bounded.** A round with `K` viewport requests snapshots at most `K × B` rows
 for the viewport requests, plus at most `L = max(0, B − V)` more rows for growing full
