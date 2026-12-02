@@ -2,7 +2,7 @@
 title: hasColumns
 ---
 
-The `hasColumns` method is used to check whether a table contains a column (or columns) with the provided column name(s).
+The `hasColumns` method checks whether a table contains all of the given column names.
 
 ## Syntax
 
@@ -28,11 +28,11 @@ The column name(s).
 
 ## Returns
 
-A boolean value that is `true` if all columns are in the table, or `false` if _any_ of the provided column names are not found in the table.
+A boolean value that is `true` if the table contains all of the provided column names, or `false` if the table lacks _any_ of them.
 
 ## Example
 
-The following example checks for the existence of certain column names in a table with three columns.
+The following example checks for the existence of certain column names in a table with three columns. The first four calls pass column names as varargs. The second and fourth calls return `false` because `NotAColumnName` and `NotAName` are not columns in the table. The last call passes the names from the third call as a list, which uses the `Collection<String>` overload.
 
 ```groovy order=:log
 source = newTable(
@@ -45,9 +45,12 @@ println source.hasColumns("Title")
 println source.hasColumns("NotAColumnName")
 println source.hasColumns("Title", "ColumnName")
 println source.hasColumns("Title", "NotAName")
+println source.hasColumns(["Title", "ColumnName"])
 ```
 
 ## Related documentation
 
+- [Access table metadata](../../../how-to-guides/metadata.md)
 - [Create a new table](../../../how-to-guides/new-and-empty-table.md#newtable)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/engine/table/Table.html#hasColumns(java.lang.String...))
+- [`hasColumns(String...)` Javadoc](/core/javadoc/io/deephaven/engine/table/Table.html#hasColumns(java.lang.String...))
+- [`hasColumns(Collection<String>)` Javadoc](/core/javadoc/io/deephaven/engine/table/Table.html#hasColumns(java.util.Collection))

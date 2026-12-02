@@ -2,29 +2,33 @@
 title: meta_table
 ---
 
-`meta_table` is an attribute that can be used to create a new table containing metadata about a source table's columns.
+The `meta_table` property returns a new table containing metadata about the source table's columns.
 
 ## Syntax
 
-```
-source.meta_table
+```python syntax
+source.meta_table -> Table
 ```
 
 ## Parameters
 
-`meta_table` does not take any arguments.
+This property takes no arguments. Access it without parentheses.
 
 ## Returns
 
-A table containing the metadata about the source table's columns.
+A table with one row per column of the source table, and the following columns:
+
+- `Name`: The column's name.
+- `DataType`: The column's data type, as a Java type name such as `int`, `double`, or `java.lang.String`.
+- `ColumnType`: `Normal` for a normal column, or `Partitioning` for a partitioning column. A partitioning column takes its values from the storage layout, such as the `key=value` directory names in a [key-value partitioned Parquet directory](../../../how-to-guides/data-import-export/parquet-formats.md#key-value-partitioned-directories), not from the data files.
+- `IsPartitioning`: `true` if the column is a partitioning column, `false` otherwise.
 
 ## Example
 
-The following example first creates a table of weather data for Miama over three dates in January, then [averages](../group-and-aggregate/avgBy.md) the high and low temperatures by day. Finally, the query creates a table of metadata, which shows the that the `Temp` column becomes a double column.
+The following example creates a table of temperature readings taken on three days in January and a metadata table for it. It then [averages](../group-and-aggregate/avgBy.md) the readings for each day and creates a metadata table for the result. Comparing the two metadata tables shows that the `Temp` column changes from an `int` column to a `double` column.
 
-```python order=source,result,meta
+```python order=source,source_meta,result,result_meta
 from deephaven import new_table
-
 from deephaven.column import string_col, int_col
 
 source = new_table(
@@ -34,13 +38,20 @@ source = new_table(
     ]
 )
 
+source_meta = source.meta_table
+
 result = source.avg_by(by=["Day"])
 
-meta = result.meta_table
+result_meta = result.meta_table
 ```
 
 ## Related documentation
 
 - [Create a new table](../../../how-to-guides/new-and-empty-table.md#new_table)
+- [Access table metadata](../../../how-to-guides/metadata.md)
+- [Supported Parquet formats](../../../how-to-guides/data-import-export/parquet-formats.md)
+- [`avg_by`](../group-and-aggregate/avgBy.md)
+- [`columns`](./columns.md)
+- [`new_table`](../create/newTable.md)
 - [Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.Table.meta_table)
 - [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/engine/table/Table.html#meta())
