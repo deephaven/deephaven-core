@@ -219,7 +219,7 @@ How [`where`](../reference/table-operations/filter/where.md) uses a data index d
   - Reading the index's [`table`](/core/pydoc/code/deephaven.experimental.data_index.html#deephaven.experimental.data_index.DataIndex.table) property.
 - A file-level data index is one stored on disk with the data, such as an index [written with Parquet](#persist-data-indexes-with-parquet). Nothing has to compute it first. The engine uses it to filter that file without loading the entire index into memory.
 
-File-level data indexes speed up these filter types starting in Deephaven 0.40.0, and table-level data indexes starting in Deephaven 41.0.
+File-level data indexes speed up these filter types starting in Deephaven 0.40.0, and table-level data indexes do the same starting in Deephaven 41.0.
 
 The following filters can use the index created at the top of the code block. The example accesses the index's [`table`](/core/pydoc/code/deephaven.experimental.data_index.html#deephaven.experimental.data_index.DataIndex.table) property before filtering:
 
