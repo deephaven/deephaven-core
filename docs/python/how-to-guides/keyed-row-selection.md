@@ -44,9 +44,9 @@ not_keyed = empty_table(100).update(["Key1 = i", "Key2 = i + 1", "Value = i * 2"
 unique_keyed_table = not_keyed.with_unique_keys(["Key1", "Key2"])
 ```
 
-Every row here has a distinct combination of `Key1` and `Key2`, so selecting a row selects only that row:
+Every row here has a distinct combination of `Key1` and `Key2`, so selecting a row selects only that row. With two rows selected, the **Only Selected Rows** option in **Download CSV** counts 2 rows:
 
-![Unique keyed row selection](../assets/how-to/keyed-row-selection-unique.png)
+![Two selected rows in a unique keyed table, with the Download CSV panel counting 2 selected rows](../assets/how-to/keyed-row-selection-unique.png)
 
 Printing the attributes shows `uniqueKeys` set to `True` alongside `keyColumns`:
 
