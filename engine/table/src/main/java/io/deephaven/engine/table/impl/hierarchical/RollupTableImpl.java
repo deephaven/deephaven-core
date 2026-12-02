@@ -461,12 +461,16 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
         final RollupNodeOperationsRecorder aggregated =
                 (RollupNodeOperationsRecorder) aggregatedNodeOperationsToTranslate;
         RollupNodeOperationsRecorder constituent = makeNodeOperationsRecorder(NodeType.Constituent);
-        final TableDefinition aggregatedTableDefinition = getNodeDefinition(NodeType.Aggregated);
         final TableDefinition constituentTableDefinition = getNodeDefinition(NodeType.Constituent);
 
-        constituent = translateFormats(aggregated, constituent, aggregatedTableDefinition, constituentTableDefinition);
-        constituent =
-                translateUpdateViews(aggregated, constituent, aggregatedTableDefinition, constituentTableDefinition);
+        // Update views are applied to a node before formats, so formats are translated against the columns that the
+        // translated update views leave on both node types.
+        final Map<String, ColumnDefinition<?>> aggregatedColumns =
+                new HashMap<>(getNodeDefinition(NodeType.Aggregated).getColumnNameMap());
+        final Map<String, ColumnDefinition<?>> constituentColumns =
+                new HashMap<>(constituentTableDefinition.getColumnNameMap());
+        constituent = translateUpdateViews(aggregated, constituent, aggregatedColumns, constituentColumns);
+        constituent = translateFormats(aggregated, constituent, aggregatedColumns, constituentColumns);
 
         final Map<String, String> aggregatedConstituentPairs = AggregationPairs.of(aggregations)
                 .collect(Collectors.toMap(p -> p.output().name(), p -> p.input().name()));
@@ -476,27 +480,89 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
                 constituentTableDefinition, groupByColumnNames, aggregatedConstituentPairs);
     }
 
+    /**
+     * Translate the aggregated update views that evaluate to the same column on constituent nodes. The update views are
+     * checked in order, each against the columns that the update views before it leave on both node types. An update
+     * view is translated when every column it reads is in both and compatible, and the column it defines is not already
+     * a constituent node column. A column whose definitions are not all translated is left off constituent nodes
+     * entirely, along with every update view that reads it, so that a constituent node never has a different value for
+     * an aggregated node column.
+     *
+     * @param aggregated the aggregated node operations to translate
+     * @param constituent the constituent node operations to add the translated update views to
+     * @param aggregatedColumns the aggregated node columns, by name; on return, the columns that the translated update
+     *        views leave, without any column left off constituent nodes
+     * @param constituentColumns the constituent node columns, by name; on return, the columns that the translated
+     *        update views leave, without any column left off constituent nodes
+     * @return the constituent node operations with the translated update views
+     */
+    private static RollupNodeOperationsRecorder translateUpdateViews(
+            @NotNull final RollupNodeOperationsRecorder aggregated,
+            @NotNull final RollupNodeOperationsRecorder constituent,
+            @NotNull final Map<String, ColumnDefinition<?>> aggregatedColumns,
+            @NotNull final Map<String, ColumnDefinition<?>> constituentColumns) {
+        if (aggregated.getRecordedUpdateViews().isEmpty()) {
+            return constituent;
+        }
+        final Map<String, ColumnDefinition<?>> initialAggregatedColumns = new HashMap<>(aggregatedColumns);
+        final Map<String, ColumnDefinition<?>> initialConstituentColumns = new HashMap<>(constituentColumns);
+        final Set<String> untranslatedColumns = new HashSet<>();
+        final List<SelectColumn> constituentViews = new ArrayList<>();
+        boolean untranslatedColumnAdded;
+        do {
+            // Leaving a column off can leave off update views that read it, and so their columns too; repeat until no
+            // more columns are left off.
+            aggregatedColumns.clear();
+            aggregatedColumns.putAll(initialAggregatedColumns);
+            constituentColumns.clear();
+            constituentColumns.putAll(initialConstituentColumns);
+            constituentViews.clear();
+            untranslatedColumnAdded = false;
+            for (final SelectColumn aggregatedView : aggregated.getRecordedUpdateViews()) {
+                final String name = aggregatedView.getName();
+                if (!untranslatedColumns.contains(name)
+                        && !initialConstituentColumns.containsKey(name)
+                        && readsTranslatableColumns(aggregatedView, aggregatedColumns, constituentColumns)) {
+                    final ColumnDefinition<?> result = ColumnDefinition.fromGenericType(
+                            name, aggregatedView.getReturnedType(), aggregatedView.getReturnedComponentType());
+                    aggregatedColumns.put(name, result);
+                    constituentColumns.put(name, result);
+                    constituentViews.add(aggregatedView);
+                } else {
+                    untranslatedColumnAdded |= untranslatedColumns.add(name);
+                    aggregatedColumns.remove(name);
+                    constituentColumns.remove(name);
+                }
+            }
+        } while (untranslatedColumnAdded);
+        if (constituentViews.isEmpty()) {
+            return constituent;
+        }
+        return (RollupNodeOperationsRecorder) constituent.updateView(constituentViews.stream()
+                .map(SelectColumn::copy)
+                .collect(Collectors.toList()));
+    }
+
+    /**
+     * Translate the aggregated formats that read only columns that are in both node types and compatible.
+     *
+     * @param aggregated the aggregated node operations to translate
+     * @param constituent the constituent node operations to add the translated formats to
+     * @param aggregatedColumns the aggregated node columns that formats are applied to, by name
+     * @param constituentColumns the constituent node columns that formats are applied to, by name
+     * @return the constituent node operations with the translated formats
+     */
     private static RollupNodeOperationsRecorder translateFormats(
             @NotNull final RollupNodeOperationsRecorder aggregated,
             @NotNull final RollupNodeOperationsRecorder constituent,
-            @NotNull final TableDefinition aggregatedTableDefinition,
-            @NotNull final TableDefinition constituentTableDefinition) {
+            @NotNull final Map<String, ColumnDefinition<?>> aggregatedColumns,
+            @NotNull final Map<String, ColumnDefinition<?>> constituentColumns) {
         if (aggregated.getRecordedFormats().isEmpty()) {
             return constituent;
         }
         final List<? extends SelectColumn> constituentFormats = aggregated.getRecordedFormats().stream()
-                .filter((final SelectColumn aggregatedFormat) -> Stream
-                        .concat(aggregatedFormat.getColumns().stream(), aggregatedFormat.getColumnArrays().stream())
-                        .allMatch((final String columnName) -> {
-                            final ColumnDefinition<?> constituentColumnDefinition =
-                                    constituentTableDefinition.getColumn(columnName);
-                            if (constituentColumnDefinition == null) {
-                                return false;
-                            }
-                            final ColumnDefinition<?> aggregatedColumnDefinition =
-                                    aggregatedTableDefinition.getColumn(columnName);
-                            return constituentColumnDefinition.isCompatible(aggregatedColumnDefinition);
-                        }))
+                .filter((final SelectColumn aggregatedFormat) -> readsTranslatableColumns(
+                        aggregatedFormat, aggregatedColumns, constituentColumns))
                 .collect(Collectors.toList());
         if (constituentFormats.isEmpty()) {
             return constituent;
@@ -504,32 +570,18 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
         return (RollupNodeOperationsRecorder) constituent.withFormats(constituentFormats.stream());
     }
 
-    private static RollupNodeOperationsRecorder translateUpdateViews(
-            @NotNull final RollupNodeOperationsRecorder aggregated,
-            @NotNull final RollupNodeOperationsRecorder constituent,
-            @NotNull final TableDefinition aggregatedTableDefinition,
-            @NotNull final TableDefinition constituentTableDefinition) {
-        if (aggregated.getRecordedUpdateViews().isEmpty()) {
-            return constituent;
-        }
-        final List<Selectable> constituentViews = aggregated.getRecordedUpdateViews().stream()
-                .filter((final SelectColumn aggregatedView) -> Stream
-                        .concat(aggregatedView.getColumns().stream(), aggregatedView.getColumnArrays().stream())
-                        .allMatch((final String columnName) -> {
-                            final ColumnDefinition<?> constituentColumnDefinition =
-                                    constituentTableDefinition.getColumn(columnName);
-                            if (constituentColumnDefinition == null) {
-                                return false;
-                            }
-                            final ColumnDefinition<?> aggregatedColumnDefinition =
-                                    aggregatedTableDefinition.getColumn(columnName);
-                            return constituentColumnDefinition.isCompatible(aggregatedColumnDefinition);
-                        }))
-                .collect(Collectors.toList());
-        if (constituentViews.isEmpty()) {
-            return constituent;
-        }
-        return (RollupNodeOperationsRecorder) constituent.updateView(constituentViews);
+    private static boolean readsTranslatableColumns(
+            @NotNull final SelectColumn aggregatedColumn,
+            @NotNull final Map<String, ColumnDefinition<?>> aggregatedColumns,
+            @NotNull final Map<String, ColumnDefinition<?>> constituentColumns) {
+        return Stream.concat(aggregatedColumn.getColumns().stream(), aggregatedColumn.getColumnArrays().stream())
+                .allMatch((final String columnName) -> {
+                    final ColumnDefinition<?> aggregatedColumnDefinition = aggregatedColumns.get(columnName);
+                    final ColumnDefinition<?> constituentColumnDefinition = constituentColumns.get(columnName);
+                    return aggregatedColumnDefinition != null
+                            && constituentColumnDefinition != null
+                            && constituentColumnDefinition.isCompatible(aggregatedColumnDefinition);
+                });
     }
 
     private static RollupNodeOperationsRecorder translateSorts(
