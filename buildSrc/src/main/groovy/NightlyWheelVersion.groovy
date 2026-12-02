@@ -22,8 +22,7 @@ import java.time.format.DateTimeFormatter
  * </ul>
  * Deephaven Enterprise's nightly CI finds Core's nightly wheels by this scheme. Changing it breaks that build.
  *
- * <p>Every wheel in one build must get the same value. deephaven-server requires deephaven-core of the same version,
- * so if the two disagree, pip cannot install them together.
+ * <p>The nightly workflow builds deephaven-core and pydeephaven with this flag, and both get the same value.
  */
 @CompileStatic
 final class NightlyWheelVersion {
