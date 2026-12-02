@@ -23,7 +23,7 @@ An [`UpdateGraph`](/core/pydoc/code/deephaven.update_graph.html#deephaven.update
 > [!NOTE]
 > `shared_lock` and `exclusive_lock` hold the update graph's shared or exclusive lock while their `with` block runs, which gives a consistent view of [refreshing](./is_refreshing.md) tables.
 >
-> Code run in the Deephaven console already runs under the update graph's exclusive lock. Listener callbacks run during an update cycle and must not take these locks. Code that runs on other threads, such as timer callbacks or background workers, uses them when several operations must see the same update cycle. A single operation on a refreshing table acquires the shared lock automatically, unless the thread already holds a lock, while [`auto_locking`](/core/pydoc/code/deephaven.update_graph.html#deephaven.update_graph.auto_locking) is enabled, which is the default. See [Synchronization and locking](../../../conceptual/query-engine/engine-locking.md#locking-from-python) and [Update graph locks and thread safety](../../../how-to-guides/table-listeners-python.md#update-graph-locks-and-thread-safety).
+> Code run in the Deephaven console already runs under the update graph's exclusive lock. Listener callbacks run during an update cycle and must not take these locks. Code that runs on other threads, such as timer callbacks or background workers, uses them when several operations must see the same update cycle. Operations on a refreshing table that need a consistent view, such as [`update`](../select/update.md), [`select`](../select/select.md), and reading data with [`to_pandas`](../../pandas/to-pandas.md) or [`to_numpy`](../../numpy/to-numpy.md), acquire the shared lock automatically while [`auto_locking`](/core/pydoc/code/deephaven.update_graph.html#deephaven.update_graph.auto_locking) is enabled, which is the default, unless the thread already holds a lock. Other reads don't. [`to_string`](./to_string.md), for example, reads the table without a lock, so code on another thread wraps even a single call in [`shared_lock`](/core/pydoc/code/deephaven.update_graph.html#deephaven.update_graph.shared_lock). See [Synchronization and locking](../../../conceptual/query-engine/engine-locking.md#locking-from-python) and [Update graph locks and thread safety](../../../how-to-guides/table-listeners-python.md#update-graph-locks-and-thread-safety).
 
 ## Examples
 
@@ -56,6 +56,11 @@ with update_graph.shared_lock(ug):
 - [Access table metadata](../../../how-to-guides/metadata.md)
 - [Deephaven's live directed acyclic graph (DAG)](../../../conceptual/dag.md)
 - [`is_refreshing`](./is_refreshing.md)
+- [`to_string`](./to_string.md)
+- [`select`](../select/select.md)
+- [`update`](../select/update.md)
+- [`to_numpy`](../../numpy/to-numpy.md)
+- [`to_pandas`](../../pandas/to-pandas.md)
 - [`PartitionedTable` metadata properties](../partitioned-tables/metadata-methods.md)
 - [`PartitionedTableProxy`](../partitioned-tables/proxy.md)
 - [Synchronization and locking](../../../conceptual/query-engine/engine-locking.md)
