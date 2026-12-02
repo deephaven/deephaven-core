@@ -49,9 +49,7 @@ import io.deephaven.parquet.table.location.ParquetTableLocationFactory;
 import io.deephaven.parquet.table.location.ParquetTableLocationKey;
 import io.deephaven.parquet.table.ParquetInstructions.ParquetFileLayout;
 import io.deephaven.util.annotations.VisibleForTesting;
-import io.deephaven.util.function.ThrowingBiConsumer;
 import org.apache.commons.lang3.mutable.MutableObject;
-import org.apache.parquet.hadoop.metadata.ParquetMetadata;
 import org.apache.parquet.schema.MessageType;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -526,14 +524,10 @@ public class ParquetTools {
                 row++;
             }
         }
-        if (destinations.isEmpty()) {
+        if (destinations.isEmpty() && !writeInstructions.generateMetadataFiles()) {
             // The partitioned table has no constituents (as for a source table with no rows), so there are no
-            // partitions and no data files to write. The key-value layout records the schema only in the data files, so
-            // only metadata files can carry the schema.
-            if (writeInstructions.generateMetadataFiles()) {
-                writeSchemaOnlyMetadataFiles(partitionedTable, keyTableDefinition, leafDefinition,
-                        convertToURI(destinationRoot, true), writeInstructions);
-            }
+            // partitions and no data files to write. The key-value layout records the schema only in the data files and
+            // the metadata files, so without metadata files there is nothing to write.
             return;
         }
         final MessageType partitioningColumnsSchema;
@@ -557,105 +551,6 @@ public class ParquetTools {
                     convertToURI(destinationRoot, true), computedCache);
             if (dataIndexes != null) {
                 dataIndexes.clear();
-            }
-        }
-    }
-
-    /**
-     * Write {@value ParquetUtils#METADATA_FILE_NAME} and {@value ParquetUtils#COMMON_METADATA_FILE_NAME} files that
-     * carry the schema of a key-value partitioned write with no partitions, and no row groups. The files are written
-     * only when the destination root directory is missing or empty: a directory with a
-     * {@value ParquetUtils#METADATA_FILE_NAME} file is read through that file alone, so metadata files with no row
-     * groups would hide any data files already in the directory.
-     *
-     * @param partitionedTable The partitioned table with no constituents
-     * @param keyTableDefinition The definition for the partitioning columns
-     * @param leafDefinition The definition for leaf parquet files that a write with data would produce
-     * @param destinationDir The destination root directory
-     * @param writeInstructions Write instructions for customizations while writing
-     */
-    private static void writeSchemaOnlyMetadataFiles(
-            @NotNull final PartitionedTable partitionedTable,
-            @NotNull final TableDefinition keyTableDefinition,
-            @NotNull final TableDefinition leafDefinition,
-            @NotNull final URI destinationDir,
-            @NotNull final ParquetInstructions writeInstructions) {
-        final SeekableChannelsProvider channelsProvider =
-                writeInstructions.getSeekableChannelsProviderForWriting()
-                        .orElseGet(() -> SeekableChannelsProviderLoader.getInstance()
-                                .load(destinationDir.getScheme(), writeInstructions.getSpecialInstructions()));
-        if (!isMissingOrEmptyDirectory(channelsProvider, destinationDir)) {
-            return;
-        }
-        final MessageType partitioningColumnsSchema =
-                getSchemaForTable(partitionedTable.table(), keyTableDefinition, writeInstructions);
-
-        // List of output streams created, to rollback in case of exceptions
-        final List<CompletableOutputStream> outputStreams = new ArrayList<>(2);
-        try (final SeekableChannelsProvider.WriteContext writeContext = channelsProvider.makeWriteContext();
-                final SafeCloseable ignored = () -> SafeCloseable.closeAll(outputStreams.stream())) {
-            try {
-                final ParquetMetadata footer =
-                        ParquetTableWriter.getFooterForEmptyTable(leafDefinition, writeInstructions);
-                writeMetadataFiles(channelsProvider, writeContext, destinationDir, outputStreams,
-                        (metadataOutputStream, commonMetadataOutputStream) -> ParquetMetadataFileWriterImpl
-                                .writeSchemaOnlyMetadataFiles(footer, partitioningColumnsSchema, metadataOutputStream,
-                                        commonMetadataOutputStream));
-                for (final CompletableOutputStream outputStream : outputStreams) {
-                    outputStream.complete();
-                }
-            } catch (final Exception e) {
-                rollbackAll(outputStreams);
-                throw new UncheckedDeephavenException("Error writing parquet metadata files", e);
-            }
-        }
-    }
-
-    /**
-     * Open the output streams for the {@value ParquetUtils#METADATA_FILE_NAME} and
-     * {@value ParquetUtils#COMMON_METADATA_FILE_NAME} files under the metadata root directory, add both streams to the
-     * list of output streams, and write the two files with the provided writer.
-     * <p>
-     * The {@value ParquetUtils#COMMON_METADATA_FILE_NAME} stream is added first, so a caller that completes the output
-     * streams in list order completes the {@value ParquetUtils#COMMON_METADATA_FILE_NAME} file first. A failure between
-     * the two completions then leaves no {@value ParquetUtils#METADATA_FILE_NAME} file, rather than a
-     * {@value ParquetUtils#METADATA_FILE_NAME} file whose schema lacks the partitioning columns.
-     *
-     * @param channelsProvider The channels provider for the metadata root directory
-     * @param writeContext The write context shared by the output streams
-     * @param metadataRootDir The root directory for the metadata files
-     * @param outputStreams The list of output streams created, to complete or to rollback in case of exceptions
-     * @param metadataFilesWriter Writes the two files, given the {@value ParquetUtils#METADATA_FILE_NAME} stream and
-     *        the {@value ParquetUtils#COMMON_METADATA_FILE_NAME} stream, in that order
-     */
-    private static void writeMetadataFiles(
-            @NotNull final SeekableChannelsProvider channelsProvider,
-            @NotNull final SeekableChannelsProvider.WriteContext writeContext,
-            @NotNull final URI metadataRootDir,
-            @NotNull final List<CompletableOutputStream> outputStreams,
-            @NotNull final ThrowingBiConsumer<CompletableOutputStream, CompletableOutputStream, IOException> metadataFilesWriter)
-            throws IOException {
-        final CompletableOutputStream commonMetadataOutputStream = channelsProvider.getOutputStream(
-                writeContext, metadataRootDir.resolve(COMMON_METADATA_FILE_NAME), PARQUET_OUTPUT_BUFFER_SIZE);
-        outputStreams.add(commonMetadataOutputStream);
-        final CompletableOutputStream metadataOutputStream = channelsProvider.getOutputStream(
-                writeContext, metadataRootDir.resolve(METADATA_FILE_NAME), PARQUET_OUTPUT_BUFFER_SIZE);
-        outputStreams.add(metadataOutputStream);
-        metadataFilesWriter.accept(metadataOutputStream, commonMetadataOutputStream);
-    }
-
-    /**
-     * Try to roll back all the output streams in reverse order to undo any writes. A failure to roll back an output
-     * stream is logged, and the remaining output streams are still rolled back.
-     *
-     * @param outputStreams The output streams created so far
-     */
-    private static void rollbackAll(@NotNull final List<CompletableOutputStream> outputStreams) {
-        for (int idx = outputStreams.size() - 1; idx >= 0; idx--) {
-            try {
-                outputStreams.get(idx).rollback();
-            } catch (final IOException | RuntimeException e) {
-                log.error().append("Error in rolling back output stream ").append(e).endl();
             }
         }
     }
@@ -791,7 +686,6 @@ public class ParquetTools {
             @Nullable final URI metadataRootDir,
             @NotNull final Map<String, Map<ParquetCacheTags, Object>> computedCache) {
         Require.eq(sources.length, "sources.length", destinations.length, "destinations.length");
-        Require.gtZero(destinations.length, "destinations.length");
         if (writeInstructions.getFileLayout().isPresent()) {
             throw new UnsupportedOperationException("File layout is not supported for writing parquet files, use the " +
                     "appropriate API");
@@ -799,19 +693,29 @@ public class ParquetTools {
         if (definition.numColumns() == 0) {
             throw new TableDataException("Cannot write a parquet table with zero columns");
         }
-        // Assuming all destination URIs have the same scheme, and will use the same channels provider instance
+        if (writeInstructions.generateMetadataFiles() && metadataRootDir == null) {
+            throw new IllegalArgumentException("Metadata root directory must be set when writing metadata files");
+        }
+        Require.requirement(destinations.length > 0 || writeInstructions.generateMetadataFiles(),
+                "destinations.length > 0 || writeInstructions.generateMetadataFiles()");
+        // Assuming all destination URIs and the metadata root directory have the same scheme, and will use the same
+        // channels provider instance
+        final URI firstDestination = destinations.length > 0 ? destinations[0] : metadataRootDir;
         final SeekableChannelsProvider channelsProvider =
                 writeInstructions.getSeekableChannelsProviderForWriting()
                         .orElseGet(() -> SeekableChannelsProviderLoader.getInstance()
-                                .load(destinations[0].getScheme(), writeInstructions.getSpecialInstructions()));
+                                .load(firstDestination.getScheme(), writeInstructions.getSpecialInstructions()));
+        if (destinations.length == 0 && !isMissingOrEmptyDirectory(channelsProvider, metadataRootDir)) {
+            // With no destinations, the metadata files carry no row groups. A directory with a _metadata file is read
+            // through that file alone, so metadata files with no row groups would hide any data files already in the
+            // directory, and nothing is written.
+            return;
+        }
 
         final ParquetMetadataFileWriter metadataFileWriter;
         if (writeInstructions.generateMetadataFiles()) {
-            if (metadataRootDir == null) {
-                throw new IllegalArgumentException("Metadata root directory must be set when writing metadata files");
-            }
-            metadataFileWriter =
-                    new ParquetMetadataFileWriterImpl(metadataRootDir, destinations, partitioningColumnsSchema);
+            metadataFileWriter = new ParquetMetadataFileWriterImpl(metadataRootDir, destinations,
+                    partitioningColumnsSchema, definition, writeInstructions);
         } else {
             metadataFileWriter = NullParquetMetadataFileWriter.INSTANCE;
         }
@@ -861,8 +765,18 @@ public class ParquetTools {
                 }
 
                 if (writeInstructions.generateMetadataFiles()) {
-                    writeMetadataFiles(channelsProvider, writeContext, metadataRootDir, outputStreams,
-                            metadataFileWriter::writeMetadataFiles);
+                    // Add the _common_metadata stream first, so completing the output streams in list order completes
+                    // the _common_metadata file first. A failure between the two completions then leaves no _metadata
+                    // file, rather than a _metadata file whose schema lacks the partitioning columns.
+                    final URI commonMetadataDest = metadataRootDir.resolve(COMMON_METADATA_FILE_NAME);
+                    final CompletableOutputStream commonMetadataOutputStream = channelsProvider.getOutputStream(
+                            writeContext, commonMetadataDest, PARQUET_OUTPUT_BUFFER_SIZE);
+                    outputStreams.add(commonMetadataOutputStream);
+                    final URI metadataDest = metadataRootDir.resolve(METADATA_FILE_NAME);
+                    final CompletableOutputStream metadataOutputStream = channelsProvider.getOutputStream(
+                            writeContext, metadataDest, PARQUET_OUTPUT_BUFFER_SIZE);
+                    outputStreams.add(metadataOutputStream);
+                    metadataFileWriter.writeMetadataFiles(metadataOutputStream, commonMetadataOutputStream);
                 }
 
                 // Commit all the writes to underlying file system, to detect any exceptions early before closing
@@ -870,7 +784,14 @@ public class ParquetTools {
                     outputStream.complete();
                 }
             } catch (final Exception e) {
-                rollbackAll(outputStreams);
+                // Try to rollback all the output streams in reverse order to undo any writes
+                for (int idx = outputStreams.size() - 1; idx >= 0; idx--) {
+                    try {
+                        outputStreams.get(idx).rollback();
+                    } catch (final IOException | RuntimeException e1) {
+                        log.error().append("Error in rolling back output stream ").append(e1).endl();
+                    }
+                }
                 throw new UncheckedDeephavenException("Error writing parquet tables", e);
             }
         }
