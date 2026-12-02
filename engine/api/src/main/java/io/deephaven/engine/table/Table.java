@@ -40,13 +40,20 @@ public interface Table extends
     // Metadata
     // -----------------------------------------------------------------------------------------------------------------
 
+    /**
+     * Get the definition of this table: the name, data type, component type, and column type of each of its columns, in
+     * column order.
+     *
+     * @return The definition of this table
+     */
     @ConcurrentMethod
     TableDefinition getDefinition();
 
     /**
      * Provides column metadata in Table form.
      *
-     * @return A Table of metadata about this Table's columns.
+     * @return A Table with one row per column of this Table, with the columns Name, DataType, ColumnType, and
+     *         IsPartitioning
      */
     @ConcurrentMethod
     Table meta();
@@ -55,7 +62,7 @@ public interface Table extends
     String getDescription();
 
     /**
-     * Get the number of columns defined for this table. Equivalent to {@code getDefinition().getColumns().length}.
+     * Get the number of columns defined for this table. Equivalent to {@code getDefinition().numColumns()}.
      *
      * @return The number of columns defined for this table
      */

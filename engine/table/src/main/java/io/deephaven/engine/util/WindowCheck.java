@@ -52,8 +52,8 @@ public class WindowCheck {
      * </p>
      *
      * <p>
-     * If the timestamp is greater than or equal to the curent time - windowNanos, then the result column is true. If
-     * the timestamp is null; the InWindow value is null.
+     * If the timestamp is greater than the current time - windowNanos, then the result column is true. If the timestamp
+     * is null, the result column is null.
      * </p>
      *
      * <p>
@@ -994,7 +994,7 @@ public class WindowCheck {
                 this.timeStampSource = (ColumnSource<Long>) reinterpreted;
             } else {
                 throw new IllegalArgumentException("The timestamp column, " + timestampColumn
-                        + ", cannot be interpreted as a long, it should be a supported time type (e.g. long, Instant, ZonedDateTime...)");
+                        + ", cannot be interpreted as a long, it should be an Instant or a long of nanoseconds since the epoch");
             }
         }
 
