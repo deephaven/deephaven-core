@@ -89,7 +89,7 @@ public class IndirectTimsortKernelFactory {
     private static final Map<String, Method> COMPILED_KERNELS = new ConcurrentHashMap<>();
 
     /** The element type, chunk classes, and comparison for one sort key column of a given chunk type. */
-    enum ColumnType {
+    public enum ColumnType {
         // @formatter:off
         // every column type compares with its io.deephaven.util.compare class: the engine's null-aware ordering
         CHAR("Char", CharChunk.class, TypeName.CHAR, CharComparisons.class),
@@ -102,11 +102,11 @@ public class IndirectTimsortKernelFactory {
         OBJECT("Object", ObjectChunk.class, ClassName.OBJECT, ObjectComparisons.class);
         // @formatter:on
 
-        final String namePart;
-        final ClassName chunkName;
-        final TypeName elementType;
+        public final String namePart;
+        public final ClassName chunkName;
+        public final TypeName elementType;
         final ClassName compareClass;
-        final boolean isObject;
+        public final boolean isObject;
 
         ColumnType(final String namePart, final Class<?> chunkClass, final TypeName elementType,
                 final Class<?> compareClass) {
@@ -117,7 +117,7 @@ public class IndirectTimsortKernelFactory {
             this.isObject = !elementType.isPrimitive();
         }
 
-        static @Nullable ColumnType forChunkType(final ChunkType chunkType) {
+        public static @Nullable ColumnType forChunkType(final ChunkType chunkType) {
             switch (chunkType) {
                 case Char:
                     return CHAR;
@@ -141,19 +141,19 @@ public class IndirectTimsortKernelFactory {
             }
         }
 
-        TypeName chunkOfWildcard() {
+        public TypeName chunkOfWildcard() {
             final WildcardTypeName wildcard = WildcardTypeName.subtypeOf(ClassName.OBJECT);
             return isObject
                     ? ParameterizedTypeName.get(chunkName, ClassName.OBJECT, wildcard)
                     : ParameterizedTypeName.get(chunkName, wildcard);
         }
 
-        String asChunkMethod() {
+        public String asChunkMethod() {
             return "as" + chunkName.simpleName();
         }
 
         /** The body of this column's {@code doComparison}, in terms of parameters {@code lhs} and {@code rhs}. */
-        CodeBlock comparisonExpression(final SortingOrder order) {
+        public CodeBlock comparisonExpression(final SortingOrder order) {
             if (this == OBJECT) {
                 // descending Object comparison swaps the arguments rather than negating
                 return order == SortingOrder.Ascending

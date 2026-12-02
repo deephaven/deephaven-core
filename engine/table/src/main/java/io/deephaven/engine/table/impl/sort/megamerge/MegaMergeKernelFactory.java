@@ -1,12 +1,11 @@
 //
 // Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
-package io.deephaven.replicators;
+package io.deephaven.engine.table.impl.sort.megamerge;
 
 import com.palantir.javapoet.AnnotationSpec;
 import com.palantir.javapoet.ClassName;
 import com.palantir.javapoet.FieldSpec;
-import com.palantir.javapoet.JavaFile;
 import com.palantir.javapoet.MethodSpec;
 import com.palantir.javapoet.ParameterSpec;
 import com.palantir.javapoet.ParameterizedTypeName;
@@ -15,12 +14,15 @@ import com.palantir.javapoet.TypeSpec;
 import com.palantir.javapoet.TypeVariableName;
 import com.palantir.javapoet.WildcardTypeName;
 import io.deephaven.chunk.Chunk;
+import io.deephaven.chunk.ChunkType;
 import io.deephaven.chunk.LongChunk;
 import io.deephaven.chunk.attributes.Any;
 import io.deephaven.chunk.attributes.Indices;
 import io.deephaven.engine.table.WritableColumnSource;
+import io.deephaven.engine.table.impl.SortingOrder;
 import io.deephaven.engine.table.impl.sort.LongMegaMergeKernel;
 import io.deephaven.engine.table.impl.sort.timsort.TimsortUtils;
+import io.deephaven.engine.table.impl.sort.timsort.indirect.IndirectTimsortKernelFactory.ColumnType;
 import io.deephaven.engine.table.impl.sources.ByteArraySource;
 import io.deephaven.engine.table.impl.sources.CharacterArraySource;
 import io.deephaven.engine.table.impl.sources.DoubleArraySource;
@@ -29,31 +31,19 @@ import io.deephaven.engine.table.impl.sources.IntegerArraySource;
 import io.deephaven.engine.table.impl.sources.LongArraySource;
 import io.deephaven.engine.table.impl.sources.ObjectArraySource;
 import io.deephaven.engine.table.impl.sources.ShortArraySource;
-import io.deephaven.replicators.GenerateTimsortKernels.ChunkFamily;
-import io.deephaven.replicators.GenerateTimsortKernels.Direction;
-import io.deephaven.replicators.GenerateTimsortKernels.KeyKind;
 
 import javax.lang.model.element.Modifier;
-import java.io.File;
-import java.io.IOException;
-import java.util.List;
-
-import static io.deephaven.replication.ReplicationUtils.replicatedDir;
-import static io.deephaven.replication.ReplicationUtils.wrapJavadoc;
 
 /**
  * Generates the MegaMerge kernels, which merge a sorted chunk into a sorted array source with a parallel array of row
  * keys, for each value type and sort direction using JavaPoet.
  *
  * <p>
- * The value types and their comparisons are those of {@link GenerateTimsortKernels}, so a MegaMerge kernel orders
- * values exactly as the timsort kernel that sorted the chunks being merged.
+ * The kernels are pregenerated into this package by {@code GenerateMegaMergeKernels}, which calls
+ * {@link #generateKernelType}. The value types and their comparisons are those of the timsort kernels, so a MegaMerge
+ * kernel orders values exactly as the timsort kernel that sorted the chunks being merged.
  */
-public class GenerateMegaMergeKernels {
-    private static final String TASK = "generateMegaMergeKernels";
-
-    private static final String PACKAGE = "io.deephaven.engine.table.impl.sort.megamerge";
-    private static final File SOURCE_ROOT = new File(replicatedDir("engine/table", TASK));
+public class MegaMergeKernelFactory {
     /** The indentation of the kernel classes' members, for wrapping their javadoc. */
     private static final int MEMBER_INDENT = 4;
 
@@ -70,78 +60,107 @@ public class GenerateMegaMergeKernels {
             .addMember("value", "$S", "SameParameterValue")
             .build();
 
-    /** A value type to generate kernels for, with the array source that holds the merged values. */
-    static final class ValueKind {
-        final KeyKind keyKind;
-        final TypeName arraySource;
+    /** Wraps the text of a javadoc comment whose lines begin at the given indentation. */
+    @FunctionalInterface
+    public interface JavadocWrapper {
+        String wrap(String javadoc, int indent);
+    }
 
-        ValueKind(final KeyKind keyKind, final TypeName arraySource) {
-            this.keyKind = keyKind;
-            this.arraySource = arraySource;
+    /**
+     * The kernel class name for the given column chunk type and sort direction: the column type, with
+     * {@code Descending} for a descending kernel.
+     */
+    public static String kernelName(final ChunkType chunkType, final SortingOrder order) {
+        return ColumnType.forChunkType(chunkType).namePart
+                + (order == SortingOrder.Descending ? "LongMegaMergeDescendingKernel" : "LongMegaMergeKernel");
+    }
+
+    /**
+     * Generates the kernel class for the given column chunk type and sort direction.
+     *
+     * @param chunkType the chunk type of the sort column
+     * @param order the direction of the sort column
+     * @param packageName the package of the kernel class
+     * @param javadocWrapper wraps the kernel's javadoc comments
+     * @return the kernel class
+     */
+    public static TypeSpec generateKernelType(final ChunkType chunkType, final SortingOrder order,
+            final String packageName, final JavadocWrapper javadocWrapper) {
+        return new KernelEmitter(chunkType, order, packageName, javadocWrapper).emit();
+    }
+
+    /** The array source that holds the merged values of a column of the given chunk type. */
+    private static TypeName arraySource(final ChunkType chunkType) {
+        switch (chunkType) {
+            case Char:
+                return ClassName.get(CharacterArraySource.class);
+            case Byte:
+                return ClassName.get(ByteArraySource.class);
+            case Short:
+                return ClassName.get(ShortArraySource.class);
+            case Int:
+                return ClassName.get(IntegerArraySource.class);
+            case Long:
+                return ClassName.get(LongArraySource.class);
+            case Float:
+                return ClassName.get(FloatArraySource.class);
+            case Double:
+                return ClassName.get(DoubleArraySource.class);
+            case Object:
+                return ParameterizedTypeName.get(ClassName.get(ObjectArraySource.class), ClassName.OBJECT);
+            default:
+                throw new IllegalArgumentException("No merge kernel for chunk type " + chunkType);
         }
     }
 
-    private static final List<ValueKind> VALUE_KINDS = List.of(
-            new ValueKind(GenerateTimsortKernels.CHAR_KIND, ClassName.get(CharacterArraySource.class)),
-            new ValueKind(GenerateTimsortKernels.BYTE_KIND, ClassName.get(ByteArraySource.class)),
-            new ValueKind(GenerateTimsortKernels.SHORT_KIND, ClassName.get(ShortArraySource.class)),
-            new ValueKind(GenerateTimsortKernels.INT_KIND, ClassName.get(IntegerArraySource.class)),
-            new ValueKind(GenerateTimsortKernels.LONG_KIND, ClassName.get(LongArraySource.class)),
-            new ValueKind(GenerateTimsortKernels.FLOAT_KIND, ClassName.get(FloatArraySource.class)),
-            new ValueKind(GenerateTimsortKernels.DOUBLE_KIND, ClassName.get(DoubleArraySource.class)),
-            new ValueKind(GenerateTimsortKernels.OBJECT_KIND,
-                    ParameterizedTypeName.get(ClassName.get(ObjectArraySource.class), ClassName.OBJECT)));
-
-    public static void main(String[] args) throws IOException {
-        for (final ValueKind valueKind : VALUE_KINDS) {
-            for (final Direction direction : Direction.values()) {
-                final KernelEmitter emitter = new KernelEmitter(valueKind, direction);
-                writeFile(emitter.emit(), emitter.kernelClass.simpleName());
-            }
+    /** The plural name of the values of a column of the given chunk type, for the kernel's javadoc. */
+    private static String plural(final ChunkType chunkType) {
+        switch (chunkType) {
+            case Char:
+                return "Characters";
+            case Int:
+                return "Integers";
+            default:
+                return ColumnType.forChunkType(chunkType).namePart + "s";
         }
-    }
-
-    private static void writeFile(final TypeSpec type, final String className) throws IOException {
-        final JavaFile.Builder fileBuilder = JavaFile.builder(PACKAGE, type).indent("    ");
-        fileBuilder.addFileComment("\n");
-        fileBuilder.addFileComment("Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending\n");
-        fileBuilder.addFileComment("\n");
-        fileBuilder.addFileComment("****** AUTO-GENERATED CLASS - DO NOT EDIT MANUALLY\n");
-        fileBuilder.addFileComment("****** Run GenerateMegaMergeKernels or ./gradlew " + TASK + " to regenerate\n");
-        fileBuilder.addFileComment("\n");
-        fileBuilder.addFileComment("@formatter:off");
-        System.out.println("Generating " + className + " to " + SOURCE_ROOT);
-        fileBuilder.build().writeTo(SOURCE_ROOT);
     }
 
     /** Emits one kernel class: a stateless context singleton and static merge, gallop, and search methods. */
-    static final class KernelEmitter {
-        private final ValueKind valueKind;
-        private final ChunkFamily chunks;
-        private final Direction direction;
+    private static final class KernelEmitter {
+        private final ChunkType chunkType;
+        private final ColumnType columnType;
+        private final SortingOrder order;
+        private final JavadocWrapper javadocWrapper;
 
         private final TypeVariableName attr = TypeVariableName.get("ATTR", ANY);
         private final TypeVariableName keyIndices = TypeVariableName.get("KEY_INDICES", INDICES);
         private final ClassName kernelClass;
         private final ClassName contextClass;
 
-        KernelEmitter(final ValueKind valueKind, final Direction direction) {
-            this.valueKind = valueKind;
-            this.chunks = valueKind.keyKind.chunks;
-            this.direction = direction;
+        private KernelEmitter(final ChunkType chunkType, final SortingOrder order, final String packageName,
+                final JavadocWrapper javadocWrapper) {
+            this.chunkType = chunkType;
+            this.columnType = ColumnType.forChunkType(chunkType);
+            this.order = order;
+            this.javadocWrapper = javadocWrapper;
 
-            final String className = valueKind.keyKind.namePart
-                    + (direction == Direction.DESCENDING ? "LongMegaMergeDescendingKernel" : "LongMegaMergeKernel");
-            this.kernelClass = ClassName.get(PACKAGE, className);
+            final String className = kernelName(chunkType, order);
+            this.kernelClass = ClassName.get(packageName, className);
             this.contextClass = kernelClass.nestedClass(className + "Context");
         }
 
         private TypeName valueType() {
-            return chunks.elementType;
+            return columnType.elementType;
         }
 
         private TypeName valueSource() {
-            return valueKind.arraySource;
+            return arraySource(chunkType);
+        }
+
+        private TypeName valuesChunk() {
+            return columnType.isObject
+                    ? ParameterizedTypeName.get(columnType.chunkName, ClassName.OBJECT, attr)
+                    : ParameterizedTypeName.get(columnType.chunkName, attr);
         }
 
         private TypeName keysChunk() {
@@ -151,11 +170,11 @@ public class GenerateMegaMergeKernels {
         TypeSpec emit() {
             return TypeSpec.classBuilder(kernelClass)
                     .addModifiers(Modifier.PUBLIC)
-                    .addJavadoc("$L", wrapJavadoc(String.format(
+                    .addJavadoc("$L", javadocWrapper.wrap(String.format(
                             "Merges a sorted chunk of %s into a sorted run of %s in %s order, moving the parallel "
                                     + "long row keys with their values.\n",
-                            chunks.plural, chunks.plural,
-                            direction == Direction.DESCENDING ? "descending" : "ascending"), 0))
+                            plural(chunkType), plural(chunkType),
+                            order == SortingOrder.Descending ? "descending" : "ascending"), 0))
                     .addMethod(MethodSpec.constructorBuilder()
                             .addModifiers(Modifier.PRIVATE)
                             .addStatement("throw new $T()", UnsupportedOperationException.class)
@@ -187,9 +206,9 @@ public class GenerateMegaMergeKernels {
                     .addParameter(keysChunk(), "indexKeys")
                     .addParameter(ParameterizedTypeName.get(CHUNK, attr), "valuesToMerge")
                     .addStatement("$T.merge(indexDestinationSource, ($T) valuesDestinationSource, destinationOffset, "
-                            + "destinationSize, indexKeys, valuesToMerge.as$LChunk())",
-                            kernelClass, valueSource(), chunks.name);
-            if (chunks.isObject) {
+                            + "destinationSize, indexKeys, valuesToMerge.$L())",
+                            kernelClass, valueSource(), columnType.asChunkMethod());
+            if (columnType.isObject) {
                 merge.addAnnotation(AnnotationSpec.builder(SuppressWarnings.class)
                         .addMember("value", "$S", "unchecked")
                         .build());
@@ -235,7 +254,7 @@ public class GenerateMegaMergeKernels {
                     .addParameter(long.class, "destinationOffset")
                     .addParameter(long.class, "destinationSize")
                     .addParameter(keysChunk(), "keysChunk")
-                    .addParameter(chunks.chunkOf(attr), "valuesChunk")
+                    .addParameter(valuesChunk(), "valuesChunk")
                     .addStatement("destinationKeys.ensureCapacity(destinationOffset + destinationSize + "
                             + "keysChunk.size(), false)")
                     .addStatement("destinationValues.ensureCapacity(destinationOffset + destinationSize + "
@@ -345,7 +364,7 @@ public class GenerateMegaMergeKernels {
                     .addTypeVariable(attr)
                     .addTypeVariable(keyIndices)
                     .addParameter(keysChunk(), "keysChunk")
-                    .addParameter(chunks.chunkOf(attr), "valuesChunk")
+                    .addParameter(valuesChunk(), "valuesChunk")
                     .addParameter(LONG_ARRAY_SOURCE, "destinationKeys")
                     .addParameter(valueSource(), "destinationValues")
                     .addParameter(int.class, "sourceStart")
@@ -353,7 +372,7 @@ public class GenerateMegaMergeKernels {
                     .addParameter(int.class, "length")
                     // the values chunk's attribute is not Values, which copyFromChunk requires
                     .addStatement("destinationValues.copyFromChunk(destStart, length, ($T) valuesChunk, sourceStart)",
-                            chunks.chunkName)
+                            columnType.chunkName)
                     .addStatement("destinationKeys.copyFromChunk(destStart, length, keysChunk, sourceStart)")
                     .build();
         }
@@ -377,11 +396,11 @@ public class GenerateMegaMergeKernels {
                     .returns(int.class)
                     .addParameter(valueType(), "lhs")
                     .addParameter(valueType(), "rhs");
-            if (direction == Direction.DESCENDING) {
+            if (order == SortingOrder.Descending) {
                 builder.addComment("note that this is a descending kernel, thus the comparisons here are backwards");
             }
             return builder
-                    .addStatement("return $L", valueKind.keyKind.comparison.comparisonExpression(direction))
+                    .addStatement("return $L", columnType.comparisonExpression(order))
                     .build();
         }
 
@@ -403,9 +422,9 @@ public class GenerateMegaMergeKernels {
 
         private MethodSpec emitUpperBound() {
             return MethodSpec.methodBuilder("upperBound")
-                    .addJavadoc("$L", wrapJavadoc("When we binary search in run 1, we must identify a position for "
-                            + "the search value that is <em>after</em> our test values, because the values from run 2 "
-                            + "may never be inserted before an equal value from run 1.\n"
+                    .addJavadoc("$L", javadocWrapper.wrap("When we binary search in run 1, we must identify a "
+                            + "position for the search value that is <em>after</em> our test values, because the "
+                            + "values from run 2 may never be inserted before an equal value from run 1.\n"
                             + "\n@param lo the inclusive lower bound of the search"
                             + "\n@param hi the exclusive upper bound of the search"
                             + "\n@return the position of the first element that is > searchValue, or hi if there is "
@@ -425,7 +444,7 @@ public class GenerateMegaMergeKernels {
         }
 
         private MethodSpec emitChunkBound() {
-            return emitBound(chunks.chunkOfWildcard(), int.class, "get");
+            return emitBound(columnType.chunkOfWildcard(), int.class, "get");
         }
 
         private MethodSpec emitBound(final TypeName valuesType, final Class<?> positionType, final String getter) {
@@ -467,7 +486,7 @@ public class GenerateMegaMergeKernels {
         }
 
         private MethodSpec emitChunkGallopBackward() {
-            return emitGallopBackward(chunks.chunkOfWildcard(), int.class, "get", true,
+            return emitGallopBackward(columnType.chunkOfWildcard(), int.class, "get", true,
                     "The search in run 2 passes lower = true, as values from run 1 may never be inserted after an "
                             + "equal value from run 2.\n");
         }
@@ -479,7 +498,7 @@ public class GenerateMegaMergeKernels {
                 lo.addAnnotation(SAME_PARAMETER_VALUE);
             }
             return MethodSpec.methodBuilder("gallopBackward")
-                    .addJavadoc("$L", wrapJavadoc(GALLOP_BACKWARD_JAVADOC + javadocTail, MEMBER_INDENT))
+                    .addJavadoc("$L", javadocWrapper.wrap(GALLOP_BACKWARD_JAVADOC + javadocTail, MEMBER_INDENT))
                     .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
                     .returns(positionType)
                     .addParameter(valuesType, "valuesToSort")
