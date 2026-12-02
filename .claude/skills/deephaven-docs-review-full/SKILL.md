@@ -1,7 +1,7 @@
 ---
 name: deephaven-docs-review-full
 description: >
-  Run a complete deephaven-core (Community) documentation review the way a technical-book editor would: a developmental pass (purpose, audience, scope), then accuracy, structure, examples, and style, in an order that keeps one from undoing another, ending in a prioritized editorial report with author queries. **Use this skill when:** someone asks for a "full review," "comprehensive review," or "editorial review" of a doc, asks to "edit this like an O'Reilly editor," asks if a doc "is ready for production," or wants accuracy, structure, and style checked together, for a new doc, a substantially rewritten doc, or a doc PR that touches more than a small, isolated edit. **Do NOT use for:** a single small edit such as a one-line fix or one snippet (use deephaven-core-accuracy-spot-check), working through existing PR or Copilot review comments (use deephaven-docs-address-review-comments), non-documentation code review, Enterprise/deephaven-ent docs, or when only one dimension is requested.
+  Run a complete deephaven-core (Community) documentation review the way a technical-book editor would: a developmental pass (purpose, audience, scope), then accuracy, structure, examples, and style, in an order that keeps one from undoing another, ending in a prioritized editorial report with author queries. **Use this skill when:** someone asks for a "full review," "comprehensive review," or "editorial review" of a doc, asks to "edit this like an O'Reilly editor," asks if a doc "is ready for production," or wants accuracy, structure, and style checked together, for a new doc, a substantially rewritten doc, or a doc PR that touches more than a small, isolated edit. **If the request just says "review" or "check" without saying how deep, use deephaven-docs-help first.** **Do NOT use for:** a single small edit such as a one-line fix or one snippet (use deephaven-core-accuracy-spot-check), working through existing PR or Copilot review comments (use deephaven-docs-address-review-comments), non-documentation code review, Enterprise/deephaven-ent docs, or when only one dimension is requested.
 allowed-tools: Read, Grep, Glob, Edit, Skill, Bash(git diff *), Bash(awk *)
 ---
 
@@ -92,6 +92,8 @@ page, and the fix-not-rewrite limit above does not apply:
   nothing wrong, misleading, or hard to follow. Apply the minor and style findings from that last
   round too, without starting another round. Then do one adversarial read, assuming problems
   remain, before handing the page to a human or a bot reviewer.
+
+**Reviewing a PR or a set of pages: cover every page with every step.** Before telling anyone a PR is ready, list every doc page the PR changes with `git diff --name-status -M <base>...HEAD -- 'docs/*.md'`, which keeps only Markdown and drops images, scripts, YAML, snapshots, and `sidebar.json`, in both languages. Review the pages marked `A` or `M` and the new path of each rename (`R`). A page the PR deletes (`D`) and the old path of each rename cannot be reviewed as pages: give each its own row with a reason in place of step marks, such as inbound links to the old path and sidebar entries checked. Run the whole sequence below on each page (category identification, developmental pass, accuracy, structure, re-verify when edits were applied, examples, style), including configuration pages, reference pages, and pages the PR only touches lightly: a page that received only an accuracy pass is the one a human reviewer finds walls of text and unlinked operation names on. Put a page-by-step table at the top of the report with a Category column next to each page (its category from `ref-deephaven-doc-categories`, which the directory decides, so fill it in at once) and one column per remaining step. Mark a step cell with a check only once that step has run on that page; until then write `pending`, or a reason such as `not run` or `n/a`, so a missing pass is visible instead of assumed.
 
 ## 0. Identify the doc's category
 
@@ -201,7 +203,7 @@ For every section from the structure step's list, handle it by what happened to 
   dropped" claim costs a reviewer real time chasing content that's actually still there.
 - **Links and anchors**: neither the spot check nor the style step validates that a link's
   *target* still resolves or that a heading's *anchor fragment* is still correct after an edit —
-  `deephaven-writing-style` checks link wording and first-mention linking, but not target/anchor
+  `deephaven-writing-style` checks link wording and every-mention linking, but not target/anchor
   resolution. A heading rename, section move, merge, or cut can silently break an internal link
   or an anchor fragment (`#some-heading`) even when every claim in the doc remains correct. For
   any section the structure step moved, renamed, merged, or cut (not just moved/renamed): re-check that links
@@ -247,10 +249,28 @@ report rather than assuming it works. Blocks marked `syntax` or `skip-test` are 
   isn't validated by the docs snapshotter; flag it unless the page has a reason.
 - **Is it readable in one view?** Short enough to follow, with realistic names, and with comments
   that explain *why* rather than restating the code.
+- **Does the page work in order, on a clean machine?** Trace by reading (nothing is executed) each
+  path a reader can actually take, top to bottom, as if they pasted each snippet into a fresh
+  environment. Treat independent examples (each
+  starting from the page's shared setup) and mutually exclusive alternatives as separate paths, and
+  when the text tells the reader to insert a fragment into earlier code (inside an earlier `try`
+  block, say), apply that instruction before judging the snippet. Track what each snippet creates, closes, or
+  rebinds: sessions and connections, tables, threads and listeners, variables, imports. A snippet
+  that uses a resource an earlier one closed, or that still expects the previous value or type of a
+  name an earlier one rebound, fails for that reader even though each snippet runs alone. Rebinding
+  a name is fine when every later use expects the new value. Then list what the steps assume without saying: which
+  server or dev server must be running and on which port, how the default server expects the reader
+  to log in, and any package, codec, or image the default distribution lacks. Each must be stated
+  before the step that needs it and agree everywhere on the page (same port, URL, and login). Check
+  the other language's page the same way. (Defaults, failure paths, and version pins are checked
+  against source by the accuracy check's **Example robustness**.) Blocks marked `syntax` or
+  `skip-test` are traced the same way, and a snippet the page presents as a fragment is judged by where the text says it goes.
 
 If the user asked for edits and you change an example's code or its comments, re-verify the
 changed example with `deephaven-core-accuracy-spot-check` before moving on, as in the re-verify
 step.
+
+Also check each example's framing: a one-sentence lead-in says what it shows, and when the output is not obvious, one sentence after it says what the result demonstrates. An example the reader must decode alone is a finding.
 
 ## 6. Style last
 
@@ -288,11 +308,26 @@ section would get something wrong without it; otherwise cut it, or move it to wh
 belongs. A replacement sentence should be no longer or more qualified than it needs to be to be
 correct.
 
+Then run `deephaven-core-accuracy-spot-check` on every sentence the fix pass wrote or rewrote,
+before the change is pushed. The Accuracy step ran against the page as it was; a
+restructure that adds a summary table, a new intro sentence, or a reworded takeaway produces
+claims that step never saw. Those are the sentences most likely to overstate, because they
+compress several verified sentences into one: a table cell that turns a contract phrased as "never invoked
+concurrently with itself" into a resource the contract never names, or a Crash Course sentence
+that widens "shared mutable state" to any state at all. Treat the fix pass's own
+output as unreviewed content, list each new or changed sentence that makes a claim, and verify
+each against source. A review that finishes with "all findings applied" and no spot-check of the
+applied text is not finished. This check runs after **Style last**, and the spot-check skill skips
+its own style pass when this orchestrator invokes it, so if the spot-check changes any prose, run
+the style step's mechanical checks on those lines again before pushing.
+
 When the edits come from a set of review comments rather than from this review, triage
 them with `deephaven-docs-address-review-comments` first — it sorts each one into apply,
 redirect, decline, or ask before anything changes.
 
 ## 7. Report
+
+Include the three hardest-to-read paragraphs on each reviewed page, each with a concrete rewrite (a reader-facing version, not advice). A review that says "wall of text" without showing the rewrite leaves the author to guess what a better paragraph looks like.
 
 Return one review document, prioritized — biggest issue first within every section, not document
 order. Note the doc's category at the top so a reviewer can sanity-check severity calls (e.g. an
@@ -300,6 +335,11 @@ orphaned aside flagged harder because the doc is a Reference guide). If a cross-
 was pulled into scope by the accuracy step, report on both files.
 
 ```
+## Page coverage (only when reviewing a PR or a set of pages)
+The page-by-step table from "Reviewing a PR or a set of pages": one row per changed page, both
+languages, a Category column (the category name, filled in at once), one column per remaining step, a check only for a step that has run and `pending` or a stated reason otherwise. Place it above the
+editorial summary. Omit this section for a single page.
+
 ## Editorial summary
 2–4 sentences: overall assessment, the single biggest issue, and the developmental verdict
 (ready for technical review / needs revision / needs restructuring).
@@ -324,6 +364,19 @@ only for findings that aren't part of a pattern.
 ## Author queries
 Questions the review couldn't resolve from source — mostly technical claims that need an SME.
 Format: AQ1 [heading, para N or line N]: question
+
+## Release notes and missing docs
+Only when the page or PR describes a user-facing code change (a new or changed API, behavior,
+configuration property, or breaking change). Reviewing a page's wording never checks these, so
+state both answers even when the answer is "no":
+- **Release notes:** does the change need a release-notes entry? Say whether the PR carries
+  `ReleaseNotesNeeded` or `NoReleaseNotesNeeded` and whether that matches the change. Don't draft
+  the entry here; release-notes drafting lives in the `deephaven-release-notes` skill in the
+  deephaven.io repo.
+- **Missing docs:** search `docs/` for each user-facing change. List any change with no page that
+  covers it (a new method with no reference entry, a new property absent from the configuration
+  reference), and whether the PR carries `DocumentationNeeded` or `NoDocumentationNeeded`. For
+  release-wide gaps, point to `deephaven-documentation-needs-check`.
 
 ## Coverage
 Factual or behavioral claims in prose, headings, lists, tables, captions, and code comments (the

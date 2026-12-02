@@ -3,8 +3,8 @@
 #
 """This module supports building various operations for use with the update-by Table operation."""
 
+from collections.abc import Sequence
 from enum import Enum
-from typing import Optional, Sequence, Union
 
 import jpy
 
@@ -121,8 +121,8 @@ class UpdateByOperation(JObjectWrapper):
 
 def ema_tick(
     decay_ticks: float,
-    cols: Union[str, Sequence[str]],
-    op_control: Optional[OperationControl] = None,
+    cols: str | Sequence[str],
+    op_control: OperationControl | None = None,
 ) -> UpdateByOperation:
     """Creates an EMA (exponential moving average) UpdateByOperation for the supplied column names, using ticks as
     the decay unit.
@@ -135,9 +135,9 @@ def ema_tick(
 
     Args:
         decay_ticks (float): the decay rate in ticks
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the operation on all applicable columns.
-        op_control (Optional[OperationControl]): defines how special cases should behave; when None, the default OperationControl
+        op_control (OperationControl | None): defines how special cases should behave; when None, the default OperationControl
             settings as specified in :meth:`~OperationControl.__init__` will be used
 
     Returns:
@@ -164,9 +164,9 @@ def ema_tick(
 
 def ema_time(
     ts_col: str,
-    decay_time: Union[int, str],
-    cols: Union[str, Sequence[str]],
-    op_control: Optional[OperationControl] = None,
+    decay_time: int | str,
+    cols: str | Sequence[str],
+    op_control: OperationControl | None = None,
 ) -> UpdateByOperation:
     """Creates an EMA(exponential moving average) UpdateByOperation for the supplied column names, using time as the
     decay unit.
@@ -180,11 +180,11 @@ def ema_time(
 
     Args:
         ts_col (str): the column in the source table to use for timestamps
-        decay_time (Union[int, str]): the decay rate, can be expressed as an integer in nanoseconds or a time
+        decay_time (int | str): the decay rate, can be expressed as an integer in nanoseconds or a time
             interval string, e.g. "PT00:00:00.001" or "PT5M"
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the operation on all applicable columns.
-        op_control (Optional[OperationControl]): defines how special cases should behave; when None, the default OperationControl
+        op_control (OperationControl | None): defines how special cases should behave; when None, the default OperationControl
             settings as specified in :meth:`~OperationControl.__init__` will be used
 
     Returns:
@@ -216,8 +216,8 @@ def ema_time(
 
 def ems_tick(
     decay_ticks: float,
-    cols: Union[str, Sequence[str]],
-    op_control: Optional[OperationControl] = None,
+    cols: str | Sequence[str],
+    op_control: OperationControl | None = None,
 ) -> UpdateByOperation:
     """Creates an EMS (exponential moving sum) UpdateByOperation for the supplied column names, using ticks as
     the decay unit.
@@ -230,9 +230,9 @@ def ems_tick(
 
     Args:
         decay_ticks (float): the decay rate in ticks
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the operation on all applicable columns.
-        op_control (Optional[OperationControl]): defines how special cases should behave; when None, the default OperationControl
+        op_control (OperationControl | None): defines how special cases should behave; when None, the default OperationControl
             settings as specified in :meth:`~OperationControl.__init__` will be used
 
     Returns:
@@ -259,9 +259,9 @@ def ems_tick(
 
 def ems_time(
     ts_col: str,
-    decay_time: Union[int, str],
-    cols: Union[str, Sequence[str]],
-    op_control: Optional[OperationControl] = None,
+    decay_time: int | str,
+    cols: str | Sequence[str],
+    op_control: OperationControl | None = None,
 ) -> UpdateByOperation:
     """Creates an EMS (exponential moving sum) UpdateByOperation for the supplied column names, using time as the
     decay unit.
@@ -275,11 +275,11 @@ def ems_time(
 
     Args:
         ts_col (str): the column in the source table to use for timestamps
-        decay_time (Union[int, str]): the decay rate, can be expressed as an integer in nanoseconds or a time
+        decay_time (int | str): the decay rate, can be expressed as an integer in nanoseconds or a time
             interval string, e.g. "PT00:00:00.001" or "PT5M"
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the operation on all columns.
-        op_control (Optional[OperationControl]): defines how special cases should behave; when None, the default OperationControl
+        op_control (OperationControl | None): defines how special cases should behave; when None, the default OperationControl
             settings as specified in :meth:`~OperationControl.__init__` will be used
 
     Returns:
@@ -311,8 +311,8 @@ def ems_time(
 
 def emmin_tick(
     decay_ticks: float,
-    cols: Union[str, Sequence[str]],
-    op_control: Optional[OperationControl] = None,
+    cols: str | Sequence[str],
+    op_control: OperationControl | None = None,
 ) -> UpdateByOperation:
     """Creates an EM Min (exponential moving minimum) UpdateByOperation for the supplied column names, using ticks as
     the decay unit.
@@ -325,9 +325,9 @@ def emmin_tick(
 
     Args:
         decay_ticks (float): the decay rate in ticks
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the operation on all columns.
-        op_control (Optional[OperationControl]): defines how special cases should behave; when None, the default OperationControl
+        op_control (OperationControl | None): defines how special cases should behave; when None, the default OperationControl
             settings as specified in :meth:`~OperationControl.__init__` will be used
 
     Returns:
@@ -356,9 +356,9 @@ def emmin_tick(
 
 def emmin_time(
     ts_col: str,
-    decay_time: Union[int, str],
-    cols: Union[str, Sequence[str]],
-    op_control: Optional[OperationControl] = None,
+    decay_time: int | str,
+    cols: str | Sequence[str],
+    op_control: OperationControl | None = None,
 ) -> UpdateByOperation:
     """Creates an EM Min (exponential moving minimum) UpdateByOperation for the supplied column names, using time as the
     decay unit.
@@ -372,11 +372,11 @@ def emmin_time(
 
     Args:
         ts_col (str): the column in the source table to use for timestamps
-        decay_time (Union[int, str]): the decay rate, can be expressed as an integer in nanoseconds or a time
+        decay_time (int | str): the decay rate, can be expressed as an integer in nanoseconds or a time
             interval string, e.g. "PT00:00:00.001" or "PT5M"
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the operation on all columns.
-        op_control (Optional[OperationControl]): defines how special cases should behave; when None, the default OperationControl
+        op_control (OperationControl | None): defines how special cases should behave; when None, the default OperationControl
             settings as specified in :meth:`~OperationControl.__init__` will be used
 
     Returns:
@@ -410,8 +410,8 @@ def emmin_time(
 
 def emmax_tick(
     decay_ticks: float,
-    cols: Union[str, Sequence[str]],
-    op_control: Optional[OperationControl] = None,
+    cols: str | Sequence[str],
+    op_control: OperationControl | None = None,
 ) -> UpdateByOperation:
     """Creates an EM Max (exponential moving maximum) UpdateByOperation for the supplied column names, using ticks as
     the decay unit.
@@ -424,9 +424,9 @@ def emmax_tick(
 
     Args:
         decay_ticks (float): the decay rate in ticks
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the operation on all columns.
-        op_control (Optional[OperationControl]): defines how special cases should behave; when None, the default OperationControl
+        op_control (OperationControl | None): defines how special cases should behave; when None, the default OperationControl
             settings as specified in :meth:`~OperationControl.__init__` will be used
 
     Returns:
@@ -455,9 +455,9 @@ def emmax_tick(
 
 def emmax_time(
     ts_col: str,
-    decay_time: Union[int, str],
-    cols: Union[str, Sequence[str]],
-    op_control: Optional[OperationControl] = None,
+    decay_time: int | str,
+    cols: str | Sequence[str],
+    op_control: OperationControl | None = None,
 ) -> UpdateByOperation:
     """Creates an EM Max (exponential moving maximum) UpdateByOperation for the supplied column names, using time as the
     decay unit.
@@ -471,11 +471,11 @@ def emmax_time(
 
     Args:
         ts_col (str): the column in the source table to use for timestamps
-        decay_time (Union[int, str]): the decay rate, can be expressed as an integer in nanoseconds or a time
+        decay_time (int | str): the decay rate, can be expressed as an integer in nanoseconds or a time
             interval string, e.g. "PT00:00:00.001" or "PT5M"
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the operation on all columns.
-        op_control (Optional[OperationControl]): defines how special cases should behave; when None, the default OperationControl
+        op_control (OperationControl | None): defines how special cases should behave; when None, the default OperationControl
             settings as specified in :meth:`~OperationControl.__init__` will be used
 
     Returns:
@@ -509,8 +509,8 @@ def emmax_time(
 
 def emstd_tick(
     decay_ticks: float,
-    cols: Union[str, Sequence[str]],
-    op_control: Optional[OperationControl] = None,
+    cols: str | Sequence[str],
+    op_control: OperationControl | None = None,
 ) -> UpdateByOperation:
     """Creates an EM Std (exponential moving standard deviation) UpdateByOperation for the supplied column names, using
     ticks as the decay unit.
@@ -523,9 +523,9 @@ def emstd_tick(
 
     Args:
         decay_ticks (float): the decay rate in ticks
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the ems operation on all columns.
-        op_control (Optional[OperationControl]): defines how special cases should behave; when None, the default OperationControl
+        op_control (OperationControl | None): defines how special cases should behave; when None, the default OperationControl
             settings as specified in :meth:`~OperationControl.__init__` will be used
 
     Returns:
@@ -554,9 +554,9 @@ def emstd_tick(
 
 def emstd_time(
     ts_col: str,
-    decay_time: Union[int, str],
-    cols: Union[str, Sequence[str]],
-    op_control: Optional[OperationControl] = None,
+    decay_time: int | str,
+    cols: str | Sequence[str],
+    op_control: OperationControl | None = None,
 ) -> UpdateByOperation:
     """Creates an EM Std (exponential moving standard deviation) UpdateByOperation for the supplied column names, using
     time as the decay unit.
@@ -571,11 +571,11 @@ def emstd_time(
 
     Args:
         ts_col (str): the column in the source table to use for timestamps
-        decay_time (Union[int, str]): the decay rate, can be expressed as an integer in nanoseconds or a time
+        decay_time (int | str): the decay rate, can be expressed as an integer in nanoseconds or a time
             interval string, e.g. "PT00:00:00.001" or "PT5M"
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the ems operation on all columns.
-        op_control (Optional[OperationControl]): defines how special cases should behave; when None, the default OperationControl
+        op_control (OperationControl | None): defines how special cases should behave; when None, the default OperationControl
             settings as specified in :meth:`~OperationControl.__init__` will be used
 
     Returns:
@@ -607,12 +607,12 @@ def emstd_time(
         ) from e
 
 
-def cum_sum(cols: Union[str, Sequence[str]]) -> UpdateByOperation:
+def cum_sum(cols: str | Sequence[str]) -> UpdateByOperation:
     """Creates a cumulative sum UpdateByOperation for the supplied column names.
 
     Args:
 
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the cumulative sum operation on all the applicable
             columns.
 
@@ -629,11 +629,11 @@ def cum_sum(cols: Union[str, Sequence[str]]) -> UpdateByOperation:
         raise DHError(e, "failed to create a cumulative sum UpdateByOperation.") from e
 
 
-def cum_prod(cols: Union[str, Sequence[str]]) -> UpdateByOperation:
+def cum_prod(cols: str | Sequence[str]) -> UpdateByOperation:
     """Creates a cumulative product UpdateByOperation for the supplied column names.
 
     Args:
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performing the cumulative product operation on all the
             applicable columns.
 
@@ -652,11 +652,11 @@ def cum_prod(cols: Union[str, Sequence[str]]) -> UpdateByOperation:
         ) from e
 
 
-def cum_min(cols: Union[str, Sequence[str]]) -> UpdateByOperation:
+def cum_min(cols: str | Sequence[str]) -> UpdateByOperation:
     """Creates a cumulative minimum UpdateByOperation for the supplied column names.
 
     Args:
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the cumulative minimum operation on all the applicable
             columns.
 
@@ -675,11 +675,11 @@ def cum_min(cols: Union[str, Sequence[str]]) -> UpdateByOperation:
         ) from e
 
 
-def cum_max(cols: Union[str, Sequence[str]]) -> UpdateByOperation:
+def cum_max(cols: str | Sequence[str]) -> UpdateByOperation:
     """Creates a cumulative maximum UpdateByOperation for the supplied column names.
 
     Args:
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the cumulative maximum operation on all the applicable
             columns.
 
@@ -699,14 +699,14 @@ def cum_max(cols: Union[str, Sequence[str]]) -> UpdateByOperation:
 
 
 def cum_count_where(
-    col: str, filters: Union[str, Filter, Sequence[str], Sequence[Filter]]
+    col: str, filters: str | Filter | Sequence[str] | Sequence[Filter]
 ) -> UpdateByOperation:
     """Creates a cumulative count where UpdateByOperation that counts the number of values that pass the provided
     filters.
 
     Args:
         col (str): the column to hold the counts of rows that pass the filter condition columns.
-        filters (Union[str, Filter, Sequence[str], Sequence[Filter]]): the filter condition
+        filters (str | Filter | Sequence[str] | Sequence[Filter]): the filter condition
             expression(s) or Filter object(s)
 
     Returns:
@@ -731,12 +731,12 @@ def cum_count_where(
         ) from e
 
 
-def forward_fill(cols: Union[str, Sequence[str]]) -> UpdateByOperation:
+def forward_fill(cols: str | Sequence[str]) -> UpdateByOperation:
     """Creates a forward fill UpdateByOperation for the supplied column names. Null values in the columns are
     replaced by the last known non-null values. This operation is forward only.
 
     Args:
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the forward fill operation on all columns.
 
     Returns:
@@ -753,7 +753,7 @@ def forward_fill(cols: Union[str, Sequence[str]]) -> UpdateByOperation:
 
 
 def delta(
-    cols: Union[str, Sequence[str]],
+    cols: str | Sequence[str],
     delta_control: DeltaControl = DeltaControl.NULL_DOMINATES,
 ) -> UpdateByOperation:
     """Creates a delta UpdateByOperation for the supplied column names. The Delta operation produces values by computing
@@ -766,11 +766,10 @@ def delta(
 
     Args:
 
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the delta operation on all the applicable
             columns.
-        delta_control (DeltaControl): defines how special cases should behave; when None, the default DeltaControl
-            settings of VALUE_DOMINATES will be used
+        delta_control (DeltaControl): defines how special cases should behave; defaults to NULL_DOMINATES
 
     Returns:
         an UpdateByOperation
@@ -789,7 +788,7 @@ def delta(
 
 
 def rolling_sum_tick(
-    cols: Union[str, Sequence[str]], rev_ticks: int, fwd_ticks: int = 0
+    cols: str | Sequence[str], rev_ticks: int, fwd_ticks: int = 0
 ) -> UpdateByOperation:
     """Creates a rolling sum UpdateByOperation for the supplied column names, using ticks as the windowing unit. Ticks
     are row counts, and you may specify the reverse and forward window in number of rows to include. The current row
@@ -805,11 +804,11 @@ def rolling_sum_tick(
             current row (inclusive)
         |  `rev_ticks = 11, fwd_ticks = -1` - contains 10 rows, beginning at 10 rows before, ending at 1 row before the
             current row (inclusive)
-        |  `rev_ticks = -5, fwd_ticks = 10` - contains 5 rows, beginning 5 rows following, ending at 10 rows  following the
+        |  `rev_ticks = -5, fwd_ticks = 10` - contains 5 rows, beginning 6 rows following, ending at 10 rows  following the
             current row (inclusive)
 
     Args:
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the rolling sum operation on all columns.
         rev_ticks (int): the look-behind window size (in rows/ticks)
         fwd_ticks (int): the look-forward window size (int rows/ticks), default is 0
@@ -833,9 +832,9 @@ def rolling_sum_tick(
 
 def rolling_sum_time(
     ts_col: str,
-    cols: Union[str, Sequence[str]],
-    rev_time: Union[int, str],
-    fwd_time: Union[int, str] = 0,
+    cols: str | Sequence[str],
+    rev_time: int | str,
+    fwd_time: int | str = 0,
 ) -> UpdateByOperation:
     """Creates a rolling sum UpdateByOperation for the supplied column names, using time as the windowing unit. This
     function accepts nanoseconds or time strings as the reverse and forward window parameters. Negative values are
@@ -845,7 +844,7 @@ def rolling_sum_time(
 
     Here are some examples of window values:
         |  `rev_time = 0, fwd_time = 0` - contains rows that exactly match the current row timestamp
-        |  `rev_time = "PT00:10:00", fwd_time = "0"` - contains rows from 10m before through the current row timestamp (
+        |  `rev_time = "PT00:10:00", fwd_time = 0` - contains rows from 10m before through the current row timestamp (
             inclusive)
         |  `rev_time = 0, fwd_time = 600_000_000_000` - contains rows from the current row through 10m following the
             current row timestamp (inclusive)
@@ -858,11 +857,11 @@ def rolling_sum_time(
 
     Args:
         ts_col (str): the timestamp column for determining the window
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the rolling sum operation on all columns.
-        rev_time (Union[int, str]): the look-behind window size, can be expressed as an integer in nanoseconds or a time
+        rev_time (int | str): the look-behind window size, can be expressed as an integer in nanoseconds or a time
             interval string, e.g. "PT00:00:00.001" or "PT5M"
-        fwd_time (Union[int, str]): the look-ahead window size, can be expressed as an integer in nanoseconds or a time
+        fwd_time (int | str): the look-ahead window size, can be expressed as an integer in nanoseconds or a time
             interval string, e.g. "PT00:00:00.001" or "PT5M", default is 0
 
     Returns:
@@ -895,7 +894,7 @@ def rolling_sum_time(
 
 
 def rolling_group_tick(
-    cols: Union[str, Sequence[str]], rev_ticks: int, fwd_ticks: int = 0
+    cols: str | Sequence[str], rev_ticks: int, fwd_ticks: int = 0
 ) -> UpdateByOperation:
     """Creates a rolling group UpdateByOperation for the supplied column names, using ticks as the windowing unit. Ticks
     are row counts, and you may specify the reverse and forward window in number of rows to include. The current row
@@ -911,11 +910,11 @@ def rolling_group_tick(
             current row (inclusive)
         |  `rev_ticks = 11, fwd_ticks = -1` - contains 10 rows, beginning at 10 rows before, ending at 1 row before the
             current row (inclusive)
-        |  `rev_ticks = -5, fwd_ticks = 10` - contains 5 rows, beginning 5 rows following, ending at 10 rows  following the
+        |  `rev_ticks = -5, fwd_ticks = 10` - contains 5 rows, beginning 6 rows following, ending at 10 rows  following the
             current row (inclusive)
 
     Args:
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the rolling group operation on all columns.
         rev_ticks (int): the look-behind window size (in rows/ticks)
         fwd_ticks (int): the look-forward window size (int rows/ticks), default is 0
@@ -939,9 +938,9 @@ def rolling_group_tick(
 
 def rolling_group_time(
     ts_col: str,
-    cols: Union[str, Sequence[str]],
-    rev_time: Union[int, str],
-    fwd_time: Union[int, str] = 0,
+    cols: str | Sequence[str],
+    rev_time: int | str,
+    fwd_time: int | str = 0,
 ) -> UpdateByOperation:
     """Creates a rolling group UpdateByOperation for the supplied column names, using time as the windowing unit. This
     function accepts nanoseconds or time strings as the reverse and forward window parameters. Negative values are
@@ -951,7 +950,7 @@ def rolling_group_time(
 
     Here are some examples of window values:
         |  `rev_time = 0, fwd_time = 0` - contains rows that exactly match the current row timestamp
-        |  `rev_time = "PT00:10:00", fwd_time = "0"` - contains rows from 10m before through the current row timestamp (
+        |  `rev_time = "PT00:10:00", fwd_time = 0` - contains rows from 10m before through the current row timestamp (
             inclusive)
         |  `rev_time = 0, fwd_time = 600_000_000_000` - contains rows from the current row through 10m following the
             current row timestamp (inclusive)
@@ -964,11 +963,11 @@ def rolling_group_time(
 
     Args:
         ts_col (str): the timestamp column for determining the window
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the rolling group operation on all columns.
-        rev_time (Union[int, str]): the look-behind window size, can be expressed as an integer in nanoseconds or a time
+        rev_time (int | str): the look-behind window size, can be expressed as an integer in nanoseconds or a time
             interval string, e.g. "PT00:00:00.001" or "PT5M"
-        fwd_time (Union[int, str]): the look-ahead window size, can be expressed as an integer in nanoseconds or a time
+        fwd_time (int | str): the look-ahead window size, can be expressed as an integer in nanoseconds or a time
             interval string, e.g. "PT00:00:00.001" or "PT5M", default is 0
 
     Returns:
@@ -1001,7 +1000,7 @@ def rolling_group_time(
 
 
 def rolling_avg_tick(
-    cols: Union[str, Sequence[str]], rev_ticks: int, fwd_ticks: int = 0
+    cols: str | Sequence[str], rev_ticks: int, fwd_ticks: int = 0
 ) -> UpdateByOperation:
     """Creates a rolling average UpdateByOperation for the supplied column names, using ticks as the windowing unit. Ticks
     are row counts, and you may specify the reverse and forward window in number of rows to include. The current row
@@ -1017,11 +1016,11 @@ def rolling_avg_tick(
             current row (inclusive)
         |  `rev_ticks = 11, fwd_ticks = -1` - contains 10 rows, beginning at 10 rows before, ending at 1 row before the
             current row (inclusive)
-        |  `rev_ticks = -5, fwd_ticks = 10` - contains 5 rows, beginning 5 rows following, ending at 10 rows  following the
+        |  `rev_ticks = -5, fwd_ticks = 10` - contains 5 rows, beginning 6 rows following, ending at 10 rows  following the
             current row (inclusive)
 
     Args:
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the rolling average operation on all columns.
         rev_ticks (int): the look-behind window size (in rows/ticks)
         fwd_ticks (int): the look-forward window size (int rows/ticks), default is 0
@@ -1045,9 +1044,9 @@ def rolling_avg_tick(
 
 def rolling_avg_time(
     ts_col: str,
-    cols: Union[str, Sequence[str]],
-    rev_time: Union[int, str],
-    fwd_time: Union[int, str] = 0,
+    cols: str | Sequence[str],
+    rev_time: int | str,
+    fwd_time: int | str = 0,
 ) -> UpdateByOperation:
     """Creates a rolling average UpdateByOperation for the supplied column names, using time as the windowing unit. This
     function accepts nanoseconds or time strings as the reverse and forward window parameters. Negative values are
@@ -1057,7 +1056,7 @@ def rolling_avg_time(
 
     Here are some examples of window values:
         |  `rev_time = 0, fwd_time = 0` - contains rows that exactly match the current row timestamp
-        |  `rev_time = "PT00:10:00", fwd_time = "0"` - contains rows from 10m before through the current row timestamp (
+        |  `rev_time = "PT00:10:00", fwd_time = 0` - contains rows from 10m before through the current row timestamp (
             inclusive)
         |  `rev_time = 0, fwd_time = 600_000_000_000` - contains rows from the current row through 10m following the
             current row timestamp (inclusive)
@@ -1070,11 +1069,11 @@ def rolling_avg_time(
 
     Args:
         ts_col (str): the timestamp column for determining the window
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the rolling average operation on all columns.
-        rev_time (Union[int, str]): the look-behind window size, can be expressed as an integer in nanoseconds or a time
+        rev_time (int | str): the look-behind window size, can be expressed as an integer in nanoseconds or a time
             interval string, e.g. "PT00:00:00.001" or "PT5M"
-        fwd_time (Union[int, str]): the look-ahead window size, can be expressed as an integer in nanoseconds or a time
+        fwd_time (int | str): the look-ahead window size, can be expressed as an integer in nanoseconds or a time
             interval string, e.g. "PT00:00:00.001" or "PT5M", default is 0
 
     Returns:
@@ -1107,7 +1106,7 @@ def rolling_avg_time(
 
 
 def rolling_min_tick(
-    cols: Union[str, Sequence[str]], rev_ticks: int, fwd_ticks: int = 0
+    cols: str | Sequence[str], rev_ticks: int, fwd_ticks: int = 0
 ) -> UpdateByOperation:
     """Creates a rolling minimum UpdateByOperation for the supplied column names, using ticks as the windowing unit. Ticks
     are row counts, and you may specify the reverse and forward window in number of rows to include. The current row
@@ -1123,11 +1122,11 @@ def rolling_min_tick(
             current row (inclusive)
         |  `rev_ticks = 11, fwd_ticks = -1` - contains 10 rows, beginning at 10 rows before, ending at 1 row before the
             current row (inclusive)
-        |  `rev_ticks = -5, fwd_ticks = 10` - contains 5 rows, beginning 5 rows following, ending at 10 rows  following the
+        |  `rev_ticks = -5, fwd_ticks = 10` - contains 5 rows, beginning 6 rows following, ending at 10 rows  following the
             current row (inclusive)
 
     Args:
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the rolling minimum operation on all columns.
         rev_ticks (int): the look-behind window size (in rows/ticks)
         fwd_ticks (int): the look-forward window size (int rows/ticks), default is 0
@@ -1151,9 +1150,9 @@ def rolling_min_tick(
 
 def rolling_min_time(
     ts_col: str,
-    cols: Union[str, Sequence[str]],
-    rev_time: Union[int, str],
-    fwd_time: Union[int, str] = 0,
+    cols: str | Sequence[str],
+    rev_time: int | str,
+    fwd_time: int | str = 0,
 ) -> UpdateByOperation:
     """Creates a rolling minimum UpdateByOperation for the supplied column names, using time as the windowing unit. This
     function accepts nanoseconds or time strings as the reverse and forward window parameters. Negative values are
@@ -1163,7 +1162,7 @@ def rolling_min_time(
 
     Here are some examples of window values:
         |  `rev_time = 0, fwd_time = 0` - contains rows that exactly match the current row timestamp
-        |  `rev_time = "PT00:10:00", fwd_time = "0"` - contains rows from 10m before through the current row timestamp (
+        |  `rev_time = "PT00:10:00", fwd_time = 0` - contains rows from 10m before through the current row timestamp (
             inclusive)
         |  `rev_time = 0, fwd_time = 600_000_000_000` - contains rows from the current row through 10m following the
             current row timestamp (inclusive)
@@ -1176,11 +1175,11 @@ def rolling_min_time(
 
     Args:
         ts_col (str): the timestamp column for determining the window
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the rolling minimum operation on all columns.
-        rev_time (Union[int, str]): the look-behind window size, can be expressed as an integer in nanoseconds or a time
+        rev_time (int | str): the look-behind window size, can be expressed as an integer in nanoseconds or a time
             interval string, e.g. "PT00:00:00.001" or "PT5M"
-        fwd_time (Union[int, str]): the look-ahead window size, can be expressed as an integer in nanoseconds or a time
+        fwd_time (int | str): the look-ahead window size, can be expressed as an integer in nanoseconds or a time
             interval string, e.g. "PT00:00:00.001" or "PT5M", default is 0
 
     Returns:
@@ -1213,7 +1212,7 @@ def rolling_min_time(
 
 
 def rolling_max_tick(
-    cols: Union[str, Sequence[str]], rev_ticks: int, fwd_ticks: int = 0
+    cols: str | Sequence[str], rev_ticks: int, fwd_ticks: int = 0
 ) -> UpdateByOperation:
     """Creates a rolling maximum UpdateByOperation for the supplied column names, using ticks as the windowing unit. Ticks
     are row counts, and you may specify the reverse and forward window in number of rows to include. The current row
@@ -1229,11 +1228,11 @@ def rolling_max_tick(
             current row (inclusive)
         |  `rev_ticks = 11, fwd_ticks = -1` - contains 10 rows, beginning at 10 rows before, ending at 1 row before the
             current row (inclusive)
-        |  `rev_ticks = -5, fwd_ticks = 10` - contains 5 rows, beginning 5 rows following, ending at 10 rows  following the
+        |  `rev_ticks = -5, fwd_ticks = 10` - contains 5 rows, beginning 6 rows following, ending at 10 rows  following the
             current row (inclusive)
 
     Args:
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the rolling maximum operation on all columns.
         rev_ticks (int): the look-behind window size (in rows/ticks)
         fwd_ticks (int): the look-forward window size (int rows/ticks), default is 0
@@ -1257,9 +1256,9 @@ def rolling_max_tick(
 
 def rolling_max_time(
     ts_col: str,
-    cols: Union[str, Sequence[str]],
-    rev_time: Union[int, str],
-    fwd_time: Union[int, str] = 0,
+    cols: str | Sequence[str],
+    rev_time: int | str,
+    fwd_time: int | str = 0,
 ) -> UpdateByOperation:
     """Creates a rolling maximum UpdateByOperation for the supplied column names, using time as the windowing unit. This
     function accepts nanoseconds or time strings as the reverse and forward window parameters. Negative values are
@@ -1269,7 +1268,7 @@ def rolling_max_time(
 
     Here are some examples of window values:
         |  `rev_time = 0, fwd_time = 0` - contains rows that exactly match the current row timestamp
-        |  `rev_time = "PT00:10:00", fwd_time = "0"` - contains rows from 10m before through the current row timestamp (
+        |  `rev_time = "PT00:10:00", fwd_time = 0` - contains rows from 10m before through the current row timestamp (
             inclusive)
         |  `rev_time = 0, fwd_time = 600_000_000_000` - contains rows from the current row through 10m following the
             current row timestamp (inclusive)
@@ -1282,11 +1281,11 @@ def rolling_max_time(
 
     Args:
         ts_col (str): the timestamp column for determining the window
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the rolling maximum operation on all columns.
-        rev_time (Union[int, str]): the look-behind window size, can be expressed as an integer in nanoseconds or a time
+        rev_time (int | str): the look-behind window size, can be expressed as an integer in nanoseconds or a time
             interval string, e.g. "PT00:00:00.001" or "PT5M"
-        fwd_time (Union[int, str]): the look-ahead window size, can be expressed as an integer in nanoseconds or a time
+        fwd_time (int | str): the look-ahead window size, can be expressed as an integer in nanoseconds or a time
             interval string, e.g. "PT00:00:00.001" or "PT5M", default is 0
 
     Returns:
@@ -1319,7 +1318,7 @@ def rolling_max_time(
 
 
 def rolling_prod_tick(
-    cols: Union[str, Sequence[str]], rev_ticks: int, fwd_ticks: int = 0
+    cols: str | Sequence[str], rev_ticks: int, fwd_ticks: int = 0
 ) -> UpdateByOperation:
     """Creates a rolling product UpdateByOperation for the supplied column names, using ticks as the windowing unit. Ticks
     are row counts, and you may specify the reverse and forward window in number of rows to include. The current row
@@ -1335,11 +1334,11 @@ def rolling_prod_tick(
             current row (inclusive)
         |  `rev_ticks = 11, fwd_ticks = -1` - contains 10 rows, beginning at 10 rows before, ending at 1 row before the
             current row (inclusive)
-        |  `rev_ticks = -5, fwd_ticks = 10` - contains 5 rows, beginning 5 rows following, ending at 10 rows  following the
+        |  `rev_ticks = -5, fwd_ticks = 10` - contains 5 rows, beginning 6 rows following, ending at 10 rows  following the
             current row (inclusive)
 
     Args:
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the rolling product operation on all columns.
         rev_ticks (int): the look-behind window size (in rows/ticks)
         fwd_ticks (int): the look-forward window size (int rows/ticks), default is 0
@@ -1365,9 +1364,9 @@ def rolling_prod_tick(
 
 def rolling_prod_time(
     ts_col: str,
-    cols: Union[str, Sequence[str]],
-    rev_time: Union[int, str],
-    fwd_time: Union[int, str] = 0,
+    cols: str | Sequence[str],
+    rev_time: int | str,
+    fwd_time: int | str = 0,
 ) -> UpdateByOperation:
     """Creates a rolling product UpdateByOperation for the supplied column names, using time as the windowing unit. This
     function accepts nanoseconds or time strings as the reverse and forward window parameters. Negative values are
@@ -1377,7 +1376,7 @@ def rolling_prod_time(
 
     Here are some examples of window values:
         |  `rev_time = 0, fwd_time = 0` - contains rows that exactly match the current row timestamp
-        |  `rev_time = "PT00:10:00", fwd_time = "0"` - contains rows from 10m before through the current row timestamp (
+        |  `rev_time = "PT00:10:00", fwd_time = 0` - contains rows from 10m before through the current row timestamp (
             inclusive)
         |  `rev_time = 0, fwd_time = 600_000_000_000` - contains rows from the current row through 10m following the
             current row timestamp (inclusive)
@@ -1390,11 +1389,11 @@ def rolling_prod_time(
 
     Args:
         ts_col (str): the timestamp column for determining the window
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the rolling product operation on all columns.
-        rev_time (Union[int, str]): the look-behind window size, can be expressed as an integer in nanoseconds or a time
+        rev_time (int | str): the look-behind window size, can be expressed as an integer in nanoseconds or a time
             interval string, e.g. "PT00:00:00.001" or "PT5M"
-        fwd_time (Union[int, str]): the look-ahead window size, can be expressed as an integer in nanoseconds or a time
+        fwd_time (int | str): the look-ahead window size, can be expressed as an integer in nanoseconds or a time
             interval string, e.g. "PT00:00:00.001" or "PT5M", default is 0
 
     Returns:
@@ -1427,7 +1426,7 @@ def rolling_prod_time(
 
 
 def rolling_count_tick(
-    cols: Union[str, Sequence[str]], rev_ticks: int, fwd_ticks: int = 0
+    cols: str | Sequence[str], rev_ticks: int, fwd_ticks: int = 0
 ) -> UpdateByOperation:
     """Creates a rolling count UpdateByOperation for the supplied column names, using ticks as the windowing unit. Ticks
     are row counts, and you may specify the reverse and forward window in number of rows to include. The current row
@@ -1443,11 +1442,11 @@ def rolling_count_tick(
             current row (inclusive)
         |  `rev_ticks = 11, fwd_ticks = -1` - contains 10 rows, beginning at 10 rows before, ending at 1 row before the
             current row (inclusive)
-        |  `rev_ticks = -5, fwd_ticks = 10` - contains 5 rows, beginning 5 rows following, ending at 10 rows  following the
+        |  `rev_ticks = -5, fwd_ticks = 10` - contains 5 rows, beginning 6 rows following, ending at 10 rows  following the
             current row (inclusive)
 
     Args:
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the rolling count operation on all columns.
         rev_ticks (int): the look-behind window size (in rows/ticks)
         fwd_ticks (int): the look-forward window size (int rows/ticks), default is 0
@@ -1471,9 +1470,9 @@ def rolling_count_tick(
 
 def rolling_count_time(
     ts_col: str,
-    cols: Union[str, Sequence[str]],
-    rev_time: Union[int, str],
-    fwd_time: Union[int, str] = 0,
+    cols: str | Sequence[str],
+    rev_time: int | str,
+    fwd_time: int | str = 0,
 ) -> UpdateByOperation:
     """Creates a rolling count UpdateByOperation for the supplied column names, using time as the windowing unit. This
     function accepts nanoseconds or time strings as the reverse and forward window parameters. Negative values are
@@ -1483,7 +1482,7 @@ def rolling_count_time(
 
     Here are some examples of window values:
         |  `rev_time = 0, fwd_time = 0` - contains rows that exactly match the current row timestamp
-        |  `rev_time = "PT00:10:00", fwd_time = "0"` - contains rows from 10m before through the current row timestamp (
+        |  `rev_time = "PT00:10:00", fwd_time = 0` - contains rows from 10m before through the current row timestamp (
             inclusive)
         |  `rev_time = 0, fwd_time = 600_000_000_000` - contains rows from the current row through 10m following the
             current row timestamp (inclusive)
@@ -1496,11 +1495,11 @@ def rolling_count_time(
 
     Args:
         ts_col (str): the timestamp column for determining the window
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the rolling count operation on all columns.
-        rev_time (Union[int, str]): the look-behind window size, can be expressed as an integer in nanoseconds or a time
+        rev_time (int | str): the look-behind window size, can be expressed as an integer in nanoseconds or a time
             interval string, e.g. "PT00:00:00.001" or "PT5M"
-        fwd_time (Union[int, str]): the look-ahead window size, can be expressed as an integer in nanoseconds or a time
+        fwd_time (int | str): the look-ahead window size, can be expressed as an integer in nanoseconds or a time
             interval string, e.g. "PT00:00:00.001" or "PT5M", default is 0
 
     Returns:
@@ -1533,7 +1532,7 @@ def rolling_count_time(
 
 
 def rolling_std_tick(
-    cols: Union[str, Sequence[str]], rev_ticks: int, fwd_ticks: int = 0
+    cols: str | Sequence[str], rev_ticks: int, fwd_ticks: int = 0
 ) -> UpdateByOperation:
     """Creates a rolling sample standard deviation UpdateByOperation for the supplied column names, using ticks as the
     windowing unit. Ticks are row counts, and you may specify the reverse and forward window in number of rows to
@@ -1552,11 +1551,11 @@ def rolling_std_tick(
             current row (inclusive)
         |  `rev_ticks = 11, fwd_ticks = -1` - contains 10 rows, beginning at 10 rows before, ending at 1 row before the
             current row (inclusive)
-        |  `rev_ticks = -5, fwd_ticks = 10` - contains 5 rows, beginning 5 rows following, ending at 10 rows  following the
+        |  `rev_ticks = -5, fwd_ticks = 10` - contains 5 rows, beginning 6 rows following, ending at 10 rows  following the
             current row (inclusive)
 
     Args:
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the rolling sample standard deviation operation on all columns.
         rev_ticks (int): the look-behind window size (in rows/ticks)
         fwd_ticks (int): the look-forward window size (int rows/ticks), default is 0
@@ -1580,9 +1579,9 @@ def rolling_std_tick(
 
 def rolling_std_time(
     ts_col: str,
-    cols: Union[str, Sequence[str]],
-    rev_time: Union[int, str],
-    fwd_time: Union[int, str] = 0,
+    cols: str | Sequence[str],
+    rev_time: int | str,
+    fwd_time: int | str = 0,
 ) -> UpdateByOperation:
     """Creates a rolling sample standard deviation UpdateByOperation for the supplied column names, using time as the
     windowing unit. This function accepts nanoseconds or time strings as the reverse and forward window parameters.
@@ -1595,7 +1594,7 @@ def rolling_std_time(
 
     Here are some examples of window values:
         |  `rev_time = 0, fwd_time = 0` - contains rows that exactly match the current row timestamp
-        |  `rev_time = "PT00:10:00", fwd_time = "0"` - contains rows from 10m before through the current row timestamp (
+        |  `rev_time = "PT00:10:00", fwd_time = 0` - contains rows from 10m before through the current row timestamp (
             inclusive)
         |  `rev_time = 0, fwd_time = 600_000_000_000` - contains rows from the current row through 10m following the
             current row timestamp (inclusive)
@@ -1608,11 +1607,11 @@ def rolling_std_time(
 
     Args:
         ts_col (str): the timestamp column for determining the window
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the rolling sample standard deviation operation on all columns.
-        rev_time (Union[int, str]): the look-behind window size, can be expressed as an integer in nanoseconds or a time
+        rev_time (int | str): the look-behind window size, can be expressed as an integer in nanoseconds or a time
             interval string, e.g. "PT00:00:00.001" or "PT5M"
-        fwd_time (Union[int, str]): the look-ahead window size, can be expressed as an integer in nanoseconds or a time
+        fwd_time (int | str): the look-ahead window size, can be expressed as an integer in nanoseconds or a time
             interval string, e.g. "PT00:00:00.001" or "PT5M", default is 0
 
     Returns:
@@ -1645,7 +1644,7 @@ def rolling_std_time(
 
 
 def rolling_wavg_tick(
-    wcol: str, cols: Union[str, Sequence[str]], rev_ticks: int, fwd_ticks: int = 0
+    wcol: str, cols: str | Sequence[str], rev_ticks: int, fwd_ticks: int = 0
 ) -> UpdateByOperation:
     """Creates a rolling weighted average UpdateByOperation for the supplied column names, using ticks as the windowing unit. Ticks
     are row counts, and you may specify the reverse and forward window in number of rows to include. The current row
@@ -1661,12 +1660,12 @@ def rolling_wavg_tick(
             current row (inclusive)
         |  `rev_ticks = 11, fwd_ticks = -1` - contains 10 rows, beginning at 10 rows before, ending at 1 row before the
             current row (inclusive)
-        |  `rev_ticks = -5, fwd_ticks = 10` - contains 5 rows, beginning 5 rows following, ending at 10 rows  following the
+        |  `rev_ticks = -5, fwd_ticks = 10` - contains 5 rows, beginning 6 rows following, ending at 10 rows  following the
             current row (inclusive)
 
     Args:
         wcol (str):  the column containing the weight values
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the rolling weighted average operation on all columns.
         rev_ticks (int): the look-behind window size (in rows/ticks)
         fwd_ticks (int): the look-forward window size (int rows/ticks), default is 0
@@ -1693,9 +1692,9 @@ def rolling_wavg_tick(
 def rolling_wavg_time(
     ts_col: str,
     wcol: str,
-    cols: Union[str, Sequence[str]],
-    rev_time: Union[int, str],
-    fwd_time: Union[int, str] = 0,
+    cols: str | Sequence[str],
+    rev_time: int | str,
+    fwd_time: int | str = 0,
 ) -> UpdateByOperation:
     """Creates a rolling weighted average UpdateByOperation for the supplied column names, using time as the windowing unit. This
     function accepts nanoseconds or time strings as the reverse and forward window parameters. Negative values are
@@ -1705,7 +1704,7 @@ def rolling_wavg_time(
 
     Here are some examples of window values:
         |  `rev_time = 0, fwd_time = 0` - contains rows that exactly match the current row timestamp
-        |  `rev_time = "PT00:10:00", fwd_time = "0"` - contains rows from 10m before through the current row timestamp (
+        |  `rev_time = "PT00:10:00", fwd_time = 0` - contains rows from 10m before through the current row timestamp (
             inclusive)
         |  `rev_time = 0, fwd_time = 600_000_000_000` - contains rows from the current row through 10m following the
             current row timestamp (inclusive)
@@ -1719,11 +1718,11 @@ def rolling_wavg_time(
     Args:
         ts_col (str): the timestamp column for determining the window
         wcol (str):  the column containing the weight values
-        cols (Union[str, Sequence[str]]): the column(s) to be operated on, can include expressions to rename the output,
+        cols (str | Sequence[str]): the column(s) to be operated on, can include expressions to rename the output,
             i.e. "new_col = col"; when empty, update_by performs the rolling weighted average operation on all columns.
-        rev_time (Union[int, str]): the look-behind window size, can be expressed as an integer in nanoseconds or a time
+        rev_time (int | str): the look-behind window size, can be expressed as an integer in nanoseconds or a time
             interval string, e.g. "PT00:00:00.001" or "PT5M"
-        fwd_time (Union[int, str]): the look-ahead window size, can be expressed as an integer in nanoseconds or a time
+        fwd_time (int | str): the look-ahead window size, can be expressed as an integer in nanoseconds or a time
             interval string, e.g. "PT00:00:00.001" or "PT5M", default is 0
 
     Returns:
@@ -1757,8 +1756,8 @@ def rolling_wavg_time(
 
 def rolling_formula_tick(
     formula: str,
-    formula_param: Optional[str] = None,
-    cols: Optional[Union[str, Sequence[str]]] = None,
+    formula_param: str | None = None,
+    cols: str | Sequence[str] | None = None,
     rev_ticks: int = 0,
     fwd_ticks: int = 0,
 ) -> UpdateByOperation:
@@ -1774,7 +1773,7 @@ def rolling_formula_tick(
     set within the formula string.
 
     The second (deprecated) variant allows the user to apply a formula expression to one input column, producing one
-    input column. In this call the `formula_param` is used as a placeholder for the input column name and the `cols`
+    output column. In this call the `formula_param` is used as a placeholder for the input column name and the `cols`
     argument is used to identify the output column name and the input source column when applying the formula. If
     multiple input/output pairs are specified in the `cols` argument, the formula will be applied to each column in the
     list. The format for this call is the following:
@@ -1794,15 +1793,15 @@ def rolling_formula_tick(
             current row (inclusive)
         |  `rev_ticks = 11, fwd_ticks = -1` - contains 10 rows, beginning at 10 rows before, ending at 1 row before the
             current row (inclusive)
-        |  `rev_ticks = -5, fwd_ticks = 10` - contains 5 rows, beginning 5 rows following, ending at 10 rows  following the
+        |  `rev_ticks = -5, fwd_ticks = 10` - contains 5 rows, beginning 6 rows following, ending at 10 rows  following the
             current row (inclusive)
 
     Args:
         formula (str): the user defined formula to apply to each group.
-        formula_param (Optional[str]): If provided, supplies the parameter name for the input column's vector within the formula.
+        formula_param (str | None): If provided, supplies the parameter name for the input column's vector within the formula.
             If formula is `max(each)`, then `each` is the formula_param. Default is None, implying the `formula`
             argument specifies the input and output columns.
-        cols (Optional[Union[str, Sequence[str]]]): If provided, supplies the column(s) to operate on, can include expressions to
+        cols (str | Sequence[str] | None): If provided, supplies the column(s) to operate on, can include expressions to
             rename the output, i.e. "new_col = col". If omitted and the `formula_param` is provided, update_by performs
             the rolling formula operation on all columns
         rev_ticks (int): the look-behind window size (in rows/ticks)
@@ -1837,10 +1836,10 @@ def rolling_formula_tick(
 def rolling_formula_time(
     ts_col: str,
     formula: str,
-    formula_param: Optional[str] = None,
-    cols: Optional[Union[str, Sequence[str]]] = None,
-    rev_time: Union[int, str] = 0,
-    fwd_time: Union[int, str] = 0,
+    formula_param: str | None = None,
+    cols: str | Sequence[str] | None = None,
+    rev_time: int | str = 0,
+    fwd_time: int | str = 0,
 ) -> UpdateByOperation:
     """Creates a rolling formula UpdateByOperation for the supplied column names, using time as the windowing unit. This
     function accepts nanoseconds or time strings as the reverse and forward window parameters. Negative values are
@@ -1850,16 +1849,16 @@ def rolling_formula_time(
 
     There are two variants of this call. The preferred variant requires the formula to provide the output column name
     and specific input column names in the following format:
-        |  rolling_formula_time(ts_col='tstamp', formula='output_col=(input_col1 + input_col2) * input_col3', rev_time='PT00:10:00', fwd_time='0'`)
+        |  rolling_formula_time(ts_col='tstamp', formula='output_col=(input_col1 + input_col2) * input_col3', rev_time='PT00:10:00', fwd_time=0)
     This form does not accept `formula_param` or `cols` arguments because the input and output columns are explicitly
     set within the formula string.
 
     The second (deprecated) variant allows the user to apply a formula expression to one input column, producing one
-    input column. In this call the `formula_param` is used as a placeholder for the input column name and the `cols`
+    output column. In this call the `formula_param` is used as a placeholder for the input column name and the `cols`
     argument is used to identify the output column name and the input source column when applying the formula. If
     multiple input/output pairs are specified in the `cols` argument, the formula will be applied to each column in the
     list. The format for this call is the following:
-        |  rolling_formula_time(ts_col='tstamp', formula='min(x * x + 5)', formula_param='x', rev_time='PT00:10:00', fwd_time='0'`)
+        |  rolling_formula_time(ts_col='tstamp', formula='min(x * x + 5)', formula_param='x', rev_time='PT00:10:00', fwd_time=0)
 
     User-defined formula can contain a combination of any of the following:
         |  Built-in functions such as `min`, `max`, etc.
@@ -1868,7 +1867,7 @@ def rolling_formula_time(
 
     Here are some examples of window values:
         |  `rev_time = 0, fwd_time = 0` - contains rows that exactly match the current row timestamp
-        |  `rev_time = "PT00:10:00", fwd_time = "0"` - contains rows from 10m before through the current row timestamp (
+        |  `rev_time = "PT00:10:00", fwd_time = 0` - contains rows from 10m before through the current row timestamp (
             inclusive)
         |  `rev_time = 0, fwd_time = 600_000_000_000` - contains rows from the current row through 10m following the
             current row timestamp (inclusive)
@@ -1882,15 +1881,15 @@ def rolling_formula_time(
     Args:
         ts_col (str): the timestamp column for determining the window
         formula (str): the user defined formula to apply to each group.
-        formula_param (Optional[str]): If provided, supplies the parameter name for the input column's vector within the formula.
+        formula_param (str | None): If provided, supplies the parameter name for the input column's vector within the formula.
             If formula is `max(each)`, then `each` is the formula_param. Default is None, implying the `formula`
             argument specifies the input and output columns.
-        cols (Optional[Union[str, Sequence[str]]]): If provided, supplies the column(s) to operate on, can include expressions to
+        cols (str | Sequence[str] | None): If provided, supplies the column(s) to operate on, can include expressions to
             rename the output, i.e. "new_col = col". If omitted and the `formula_param` is provided, update_by performs
             the rolling formula operation on all columns
-        rev_time (Union[int, str]): the look-behind window size, can be expressed as an integer in nanoseconds or a time
+        rev_time (int | str): the look-behind window size, can be expressed as an integer in nanoseconds or a time
             interval string, e.g. "PT00:00:00.001" or "PT5M"
-        fwd_time (Union[int, str]): the look-ahead window size, can be expressed as an integer in nanoseconds or a time
+        fwd_time (int | str): the look-ahead window size, can be expressed as an integer in nanoseconds or a time
             interval string, e.g. "PT00:00:00.001" or "PT5M", default is 0
 
     Returns:
@@ -1932,7 +1931,7 @@ def rolling_formula_time(
 
 def rolling_count_where_tick(
     col: str,
-    filters: Union[str, Filter, Sequence[str], Sequence[Filter]],
+    filters: str | Filter | Sequence[str] | Sequence[Filter],
     rev_ticks: int,
     fwd_ticks: int = 0,
 ) -> UpdateByOperation:
@@ -1951,12 +1950,12 @@ def rolling_count_where_tick(
             current row (inclusive)
         |  `rev_ticks = 11, fwd_ticks = -1` - contains 10 rows, beginning at 10 rows before, ending at 1 row before the
             current row (inclusive)
-        |  `rev_ticks = -5, fwd_ticks = 10` - contains 5 rows, beginning 5 rows following, ending at 10 rows  following the
+        |  `rev_ticks = -5, fwd_ticks = 10` - contains 5 rows, beginning 6 rows following, ending at 10 rows  following the
             current row (inclusive)
 
     Args:
         col (str): the column to hold the counts of rows that pass the filter condition columns.
-        filters (Union[str, Filter, Sequence[str], Sequence[Filter]]): the filter condition
+        filters (str | Filter | Sequence[str] | Sequence[Filter]): the filter condition
             expression(s) or Filter object(s)
         rev_ticks (int): the look-behind window size (in rows/ticks)
         fwd_ticks (int): the look-forward window size (int rows/ticks), default is 0
@@ -1988,9 +1987,9 @@ def rolling_count_where_tick(
 def rolling_count_where_time(
     ts_col: str,
     col: str,
-    filters: Union[str, Filter, Sequence[str], Sequence[Filter]],
-    rev_time: Union[int, str],
-    fwd_time: Union[int, str] = 0,
+    filters: str | Filter | Sequence[str] | Sequence[Filter],
+    rev_time: int | str,
+    fwd_time: int | str = 0,
 ) -> UpdateByOperation:
     """Creates a rolling count where UpdateByOperation that counts the number of values that pass the provided
     filters, using time as the windowing unit. This function accepts nanoseconds or time strings as the reverse and
@@ -2000,7 +1999,7 @@ def rolling_count_where_time(
 
     Here are some examples of window values:
         |  `rev_time = 0, fwd_time = 0` - contains rows that exactly match the current row timestamp
-        |  `rev_time = "PT00:10:00", fwd_time = "0"` - contains rows from 10m before through the current row timestamp (
+        |  `rev_time = "PT00:10:00", fwd_time = 0` - contains rows from 10m before through the current row timestamp (
             inclusive)
         |  `rev_time = 0, fwd_time = 600_000_000_000` - contains rows from the current row through 10m following the
             current row timestamp (inclusive)
@@ -2014,11 +2013,11 @@ def rolling_count_where_time(
     Args:
         ts_col (str): the timestamp column for determining the window
         col (str): the column to hold the counts of rows that pass the filter condition columns.
-        filters (Union[str, Filter, Sequence[str], Sequence[Filter]]): the filter condition
+        filters (str | Filter | Sequence[str] | Sequence[Filter]): the filter condition
             expression(s) or Filter object(s)
-        rev_time (Union[int, str]): the look-behind window size, can be expressed as an integer in nanoseconds or a time
+        rev_time (int | str): the look-behind window size, can be expressed as an integer in nanoseconds or a time
             interval string, e.g. "PT00:00:00.001" or "PT5M"
-        fwd_time (Union[int, str]): the look-ahead window size, can be expressed as an integer in nanoseconds or a time
+        fwd_time (int | str): the look-ahead window size, can be expressed as an integer in nanoseconds or a time
             interval string, e.g. "PT00:00:00.001" or "PT5M", default is 0
 
     Returns:

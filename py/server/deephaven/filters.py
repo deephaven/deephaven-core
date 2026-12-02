@@ -6,9 +6,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from enum import Enum
-from typing import Callable, Union
 
 import jpy
 
@@ -52,13 +51,11 @@ class Filter(ConcurrencyControl["Filter"], JObjectWrapper):
     def __init__(self, j_filter):
         self.j_filter = j_filter
 
-    def with_declared_barriers(
-        self, barriers: Union[Barrier, Sequence[Barrier]]
-    ) -> Filter:
+    def with_declared_barriers(self, barriers: Barrier | Sequence[Barrier]) -> Filter:
         """Returns a new Filter with the given declared barriers.
 
         Args:
-            barriers (Union[Barrier, Sequence[Barrier]]): the barrier(s) to declare
+            barriers (Barrier | Sequence[Barrier]): the barrier(s) to declare
 
         Returns:
             a new Filter with the given declared barriers
@@ -72,13 +69,11 @@ class Filter(ConcurrencyControl["Filter"], JObjectWrapper):
         except Exception as e:
             raise DHError(e, "failed to create filter with declared barriers.") from e
 
-    def with_respected_barriers(
-        self, barriers: Union[Barrier, Sequence[Barrier]]
-    ) -> Filter:
+    def with_respected_barriers(self, barriers: Barrier | Sequence[Barrier]) -> Filter:
         """Returns a new Filter with the given respected barriers.
 
         Args:
-            barriers (Union[Barrier, Sequence[Barrier]]): the barrier(s) to respect
+            barriers (Barrier | Sequence[Barrier]): the barrier(s) to respect
 
         Returns:
             a new Filter with the given respected barriers
@@ -115,13 +110,11 @@ class Filter(ConcurrencyControl["Filter"], JObjectWrapper):
         return Filter(j_filter=_JFilterNot.of(self.j_filter))
 
     @classmethod
-    def from_(
-        cls, conditions: Union[str, Sequence[str]]
-    ) -> Union[Filter, Sequence[Filter]]:
+    def from_(cls, conditions: str | Sequence[str]) -> Filter | Sequence[Filter]:
         """Creates filter(s) from the given condition(s).
 
         Args:
-            conditions (Union[str, Sequence[str]]): filter condition(s)
+            conditions (str | Sequence[str]): filter condition(s)
 
         Returns:
             filter(s)
@@ -140,11 +133,11 @@ class Filter(ConcurrencyControl["Filter"], JObjectWrapper):
             raise DHError(e, "failed to create filters.") from e
 
 
-def or_(filters: Union[str, Filter, Sequence[str], Sequence[Filter]]) -> Filter:
+def or_(filters: str | Filter | Sequence[str] | Sequence[Filter]) -> Filter:
     """Creates a new filter that evaluates to true when any of the given filters evaluates to true.
 
     Args:
-        filters (Union[str, Filter, Sequence[str], Sequence[Filter]]): the component filter(s)
+        filters (str | Filter | Sequence[str] | Sequence[Filter]): the component filter(s)
 
     Returns:
         a new or Filter
@@ -156,11 +149,11 @@ def or_(filters: Union[str, Filter, Sequence[str], Sequence[Filter]]) -> Filter:
     return Filter(j_filter=getattr(_JFilter, "or")(*seq))
 
 
-def and_(filters: Union[str, Filter, Sequence[str], Sequence[Filter]]) -> Filter:
+def and_(filters: str | Filter | Sequence[str] | Sequence[Filter]) -> Filter:
     """Creates a new filter that evaluates to true when all the given filters evaluates to true.
 
     Args:
-        filters (Union[str, Filter, Sequence[str], Sequence[Filter]]): the component filters
+        filters (str | Filter | Sequence[str] | Sequence[Filter]): the component filters
 
     Returns:
         a new and Filter
@@ -257,7 +250,7 @@ def incremental_release(initial_rows: int, increment: int) -> Filter:
     """Creates an incremental release filter that progressively releases rows from a table.
 
     This filter gradually releases data, starting with an initial number of rows and then
-    incrementally adding more rows over time.  The input table must be an add-only table.
+    incrementally adding more rows over time.  The input table must be static or add-only.
 
     Args:
         initial_rows (int): the initial number of rows to release
@@ -275,12 +268,12 @@ def incremental_release(initial_rows: int, increment: int) -> Filter:
         raise DHError(e, "failed to create incremental release filter.") from e
 
 
-def in_(col: str, values: Sequence[Union[bool, int, float, str]]) -> Filter:
+def in_(col: str, values: Sequence[bool | int | float | str]) -> Filter:
     """Creates a new filter that evaluates to true when the column's value is in the given values.
 
     Args:
         col (str): the column name
-        values (Sequence[Union[bool, int, float, str]]): the values to check against
+        values (Sequence[bool | int | float | str]): the values to check against
 
     Returns:
         a new in Filter
@@ -307,8 +300,8 @@ _FILTER_COMPARISON_MAP: dict[str, Callable] = {
 
 def _j_filter_comparison(
     op: str,
-    left: Union[bool, int, float, str, ColumnName],
-    right: Union[bool, int, float, str, ColumnName],
+    left: bool | int | float | str | ColumnName,
+    right: bool | int | float | str | ColumnName,
 ) -> jpy.JType:
     j_left = (
         _JColumnName.of(left) if isinstance(left, ColumnName) else _JLiteral.of(left)
@@ -320,14 +313,14 @@ def _j_filter_comparison(
 
 
 def eq(
-    left: Union[bool, int, float, str, ColumnName],
-    right: Union[bool, int, float, str, ColumnName],
+    left: bool | int | float | str | ColumnName,
+    right: bool | int | float | str | ColumnName,
 ) -> Filter:
     """Creates a new filter that evaluates to true when the left operand is equal to the right operand.
 
     Args:
-        left (Union[bool, int, float, str, ColumnName]): the left operand, either a literal value or a column name
-        right (Union[bool, int, float, str, ColumnName]): the right operand, either a literal value or a column name
+        left (bool | int | float | str | ColumnName): the left operand, either a literal value or a column name
+        right (bool | int | float | str | ColumnName): the right operand, either a literal value or a column name
 
     Returns:
         Filter: a new equality filter
@@ -336,14 +329,14 @@ def eq(
 
 
 def ne(
-    left: Union[bool, int, float, str, ColumnName],
-    right: Union[bool, int, float, str, ColumnName],
+    left: bool | int | float | str | ColumnName,
+    right: bool | int | float | str | ColumnName,
 ) -> Filter:
     """Creates a new filter that evaluates to true when the left operand is not equal to the right operand.
 
     Args:
-        left (Union[bool, int, float, str, ColumnName]): the left operand, either a literal value or a column name
-        right (Union[bool, int, float, str, ColumnName]): the right operand, either a literal value or a column name
+        left (bool | int | float | str | ColumnName): the left operand, either a literal value or a column name
+        right (bool | int | float | str | ColumnName): the right operand, either a literal value or a column name
 
     Returns:
         Filter: a new inequality filter
@@ -352,14 +345,14 @@ def ne(
 
 
 def lt(
-    left: Union[bool, int, float, str, ColumnName],
-    right: Union[bool, int, float, str, ColumnName],
+    left: bool | int | float | str | ColumnName,
+    right: bool | int | float | str | ColumnName,
 ) -> Filter:
     """Creates a new filter that evaluates to true when the left operand is less than the right operand.
 
     Args:
-        left (Union[bool, int, float, str, ColumnName]): the left operand, either a literal value or a column name
-        right (Union[bool, int, float, str, ColumnName]): the right operand, either a literal value or a column name
+        left (bool | int | float | str | ColumnName): the left operand, either a literal value or a column name
+        right (bool | int | float | str | ColumnName): the right operand, either a literal value or a column name
 
     Returns:
         Filter: a new less-than filter
@@ -368,14 +361,14 @@ def lt(
 
 
 def le(
-    left: Union[bool, int, float, str, ColumnName],
-    right: Union[bool, int, float, str, ColumnName],
+    left: bool | int | float | str | ColumnName,
+    right: bool | int | float | str | ColumnName,
 ) -> Filter:
     """Creates a new filter that evaluates to true when the left operand is less than or equal to the right operand.
 
     Args:
-        left (Union[bool, int, float, str, ColumnName]): the left operand, either a literal value or a column name
-        right (Union[bool, int, float, str, ColumnName]): the right operand, either a literal value or a column name
+        left (bool | int | float | str | ColumnName): the left operand, either a literal value or a column name
+        right (bool | int | float | str | ColumnName): the right operand, either a literal value or a column name
 
     Returns:
         Filter: a new less-than-or-equal filter
@@ -384,14 +377,14 @@ def le(
 
 
 def gt(
-    left: Union[bool, int, float, str, ColumnName],
-    right: Union[bool, int, float, str, ColumnName],
+    left: bool | int | float | str | ColumnName,
+    right: bool | int | float | str | ColumnName,
 ) -> Filter:
     """Creates a new filter that evaluates to true when the left operand is greater than the right operand.
 
     Args:
-        left (Union[bool, int, float, str, ColumnName]): the left operand, either a literal value or a column name
-        right (Union[bool, int, float, str, ColumnName]): the right operand, either a literal value or a column name
+        left (bool | int | float | str | ColumnName): the left operand, either a literal value or a column name
+        right (bool | int | float | str | ColumnName): the right operand, either a literal value or a column name
 
     Returns:
         Filter: a new greater-than filter
@@ -400,14 +393,14 @@ def gt(
 
 
 def ge(
-    left: Union[bool, int, float, str, ColumnName],
-    right: Union[bool, int, float, str, ColumnName],
+    left: bool | int | float | str | ColumnName,
+    right: bool | int | float | str | ColumnName,
 ) -> Filter:
     """Creates a new filter that evaluates to true when the left operand is greater than or equal to the right operand.
 
     Args:
-        left (Union[bool, int, float, str, ColumnName]): the left operand, either a literal value or a column name
-        right (Union[bool, int, float, str, ColumnName]): the right operand, either a literal value or a column name
+        left (bool | int | float | str | ColumnName): the left operand, either a literal value or a column name
+        right (bool | int | float | str | ColumnName): the right operand, either a literal value or a column name
 
     Returns:
         Filter: a new greater-than-or-equal filter

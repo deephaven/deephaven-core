@@ -6,6 +6,7 @@ package io.deephaven.server.arrow;
 import io.deephaven.barrage.flatbuf.BarrageSnapshotRequest;
 import io.deephaven.barrage.flatbuf.BarrageSubscriptionRequest;
 import io.deephaven.engine.liveness.LivenessReferent;
+import io.deephaven.engine.table.AttributeMap;
 import io.deephaven.extensions.barrage.BarrageMessageWriter;
 import io.deephaven.extensions.barrage.BarragePerformanceLog;
 import io.deephaven.extensions.barrage.BarrageSnapshotOptions;
@@ -64,6 +65,18 @@ public interface ExchangeMarshaller {
     boolean accept(Object export);
 
     /**
+     * The attributes that control how responses for {@code export} are sent, in particular its
+     * {@link io.deephaven.engine.table.Table#TRANSPORT_COMPRESSION_ATTRIBUTE allowed compression}.
+     *
+     * @param export an object this marshaller {@link #accept(Object) accepts}
+     * @return the attributes for {@code export}, or null if it has none
+     */
+    @Nullable
+    default AttributeMap<?> attributesFor(final Object export) {
+        return export instanceof AttributeMap ? (AttributeMap<?>) export : null;
+    }
+
+    /**
      * Processes a snapshot request using the provided parameters.
      *
      * @param snapshotRequest the request specifying details for the snapshot operation
@@ -108,14 +121,24 @@ public interface ExchangeMarshaller {
 
         /**
          * Release the resources associated with this subscription.
+         *
+         * <p>
+         * This may complete the listener. The caller may hold the request handler's monitor, which is safe because the
+         * stream is closed only once: a failed write's cancel that arrives afterwards does not close the handler again.
          */
         void close();
 
         /**
          * Update the subscription with the new request.
-         * 
+         *
+         * <p>
+         * The caller holds the request handler's monitor, which closing the stream needs. A write to the listener can
+         * fail and close the stream on the writing thread while that thread holds the listener's lock, so this method
+         * must not call the listener, not even to report an invalid request.
+         *
          * @param subscriptionRequest the request to update the subscription
-         * @return true if the subscription was found and updated, false otherwise
+         * @return true if the subscription was found, whether it was updated or the request was ignored because the
+         *         subscription is already ending; false otherwise
          */
         boolean update(BarrageSubscriptionRequest subscriptionRequest);
     }

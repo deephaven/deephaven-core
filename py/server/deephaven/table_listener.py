@@ -4,10 +4,9 @@
 """This module provides utilities for listening to table changes."""
 
 from abc import ABC, abstractmethod
-from collections.abc import Generator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from functools import wraps
 from inspect import signature
-from typing import Callable, Optional, Union
 
 import jpy
 import numpy
@@ -49,14 +48,12 @@ class TableUpdate(JObjectWrapper):
     def j_object(self) -> jpy.JType:
         return self.j_table_update
 
-    def added(
-        self, cols: Optional[Union[str, list[str]]] = None
-    ) -> dict[str, numpy.ndarray]:
+    def added(self, cols: str | list[str] | None = None) -> dict[str, numpy.ndarray]:
         """Returns a dict with each key being a column name and each value being a NumPy array of
         all the added rows in the columns.
 
         Args:
-             cols (Optional[Union[str, list[str]]]): the column(s) for which to return the added rows
+             cols (str | list[str] | None): the column(s) for which to return the added rows
 
         Returns:
             a dict
@@ -73,14 +70,14 @@ class TableUpdate(JObjectWrapper):
         )
 
     def added_chunks(
-        self, chunk_size: int, cols: Optional[Union[str, list[str]]] = None
+        self, chunk_size: int, cols: str | list[str] | None = None
     ) -> Generator[dict[str, numpy.ndarray], None, None]:
         """Returns a generator that on each iteration, only returns a chunk of added rows in the form of a dict with
         each key being a column name and each value being a NumPy array of the rows in the chunk.
 
         Args:
             chunk_size (int): the size of the chunk
-            cols (Optional[Union[str, list[str]]]): the column(s) for which to return the added rows
+            cols (str | list[str] | None): the column(s) for which to return the added rows
 
         Returns:
             a generator
@@ -96,14 +93,12 @@ class TableUpdate(JObjectWrapper):
             prev=False,
         )
 
-    def removed(
-        self, cols: Optional[Union[str, list[str]]] = None
-    ) -> dict[str, numpy.ndarray]:
+    def removed(self, cols: str | list[str] | None = None) -> dict[str, numpy.ndarray]:
         """Returns a dict with each key being a column name and each value being a NumPy array of
         all the removed rows in the columns.
 
         Args:
-             cols (Optional[Union[str, list[str]]]): the column(s) for which to return the removed rows
+             cols (str | list[str] | None): the column(s) for which to return the removed rows
 
         Returns:
             a dict
@@ -116,14 +111,14 @@ class TableUpdate(JObjectWrapper):
         )
 
     def removed_chunks(
-        self, chunk_size: int, cols: Optional[Union[str, list[str]]] = None
+        self, chunk_size: int, cols: str | list[str] | None = None
     ) -> Generator[dict[str, numpy.ndarray], None, None]:
         """Returns a generator that on each iteration, only returns a chunk of removed rows in the form of a dict with
         each key being a column name and each value being a NumPy array of the rows in the chunk.
 
         Args:
             chunk_size (int): the size of the chunk
-            cols (Optional[Union[str, list[str]]]): the column(s) for which to return the removed rows
+            cols (str | list[str] | None): the column(s) for which to return the removed rows
 
         Returns:
             a generator
@@ -139,14 +134,12 @@ class TableUpdate(JObjectWrapper):
             prev=True,
         )
 
-    def modified(
-        self, cols: Optional[Union[str, list[str]]] = None
-    ) -> dict[str, numpy.ndarray]:
+    def modified(self, cols: str | list[str] | None = None) -> dict[str, numpy.ndarray]:
         """Returns a dict with each key being a column name and each value being a NumPy array of the current values of
         all the modified rows in the columns.
 
         Args:
-             cols (Optional[Union[str, list[str]]]): the column(s) for which to return the modified rows
+             cols (str | list[str] | None): the column(s) for which to return the modified rows
 
         Returns:
             a dict
@@ -163,14 +156,14 @@ class TableUpdate(JObjectWrapper):
         )
 
     def modified_chunks(
-        self, chunk_size: int, cols: Optional[Union[str, list[str]]] = None
+        self, chunk_size: int, cols: str | list[str] | None = None
     ) -> Generator[dict[str, numpy.ndarray], None, None]:
         """Returns a generator that on each iteration, only returns a chunk of modified rows in the form of a dict with
         each key being a column name and each value being a NumPy array of the current values of the rows in the chunk.
 
         Args:
             chunk_size (int): the size of the chunk
-            cols (Optional[Union[str, list[str]]]): the column(s) for which to return the modified rows
+            cols (str | list[str] | None): the column(s) for which to return the modified rows
 
         Returns:
             a generator
@@ -187,48 +180,50 @@ class TableUpdate(JObjectWrapper):
         )
 
     def modified_prev(
-        self, cols: Optional[Union[str, list[str]]] = None
+        self, cols: str | list[str] | None = None
     ) -> dict[str, numpy.ndarray]:
         """Returns a dict with each key being a column name and each value being a NumPy array of the previous values of
         all the modified rows in the columns.
 
         Args:
-             cols (Optional[Union[str, list[str]]]): the column(s) for which to return the modified rows
+             cols (str | list[str] | None): the column(s) for which to return the modified rows
 
         Returns:
             a dict
         """
-        if not (modified := self.j_table_update.modified()):
+        if not self.j_table_update.modified():
             return {}
 
+        # Previous values live at the pre-shift row keys. modified() holds post-shift keys.
         return _table_reader_all_dict(
             table=self.table,
             cols=cols,
-            row_set=modified.asRowSet(),
+            row_set=self.j_table_update.getModifiedPreShift(),
             prev=True,
             to_numpy=True,
         )
 
     def modified_prev_chunks(
-        self, chunk_size: int, cols: Optional[Union[str, list[str]]] = None
+        self, chunk_size: int, cols: str | list[str] | None = None
     ) -> Generator[dict[str, numpy.ndarray], None, None]:
         """Returns a generator that on each iteration, only returns a chunk of modified rows in the form of a dict with
         each key being a column name and each value being a NumPy array of the previous values of the rows in the chunk.
 
         Args:
             chunk_size (int): the size of the chunk
-            cols (Optional[Union[str, list[str]]]): the column(s) for which to return the modified rows
+            cols (str | list[str] | None): the column(s) for which to return the modified rows
 
         Returns:
             a generator
         """
-        if not (modified := self.j_table_update.modified()):
+        if not self.j_table_update.modified():
             return (_ for _ in ())
 
+        # Previous values live at the pre-shift row keys. modified() holds post-shift keys.
         return _table_reader_chunk_dict(
             self.table,
             cols=cols,
-            row_set=modified.asRowSet(),
+            row_set=self.j_table_update.getModifiedPreShift(),
             chunk_size=chunk_size,
             prev=True,
         )
@@ -308,10 +303,10 @@ class TableListenerHandle(JObjectWrapper):
     def __init__(
         self,
         t: Table,
-        listener: Union[Callable[[TableUpdate, bool], None], TableListener],
-        description: Optional[str] = None,
-        dependencies: Optional[Union[Table, Sequence[Table]]] = None,
-        on_error: Optional[Callable[[Exception], None]] = None,
+        listener: Callable[[TableUpdate, bool], None] | TableListener,
+        description: str | None = None,
+        dependencies: Table | Sequence[Table] | None = None,
+        on_error: Callable[[Exception], None] | None = None,
     ):
         """Creates a new table listener handle with dependencies.
 
@@ -330,10 +325,10 @@ class TableListenerHandle(JObjectWrapper):
 
         Args:
             t (Table): table to listen to
-            listener (Union[Callable[[TableUpdate, bool], None], TableListener]): listener for table changes
-            description (Optional[str]): description for the UpdatePerformanceTracker to append to the listener's entry
+            listener (Callable[[TableUpdate, bool], None] | TableListener): listener for table changes
+            description (str | None): description for the UpdatePerformanceTracker to append to the listener's entry
                 description, default is None
-            dependencies (Optional[Union[Table, Sequence[Table]]]): tables that must be satisfied before the listener's execution.
+            dependencies (Table | Sequence[Table] | None): tables that must be satisfied before the listener's execution.
                 A refreshing table is considered to be satisfied if all possible updates to the table have been processed
                 in the current update graph cycle. A static table is always considered to be satisfied. If a specified
                 table is refreshing, it must belong to the same update graph as the table being listened to. Default is
@@ -344,7 +339,7 @@ class TableListenerHandle(JObjectWrapper):
                 the listener is safe, it is not recommended because reading or operating on the result tables of those
                 operations may not be safe. It is best to perform the operations on the dependent tables beforehand,
                 and then add the result tables as dependencies to the listener so that they can be safely read in it.
-            on_error (Optional[Callable[[Exception], None]]): a callback function to be invoked when an error occurs during the
+            on_error (Callable[[Exception], None] | None): a callback function to be invoked when an error occurs during the
                 listener's execution. It should only be set when the listener is a function, not when it is an instance
                 of TableListener. When the listener is a TableListener, TableListener.on_error will be used.
                 Defaults to None. When None, a default callback function will be provided that simply
@@ -430,11 +425,11 @@ class TableListenerHandle(JObjectWrapper):
 
 def listen(
     t: Table,
-    listener: Union[Callable[[TableUpdate, bool], None], TableListener],
-    description: Optional[str] = None,
+    listener: Callable[[TableUpdate, bool], None] | TableListener,
+    description: str | None = None,
     do_replay: bool = False,
-    dependencies: Optional[Union[Table, Sequence[Table]]] = None,
-    on_error: Optional[Callable[[Exception], None]] = None,
+    dependencies: Table | Sequence[Table] | None = None,
+    on_error: Callable[[Exception], None] | None = None,
 ) -> TableListenerHandle:
     """This is a convenience function that creates a TableListenerHandle object and immediately starts it to listen
     for table updates.
@@ -446,11 +441,11 @@ def listen(
 
     Args:
         t (Table): table to listen to
-        listener (Union[Callable[[TableUpdate, bool], None], TableListener]): listener for table changes
-        description (Optional[str]): description for the UpdatePerformanceTracker to append to the listener's entry
+        listener (Callable[[TableUpdate, bool], None] | TableListener): listener for table changes
+        description (str | None): description for the UpdatePerformanceTracker to append to the listener's entry
             description, default is None
         do_replay (bool): whether to replay the initial snapshot of the table, default is False
-        dependencies (Optional[Union[Table, Sequence[Table]]]): tables that must be satisfied before the listener's execution.
+        dependencies (Table | Sequence[Table] | None): tables that must be satisfied before the listener's execution.
             A refreshing table is considered to be satisfied if all possible updates to the table have been processed
             in the current update graph cycle. A static table is always considered to be satisfied. If a specified
             table is refreshing, it must belong to the same update graph as the table being listened to. Default is
@@ -461,7 +456,7 @@ def listen(
             the listener is safe, it is not recommended because reading or operating on the result tables of those
             operations may not be safe. It is best to perform the operations on the dependent tables beforehand,
             and then add the result tables as dependencies to the listener so that they can be safely read in it.
-        on_error (Optional[Callable[[Exception], None]]): a callback function to be invoked when an error occurs during the
+        on_error (Callable[[Exception], None] | None): a callback function to be invoked when an error occurs during the
             listener's execution. It should only be set when the listener is a function, not when it is an instance
             of TableListener. When the listener is a TableListener, TableListener.on_error will be used.
             Defaults to None. When None, a default callback function will be provided that simply
@@ -504,7 +499,7 @@ class _ListenerRecorder(JObjectWrapper):
         )
         self.table = table
 
-    def table_update(self) -> Optional[TableUpdate]:
+    def table_update(self) -> TableUpdate | None:
         """Gets the table update from the listener recorder. If there is no update in the current update graph cycle,
         returns None.
 
@@ -521,7 +516,7 @@ class MergedListener(ABC):
 
     @abstractmethod
     def on_update(
-        self, updates: dict[Table, Optional[TableUpdate]], is_replay: bool
+        self, updates: dict[Table, TableUpdate | None], is_replay: bool
     ) -> None:
         """The required method on a listener object that receives table updates from the
         tables that are listened to.
@@ -540,7 +535,7 @@ class MergedListener(ABC):
 class MergedListenerHandle(JObjectWrapper):
     """A handle to manage a merged listener's lifecycle."""
 
-    listener: Callable[[dict[Table, Optional[TableUpdate]], bool], None]
+    listener: Callable[[dict[Table, TableUpdate | None], bool], None]
 
     j_object_type = _JPythonMergedListenerAdapter
 
@@ -551,12 +546,11 @@ class MergedListenerHandle(JObjectWrapper):
     def __init__(
         self,
         tables: Sequence[Table],
-        listener: Union[
-            Callable[[dict[Table, Optional[TableUpdate]], bool], None], MergedListener
-        ],
-        description: Optional[str] = None,
-        dependencies: Optional[Union[Table, Sequence[Table]]] = None,
-        on_error: Optional[Callable[[Exception], None]] = None,
+        listener: Callable[[dict[Table, TableUpdate | None], bool], None]
+        | MergedListener,
+        description: str | None = None,
+        dependencies: Table | Sequence[Table] | None = None,
+        on_error: Callable[[Exception], None] | None = None,
     ):
         """Creates a new MergedListenerHandle with the provided listener recorders and dependencies.
 
@@ -566,7 +560,7 @@ class MergedListenerHandle(JObjectWrapper):
         override the default "on_error" method.
 
         The callable or the on_update method must have the following signature.
-        * (updates: dict[Table, Optional[TableUpdate]], is_replay: bool): support replaying the initial table snapshots and normal table updates
+        * (updates: dict[Table, TableUpdate | None], is_replay: bool): support replaying the initial table snapshots and normal table updates
         The 'updates' parameter is a dictionary of Table to TableUpdate;
         The 'is_replay' parameter is used only by replay listeners, it is set to 'True' when replaying the initial
         snapshots and 'False' during normal updates.
@@ -576,11 +570,11 @@ class MergedListenerHandle(JObjectWrapper):
 
         Args:
             tables (Sequence[Table]): tables to listen to
-            listener (Union[Callable[[dict[Table, Optional[TableUpdate]], bool], None], MergedListener]): listener to process table updates
+            listener (Callable[[dict[Table, TableUpdate | None], bool], None] | MergedListener): listener to process table updates
                 from the tables.
-            description (Optional[str]): description for the UpdatePerformanceTracker to append to the listener's entry
+            description (str | None): description for the UpdatePerformanceTracker to append to the listener's entry
                 description, default is None
-            dependencies (Optional[Union[Table, Sequence[Table]]]): tables that must be satisfied before the listener's execution.
+            dependencies (Table | Sequence[Table] | None): tables that must be satisfied before the listener's execution.
                 A refreshing table is considered to be satisfied if all possible updates to the table have been processed
                 in the current update graph cycle. A static table is always considered to be satisfied. If a specified
                 table is refreshing, it must belong to the same update graph as the table being listened to. Default is
@@ -591,7 +585,7 @@ class MergedListenerHandle(JObjectWrapper):
                 the listener is safe, it is not recommended because reading or operating on the result tables of those
                 operations may not be safe. It is best to perform the operations on the dependent tables beforehand,
                 and then add the result tables as dependencies to the listener so that they can be safely read in it.
-            on_error (Optional[Callable[[Exception], None]]): a callback function to be invoked when an error occurs during the
+            on_error (Callable[[Exception], None] | None): a callback function to be invoked when an error occurs during the
                 listener's execution. It should only be set when the listener is a function, not when it is an instance
                 of MergedListener. When the listener is a MergedListener, MergedListener.on_error will be used.
                 Defaults to None. When None, a default callback function will be provided that simply
@@ -676,9 +670,11 @@ class MergedListenerHandle(JObjectWrapper):
                     j_replay_updates = (
                         self.merged_listener_adapter.currentRowsAsUpdates()
                     )
-                    replay_updates: dict[Table, Optional[TableUpdate]] = {
+                    replay_updates: dict[Table, TableUpdate | None] = {
                         t: TableUpdate(t, tu)
-                        for t, tu in zip(self.tables, j_list_to_list(j_replay_updates))
+                        for t, tu in zip(
+                            self.tables, j_list_to_list(j_replay_updates), strict=True
+                        )
                     }
                     try:
                         self.listener(replay_updates, True)
@@ -708,13 +704,11 @@ class MergedListenerHandle(JObjectWrapper):
 
 def merged_listen(
     tables: Sequence[Table],
-    listener: Union[
-        Callable[[dict[Table, Optional[TableUpdate]], bool], None], MergedListener
-    ],
+    listener: Callable[[dict[Table, TableUpdate | None], bool], None] | MergedListener,
     do_replay: bool = False,
-    description: Optional[str] = None,
-    dependencies: Optional[Union[Table, Sequence[Table]]] = None,
-    on_error: Optional[Callable[[Exception], None]] = None,
+    description: str | None = None,
+    dependencies: Table | Sequence[Table] | None = None,
+    on_error: Callable[[Exception], None] | None = None,
 ) -> MergedListenerHandle:
     """This is a convenience function that creates a MergedListenerHandle object and immediately starts it to
     listen for table updates.
@@ -726,12 +720,12 @@ def merged_listen(
 
     Args:
         tables (Sequence[Table]): tables to listen to.
-        listener (Union[Callable[[dict[Table, Optional[TableUpdate]], bool], None], MergedListener]): listener to process table updates
+        listener (Callable[[dict[Table, TableUpdate | None], bool], None] | MergedListener): listener to process table updates
             from the tables.
         do_replay (bool): whether to replay the initial snapshots of the tables, default is False
-        description (Optional[str]): description for the UpdatePerformanceTracker to append to the listener's entry
+        description (str | None): description for the UpdatePerformanceTracker to append to the listener's entry
             description, default is None
-        dependencies (Optional[Union[Table, Sequence[Table]]]): tables that must be satisfied before the listener's execution.
+        dependencies (Table | Sequence[Table] | None): tables that must be satisfied before the listener's execution.
             A refreshing table is considered to be satisfied if all possible updates to the table have been processed
             in the current update graph cycle. A static table is always considered to be satisfied. If a specified
             table is refreshing, it must belong to the same update graph as the table being listened to. Default is
@@ -742,7 +736,7 @@ def merged_listen(
             the listener is safe, it is not recommended because reading or operating on the result tables of those
             operations may not be safe. It is best to perform the operations on the dependent tables beforehand,
             and then add the result tables as dependencies to the listener so that they can be safely read in it.
-        on_error (Optional[Callable[[Exception], None]]): a callback function to be invoked when an error occurs during the
+        on_error (Callable[[Exception], None] | None): a callback function to be invoked when an error occurs during the
             listener's execution. It should only be set when the listener is a function, not when it is an instance
             of MergedListener. When the listener is a MergedListener, MergedListener.on_error will be used.
             Defaults to None. When None, a default callback function will be provided that simply

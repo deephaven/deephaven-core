@@ -254,7 +254,7 @@ public final class BitmapContainer extends Container implements Cloneable {
         long newval = previous | (1L << xAsInt);
         bitmap[xAsInt / 64] = newval;
         if (USE_BRANCHLESS) {
-            cardinality += (previous ^ newval) >>> xAsInt;
+            cardinality += (int) ((previous ^ newval) >>> xAsInt);
         } else if (previous != newval) {
             ++cardinality;
         }
@@ -474,6 +474,9 @@ public final class BitmapContainer extends Container implements Cloneable {
 
     @Override
     public boolean contains(final int rangeStart, final int rangeEnd) {
+        if (rangeEnd <= rangeStart) {
+            return true;
+        }
         final ValuesInRangeContext ctx = new ValuesInRangeContext(rangeStart, rangeEnd);
         if (ctx.iFirst == ctx.iLast) {
             return ((bitmap[ctx.iLast] & ctx.maskFirst & ctx.maskLast) == (ctx.maskFirst & ctx.maskLast));
@@ -535,9 +538,9 @@ public final class BitmapContainer extends Container implements Cloneable {
         return true;
     }
 
-    protected long bitValue(final short i) {
+    protected int bitValue(final short i) {
         final int x = toIntUnsigned(i);
-        return (bitmap[x / 64] >>> x) & 1;
+        return (int) (bitmap[x / 64] >>> x) & 1;
     }
 
     /**
@@ -621,7 +624,7 @@ public final class BitmapContainer extends Container implements Cloneable {
         }
 
         final BitmapContainer ans = deepCopyIfShared();
-        ans.cardinality += 1 - 2 * ((bef & mask) >>> xAsInt);
+        ans.cardinality += 1 - 2 * (int) ((bef & mask) >>> xAsInt);
         ans.bitmap[index] ^= mask;
         if (isOnAndWillBeTurnedOff) {
             return ans.maybeSwitchContainerAfterShrinking();
@@ -1165,7 +1168,7 @@ public final class BitmapContainer extends Container implements Cloneable {
             long aft = bef | (1L << value2.content[k]);
             bitmap[i] = aft;
             if (USE_BRANCHLESS) {
-                cardinality += (bef - aft) >>> 63;
+                cardinality += (int) ((bef - aft) >>> 63);
             } else {
                 if (bef != aft) {
                     cardinality++;
@@ -1279,7 +1282,7 @@ public final class BitmapContainer extends Container implements Cloneable {
             final int index = toIntUnsigned(vc) >>> 6;
             long ba = bitmap[index];
             // TODO: check whether a branchy version could be faster
-            cardinality += 1 - 2 * ((ba & mask) >>> vc);
+            cardinality += 1 - 2 * (int) ((ba & mask) >>> vc);
             bitmap[index] = ba ^ mask;
         }
         return maybeSwitchContainer();
@@ -1392,7 +1395,7 @@ public final class BitmapContainer extends Container implements Cloneable {
         for (int i = 0; i < bitmap.length - 1; i++) {
             long word = nextWord;
             nextWord = bitmap[i + 1];
-            numRuns += Long.bitCount((~word) & (word << 1)) + ((word >>> 63) & ~nextWord);
+            numRuns += Long.bitCount((~word) & (word << 1)) + (int) ((word >>> 63) & ~nextWord);
         }
 
         final long word = nextWord;
@@ -1424,7 +1427,7 @@ public final class BitmapContainer extends Container implements Cloneable {
             long aft = w | (1L << v);
             answer.bitmap[i] = aft;
             if (USE_BRANCHLESS) {
-                answer.cardinality += (w - aft) >>> 63;
+                answer.cardinality += (int) ((w - aft) >>> 63);
             } else {
                 if (w != aft) {
                     answer.cardinality++;
@@ -1718,7 +1721,10 @@ public final class BitmapContainer extends Container implements Cloneable {
 
     @Override
     public Container select(final int startRank, final int endRank) {
-        if (endRank <= startRank || endRank > cardinality) {
+        if (endRank <= startRank) {
+            return Container.empty();
+        }
+        if (endRank > cardinality) {
             throw new IllegalArgumentException(
                     "startRank=" + startRank + ", endRank=" + endRank + ", cardinality=" + cardinality);
         }
@@ -1763,14 +1769,17 @@ public final class BitmapContainer extends Container implements Cloneable {
         int ostart = -1;
         int oend = -1; // inclusive
         int wordIndex = 0;
-        if (isEmpty()) {
-            throw new IllegalArgumentException("select Ranges for invalid pos=" + inPositions.start());
-        }
         int wordAccumBitCount = Long.bitCount(bitmap[0]);
         int prevWordAccumBitCount = 0;
         do {
             inPositions.next();
             int istart = inPositions.start();
+            if (inPositions.end() <= istart) {
+                continue;
+            }
+            if (isEmpty()) {
+                throw new IllegalArgumentException("selectRanges for invalid pos=" + istart);
+            }
             while (istart >= wordAccumBitCount) {
                 ++wordIndex;
                 if (wordIndex >= bitmap.length) {
@@ -1809,16 +1818,15 @@ public final class BitmapContainer extends Container implements Cloneable {
                 }
             }
         } while (inPositions.hasNext());
-        outValues.accept(ostart, oend + 1);
+        if (ostart != -1) {
+            outValues.accept(ostart, oend + 1);
+        }
     }
 
     @Override
     public boolean findRanges(final RangeConsumer outPositions, final RangeIterator inValues, final int maxPos) {
         if (!inValues.hasNext()) {
             return false;
-        }
-        if (isEmpty()) {
-            throw new IllegalArgumentException("find Ranges for invalid key=" + inValues.start());
         }
         int ostart = -1;
         int oend = -1; // inclusive
@@ -1827,6 +1835,12 @@ public final class BitmapContainer extends Container implements Cloneable {
         do {
             inValues.next();
             int istart = inValues.start();
+            if (inValues.end() <= istart) {
+                continue;
+            }
+            if (isEmpty()) {
+                throw new IllegalArgumentException("findRanges for invalid key=" + istart);
+            }
             int kistart = istart >>> 6; // istart / 64.
             int ristart = istart & 63; // istart % 64.
             while (k < kistart) {
@@ -1887,7 +1901,9 @@ public final class BitmapContainer extends Container implements Cloneable {
                 }
             }
         } while (inValues.hasNext());
-        outPositions.accept(ostart, oend + 1);
+        if (ostart != -1) {
+            outPositions.accept(ostart, oend + 1);
+        }
         return false;
     }
 
@@ -1928,7 +1944,7 @@ public final class BitmapContainer extends Container implements Cloneable {
             final long mask = 1L << vc;
             final long val = answer.bitmap[index];
             // TODO: check whether a branchy version could be faster
-            answer.cardinality += 1 - 2 * ((val & mask) >>> vc);
+            answer.cardinality += 1 - 2 * (int) ((val & mask) >>> vc);
             answer.bitmap[index] = val ^ mask;
         }
         return answer.maybeSwitchContainer();
@@ -2245,6 +2261,9 @@ public final class BitmapContainer extends Container implements Cloneable {
     // rangeEnd is exclusive.
     @Override
     public boolean overlapsRange(final int rangeStart, final int rangeEnd) {
+        if (rangeEnd <= rangeStart) {
+            return false;
+        }
         final int ifirst = rangeStart >>> 6;
         final int last = rangeEnd - 1;
         final int ilast = last >>> 6;

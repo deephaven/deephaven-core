@@ -7,7 +7,7 @@ The `write_csv` method will write a table to a standard CSV file.
 ## Syntax
 
 ```python syntax
-write(table: Table, path: str, cols: list[str])
+write(table: Table, path: str, cols: list[str] | None = None)
 ```
 
 > [!NOTE]
@@ -27,7 +27,7 @@ Path name of the file where the table will be stored.
 
 </Param>
 
-<Param name="cols" type="list[str]" optional>
+<Param name="cols" type="list[str] | None" optional>
 
 The source column(s) to include in the CSV file. The default value is all source columns.
 
@@ -41,7 +41,7 @@ A CSV file located in the specified path.
 ## Examples
 
 > [!NOTE]
-> Deephaven writes files to locations relative to the base of its Docker container. See [Docker data volumes](../../../conceptual/docker-data-volumes.md) to learn more about the relation between locations in the container and the local file system.
+> Deephaven writes files to locations relative to the base of its Docker container. See [Docker bind mounts](../../../conceptual/docker-data-volumes.md) to learn more about the relation between locations in the container and the local file system.
 
 In the following example, `write_csv` writes the source table to `/data/output.csv`. All columns are included.
 
@@ -84,8 +84,7 @@ write_csv(source, "/data/output.csv", cols=["X", "Z"])
 
 ## Related documentation
 
-- [CSV import via query](../../../how-to-guides/data-import-export/csv-import.md)
-- [CSV export via query](../../../how-to-guides/data-import-export/csv-export.md)
-- [Docker data volumes](../../../conceptual/docker-data-volumes.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/csv/CsvTools.html#writeCsv(io.deephaven.engine.table.Table,java.lang.String,java.lang.String...))
+- [Read CSV or other delimited files](../../../how-to-guides/data-import-export/csv-import.md)
+- [Export data to CSV or other delimited files](../../../how-to-guides/data-import-export/csv-export.md)
+- [Docker bind mounts](../../../conceptual/docker-data-volumes.md)
 - [Pydoc](/core/pydoc/code/deephaven.html#deephaven.write_csv)

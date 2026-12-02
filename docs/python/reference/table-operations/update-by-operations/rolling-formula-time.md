@@ -21,10 +21,10 @@ A row containing a null in the timestamp column belongs to no window and will no
 rolling_formula_time(
   ts_col: str,
   formula: str,
-  formula_param: str,
-  cols: Union[str, list[str]],
-  rev_time: Union[int, str],
-  fwd_time: Union[int, str] = 0
+  formula_param: str | None = None,
+  cols: str | list[str] | None = None,
+  rev_time: int | str = 0,
+  fwd_time: int | str = 0
 ) -> UpdateByOperation
 ```
 
@@ -49,22 +49,22 @@ If `formula_param` is not `None`, the formula can only be applied to one column 
 Key column(s) can be used as input to the formula. When this happens, key values are treated as scalars.
 
 </Param>
-<Param name="formula_param" type="str">
+<Param name="formula_param" type="str | None" optional>
 
 The parameter name within the formula. If `formula_param` is `each`, then `formula` must contain `each`. For example, `max(each)`, `min(each)`, etc. Use of this parameter is deprecated.
 
 </Param>
-<Param name="cols" type="Union[str, list[str]]">
+<Param name="cols" type="str | list[str] | None" optional>
 
 The column(s) to be operated on. These can include expressions to rename the output (e.g., `NewCol = Col`). When left empty, the rolling formula operation is performed on all columns.
 
 </Param>
-<Param name="rev_time" type="Union[int, str]">
+<Param name="rev_time" type="int | str" optional>
 
 The look-behind window size. This can be expressed as an integer representing a number of nanoseconds, or a time interval string, e.g. “PT00:00:00.001” or “PT5M”.
 
 </Param>
-<Param name="fwd_time" type="Union[int,str">
+<Param name="fwd_time" type="int | str" optional>
 
 The look-ahead window size. This can be expressed as an integer representing a number of nanoseconds, or a time interval string, e.g. “PT00:00:00.001” or “PT5M”.
 
@@ -103,7 +103,7 @@ result = source.update_by(
 )
 ```
 
-The following example performs an [`update_by`](./updateBy.md) on the `prices` table using a `rolling_formula_time` operation to calculate a rolling sum of squares of prices. Note that since the formula is applied to one column at a time, the `each` parameter is used to refer to the current column being processed.
+The following example performs an [`update_by`](./updateBy.md) on the `prices` table using a `rolling_formula_time` operation to calculate a rolling sum of squares of prices.
 
 ```python order=prices,result
 from deephaven.updateby import rolling_formula_tick, rolling_formula_time
@@ -119,9 +119,7 @@ prices = empty_table(20).update(
 
 formula_time = rolling_formula_time(
     ts_col="Timestamp",
-    formula="sum(x * x)",
-    formula_param="x",
-    cols="SumPriceSquared_Time = Price",
+    formula="SumPriceSquared_Time = sum(Price * Price)",
     rev_time="PT10s",
 )
 

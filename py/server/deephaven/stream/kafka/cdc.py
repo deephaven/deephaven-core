@@ -5,8 +5,6 @@
 """This module provides Change Data Capture(CDC) support for streaming relational database changes into Deephaven
 tables."""
 
-from typing import Optional
-
 import jpy
 
 from deephaven import DHError
@@ -35,9 +33,9 @@ class CDCSpec(JObjectWrapper):
 def consume(
     kafka_config: dict,
     cdc_spec: CDCSpec,
-    partitions: Optional[list[int]] = None,
+    partitions: list[int] | None = None,
     stream_table: bool = False,
-    cols_to_drop: Optional[list[str]] = None,
+    cols_to_drop: list[str] | None = None,
 ) -> Table:
     """Consume from a Change Data Capture (CDC) Kafka stream (as, eg, produced by Debezium), tracking the underlying
     database table to a Deephaven table.
@@ -48,11 +46,11 @@ def consume(
             configuration here. Note this should include the relevant property for a schema server URL where the key
             and/or value Avro necessary schemas are stored.
         cdc_spec (CDCSpec): a CDCSpec obtained from calling either the cdc_long_spec or the cdc_short_spec function
-        partitions (Optional[list[int]]): a list of integer partition numbers, default is None indicating all partitions
+        partitions (list[int] | None): a list of integer partition numbers, default is None indicating all partitions
         stream_table (bool):  if true, produce a streaming table of changed rows keeping the CDC 'op' column
             indicating the type of column change; if false, return a Deephaven ticking table that tracks the underlying
             database table through the CDC Stream.
-        cols_to_drop (Optional[list[str]]): a list of column names to omit from the resulting DHC table. Note that only columns
+        cols_to_drop (list[str] | None): a list of column names to omit from the resulting DHC table. Note that only columns
             not included in the primary key for the table can be dropped at this stage; you can chain a drop column
             operation after this call if you need to do this.
 
@@ -81,7 +79,7 @@ def consume(
 def consume_raw(
     kafka_config: dict,
     cdc_spec: CDCSpec,
-    partitions: Optional[list[int]] = None,
+    partitions: list[int] | None = None,
     table_type: TableType = TableType.Stream,
 ) -> Table:
     """Consume the raw events from a Change Data Capture (CDC) Kafka stream to a Deephaven table.
@@ -92,7 +90,7 @@ def consume_raw(
             configuration here. Note this should include the relevant property for a schema server URL where the key
             and/or value Avro necessary schemas are stored.
         cdc_spec (CDCSpec): a CDCSpec obtained from calling either the cdc_long_spec or the cdc_short_spec function
-        partitions (Optional[list[int]]): a list of integer partition numbers, default is None indicating all partitions
+        partitions (list[int] | None): a list of integer partition numbers, default is None indicating all partitions
         table_type (TableType): a TableType, default is TableType.Stream
 
     Returns:

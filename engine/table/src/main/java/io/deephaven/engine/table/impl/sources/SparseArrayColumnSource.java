@@ -9,6 +9,7 @@ import io.deephaven.engine.table.WritableColumnSource;
 import io.deephaven.engine.table.WritableSourceWithPrepareForParallelPopulation;
 import io.deephaven.engine.table.impl.AbstractColumnSource;
 import io.deephaven.engine.rowset.RowSetShiftCallback;
+import io.deephaven.util.SoftRecyclerWindow;
 import io.deephaven.util.annotations.TestUseOnly;
 import io.deephaven.util.type.ArrayTypeUtils;
 import io.deephaven.engine.rowset.chunkattributes.RowKeys;
@@ -126,27 +127,35 @@ public abstract class SparseArrayColumnSource<T>
 
     // the lowest level inUse bitmap recycle
     static final SoftRecycler<long[]> inUseRecycler =
-            new SoftRecycler<>(SparseArrayColumnSourceConfiguration.IN_USE_RECYCLER_CAPACITY,
-                    () -> new long[IN_USE_BLOCK_SIZE],
-                    block -> Arrays.fill(block, 0));
+            SoftRecyclerWindow
+                    .register(new SoftRecycler<>(SparseArrayColumnSourceConfiguration.IN_USE_RECYCLER_CAPACITY,
+                            SparseArrayColumnSourceConfiguration.IN_USE_RECYCLER_MAXIMUM_CAPACITY,
+                            () -> new long[IN_USE_BLOCK_SIZE],
+                            block -> Arrays.fill(block, 0)));
 
     // the recycler for blocks of bitmaps
     static final SoftRecycler<long[][]> inUse2Recycler =
-            new SoftRecycler<>(SparseArrayColumnSourceConfiguration.IN_USE_RECYCLER_CAPACITY2,
-                    () -> new long[BLOCK2_SIZE][],
-                    null);
+            SoftRecyclerWindow
+                    .register(new SoftRecycler<>(SparseArrayColumnSourceConfiguration.IN_USE_RECYCLER_CAPACITY2,
+                            SparseArrayColumnSourceConfiguration.IN_USE_RECYCLER_MAXIMUM_CAPACITY2,
+                            () -> new long[BLOCK2_SIZE][],
+                            null));
 
     // the recycler for blocks of blocks of bitmaps
     static final SoftRecycler<LongOneOrN.Block2[]> inUse1Recycler =
-            new SoftRecycler<>(SparseArrayColumnSourceConfiguration.IN_USE_RECYCLER_CAPACITY1,
-                    () -> new LongOneOrN.Block2[BLOCK1_SIZE],
-                    null);
+            SoftRecyclerWindow
+                    .register(new SoftRecycler<>(SparseArrayColumnSourceConfiguration.IN_USE_RECYCLER_CAPACITY1,
+                            SparseArrayColumnSourceConfiguration.IN_USE_RECYCLER_MAXIMUM_CAPACITY1,
+                            () -> new LongOneOrN.Block2[BLOCK1_SIZE],
+                            null));
 
     // the highest level block of blocks of blocks of inUse bitmaps
     static final SoftRecycler<LongOneOrN.Block1[]> inUse0Recycler =
-            new SoftRecycler<>(SparseArrayColumnSourceConfiguration.IN_USE_RECYCLER_CAPACITY0,
-                    () -> new LongOneOrN.Block1[BLOCK0_SIZE],
-                    null);
+            SoftRecyclerWindow
+                    .register(new SoftRecycler<>(SparseArrayColumnSourceConfiguration.IN_USE_RECYCLER_CAPACITY0,
+                            SparseArrayColumnSourceConfiguration.IN_USE_RECYCLER_MAXIMUM_CAPACITY0,
+                            () -> new LongOneOrN.Block1[BLOCK0_SIZE],
+                            null));
 
     transient LongOneOrN.Block0 prevInUse;
 
@@ -322,25 +331,26 @@ public abstract class SparseArrayColumnSource<T>
             final RowSet liveRowSet,
             final int logBlockSize) {
         final long blockSize = 1L << logBlockSize;
-        final RowSet.SearchIterator liveIterator = liveRowSet.searchIterator();
-        final RowSet.SearchIterator candidateIterator = candidateRowKeys.searchIterator();
+        try (final RowSet.SearchIterator liveIterator = liveRowSet.searchIterator();
+                final RowSet.SearchIterator candidateIterator = candidateRowKeys.searchIterator()) {
 
-        final RowSetBuilderSequential removeBlockBuilder = RowSetFactory.builderSequential();
-        long startOfNextBlock = 0;
-        while (candidateIterator.advance(startOfNextBlock)) {
-            final long candidateKey = candidateIterator.currentValue();
-            final long endOfCandidateBlock = candidateKey | (blockSize - 1);
+            final RowSetBuilderSequential removeBlockBuilder = RowSetFactory.builderSequential();
+            long startOfNextBlock = 0;
+            while (candidateIterator.advance(startOfNextBlock)) {
+                final long candidateKey = candidateIterator.currentValue();
+                final long endOfCandidateBlock = candidateKey | (blockSize - 1);
 
-            final long startOfCandidateBlock = candidateKey & ~(blockSize - 1);
-            if (!liveIterator.advance(startOfCandidateBlock) || liveIterator.currentValue() > endOfCandidateBlock) {
-                removeBlockBuilder.appendKey(candidateKey >> logBlockSize);
+                final long startOfCandidateBlock = candidateKey & ~(blockSize - 1);
+                if (!liveIterator.advance(startOfCandidateBlock) || liveIterator.currentValue() > endOfCandidateBlock) {
+                    removeBlockBuilder.appendKey(candidateKey >> logBlockSize);
+                }
+                if (endOfCandidateBlock == Long.MAX_VALUE) {
+                    break;
+                }
+                startOfNextBlock = endOfCandidateBlock + 1;
             }
-            if (endOfCandidateBlock == Long.MAX_VALUE) {
-                break;
-            }
-            startOfNextBlock = endOfCandidateBlock + 1;
+            return removeBlockBuilder.build();
         }
-        return removeBlockBuilder.build();
     }
 
     public static <T> WritableColumnSource<T> getSparseMemoryColumnSource(Collection<T> data, Class<T> type) {

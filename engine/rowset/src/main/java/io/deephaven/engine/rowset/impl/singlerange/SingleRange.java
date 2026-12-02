@@ -14,6 +14,7 @@ import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeys;
 import io.deephaven.util.datastructures.LongAbortableConsumer;
 import io.deephaven.engine.rowset.RowSequence;
 import io.deephaven.chunk.LongChunk;
+import io.deephaven.chunk.WritableLongChunk;
 import io.deephaven.engine.rowset.impl.rsp.RspBitmap;
 import io.deephaven.engine.rowset.impl.sortedranges.SortedRanges;
 import io.deephaven.util.datastructures.LongRangeAbortableConsumer;
@@ -369,8 +370,10 @@ public abstract class SingleRange implements OrderedLongSet {
             } else if (tc.compareTargetTo(curr, dir) < 0) {
                 return -1;
             }
-            return curr = RowSetUtils.rangeSearch(curr, last,
-                    (long k) -> tc.compareTargetTo(k, dir));
+            final RowSetUtils.Comparator comp = (long k) -> tc.compareTargetTo(k, dir);
+            return curr = RowSetUtils.GALLOP_SEARCH
+                    ? RowSetUtils.gallopRangeSearch(curr, last, comp)
+                    : RowSetUtils.rangeSearch(curr, last, comp);
         }
     }
 
@@ -837,6 +840,21 @@ public abstract class SingleRange implements OrderedLongSet {
             }
         }
         return b.getOrderedLongSet();
+    }
+
+    @Override
+    public final void ixInvert(
+            final LongChunk<OrderedRowKeys> keys,
+            final WritableLongChunk<? super OrderedRowKeys> positions) {
+        final int size = keys.size();
+        for (int ki = 0; ki < size; ++ki) {
+            final long key = keys.get(ki);
+            if (key < rangeStart() || rangeEnd() < key) {
+                throw new IllegalArgumentException("invert for non-existing key:" + key);
+            }
+            positions.set(ki, key - rangeStart());
+        }
+        positions.setSize(size);
     }
 
     public final RspBitmap toRsp() {

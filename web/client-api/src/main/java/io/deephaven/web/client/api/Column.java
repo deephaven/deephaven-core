@@ -5,14 +5,22 @@ package io.deephaven.web.client.api;
 
 import com.vertispan.tsdefs.annotations.TsName;
 import com.vertispan.tsdefs.annotations.TsTypeRef;
+import com.vertispan.tsdefs.annotations.TsUnion;
+import com.vertispan.tsdefs.annotations.TsUnionMember;
 import elemental2.core.JsArray;
 import io.deephaven.web.client.api.filter.FilterValue;
+import javaemul.internal.annotations.DoNotAutobox;
 import jsinterop.annotations.JsMethod;
 import jsinterop.annotations.JsNullable;
 import jsinterop.annotations.JsOptional;
+import jsinterop.annotations.JsOverlay;
+import jsinterop.annotations.JsPackage;
 import jsinterop.annotations.JsProperty;
+import jsinterop.annotations.JsType;
 import jsinterop.base.Any;
+import jsinterop.base.Js;
 
+import java.util.function.Function;
 import java.util.stream.IntStream;
 import java.util.stream.IntStream.Builder;
 
@@ -51,8 +59,8 @@ public class Column {
     private final JsArray<ColumnRestriction> columnRestrictions;
 
     /**
-     * Format entire rows colors using the expression specified. Returns a {@code CustomColumn} object to apply to a
-     * table using {@code applyCustomColumns} with the parameters specified.
+     * Format entire rows colors using the expression specified. Returns a {@link CustomColumn} object to apply to a
+     * table using {@link JsTable#applyCustomColumns(JsArray) applyCustomColumns} with the parameters specified.
      *
      * @param expression
      * @param options
@@ -65,7 +73,8 @@ public class Column {
     }
 
     /**
-     * A {@code CustomColumn} object to apply using {@code applyCustomColumns} with the expression specified.
+     * A {@link CustomColumn} object to apply using {@link JsTable#applyCustomColumns(JsArray) applyCustomColumns} with
+     * the expression specified.
      *
      * @param name
      * @param expression
@@ -99,7 +108,8 @@ public class Column {
     }
 
     /**
-     * The value for this column in the given row. Type will be consistent with the type of the Column.
+     * The value for this column in the given {@link TableData.Row}. Type will be consistent with the {@link #getType()
+     * type} of the Column.
      *
      * @param row
      * @return Any
@@ -115,7 +125,8 @@ public class Column {
     }
 
     /**
-     * @deprecated Do not use. Internal index of the column in the table, to be used as a key on the Row.
+     * @deprecated Do not use. Internal index of the column in the table, to be used as a key on the
+     *             {@link TableData.Row}.
      * @return int
      */
     @Deprecated
@@ -168,7 +179,8 @@ public class Column {
 
     /**
      * If this column is part of a roll-up tree table, represents the type of the row data that can be found in this
-     * column for leaf nodes if {@code includeConstituents} is enabled. Otherwise, it is {@code null}.
+     * column for leaf nodes if {@link io.deephaven.web.client.api.tree.JsRollupConfig#includeConstituents
+     * RollupConfig.includeConstituents} is enabled. Otherwise, it is {@code null}.
      *
      * @return String
      */
@@ -192,7 +204,7 @@ public class Column {
 
     /**
      * {@code true} if this column is a partition column. Partition columns are used for filtering uncoalesced tables -
-     * see {@link JsTable#isUncoalesced()}.
+     * see {@link JsTable#isUncoalesced() Table.isUncoalesced}.
      *
      * @return {@code true} if the column is a partition column.
      */
@@ -225,11 +237,12 @@ public class Column {
     }
 
     /**
-     * Returns the column restrictions for input table columns, or an empty array if this is not an input table column
-     * or if no restrictions are defined. The restrictions are implementation-specific constraints that the server
-     * enforces on column values. The returned array is a copy and may be safely modified by the caller.
+     * Returns the column restrictions for {@link io.deephaven.web.client.api.input.JsInputTable input table} columns,
+     * or an empty array if this is not an input table column or if no restrictions are defined. The restrictions are
+     * implementation-specific constraints that the server enforces on column values. The returned array is a copy and
+     * may be safely modified by the caller.
      *
-     * @return Array of column restrictions, empty if none are defined
+     * @return Array of {@link ColumnRestriction}, empty if none are defined
      */
     @JsProperty
     public JsArray<ColumnRestriction> getColumnRestrictions() {
@@ -244,11 +257,12 @@ public class Column {
      */
     @JsMethod
     public FilterValue filter() {
-        return new FilterValue(this);
+        return FilterValue.ofColumn(getName());
     }
 
     /**
-     * A {@code CustomColumn} object to apply using {@code applyCustomColumns} with the expression specified.
+     * A {@link CustomColumn} object to apply using {@link JsTable#applyCustomColumns(JsArray) applyCustomColumns} with
+     * the expression specified.
      *
      * @param expression
      * @return {@link CustomColumn}
@@ -260,7 +274,8 @@ public class Column {
     }
 
     /**
-     * A {@code CustomColumn} object to apply using {@code applyCustomColumns} with the expression specified.
+     * A {@link CustomColumn} object to apply using {@link JsTable#applyCustomColumns(JsArray) applyCustomColumns} with
+     * the expression specified.
      *
      * @param expression
      * @return {@link CustomColumn}
@@ -272,7 +287,8 @@ public class Column {
     }
 
     /**
-     * A {@code CustomColumn} object to apply using {@code applyCustomColumns} with the expression specified.
+     * A {@link CustomColumn} object to apply using {@link JsTable#applyCustomColumns(JsArray) applyCustomColumns} with
+     * the expression specified.
      *
      * @param expression
      * @return {@link CustomColumn}
@@ -342,5 +358,47 @@ public class Column {
         return new Column(jsIndex, index, styleColumnIndex, type, name, isPartitionColumn,
                 formatStringColumnIndex, description, isInputTableKeyColumn, isInputTableValueColumn, isSortable,
                 columnRestrictions);
+    }
+
+    @TsUnion
+    @JsType(name = "?", namespace = JsPackage.GLOBAL, isNative = true)
+    public interface ColumnOrName {
+        @JsOverlay
+        Function<ColumnOrName, String> COLUMN_NAME = ColumnOrName::columnName;
+
+        @JsOverlay
+        static ColumnOrName of(@DoNotAutobox Object value) {
+            return Js.cast(value);
+        }
+
+        @JsOverlay
+        default boolean isString() {
+            return (Object) this instanceof String;
+        }
+
+        @JsOverlay
+        default boolean isColumn() {
+            return (Object) this instanceof Column;
+        }
+
+        @JsOverlay
+        @TsUnionMember
+        default String asString() {
+            return Js.asString(this);
+        }
+
+        @JsOverlay
+        @TsUnionMember
+        default Column asColumn() {
+            return Js.cast(this);
+        }
+
+        /**
+         * Internal helper to read the column name provided.
+         */
+        @JsOverlay
+        default String columnName() {
+            return isString() ? asString() : asColumn().getName();
+        }
     }
 }

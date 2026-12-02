@@ -6,7 +6,6 @@ properties as strings, integers, floats, or booleans with optional default value
 """
 
 from collections.abc import ItemsView, KeysView, ValuesView
-from typing import Optional
 
 import jpy
 
@@ -26,11 +25,11 @@ class Configuration(JObjectWrapper):
 
     j_object_type = _JConfiguration
 
-    def __init__(self, j_configuration: Optional[jpy.JType] = None):
+    def __init__(self, j_configuration: jpy.JType | None = None):
         """Initialize a Configuration wrapper.
 
         Args:
-            j_configuration (Optional[jpy.JType]): The Java Configuration instance to wrap. If None, uses the
+            j_configuration (jpy.JType | None): The Java Configuration instance to wrap. If None, uses the
                 default Configuration.getInstance().
         """
         self._j_configuration = (
@@ -45,17 +44,17 @@ class Configuration(JObjectWrapper):
         return self._j_configuration
 
     def get_property(
-        self, property_name: str, default: Optional[str] = None
-    ) -> Optional[str]:
+        self, property_name: str, default: str | None = None
+    ) -> str | None:
         """Get a configuration property as a string.
 
         Args:
             property_name (str): The name of the property to retrieve.
-            default (Optional[str]): The default value to return if the property is not set. If None and the
+            default (str | None): The default value to return if the property is not set. If None and the
                 property is not set, raises DHError.
 
         Returns:
-            Optional[str]: The property value as a string, or the default value if provided and the property is not set.
+            str | None: The property value as a string, or the default value if provided and the property is not set.
 
         Raises:
             DHError: If the property is not set and no default value is provided.
@@ -70,36 +69,32 @@ class Configuration(JObjectWrapper):
         except Exception as e:
             raise DHError(message=f"Failed to get property '{property_name}'") from e
 
-    def get_string(
-        self, property_name: str, default: Optional[str] = None
-    ) -> Optional[str]:
+    def get_string(self, property_name: str, default: str | None = None) -> str | None:
         """Get a configuration property as a string. Alias for get_property.
 
         Args:
             property_name (str): The name of the property to retrieve.
-            default (Optional[str]): The default value to return if the property is not set. If None and the
+            default (str | None): The default value to return if the property is not set. If None and the
                 property is not set, raises DHError.
 
         Returns:
-            Optional[str]: The property value as a string, or the default value if provided and the property is not set.
+            str | None: The property value as a string, or the default value if provided and the property is not set.
 
         Raises:
             DHError: If the property is not set and no default value is provided.
         """
         return self.get_property(property_name, default)
 
-    def get_int(
-        self, property_name: str, default: Optional[int] = None
-    ) -> Optional[int]:
+    def get_int(self, property_name: str, default: int | None = None) -> int | None:
         """Get a configuration property as an integer.
 
         Args:
             property_name (str): The name of the property to retrieve.
-            default (Optional[int]): The default value to return if the property is not set. If None and the
+            default (int | None): The default value to return if the property is not set. If None and the
                 property is not set, raises DHError.
 
         Returns:
-            Optional[int]: The property value as an integer, or the default value if provided and the property is not set.
+            int | None: The property value as an integer, or the default value if provided and the property is not set.
 
         Raises:
             DHError: If the property is not set and no default value is provided, or if the property value
@@ -118,17 +113,17 @@ class Configuration(JObjectWrapper):
             ) from e
 
     def get_float(
-        self, property_name: str, default: Optional[float] = None
-    ) -> Optional[float]:
+        self, property_name: str, default: float | None = None
+    ) -> float | None:
         """Get a configuration property as a float (double).
 
         Args:
             property_name (str): The name of the property to retrieve.
-            default (Optional[float]): The default value to return if the property is not set. If None and the
+            default (float | None): The default value to return if the property is not set. If None and the
                 property is not set, raises DHError.
 
         Returns:
-            Optional[float]: The property value as a float, or the default value if provided and the property is not set.
+            float | None: The property value as a float, or the default value if provided and the property is not set.
 
         Raises:
             DHError: If the property is not set and no default value is provided, or if the property value
@@ -146,18 +141,16 @@ class Configuration(JObjectWrapper):
                 message=f"Failed to get float property '{property_name}'"
             ) from e
 
-    def get_bool(
-        self, property_name: str, default: Optional[bool] = None
-    ) -> Optional[bool]:
+    def get_bool(self, property_name: str, default: bool | None = None) -> bool | None:
         """Get a configuration property as a boolean.
 
         Args:
             property_name (str): The name of the property to retrieve.
-            default (Optional[bool]): The default value to return if the property is not set. If None and the
+            default (bool | None): The default value to return if the property is not set. If None and the
                 property is not set, raises DHError.
 
         Returns:
-            Optional[bool]: The property value as a boolean, or the default value if provided and the property is not set.
+            bool | None: The property value as a boolean, or the default value if provided and the property is not set.
 
         Raises:
             DHError: If the property is not set and no default value is provided, or if the property value
@@ -175,18 +168,16 @@ class Configuration(JObjectWrapper):
                 message=f"Failed to get boolean property '{property_name}'"
             ) from e
 
-    def get_long(
-        self, property_name: str, default: Optional[int] = None
-    ) -> Optional[int]:
+    def get_long(self, property_name: str, default: int | None = None) -> int | None:
         """Get a configuration property as a long integer.
 
         Args:
             property_name (str): The name of the property to retrieve.
-            default (Optional[int]): The default value to return if the property is not set. If None and the
+            default (int | None): The default value to return if the property is not set. If None and the
                 property is not set, raises DHError.
 
         Returns:
-            Optional[int]: The property value as a long integer, or the default value if provided and the property is not set.
+            int | None: The property value as a long integer, or the default value if provided and the property is not set.
 
         Raises:
             DHError: If the property is not set and no default value is provided, or if the property value

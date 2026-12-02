@@ -54,24 +54,24 @@ public class ReplicateSourcesAndChunks {
                 "engine/table/src/main/java/io/deephaven/engine/table/impl/sources/immutable/ImmutableCharArraySource.java");
         fixupImmutableLongArraySource(charToLong(TASK,
                 "engine/table/src/main/java/io/deephaven/engine/table/impl/sources/immutable/ImmutableCharArraySource.java"));
-        fixupByteReinterpret(
-                "engine/table/src/main/java/io/deephaven/engine/table/impl/sources/immutable/ImmutableByteArraySource.java");
+        fixupByteReinterpret(replicatedOutputPath(TASK,
+                "engine/table/src/main/java/io/deephaven/engine/table/impl/sources/immutable/ImmutableByteArraySource.java"));
         replicateObjectImmutableArraySource();
 
         charToAllButBooleanAndLong(TASK,
                 "engine/table/src/main/java/io/deephaven/engine/table/impl/sources/immutable/Immutable2DCharArraySource.java");
         fixupImmutable2DLongArraySource(charToLong(TASK,
                 "engine/table/src/main/java/io/deephaven/engine/table/impl/sources/immutable/Immutable2DCharArraySource.java"));
-        fixupByteReinterpret(
-                "engine/table/src/main/java/io/deephaven/engine/table/impl/sources/immutable/Immutable2DByteArraySource.java");
+        fixupByteReinterpret(replicatedOutputPath(TASK,
+                "engine/table/src/main/java/io/deephaven/engine/table/impl/sources/immutable/Immutable2DByteArraySource.java"));
         replicateObjectImmutable2DArraySource();
 
         charToAllButBooleanAndLong(TASK,
                 "engine/table/src/main/java/io/deephaven/engine/table/impl/sources/immutable/ImmutableConstantCharSource.java");
         fixupImmutableConstantLongSource(charToLong(TASK,
                 "engine/table/src/main/java/io/deephaven/engine/table/impl/sources/immutable/ImmutableConstantCharSource.java"));
-        fixupByteReinterpret(
-                "engine/table/src/main/java/io/deephaven/engine/table/impl/sources/immutable/ImmutableConstantByteSource.java");
+        fixupByteReinterpret(replicatedOutputPath(TASK,
+                "engine/table/src/main/java/io/deephaven/engine/table/impl/sources/immutable/ImmutableConstantByteSource.java"));
         replicateImmutableConstantObjectSource();
 
         charToAll(TASK, "engine/chunk/src/main/java/io/deephaven/chunk/sized/SizedCharChunk.java");
@@ -1511,14 +1511,18 @@ public class ReplicateSourcesAndChunks {
                 "Object oldValue", "T oldValue");
 
         lines = replaceRegion(lines, "recyclers", Arrays.asList(
-                "    private static final SoftRecycler recycler = new SoftRecycler<>(SparseArrayColumnSourceConfiguration.OBJECT_RECYCLER_CAPACITY,",
-                "            () -> new Object[BLOCK_SIZE], block -> Arrays.fill(block, null)); // we'll hold onto previous values, fix that",
-                "    private static final SoftRecycler recycler2 = new SoftRecycler<>(SparseArrayColumnSourceConfiguration.OBJECT_RECYCLER_CAPACITY2,",
-                "            () -> new Object[BLOCK2_SIZE][], null);",
-                "    private static final SoftRecycler recycler1 = new SoftRecycler<>(SparseArrayColumnSourceConfiguration.OBJECT_RECYCLER_CAPACITY1,",
-                "            () -> new ObjectOneOrN.Block2[BLOCK1_SIZE], null);",
-                "    private static final SoftRecycler recycler0 = new SoftRecycler<>(SparseArrayColumnSourceConfiguration.OBJECT_RECYCLER_CAPACITY0,",
-                "            () -> new ObjectOneOrN.Block1[BLOCK0_SIZE], null);"));
+                "    private static final SoftRecycler recycler = SoftRecyclerWindow.register(new SoftRecycler<>(SparseArrayColumnSourceConfiguration.OBJECT_RECYCLER_CAPACITY,",
+                "            SparseArrayColumnSourceConfiguration.OBJECT_RECYCLER_MAXIMUM_CAPACITY,",
+                "            () -> new Object[BLOCK_SIZE], block -> Arrays.fill(block, null))); // we'll hold onto previous values, fix that",
+                "    private static final SoftRecycler recycler2 = SoftRecyclerWindow.register(new SoftRecycler<>(SparseArrayColumnSourceConfiguration.OBJECT_RECYCLER_CAPACITY2,",
+                "            SparseArrayColumnSourceConfiguration.OBJECT_RECYCLER_MAXIMUM_CAPACITY2,",
+                "            () -> new Object[BLOCK2_SIZE][], null));",
+                "    private static final SoftRecycler recycler1 = SoftRecyclerWindow.register(new SoftRecycler<>(SparseArrayColumnSourceConfiguration.OBJECT_RECYCLER_CAPACITY1,",
+                "            SparseArrayColumnSourceConfiguration.OBJECT_RECYCLER_MAXIMUM_CAPACITY1,",
+                "            () -> new ObjectOneOrN.Block2[BLOCK1_SIZE], null));",
+                "    private static final SoftRecycler recycler0 = SoftRecyclerWindow.register(new SoftRecycler<>(SparseArrayColumnSourceConfiguration.OBJECT_RECYCLER_CAPACITY0,",
+                "            SparseArrayColumnSourceConfiguration.OBJECT_RECYCLER_MAXIMUM_CAPACITY0,",
+                "            () -> new ObjectOneOrN.Block1[BLOCK0_SIZE], null));"));
 
         lines = replaceRegion(lines, "constructor", Arrays.asList(
                 "",

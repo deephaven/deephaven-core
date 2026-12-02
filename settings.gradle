@@ -1,6 +1,67 @@
+// Plugins (settings plugins, and plugins applied by id and version) are resolved with their dependencies from here.
+// Each artifact should come from exactly one repository: the Gradle plugin portal serves the plugin markers (the
+// artifacts that map a plugin id to its implementation) and the plugin implementations that Maven Central doesn't host.
+// Everything else, such as the dependencies of a plugin, comes from Maven Central; the portal would only redirect those
+// to Maven Central itself.
+pluginManagement {
+    repositories {
+        exclusiveContent {
+            forRepository {
+                gradlePluginPortal()
+            }
+            filter {
+                // Plugin markers: group is the plugin id, module is "<plugin id>.gradle.plugin".
+                includeModuleByRegex '.*', '.*\\.gradle\\.plugin'
+                // Plugin implementations that Maven Central doesn't host
+                includeModule 'com.gradle', 'develocity-gradle-plugin'
+                includeModule 'org.gradle.toolchains', 'foojay-resolver'
+                includeModule 'me.champeau.jmh', 'jmh-gradle-plugin'
+            }
+        }
+        mavenCentral()
+    }
+}
+
 plugins {
-    id 'com.gradle.develocity' version '4.6.0'
+    id 'com.gradle.develocity' version '4.6.1'
     id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'
+}
+
+// Repositories are declared here, centrally; project-level `repositories {}` blocks are rejected
+// (FAIL_ON_PROJECT_REPOS). Each artifact should come from exactly one repository: repositories that serve only a
+// known set of artifacts are declared with exclusiveContent, and everything else comes from Maven Central.
+dependencyResolutionManagement {
+    repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
+    repositories {
+        exclusiveContent {
+            // Brotli codec, used by parquet tests
+            forRepository {
+                maven {
+                    name = 'jitpack'
+                    url = 'https://jitpack.io'
+                }
+            }
+            filter {
+                includeGroup 'com.github.rdblue'
+            }
+        }
+        exclusiveContent {
+            // Confluent's own artifacts (including the parent POMs and BOMs of the serializers, which Gradle looks up as modules),
+            // and its "-ccs" flavor of kafka-clients. Not all of io.confluent is hosted here;
+            // e.g. logredactor is only on Maven Central, so the group can't be claimed wholesale.
+            forRepository {
+                maven {
+                    name = 'confluent'
+                    url = 'https://packages.confluent.io/maven'
+                }
+            }
+            filter {
+                includeModuleByRegex 'io\\.confluent', '(?!logredactor).*'
+                includeVersionByRegex 'org\\.apache\\.kafka', 'kafka-clients', '.*-ccs'
+            }
+        }
+        mavenCentral()
+    }
 }
 
 gradle.ext.buildStartTime = new Date()
@@ -130,8 +191,6 @@ include(':Base')
 
 include(':base-test-utils')
 
-include(':SevenZip')
-
 include(':IO')
 
 include(':DataStructures')
@@ -192,6 +251,9 @@ project(':engine-updategraph').projectDir = file('engine/updategraph')
 
 include(':engine-api')
 project(':engine-api').projectDir = file('engine/api')
+
+include(':engine-api-proto')
+project(':engine-api-proto').projectDir = file('engine/api-proto')
 
 include(':engine-rowset')
 project(':engine-rowset').projectDir = file('engine/rowset')
@@ -256,8 +318,8 @@ project(':extensions-barrage').projectDir = file('extensions/barrage')
 include(':extensions-barrage-benchmark')
 project(':extensions-barrage-benchmark').projectDir = file('extensions/barrage/benchmark')
 
-include(':extensions-classgraph')
-project(':extensions-classgraph').projectDir = file('extensions/classgraph')
+include(':extensions-grpc-compression')
+project(':extensions-grpc-compression').projectDir = file('extensions/grpc-compression')
 
 include(':extensions-validation-method-list')
 project(':extensions-validation-method-list').projectDir = file('extensions/formula-validation/method-list')

@@ -7,7 +7,7 @@
 from collections.abc import Sequence
 from enum import Enum
 from functools import cached_property
-from typing import Any, Optional
+from typing import Any
 from warnings import warn
 
 import jpy
@@ -61,7 +61,7 @@ class ColumnDefinition(JObjectWrapper):
         return from_jtype(self.j_column_definition.getDataType())  # type: ignore[return-value]
 
     @cached_property
-    def component_type(self) -> Optional[DType]:
+    def component_type(self) -> DType | None:
         """The column component type."""
         return from_jtype(self.j_column_definition.getComponentType())
 
@@ -78,7 +78,7 @@ class Column(ColumnDefinition):
         self,
         name: str,
         data_type: DType,
-        component_type: Optional[DType] = None,
+        component_type: DType | None = None,
         column_type: ColumnType = ColumnType.NORMAL,
     ):
         """Deprecated for removal next release, prefer col_def."""
@@ -99,17 +99,17 @@ class InputColumn:
         self,
         name: str,
         data_type: DType,
-        component_type: Optional[DType] = None,
+        component_type: DType | None = None,
         column_type: ColumnType = ColumnType.NORMAL,
-        input_data: Optional[Any] = None,
+        input_data: Any | None = None,
     ):
         """Creates an InputColumn.
         Args:
             name (str): the column name
             data_type (DType): the column data type
-            component_type (Optional[DType]): the column component type, None by default
+            component_type (DType | None): the column component type, None by default
             column_type (ColumnType): the column type, NORMAL by default
-            input_data (Optional[Any]): the input data, by default is None
+            input_data (Any | None): the input data, by default is None
 
         Returns:
             a new InputColumn
@@ -125,7 +125,7 @@ class InputColumn:
         except Exception as e:
             raise DHError(e, f"failed to create an InputColumn ({name}).") from e
 
-    def _to_j_column(self, input_data: Optional[Any] = None) -> jpy.JType:
+    def _to_j_column(self, input_data: Any | None = None) -> jpy.JType:
         if input_data is None:
             return _JColumn.empty(
                 _JColumnHeader.of(
@@ -153,7 +153,7 @@ class InputColumn:
 def col_def(
     name: str,
     data_type: DType,
-    component_type: Optional[DType] = None,
+    component_type: DType | None = None,
     column_type: ColumnType = ColumnType.NORMAL,
 ) -> ColumnDefinition:
     """Creates a ColumnDefinition.
@@ -161,7 +161,7 @@ def col_def(
     Args:
         name (str): the column name
         data_type (DType): the column data type
-        component_type (Optional[DType]): the column component type, None by default
+        component_type (DType | None): the column component type, None by default
         column_type (ColumnType): the column type, ColumnType.NORMAL by default
 
     Returns:
@@ -255,7 +255,7 @@ def long_col(name: str, data: Sequence) -> InputColumn:
 
     Args:
         name (str): the column name
-        data (Sequence): a python sequence of compatible data, could be numpy array or Pandas series
+        data (Sequence): a sequence of compatible data, e.g. list, tuple, numpy array, Pandas series, etc.
 
     Returns:
         a new input column
@@ -303,12 +303,13 @@ def string_col(name: str, data: Sequence) -> InputColumn:
 
 
 def datetime_col(name: str, data: Sequence) -> InputColumn:
-    """Creates an input column containing Deephaven Datetime instances.
+    """Creates an input column containing Java Instant values.
 
     Args:
         name (str): the column name
-        data (Sequence): a sequence of Datetime instances or values that can be converted to Datetime instances
-            (e.g. Instant, int nanoseconds since the Epoch, str, datetime.datetime, numpy.datetime64, pandas.Timestamp).
+        data (Sequence): a sequence of Instant values or values that can be converted to Instant values (e.g. int
+            nanoseconds since the Epoch, str, datetime.datetime, numpy.datetime64, pandas.Timestamp). None values
+            become nulls. datetime.datetime values should be timezone-aware.
 
     Returns:
         a new input column
@@ -335,7 +336,9 @@ def jobj_col(name: str, data: Sequence) -> InputColumn:
 
     Args:
         name (str): the column name
-        data (Sequence): a sequence of Java objects
+        data (Sequence): a sequence of Java objects, or of Python str, int (within the 64-bit range), float, bool, or
+            None values, which are converted to Java objects. Other values, such as dicts, lists, tuples,
+            datetime.datetime values, and NumPy integer and boolean scalars, raise an error; use pyobj_col for them.
 
     Returns:
         a new input column

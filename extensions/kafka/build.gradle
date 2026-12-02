@@ -1,13 +1,13 @@
 plugins {
     id 'java-library'
     id 'io.deephaven.project.register'
-    id 'com.google.protobuf' version '0.10.0'
+    alias(libs.plugins.protobuf)
 }
 
 def kafka_images = [
         'cp-kafka',
         'kafka',
-        // Disabling kafka-native for now, as it occasionally has segmentation fault on startup
+        // Disabled because kafka-native can occasionally segfault on startup; fixed upstream in Kafka 4.4.0.
         // https://issues.apache.org/jira/browse/KAFKA-20314
         // 'kafka-native',
         'redpanda'
@@ -26,7 +26,7 @@ dependencies {
     // Expose Avro to the users of this extension.
     api libs.avro
 
-    // Using io.confluent dependencies requires code in the toplevel build.gradle to add their maven repository.
+    // Using io.confluent dependencies requires the confluent maven repository, declared in settings.gradle.
     // Note: the -ccs flavor is provided by confluent as their community edition. It is equivalent to the maven central
     // version, but has a different version to make it easier to keep confluent dependencies aligned.
     api libs.confluent.kafka.clients

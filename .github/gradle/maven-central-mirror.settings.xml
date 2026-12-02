@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Maven settings that point Maven Central at Google's public mirror, so CI avoids Maven Central's rate limiting (HTTP 429).
+  No credentials are needed, so this works for pull requests from forks too.
+
+  Not used by local builds. .github/actions/gradle-setup installs it as Maven's global settings (M2_HOME/conf/settings.xml,
+  so that it does not collide with the ~/.m2/settings.xml that actions/setup-java writes) and sets
+  org.gradle.mirror.maven.settings=true, which makes Gradle (9.8 or later) honor <mirror> entries. See
+  https://docs.gradle.org/current/userguide/centralizing_repositories.html
+
+  <mirrorOf>central</mirrorOf> matches mavenCentral() and the Maven Central URL. It deliberately does not match the Gradle
+  Plugin Portal ("Gradle Central Plugin Repository"), which has to be requested directly; see pluginManagement in
+  settings.gradle.
+-->
+<settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.2.0 https://maven.apache.org/xsd/settings-1.2.0.xsd">
+  <mirrors>
+    <mirror>
+      <id>google-maven-central</id>
+      <name>Google Maven Central mirror</name>
+      <url>https://maven-central.storage-download.googleapis.com/maven2/</url>
+      <mirrorOf>central</mirrorOf>
+    </mirror>
+  </mirrors>
+</settings>

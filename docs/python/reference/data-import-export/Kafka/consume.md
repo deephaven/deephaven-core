@@ -10,11 +10,11 @@ title: consume
 consume(
   kafka_config: dict,
   topic: str,
-  partitions: list[int],
-  offsets: dict[int, int],
-  key_spec: KeyValueSpec,
-  value_spec: KeyValueSpec,
-  table_type: TableType,
+  partitions: Sequence[int] | None = None,
+  offsets: dict[int, int] | None = None,
+  key_spec: KeyValueSpec | None = None,
+  value_spec: KeyValueSpec | None = None,
+  table_type: TableType | None = None,
 ) -> Table
 ```
 
@@ -31,14 +31,14 @@ Configuration for the associated Kafka consumer and the resulting table. Once th
 The Kafka topic name.
 
 </Param>
-<Param name="partitions" type="list[int]" optional>
+<Param name="partitions" type="Sequence[int] | None" optional>
 
-An int list of partition numbers to subscribe to. The default is to subscribe to all partitions. Specify partitions as a comma-separated list; e.g.,`partitions=[1, 3, 5 ]` to only listen to partitions 1, 3, and 5.
+A sequence of partition numbers to subscribe to. The default, `None`, subscribes to all partitions. For example, `partitions=[1, 3, 5]` listens only to partitions 1, 3, and 5.
 
 </Param>
-<Param name="offsets" type="dict[int, int]" optional>
+<Param name="offsets" type="dict[int, int] | None" optional>
 
-- `ALL_PARTITIONS_DONT_SEEK` (default) - Only recieve new messages produced after this call is processed (default). This matches the default if `offsets` is not specified.
+- `ALL_PARTITIONS_DONT_SEEK` (default) - Start each partition without seeking, so Kafka picks the starting offset: the consumer group's committed offset if `group.id` is set and the group has one, otherwise Kafka's `auto.offset.reset` setting (default `latest`, the end of the partition).
 - `ALL_PARTITIONS_SEEK_TO_END` - Go to the newest available message for every partition.
 - `ALL_PARTITIONS_SEEK_TO_BEGINNING` - Go to the oldest available message for every partition.
 - `{ _number_ : _offset_, ... }` Map partition numbers to numeric offsets or one of the constants `DONT_SEEK`, `SEEK_TO_END`, `SEEK_TO_BEGINNING`.
@@ -48,7 +48,7 @@ An int list of partition numbers to subscribe to. The default is to subscribe to
     - Start with offset 27 in partition 5.
 
 </Param>
-<Param name="key_spec" type="KeyValueSpec" optional>
+<Param name="key_spec" type="KeyValueSpec | None" optional>
 
 Specifies how to map the Key field in Kafka messages to table column(s). Any of the following found in `deephaven.stream.kafka.consumer` can be used:
 
@@ -58,10 +58,10 @@ Specifies how to map the Key field in Kafka messages to table column(s). Any of 
 - [`protobuf_spec`](/core/pydoc/code/deephaven.stream.kafka.consumer.html#deephaven.stream.kafka.consumer.protobuf_spec) - Creates a spec for parsing a Kafka protobuf stream. Uses the `schema`, `schema_version`, and `schema_message_name` to fetch the schema from the schema registry, or uses `message_class` to get the schema from the classpath.
 - [`object_processor_spec`](/core/pydoc/code/deephaven.stream.kafka.consumer.html#deephaven.stream.kafka.consumer.object_processor_spec) - Creates a Kafka key-value spec implementation from a named object processor provider.
 - `KeyValueSpec.IGNORE` - Ignore the field in the Kafka event.
-- `KeyValueSpec.FROM_PROPERTIES` (default) - The `kafka_config` parameter should include values for dictionary keys `deephaven.key.column.name` and `deephaven.key.column.type` for the single resulting column name and type.
+- `KeyValueSpec.FROM_PROPERTIES` (default) - Creates a single key column. The column name comes from the `deephaven.key.column.name` entry in `kafka_config` and defaults to `KafkaKey` if that entry is not set. The column type comes from the `deephaven.key.column.type` entry or, if that entry is not set, from a recognized `key.deserializer` entry. If neither entry is set, `consume` raises an error.
 
 </Param>
-<Param name="value_spec" type="KeyValueSpec" optional>
+<Param name="value_spec" type="KeyValueSpec | None" optional>
 
 Specifies how to map the Value field in Kafka messages to table column(s). Any of the following found in `deephaven.stream.kafka.consumer` can be used:
 
@@ -71,10 +71,10 @@ Specifies how to map the Value field in Kafka messages to table column(s). Any o
 - [`protobuf_spec`](/core/pydoc/code/deephaven.stream.kafka.consumer.html#deephaven.stream.kafka.consumer.protobuf_spec) - Creates a spec for parsing a Kafka protobuf stream. Uses the `schema`, `schema_version`, and `schema_message_name` to fetch the schema from the schema registry, or uses `message_class` to get the schema from the classpath.
 - [`object_processor_spec`](/core/pydoc/code/deephaven.stream.kafka.consumer.html#deephaven.stream.kafka.consumer.object_processor_spec) - Creates a Kafka key-value spec implementation from a named object processor provider.
 - `KeyValueSpec.IGNORE` - Ignore the field in the Kafka event.
-- `KeyValueSpec.FROM_PROPERTIES` (default) - The `kafka_config` parameter should include values for dictionary keys `deephaven.key.column.name` and `deephaven.key.column.type` for the single resulting column name and type.
+- `KeyValueSpec.FROM_PROPERTIES` (default) - Creates a single value column. The column name comes from the `deephaven.value.column.name` entry in `kafka_config` and defaults to `KafkaValue` if that entry is not set. The column type comes from the `deephaven.value.column.type` entry or, if that entry is not set, from a recognized `value.deserializer` entry. If neither entry is set, `consume` raises an error.
 
 </Param>
-<Param name="table_type" type="TableType" optional>
+<Param name="table_type" type="TableType | None" optional>
 
 One of the following `TableType` enums:
 
@@ -122,9 +122,8 @@ result = kc.consume(
 In the following example, `consume` is used to read Kafka topic `share_price` with additional settings enabled and a
 specific `key_spec` spec and `value_spec` defined.
 
-- `partitions` is set to `ALL_PARTITIONS`, which listens to all partitions.
-- `offsets` is set to `ALL_PARTITIONS_DONT_SEEK`, which only listens to new messages produced after this call is
-  processed.
+- `partitions` is set to `None`, which listens to all partitions.
+- `offsets` is set to `ALL_PARTITIONS_DONT_SEEK`, which starts without seeking.
 - `key_spec` is set to `simple_spec('Symbol', dht.string)`, which expects messages with a Kafka key field of
   type `string`, and creates a `Symbol` column to store the information.
 - `value_spec` is set to `simple_spec('Price', dht.double)`, which expects messages with a Kafka value field of
@@ -139,7 +138,7 @@ import deephaven.dtypes as dht
 result = kc.consume(
     {"bootstrap.servers": "redpanda:9092"},
     "share_price",
-    partitions=kc.ALL_PARTITIONS,
+    partitions=None,
     offsets=kc.ALL_PARTITIONS_DONT_SEEK,
     key_spec=kc.simple_spec("Symbol", dht.string),
     value_spec=kc.simple_spec("Price", dht.double),
@@ -152,9 +151,8 @@ result = kc.consume(
 In the following example, `consume` reads the Kafka topic `share_price` with an additional dictionary set and keys
 ignored.
 
-- `deephaven.partition.column.name` is set to `None`. The result table will not include a column for the partition
-  field.
-- `key_spec` is set to `IGNORE`. The result table will not include a column associated with the Kafka field `key`.
+- `deephaven.partition.column.name` is set to an empty string (`""`), so the result table does not include a column for the partition field.
+- `key_spec` is set to `IGNORE`, so the result table does not include a column for the Kafka field `key`.
 
 ```python skip-test
 from deephaven import kafka_consumer as kc
@@ -162,7 +160,7 @@ from deephaven.stream.kafka.consumer import TableType, KeyValueSpec
 import deephaven.dtypes as dht
 
 result = kc.consume(
-    {"bootstrap.servers": "redpanda:9092", "deephaven.partition.column.name": None},
+    {"bootstrap.servers": "redpanda:9092", "deephaven.partition.column.name": ""},
     "share_price",
     key_spec=KeyValueSpec.IGNORE,
     value_spec=kc.simple_spec("Price", dht.double),
@@ -245,7 +243,7 @@ result = kc.consume(
     "share_price",
     key_spec=KeyValueSpec.IGNORE,
     value_spec=kc.avro_spec("share_price_record", schema_version="1"),
-    table_type=TableType.Append,
+    table_type=TableType.append(),
 )
 ```
 
