@@ -37,7 +37,7 @@ The output differs from the source table in the following ways:
 > [!WARNING]
 > `html` builds the whole table into a single in-memory string, so use it only on small tables to avoid running out of memory.
 
-`html` does not acquire an [UpdateGraph lock](../../../conceptual/query-engine/engine-locking.md) itself. Deephaven holds the exclusive lock while it runs console commands, so the rows `html` reads there are consistent. On a thread that holds no lock, such as a background thread, the rows it reads from a ticking table can be inconsistent. In that case, convert a [snapshot](../../table-operations/snapshot/snapshot.md) of the table instead, for example `html(table.snapshot())`. Alternatively, call `html` while holding the shared lock, as described in [Using locks](../../../conceptual/query-engine/engine-locking.md#using-locks).
+`html` does not acquire an [UpdateGraph lock](../../../conceptual/query-engine/engine-locking.md) itself. Deephaven holds the [exclusive lock](../../../conceptual/query-engine/engine-locking.md#exclusive-lock) while it runs console commands and [Application Mode](../../app-mode/application-mode-config.md) scripts, so the rows `html` reads there are consistent. On a thread that holds no lock, such as a background thread, the rows it reads from a ticking table can be inconsistent. In that case, convert a [snapshot](../../table-operations/snapshot/snapshot.md) of the table instead, for example `html(table.snapshot())`. Alternatively, call `html` while holding the shared lock, as described in [Using locks](../../../conceptual/query-engine/engine-locking.md#using-locks).
 
 ## Examples
 
@@ -62,9 +62,10 @@ println(htmlTable)
 ## Related documentation
 
 - [Convert tables to HTML strings](../../../how-to-guides/data-import-export/html-export.md)
+- [Multithreading: Synchronization, locks, and snapshots](../../../conceptual/query-engine/engine-locking.md)
+- [Application Mode configuration](../../app-mode/application-mode-config.md)
 - [Read HTML files](../../../how-to-guides/data-import-export/html-import.md)
 - [`instantCol`](../../table-operations/create/instantCol.md)
 - [`snapshot`](../../table-operations/snapshot/snapshot.md)
-- [Engine locking](../../../conceptual/query-engine/engine-locking.md)
 - [Table update model](../../../conceptual/table-update-model.md)
 - [Javadoc](/core/javadoc/io/deephaven/engine/util/TableTools.html#html(io.deephaven.engine.table.Table))

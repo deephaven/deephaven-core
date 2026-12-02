@@ -37,7 +37,7 @@ The output differs from the source table in the following ways:
 > [!WARNING]
 > `to_html` builds the whole table into a single in-memory string, so use it only on small tables to avoid running out of memory.
 
-`to_html` does not acquire an [UpdateGraph lock](../../../conceptual/query-engine/engine-locking.md) itself. Deephaven holds the exclusive lock while it runs console commands, so the rows `to_html` reads there are consistent. On a thread that holds no lock, such as a background thread, the rows it reads from a ticking table can be inconsistent. In that case, convert a [snapshot](../../table-operations/snapshot/snapshot.md) of the table instead, for example `html.to_html(table.snapshot())`. Alternatively, call `to_html` while holding the shared lock, as described in [Locking from Python](../../../conceptual/query-engine/engine-locking.md#locking-from-python).
+`to_html` does not acquire an [UpdateGraph lock](../../../conceptual/query-engine/engine-locking.md) itself. Deephaven holds the [exclusive lock](../../../conceptual/query-engine/engine-locking.md#exclusive-lock) while it runs console commands and [Application Mode](../../app-mode/application-mode-config.md) scripts, so the rows `to_html` reads there are consistent. On a thread that holds no lock, such as a background thread, the rows it reads from a ticking table can be inconsistent. In that case, convert a [snapshot](../../table-operations/snapshot/snapshot.md) of the table instead, for example `html.to_html(table.snapshot())`. Alternatively, call `to_html` while holding the shared lock, as described in [Locking from Python](../../../conceptual/query-engine/engine-locking.md#locking-from-python).
 
 ## Examples
 
@@ -73,6 +73,7 @@ print(html_table)
 - [Read HTML files](../../../how-to-guides/data-import-export/html-import.md)
 - [`datetime_col`](../../table-operations/create/dateTimeCol.md)
 - [`snapshot`](../../table-operations/snapshot/snapshot.md)
-- [Engine locking](../../../conceptual/query-engine/engine-locking.md)
+- [Multithreading: Synchronization, locks, and snapshots](../../../conceptual/query-engine/engine-locking.md)
+- [Application Mode configuration](../../app-mode/application-mode-config.md)
 - [Table update model](../../../conceptual/table-update-model.md)
 - [Pydoc](/core/pydoc/code/deephaven.html.html)
