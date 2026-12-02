@@ -196,6 +196,12 @@ public final class EmptyContainer extends ImmutableContainer {
         }
 
         @Override
+        public boolean gallopSearch(final ContainerUtil.TargetComparator comp) {
+            // No values: nothing to gallop over.
+            return search(comp);
+        }
+
+        @Override
         public boolean hasNext() {
             return false;
         }

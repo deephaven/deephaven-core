@@ -7,13 +7,13 @@ title: restrict_sort_to
 ## Syntax
 
 ```
-restrict_sort_to(cols: Union[str, Sequence[str]]) -> Table
+restrict_sort_to(cols: str | Sequence[str]) -> Table
 ```
 
 ## Parameters
 
 <ParamTable>
-<Param name="cols" type="Union[str, Sequence[str]]">
+<Param name="cols" type="str | Sequence[str]">
 
 The column(s) on which sorting is allowed.
 
@@ -57,6 +57,12 @@ price_sorted = result.sort(order_by=["Price"])
 ![An error message stating that sorting is not allowed on this table](../../../assets/reference/sorts/restrict_sort2.png)
 
 <!-- TODO: issue 594 - error fix; update image https://github.com/deephaven/deephaven-core/issues/594 -->
+
+To lift the restriction, call [`clear_sorting_restrictions`](/core/pydoc/code/deephaven.table.html#deephaven.table.Table.clear_sorting_restrictions) on the restricted table:
+
+```python test-set=1 order=price_sorted_cleared
+price_sorted_cleared = result.clear_sorting_restrictions().sort(order_by=["Price"])
+```
 
 ## Related documentation
 
