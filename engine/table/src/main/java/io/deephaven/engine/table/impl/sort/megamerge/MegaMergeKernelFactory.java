@@ -6,6 +6,7 @@ package io.deephaven.engine.table.impl.sort.megamerge;
 import com.palantir.javapoet.AnnotationSpec;
 import com.palantir.javapoet.ArrayTypeName;
 import com.palantir.javapoet.ClassName;
+import com.palantir.javapoet.CodeBlock;
 import com.palantir.javapoet.FieldSpec;
 import com.palantir.javapoet.JavaFile;
 import com.palantir.javapoet.MethodSpec;
@@ -38,12 +39,15 @@ import io.deephaven.engine.table.impl.sources.IntegerArraySource;
 import io.deephaven.engine.table.impl.sources.LongArraySource;
 import io.deephaven.engine.table.impl.sources.ObjectArraySource;
 import io.deephaven.engine.table.impl.sources.ShortArraySource;
+import org.jetbrains.annotations.NotNull;
 
 import javax.lang.model.element.Modifier;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -75,6 +79,7 @@ public class MegaMergeKernelFactory {
     private static final ClassName LONG_MEGA_MERGE_KERNEL = ClassName.get(LongMegaMergeKernel.class);
     private static final ClassName MULTI_COLUMN_MEGA_MERGE_KERNEL = ClassName.get(MultiColumnMegaMergeKernel.class);
     private static final ClassName TIMSORT_UTILS = ClassName.get(TimsortUtils.class);
+    private static final ClassName COMPARATOR = ClassName.get(Comparator.class);
 
     private static final AnnotationSpec SAME_PARAMETER_VALUE = AnnotationSpec.builder(SuppressWarnings.class)
             .addMember("value", "$S", "SameParameterValue")
@@ -93,28 +98,47 @@ public class MegaMergeKernelFactory {
     }
 
     /**
-     * Returns a merge kernel for rows sorted by the given column chunk types and sort directions, comparing the first
-     * column, then each later column in turn on ties. A single column uses the pregenerated kernel; two or more columns
-     * use a generated kernel, compiled on demand.
+     * Returns a merge kernel for rows sorted by the given column chunk types, sort directions, and comparators,
+     * comparing the first column, then each later column in turn on ties. A single column uses the pregenerated kernel;
+     * two or more columns use a generated kernel, compiled on demand.
      *
      * @param chunkTypes the chunk type of each sort column; {@link #hasKernel} must accept them
      * @param order the direction of each sort column
+     * @param comparators the comparator of each sort column, or null for a column in its natural order; only an Object
+     *        column may have a comparator
      * @return a merge kernel for the sort columns
      */
     public static <ATTR extends Any, KEY_INDICES extends Indices> MultiColumnMegaMergeKernel<ATTR, KEY_INDICES> makeContext(
-            final ChunkType[] chunkTypes, final SortingOrder[] order) {
+            final ChunkType[] chunkTypes, final SortingOrder[] order, @NotNull final Comparator[] comparators) {
         Assert.assertion(hasKernel(chunkTypes), "hasKernel(chunkTypes)");
+        for (int ci = 0; ci < chunkTypes.length; ++ci) {
+            Assert.assertion(comparators[ci] == null || chunkTypes[ci] == ChunkType.Object,
+                    "comparators[ci] == null || chunkTypes[ci] == ChunkType.Object");
+        }
         if (chunkTypes.length == 1) {
             final LongMegaMergeKernel<ATTR, KEY_INDICES> kernel =
-                    LongMegaMergeKernel.makeContext(chunkTypes[0], order[0]);
+                    LongMegaMergeKernel.makeContext(chunkTypes[0], order[0], comparators[0]);
             return (destinationKeys, destinationValues, destinationOffset, destinationSize, keysToMerge,
                     valuesToMerge) -> kernel.merge(destinationKeys, destinationValues[0], destinationOffset,
                             destinationSize, keysToMerge, valuesToMerge[0]);
         }
-        final Method createContext = ensureCompiled(chunkTypes, order);
+        final Method createContext = ensureCompiled(chunkTypes, order, comparatorColumns(comparators));
         try {
+            if (Arrays.stream(comparators).allMatch(Objects::isNull)) {
+                // noinspection unchecked
+                return (MultiColumnMegaMergeKernel<ATTR, KEY_INDICES>) createContext.invoke(null);
+            }
+            // a comparator column compares in the ascending sense; a descending column reverses its comparator
+            final Comparator[] ascendingComparators = new Comparator[comparators.length];
+            for (int ci = 0; ci < comparators.length; ++ci) {
+                if (comparators[ci] != null) {
+                    ascendingComparators[ci] =
+                            order[ci] == SortingOrder.Ascending ? comparators[ci] : comparators[ci].reversed();
+                }
+            }
             // noinspection unchecked
-            return (MultiColumnMegaMergeKernel<ATTR, KEY_INDICES>) createContext.invoke(null);
+            return (MultiColumnMegaMergeKernel<ATTR, KEY_INDICES>) createContext.invoke(null,
+                    (Object) ascendingComparators);
         } catch (IllegalAccessException | InvocationTargetException e) {
             throw new UncheckedDeephavenException(
                     "Could not create compiled merge kernel context " + createContext.getDeclaringClass().getName(),
@@ -132,21 +156,34 @@ public class MegaMergeKernelFactory {
     }
 
     /**
-     * Compile and cache the kernel that {@link #makeContext} uses for two or more columns of the given chunk types and
-     * sort directions, so that a later merge on a thread whose ExecutionContext cannot compile, an update graph thread,
-     * finds it. Single-column kernels are pregenerated, and shapes that {@link #hasKernel} rejects have no kernel.
+     * Compile and cache the kernel that {@link #makeContext} uses for two or more columns of the given chunk types,
+     * sort directions, and comparators, so that a later merge on a thread whose ExecutionContext cannot compile, an
+     * update graph thread, finds it. Single-column kernels are pregenerated, and shapes that {@link #hasKernel} rejects
+     * have no kernel.
      */
-    public static void prepareKernel(final ChunkType[] chunkTypes, final SortingOrder[] order) {
+    public static void prepareKernel(final ChunkType[] chunkTypes, final SortingOrder[] order,
+            @NotNull final Comparator[] comparators) {
         if (chunkTypes.length > 1 && hasKernel(chunkTypes)) {
-            ensureCompiled(chunkTypes, order);
+            ensureCompiled(chunkTypes, order, comparatorColumns(comparators));
         }
     }
 
-    private static Method ensureCompiled(final ChunkType[] chunkTypes, final SortingOrder[] order) {
-        final String className = kernelName(chunkTypes, order);
+    /** Whether each sort column has a comparator. */
+    private static boolean[] comparatorColumns(final Comparator[] comparators) {
+        final boolean[] hasComparator = new boolean[comparators.length];
+        for (int ci = 0; ci < comparators.length; ++ci) {
+            hasComparator[ci] = comparators[ci] != null;
+        }
+        return hasComparator;
+    }
+
+    private static Method ensureCompiled(final ChunkType[] chunkTypes, final SortingOrder[] order,
+            final boolean[] hasComparator) {
+        final String className = kernelName(chunkTypes, order, hasComparator);
         return COMPILED_KERNELS.computeIfAbsent(className, name -> {
             final JavaFile javaFile = JavaFile
-                    .builder(PACKAGE, generateKernelType(chunkTypes, order, PACKAGE, (javadoc, indent) -> javadoc))
+                    .builder(PACKAGE, generateKernelType(chunkTypes, order, hasComparator, PACKAGE,
+                            (javadoc, indent) -> javadoc))
                     .indent("    ")
                     .build();
             final String classBody = Arrays.stream(javaFile.toString().split("\n"))
@@ -160,7 +197,13 @@ public class MegaMergeKernelFactory {
                             .packageNameRoot(RUNTIME_PACKAGE_ROOT)
                             .build());
             try {
-                return clazz.getDeclaredMethod("createContext");
+                boolean anyComparator = false;
+                for (final boolean columnHasComparator : hasComparator) {
+                    anyComparator |= columnHasComparator;
+                }
+                return anyComparator
+                        ? clazz.getDeclaredMethod("createContext", Comparator[].class)
+                        : clazz.getDeclaredMethod("createContext");
             } catch (NoSuchMethodException e) {
                 throw new UncheckedDeephavenException("Compiled kernel " + name + " has no createContext method", e);
             }
@@ -168,17 +211,26 @@ public class MegaMergeKernelFactory {
     }
 
     /**
-     * The kernel class name for the given column chunk types and sort directions. A single-column kernel is named for
-     * its column type, with {@code Descending} for a descending kernel; a multi-column kernel names each column's type
-     * in turn, appending {@code Desc} for a descending column.
+     * The kernel class name for the given column chunk types, sort directions, and comparator columns. A single-column
+     * kernel is named for its column type, with {@code Descending} for a descending kernel; a multi-column kernel names
+     * each column's type in turn, appending {@code Desc} for a descending column. A comparator column is named
+     * {@code Comparator}, whatever its direction, as a descending column reverses its comparator.
      */
-    public static String kernelName(final ChunkType[] chunkTypes, final SortingOrder[] order) {
+    public static String kernelName(final ChunkType[] chunkTypes, final SortingOrder[] order,
+            final boolean[] hasComparator) {
         if (chunkTypes.length == 1) {
+            if (hasComparator[0]) {
+                return "ComparatorLongMegaMergeKernel";
+            }
             return ColumnType.forChunkType(chunkTypes[0]).namePart
                     + (order[0] == SortingOrder.Descending ? "LongMegaMergeDescendingKernel" : "LongMegaMergeKernel");
         }
         final StringBuilder builder = new StringBuilder();
         for (int ci = 0; ci < chunkTypes.length; ++ci) {
+            if (hasComparator[ci]) {
+                builder.append("Comparator");
+                continue;
+            }
             builder.append(ColumnType.forChunkType(chunkTypes[ci]).namePart);
             if (order[ci] == SortingOrder.Descending) {
                 builder.append("Desc");
@@ -188,18 +240,21 @@ public class MegaMergeKernelFactory {
     }
 
     /**
-     * Generates the kernel class for the given column chunk types and sort directions; used both by the replicator to
-     * pregenerate the single-column kernels and at runtime to compile the multi-column kernels on demand.
+     * Generates the kernel class for the given column chunk types, sort directions, and comparator columns; used both
+     * by the replicator to pregenerate the single-column kernels and at runtime to compile the multi-column kernels on
+     * demand.
      *
      * @param chunkTypes the chunk type of each sort column
      * @param order the direction of each sort column
+     * @param hasComparator whether each sort column has a comparator, which the kernel holds and compares with in the
+     *        ascending sense
      * @param packageName the package of the kernel class
      * @param javadocWrapper wraps the kernel's javadoc comments
      * @return the kernel class
      */
     public static TypeSpec generateKernelType(final ChunkType[] chunkTypes, final SortingOrder[] order,
-            final String packageName, final JavadocWrapper javadocWrapper) {
-        return new KernelEmitter(chunkTypes, order, packageName, javadocWrapper).emit();
+            final boolean[] hasComparator, final String packageName, final JavadocWrapper javadocWrapper) {
+        return new KernelEmitter(chunkTypes, order, hasComparator, packageName, javadocWrapper).emit();
     }
 
     /** The array source that holds the merged values of a column of the given chunk type. */
@@ -239,14 +294,18 @@ public class MegaMergeKernelFactory {
     }
 
     /**
-     * Emits one kernel class: a stateless context singleton and static merge, gallop, and search methods. The kernel
-     * holds the values of each sort column in its own array source and chunk. Its merge keeps the values of the rows at
-     * the destination and chunk cursors in locals, one per column; its searches read a later column of a probed row
-     * only when the earlier columns tie.
+     * Emits one kernel class. A kernel without comparator columns has a context singleton and static merge, gallop, and
+     * search methods. A kernel with comparator columns holds their comparators; each context wraps a kernel instance,
+     * and the methods that compare are instance methods. The kernel holds the values of each sort column in its own
+     * array source and chunk. Its merge keeps the values of the rows at the destination and chunk cursors in locals,
+     * one per column; its searches read a later column of a probed row only when the earlier columns tie.
      */
     private static final class KernelEmitter {
         private final ChunkType[] chunkTypes;
         private final SortingOrder[] order;
+        private final boolean[] hasComparator;
+        /** Whether any column compares with the kernel's comparator, making the comparing methods instance methods. */
+        private final boolean instanceState;
         private final ColumnType[] columns;
         private final int columnCount;
         private final JavadocWrapper javadocWrapper;
@@ -256,21 +315,37 @@ public class MegaMergeKernelFactory {
         private final ClassName kernelClass;
         private final ClassName contextClass;
 
-        private KernelEmitter(final ChunkType[] chunkTypes, final SortingOrder[] order, final String packageName,
-                final JavadocWrapper javadocWrapper) {
+        private KernelEmitter(final ChunkType[] chunkTypes, final SortingOrder[] order, final boolean[] hasComparator,
+                final String packageName, final JavadocWrapper javadocWrapper) {
             this.chunkTypes = chunkTypes;
             this.order = order;
+            this.hasComparator = hasComparator;
+            boolean anyComparator = false;
+            for (final boolean columnHasComparator : hasComparator) {
+                anyComparator |= columnHasComparator;
+            }
+            this.instanceState = anyComparator;
             this.columns = Arrays.stream(chunkTypes).map(ColumnType::forChunkType).toArray(ColumnType[]::new);
             this.columnCount = chunkTypes.length;
             this.javadocWrapper = javadocWrapper;
 
-            final String className = kernelName(chunkTypes, order);
+            final String className = kernelName(chunkTypes, order, hasComparator);
             this.kernelClass = ClassName.get(packageName, className);
             this.contextClass = kernelClass.nestedClass(className + "Context");
         }
 
         private boolean singleColumn() {
             return columnCount == 1;
+        }
+
+        /** The modifiers of a method that compares values: static unless a comparison reads a comparator. */
+        private Modifier[] comparingModifiers(final Modifier visibility) {
+            return instanceState ? new Modifier[] {visibility} : new Modifier[] {visibility, Modifier.STATIC};
+        }
+
+        /** The kernel's field holding a comparator column's comparator. */
+        private String comparatorField(final int column) {
+            return singleColumn() ? "comparator" : "comparator" + column;
         }
 
         /** The name of a per-column variable: the base name for a single-column kernel, else the base and column. */
@@ -329,27 +404,54 @@ public class MegaMergeKernelFactory {
         }
 
         private String describeColumns() {
-            return joinColumns(column -> columns[column].namePart
-                    + (order[column] == SortingOrder.Descending ? " descending" : " ascending"));
+            return joinColumns(column -> hasComparator[column]
+                    ? "Object by comparator"
+                    : columns[column].namePart
+                            + (order[column] == SortingOrder.Descending ? " descending" : " ascending"));
         }
 
         TypeSpec emit() {
             final String javadoc = singleColumn()
-                    ? String.format("Merges a sorted chunk of %s into a sorted run of %s in %s order, moving the "
-                            + "parallel long row keys with their values.\n",
+                    ? String.format("Merges a sorted chunk of %s into a sorted run of %s in %s, moving the parallel "
+                            + "long row keys with their values.\n",
                             plural(chunkTypes[0]), plural(chunkTypes[0]),
-                            order[0] == SortingOrder.Descending ? "descending" : "ascending")
+                            hasComparator[0] ? "the order of the kernel's comparator"
+                                    : order[0] == SortingOrder.Descending ? "descending order" : "ascending order")
                     : String.format("Merges a sorted chunk of rows into a sorted run of rows, ordered by the "
                             + "columns (%s) in turn, moving the parallel long row keys with their values.\n",
                             describeColumns());
             final TypeSpec.Builder builder = TypeSpec.classBuilder(kernelClass)
                     .addModifiers(Modifier.PUBLIC)
-                    .addJavadoc("$L", javadocWrapper.wrap(javadoc, 0))
-                    .addMethod(MethodSpec.constructorBuilder()
-                            .addModifiers(Modifier.PRIVATE)
-                            .addStatement("throw new $T()", UnsupportedOperationException.class)
-                            .build())
-                    .addType(emitContext())
+                    .addJavadoc("$L", javadocWrapper.wrap(javadoc, 0));
+            if (instanceState) {
+                final MethodSpec.Builder constructor = MethodSpec.constructorBuilder()
+                        .addModifiers(Modifier.PRIVATE);
+                if (singleColumn()) {
+                    constructor.addParameter(ParameterSpec.builder(COMPARATOR, "comparator", Modifier.FINAL).build())
+                            .addStatement("this.comparator = comparator");
+                } else {
+                    constructor.addParameter(
+                            ParameterSpec.builder(ArrayTypeName.of(COMPARATOR), "comparators", Modifier.FINAL).build());
+                    for (int column = 0; column < columnCount; ++column) {
+                        if (hasComparator[column]) {
+                            constructor.addStatement("$L = comparators[$L]", comparatorField(column), column);
+                        }
+                    }
+                }
+                for (int column = 0; column < columnCount; ++column) {
+                    if (hasComparator[column]) {
+                        builder.addField(FieldSpec.builder(COMPARATOR, comparatorField(column), Modifier.PRIVATE,
+                                Modifier.FINAL).build());
+                    }
+                }
+                builder.addMethod(constructor.build());
+            } else {
+                builder.addMethod(MethodSpec.constructorBuilder()
+                        .addModifiers(Modifier.PRIVATE)
+                        .addStatement("throw new $T()", UnsupportedOperationException.class)
+                        .build());
+            }
+            builder.addType(emitContext())
                     .addMethod(emitCreateContext())
                     .addMethod(emitMerge())
                     .addMethod(emitCopyChunkToDest())
@@ -389,14 +491,14 @@ public class MegaMergeKernelFactory {
                         .addParameter(long.class, "destinationSize")
                         .addParameter(keysChunk(), "indexKeys")
                         .addParameter(ParameterizedTypeName.get(CHUNK, attr), "valuesToMerge")
-                        .addStatement("$T.merge(indexDestinationSource, ($T) valuesDestinationSource, "
+                        .addStatement("$L.merge(indexDestinationSource, ($T) valuesDestinationSource, "
                                 + "destinationOffset, destinationSize, indexKeys, valuesToMerge.$L())",
-                                kernelClass, valueSource(0), columns[0].asChunkMethod());
+                                kernelReference(), valueSource(0), columns[0].asChunkMethod());
             } else {
                 kernelInterface = MULTI_COLUMN_MEGA_MERGE_KERNEL;
-                final StringBuilder call = new StringBuilder("$T.merge(destinationKeys, ");
+                final StringBuilder call = new StringBuilder("$L.merge(destinationKeys, ");
                 final Object[] formatArgs = new Object[columnCount + 1];
-                formatArgs[0] = kernelClass;
+                formatArgs[0] = kernelReference();
                 for (int column = 0; column < columnCount; ++column) {
                     call.append("($T) destinationValues[").append(column).append("], ");
                     formatArgs[column + 1] = valueSource(column);
@@ -419,27 +521,61 @@ public class MegaMergeKernelFactory {
                         .build());
             }
 
-            return TypeSpec.classBuilder(contextClass)
+            final TypeSpec.Builder context = TypeSpec.classBuilder(contextClass)
                     .addModifiers(Modifier.PUBLIC, Modifier.STATIC)
                     .addTypeVariable(attr)
                     .addTypeVariable(keyIndices)
-                    .addSuperinterface(ParameterizedTypeName.get(kernelInterface, attr, keyIndices))
-                    .addField(FieldSpec.builder(contextClass, "INSTANCE", Modifier.PRIVATE, Modifier.STATIC,
-                            Modifier.FINAL)
-                            .addAnnotation(AnnotationSpec.builder(SuppressWarnings.class)
-                                    .addMember("value", "$S", "rawtypes")
-                                    .build())
-                            .initializer("new $T()", contextClass)
-                            .build())
-                    .addMethod(merge.build())
-                    .build();
+                    .addSuperinterface(ParameterizedTypeName.get(kernelInterface, attr, keyIndices));
+            if (instanceState) {
+                context.addField(FieldSpec.builder(kernelClass, "kernel", Modifier.PRIVATE, Modifier.FINAL).build())
+                        .addMethod(MethodSpec.constructorBuilder()
+                                .addModifiers(Modifier.PRIVATE)
+                                .addParameter(ParameterSpec.builder(kernelClass, "kernel", Modifier.FINAL).build())
+                                .addStatement("this.kernel = kernel")
+                                .build());
+            } else {
+                context.addField(FieldSpec.builder(contextClass, "INSTANCE", Modifier.PRIVATE, Modifier.STATIC,
+                        Modifier.FINAL)
+                        .addAnnotation(AnnotationSpec.builder(SuppressWarnings.class)
+                                .addMember("value", "$S", "rawtypes")
+                                .build())
+                        .initializer("new $T()", contextClass)
+                        .build());
+            }
+            return context.addMethod(merge.build()).build();
+        }
+
+        /** The receiver of the context's call to merge: the kernel instance, or the kernel class when it is static. */
+        private CodeBlock kernelReference() {
+            return instanceState ? CodeBlock.of("kernel") : CodeBlock.of("$T", kernelClass);
         }
 
         private MethodSpec emitCreateContext() {
-            return MethodSpec.methodBuilder("createContext")
-                    .addAnnotation(AnnotationSpec.builder(SuppressWarnings.class)
-                            .addMember("value", "$S", "unchecked")
-                            .build())
+            final MethodSpec.Builder builder = MethodSpec.methodBuilder("createContext");
+            if (instanceState) {
+                final ParameterSpec comparators = singleColumn()
+                        ? ParameterSpec.builder(COMPARATOR, "comparator", Modifier.FINAL).build()
+                        : ParameterSpec.builder(ArrayTypeName.of(COMPARATOR), "comparators", Modifier.FINAL).build();
+                builder.addJavadoc("$L", javadocWrapper.wrap(singleColumn()
+                        ? "Create a context that merges values in the order of comparator.\n"
+                                + "\n@param comparator the comparator, already reversed for a descending merge"
+                                + "\n@return a context holding a kernel that compares with comparator\n"
+                        : "Create a context that merges rows, comparing each comparator column with its comparator.\n"
+                                + "\n@param comparators the comparator of each comparator column, already reversed "
+                                + "for a descending column, by column position"
+                                + "\n@return a context holding a kernel that compares with comparators\n",
+                        MEMBER_INDENT))
+                        .addModifiers(Modifier.PUBLIC, Modifier.STATIC)
+                        .addTypeVariable(attr)
+                        .addTypeVariable(keyIndices)
+                        .returns(ParameterizedTypeName.get(contextClass, attr, keyIndices))
+                        .addParameter(comparators)
+                        .addStatement("return new $T<>(new $T($N))", contextClass, kernelClass, comparators);
+                return builder.build();
+            }
+            return builder.addAnnotation(AnnotationSpec.builder(SuppressWarnings.class)
+                    .addMember("value", "$S", "unchecked")
+                    .build())
                     .addModifiers(Modifier.PUBLIC, Modifier.STATIC)
                     .addTypeVariable(attr)
                     .addTypeVariable(keyIndices)
@@ -485,7 +621,7 @@ public class MegaMergeKernelFactory {
             final String valuesChunks = names("valuesChunk");
             final String firstValuesChunk = name("valuesChunk", 0);
             final MethodSpec.Builder builder = MethodSpec.methodBuilder("merge")
-                    .addModifiers(Modifier.PUBLIC, Modifier.STATIC)
+                    .addModifiers(comparingModifiers(Modifier.PUBLIC))
                     .addTypeVariable(attr)
                     .addTypeVariable(keyIndices)
                     .addParameter(LONG_ARRAY_SOURCE, "destinationKeys");
@@ -644,10 +780,19 @@ public class MegaMergeKernelFactory {
         /** Emits the comparison of one column's values, named methodName, with parameters lhs and rhs. */
         private MethodSpec emitColumnComparison(final String methodName, final int column) {
             final MethodSpec.Builder builder = MethodSpec.methodBuilder(methodName)
-                    .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
+                    .addModifiers(comparingModifiers(Modifier.PRIVATE))
                     .returns(int.class)
                     .addParameter(valueType(column), "lhs")
                     .addParameter(valueType(column), "rhs");
+            if (hasComparator[column]) {
+                // the comparator is raw, as contexts are created for comparators of any element type; it compares in
+                // the ascending sense, as a descending column reverses it when the context is created
+                return builder.addAnnotation(AnnotationSpec.builder(SuppressWarnings.class)
+                        .addMember("value", "$S", "unchecked")
+                        .build())
+                        .addStatement("return $L.compare(lhs, rhs)", comparatorField(column))
+                        .build();
+            }
             if (order[column] == SortingOrder.Descending) {
                 builder.addComment(singleColumn()
                         ? "note that this is a descending kernel, thus the comparisons here are backwards"
@@ -659,7 +804,7 @@ public class MegaMergeKernelFactory {
         /** Emits the comparison of two rows' values, comparing each later column only when the earlier ones tie. */
         private MethodSpec emitDoComparison() {
             final MethodSpec.Builder builder = MethodSpec.methodBuilder("doComparison")
-                    .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
+                    .addModifiers(comparingModifiers(Modifier.PRIVATE))
                     .returns(int.class);
             addColumnParameters(builder, this::valueType, "lhs");
             addColumnParameters(builder, this::valueType, "rhs");
@@ -674,7 +819,7 @@ public class MegaMergeKernelFactory {
         private MethodSpec emitCompareAt(final Function<Integer, TypeName> valuesType, final Class<?> positionType,
                 final String getter) {
             final MethodSpec.Builder builder = MethodSpec.methodBuilder("compareAt")
-                    .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
+                    .addModifiers(comparingModifiers(Modifier.PRIVATE))
                     .returns(int.class);
             addColumnParameters(builder, valuesType, "values");
             builder.addParameter(positionType, "position");
@@ -701,7 +846,7 @@ public class MegaMergeKernelFactory {
 
         private MethodSpec emitGeq() {
             final MethodSpec.Builder builder = MethodSpec.methodBuilder("geq")
-                    .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
+                    .addModifiers(comparingModifiers(Modifier.PRIVATE))
                     .returns(boolean.class);
             addColumnParameters(builder, this::valueType, "lhs");
             addColumnParameters(builder, this::valueType, "rhs");
@@ -724,7 +869,7 @@ public class MegaMergeKernelFactory {
                             + "\n@param hi the exclusive upper bound of the search"
                             + "\n@return the position of the first element that is > searchValue, or hi if there is "
                             + "no such element\n", MEMBER_INDENT))
-                    .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
+                    .addModifiers(comparingModifiers(Modifier.PRIVATE))
                     .returns(long.class);
             addColumnParameters(builder, this::valueSource, "values");
             builder.addParameter(long.class, "lo")
@@ -757,7 +902,7 @@ public class MegaMergeKernelFactory {
         private MethodSpec emitBound(final Function<Integer, TypeName> valuesType, final Class<?> positionType,
                 final String getter) {
             final MethodSpec.Builder builder = MethodSpec.methodBuilder("bound")
-                    .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
+                    .addModifiers(comparingModifiers(Modifier.PRIVATE))
                     .returns(positionType);
             addColumnParameters(builder, valuesType, "valuesToSort");
             builder.addParameter(positionType, "lo")
@@ -812,7 +957,7 @@ public class MegaMergeKernelFactory {
             }
             final MethodSpec.Builder builder = MethodSpec.methodBuilder("gallopBackward")
                     .addJavadoc("$L", javadocWrapper.wrap(GALLOP_BACKWARD_JAVADOC + javadocTail, MEMBER_INDENT))
-                    .addModifiers(Modifier.PRIVATE, Modifier.STATIC)
+                    .addModifiers(comparingModifiers(Modifier.PRIVATE))
                     .returns(positionType);
             addColumnParameters(builder, valuesType, "valuesToSort");
             builder.addParameter(lo.build())

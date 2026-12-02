@@ -61,7 +61,6 @@ import org.jetbrains.annotations.Nullable;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Map;
-import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -359,8 +358,8 @@ public class SortHelpers {
             effectiveComparators[dst] = comparators[ii];
         }
         IndirectTimsortKernelFactory.prepareKernel(chunkTypes, effectiveOrder, effectiveComparators);
-        if (megaSortOnUpdate && Arrays.stream(effectiveComparators).allMatch(Objects::isNull)) {
-            MegaMergeKernelFactory.prepareKernel(chunkTypes, effectiveOrder);
+        if (megaSortOnUpdate) {
+            MegaMergeKernelFactory.prepareKernel(chunkTypes, effectiveOrder, effectiveComparators);
         }
     }
 
@@ -740,16 +739,15 @@ public class SortHelpers {
     }
 
     /**
-     * Sort at least {@link #megaSortSize} rows by one or more columns, each in its natural order, into a mapping backed
-     * by a column source of row keys.
+     * Sort at least {@link #megaSortSize} rows by one or more columns, each in its natural order or the order of its
+     * comparator, into a mapping backed by a column source of row keys.
      * <p>
      * The rows are sorted in chunks of {@link #sortChunkSize} rows by every sort column. Each sorted chunk is merged by
      * a {@link MultiColumnMegaMergeKernel} into the sorted row keys and an array source of each sort column's values.
      * The chunks are in row key order, and the chunk sorts and the merges are stable, so rows that tie on every column
      * remain in row key order.
      *
-     * @throws UnsupportedOperationException if any column has a comparator, or a column's chunk type has no merge
-     *         kernel
+     * @throws UnsupportedOperationException if a column's chunk type has no merge kernel
      */
     @NotNull
     private static SortMapping doMegaSort(
@@ -759,12 +757,6 @@ public class SortHelpers {
             final RowSet rowSet,
             final boolean usePrev,
             final long sortSize) {
-        for (final Comparator comparator : comparators) {
-            if (comparator != null) {
-                throw new UnsupportedOperationException(
-                        "Cannot sort more than " + megaSortSize + " rows with a comparator");
-            }
-        }
         final ChunkType[] chunkTypes =
                 Arrays.stream(columnSources).map(ColumnSource::getChunkType).toArray(ChunkType[]::new);
         if (!MegaMergeKernelFactory.hasKernel(chunkTypes)) {
@@ -772,7 +764,7 @@ public class SortHelpers {
                     + " rows by columns of chunk types " + Arrays.toString(chunkTypes));
         }
         final MultiColumnMegaMergeKernel<Values, RowKeys> mergeKernel =
-                MegaMergeKernelFactory.makeContext(chunkTypes, order);
+                MegaMergeKernelFactory.makeContext(chunkTypes, order, comparators);
 
         final LongArraySource sortedKeys = new LongArraySource();
         sortedKeys.ensureCapacity(sortSize, false);
@@ -794,7 +786,7 @@ public class SortHelpers {
                     for (int ci = 0; ci < columnSources.length; ++ci) {
                         values[ci] = makeAndFillValues(usePrev, chunkRows, columnSources[ci]);
                     }
-                    sortMegaSortChunk(order, chunkTypes, comparators, keys, values);
+                    sortMegaSortChunk(order, columnSources, chunkTypes, comparators, keys, values);
                     mergeKernel.merge(sortedKeys, sortedValues, 0, accumulatedSize, keys, values);
                     accumulatedSize += chunkSize;
                 } finally {
@@ -814,6 +806,7 @@ public class SortHelpers {
      */
     private static void sortMegaSortChunk(
             final SortingOrder[] order,
+            final ColumnSource<Comparable<?>>[] columnSources,
             final ChunkType[] chunkTypes,
             final Comparator[] comparators,
             final WritableLongChunk<RowKeys> keys,
@@ -821,7 +814,7 @@ public class SortHelpers {
         final int chunkSize = keys.size();
         if (chunkTypes.length == 1) {
             try (final LongSortKernel<Values, RowKeys> sortContext =
-                    LongSortKernel.makeContext(chunkTypes[0], order[0], chunkSize, true)) {
+                    getSortContext(columnSources[0], order[0], chunkSize, comparators[0], true)) {
                 sortContext.sort(keys, values[0]);
             }
             return;

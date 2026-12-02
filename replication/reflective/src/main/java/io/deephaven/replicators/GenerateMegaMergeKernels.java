@@ -18,8 +18,8 @@ import static io.deephaven.replication.ReplicationUtils.replicatedDir;
 
 /**
  * Generates the single-column MegaMerge kernels, which merge a sorted chunk into a sorted array source with a parallel
- * array of row keys, for each value type and sort direction, delegating to the MegaMergeKernelFactory emitter that also
- * compiles the multi-column kernels on demand at runtime.
+ * array of row keys, for each value type and sort direction and for a comparator, delegating to the
+ * MegaMergeKernelFactory emitter that also compiles the multi-column kernels on demand at runtime.
  *
  * <p>
  * The value types and their comparisons are those of the timsort kernels, so a MegaMerge kernel orders values exactly
@@ -40,10 +40,19 @@ public class GenerateMegaMergeKernels {
             for (final SortingOrder order : SortingOrder.values()) {
                 final ChunkType[] chunkTypes = {chunkType};
                 final SortingOrder[] orders = {order};
-                writeFile(MegaMergeKernelFactory.generateKernelType(chunkTypes, orders, PACKAGE,
-                        ReplicationUtils::wrapJavadoc), MegaMergeKernelFactory.kernelName(chunkTypes, orders));
+                writeFile(MegaMergeKernelFactory.generateKernelType(chunkTypes, orders, new boolean[1], PACKAGE,
+                        ReplicationUtils::wrapJavadoc),
+                        MegaMergeKernelFactory.kernelName(chunkTypes, orders, new boolean[1]));
             }
         }
+        // the comparator kernel always compares in the ascending sense; a descending merge reverses the comparator when
+        // the context is created, so only one kernel is needed
+        final ChunkType[] objectChunkTypes = {ChunkType.Object};
+        final SortingOrder[] ascending = {SortingOrder.Ascending};
+        final boolean[] hasComparator = {true};
+        writeFile(MegaMergeKernelFactory.generateKernelType(objectChunkTypes, ascending, hasComparator, PACKAGE,
+                ReplicationUtils::wrapJavadoc),
+                MegaMergeKernelFactory.kernelName(objectChunkTypes, ascending, hasComparator));
     }
 
     private static void writeFile(final TypeSpec type, final String className) throws IOException {
