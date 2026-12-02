@@ -31,7 +31,7 @@ A [partitioned table](../../table-operations/group-and-aggregate/partitionBy.md)
 </Param>
 <Param name="destinationDir" type="String">
 
-The path or URI to the destination root directory where the method writes the partitioned Parquet data. The method creates any directories in the path that do not exist. If `sourceTable` has no rows, or the partitioned table has no constituents, there is nothing to write, so the method creates no directories or files. To read such a destination back, [pass a table definition](../../../how-to-guides/data-import-export/parquet-instructions.md#reading-and-writing-options) to the read.
+The path or URI to the destination root directory where the method writes the partitioned Parquet data. The method creates any directories in the path that do not exist. If `sourceTable` has no rows, or the partitioned table has no constituents, there is nothing to write, so the method creates no directories or files. To read a local destination back after an empty write, first create the destination directory, then [pass a table definition](../../../how-to-guides/data-import-export/parquet-instructions.md#reading-and-writing-options) to the read.
 
 </Param>
 <Param name="writeInstructions" type="ParquetInstructions">

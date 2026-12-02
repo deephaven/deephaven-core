@@ -146,7 +146,7 @@ staticResult = ParquetTools.readTable("/data/grades/")
 
 Finally, copying `part1.parquet` to `part3.parquet` adds a third partition. Only `refreshingResult` picks up the new file's rows.
 
-```groovy test-set=1 order=refreshingResult,staticResult
+```groovy test-set=1 order=null
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption

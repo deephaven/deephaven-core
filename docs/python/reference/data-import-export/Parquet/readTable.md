@@ -170,7 +170,7 @@ static_result = read(path="/data/grades/", is_refreshing=False)
 
 Finally, copying `part1.parquet` to `part3.parquet` adds a third partition. Only `refreshing_result` picks up the new file's rows.
 
-```python test-set=1 order=refreshing_result,static_result
+```python test-set=1 order=null
 # Make a third partition by copying the first
 shutil.copyfile("/data/grades/part1.parquet", "/data/grades/part3.parquet")
 ```

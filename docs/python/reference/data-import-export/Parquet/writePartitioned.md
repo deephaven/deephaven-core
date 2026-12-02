@@ -42,7 +42,7 @@ For either input type, `write_partitioned` also raises an error if the table has
 </Param>
 <Param name="destination_dir" type="str">
 
-The path or URI to the destination root directory where `write_partitioned` writes the partitioned Parquet data. `write_partitioned` creates any directories in the path that do not exist. If `table` has no rows, or the partitioned table has no constituents, there is nothing to write, so `write_partitioned` creates no directories or files. To read such a destination back, pass a table definition to [`read`](./readTable.md).
+The path or URI to the destination root directory where `write_partitioned` writes the partitioned Parquet data. `write_partitioned` creates any directories in the path that do not exist. If `table` has no rows, or the partitioned table has no constituents, there is nothing to write, so `write_partitioned` creates no directories or files. To read a local destination back after an empty write, first create the destination directory, then pass a table definition to [`read`](./readTable.md).
 
 </Param>
 <Param name="table_definition" type="TableDefinitionLike | None" optional>
