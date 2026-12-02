@@ -27,6 +27,8 @@ import io.deephaven.engine.testutil.generator.FloatGenerator;
 import io.deephaven.engine.testutil.generator.IntGenerator;
 import io.deephaven.engine.testutil.generator.SetGenerator;
 import io.deephaven.engine.testutil.generator.ShortGenerator;
+import io.deephaven.engine.table.impl.select.InitInputsCountingSelectColumn;
+import io.deephaven.engine.table.impl.select.SelectColumnFactory;
 import io.deephaven.engine.table.impl.select.WhereFilterFactory;
 import io.deephaven.engine.testutil.testcase.RefreshingTableTestCase;
 import io.deephaven.engine.util.TableTools;
@@ -592,6 +594,34 @@ public class TestRollupTable extends RefreshingTableTestCase {
                 byteCol("Action", HierarchicalTable.KEY_TABLE_ACTION_EXPAND_ALL));
         final HierarchicalTable.SnapshotState ss = rollupApply.makeSnapshotState();
         return snapshotToTable(rollupApply, ss, keyTable, ColumnName.of("Action"), null, RowSetFactory.flat(30));
+    }
+
+    @Test
+    public void testRecordedColumnsAreNotBoundToNodeTables() {
+        final Table source = TableTools.newTable(
+                stringCol("Key", "A", "A", "B"),
+                intCol("I", 1, 2, 3));
+        final RollupTable rollup1 = source.rollup(List.of(AggSum("Total=I")), "Key");
+        final InitInputsCountingSelectColumn recorded =
+                new InitInputsCountingSelectColumn(SelectColumnFactory.getExpression("Doubled = Total * 2"));
+        final RollupTable rollup2 = rollup1.withNodeOperations(
+                rollup1.makeNodeOperationsRecorder(RollupTable.NodeType.Aggregated).updateView(List.of(recorded)));
+
+        // computing node definitions and creating node tables in two snapshot states each bind their own copies
+        assertTrue(rollup2.getNodeDefinition(RollupTable.NodeType.Aggregated).getColumnNameSet().contains("Doubled"));
+        rollup2.makeNodeOperationsRecorder(RollupTable.NodeType.Aggregated).sortDescending("Total");
+        final Table keyTable = newTable(
+                intCol(rollup2.getRowDepthColumn().name(), 0),
+                stringCol("Key", (String) null),
+                byteCol("Action", HierarchicalTable.KEY_TABLE_ACTION_EXPAND_ALL));
+        for (int ii = 0; ii < 2; ++ii) {
+            final HierarchicalTable.SnapshotState ss = rollup2.makeSnapshotState();
+            final Table snapshot =
+                    snapshotToTable(rollup2, ss, keyTable, ColumnName.of("Action"), null, RowSetFactory.flat(30));
+            assertTableEquals(newTable(longCol("Doubled", 12, 6, 6)), snapshot.view("Doubled"));
+            freeSnapshotTableChunks(snapshot);
+        }
+        assertEquals(0, recorded.getInitInputsCount());
     }
 
     @Test
