@@ -353,7 +353,7 @@ public class HierarchicalTableServiceGrpcImpl extends HierarchicalTableServiceGr
                             if (translatedUpdateViews != null) {
                                 // extract the Aggregated update views
                                 final Collection<Selectable> aggregatedUpdateViews =
-                                        selectUpdateViews(translatedUpdateViews, RollupTable.NodeType.Aggregated);
+                                        updateViewsForNodeType(translatedUpdateViews, RollupTable.NodeType.Aggregated);
                                 validateUpdateViews(aggregatedUpdateViews, ((RollupTableImpl) rollupTable)
                                         .getUpdateViewInputDefinition(RollupTable.NodeType.Aggregated));
                                 final RollupTable.NodeOperationsRecorder aggregatedViews =
@@ -361,7 +361,7 @@ public class HierarchicalTableServiceGrpcImpl extends HierarchicalTableServiceGr
                                                 .updateView(aggregatedUpdateViews);
                                 if (rollupTable.includesConstituents()) {
                                     // extract the Constituent update views
-                                    final Collection<Selectable> constituentUpdateViews = selectUpdateViews(
+                                    final Collection<Selectable> constituentUpdateViews = updateViewsForNodeType(
                                             translatedUpdateViews, RollupTable.NodeType.Constituent);
                                     validateUpdateViews(constituentUpdateViews, ((RollupTableImpl) rollupTable)
                                             .getUpdateViewInputDefinition(RollupTable.NodeType.Constituent));
@@ -377,7 +377,7 @@ public class HierarchicalTableServiceGrpcImpl extends HierarchicalTableServiceGr
                             if (translatedFormatViews != null) {
                                 // extract the Aggregated format views
                                 final String[] aggregatedFormatViews =
-                                        selectFormatViews(translatedFormatViews, RollupTable.NodeType.Aggregated);
+                                        formatViewsForNodeType(translatedFormatViews, RollupTable.NodeType.Aggregated);
                                 validateFormatViews(aggregatedFormatViews,
                                         rollupTable.getNodeDefinition(RollupTable.NodeType.Aggregated));
                                 final RollupTable.NodeOperationsRecorder aggregatedFormats =
@@ -385,7 +385,7 @@ public class HierarchicalTableServiceGrpcImpl extends HierarchicalTableServiceGr
                                                 .formatColumns(aggregatedFormatViews);
                                 if (rollupTable.includesConstituents()) {
                                     // extract the Constituent format views
-                                    final String[] constituentFormatViews = selectFormatViews(
+                                    final String[] constituentFormatViews = formatViewsForNodeType(
                                             translatedFormatViews, RollupTable.NodeType.Constituent);
                                     validateFormatViews(constituentFormatViews,
                                             rollupTable.getNodeDefinition(RollupTable.NodeType.Constituent));
@@ -534,7 +534,7 @@ public class HierarchicalTableServiceGrpcImpl extends HierarchicalTableServiceGr
                 .collect(Collectors.toList());
     }
 
-    private static Collection<Selectable> selectUpdateViews(
+    private static Collection<Selectable> updateViewsForNodeType(
             @NotNull final Collection<UpdateViewRequest> views,
             @NotNull final RollupTable.NodeType nodeType) {
         return views.stream()
@@ -543,7 +543,7 @@ public class HierarchicalTableServiceGrpcImpl extends HierarchicalTableServiceGr
                 .collect(Collectors.toList());
     }
 
-    private static String[] selectFormatViews(
+    private static String[] formatViewsForNodeType(
             @NotNull final Collection<UpdateViewRequest> views,
             @NotNull final RollupTable.NodeType nodeType) {
         return views.stream()
