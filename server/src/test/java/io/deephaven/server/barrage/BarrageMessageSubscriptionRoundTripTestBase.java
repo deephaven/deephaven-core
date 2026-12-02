@@ -900,13 +900,14 @@ public abstract class BarrageMessageSubscriptionRoundTripTestBase extends Barrag
     }
 
     /**
-     * A viewport feeds a UI that someone is watching, so a viewport subscription is satisfied in the snapshot round
-     * that picks up the subscription, even when the viewport holds more rows than the round's budget. A forward and a
-     * reverse viewport of twice the first round's budget of {@link BarrageUtil#MIN_SNAPSHOT_CELL_COUNT} rows, on a
-     * one-column table, each arrive in one snapshot message.
+     * Each viewport request takes up to a whole snapshot budget of rows per round, whatever the other viewport requests
+     * took, so a viewport larger than the budget arrives over several rounds. A forward and a reverse viewport of twice
+     * the first round's budget of {@link BarrageUtil#MIN_SNAPSHOT_CELL_COUNT} rows, on a one-column table, each receive
+     * exactly one budget of rows in the first round, together twice the budget, and the rest in later rounds. A hook
+     * fails the test on a round past the bound rather than letting a regression serve the viewports forever.
      */
     @Test
-    public void testViewportSubscriptionSatisfiedInOneRound() {
+    public void testViewportLargerThanBudgetArrivesOverSeveralRounds() {
         final int budgetRows = (int) BarrageUtil.MIN_SNAPSHOT_CELL_COUNT;
         final int size = budgetRows * 4;
         final int[] values = new int[size];
@@ -920,6 +921,15 @@ public abstract class BarrageMessageSubscriptionRoundTripTestBase extends Barrag
         allCols.set(0, sourceTable.numColumns());
 
         final RemoteNugget nugget = new RemoteNugget(() -> sourceTable);
+        // two rounds of the smallest budget serve each viewport
+        final int maxRounds = 2;
+        final MutableInt rounds = new MutableInt(0);
+        nugget.barrageMessageProducer.setOnGetSnapshot(() -> {
+            if (rounds.incrementAndGet() > maxRounds) {
+                // an Error, so that the propagation job's catch of Exception cannot turn it into a subscription failure
+                throw new AssertionError("expected the viewports to arrive within " + maxRounds + " rounds");
+            }
+        }, true);
         final int firstPosition = budgetRows / 2;
         final int lastPosition = firstPosition + 2 * budgetRows - 1;
         final RemoteClient forwardClient = nugget.newClient(
@@ -928,23 +938,79 @@ public abstract class BarrageMessageSubscriptionRoundTripTestBase extends Barrag
                 RowSetFactory.fromRange(firstPosition, lastPosition), allCols, true, "reverse-viewport");
 
         flushProducerTable();
+        assertEquals("expected the viewports to take two rounds", 2, rounds.get());
         for (final RemoteClient client : List.of(forwardClient, reverseClient)) {
-            assertEquals(client.name + ": expected one snapshot message", 1, client.pendingMessageCount());
-            final BarrageMessage message = client.commandQueue.peek();
-            assertTrue(client.name + ": expected a snapshot", message.isSnapshot);
-            assertEquals(client.name + ": expected every viewport row", 2L * budgetRows, message.rowsIncluded.size());
+            assertEquals(client.name + ": expected one snapshot message per round", 2, client.pendingMessageCount());
+            final BarrageMessage first = client.commandQueue.peek();
+            assertTrue(client.name + ": expected a snapshot", first.isSnapshot);
+            assertEquals(client.name + ": expected one budget of rows in the first round", budgetRows,
+                    first.rowsIncluded.size());
         }
 
         nugget.flushClientEvents();
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         updateGraph.runWithinUnitTestCycle(updateSourceCombiner::run);
-        nugget.validate("viewports satisfied in one round");
+        nugget.validate("viewports served a budget at a time");
     }
 
     /**
-     * Only viewport subscriptions may exceed a snapshot round's budget. When a viewport takes more rows than the
-     * round's budget, a full subscription growing in the same round receives only the rows the viewport shares with the
-     * full subscription, and the full subscription's other rows wait for later rounds.
+     * A viewport request reserves positions past the table's end within the request's own cap, so a viewport of at most
+     * the budget's positions arrives in one round even when the table gains rows at those positions between planning
+     * the round and taking the snapshot. A forward viewport of twice the table's size starts on a one-column table of a
+     * tenth of the first round's budget of {@link BarrageUtil#MIN_SNAPSHOT_CELL_COUNT} rows, and the table grows by
+     * half the viewport's positions past the end after the round is planned.
+     */
+    @Test
+    public void testViewportPastTheEndArrivesInOneRoundWhileTheTableGrows() {
+        final int initialSize = (int) BarrageUtil.MIN_SNAPSHOT_CELL_COUNT / 10;
+        final int growthRows = initialSize / 2;
+        final int capacity = initialSize + growthRows;
+        final int[] values = new int[capacity];
+        for (int ii = 0; ii < capacity; ++ii) {
+            values[ii] = ii;
+        }
+        final QueryTable sourceTable = TstUtils.testRefreshingTable(
+                RowSetFactory.flat(initialSize).toTracking(),
+                TableTools.intCol("intCol", Arrays.copyOf(values, initialSize)));
+
+        final BitSet allCols = new BitSet();
+        allCols.set(0, sourceTable.numColumns());
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        final RemoteNugget nugget = new RemoteNugget(() -> sourceTable);
+        final MutableInt rounds = new MutableInt(0);
+        nugget.barrageMessageProducer.setOnGetSnapshot(() -> {
+            if (rounds.incrementAndGet() > 1) {
+                // an Error, so that the propagation job's catch of Exception cannot turn it into a subscription failure
+                throw new AssertionError("expected the viewport to arrive in one round");
+            }
+            // grow the table into the viewport after the round is planned and before the round's snapshot
+            updateGraph.runWithinUnitTestCycle(() -> {
+                final RowSet added = RowSetFactory.fromRange(initialSize, capacity - 1);
+                TstUtils.addToTable(sourceTable, added,
+                        TableTools.intCol("intCol", Arrays.copyOfRange(values, initialSize, capacity)));
+                sourceTable.notifyListeners(new TableUpdateImpl(added, RowSetFactory.empty(), RowSetFactory.empty(),
+                        RowSetShiftData.EMPTY, ModifiedColumnSet.EMPTY));
+            });
+        }, true);
+        final RemoteClient client =
+                nugget.newClient(RowSetFactory.flat(2L * initialSize), allCols, "past-the-end-viewport");
+
+        flushProducerTable();
+        assertEquals("expected one round", 1, rounds.get());
+        assertEquals("expected one snapshot message", 1, client.pendingMessageCount());
+        assertEquals("expected the rows the table gained before the snapshot", capacity,
+                client.commandQueue.peek().rowsIncluded.size());
+
+        nugget.flushClientEvents();
+        updateGraph.runWithinUnitTestCycle(updateSourceCombiner::run);
+        nugget.validate("viewport past the end served in one round");
+    }
+
+    /**
+     * A viewport request's rows count against the round's budget first. When a viewport larger than the budget takes
+     * the whole budget, a full subscription growing in the same round receives only the rows the viewport took, and the
+     * full subscription's other rows wait for later rounds.
      */
     @Test
     public void testViewportLargerThanBudgetLeavesFullSubscriptionsNothing() {
@@ -966,12 +1032,14 @@ public abstract class BarrageMessageSubscriptionRoundTripTestBase extends Barrag
                 RowSetFactory.fromRange(budgetRows, 3 * budgetRows - 1), allCols, "viewport");
 
         flushProducerTable();
-        assertEquals("expected the viewport in one snapshot message", 1, viewportClient.pendingMessageCount());
+        assertTrue("expected the viewport over several snapshot messages", viewportClient.pendingMessageCount() > 1);
         final BarrageMessage fullFirst = fullClient.commandQueue.peek();
         assertNotNull("expected a message for the full subscription", fullFirst);
         assertTrue("expected the full subscription's first message to be a snapshot", fullFirst.isSnapshot);
-        try (final RowSet viewportRows = RowSetFactory.fromRange(budgetRows, 3 * budgetRows - 1)) {
-            assertEquals("expected only the rows the viewport shares", viewportRows, fullFirst.rowsIncluded);
+        try (final RowSet viewportFirstRound = RowSetFactory.fromRange(budgetRows, 2 * budgetRows - 1)) {
+            assertEquals("expected only the rows the viewport took", viewportFirstRound, fullFirst.rowsIncluded);
+            assertEquals("expected the viewport's first round to hold one budget of rows", budgetRows,
+                    viewportClient.commandQueue.peek().rowsIncluded.size());
         }
 
         nugget.flushClientEvents();

@@ -638,10 +638,10 @@ public class BarrageMessageProducer extends LivenessArtifact
         private boolean targetReverseViewport;
 
         /**
-         * Whether this subscription still needs rows from a snapshot. Despite the name, every subscription change sets
-         * the flag, a viewport request included, not only a full subscription growing toward the whole table. A
-         * viewport request holds the flag for one snapshot round; a full subscription holds the flag until the
-         * subscription holds every row. The flag:
+         * Whether this subscription still needs rows from a snapshot. A viewport subscription with a pending viewport
+         * request holds the flag until the request has every row of the viewport, one snapshot round unless the
+         * viewport is larger than the round's budget. Despite the name, a full subscription also holds the flag, from a
+         * change until the subscription holds every row. The flag:
          * <ul>
          * <li>is set when the propagation job accepts a new or changed subscription, and counted in
          * {@code numGrowingSubscriptions};</li>
@@ -1606,9 +1606,10 @@ public class BarrageMessageProducer extends LivenessArtifact
 
     /**
      * Handles updates to subscriptions and propagates snapshots and deltas to subscribed clients. A viewport request (a
-     * new viewport subscription, or a change to a viewport subscription's viewport, columns or direction) is served
-     * whole in one snapshot. A full subscription `grows` toward the whole table over one or more snapshots, which are
-     * assembled client-side into the complete dataset.
+     * new viewport subscription, or a change to the positions, columns or direction of an existing viewport
+     * subscription) takes up to a whole snapshot budget of rows per snapshot, ahead of every full subscription. A full
+     * subscription `grows` toward the whole table over one or more snapshots, which are assembled client-side into the
+     * complete dataset.
      *
      * <p>
      * Here is how a subscription is brought up to date:
@@ -1616,12 +1617,12 @@ public class BarrageMessageProducer extends LivenessArtifact
      * <li>When a subscription is updated (on creation or after a change to columns or viewport), a new snapshot must be
      * created and transmitted to the client. The snapshot algorithm attempts to keep the UGP responsive by creating
      * snapshots that consume no more than a certain percentage of the UGP cycle time, and keeps the GUI responsive by
-     * serving viewport requests ahead of full subscriptions and past that limit.
+     * serving viewport requests ahead of full subscriptions, each viewport request up to that limit.
      *
      * <p>
      * <b>NOTE:</b> Every updated subscription, a viewport request included, is marked {@code isGrowingViewport} until
-     * the subscription is complete; see that field. A viewport request completes in its first snapshot; only a full
-     * subscription grows over several.</li>
+     * the subscription is complete; see that field. A viewport request no larger than the snapshot budget completes in
+     * its first snapshot.</li>
      * <li>When the `BarrageMessageProducer` is ready to provide a new snapshot to an updated subscription, it will
      * transfer the `pending` values (viewport rowset and direction, columns) to `target` values which are the final
      * goals of the subscription. In addition, the `growingRemainingViewport` is created which will hold all the
@@ -1633,12 +1634,13 @@ public class BarrageMessageProducer extends LivenessArtifact
      * <li>To generate the full rowset for the snapshot, a maximum number of rows to snapshot is computed and the
      * subscriptions are processed in a prioritized order, placing viewport above full subscriptions and full
      * subscriptions nearest completion first. Rows are extracted from each subscription's `growingRemainingViewport`
-     * into `growingIncrementalViewport`. Each viewport subscription completes in this snapshot, even if the snapshot
-     * exceeds the maximum. Full subscriptions share what remains of the maximum, taking only positions that hold rows.
-     * Each subscription can also leverage rows already selected for this cycle by other subscriptions (where the
-     * direction of the viewport matches). Additionally, the `snapshotViewport` is expanded by the additional rows this
-     * client will receive this cycle. When a snapshot is successfully created, this `snapshotViewport` will be promoted
-     * to the `activeViewport` for this subscription.</li>
+     * into `growingIncrementalViewport`. Each viewport subscription takes up to the maximum of positions that hold
+     * rows, even if the viewport subscriptions together exceed the maximum. Full subscriptions share what remains of
+     * the maximum, taking only positions that hold rows. Each subscription can also leverage rows already selected for
+     * this cycle by other subscriptions (where the direction of the viewport matches). Additionally, the
+     * `snapshotViewport` is expanded by the additional rows this client will receive this cycle. When a snapshot is
+     * successfully created, this `snapshotViewport` will be promoted to the `activeViewport` for this
+     * subscription.</li>
      * <li>When the parent table is smaller than the viewport, it is possible to snapshot all rows in the table before
      * exhausting `growingRemainingViewport`. During the snapshot call and while the lock is held,
      * `finalizeSnapshotForSubscriptions()` is called which will detect when the subscription is complete and will
@@ -1911,14 +1913,19 @@ public class BarrageMessageProducer extends LivenessArtifact
                     final RowSetBuilderRandom directionViewportBuilder =
                             subscription.targetReverseViewport ? reverseViewportBuilder : viewportBuilder;
                     if (subscription.targetViewport != null) {
-                        // A viewport feeds a GUI that someone is watching, so this round takes every remaining
-                        // position of the viewport, even past the budget. The positions that hold rows are charged,
-                        // which leaves the growing full subscriptions only what remains of the budget; the viewport's
-                        // positions past the table's end cost nothing.
-                        rowsRemaining -= reserveSnapshotPositions(subscription, currentSet, directionViewportBuilder,
-                                tableSize - 1, Long.MAX_VALUE);
+                        // A viewport usually feeds a UI that someone is watching, so a viewport request reserves up to
+                        // a whole budget of positions every round, whatever the other viewport requests reserved, which
+                        // caps a round's rows reserved for viewport requests at the budget times the number of
+                        // viewport requests. The positions that hold rows are charged, so the growing full
+                        // subscriptions get only what remains of the budget.
+                        final long inTable = reserveSnapshotPositions(subscription, currentSet,
+                                directionViewportBuilder, tableSize - 1, rowBudget);
+                        rowsRemaining -= inTable;
+                        // Positions past the table's end hold no rows when planned, so cost the full subscriptions
+                        // nothing, but count against the request's own cap: rows the table gains before the snapshot
+                        // land there, and the cap keeps the request's rows within the budget however many land.
                         reserveSnapshotPositions(subscription, currentSet, directionViewportBuilder,
-                                Long.MAX_VALUE - 1, Long.MAX_VALUE);
+                                Long.MAX_VALUE - 1, rowBudget - inTable);
                     } else if (rowsRemaining > 0) {
                         // positions past the table's end join the viewport when the snapshot is taken, at no cost
                         rowsRemaining -= reserveSnapshotPositions(subscription, currentSet, directionViewportBuilder,
@@ -1933,7 +1940,7 @@ public class BarrageMessageProducer extends LivenessArtifact
                 }
 
                 if (rowsRemaining < 0 && log.isDebugEnabled()) {
-                    log.debug().append(logPrefix).append("viewport subscriptions exceeded the snapshot budget of ")
+                    log.debug().append(logPrefix).append("viewport requests exceeded the snapshot budget of ")
                             .append(rowBudget).append(" rows by ").append(-rowsRemaining).append(" rows").endl();
                 }
 
@@ -1942,8 +1949,9 @@ public class BarrageMessageProducer extends LivenessArtifact
                             subscription.targetReverseViewport ? reverseSnapshotRowSet : snapshotRowSet;
 
                     // pick up the positions that subscriptions later in the round reserved
-                    try (final RowSet reservedByOthers = subscription.growingRemainingViewport.extract(currentSet)) {
-                        subscription.growingIncrementalViewport.insert(reservedByOthers);
+                    try (final WritableRowSet reservedByOthers =
+                            subscription.growingRemainingViewport.extract(currentSet)) {
+                        subscription.growingIncrementalViewport.subsume(reservedByOthers);
                     }
 
                     subscription.snapshotViewport.insert(subscription.growingIncrementalViewport);
@@ -2886,11 +2894,11 @@ public class BarrageMessageProducer extends LivenessArtifact
             if (subscription.targetViewport == null && !isBlinkTable) {
                 // No row of the snapshot lies past the table's end, so a full subscription's positions there join the
                 // viewport: rows added at those positions later arrive as updates instead of in later snapshots.
-                try (final RowSet pastEnd =
+                try (final WritableRowSet pastEnd =
                         subscription.growingRemainingViewport.subSetByKeyRange(parentTableSize, Long.MAX_VALUE - 1)) {
                     if (!pastEnd.isEmpty()) {
                         subscription.growingRemainingViewport.remove(pastEnd);
-                        subscription.viewport.writableCast().insert(pastEnd);
+                        subscription.viewport.writableCast().subsume(pastEnd);
                         rebuildViewport = true;
                     }
                 }
