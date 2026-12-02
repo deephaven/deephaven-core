@@ -5,7 +5,7 @@ title: TimeSeriesFilter
 `TimeSeriesFilter` is a filter that keeps only rows whose timestamp falls within a specified period before the current time. Rows with timestamps later than the current time also pass the filter. To keep every row and mark whether each one is in the window instead, use [`addTimeWindow`](./add-time-window.md).
 
 > [!CAUTION]
-> Apply `TimeSeriesFilter` to an [`Instant`](../query-language/types/date-time.md) column or a `long` column of nanoseconds since the epoch. `ZonedDateTime` columns are also supported. A column that the engine cannot read as epoch nanoseconds, such as a `String` column, raises an error when the filter is applied.
+> Apply `TimeSeriesFilter` to an [`Instant`](../query-language/types/date-time.md) column or a `long` column of nanoseconds since the epoch. Some `ZonedDateTime` columns also work, but not all — for example, a `ZonedDateTime` column created with [`updateView`](../table-operations/select/update-view.md) raises an error. To filter a `ZonedDateTime` column, convert it to an `Instant` first with [`toInstant`](./datetime/toInstant.md). A column that the engine cannot read as epoch nanoseconds, such as a `String` column, raises an error when the filter is applied.
 
 ## Syntax
 
@@ -101,9 +101,11 @@ result = source.where(olderThan10Seconds)
 - [How to use filters](../../how-to-guides/filters.md)
 - [`addTimeWindow`](./add-time-window.md)
 - [`currentClock`](./datetime/currentClock.md)
+- [`toInstant`](./datetime/toInstant.md)
 - [Create a time table](../table-operations/create/timeTable.md)
 - [Date-times](../query-language/types/date-time.md)
 - [Durations](../query-language/types/durations.md)
+- [`updateView`](../table-operations/select/update-view.md)
 - [`where`](../table-operations/filter/where.md)
 - [Javadoc](/core/javadoc/io/deephaven/engine/table/impl/select/TimeSeriesFilter.html)
 - [`Clock` Javadoc](/core/javadoc/io/deephaven/base/clock/Clock.html)
