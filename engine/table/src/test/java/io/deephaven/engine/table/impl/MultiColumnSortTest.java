@@ -8,6 +8,7 @@ import io.deephaven.api.ColumnName;
 import io.deephaven.api.SortSpec;
 import io.deephaven.api.SortColumn;
 import io.deephaven.benchmarking.generator.ColumnGenerator;
+import io.deephaven.chunk.ChunkType;
 import io.deephaven.engine.context.QueryScope;
 import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.table.ColumnSource;
@@ -17,6 +18,8 @@ import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.impl.dataindex.AbstractDataIndex;
 import io.deephaven.engine.table.impl.indexer.DataIndexer;
+import io.deephaven.engine.table.impl.sort.megamerge.MegaMergeKernelFactory;
+import io.deephaven.engine.table.impl.sort.timsort.indirect.IndirectTimsortKernelFactory;
 import io.deephaven.engine.table.impl.sources.InMemoryColumnSource;
 import io.deephaven.engine.table.impl.sources.NullValueColumnSource;
 import io.deephaven.engine.table.impl.sources.SingleValueColumnSource;
@@ -887,6 +890,81 @@ public class MultiColumnSortTest {
             SortHelpers.megaSortSize = oldMegaSortSize;
             SortHelpers.sortChunkSize = oldSortChunkSize;
         }
+    }
+
+    /**
+     * The generated sort kernels of many columns are named by a digest of their column types, distinct for distinct
+     * shapes, while those of few columns name their column types; and a sort by 40 descending String columns, below and
+     * above megaSortSize rows, orders its rows.
+     */
+    @Test
+    public void testManyColumnSortKernelNames() {
+        final int columnCount = 40;
+        final ChunkType[] chunkTypes = new ChunkType[columnCount];
+        final SortingOrder[] descending = new SortingOrder[columnCount];
+        final SortingOrder[] ascending = new SortingOrder[columnCount];
+        Arrays.fill(chunkTypes, ChunkType.Object);
+        Arrays.fill(descending, SortingOrder.Descending);
+        Arrays.fill(ascending, SortingOrder.Ascending);
+        final boolean[] noComparators = new boolean[columnCount];
+        final boolean[] lastComparator = new boolean[columnCount];
+        lastComparator[columnCount - 1] = true;
+
+        final String descendingName = IndirectTimsortKernelFactory.kernelName(chunkTypes, descending, noComparators);
+        assertTrue(descendingName, descendingName.matches("Columns[0-9A-F]{64}IndirectMultiColumnTimsortKernel"));
+        assertNotEquals(descendingName,
+                IndirectTimsortKernelFactory.kernelName(chunkTypes, ascending, noComparators));
+        assertNotEquals(descendingName,
+                IndirectTimsortKernelFactory.kernelName(chunkTypes, descending, lastComparator));
+        final String megaName = MegaMergeKernelFactory.kernelName(chunkTypes, descending, noComparators);
+        assertTrue(megaName, megaName.matches("Columns[0-9A-F]{64}LongMegaMergeKernel"));
+        assertNotEquals(megaName, MegaMergeKernelFactory.kernelName(chunkTypes, ascending, noComparators));
+
+        final ChunkType[] fewTypes = {ChunkType.Int, ChunkType.Object};
+        final SortingOrder[] fewOrder = {SortingOrder.Descending, SortingOrder.Ascending};
+        assertEquals("IntDescObjectIndirectMultiColumnTimsortKernel",
+                IndirectTimsortKernelFactory.kernelName(fewTypes, fewOrder, new boolean[2]));
+        assertEquals("IntDescObjectLongMegaMergeKernel",
+                MegaMergeKernelFactory.kernelName(fewTypes, fewOrder, new boolean[2]));
+
+        final int size = 2000;
+        final SortSpec[] specs = new SortSpec[columnCount];
+        final QueryTable table = makeWideStringTable(columnCount, size, false, specs);
+        final Table sorted = table.sort(specs);
+        assertEquals(size, sorted.size());
+        final String[][] values = new String[columnCount][];
+        for (int ci = 0; ci < columnCount; ++ci) {
+            values[ci] = ColumnVectors.ofObject(sorted, "S" + ci, String.class).toArray();
+        }
+        for (int ii = 1; ii < size; ++ii) {
+            int comparison = 0;
+            for (int ci = 0; ci < columnCount && comparison == 0; ++ci) {
+                comparison = values[ci][ii - 1].compareTo(values[ci][ii]);
+            }
+            assertTrue("row " + ii + " is after a smaller row", comparison >= 0);
+        }
+        checkMegaSort(table, makeWideStringTable(columnCount, size, true, specs), specs);
+    }
+
+    /**
+     * A table of the given number of String columns, S0 and onward, in which most rows tie on each column, so that
+     * comparisons reach the last columns; and the descending sort specs of those columns.
+     */
+    private static QueryTable makeWideStringTable(final int columnCount, final int size, final boolean refreshing,
+            final SortSpec[] specs) {
+        final Random random = new Random(columnCount);
+        final ColumnHolder<?>[] columns = new ColumnHolder[columnCount];
+        for (int ci = 0; ci < columnCount; ++ci) {
+            final String[] values = new String[size];
+            for (int ii = 0; ii < size; ++ii) {
+                values[ii] = random.nextInt(40) == 0 ? "b" : "a";
+            }
+            columns[ci] = TableTools.stringCol("S" + ci, values);
+            specs[ci] = desc("S" + ci);
+        }
+        return refreshing
+                ? TstUtils.testRefreshingTable(RowSetFactory.flat(size).toTracking(), columns)
+                : (QueryTable) TableTools.newTable(columns);
     }
 
     /**

@@ -3,6 +3,7 @@
 //
 package io.deephaven.engine.table.impl.sort.timsort.indirect;
 
+import com.google.common.io.BaseEncoding;
 import com.palantir.javapoet.ArrayTypeName;
 import com.palantir.javapoet.ClassName;
 import com.palantir.javapoet.CodeBlock;
@@ -49,6 +50,9 @@ import org.jetbrains.annotations.Nullable;
 import javax.lang.model.element.Modifier;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -84,6 +88,9 @@ public class IndirectTimsortKernelFactory {
     private static final ClassName WRITABLE_CHUNK = ClassName.get(WritableChunk.class);
     private static final ClassName MULTI_COLUMN_SORT_KERNEL = ClassName.get(MultiColumnSortKernel.class);
     private static final ClassName TIMSORT_UTILS = ClassName.get(TimsortUtils.class);
+
+    /** The longest concatenation of column name parts that {@link #columnsName} returns as is. */
+    private static final int MAXIMUM_COLUMNS_NAME_LENGTH = 64;
 
     /** Cached createContext methods of runtime-compiled kernels, keyed by kernel class name. */
     private static final Map<String, Method> COMPILED_KERNELS = new ConcurrentHashMap<>();
@@ -295,25 +302,48 @@ public class IndirectTimsortKernelFactory {
     }
 
     /**
-     * The kernel class name for the given column chunk types, sort directions, and comparator columns; descending
-     * columns append {@code Desc} to their name part, and comparator columns use the name part {@code Comparator}
-     * (their direction is handled by reversing the comparator, so it is not part of the name).
+     * The kernel class name for the given column chunk types, sort directions, and comparator columns: the
+     * {@link #columnsName} of the columns, then {@code IndirectTimsortKernel} for a single column or
+     * {@code IndirectMultiColumnTimsortKernel} for several.
      */
     public static String kernelName(final ChunkType[] chunkTypes, final SortingOrder[] order,
             final boolean[] hasComparator) {
+        return columnsName(chunkTypes, order, hasComparator)
+                + (chunkTypes.length > 1 ? "IndirectMultiColumnTimsortKernel" : "IndirectTimsortKernel");
+    }
+
+    /**
+     * The part of a generated sort kernel's class name that names its columns. Each column contributes its name part,
+     * with {@code Desc} appended for a descending column, or {@code Comparator} for a comparator column (its direction
+     * is handled by reversing the comparator, so it is not part of the name). When those parts together are longer than
+     * {@value #MAXIMUM_COLUMNS_NAME_LENGTH} characters, {@code Columns} followed by the hexadecimal SHA-256 digest of
+     * their concatenation takes their place, so that a kernel class of any number of columns, with its nested context
+     * class, has class file names within the 255 byte file name limit of common file systems.
+     */
+    public static String columnsName(final ChunkType[] chunkTypes, final SortingOrder[] order,
+            final boolean[] hasComparator) {
         final StringBuilder builder = new StringBuilder();
-        for (int ii = 0; ii < chunkTypes.length; ++ii) {
-            if (hasComparator[ii]) {
+        for (int ci = 0; ci < chunkTypes.length; ++ci) {
+            if (hasComparator[ci]) {
                 builder.append("Comparator");
                 continue;
             }
-            builder.append(ColumnType.forChunkType(chunkTypes[ii]).namePart);
-            if (order[ii] == SortingOrder.Descending) {
+            builder.append(ColumnType.forChunkType(chunkTypes[ci]).namePart);
+            if (order[ci] == SortingOrder.Descending) {
                 builder.append("Desc");
             }
         }
-        builder.append(chunkTypes.length > 1 ? "IndirectMultiColumnTimsortKernel" : "IndirectTimsortKernel");
-        return builder.toString();
+        if (builder.length() <= MAXIMUM_COLUMNS_NAME_LENGTH) {
+            return builder.toString();
+        }
+        final MessageDigest messageDigest;
+        try {
+            messageDigest = MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            throw new UncheckedDeephavenException("Could not retrieve SHA-256 digest", e);
+        }
+        return "Columns" + BaseEncoding.base16()
+                .encode(messageDigest.digest(builder.toString().getBytes(StandardCharsets.UTF_8)));
     }
 
     /**

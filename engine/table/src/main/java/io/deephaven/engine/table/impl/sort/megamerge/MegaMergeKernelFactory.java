@@ -30,6 +30,7 @@ import io.deephaven.engine.table.impl.SortingOrder;
 import io.deephaven.engine.table.impl.sort.LongMegaMergeKernel;
 import io.deephaven.engine.table.impl.sort.MultiColumnMegaMergeKernel;
 import io.deephaven.engine.table.impl.sort.timsort.TimsortUtils;
+import io.deephaven.engine.table.impl.sort.timsort.indirect.IndirectTimsortKernelFactory;
 import io.deephaven.engine.table.impl.sort.timsort.indirect.IndirectTimsortKernelFactory.ColumnType;
 import io.deephaven.engine.table.impl.sources.ByteArraySource;
 import io.deephaven.engine.table.impl.sources.CharacterArraySource;
@@ -253,9 +254,9 @@ public class MegaMergeKernelFactory {
 
     /**
      * The kernel class name for the given column chunk types, sort directions, and comparator columns. A single-column
-     * kernel is named for its column type, with {@code Descending} for a descending kernel; a multi-column kernel names
-     * each column's type in turn, appending {@code Desc} for a descending column. A comparator column is named
-     * {@code Comparator}, whatever its direction, as a descending column reverses its comparator.
+     * kernel is named for its column type, with {@code Descending} for a descending kernel, or {@code Comparator}
+     * whatever its direction, as a descending column reverses its comparator; a multi-column kernel is named by the
+     * {@link IndirectTimsortKernelFactory#columnsName} of its columns, then {@code LongMegaMergeKernel}.
      */
     public static String kernelName(final ChunkType[] chunkTypes, final SortingOrder[] order,
             final boolean[] hasComparator) {
@@ -266,18 +267,7 @@ public class MegaMergeKernelFactory {
             return ColumnType.forChunkType(chunkTypes[0]).namePart
                     + (order[0] == SortingOrder.Descending ? "LongMegaMergeDescendingKernel" : "LongMegaMergeKernel");
         }
-        final StringBuilder builder = new StringBuilder();
-        for (int ci = 0; ci < chunkTypes.length; ++ci) {
-            if (hasComparator[ci]) {
-                builder.append("Comparator");
-                continue;
-            }
-            builder.append(ColumnType.forChunkType(chunkTypes[ci]).namePart);
-            if (order[ci] == SortingOrder.Descending) {
-                builder.append("Desc");
-            }
-        }
-        return builder.append("LongMegaMergeKernel").toString();
+        return IndirectTimsortKernelFactory.columnsName(chunkTypes, order, hasComparator) + "LongMegaMergeKernel";
     }
 
     /**
