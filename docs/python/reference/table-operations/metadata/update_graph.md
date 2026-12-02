@@ -2,32 +2,64 @@
 title: update_graph
 ---
 
-The `update_graph` method returns the source table's update graph.
+The `update_graph` property returns the source table's [update graph](../../../conceptual/dag.md#update-graph-cycles), the engine component that propagates table updates. [Partitioned tables](../partitioned-tables/metadata-methods.md#update_graph) and [partitioned table proxies](../partitioned-tables/proxy.md) also have an `update_graph` property, which returns the update graph of the underlying table.
+
+The lock functions in [`deephaven.update_graph`](/core/pydoc/code/deephaven.update_graph.html), such as [`shared_lock`](/core/pydoc/code/deephaven.update_graph.html#deephaven.update_graph.shared_lock) and [`exclusive_lock`](/core/pydoc/code/deephaven.update_graph.html#deephaven.update_graph.exclusive_lock), accept this object, the table itself, a partitioned table, or a partitioned table proxy.
 
 ## Syntax
 
-```
-source.update_graph
+```python syntax
+source.update_graph -> UpdateGraph
 ```
 
 ## Parameters
 
-`update_graph` does not take any arguments.
+`update_graph` is a property and takes no arguments.
 
 ## Returns
 
-The source table's update graph.
+An [`UpdateGraph`](/core/pydoc/code/deephaven.update_graph.html#deephaven.update_graph.UpdateGraph) object for the update graph that propagates the source table's updates.
 
-## Example
+> [!NOTE]
+> `shared_lock` and `exclusive_lock` hold the update graph's shared or exclusive lock while their `with` block runs, which gives a consistent view of [refreshing](./is_refreshing.md) tables.
+>
+> Code run in the Deephaven console already runs under the update graph's exclusive lock. Listener callbacks run during an update cycle and must not take these locks. Code that runs on other threads, such as timer callbacks or background workers, uses them when several operations must see the same update cycle. A single operation on a refreshing table acquires the shared lock automatically, unless the thread already holds a lock, while [`auto_locking`](/core/pydoc/code/deephaven.update_graph.html#deephaven.update_graph.auto_locking) is enabled, which is the default. See [Synchronization and locking](../../../conceptual/query-engine/engine-locking.md#locking-from-python) and [Update graph locks and thread safety](../../../how-to-guides/table-listeners-python.md#update-graph-locks-and-thread-safety).
+
+## Examples
+
+The following example creates a table and prints the name of its update graph.
 
 ```python order=:log
 from deephaven import empty_table
 
-source = empty_table(5).update(["IntCol = i", "StrCol = (IntCol > 2) ? `A` : `B`"])
+source = empty_table(5).update("IntCol = i")
 
 print(source.update_graph)
 ```
 
+The following example passes the table's update graph to [`shared_lock`](/core/pydoc/code/deephaven.update_graph.html#deephaven.update_graph.shared_lock) and checks which locks the current thread holds with [`has_exclusive_lock`](/core/pydoc/code/deephaven.update_graph.html#deephaven.update_graph.has_exclusive_lock) and [`has_shared_lock`](/core/pydoc/code/deephaven.update_graph.html#deephaven.update_graph.has_shared_lock). Console code already runs under the exclusive lock, so the first check prints `True` for the exclusive lock and `False` for the shared lock. The `with` block holds the shared lock only while its body runs, so the second check prints `True`.
+
+```python order=:log
+from deephaven import empty_table, update_graph
+
+source = empty_table(5).update("IntCol = i")
+ug = source.update_graph
+
+print(update_graph.has_exclusive_lock(ug), update_graph.has_shared_lock(ug))
+
+with update_graph.shared_lock(ug):
+    print(update_graph.has_shared_lock(ug))
+```
+
 ## Related documentation
 
+- [Access table metadata](../../../how-to-guides/metadata.md)
+- [Deephaven's live directed acyclic graph (DAG)](../../../conceptual/dag.md)
+- [`is_refreshing`](./is_refreshing.md)
+- [`PartitionedTable` metadata properties](../partitioned-tables/metadata-methods.md)
+- [`PartitionedTableProxy`](../partitioned-tables/proxy.md)
+- [Synchronization and locking](../../../conceptual/query-engine/engine-locking.md)
+- [Periodic update graph configuration](../../../conceptual/periodic-update-graph-configuration.md)
+- [Update graph locks and thread safety](../../../how-to-guides/table-listeners-python.md#update-graph-locks-and-thread-safety)
 - [Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.Table.update_graph)
+- [`deephaven.update_graph` Pydoc](/core/pydoc/code/deephaven.update_graph.html)
