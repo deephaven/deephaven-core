@@ -66,7 +66,7 @@ class RollupNodeOperationsRecorder extends BaseNodeOperationsRecorder<RollupTabl
             @Nullable final RollupNodeOperationsRecorder nodeOperations,
             @NotNull final Table input) {
         if (nodeOperations != null && !nodeOperations.getRecordedUpdateViews().isEmpty()) {
-            return input.updateView(nodeOperations.getRecordedUpdateViews());
+            return input.updateView(copyToApply(nodeOperations.getRecordedUpdateViews()));
         }
         return input;
     }
@@ -82,7 +82,7 @@ class RollupNodeOperationsRecorder extends BaseNodeOperationsRecorder<RollupTabl
         try (final SafeCloseable ignored = LivenessScopeStack.open()) {
             final Table emptyTable = new QueryTable(baseDefinition, RowSetFactory.empty().toTracking(),
                     NullValueColumnSource.createColumnSourceMap(baseDefinition));
-            return emptyTable.updateView(getRecordedUpdateViews()).getDefinition();
+            return emptyTable.updateView(copyToApply(getRecordedUpdateViews())).getDefinition();
         }
     }
 
