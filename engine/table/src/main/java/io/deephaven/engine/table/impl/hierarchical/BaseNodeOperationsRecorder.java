@@ -70,11 +70,23 @@ abstract class BaseNodeOperationsRecorder<TYPE> {
         return recordedAbsoluteViews;
     }
 
+    /**
+     * Copy recorded columns to apply them to a table. Applying a column binds it to that table's row set and column
+     * sources, and every node table and definition computation applies the same recorded columns, possibly on different
+     * threads, so each must bind its own copies. A copy keeps the original's compiled formula.
+     *
+     * @param columns the recorded columns
+     * @return copies of {@code columns}
+     */
+    static List<SelectColumn> copyToApply(@NotNull final Collection<? extends SelectColumn> columns) {
+        return columns.stream().map(SelectColumn::copy).collect(Collectors.toList());
+    }
+
     static Table applyFormats(
             @Nullable final BaseNodeOperationsRecorder<?> nodeOperations,
             @NotNull final Table input) {
         if (nodeOperations != null && !nodeOperations.getRecordedFormats().isEmpty()) {
-            return input.updateView(nodeOperations.getRecordedFormats());
+            return input.updateView(copyToApply(nodeOperations.getRecordedFormats()));
         }
         return input;
     }
@@ -83,7 +95,7 @@ abstract class BaseNodeOperationsRecorder<TYPE> {
         if (nodeOperations != null && !nodeOperations.getRecordedSorts().isEmpty()) {
             return (nodeOperations.getRecordedAbsoluteViews().isEmpty()
                     ? input
-                    : input.updateView(nodeOperations.getRecordedAbsoluteViews()))
+                    : input.updateView(copyToApply(nodeOperations.getRecordedAbsoluteViews())))
                     .sort(nodeOperations.getRecordedSorts());
         }
         // NB: We don't bother to drop the absolute columns; nothing gets to consume the output node tables directly.
@@ -106,7 +118,7 @@ abstract class BaseNodeOperationsRecorder<TYPE> {
             try (final SafeCloseable ignored = LivenessScopeStack.open()) {
                 final Table emptyTable = new QueryTable(initialDefinition, RowSetFactory.empty().toTracking(),
                         NullValueColumnSource.createColumnSourceMap(initialDefinition));
-                return resultDefinition = emptyTable.updateView(getRecordedFormats()).getDefinition();
+                return resultDefinition = emptyTable.updateView(copyToApply(getRecordedFormats())).getDefinition();
             }
         }
     }
@@ -271,7 +283,8 @@ abstract class BaseNodeOperationsRecorder<TYPE> {
                 }
                 final ColumnDefinition<Object> defToSort = getDefinition().getColumn(columnName);
                 final Class<Object> dataType = defToSort.getDataType();
-                if (!dataType.isPrimitive() && !Comparable.class.isAssignableFrom(dataType)) {
+                if (!dataType.isPrimitive() && !Comparable.class.isAssignableFrom(dataType)
+                        && ComparatorRegistry.INSTANCE.getComparator(dataType) == null) {
                     throw new NotSortableColumnException(columnName + " is not a sortable type: " + dataType);
                 }
             }

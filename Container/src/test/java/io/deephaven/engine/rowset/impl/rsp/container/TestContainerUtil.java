@@ -122,4 +122,29 @@ public class TestContainerUtil {
         Assert.assertEquals((short) -1, (short) 65535);
     }
 
+    @Test
+    public void testGallopRangeSearch() {
+        final java.util.Random random = new java.util.Random(0x6A110B);
+        for (int trial = 0; trial < 10_000; ++trial) {
+            final int begin = random.nextInt(1 << 16);
+            final int end = begin + random.nextInt((1 << 16) - begin + 1);
+            final int target = begin - 2 + random.nextInt(end - begin + 4);
+            final ContainerUtil.TargetComparator comp = value -> Integer.compare(target, value);
+            Assert.assertEquals(ContainerUtil.rangeSearch(begin, end, comp),
+                    ContainerUtil.gallopRangeSearch(begin, end, comp));
+        }
+    }
+
+    @Test
+    public void testGallopRangeSearchPastEndTakesTwoComparisons() {
+        for (final int target : new int[] {59_999, 60_000, 65_535}) {
+            final int[] comparisons = new int[1];
+            final ContainerUtil.TargetComparator comp = value -> {
+                ++comparisons[0];
+                return Integer.compare(target, value);
+            };
+            Assert.assertEquals(59_999, ContainerUtil.gallopRangeSearch(0, 60_000, comp));
+            Assert.assertEquals(2, comparisons[0]);
+        }
+    }
 }
