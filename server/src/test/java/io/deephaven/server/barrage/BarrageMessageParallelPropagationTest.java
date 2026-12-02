@@ -229,8 +229,8 @@ public class BarrageMessageParallelPropagationTest extends BarrageMessageRoundTr
         // small enough that the snapshot fits in the first growth round, which sends each subscriber one message
         final int size = (int) (BarrageUtil.MIN_SNAPSHOT_CELL_COUNT / columnInfo.length);
         final QueryTable sourceTable = getTable(size, random, columnInfo);
-        // queues every job and never starts one, as a pool whose threads are all busy does; the propagation job's
-        // thread then runs every queued write itself
+        // takes every job and never runs one, as a pool whose threads are all busy does; the propagation job's thread
+        // then withdraws each job and runs every write itself
         final Executor busyPool = runnable -> {
         };
         final BarrageMessageProducer producer = sourceTable.getResult(new BarrageMessageProducer.Operation(scheduler,

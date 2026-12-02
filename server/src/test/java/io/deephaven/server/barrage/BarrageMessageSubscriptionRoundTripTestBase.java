@@ -1008,6 +1008,50 @@ public abstract class BarrageMessageSubscriptionRoundTripTestBase extends Barrag
     }
 
     /**
+     * Subscriptions to an empty table plan a round with no position below the table's end: a full subscription, a
+     * forward viewport and a reverse viewport each receive an empty snapshot, then every row the table gains over the
+     * following cycles.
+     */
+    @Test
+    public void testSubscriptionsToAnEmptyTableReceiveTheRowsTheTableGains() {
+        final QueryTable sourceTable = TstUtils.testRefreshingTable(
+                RowSetFactory.empty().toTracking(), TableTools.intCol("intCol"));
+
+        final BitSet allCols = new BitSet();
+        allCols.set(0, sourceTable.numColumns());
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        final RemoteNugget nugget = new RemoteNugget(() -> sourceTable);
+        nugget.newClient(null, allCols, "full");
+        nugget.newClient(RowSetFactory.flat(10), allCols, "forward-viewport");
+        nugget.newClient(RowSetFactory.flat(10), allCols, true, "reverse-viewport");
+
+        flushProducerTable();
+        nugget.flushClientEvents();
+        updateGraph.runWithinUnitTestCycle(updateSourceCombiner::run);
+        nugget.validate("empty table");
+
+        final int rowsPerCycle = 7;
+        for (int cycle = 0; cycle < 3; ++cycle) {
+            final long firstKey = (long) cycle * rowsPerCycle;
+            final int[] values = new int[rowsPerCycle];
+            for (int ii = 0; ii < rowsPerCycle; ++ii) {
+                values[ii] = (int) firstKey + ii;
+            }
+            updateGraph.runWithinUnitTestCycle(() -> {
+                final RowSet added = RowSetFactory.fromRange(firstKey, firstKey + rowsPerCycle - 1);
+                TstUtils.addToTable(sourceTable, added, TableTools.intCol("intCol", values));
+                sourceTable.notifyListeners(new TableUpdateImpl(added, RowSetFactory.empty(), RowSetFactory.empty(),
+                        RowSetShiftData.EMPTY, ModifiedColumnSet.EMPTY));
+            });
+            flushProducerTable();
+            nugget.flushClientEvents();
+            updateGraph.runWithinUnitTestCycle(updateSourceCombiner::run);
+            nugget.validate("empty table after growth cycle " + cycle);
+        }
+    }
+
+    /**
      * A viewport request's rows count against the round's budget first. When a viewport larger than the budget takes
      * the whole budget, a full subscription growing in the same round receives only the rows the viewport took, and the
      * full subscription's other rows wait for later rounds.

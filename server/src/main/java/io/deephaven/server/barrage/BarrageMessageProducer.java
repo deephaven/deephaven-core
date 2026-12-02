@@ -2159,6 +2159,10 @@ public class BarrageMessageProducer extends LivenessArtifact
             final RowSetBuilderRandom viewportBuilder,
             final long lastPosition,
             final long maxPositions) {
+        // an empty table leaves no position to reserve below its end, and a spent cap leaves none to reserve at all
+        if (lastPosition < 0 || maxPositions <= 0) {
+            return 0;
+        }
         try (final WritableRowSet additional =
                 subscription.growingRemainingViewport.subSetByKeyRange(0, lastPosition)) {
             // shrink the set of new rows to <= `maxPositions` size
