@@ -63,7 +63,9 @@ import java.util.stream.IntStream;
  * {@link #generateKernelType}, and are selected by {@link LongMegaMergeKernel#makeContext}. A multi-column kernel
  * compares the first column, then each later column in turn on ties. Every multi-column shape is generated with the
  * same emitter and compiled on demand, as the multi-column timsort kernels are; the compiled kernels are cached by
- * class name.
+ * class name. {@code GenerateMegaMergeKernels} also pregenerates {@code IntObjectDescLongMegaMergeKernel} into this
+ * package as an exemplar of the multi-column kernels, for comparison with the single-column kernels; the engine
+ * compiles its own kernel for that shape.
  */
 public class MegaMergeKernelFactory {
     private static final String PACKAGE = "io.deephaven.engine.table.impl.sort.megamerge";
