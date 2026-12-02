@@ -75,7 +75,7 @@ class RollupNodeOperationsRecorder extends BaseNodeOperationsRecorder<RollupTabl
             @Nullable final RollupNodeOperationsRecorder nodeOperations,
             @NotNull final Table input) {
         if (nodeOperations != null && !nodeOperations.getRecordedUpdateViews().isEmpty()) {
-            return input.updateView(nodeOperations.getRecordedUpdateViews());
+            return input.updateView(copyToApply(nodeOperations.getRecordedUpdateViews()));
         }
         return input;
     }
@@ -92,7 +92,7 @@ class RollupNodeOperationsRecorder extends BaseNodeOperationsRecorder<RollupTabl
             return updateViewBaseDefinition;
         }
         try (final SafeCloseable ignored = LivenessScopeStack.open()) {
-            return TableTools.newTable(updateViewBaseDefinition).updateView(getRecordedUpdateViews())
+            return TableTools.newTable(updateViewBaseDefinition).updateView(copyToApply(getRecordedUpdateViews()))
                     .getDefinition();
         }
     }
@@ -106,10 +106,10 @@ class RollupNodeOperationsRecorder extends BaseNodeOperationsRecorder<RollupTabl
         // Apply the recorded update views and then the recorded formats, in the order applyNodeFormatsAndFilters uses
         try (final SafeCloseable ignored = LivenessScopeStack.open()) {
             final Table withUpdateViews =
-                    TableTools.newTable(getInitialDefinition()).updateView(getRecordedUpdateViews());
+                    TableTools.newTable(getInitialDefinition()).updateView(copyToApply(getRecordedUpdateViews()));
             return (getRecordedFormats().isEmpty()
                     ? withUpdateViews
-                    : withUpdateViews.updateView(getRecordedFormats())).getDefinition();
+                    : withUpdateViews.updateView(copyToApply(getRecordedFormats()))).getDefinition();
         }
     }
 
