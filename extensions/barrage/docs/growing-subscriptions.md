@@ -22,6 +22,11 @@ on the update graph stops ticking, not only the subscribed table. A large snapsh
 table is the most likely to fail concurrently and holds the lock the longest, so the producer caps
 the size of each snapshot.
 
+The cap is on the snapshot, the one step that can stall the rest of the engine, not on the rows the
+producer delivers. Writing a snapshot's rows to subscribers runs on the producer's propagation
+threads and never holds the update graph's lock, so delivery cannot stall the engine, and one
+snapshotted row may go to every subscription that needs the row.
+
 The two kinds of subscription pull against that cap in opposite directions:
 
 - **Viewport requests must be served as soon as possible.** A viewport usually backs a UI. When a
@@ -79,7 +84,8 @@ The two kinds of subscription pull against that cap in opposite directions:
   `max(1, clamp(snapshotTargetCellCount, minSnapshotCellCount, maxSnapshotCellCount) / C)`, where
   `C` is the number of columns the round's subscriptions ask for, at least 1. The producer tunes
   `snapshotTargetCellCount` after each snapshot that includes rows, toward
-  `BarrageUtil.targetSnapshotPercentage` of the update interval.
+  `BarrageUtil.targetSnapshotPercentage` of the update interval. `B` limits what a round
+  snapshots, never what the round delivers.
 - **`T`:** the table size when a round is planned, read from `parentTableSize` under the producer's
   lock.
 
@@ -110,9 +116,10 @@ round right after.
    nothing for full subscriptions. The positions at or past `T` hold no rows at planning and cost
    the full subscriptions nothing, but count against the request's own cap, so the rows the
    request's reservations snapshot stay within `B` however many rows the table gains before the
-   snapshot. The cap limits what a request reserves, not what the request receives: positions other
-   requests reserved come free, so a request can receive more than `B` rows in a round. When the
-   viewport requests together exceed `B`, the producer logs the overrun at debug level.
+   snapshot. The cap limits what a request reserves, the rows the request adds to the snapshot, not
+   what the request receives: positions other requests reserved cost the snapshot nothing more, so
+   a request can receive more than `B` rows in a round. When the viewport requests together exceed
+   `B`, the producer logs the overrun at debug level.
 3. **Growing full subscriptions.** While budget remains, each growing full subscription takes the
    positions already reserved, then reserves remaining positions below `T`, up to the budget left. A
    full subscription never reserves a position at or past `T`.
