@@ -747,7 +747,8 @@ public class SortHelpers {
      * The chunks are in row key order, and the chunk sorts and the merges are stable, so rows that tie on every column
      * remain in row key order.
      *
-     * @throws UnsupportedOperationException if a column's chunk type has no merge kernel
+     * @throws UnsupportedOperationException if a column's chunk type has no merge kernel, or the merge kernel for the
+     *         columns would have a method of more parameter slots than the JVM allows
      */
     @NotNull
     private static SortMapping doMegaSort(
@@ -762,6 +763,13 @@ public class SortHelpers {
         if (!MegaMergeKernelFactory.hasKernel(chunkTypes)) {
             throw new UnsupportedOperationException("Cannot sort more than " + megaSortSize
                     + " rows by columns of chunk types " + Arrays.toString(chunkTypes));
+        }
+        if (chunkTypes.length > 1) {
+            final int parameterSlots = MegaMergeKernelFactory.kernelParameterSlots(chunkTypes, order, comparators);
+            if (parameterSlots > MegaMergeKernelFactory.MAXIMUM_PARAMETER_SLOTS) {
+                throw new UnsupportedOperationException(
+                        "Cannot sort more than " + megaSortSize + " rows by " + chunkTypes.length + " columns");
+            }
         }
         final MultiColumnMegaMergeKernel<Values, RowKeys> mergeKernel =
                 MegaMergeKernelFactory.makeContext(chunkTypes, order, comparators);

@@ -13,6 +13,7 @@ import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.table.DataIndex;
 import io.deephaven.engine.table.DataIndexOptions;
+import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.impl.dataindex.AbstractDataIndex;
 import io.deephaven.engine.table.impl.indexer.DataIndexer;
@@ -832,6 +833,60 @@ public class MultiColumnSortTest {
         checkMegaSort(table, refreshing, asc("Pair"), asc("Coin"));
         checkMegaSort(table, refreshing, desc("Coin"), asc("Low"), asc("Pair"));
         checkMegaSort(table, refreshing, asc("Group"), desc("Coin"));
+    }
+
+    /**
+     * A table of the given number of long columns, L0 and onward, in which most rows tie on each column, so that
+     * comparisons reach the last columns; and the ascending sort specs of those columns.
+     */
+    private static QueryTable makeWideTable(final int columnCount, final int size, final boolean refreshing,
+            final SortSpec[] specs) {
+        final Random random = new Random(columnCount);
+        final ColumnHolder<?>[] columns = new ColumnHolder[columnCount];
+        for (int ci = 0; ci < columnCount; ++ci) {
+            final long[] values = new long[size];
+            for (int ii = 0; ii < size; ++ii) {
+                values[ii] = random.nextInt(40) == 0 ? 1 : 0;
+            }
+            columns[ci] = TableTools.longCol("L" + ci, values);
+            specs[ci] = asc("L" + ci);
+        }
+        return refreshing
+                ? TstUtils.testRefreshingTable(RowSetFactory.flat(size).toTracking(), columns)
+                : (QueryTable) TableTools.newTable(columns);
+    }
+
+    /**
+     * A mega sort by 63 long columns matches the sort of fewer than megaSortSize rows. A mega sort by 64 long columns
+     * fails with a message that states the number of rows and columns it cannot sort, but a blink table's sort by those
+     * columns, which compiles the merge kernel when it is created if it can, is created.
+     */
+    @Test
+    public void testMegaSortParameterLimit() {
+        final int size = 2000;
+        final SortSpec[] narrowSpecs = new SortSpec[63];
+        checkMegaSort(makeWideTable(63, size, false, narrowSpecs), makeWideTable(63, size, true, narrowSpecs),
+                narrowSpecs);
+
+        final SortSpec[] wideSpecs = new SortSpec[64];
+        final QueryTable wide = makeWideTable(64, size, false, wideSpecs);
+        final QueryTable blink = makeWideTable(64, 0, true, wideSpecs);
+        blink.setAttribute(Table.BLINK_TABLE_ATTRIBUTE, true);
+        final int oldMegaSortSize = SortHelpers.megaSortSize;
+        final int oldSortChunkSize = SortHelpers.sortChunkSize;
+        try {
+            SortHelpers.megaSortSize = TEST_MEGA_SORT_SIZE;
+            SortHelpers.sortChunkSize = TEST_SORT_CHUNK_SIZE;
+            final UnsupportedOperationException exception =
+                    assertThrows(UnsupportedOperationException.class, () -> wide.sort(wideSpecs));
+            assertEquals("Cannot sort more than 1000 rows by 64 columns", exception.getMessage());
+            final Table sortedBlink = ExecutionContext.getContext().getUpdateGraph().sharedLock()
+                    .computeLocked(() -> blink.sort(wideSpecs));
+            assertEquals(0, sortedBlink.size());
+        } finally {
+            SortHelpers.megaSortSize = oldMegaSortSize;
+            SortHelpers.sortChunkSize = oldSortChunkSize;
+        }
     }
 
     /**

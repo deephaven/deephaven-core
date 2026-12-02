@@ -85,6 +85,12 @@ public class MegaMergeKernelFactory {
             .addMember("value", "$S", "SameParameterValue")
             .build();
 
+    /**
+     * The JVM's limit on the parameter slots of a method. A long or double parameter takes two slots, and an instance
+     * method's receiver takes one.
+     */
+    public static final int MAXIMUM_PARAMETER_SLOTS = 255;
+
     /** Cached createContext methods of runtime-compiled kernels, keyed by kernel class name. */
     private static final Map<String, Method> COMPILED_KERNELS = new ConcurrentHashMap<>();
 
@@ -102,7 +108,8 @@ public class MegaMergeKernelFactory {
      * comparing the first column, then each later column in turn on ties. A single column uses the pregenerated kernel;
      * two or more columns use a generated kernel, compiled on demand.
      *
-     * @param chunkTypes the chunk type of each sort column; {@link #hasKernel} must accept them
+     * @param chunkTypes the chunk type of each sort column; {@link #hasKernel} must accept them, and a multi-column
+     *        kernel's methods must have at most {@link #MAXIMUM_PARAMETER_SLOTS} parameter slots
      * @param order the direction of each sort column
      * @param comparators the comparator of each sort column, or null for a column in its natural order; only an Object
      *        column may have a comparator
@@ -122,6 +129,8 @@ public class MegaMergeKernelFactory {
                     valuesToMerge) -> kernel.merge(destinationKeys, destinationValues[0], destinationOffset,
                             destinationSize, keysToMerge, valuesToMerge[0]);
         }
+        Assert.leq(kernelParameterSlots(chunkTypes, order, comparators), "kernelParameterSlots",
+                MAXIMUM_PARAMETER_SLOTS, "MAXIMUM_PARAMETER_SLOTS");
         final Method createContext = ensureCompiled(chunkTypes, order, comparatorColumns(comparators));
         try {
             if (Arrays.stream(comparators).allMatch(Objects::isNull)) {
@@ -159,13 +168,45 @@ public class MegaMergeKernelFactory {
      * Compile and cache the kernel that {@link #makeContext} uses for two or more columns of the given chunk types,
      * sort directions, and comparators, so that a later merge on a thread whose ExecutionContext cannot compile, an
      * update graph thread, finds it. Single-column kernels are pregenerated, and shapes that {@link #hasKernel} rejects
-     * have no kernel.
+     * or whose kernel's methods would have more than {@link #MAXIMUM_PARAMETER_SLOTS} parameter slots have no kernel.
      */
     public static void prepareKernel(final ChunkType[] chunkTypes, final SortingOrder[] order,
             @NotNull final Comparator[] comparators) {
-        if (chunkTypes.length > 1 && hasKernel(chunkTypes)) {
+        if (chunkTypes.length > 1 && hasKernel(chunkTypes)
+                && kernelParameterSlots(chunkTypes, order, comparators) <= MAXIMUM_PARAMETER_SLOTS) {
             ensureCompiled(chunkTypes, order, comparatorColumns(comparators));
         }
+    }
+
+    /**
+     * The most parameter slots of any method of the kernel for the given sort columns, which compiles only when this is
+     * at most {@link #MAXIMUM_PARAMETER_SLOTS}. A kernel's comparisons take each column's value of two rows, so a
+     * kernel of 64 long or double columns has a method of more than 255 slots.
+     *
+     * @param chunkTypes the chunk type of each sort column; {@link #hasKernel} must accept them
+     * @param order the direction of each sort column
+     * @param comparators the comparator of each sort column, or null for a column in its natural order
+     * @return the most parameter slots of any method of the kernel
+     */
+    public static int kernelParameterSlots(final ChunkType[] chunkTypes, final SortingOrder[] order,
+            @NotNull final Comparator[] comparators) {
+        return maximumParameterSlots(generateKernelType(chunkTypes, order, comparatorColumns(comparators), PACKAGE,
+                (javadoc, indent) -> javadoc));
+    }
+
+    private static int maximumParameterSlots(final TypeSpec type) {
+        int maximumSlots = 0;
+        for (final MethodSpec method : type.methodSpecs()) {
+            int slots = method.modifiers().contains(Modifier.STATIC) ? 0 : 1;
+            for (final ParameterSpec parameter : method.parameters()) {
+                slots += parameter.type().equals(TypeName.LONG) || parameter.type().equals(TypeName.DOUBLE) ? 2 : 1;
+            }
+            maximumSlots = Math.max(maximumSlots, slots);
+        }
+        for (final TypeSpec nested : type.typeSpecs()) {
+            maximumSlots = Math.max(maximumSlots, maximumParameterSlots(nested));
+        }
+        return maximumSlots;
     }
 
     /** Whether each sort column has a comparator. */
