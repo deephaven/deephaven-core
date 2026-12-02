@@ -2,8 +2,6 @@
 title: Create a hierarchical rollup table programmatically
 ---
 
-<!-- TODO: Link to the hierarchical tables concept guide when it exists (DOC-1977, https://deephaven.atlassian.net/browse/DOC-1977) -->
-
 This guide shows you how to create a hierarchical rollup table programmatically. To build one from the web UI instead, use [Rollup Rows](./user-interface/formatting-tables.md#rollup-rows).
 
 A rollup table combines Deephaven's [aggregations](../conceptual/aggregations.md) with a hierarchical structure. It groups rows at several levels, from a single group of all rows down to the most detailed grouping, and shows the aggregated values at each level. For example, the `insurance_rollup` table from the [Averages over static data](#averages-over-static-data) example groups data by `region` and then by `age`:
@@ -11,6 +9,8 @@ A rollup table combines Deephaven's [aggregations](../conceptual/aggregations.md
 ![A rollup table grouped by region and age](../assets/how-to/rollup-example.png)
 
 The web UI adds a `Group` column that shows the rollup table's hierarchy. Click the right-facing arrow in the `Group` column to expand a row, and the down-facing arrow to collapse it.
+
+For how rollup tables compare with tree tables, and how both behave with ticking data, see [Hierarchical tables](../conceptual/hierarchical-tables.md).
 
 Each level of a rollup table groups by fewer columns than the level below it. On each level, the grouping columns that level doesn't use show null values. For example, on the `region` rows of `insurance_rollup`, the `age` column is null.
 
@@ -176,6 +176,7 @@ As `source` ticks, `result` updates with it. New `Group` and `Subgroup` rows app
 ## Related documentation
 
 - [Aggregations in Deephaven](../conceptual/aggregations.md)
+- [Hierarchical tables](../conceptual/hierarchical-tables.md)
 - [Deephaven's table types](../conceptual/table-types.md)
 - [How to create a hierarchical tree table](./tree-table.md)
 - [Rollup Rows in the web UI](./user-interface/formatting-tables.md#rollup-rows)
