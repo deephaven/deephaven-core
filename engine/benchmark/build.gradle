@@ -95,6 +95,7 @@ createJmhTask('jmhRunAggregationKeyMatchFilter', 'AggregationKeyMatchFilterBench
 createJmhTask('jmhRunSparseStorage', 'SparseStorageBenchmark', [], '16g')
 createJmhTask('jmhRunSparseUpdate', ['SparseUpdateBenchmark', '-prof=gc'], [], '16g')
 createJmhTask('jmhRunSparseSmall', ['SparseSmallBenchmark', '-prof=gc'], [], '16g')
+createJmhTask('jmhRunMatchFastPath', 'MatchFastPathBenchmark', [], '12g')
 
 def createDeephavenTestExecTask = {
     taskName, mainClass -> tasks.create(taskName, JavaExec, { JavaExec task ->
