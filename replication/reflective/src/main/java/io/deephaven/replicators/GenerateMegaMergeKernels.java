@@ -17,8 +17,9 @@ import java.util.List;
 import static io.deephaven.replication.ReplicationUtils.replicatedDir;
 
 /**
- * Generates the MegaMerge kernels, which merge a sorted chunk into a sorted array source with a parallel array of row
- * keys, for each value type and sort direction, delegating to the MegaMergeKernelFactory emitter.
+ * Generates the single-column MegaMerge kernels, which merge a sorted chunk into a sorted array source with a parallel
+ * array of row keys, for each value type and sort direction, delegating to the MegaMergeKernelFactory emitter that also
+ * compiles the multi-column kernels on demand at runtime.
  *
  * <p>
  * The value types and their comparisons are those of the timsort kernels, so a MegaMerge kernel orders values exactly
@@ -37,8 +38,10 @@ public class GenerateMegaMergeKernels {
     public static void main(String[] args) throws IOException {
         for (final ChunkType chunkType : CHUNK_TYPES) {
             for (final SortingOrder order : SortingOrder.values()) {
-                writeFile(MegaMergeKernelFactory.generateKernelType(chunkType, order, PACKAGE,
-                        ReplicationUtils::wrapJavadoc), MegaMergeKernelFactory.kernelName(chunkType, order));
+                final ChunkType[] chunkTypes = {chunkType};
+                final SortingOrder[] orders = {order};
+                writeFile(MegaMergeKernelFactory.generateKernelType(chunkTypes, orders, PACKAGE,
+                        ReplicationUtils::wrapJavadoc), MegaMergeKernelFactory.kernelName(chunkTypes, orders));
             }
         }
     }

@@ -5,6 +5,7 @@ package io.deephaven.engine.table.impl;
 
 import io.deephaven.api.SortSpec;
 import io.deephaven.engine.context.ExecutionContext;
+import io.deephaven.engine.context.PoisonedQueryCompiler;
 import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.testutil.ControlledUpdateGraph;
 import io.deephaven.engine.table.ColumnSource;
@@ -15,6 +16,7 @@ import io.deephaven.engine.util.TableTools;
 import io.deephaven.engine.testutil.TstUtils;
 import io.deephaven.engine.testutil.junit4.EngineCleanup;
 import io.deephaven.test.types.OutOfBandTest;
+import io.deephaven.util.SafeCloseable;
 import io.deephaven.util.compare.ByteComparisons;
 import io.deephaven.util.datastructures.SizeException;
 import org.junit.Rule;
@@ -134,8 +136,8 @@ public class QueryTableHugeSortTest {
         try {
             SortHelpers.megaSortSize = 4;
             SortHelpers.sortChunkSize = 2;
-            checkBlinkSortCycles("A");
-            checkBlinkSortCycles("A", "B");
+            checkBlinkSortCycles(BLINK_CYCLE_SIZES, false, false, "A");
+            checkBlinkSortCycles(BLINK_CYCLE_SIZES, false, false, "A", "B");
         } finally {
             SortHelpers.megaSortSize = megaSortSize;
             SortHelpers.sortChunkSize = sortChunkSize;
@@ -143,19 +145,47 @@ public class QueryTableHugeSortTest {
     }
 
     /**
-     * Sort a blink table by sortColumns through cycles of several sizes, at least and below megaSortSize, and check
-     * each cycle's rows are its rows sorted by A, then B when sorting by both, then row key.
+     * A blink table sort by several columns compiles its merge kernel when it is created, so a cycle of at least
+     * megaSortSize rows (lowered here) sorts on a thread whose ExecutionContext cannot compile, as an update graph
+     * thread's cannot. The first cycle is smaller than megaSortSize, so the initial sort compiles nothing, and the sort
+     * is descending, a shape no other test compiles.
      */
-    private static void checkBlinkSortCycles(final String... sortColumns) {
+    @Test
+    public void testBlinkMegaSortUpdateWithoutCompiler() {
+        final int megaSortSize = SortHelpers.megaSortSize;
+        final int sortChunkSize = SortHelpers.sortChunkSize;
+        try {
+            SortHelpers.megaSortSize = 4;
+            SortHelpers.sortChunkSize = 2;
+            checkBlinkSortCycles(new int[] {2, 6, 3, 5}, true, true, "A", "B");
+        } finally {
+            SortHelpers.megaSortSize = megaSortSize;
+            SortHelpers.sortChunkSize = sortChunkSize;
+        }
+    }
+
+    /** Blink cycle sizes at least and below a megaSortSize of 4, in an order that alternates between the two. */
+    private static final int[] BLINK_CYCLE_SIZES = {6, 2, 5, 3, 7, 1, 4};
+
+    /**
+     * Sort a blink table by sortColumns through cycles of the given sizes, and check each cycle's rows are its rows
+     * sorted by A, then B when sorting by both, then row key.
+     *
+     * @param cycleSizes the number of rows of each cycle, the first being the initial rows of the table
+     * @param descending whether to sort each column in descending order
+     * @param updatesCannotCompile whether to run the update cycles in an ExecutionContext that cannot compile
+     */
+    private static void checkBlinkSortCycles(final int[] cycleSizes, final boolean descending,
+            final boolean updatesCannotCompile, final String... sortColumns) {
         final Random random = new Random(sortColumns.length);
-        final int[] cycleSizes = {6, 2, 5, 3, 7, 1, 4};
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         final int[][] firstCycle = randomBlinkCycle(random, cycleSizes[0]);
         final QueryTable source = TstUtils.testRefreshingTable(RowSetFactory.flat(cycleSizes[0]).toTracking(),
                 TableTools.intCol("A", firstCycle[0]), TableTools.intCol("B", firstCycle[1]));
         source.setAttribute(Table.BLINK_TABLE_ATTRIBUTE, true);
-        final Table sorted = updateGraph.sharedLock().computeLocked(() -> source.sort(sortColumns));
-        assertTableEquals(expectedBlinkSort(firstCycle, sortColumns.length), sorted);
+        final Table sorted = updateGraph.sharedLock().computeLocked(
+                () -> descending ? source.sortDescending(sortColumns) : source.sort(sortColumns));
+        assertTableEquals(expectedBlinkSort(firstCycle, sortColumns.length, descending), sorted);
 
         long firstKey = 0;
         for (int ci = 1; ci < cycleSizes.length; ++ci) {
@@ -165,14 +195,25 @@ public class QueryTableHugeSortTest {
             firstKey = removedLastKey + 1;
             final long addedFirstKey = firstKey;
             final long addedLastKey = firstKey + cycleSizes[ci] - 1;
-            updateGraph.runWithinUnitTestCycle(() -> {
-                TstUtils.removeRows(source, RowSetFactory.fromRange(removedFirstKey, removedLastKey));
-                TstUtils.addToTable(source, RowSetFactory.fromRange(addedFirstKey, addedLastKey),
-                        TableTools.intCol("A", cycle[0]), TableTools.intCol("B", cycle[1]));
-                source.notifyListeners(RowSetFactory.fromRange(addedFirstKey, addedLastKey),
-                        RowSetFactory.fromRange(removedFirstKey, removedLastKey), RowSetFactory.empty());
-            });
-            assertTableEquals(expectedBlinkSort(cycle, sortColumns.length), sorted);
+            final ExecutionContext updateContext = updatesCannotCompile
+                    ? ExecutionContext.newBuilder()
+                            .captureQueryLibrary()
+                            .captureQueryScope()
+                            .captureUpdateGraph()
+                            .setOperationInitializer(ExecutionContext.getContext().getOperationInitializer())
+                            .setQueryCompiler(PoisonedQueryCompiler.INSTANCE)
+                            .build()
+                    : ExecutionContext.getContext();
+            try (final SafeCloseable ignored = updateContext.open()) {
+                updateGraph.runWithinUnitTestCycle(() -> {
+                    TstUtils.removeRows(source, RowSetFactory.fromRange(removedFirstKey, removedLastKey));
+                    TstUtils.addToTable(source, RowSetFactory.fromRange(addedFirstKey, addedLastKey),
+                            TableTools.intCol("A", cycle[0]), TableTools.intCol("B", cycle[1]));
+                    source.notifyListeners(RowSetFactory.fromRange(addedFirstKey, addedLastKey),
+                            RowSetFactory.fromRange(removedFirstKey, removedLastKey), RowSetFactory.empty());
+                });
+            }
+            assertTableEquals(expectedBlinkSort(cycle, sortColumns.length, descending), sorted);
         }
     }
 
@@ -187,16 +228,19 @@ public class QueryTableHugeSortTest {
     }
 
     /**
-     * The rows of a blink cycle, in row key order, sorted by A, then by B when sortColumnCount is two, keeping tied
-     * rows in row key order.
+     * The rows of a blink cycle, in row key order, sorted by A, then by B when sortColumnCount is two, in descending
+     * order when descending is true, keeping tied rows in row key order.
      */
-    private static Table expectedBlinkSort(final int[][] cycle, final int sortColumnCount) {
+    private static Table expectedBlinkSort(final int[][] cycle, final int sortColumnCount, final boolean descending) {
         final List<Integer> order = new ArrayList<>();
         for (int ii = 0; ii < cycle[0].length; ++ii) {
             order.add(ii);
         }
-        final Comparator<Integer> byA = Comparator.comparingInt(row -> cycle[0][row]);
-        order.sort(sortColumnCount == 1 ? byA : byA.thenComparingInt(row -> cycle[1][row]));
+        final Comparator<Integer> ascendingA = Comparator.comparingInt(row -> cycle[0][row]);
+        final Comparator<Integer> ascendingB = Comparator.comparingInt(row -> cycle[1][row]);
+        final Comparator<Integer> byA = descending ? ascendingA.reversed() : ascendingA;
+        final Comparator<Integer> byB = descending ? ascendingB.reversed() : ascendingB;
+        order.sort(sortColumnCount == 1 ? byA : byA.thenComparing(byB));
         return TableTools.newTable(TableTools.intCol("A", order.stream().mapToInt(row -> cycle[0][row]).toArray()),
                 TableTools.intCol("B", order.stream().mapToInt(row -> cycle[1][row]).toArray()));
     }
