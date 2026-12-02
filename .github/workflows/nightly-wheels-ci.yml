@@ -81,10 +81,10 @@ jobs:
 
   publish:
     needs: build
-    # Set the NIGHTLY_WHEELS_GAR_REPOSITORY repository variable to the Artifact Registry
-    # repository name to start publishing. While it is empty, this job is skipped, and the run
-    # only builds and archives the wheels. Clearing it stops publishing without a revert PR.
-    if: ${{ vars.NIGHTLY_WHEELS_GAR_REPOSITORY != '' }}
+    # Set the NIGHTLY_WHEELS_ENABLED repository variable to 'true' to start publishing. Otherwise
+    # this job is skipped, and the run only builds and archives the wheels. Clearing it stops
+    # publishing without a revert PR.
+    if: ${{ vars.NIGHTLY_WHEELS_ENABLED == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -95,12 +95,12 @@ jobs:
     env:
       GAR_PROJECT: deephaven-testing
       GAR_LOCATION: us-central1
-      GAR_REPOSITORY: ${{ vars.NIGHTLY_WHEELS_GAR_REPOSITORY }}
+      GAR_REPOSITORY: dh-nightly-py-wheels
       # The Workload Identity Federation provider and the service account that can only upload to
       # the nightly wheel repository. GCP accepts tokens only from this workflow on main, for the
       # schedule and workflow_dispatch events.
-      GAR_WIF_PROVIDER: ${{ vars.NIGHTLY_WHEELS_GAR_WIF_PROVIDER }}
-      GAR_SERVICE_ACCOUNT: ${{ vars.NIGHTLY_WHEELS_GAR_SERVICE_ACCOUNT }}
+      GAR_WIF_PROVIDER: projects/249788155593/locations/global/workloadIdentityPools/gh-actions-public/providers/deephaven-core
+      GAR_SERVICE_ACCOUNT: dh-nightly-wheels-publisher@deephaven-testing.iam.gserviceaccount.com
     steps:
       - name: Download wheels
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -118,6 +118,8 @@ jobs:
           # Mint a short-lived OAuth access token directly, so twine needs neither the gcloud CLI
           # nor the Artifact Registry keyring backend. No credentials file is written to disk.
           token_format: access_token
+          # Matches the job timeout. The default is one hour.
+          access_token_lifetime: 600s
           create_credentials_file: false
 
       - name: Setup Python
