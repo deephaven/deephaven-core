@@ -10,7 +10,7 @@ import io.deephaven.api.util.NameValidator;
 import java.util.Objects;
 
 /**
- * A Pair of (Column name, Filter) for use with {@link Table#wouldMatch(String...)}.
+ * A pair of a result column name and a {@link Filter}, for use with {@link Table#wouldMatch(WouldMatchPair...)}.
  */
 public class WouldMatchPair {
 
@@ -20,7 +20,7 @@ public class WouldMatchPair {
     private final Filter filter;
 
     /**
-     * Create a SelectPair from a column name and expression.
+     * Create a WouldMatchPair from a column name and a filter expression string.
      *
      * @param columnName the name of the resultant column
      * @param expression the expression to populate the column
