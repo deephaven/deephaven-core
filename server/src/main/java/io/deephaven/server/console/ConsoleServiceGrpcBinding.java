@@ -38,7 +38,6 @@ public class ConsoleServiceGrpcBinding implements BindableService {
 
     @Override
     public ServerServiceDefinition bindService() {
-        // deephaven-core#3147: the web client asks for the console types before it logs in
         ServerServiceDefinition authIntercepted = ServiceAuthWiring.allowBeforeAuthentication(
                 authProvider.getConsoleServiceAuthWiring().intercept(delegate),
                 ConsoleServiceGrpc.getGetConsoleTypesMethod());
