@@ -49,7 +49,7 @@ tickerSorted = result.sort("Ticker")
 exchangeSorted = result.sort("Exchange")
 ```
 
-Columns computed in a derived table are not sortable, but a column that copies a sortable column is. In the following example, we add a computed `Total` column and a `TickerCopy` column with [`update`](../select/update.md), then sort by `TickerCopy`:
+Columns computed in a derived table are not sortable, but a column that copies a sortable column is. The following example adds a computed `Total` column and a `TickerCopy` column with [`update`](../select/update.md), then sort by `TickerCopy`:
 
 ```groovy test-set=1 order=derived,derivedSorted
 derived = result.update("Total = Price * 2", "TickerCopy = Ticker")

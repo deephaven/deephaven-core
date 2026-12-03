@@ -100,7 +100,7 @@ result = source.format_columns(
 )
 ```
 
-In the following example, we give the `Timestamp` column a date format that shows only the year, month, and day, and give column `B` a red background in the rows where `B` is greater than 2. Column `B` holds the row index from the [`ii`](../../query-language/variables/special-variables.md) special variable. Because [`bg`](../../../how-to-guides/format-columns.md#background-and-foreground-colors) returns a `long` formatting value, the other branch of the [ternary](../../../how-to-guides/ternary-if-how-to.md) is `bg(NO_FORMATTING)`.
+The following example gives the `Timestamp` column a date format that shows only the year, month, and day, and gives column `B` a red background in the rows where `B` is greater than 2. Column `B` holds the row index from the [`ii`](../../query-language/variables/special-variables.md) special variable. Because [`bg`](../../../how-to-guides/format-columns.md#background-and-foreground-colors) returns a `long` formatting value, the other branch of the [ternary](../../../how-to-guides/ternary-if-how-to.md) is `bg(NO_FORMATTING)`.
 
 ```python order=source,result
 from deephaven import empty_table

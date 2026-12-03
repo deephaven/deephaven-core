@@ -81,7 +81,7 @@ result = source.setLayoutHints(
 
 `result` holds the same data as `source`. Only its layout hints differ. When the UI displays `result`, it places columns `A` and `E` next to each other in the `Vowels` group.
 
-In the following example, we reuse `source` from the previous example and give each [column group](../../../how-to-guides/user-interface/formatting-tables.md#group-columns) a background color. The `Vowels` group uses a hex string, and a new `Numbers` group uses a [`Color`](/core/javadoc/io/deephaven/gui/color/Color.html) constant.
+The following example reuses `source` from the previous example and gives each [column group](../../../how-to-guides/user-interface/formatting-tables.md#group-columns) a background color. The `Vowels` group uses a hex string, and a new `Numbers` group uses a [`Color`](/core/javadoc/io/deephaven/gui/color/Color.html) constant.
 
 ```groovy test-set=1 order=resultColored
 import io.deephaven.engine.util.LayoutHintBuilder
@@ -97,7 +97,7 @@ resultColored = source.setLayoutHints(
 
 When the UI displays `resultColored`, it shows the `Vowels` group (`A` and `E`) with background `#00AAFF` and the `Numbers` group (`Even` and `Odd`) with a gold background ([`Color.GOLD`](./named-colors.md), `#FFD700`).
 
-In the following example, we reuse `source` from the first example and nest the `Vowels` group inside a `Letters` group. The inner group is defined with its own `columnGroup` call, and the outer group lists it by name.
+The following example reuses `source` from the first example and nests the `Vowels` group inside a `Letters` group. The inner group is defined with its own `columnGroup` call, and the outer group lists it by name.
 
 ```groovy test-set=1 order=resultNested
 import io.deephaven.engine.util.LayoutHintBuilder

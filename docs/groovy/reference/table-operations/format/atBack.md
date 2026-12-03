@@ -67,7 +67,7 @@ result = source.setLayoutHints(
 
 `result` holds the same data as `source`. Only its layout hints differ, so `Even` appears last only when the UI displays `result`.
 
-In the following example, we reuse `source` from the previous example. [`atFront`](./atFront.md) places `Even` at the front, and then `atBack` moves it to the back. The UI displays `B` and then `Even` as the last two columns, because it reverses the order of the back columns.
+The following example reuses `source` from the previous example. [`atFront`](./atFront.md) places `Even` at the front, and then `atBack` moves it to the back. The UI displays `B` and then `Even` as the last two columns, because it reverses the order of the back columns.
 
 ```groovy test-set=1 order=resultMoved default=resultMoved
 import io.deephaven.engine.util.LayoutHintBuilder
