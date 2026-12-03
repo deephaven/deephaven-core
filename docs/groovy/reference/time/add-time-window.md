@@ -6,7 +6,7 @@ The `addTimeWindow` method adds a Boolean column to the source table.
 
 - The Boolean column's value is `true` when the row's timestamp is less than `windowNanos` nanoseconds before the current time.
 - The value is `false` when the timestamp is `windowNanos` or more nanoseconds before the current time. A timestamp exactly `windowNanos` nanoseconds before the current time is outside the window.
-- Timestamps after the current time are inside the window.
+- When `windowNanos` is `0` or more, timestamps after the current time are inside the window. A negative `windowNanos` marks only the timestamps more than `-windowNanos` nanoseconds after the current time.
 - If the timestamp is null, the value is null.
 
 The resulting table adds a new row whenever the source table ticks, and modifies a row's value in the `result` column (from `true` to `false`) when it passes out of the window.

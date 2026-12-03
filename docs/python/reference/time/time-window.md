@@ -6,7 +6,7 @@ The `time_window` method creates a new table by applying a time window to the so
 
 - The Boolean column's value is `true` when the row's timestamp is less than `window` nanoseconds before the current time.
 - The value is `false` when the timestamp is `window` or more nanoseconds before the current time. A timestamp exactly `window` nanoseconds before the current time is outside the window.
-- Timestamps after the current time are inside the window.
+- When `window` is `0` or more, timestamps after the current time are inside the window. A negative `window` marks only the timestamps more than `-window` nanoseconds after the current time.
 - If the timestamp is null, the value is null.
 
 The resulting table adds a new row whenever the source table ticks, and modifies a row's value in the `result` column (from `true` to `false`) when it passes out of the window.

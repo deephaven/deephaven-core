@@ -19,9 +19,11 @@ def time_window(table: Table, ts_col: str, window: int, bool_col: str) -> Table:
 
     The value of the new Boolean column is true when the timestamp column value is less than the window before now, and
     false when it is the window or more before now; a timestamp exactly the window before now is outside the window.
-    Timestamps after now are inside the window, so a window of 0 marks the rows whose timestamps have not yet passed,
-    such as options that have not expired. If the timestamp column value is null, the Boolean column value will be null
-    as well. The result table ticks whenever the source table ticks, or modifies a row when it passes out of the window.
+    When the window is 0 or more, timestamps after now are inside the window, so a window of 0 marks the rows whose
+    timestamps have not yet passed, such as options that have not expired. A negative window marks only the rows whose
+    timestamps are more than its magnitude after now. If the timestamp column value is null, the Boolean column value
+    will be null as well. The result table ticks whenever the source table ticks, or modifies a row when it passes out
+    of the window.
 
     Args:
         table (Table): the source table

@@ -65,9 +65,10 @@ public class WindowCheck {
      * </p>
      *
      * <p>
-     * Timestamps after the current time are in the window. A windowNanos of zero therefore marks the rows whose
-     * timestamps have not yet passed, for example options that have not expired when the timestamp is the expiration
-     * time. A negative windowNanos marks the rows whose timestamps are more than -windowNanos after the current time.
+     * When windowNanos is zero or positive, timestamps after the current time are in the window. A windowNanos of zero
+     * therefore marks the rows whose timestamps have not yet passed, for example options that have not expired when the
+     * timestamp is the expiration time. A negative windowNanos marks only the rows whose timestamps are more than
+     * -windowNanos after the current time.
      * </p>
      *
      * <p>
