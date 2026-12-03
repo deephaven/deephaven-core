@@ -318,12 +318,10 @@ class SortOrderProvider(JObjectWrapper):
     Users can specify the sort order in multiple ways, such as by providing a sort ID or using the table's default sort
     order. This class consists of factory methods to create different sort order providers.
 
-    Deephaven sorts new data by the provided sort order with its own comparisons, which differ from the Iceberg
-    specification's for strings and floating point values. New data files declare the sort order in the Iceberg
-    metadata only where the two agree: every field of the sort order must be on a boolean, integer, date, time or
-    timestamp column, and use the identity transform, except that the last field may use any order preserving
-    transform, such as `day`. Otherwise new data files declare no sort order. Either way, Deephaven also records the
-    sort's leading column in its own metadata in each data file.
+    Deephaven sorts new data by the values of the sort order's source columns; transforms such as `day` are not
+    applied when sorting. New data files record the sort order in the Iceberg metadata only when every sort field is
+    on a boolean, integer, date, time, or timestamp column and uses the identity transform; the last field may use any
+    order-preserving transform, such as `day`. Otherwise, the files record no sort order.
     """
 
     j_object_type = _JSortOrderProvider
@@ -371,7 +369,7 @@ class SortOrderProvider(JObjectWrapper):
             sort_order_id (int): the id of the sort order to use.
 
         Returns:
-            the `.SortOrderProvider` object.
+            the `SortOrderProvider` object.
         """
         return cls(_JSortOrderProvider.fromSortId(sort_order_id))
 
@@ -397,6 +395,9 @@ class SortOrderProvider(JObjectWrapper):
         Returns a sort order provider configured to fail (or not) if the sort order cannot be applied to the tables
         being written. By default, all providers fail if the sort order cannot be applied.
 
+        This modifies the provider in place and returns it. Not supported on a provider created by `unsorted`, which
+        raises an error.
+
         Args:
             fail_on_unmapped: whether to fail if the sort order cannot be applied to the tables being written. If
                 `False` and the sort order cannot be applied, the tables will be written without sorting.
@@ -409,8 +410,8 @@ class SortOrderProvider(JObjectWrapper):
 
 class InferenceResolver(JObjectWrapper):
     """
-    This provides a set of inference options for use in :meth:`~IcebergTableAdapter.load_table`. This is useful when the
-    caller does not know the structure of the table to be loaded, and wants the resulting Deephaven Table definition
+    This provides a set of inference options for use in :meth:`~IcebergCatalogAdapter.load_table`. This is useful when
+    the caller does not know the structure of the table to be loaded, and wants the resulting Deephaven Table definition
     (and mapping to the Iceberg fields) to be inferred.
     """
 
@@ -449,8 +450,8 @@ class InferenceResolver(JObjectWrapper):
 
 class UnboundResolver(JObjectWrapper):
     """
-    This provides a set of resolver options for use in :meth:`~IcebergTableAdapter.load_table`. This is useful when the
-    caller knows the definition of the table they want to load, and can provide an explicit mapping between the
+    This provides a set of resolver options for use in :meth:`~IcebergCatalogAdapter.load_table`. This is useful when
+    the caller knows the definition of the table they want to load, and can provide an explicit mapping between the
     Deephaven columns and Iceberg fields.
     """
 
@@ -470,10 +471,10 @@ class UnboundResolver(JObjectWrapper):
             column_instructions (Mapping[str, int | str] | None): The map from Deephaven column names to
                 instructions for mapping to Iceberg columns. An int value will be treated as a schema field id, and a
                 str value will be treated as a schema field name. Any columns from table_definition not in this map will
-                be assumed as exact name matches for the fields in the Schema. Callers are encouraged to use schema
+                be assumed to be exact name matches for the fields in the Schema. Callers are encouraged to use schema
                 field ids as they will remain valid across Iceberg Schema evolution.
-            schema_provider (SchemaProvider | None): The Iceberg Schema to be used for inference. Defaults to
-                `None`, which means use the current schema from the Iceberg Table.
+            schema_provider (SchemaProvider | None): The Iceberg Schema to use when mapping the Deephaven columns to
+                Iceberg fields. Defaults to `None`, which means use the current schema from the Iceberg Table.
         """
         builder = _JUnboundResolver.builder()
         builder.definition(TableDefinition(table_definition).j_table_definition)
@@ -520,14 +521,16 @@ class TableParquetWriterOptions(JObjectWrapper):
 
         Args:
             table_definition: TableDefinitionLike: The table definition to use when writing Iceberg data files using
-                this writer instance. This definition can be used to skip some columns or add additional columns with
-                null values. The provided definition should have at least one column.
+                this writer instance. Every column must map to a field in the Iceberg schema; the definition may omit
+                optional fields, but must include required fields and every partition field as a partitioning column.
+                Tables written by the writer must have the same columns as the non-partitioning columns of this
+                definition. The definition must have at least one column.
             schema_provider: SchemaProvider | None: Used to extract a Schema from an Iceberg table. This schema will
                 be used in conjunction with the field_id_to_column_name to map Deephaven columns from table_definition
                 to Iceberg columns.
                 Defaults to `None`, which means use the current schema from the table.
-            field_id_to_column_name: dict[int, str] | None: A one-to-one map from Iceberg field IDs from the
-                schema_spec to Deephaven column names from the table_definition.
+            field_id_to_column_name: dict[int, str] | None: A one-to-one map from Iceberg field IDs in the schema
+                selected by schema_provider to Deephaven column names from the table_definition.
                 Defaults to `None`, which means map Iceberg columns to Deephaven columns using column names.
             compression_codec_name (str | None): The compression codec to use for writing the parquet file. Allowed
                 values include "UNCOMPRESSED", "SNAPPY", "GZIP", "LZO", "LZ4", "LZ4_RAW", "ZSTD", etc. Defaults to
@@ -538,8 +541,8 @@ class TableParquetWriterOptions(JObjectWrapper):
             maximum_dictionary_size (int | None): the maximum number of bytes the Parquet writer should add to the
                 dictionary before switching to non-dictionary encoding, never used for non-String columns. Defaults to
                 `None`, which means use 2^20 (1,048,576)
-            target_page_size (int | None): the target Parquet file page size in bytes, if not specified. Defaults to
-                `None`, which means use 2^20 bytes (1 MiB)
+            target_page_size (int | None): the target Parquet file page size in bytes; must be at least 2^11 bytes
+                (2 KiB). Defaults to `None`, which means use 2^16 bytes (64 KiB).
             sort_order_provider (SortOrderProvider | None): Specifies the sort order to use for sorting new data
                 when writing to an Iceberg table with this writer. The sort order is determined at the time the writer
                 is created and does not change if the table's sort order changes later. Defaults to `None`, which means
@@ -588,7 +591,9 @@ class TableParquetWriterOptions(JObjectWrapper):
             self._j_object = builder.build()
 
         except Exception as e:
-            raise DHError(e, "Failed to build Iceberg write instructions") from e
+            raise DHError(
+                e, "Failed to build Iceberg table Parquet writer options"
+            ) from e
 
     @property
     def j_object(self) -> jpy.JType:
@@ -638,7 +643,7 @@ class IcebergTable(Table):
 class IcebergTableWriter(JObjectWrapper):
     """
     `IcebergTableWriter` is responsible for writing Deephaven tables to an Iceberg table. Each
-    `IcebergTableWriter` instance associated with a single `IcebergTableAdapter` and can be used to
+    `IcebergTableWriter` instance is associated with a single `IcebergTableAdapter` and can be used to
     write multiple Deephaven tables to this Iceberg table.
     """
 
@@ -649,7 +654,7 @@ class IcebergTableWriter(JObjectWrapper):
 
     def append(self, instructions: IcebergWriteInstructions):
         """
-        Append the provided Deephaven tables as new partitions to the existing Iceberg table in a single snapshot.
+        Append the provided Deephaven tables as new data files to the existing Iceberg table in a single snapshot.
         Users can provide the tables using the :attr:`.IcebergWriteInstructions.tables` parameter and optionally provide the
         partition paths where each table will be written using the :attr:`.IcebergWriteInstructions.partition_paths`
         parameter.
@@ -669,7 +674,8 @@ class IcebergTableWriter(JObjectWrapper):
 class IcebergTableAdapter(JObjectWrapper):
     """
     `IcebergTableAdapter` provides an interface for interacting with Iceberg tables. It allows the user to list
-    snapshots, retrieve table definitions and reading Iceberg tables into Deephaven tables.
+    snapshots, retrieve the table definition, read the Iceberg table into a Deephaven table, and create writers that
+    write Deephaven tables to the Iceberg table.
     """
 
     j_object_type = _JIcebergTableAdapter or type(None)
@@ -780,7 +786,7 @@ class IcebergTableAdapter(JObjectWrapper):
 class IcebergCatalogAdapter(JObjectWrapper):
     """
     `IcebergCatalogAdapter` provides an interface for interacting with Iceberg catalogs. It allows listing
-    namespaces, tables and snapshots, as well as reading Iceberg tables into Deephaven tables.
+    namespaces and tables, loading Iceberg tables, and creating new Iceberg tables.
 
     Can be used as a context manager:
     ```
@@ -803,7 +809,7 @@ class IcebergCatalogAdapter(JObjectWrapper):
     def namespaces(self, namespace: str | None = None) -> Table:
         """
         Returns information on the namespaces in the catalog as a Deephaven table. If a namespace is specified, the
-        tables in that namespace are listed; otherwise the top-level namespaces are listed.
+        namespaces within that namespace are listed; otherwise the top-level namespaces are listed.
 
         Args:
             namespace (str | None): the higher-level namespace from which to list namespaces; if omitted, the
@@ -844,7 +850,7 @@ class IcebergCatalogAdapter(JObjectWrapper):
                 InferenceResolver with all the default options.
 
         Returns:
-            Table: the table read from the catalog.
+            IcebergTableAdapter: the table adapter for the Iceberg table read from the catalog.
         """
         builder = _JLoadTableOptions.builder()
         builder.id(table_identifier)
@@ -873,6 +879,9 @@ class IcebergCatalogAdapter(JObjectWrapper):
         )
 
     def close(self):
+        """
+        Closes the underlying Iceberg catalog if it supports closing; otherwise does nothing.
+        """
         return self.j_object.close()
 
     @property
@@ -903,10 +912,10 @@ def adapter_s3_rest(
             picked by the AWS SDK from 'aws.region' system property, "AWS_REGION" environment variable, the
             {user.home}/.aws/credentials or {user.home}/.aws/config files, or from EC2 metadata service, if running in
             EC2.
-        access_key_id (str | None): the access key for reading files. Both access key and secret access key must be
-            provided to use static credentials, else default credentials will be used.
-        secret_access_key (str | None): the secret access key for reading files. Both access key and secret key
-            must be provided to use static credentials, else default credentials will be used.
+        access_key_id (str | None): the access key for reading and writing files. Both access key and secret access
+            key must be provided to use static credentials, else default credentials will be used.
+        secret_access_key (str | None): the secret access key for reading and writing files. Both access key and
+            secret key must be provided to use static credentials, else default credentials will be used.
         end_point_override (str | None): the S3 endpoint to connect to. Callers connecting to AWS do not typically
             need to set this; it is most useful when connecting to non-AWS, S3-compatible APIs.
 
@@ -947,7 +956,7 @@ def adapter_aws_glue(
     Create a catalog adapter using an AWS Glue catalog.
 
     Args:
-        catalog_uri (str): the URI of the REST catalog.
+        catalog_uri (str): the URI of the AWS Glue catalog.
         warehouse_location (str): the location of the warehouse.
         name (str | None): a descriptive name of the catalog; if omitted the catalog name is inferred from the
             catalog URI.
@@ -987,14 +996,15 @@ def adapter(
     - `catalog-impl` or `type` - the Java catalog implementation to use. When providing `catalog-impl`, the
             implementing Java class should be provided (e.g. `org.apache.iceberg.rest.RESTCatalog` or
             `org.apache.iceberg.aws.glue.GlueCatalog`). Choices for `type` include `hive`, `hadoop`, `rest`, `glue`,
-            `nessie`, `jdbc`.
+            `nessie`, `jdbc`, and `bigquery`.
 
     To ensure consistent behavior across Iceberg-managed and Deephaven-managed AWS clients, it's recommended to use the
     `s3_instructions` parameter to specify AWS/S3 connectivity details. This approach offers a high degree of parity in
     construction logic.
 
     For complex use cases, consider using S3 Instruction profiles, which provide extensive configuration options. When
-    set, these instructions are automatically included in the :meth:`.IcebergReadInstructions.__init__` `data_instructions`.
+    set, these instructions are used for reading and writing data files whenever `data_instructions` is not set on the
+    read (:meth:`.IcebergTableAdapter.table`) or write (:class:`.TableParquetWriterOptions`) call.
 
     If you prefer to use Iceberg's native AWS properties, Deephaven will attempt to infer the necessary construction
     logic. However, in advanced scenarios, there might be discrepancies between the two clients, potentially leading to
@@ -1052,9 +1062,9 @@ def adapter(
         s3_instructions (s3.S3Instructions | None): the S3 instructions to use for configuring the Deephaven managed
             AWS clients. If not provided, the catalog will internally use the Iceberg-managed AWS clients configured
             using the provided `properties`.
-        enable_property_injection (bool): whether to enable Deephaven’s automatic injection of additional properties
-            that work around upstream issues and supply defaults needed for Deephaven’s Iceberg usage. The injection is
-            strictly additive—any keys already present in `properties` are left unchanged. When set to `False` (not
+        enable_property_injection (bool): whether to enable Deephaven's automatic injection of additional properties
+            that work around upstream issues and supply defaults needed for Deephaven's Iceberg usage. The injection is
+            strictly additive; any keys already present in `properties` are left unchanged. When set to `False` (not
             recommended), the property map is forwarded exactly as supplied, with no automatic additions. Defaults to
             `True`.
 
