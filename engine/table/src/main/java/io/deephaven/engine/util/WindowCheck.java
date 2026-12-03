@@ -1056,8 +1056,9 @@ public class WindowCheck {
         private boolean computeInWindowUnsafe(long tableNanos, long time) {
             final long elapsed = time - tableNanos;
             if (((time ^ tableNanos) & (time ^ elapsed)) < 0) {
-                // the subtraction overflowed: the elapsed time exceeds Long.MAX_VALUE, which no window reaches, when
-                // the time is nonnegative, and is below Long.MIN_VALUE, which every window exceeds, when it is negative
+                // time - tableNanos overflowed, so the elapsed time does not fit in a long:
+                // - time >= 0: the elapsed time is above Long.MAX_VALUE, so the timestamp is outside any window
+                // - time < 0: the elapsed time is below Long.MIN_VALUE, so the timestamp is inside any window
                 return time < 0;
             }
             return elapsed < windowNanos;
