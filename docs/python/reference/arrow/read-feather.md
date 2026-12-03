@@ -2,7 +2,7 @@
 title: read_feather
 ---
 
-`read_feather` reads a Feather file into a Deephaven table.
+`read_feather` reads an Arrow Feather file into a Deephaven table.
 
 ## Syntax
 
@@ -15,7 +15,7 @@ read_feather(path: str) -> Table
 <ParamTable>
 <Param name="path" type="str">
 
-The file path.
+The path to the Feather file on the Deephaven server's file system.
 
 </Param>
 </ParamTable>
@@ -38,6 +38,7 @@ source = dharrow.read_feather("/data/examples/Iris/feather/Iris.feather")
 
 ## Related documentation
 
+- [Deephaven and PyArrow](../../how-to-guides/pyarrow.md)
 - [`to_arrow`](./to-arrow.md)
 - [`to_table`](./to-table.md)
 - [Pydoc](/core/pydoc/code/deephaven.arrow.html#deephaven.arrow.read_feather)
