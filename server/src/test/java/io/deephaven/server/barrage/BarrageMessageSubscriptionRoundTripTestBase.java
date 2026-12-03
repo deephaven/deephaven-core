@@ -69,6 +69,7 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
@@ -1300,6 +1301,11 @@ public abstract class BarrageMessageSubscriptionRoundTripTestBase extends Barrag
      * viewport subscription is removed during the second round, which puts the late subscription ahead of the early
      * subscription for the third round. The early subscription must gain rows in every round until the early
      * subscription holds every row.
+     *
+     * <p>
+     * Each round's snapshot takes twice the producer's target snapshot time, which holds the budget at its minimum. The
+     * producer otherwise raises the budget after the first round, and a large enough budget completes both full
+     * subscriptions in the second round, before the removal reorders them.
      */
     @Test
     public void testNearestCompleteFullSubscriptionGrowsFirst() {
@@ -1327,7 +1333,14 @@ public abstract class BarrageMessageSubscriptionRoundTripTestBase extends Barrag
                 earlyRowsBeforeRound.add(earlyRows.size());
             }
         };
+        // the hook runs inside the snapshot's timed span, so a slow hook makes every snapshot look slow
+        final long slowSnapshotNanos =
+                2 * BarrageUtil.targetSnapshotTime(ExecutionContext.getContext().getUpdateGraph());
         nugget.barrageMessageProducer.setOnGetSnapshot(() -> {
+            final long deadline = System.nanoTime() + slowSnapshotNanos;
+            for (long left = slowSnapshotNanos; left > 0; left = deadline - System.nanoTime()) {
+                LockSupport.parkNanos(left);
+            }
             recordEarlyRows.run();
             if (earlyRowsBeforeRound.size() == 1) {
                 lateClientHolder.setValue(nugget.newClient(null, allCols, "late-full"));
@@ -1341,6 +1354,9 @@ public abstract class BarrageMessageSubscriptionRoundTripTestBase extends Barrag
         assertTrue("expected the viewport subscription to be removed", viewportClient.dummyObserver.completed);
         // and after the last round
         recordEarlyRows.run();
+        assertTrue("expected the early subscription to be incomplete when the reordered third round began, rows "
+                + "before each round: " + earlyRowsBeforeRound,
+                earlyRowsBeforeRound.size() > 3 && earlyRowsBeforeRound.get(2) < size);
 
         for (int round = 1; round < earlyRowsBeforeRound.size(); ++round) {
             final long before = earlyRowsBeforeRound.get(round - 1);
