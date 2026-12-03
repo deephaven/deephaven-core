@@ -5,10 +5,10 @@ title: IcebergReadInstructions
 The `IcebergReadInstructions` class holds instructions for reading Iceberg tables into Deephaven: special instructions for loading files from cloud storage, the update mode, the snapshot to read, and whether to ignore resolving errors.
 
 > [!IMPORTANT]
-> The following parts of the `IcebergReadInstructions` API are deprecated:
+> The following parameters are deprecated. The methods themselves are not.
 >
-> - **[`IcebergTableAdapter.table`](./iceberg-table-adapter.md):** Pass `snapshot_id`, `update_mode`, `data_instructions`, and `ignore_resolving_errors` to `table` directly. If any of them has a non-default value, `table` ignores the `instructions` argument.
-> - **[`IcebergTableAdapter.definition`](./iceberg-table-adapter.md):** The `instructions` parameter has no effect.
+> - **The `instructions` parameter of [`IcebergTableAdapter.table`](./iceberg-table-adapter.md):** Pass `snapshot_id`, `update_mode`, `data_instructions`, and `ignore_resolving_errors` to `table` directly. If any of them has a non-default value, `table` ignores the `instructions` argument.
+> - **The `instructions` parameter of [`IcebergTableAdapter.definition`](./iceberg-table-adapter.md):** This parameter has no effect.
 > - **The `table_definition` and `column_renames` parameters:** These have no effect. A non-empty value only emits a `DeprecationWarning`. To choose columns, set their types, or map Deephaven column names to Iceberg fields, pass an [`UnboundResolver`](./unbound-resolver.md) to [`IcebergCatalogAdapter.load_table`](./iceberg-catalog-adapter.md).
 >
 > No other Python API accepts an `IcebergReadInstructions` object.
