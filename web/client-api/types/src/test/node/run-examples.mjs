@@ -14,6 +14,8 @@ from deephaven import empty_table
 source = empty_table(10).update(["X = i", "Key = i"])
 left = empty_table(10).update(["Key = i % 3", "Ts = i", "L = i * 10"])
 right = empty_table(3).update(["Key = i", "Ts = i", "Value = i * 100"])
+formatted = empty_table(5).update(["Sym = i % 2 == 0 ? \`AAPL\` : \`MSFT\`", "Price = i * 1.5"]).format_columns([
+    "Price = Decimal(\`#,##0.00\`)", "Price = Price > 3 ? RED : NO_FORMATTING", "Sym = bgfg(BLUE, WHITE)"])
 `;
 // Called by another example with a table it lends, not on its own
 const SKIPPED = new Set(["readTable"]);

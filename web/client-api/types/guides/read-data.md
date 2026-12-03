@@ -18,6 +18,10 @@ offers three ways to read:
 {@link dh.ResolvedTable.createSnapshot | createSnapshot} takes {@link dh.SnapshotOptions} specifying the rows and
 columns, and resolves to a {@link dh.TableData} of their current values.
 
+This example reads five rows of one column from a snapshot, first row by row, then by index within the snapshot:
+
+{@includeCode ../examples/use-cases.ts#readSnapshot}
+
 ## Viewport subscriptions
 
 {@link dh.ResolvedTable.createViewportSubscription | createViewportSubscription} takes
@@ -25,12 +29,22 @@ columns, and resolves to a {@link dh.TableData} of their current values.
 event with a {@link dh.ViewportData} for the rows in view when they first arrive and each time they change. The visible
 window can be moved with {@link dh.TableViewportSubscription.update | update}.
 
+This example subscribes to the first ten rows of a ticking table, prints them when they arrive, then moves the window to
+the next ten rows:
+
+{@includeCode ../examples/use-cases.ts#readViewport}
+
 ## Full-table subscriptions
 
 {@link dh.ResolvedTable.createSubscription | createSubscription} takes {@link dh.SubscriptionOptions} and returns a
 {@link dh.TableSubscription}, which fires an `"updated"` event with a {@link dh.SubscriptionTableData} listing the rows
 added, removed, and modified. Neither subscription type has a constant for the event's name yet, so listen for the
 string `"updated"`.
+
+This example subscribes to a ticking table and prints the rows added by each of its first three updates, reading each
+row by its row key:
+
+{@includeCode ../examples/use-cases.ts#readFullTable}
 
 ## Reading table data
 
@@ -40,6 +54,11 @@ on where the data came from. A snapshot or a viewport is indexed from 0 within t
 listed in {@link dh.SubscriptionTableData.fullIndex | fullIndex} and the {@link dh.SubscriptionTableData.added | added}
 and {@link dh.SubscriptionTableData.modified | modified} sets. Deephaven tables are columnar on the server, over the
 wire, and on the client, so reading large tables by column is often more efficient than reading by row.
+
+This example reads a server table named `formatted` column by column, collecting each column's values and formats, and
+passes them to a stand-in for a grid library:
+
+{@includeCode ../examples/use-cases.ts#readTableData}
 
 ## Ticking tables
 

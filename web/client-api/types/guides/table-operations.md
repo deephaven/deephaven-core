@@ -195,9 +195,10 @@ signal in its {@link dh.ResolveOptions}.
 ## Reading results
 
 {@link dh.ResolvedTable.createViewportSubscription | createViewportSubscription} reads a window of rows as they change;
-[Reading data](read-data.md) covers the other ways.
+[Reading data](read-data.md) covers the other ways. This example subscribes to the first ten rows of a ticking table,
+prints them when they arrive, then moves the window to the next ten rows:
 
-{@includeCode ../examples/use-cases.ts#viewport}
+{@includeCode ../examples/use-cases.ts#readViewport}
 
 A function lent a {@link dh.ResolvedTable} reads it and closes only what it made.
 

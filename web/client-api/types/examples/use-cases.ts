@@ -332,15 +332,129 @@ async function mutableTable() {
 }
 // #endregion mutableTable
 
-// #region viewport
-// Data access on a resolved chain result, viewport style
-async function viewport() {
-    const t = await session.timeTable(1e9).update(["X = i"]);
-    const sub = t.createViewportSubscription({ rows: { first: 0, last: 9 }, columns: ["X"] });
+// #region readSnapshot
+async function readSnapshot() {
+    const t = await session.emptyTable(100).update(["X = i", "Square = X * X"]);
+    const square = t.findColumn("Square");
+    const data = await t.createSnapshot({ rows: { first: 10, last: 14 }, columns: [square] });
+    for (const row of data.rows) {
+        console.log(row.get(square));
+    }
+    // Indexed from 0 within the rows returned, so index 0 is table row 10
+    console.log(data.getData(0, square));
+    t.close();
+}
+// Prints 100, 121, 144, 169, and 196, then 100 again
+// #endregion readSnapshot
+
+// #region readViewport
+async function readViewport() {
+    // A row every 100 ms, starting 3 seconds ago, so the table starts with about 30 rows
+    const start = dh.DateWrapper.ofJsDate(new Date(Date.now() - 3000));
+    const t = await session.timeTable(1e8, start).update(["X = i"]);
+    const x = t.findColumn("X");
+    const sub = t.createViewportSubscription({ rows: { first: 0, last: 9 }, columns: [x] });
+    // Each event carries the rows in view; offset is the table position of the first one
+    const first = await sub.nextEvent<dh.ViewportData>("updated", 5000);
+    console.log(first.detail.offset, first.detail.rows.map(row => row.get(x)));
+    // Move the window, and wait for the event with the new rows
+    sub.update({ rows: { first: 10, last: 19 }, columns: [x] });
+    let moved = first;
+    while (moved.detail.offset !== 10) {
+        moved = await sub.nextEvent<dh.ViewportData>("updated", 5000);
+    }
+    console.log(moved.detail.offset, moved.detail.rows.map(row => row.get(x)));
     sub.close();
     t.close();
 }
-// #endregion viewport
+// Prints 0 and the values 0 to 9, then 10 and the values 10 to 19
+// #endregion readViewport
+
+// #region readTableData
+async function readTableData() {
+    // A stand-in for a grid or chart library that takes one column at a time
+    type Cell = { text: string, color?: string | null, backgroundColor?: string | null };
+    function showColumn(name: string, cells: Cell[]) {
+        console.log(name, cells);
+    }
+
+    const t = await (session.getObject({ type: "Table", name: "formatted" }) as dh.PendingTable<dh.Table>);
+    const data = await t.createSnapshot({ rows: { first: 0, last: t.size - 1 }, columns: t.columns });
+    // Column by column, the way the data is stored and sent
+    for (const column of data.columns) {
+        const toText = textFormatter(column);
+        const cells: Cell[] = [];
+        for (let i = 0; i < data.rows.length; i++) {
+            // A Format may be reused for the next cell, so copy what is needed from it now
+            const format = data.getFormat(i, column);
+            cells.push({
+                text: toText(data.getData(i, column), format.formatString),
+                color: format.color,
+                backgroundColor: format.backgroundColor,
+            });
+        }
+        showColumn(column.name, cells);
+    }
+    t.close();
+}
+
+// A format string's syntax depends on the column's type, so pick the formatter once per column
+function textFormatter(column: dh.Column): (value: unknown, formatString?: string | null) => string {
+    switch (column.type) {
+        case "java.time.Instant":
+        case "java.time.ZonedDateTime":
+            return (value, formatString) =>
+                value == null || formatString == null
+                    ? String(value)
+                    : dh.i18n.DateTimeFormat.format(formatString, value);
+        case "int":
+        case "long":
+        case "double":
+        case "float":
+        case "short":
+        case "byte":
+        case "java.math.BigDecimal":
+        case "java.math.BigInteger":
+            return (value, formatString) =>
+                value == null || formatString == null
+                    ? String(value)
+                    : dh.i18n.NumberFormat.format(formatString, value as number);
+        default:
+            return value => String(value);
+    }
+}
+// Prints Sym's cells in white on blue, then Price's as text such as "1.50", red where the price is over 3
+// #endregion readTableData
+
+// #region readFullTable
+async function readFullTable() {
+    // A row every 100 ms, starting 3 seconds ago, so the table starts with about 30 rows
+    const start = dh.DateWrapper.ofJsDate(new Date(Date.now() - 3000));
+    const t = await session.timeTable(1e8, start).update(["X = i"]);
+    const x = t.findColumn("X");
+    const sub = t.createSubscription({ columns: [x] });
+    const updates: Promise<void> = new Promise(resolve => {
+        let count = 0;
+        sub.addEventListener<dh.SubscriptionTableData>("updated", e => {
+            const data = e.detail;
+            // added, removed, and modified list row keys, and the data is read by row key
+            const values: unknown[] = [];
+            const added = data.added.iterator();
+            for (let next = added.next(); !next.done; next = added.next()) {
+                values.push(data.getData(next.value, x));
+            }
+            console.log(`added ${values.join(", ")}; ${data.fullIndex.size} rows in all`);
+            if (++count === 3) {
+                resolve();
+            }
+        });
+    });
+    await updates;
+    sub.close();
+    t.close();
+}
+// Prints the rows the table starts with, then the rows each of the next two updates adds, and the size after each
+// #endregion readFullTable
 
 // #region selectColumns
 async function selectColumns() {
