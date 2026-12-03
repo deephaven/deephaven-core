@@ -123,10 +123,10 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
             // first to need it, on an update graph thread that cannot compile. This is required even when this sort
             // has a data index: the index accelerates the initial sort, but the listener's incremental sorts of
             // added and modified rows do not use it. For an initially empty table (a refreshing blink table, for
-            // instance) the listener is always first. A data index on the first column alone sorts the rows of each
+            // instance) the listener is always first. A data index on the leading sort columns sorts the rows of each
             // of its groups by the remaining columns, with their own kernel.
             SortHelpers.prepareSortKernel(sortOrder, sortColumns, comparators, comparatorsRespectEquality,
-                    dataIndex != null && dataIndex.keyColumnNames().size() == 1);
+                    dataIndex == null ? 0 : dataIndex.keyColumnNames().size());
         }
     }
 
@@ -154,28 +154,33 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
 
     /**
      * Returns the optimal data index for the supplied table, or null if no index is available. The sort drops constant
-     * columns, so the index is chosen from the remaining columns: the ideal index contains all of them, but an index on
-     * the first of them is still useful. The sort uses an index only when the comparator of each of its columns
-     * respects equality, since an index group holds equal values while a comparator may order unequal values as ties.
-     * An index table is an aggregation keyed by the indexed columns, and an aggregation cannot key on an array, so no
-     * index on an array column is chosen.
+     * columns, so the index is chosen from the remaining columns: the ideal index contains all of them, and otherwise
+     * the index on the most leading columns is chosen, since the sort orders its groups and sorts the rows of each
+     * group by the columns after them. An index whose table is already computed and whose groups are too small for the
+     * sort to use is passed over for an index on fewer leading columns, whose groups are larger; an index whose table
+     * is not yet computed is chosen without computing it. The sort uses an index only when the comparator of each of
+     * its columns respects equality, since an index group holds equal values while a comparator may order unequal
+     * values as ties. An index table is an aggregation keyed by the indexed columns, and an aggregation cannot key on
+     * an array, so no index on an array column is chosen.
      */
     @Nullable
     private DataIndex optimalIndex(final Table inputTable) {
         final int[] effectiveColumns = SortHelpers.effectiveSortColumns(sortColumns, comparatorsRespectEquality);
         final IntPredicate usableIndexKey =
                 ii -> comparatorsRespectEquality[ii] && !sortColumns[ii].getType().isArray();
-        if (effectiveColumns.length == 0 || !usableIndexKey.test(effectiveColumns[0])) {
-            return null;
+        int usableColumns = 0;
+        while (usableColumns < effectiveColumns.length && usableIndexKey.test(effectiveColumns[usableColumns])) {
+            ++usableColumns;
         }
-        if (Arrays.stream(effectiveColumns).allMatch(usableIndexKey)) {
-            final DataIndex full = DataIndexer.getDataIndex(inputTable,
-                    Arrays.stream(effectiveColumns).mapToObj(ii -> sortColumnNames[ii]).toArray(String[]::new));
-            if (full != null) {
-                return full;
+        for (int indexedColumns = usableColumns; indexedColumns > 0; --indexedColumns) {
+            final DataIndex dataIndex = DataIndexer.getDataIndex(inputTable, Arrays.stream(effectiveColumns, 0,
+                    indexedColumns).mapToObj(ii -> sortColumnNames[ii]).toArray(String[]::new));
+            if (dataIndex != null && (!dataIndex.tableIsCached()
+                    || SortHelpers.indexGroupsLargeEnough(dataIndex.table().size(), inputTable.size()))) {
+                return dataIndex;
             }
         }
-        return DataIndexer.getDataIndex(inputTable, sortColumnNames[effectiveColumns[0]]);
+        return null;
     }
 
     private static boolean alreadySorted(final QueryTable parent, @NotNull final SortHelpers.SortMapping sortedKeys) {

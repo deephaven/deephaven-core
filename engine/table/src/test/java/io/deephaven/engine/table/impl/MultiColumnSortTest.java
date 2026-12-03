@@ -735,10 +735,11 @@ public class MultiColumnSortTest {
 
     /**
      * Sort with the generated kernel and no index, then check that the other paths give the same result: the
-     * one-column-at-a-time path with and without the index on the first column, the generated kernel with that index
-     * present but its groups below the minimum size, and the index groups sorted by the remaining columns.
+     * one-column-at-a-time path with and without the index, which uses an index on the first column alone, the
+     * generated kernel with the index present but its groups below the minimum size, and the index groups sorted by the
+     * remaining columns.
      */
-    private static void checkFirstColumnIndexSort(final Table unindexed, final Table indexed, final SortSpec... specs) {
+    private static void checkIndexGroupSort(final Table unindexed, final Table indexed, final SortSpec... specs) {
         final boolean oldKernels = QueryTable.USE_INDIRECT_SORT_KERNELS;
         final int oldMinimumGroupSize = SortHelpers.minimumIndexGroupSize;
         try {
@@ -788,19 +789,166 @@ public class MultiColumnSortTest {
                 QueryTable.MINIMUM_PARALLEL_SORT_ROWS = parallel ? 1 : Long.MAX_VALUE;
                 SortHelpers.parallelSortSegmentSize = 256;
                 for (final String first : new String[] {"GroupInt", "GroupString", "GroupDouble", "MostlyUnique"}) {
-                    checkFirstColumnIndexSort(unindexed, indexed, asc(first), asc("D"));
-                    checkFirstColumnIndexSort(unindexed, indexed, desc(first), desc("S"));
-                    checkFirstColumnIndexSort(unindexed, indexed, asc(first), desc("S"), asc("D"), desc("L"));
-                    checkFirstColumnIndexSort(unindexed, indexed, desc(first), asc("L"), desc("D"));
-                    checkFirstColumnIndexSort(unindexed, indexed, asc(first),
+                    checkIndexGroupSort(unindexed, indexed, asc(first), asc("D"));
+                    checkIndexGroupSort(unindexed, indexed, desc(first), desc("S"));
+                    checkIndexGroupSort(unindexed, indexed, asc(first), desc("S"), asc("D"), desc("L"));
+                    checkIndexGroupSort(unindexed, indexed, desc(first), asc("L"), desc("D"));
+                    checkIndexGroupSort(unindexed, indexed, asc(first),
                             ComparatorSortColumn.asc("S", caseInsensitive), asc("L"));
-                    checkFirstColumnIndexSort(unindexed, indexed, desc(first),
+                    checkIndexGroupSort(unindexed, indexed, desc(first),
                             ComparatorSortColumn.desc("S", caseInsensitive));
                 }
             }
         } finally {
             QueryTable.MINIMUM_PARALLEL_SORT_ROWS = oldMinimumParallel;
             SortHelpers.parallelSortSegmentSize = oldSegmentSize;
+        }
+    }
+
+    /**
+     * A sort whose leading columns have a data index sorts each index group by the remaining columns, giving the same
+     * result as the generated kernel without the index and the one-column-at-a-time path: for indexes on two and three
+     * columns, whose key columns are in either order, with one and with several remaining columns, ascending and
+     * descending, a comparator on a remaining column, and an index whose groups are mostly single rows. The groups are
+     * sorted serially and in parallel tasks.
+     */
+    @Test
+    public void testLeadingColumnsIndexSortMatchesOtherPaths() {
+        final int size = 5000;
+        final Table unindexed = makeIndexTestTable(8675309, size, false);
+        final Table indexed = makeIndexTestTable(8675309, size, false);
+        DataIndexer.getOrCreateDataIndex(indexed, "GroupInt", "L");
+        DataIndexer.getOrCreateDataIndex(indexed, "GroupString", "S");
+        DataIndexer.getOrCreateDataIndex(indexed, "GroupDouble", "L", "S");
+        DataIndexer.getOrCreateDataIndex(indexed, "MostlyUnique", "D");
+        final Comparator<String> caseInsensitive = Comparator.nullsFirst(String.CASE_INSENSITIVE_ORDER);
+
+        final long oldMinimumParallel = QueryTable.MINIMUM_PARALLEL_SORT_ROWS;
+        final long oldSegmentSize = SortHelpers.parallelSortSegmentSize;
+        try {
+            for (final boolean parallel : new boolean[] {false, true}) {
+                QueryTable.MINIMUM_PARALLEL_SORT_ROWS = parallel ? 1 : Long.MAX_VALUE;
+                SortHelpers.parallelSortSegmentSize = 256;
+                checkIndexGroupSort(unindexed, indexed, asc("GroupInt"), asc("L"), asc("D"));
+                checkIndexGroupSort(unindexed, indexed, desc("L"), asc("GroupInt"), desc("S"), asc("D"));
+                checkIndexGroupSort(unindexed, indexed, asc("GroupInt"), desc("L"),
+                        ComparatorSortColumn.asc("S", caseInsensitive), desc("D"));
+                checkIndexGroupSort(unindexed, indexed, asc("GroupString"), desc("S"), asc("L"));
+                checkIndexGroupSort(unindexed, indexed, desc("S"), desc("GroupString"), asc("D"), desc("L"));
+                checkIndexGroupSort(unindexed, indexed, desc("GroupDouble"), asc("L"), desc("S"),
+                        asc("MostlyUnique"));
+                checkIndexGroupSort(unindexed, indexed, asc("S"), asc("GroupDouble"), desc("L"), desc("D"),
+                        asc("MostlyUnique"));
+                checkIndexGroupSort(unindexed, indexed, asc("MostlyUnique"), desc("D"), asc("L"));
+            }
+        } finally {
+            QueryTable.MINIMUM_PARALLEL_SORT_ROWS = oldMinimumParallel;
+            SortHelpers.parallelSortSegmentSize = oldSegmentSize;
+        }
+    }
+
+    /**
+     * Sorting the groups of a data index on the leading sort columns reads none of the indexed columns' values and each
+     * value of the remaining columns once. A constant sort column among the leading columns is dropped before the index
+     * is chosen.
+     */
+    @Test
+    public void testLeadingColumnsIndexSortReadsOnlyRemainingColumns() {
+        final int size = 3000;
+        final Random random = new Random(2236);
+        final int[] first = new int[size];
+        final int[] second = new int[size];
+        final int[] third = new int[size];
+        final int[] fourth = new int[size];
+        for (int ii = 0; ii < size; ++ii) {
+            first[ii] = random.nextInt(5);
+            second[ii] = random.nextInt(4);
+            third[ii] = random.nextInt(6);
+            fourth[ii] = random.nextInt(1000);
+        }
+        final AtomicInteger indexedReads = new AtomicInteger();
+        final AtomicInteger remainingReads = new AtomicInteger();
+        QueryScope.addParam("indexedReads", indexedReads);
+        QueryScope.addParam("remainingReads", remainingReads);
+        final Table table = TableTools.newTable(TableTools.intCol("RawA", first), TableTools.intCol("RawB", second),
+                TableTools.intCol("RawC", third), TableTools.intCol("RawD", fourth)).updateView(
+                        "A = RawA + 0 * indexedReads.getAndIncrement()",
+                        "B = RawB + 0 * indexedReads.getAndIncrement()",
+                        "C = RawC + 0 * remainingReads.getAndIncrement()",
+                        "D = RawD + 0 * remainingReads.getAndIncrement()",
+                        "K = 7");
+        // computing the index reads A and B, so it is computed before the reads are counted
+        DataIndexer.getOrCreateDataIndex(table, "B", "A").table();
+
+        final boolean oldKernels = QueryTable.USE_INDIRECT_SORT_KERNELS;
+        final int oldMinimumGroupSize = SortHelpers.minimumIndexGroupSize;
+        try {
+            QueryTable.USE_INDIRECT_SORT_KERNELS = true;
+            SortHelpers.minimumIndexGroupSize = 1;
+            indexedReads.set(0);
+            remainingReads.set(0);
+            final Table oneRemaining = table.sort("A", "B", "C");
+            assertEquals("indexed column reads with one remaining column", 0, indexedReads.get());
+            assertEquals("remaining column reads with one remaining column", size, remainingReads.get());
+            TstUtils.assertTableEquals(table.select().sort("A", "B", "C"), oneRemaining);
+
+            indexedReads.set(0);
+            remainingReads.set(0);
+            final Table twoRemaining = table.sort("A", "K", "B", "C", "D");
+            assertEquals("indexed column reads with two remaining columns", 0, indexedReads.get());
+            assertEquals("remaining column reads with two remaining columns", 2 * size, remainingReads.get());
+            TstUtils.assertTableEquals(table.select().sort("A", "B", "C", "D"), twoRemaining);
+        } finally {
+            QueryTable.USE_INDIRECT_SORT_KERNELS = oldKernels;
+            SortHelpers.minimumIndexGroupSize = oldMinimumGroupSize;
+        }
+    }
+
+    /**
+     * Data indexes on all the sort columns and on the two leading columns, whose computed tables show groups of about
+     * one row, are passed over for the index on the first column, whose groups are large: the sort reads none of the
+     * first column's values and each value of the remaining columns once.
+     */
+    @Test
+    public void testIndexWithSmallGroupsPassedOverForShorterLeadingIndex() {
+        final int size = 3000;
+        final Random random = new Random(1414);
+        final int[] first = new int[size];
+        final int[] second = new int[size];
+        final int[] third = new int[size];
+        for (int ii = 0; ii < size; ++ii) {
+            first[ii] = random.nextInt(10);
+            second[ii] = random.nextInt(size * 100);
+            third[ii] = random.nextInt(5);
+        }
+        final AtomicInteger firstReads = new AtomicInteger();
+        final AtomicInteger remainingReads = new AtomicInteger();
+        QueryScope.addParam("firstReads", firstReads);
+        QueryScope.addParam("remainingReads", remainingReads);
+        final Table table = TableTools.newTable(TableTools.intCol("RawA", first), TableTools.intCol("RawB", second),
+                TableTools.intCol("RawC", third)).updateView(
+                        "A = RawA + 0 * firstReads.getAndIncrement()",
+                        "B = RawB + 0 * remainingReads.getAndIncrement()",
+                        "C = RawC + 0 * remainingReads.getAndIncrement()");
+        // computing the indexes reads the columns, so they are computed before the reads are counted
+        DataIndexer.getOrCreateDataIndex(table, "A", "B", "C").table();
+        DataIndexer.getOrCreateDataIndex(table, "A", "B").table();
+        DataIndexer.getOrCreateDataIndex(table, "A").table();
+
+        final boolean oldKernels = QueryTable.USE_INDIRECT_SORT_KERNELS;
+        final int oldMinimumGroupSize = SortHelpers.minimumIndexGroupSize;
+        try {
+            QueryTable.USE_INDIRECT_SORT_KERNELS = true;
+            SortHelpers.minimumIndexGroupSize = 4;
+            firstReads.set(0);
+            remainingReads.set(0);
+            final Table sorted = table.sort("A", "B", "C");
+            assertEquals("first column reads", 0, firstReads.get());
+            assertEquals("remaining column reads", 2 * size, remainingReads.get());
+            TstUtils.assertTableEquals(table.select().sort("A", "B", "C"), sorted);
+        } finally {
+            QueryTable.USE_INDIRECT_SORT_KERNELS = oldKernels;
+            SortHelpers.minimumIndexGroupSize = oldMinimumGroupSize;
         }
     }
 
@@ -845,9 +993,24 @@ public class MultiColumnSortTest {
      */
     @Test
     public void testRefreshingFirstColumnIndexSortCreatedDuringUpdate() {
+        checkRefreshingIndexSortCreatedDuringUpdate(4243, new String[] {"GroupInt"}, "GroupInt", "S", "D", "L");
+    }
+
+    /**
+     * A refreshing sort with a data index on its two leading columns, created during an update cycle after its source
+     * has changed but before the source notifies, sorts the index groups of the source's previous values, and matches a
+     * fresh sort once the cycle completes.
+     */
+    @Test
+    public void testRefreshingLeadingColumnsIndexSortCreatedDuringUpdate() {
+        checkRefreshingIndexSortCreatedDuringUpdate(4244, new String[] {"L", "GroupInt"}, "GroupInt", "L", "S", "D");
+    }
+
+    private static void checkRefreshingIndexSortCreatedDuringUpdate(final long seed, final String[] indexColumns,
+            final String... sortColumns) {
         final int size = 2000;
-        final QueryTable source = (QueryTable) makeIndexTestTable(4243, size, true);
-        DataIndexer.getOrCreateDataIndex(source, "GroupInt");
+        final QueryTable source = (QueryTable) makeIndexTestTable(seed, size, true);
+        DataIndexer.getOrCreateDataIndex(source, indexColumns);
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         final MutableObject<Table> sorted = new MutableObject<>();
         final int oldMinimumGroupSize = SortHelpers.minimumIndexGroupSize;
@@ -871,14 +1034,14 @@ public class MultiColumnSortTest {
                         TableTools.stringCol("S", "a", "c"),
                         TableTools.longCol("L", 4, 5));
                 // the source has not notified yet, so the sort initializes from its previous values
-                sorted.setValue(source.sort("GroupInt", "S", "D", "L"));
+                sorted.setValue(source.sort(sortColumns));
                 source.notifyListeners(added, RowSetFactory.empty(), modified);
                 updateGraph.markSourcesRefreshedForUnitTests();
             }, false);
         } finally {
             SortHelpers.minimumIndexGroupSize = oldMinimumGroupSize;
         }
-        TstUtils.assertTableEquals(source.select().sort("GroupInt", "S", "D", "L"), sorted.getValue());
+        TstUtils.assertTableEquals(source.select().sort(sortColumns), sorted.getValue());
     }
 
     /**
@@ -934,9 +1097,9 @@ public class MultiColumnSortTest {
     }
 
     /**
-     * A data index on all the sort columns that is too large for the sort to use leaves the sort to the generated
-     * kernel, which reads every sort column. Without the generated kernels, the one-column-at-a-time path reads the
-     * second column only for ties of the first, and here the first column has none.
+     * A data index on all the sort columns whose groups average fewer than minimumIndexGroupSize rows leaves the sort
+     * to the generated kernel, which reads every sort column. Without the generated kernels, the one-column-at-a-time
+     * path reads the second column only for ties of the first, and here the first column has none.
      */
     @Test
     public void testTooLargeFullIndexUsesGeneratedKernel() {
