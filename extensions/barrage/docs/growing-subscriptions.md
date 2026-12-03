@@ -1,9 +1,9 @@
 # Barrage viewport requests and subscription growth
 
-This document describes how `BarrageMessageProducer` serves a viewport request as soon as possible,
-how a full subscription grows to the whole table over several snapshots without stalling the update
-graph, how one snapshot round's row budget is shared between the two, and the order in which a
-propagation phase writes to the phase's subscribers.
+How `BarrageMessageProducer` serves a viewport request as soon as possible, how a full subscription
+grows to the whole table over several snapshots without stalling the update graph, how one snapshot
+round's row budget is shared between the two, and the order in which a propagation phase writes to
+the phase's subscribers.
 
 Code: `server/src/main/java/io/deephaven/server/barrage/BarrageMessageProducer.java`, mainly
 `updateSubscription`, `updateSubscriptionsSnapshotAndPropagate`, `reserveSnapshotPositions`,
