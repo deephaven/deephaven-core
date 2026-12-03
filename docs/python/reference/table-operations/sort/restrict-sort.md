@@ -54,7 +54,7 @@ ticker_sorted = result.sort(order_by=["Ticker"])
 exchange_sorted = result.sort(order_by=["Exchange"])
 ```
 
-Columns computed in a derived table are not sortable, but a column that copies a sortable column is. The following example adds a computed `Total` column and a `TickerCopy` column with [`update`](../select/update.md), then sort by `TickerCopy`:
+Columns computed in a derived table are not sortable, but a column that copies a sortable column is. The following example adds a computed `Total` column and a `TickerCopy` column with [`update`](../select/update.md), then sorts by `TickerCopy`:
 
 ```python test-set=1 order=derived,derived_sorted
 derived = result.update(formulas=["Total = Price * 2", "TickerCopy = Ticker"])
