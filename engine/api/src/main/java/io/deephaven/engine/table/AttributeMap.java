@@ -75,7 +75,7 @@ public interface AttributeMap<TYPE extends AttributeMap<TYPE>> {
 
     /**
      * Get an AttributeMap that is the same as {@code this}, but with only the specified attributes retained. If
-     * retaining only the attribute keys in {@code toRetain} would not result in any changes to {@code this},
+     * retaining only the supplied attributes {@code toRetain} would not result in any changes to {@code this},
      * implementations may return {@code this}.
      *
      * @param toRetain Attribute keys to retain

@@ -81,7 +81,7 @@ The login type and token depend on how your server is configured:
 - On a server with [anonymous authentication](./authentication/auth-anon.md), pass `{ type: dh.CoreClient.LOGIN_TYPE_ANONYMOUS }`.
 - On a server with [username/password authentication](./authentication/auth-uname-pw.md), pass `{ type: dh.CoreClient.LOGIN_TYPE_PASSWORD, username: "user", token: "password" }`.
 
-After the client connects and authenticates, get its [`IdeConnection`](/core/client-api/javascript/classes/dh.IdeConnection.html) with [`getAsIdeConnection`](/core/client-api/javascript/classes/dh.CoreClient.html#getAsIdeConnection). An [`IdeConnection`](/core/client-api/javascript/classes/dh.IdeConnection.html) starts console sessions on the server with [`startSession`](/core/client-api/javascript/classes/dh.IdeConnection.html#startSession). The session type must match the server's console language, so start a `groovy` session:
+After the client connects and authenticates, get its [`IdeConnection`](/core/client-api/javascript/classes/dh.IdeConnection.html) with [`getAsIdeConnection`](/core/client-api/javascript/classes/dh.CoreClient.html#getasideconnection). An [`IdeConnection`](/core/client-api/javascript/classes/dh.IdeConnection.html) starts console sessions on the server with [`startSession`](/core/client-api/javascript/classes/dh.IdeConnection.html#startsession). The session type must match the server's console language, so start a `groovy` session:
 
 ```javascript
 var connection = await client.getAsIdeConnection();
@@ -90,7 +90,7 @@ var ide = await connection.startSession("groovy");
 
 ## Create and retrieve a table
 
-Run the code that creates the table with [`runCode`](/core/client-api/javascript/classes/dh.IdeSession.html#runCode). This code creates a [static table](../conceptual/table-types.md#static-tables) called `remoteTable` with 10 rows and three columns: `I`, `J`, and `K`.
+Run the code that creates the table with [`runCode`](/core/client-api/javascript/classes/dh.IdeSession.html#runcode). This code creates a [static table](../conceptual/table-types.md#static-tables) called `remoteTable` with 10 rows and three columns: `I`, `J`, and `K`.
 
 ```javascript
 await ide.runCode(`
@@ -98,7 +98,7 @@ remoteTable = emptyTable(10).updateView("I = i", "J = I * I", "K = i % 2 == 0 ? 
 `);
 ```
 
-Retrieve the table as a JS API [`Table`](/core/client-api/javascript/classes/dh.Table.html) object. [`getObject`](/core/client-api/javascript/classes/dh.IdeSession.html#getObject) takes the variable's type and name:
+Retrieve the table as a JS API [`Table`](/core/client-api/javascript/classes/dh.Table.html) object. [`getObject`](/core/client-api/javascript/classes/dh.IdeSession.html#getobject) takes the variable's type and name:
 
 ```javascript
 var table = await ide.getObject({
@@ -131,8 +131,8 @@ How the page uses its subscription depends on the table:
 
 `remoteTable` is static, so the following code reads it once:
 
-1. [`createViewportSubscription`](/core/client-api/javascript/classes/dh.Table.html#createViewportSubscription) asks the server for rows `0` through `9` of every column. [`dh.RangeSet.ofRange`](/core/client-api/javascript/classes/dh.RangeSet.html#ofRange) includes both ends, so that's all 10 rows.
-2. [`getViewportData`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html#getViewportData) waits for the data and returns it.
+1. [`createViewportSubscription`](/core/client-api/javascript/classes/dh.Table.html#createviewportsubscription) asks the server for rows `0` through `9` of every column. [`dh.RangeSet.ofRange`](/core/client-api/javascript/classes/dh.RangeSet.html#ofrange) includes both ends, so that's all 10 rows.
+2. [`getViewportData`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html#getviewportdata) waits for the data and returns it.
 3. The loop builds one `tr` element per row.
 4. [`close`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html#close) ends the subscription.
 
@@ -194,8 +194,8 @@ var ticking = await ide.getObject({
 
 Next, subscribe to the first 10 rows. This time, keep the subscription open:
 
-1. [`createViewportSubscription`](/core/client-api/javascript/classes/dh.Table.html#createViewportSubscription) asks for rows `0` through `9`, as before.
-2. [`addEventListener`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html#addEventListener) listens for the subscription's `"updated"` event. The event fires when the first data arrives and again each time the server sends an update.
+1. [`createViewportSubscription`](/core/client-api/javascript/classes/dh.Table.html#createviewportsubscription) asks for rows `0` through `9`, as before.
+2. [`addEventListener`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html#addeventlistener) listens for the subscription's `"updated"` event. The event fires when the first data arrives and again each time the server sends an update.
 3. Each time, the listener rebuilds the table body from `event.detail.rows`, which holds every row now in the viewport.
 
 ```javascript
@@ -337,7 +337,7 @@ tickingTable = timeTable("PT1s").updateView("X = i").reverse()
 > [!NOTE]
 > The server hosts more JS API examples at [http://localhost:10000/jsapi](http://localhost:10000/jsapi). [`table_basic.html`](http://localhost:10000/jsapi/table_basic.html) builds a page like this one, but with two differences:
 >
-> - It uses the deprecated [`getTable`](/core/client-api/javascript/classes/dh.IdeSession.html#getTable), [`setViewport`](/core/client-api/javascript/classes/dh.Table.html#setViewport), and [`Table.getViewportData`](/core/client-api/javascript/classes/dh.Table.html#getViewportData) calls. This guide uses their replacements.
+> - It uses the deprecated [`getTable`](/core/client-api/javascript/classes/dh.IdeSession.html#gettable), [`setViewport`](/core/client-api/javascript/classes/dh.Table.html#setviewport), and [`Table.getViewportData`](/core/client-api/javascript/classes/dh.Table.html#getviewportdata) calls. This guide uses their replacements.
 > - It logs in with [anonymous authentication](./authentication/auth-anon.md), so it runs only on a server that allows anonymous login.
 
 ## Related documentation

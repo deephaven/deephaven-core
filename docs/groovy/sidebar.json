@@ -601,7 +601,7 @@
                     "path": "how-to-guides/custom-themes.md"
                   },
                   {
-                    "label": "Use IFrames",
+                    "label": "IFrames",
                     "path": "how-to-guides/use-iframes.md"
                   }
                 ]
@@ -850,7 +850,7 @@
                     "path": "how-to-guides/performance/track-processing-time.md"
                   },
                   {
-                    "label": "Barrage metrics",
+                    "label": "Monitor and tune Barrage performance",
                     "path": "how-to-guides/performance/barrage-performance.md"
                   },
                   {

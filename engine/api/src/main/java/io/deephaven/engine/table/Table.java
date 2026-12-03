@@ -446,8 +446,7 @@ public interface Table extends
      * and unordered, enabling direct swaps between column names. The resulting table retains the original column
      * ordering after applying the specified renames.
      * <p>
-     * NOTE: If a new column name conflicts with an existing column name in the table, the existing column will be
-     * silently replaced.
+     * NOTE: Because every column is renamed, no existing column is dropped from the result.
      * <p>
      * {@link IllegalArgumentException} will be thrown:
      * <ul>
@@ -471,8 +470,9 @@ public interface Table extends
 
     /**
      * Produce a new table with the specified columns moved to the leftmost position. Columns can be renamed with the
-     * usual syntax, i.e. {@code "NewColumnName=OldColumnName")}. The renames are simultaneous and unordered, enabling
-     * direct swaps between column names. All other columns are left in their original order.
+     * usual syntax, i.e. {@code "NewColumnName=OldColumnName"}. The renames are simultaneous and unordered, enabling
+     * direct swaps between column names. If a new column name matches an existing column that is not itself moved, that
+     * existing column is dropped from the result. All other columns are left in their original order.
      * <p>
      * {@link IllegalArgumentException} will be thrown:
      * <ul>
@@ -489,8 +489,9 @@ public interface Table extends
 
     /**
      * Produce a new table with the specified columns moved to the rightmost position. Columns can be renamed with the
-     * usual syntax, i.e. {@code "NewColumnName=OldColumnName")}. The renames are simultaneous and unordered, enabling
-     * direct swaps between column names. All other columns are left in their original order.
+     * usual syntax, i.e. {@code "NewColumnName=OldColumnName"}. The renames are simultaneous and unordered, enabling
+     * direct swaps between column names. If a new column name matches an existing column that is not itself moved, that
+     * existing column is dropped from the result. All other columns are left in their original order.
      * <p>
      * {@link IllegalArgumentException} will be thrown:
      * <ul>
@@ -507,10 +508,11 @@ public interface Table extends
 
     /**
      * Produce a new table with the specified columns moved to the specified {@code index}. Column indices begin at 0.
-     * Columns can be renamed with the usual syntax, i.e. {@code "NewColumnName=OldColumnName")}. The renames are
-     * simultaneous and unordered, enabling direct swaps between column names. The resulting table retains the original
-     * column ordering except for the specified columns, which are inserted at the specified index, in the order of
-     * {@code columnsToMove}, after the effects of applying any renames.
+     * Columns can be renamed with the usual syntax, i.e. {@code "NewColumnName=OldColumnName"}. The renames are
+     * simultaneous and unordered, enabling direct swaps between column names. If a new column name matches an existing
+     * column that is not itself moved, that existing column is dropped from the result. The resulting table retains the
+     * original column ordering except for the specified columns, which are inserted at the specified index, in the
+     * order of {@code columnsToMove}, after the effects of applying any renames.
      * <p>
      * {@link IllegalArgumentException} will be thrown:
      * <ul>
