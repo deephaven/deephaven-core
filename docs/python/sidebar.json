@@ -356,6 +356,10 @@
                 "label": "Hierarchical tables",
                 "items": [
                   {
+                    "label": "Overview",
+                    "path": "conceptual/hierarchical-tables.md"
+                  },
+                  {
                     "label": "Rollup tables",
                     "path": "how-to-guides/rollup-table.md"
                   },
@@ -964,7 +968,7 @@
                     "path": "how-to-guides/performance/garbage-collection.md"
                   },
                   {
-                    "label": "Barrage metrics",
+                    "label": "Monitor and tune Barrage performance",
                     "path": "how-to-guides/performance/barrage-performance.md"
                   },
                   {
@@ -1152,6 +1156,10 @@
               {
                 "label": "Configure the production application",
                 "path": "how-to-guides/configuration/configure-production-application.md"
+              },
+              {
+                "label": "Run Deephaven from your own Java application",
+                "path": "how-to-guides/configuration/custom-java-application.md"
               },
               {
                 "label": "Deephaven configuration files",

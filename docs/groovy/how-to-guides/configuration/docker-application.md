@@ -36,7 +36,7 @@ The image accepts configuration through these main mechanisms:
 
 - `ghcr.io/deephaven/server-slim`: Deephaven's server-side Groovy API.
 
-For the Python image, `ghcr.io/deephaven/server`, see the [Python version of this guide](/core/python/docs/how-to-guides/configuration/docker-application).
+For the Python image, `ghcr.io/deephaven/server`, see the [Python version of this guide](/core/docs/how-to-guides/configuration/docker-application).
 
 ## Run with Docker
 
