@@ -65,7 +65,7 @@ Error occurred during initialization of VM
 Multiple garbage collectors selected
 ```
 
-To use the Z Garbage Collector, set `JAVA_OPTS` instead. Setting `JAVA_OPTS` replaces the image's default VM options file. When `JAVA_OPTS` is unset, the server's `start` script uses the file in `/opt/deephaven/server-jetty/etc/` for the image's Java major version, such as `dh-default-25.vmoptions` for Java 25. If there is no file for that version, the script uses `dh-default.vmoptions`. These files set the following defaults:
+To use the Z Garbage Collector, set `JAVA_OPTS` instead. Setting `JAVA_OPTS` replaces the image's default VM options file. Starting in Deephaven 43.0, when `JAVA_OPTS` is unset, the server's `start` script uses the file in `/opt/deephaven/server-jetty/etc/` for the image's Java major version, such as `dh-default-25.vmoptions` for Java 25. If there is no file for that version, the script uses `dh-default.vmoptions`. Earlier versions always use `dh-default.vmoptions`. These files set the following defaults:
 
 - The G1 garbage collector
 - The pause-time target
