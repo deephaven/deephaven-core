@@ -84,8 +84,8 @@ The two kinds of subscription pull against that cap in opposite directions:
   `max(1, clamp(snapshotTargetCellCount, minSnapshotCellCount, maxSnapshotCellCount) / C)`, where
   `C` is the number of columns the round's subscriptions ask for, at least 1. The producer tunes
   `snapshotTargetCellCount` after each snapshot that includes rows, toward
-  `BarrageUtil.targetSnapshotPercentage` of the update interval. `B` limits what a round
-  snapshots, never what the round delivers.
+  `BarrageUtil.targetSnapshotPercentage` of the update graph's target cycle duration, not of the
+  subscription's update interval. `B` limits what a round snapshots, never what the round delivers.
 - **`T`:** the table size when a round is planned, read from `parentTableSize` under the producer's
   lock.
 
