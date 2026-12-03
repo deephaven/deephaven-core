@@ -2353,7 +2353,8 @@ class Table(_TableOperations["Table"]):
 
     @property
     def meta_table(self) -> Table:
-        """The column definitions of the table in a Table form."""
+        """A table with one row per column of this table, with the columns Name, DataType, ColumnType, and
+        IsPartitioning."""
         return Table(j_table=self.j_table.meta())
 
     @property
@@ -2689,11 +2690,12 @@ class Table(_TableOperations["Table"]):
         """Returns the first few rows of a table as a pipe-delimited string.
 
         Args:
-            num_rows (int): the number of rows at the beginning of the table
-            cols (str | Sequence[str] | None): the column name(s), default is None
+            num_rows (int): the number of rows from the beginning of the table to include, default is 10
+            cols (str | Sequence[str] | None): the column name(s) to include, default is None, which includes all
+                columns
 
         Returns:
-            string
+            a pipe-delimited string of the column names, a separator line, and the rows
 
         Raises:
             DHError
@@ -4062,8 +4064,8 @@ def table_diff(
     floating_comparison: Literal["exact", "absolute", "relative"] = "exact",
     ignore_column_order: bool = False,
 ) -> str:
-    """Returns the differences between this table and the provided table as a string. If the two tables are the same,
-    an empty string is returned. The differences are returned in a human-readable format.
+    """Returns the differences between t1 and t2 as a string. If the two tables are the same, an empty string is
+    returned. The differences are returned in a human-readable format.
 
     This method starts by comparing the table sizes, and then the schema of the two tables, such as the number of
     columns, column names, column types, column orders. Then it compares the data of the columns that exist in both
@@ -4082,10 +4084,9 @@ def table_diff(
     Args:
         t1 (Table): the table to compare
         t2 (Table): the table to compare against
-        max_diffs (int): the maximum number of differences to return, default is 1
+        max_diffs (int): the number of differences after which the comparison stops, default is 1
         floating_comparison (Literal['exact', 'absolute', 'relative']): the type of comparison to use for floating
-        numbers,
-            default is 'exact'
+            numbers, default is 'exact'
         ignore_column_order (bool): whether columns that exist in both tables but in different orders are
             treated as differences.  False indicates that column order matters (default), and True indicates that
             column order does not matter.
