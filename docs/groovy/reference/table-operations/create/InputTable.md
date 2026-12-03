@@ -1,5 +1,5 @@
 ---
-title: Input table
+title: Input Table
 ---
 
 In-memory input tables are Deephaven tables that users can change manually in the UI or programmatically through an [`InputTableUpdater`](/core/javadoc/io/deephaven/engine/util/input/InputTableUpdater.html). An in-memory input table is either append-only or keyed:
