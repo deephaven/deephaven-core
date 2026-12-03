@@ -24,7 +24,7 @@ The source column(s) for the calculations. Leave it out only when you pass this 
 
 - `["X"]` will output the weighted average of values in the `X` column for each group.
 - `["Y = X"]` will output the weighted average of values in the `X` column for each group and rename it to `Y`.
-- `["X, A = B"]` will output the weighted average of values in the `X` column for each group and the weighted average of values in the `B` column and rename it to `A`.
+- `["X", "A = B"]` will output the weighted average of values in the `X` column for each group and the weighted average of values in the `B` column, renamed to `A`.
 
 </Param>
 

@@ -4,29 +4,35 @@ title: last_by
 
 `last_by` returns the last row for each group.
 
+A group is each unique value, or unique combination of values, in the key columns (sometimes called grouping columns or group-by columns), which are the columns named in `by`. The last row of a group is the one closest to the bottom of the source table. Which row is last depends on row order, not on values in the data such as timestamps. On a refreshing table, the last row is not necessarily the row that arrived most recently. On a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables), the result keeps each group's last row from the most recent update that included that group, even after that row leaves the table.
+
+To get the row with the largest value in a column, [sort](../sort/sort.md) by that column first, or use [`agg.sorted_last`](./AggSortedLast.md) with [`agg_all_by`](./AggAllBy.md). To keep only some columns of that row, use [`agg.sorted_last`](./AggSortedLast.md) with [`agg_by`](./aggBy.md).
+
+For more on how row order decides the result, see [Find the last row for each key](../../../how-to-guides/dedicated-aggregations.md#find-the-last-row-for-each-key-with-last_by).
+
 ## Syntax
 
 ```
-table.last_by(by: str | list[str] | None = None) -> Table
+table.last_by(by: str | Sequence[str] | None = None) -> Table
 ```
 
 ## Parameters
 
 <ParamTable>
-<Param name="by" type="str | list[str] | None" optional>
+<Param name="by" type="str | Sequence[str] | None" optional>
 
 The column(s) by which to group data.
 
-- `[]` returns only the last row in the table (default).
-- `["X"]` will output the entire last row of each group in column `X`.
-- `["X", "Y"]` will output the entire last row of each group designated from the `X` and `Y` columns.
+- `None` (default) or `[]` returns only the last row in the table.
+- `"X"` or `["X"]` returns the last row for each unique value in column `X`.
+- `["X", "Y"]` returns the last row for each unique combination of values in columns `X` and `Y`.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-A new table containing the last row for each group.
+A new table containing the last row for each group. The key columns come first, followed by the non-key columns in source order.
 
 ## Examples
 
@@ -47,7 +53,7 @@ source = new_table(
 result = source.last_by()
 ```
 
-In this example, `last_by` returns the last row, as grouped by `X`.
+In this example, `last_by` returns the last row for each unique value in column `X`.
 
 ```python order=source,result
 from deephaven import new_table
@@ -64,7 +70,9 @@ source = new_table(
 result = source.last_by(by=["X"])
 ```
 
-In this example, `last_by` returns the last row, as grouped by `X` and `Y`.
+For group `A`, the result keeps the `Number` value 50 from the last `A` row, not the larger value 55 from an earlier row.
+
+In this example, `last_by` returns the last row for each unique combination of values in columns `X` and `Y`.
 
 ```python order=source,result
 from deephaven import new_table
@@ -83,9 +91,16 @@ result = source.last_by(by=["X", "Y"])
 
 ## Related documentation
 
+- [Deephaven's table types](../../../conceptual/table-types.md)
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
-- [How to perform dedicated aggregations](../../../how-to-guides/dedicated-aggregations.md)
+- [How to perform single aggregations](../../../how-to-guides/dedicated-aggregations.md)
+- [`agg_all_by`](./AggAllBy.md)
 - [`agg_by`](./aggBy.md)
 - [`agg.last`](./AggLast.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/TableOperations.html#lastBy())
+- [`agg.sorted_last`](./AggSortedLast.md)
+- [`first_by`](./firstBy.md)
+- [`int_col`](../create/intCol.md)
+- [`new_table`](../create/newTable.md)
+- [`sort`](../sort/sort.md)
+- [`string_col`](../create/stringCol.md)
 - [Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.Table.last_by)
