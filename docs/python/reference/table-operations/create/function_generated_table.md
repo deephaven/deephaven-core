@@ -88,7 +88,7 @@ This parameter requires a refresh trigger: `source_tables` or a positive `refres
 </Param>
 <Param name="table_definition" type="TableDefinitionLike | None" optional>
 
-A [table definition](./TableDefinitionLike.md) that sets the result's columns and their order. When it is provided, every table the `table_generator` produces must be compatible with it. A compatible table has the same column names, each with the same data type, in any order. Defaults to `None`, in which case the result uses the definition of the first table the `table_generator` produces, and every later table must be compatible with that definition.
+A [table definition](./TableDefinitionLike.md) that sets the result's columns and their order. When it is provided, every table the `table_generator` produces must be compatible with it. A compatible table has the same column names, each with the same data type and, for array and vector columns, the same element type, in any order. Defaults to `None`, in which case the result uses the definition of the first table the `table_generator` produces, and every later table must be compatible with that definition.
 
 </Param>
 </ParamTable>
