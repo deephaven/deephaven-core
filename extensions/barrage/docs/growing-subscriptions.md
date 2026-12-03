@@ -3,7 +3,7 @@
 How `BarrageMessageProducer` serves a viewport request as soon as possible, how a full subscription
 grows to the whole table over several snapshots without stalling the update graph, how one snapshot
 round's row budget is shared between the two, and the order in which a propagation phase writes to
-the phase's subscribers.
+the phase's subscribers. Ticket: DH-24155.
 
 Code: `server/src/main/java/io/deephaven/server/barrage/BarrageMessageProducer.java`, mainly
 `updateSubscription`, `updateSubscriptionsSnapshotAndPropagate`, `reserveSnapshotPositions`,
@@ -64,7 +64,7 @@ The two kinds of subscription pull against that cap in opposite directions:
 - **Full subscription:** a subscription to every row of the table.
 - **Viewport request:** a new viewport subscription, or a change to the positions, columns or
   direction of an existing viewport subscription. Starting with the next snapshot round, a viewport
-  request takes up to a whole budget of positions (`B`, defined under **Row budget** below) each
+  request takes up to a whole budget of positions (`B`, defined under **Row budget `B`** below) each
   round, ahead of every full subscription. A viewport of at most `B` positions arrives in one round;
   a larger viewport arrives over several rounds.
 - **Growing full subscription:** a full subscription, new or with changed columns, that does not yet
@@ -80,7 +80,7 @@ The two kinds of subscription pull against that cap in opposite directions:
 - **Snapshot round:** one pass of `updateSubscriptionsSnapshotAndPropagate` that plans a snapshot for
   the pending viewport requests and growing full subscriptions, takes the snapshot, and writes the
   snapshot to those subscriptions.
-- **Row budget** `B`: the number of rows a round's snapshot aims for,
+- **Row budget `B`:** the number of rows a round's snapshot aims for,
   `max(1, clamp(snapshotTargetCellCount, minSnapshotCellCount, maxSnapshotCellCount) / C)`, where
   `C` is the number of columns the round's subscriptions ask for, at least 1. The producer tunes
   `snapshotTargetCellCount` after each snapshot that includes rows, toward
