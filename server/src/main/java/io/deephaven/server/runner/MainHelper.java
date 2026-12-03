@@ -179,7 +179,7 @@ public class MainHelper {
      * "outbound.". Identity configuration is not required.
      *
      * @param config the config
-     * @return the optional outbound SSL config
+     * @return the outbound SSL config; always present, and empty of settings when no "outbound." SSL property is set
      */
     public static Optional<SSLConfig> parseOutboundSSLConfig(Configuration config) {
         return parseSSLConfig("outbound.", config, false);
