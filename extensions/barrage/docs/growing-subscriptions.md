@@ -1,9 +1,9 @@
 # Barrage viewport requests and subscription growth
 
-How `BarrageMessageProducer` serves a viewport request as soon as possible, how a full subscription
-grows to the whole table over several snapshots without stalling the update graph, how one snapshot
-round's row budget is shared between the two, and the order in which a propagation phase writes the
-phase's subscribers.
+This document describes how `BarrageMessageProducer` serves a viewport request as soon as possible,
+how a full subscription grows to the whole table over several snapshots without stalling the update
+graph, how one snapshot round's row budget is shared between the two, and the order in which a
+propagation phase writes to the phase's subscribers.
 
 Code: `server/src/main/java/io/deephaven/server/barrage/BarrageMessageProducer.java`, mainly
 `updateSubscription`, `updateSubscriptionsSnapshotAndPropagate`, `reserveSnapshotPositions`,
@@ -12,10 +12,10 @@ Code: `server/src/main/java/io/deephaven/server/barrage/BarrageMessageProducer.j
 ## The problem
 
 A subscription that is new, or whose viewport, columns or direction changed, needs rows the producer
-has not yet sent the subscription. The producer sends those rows in snapshots. `ConstructSnapshot`
+has not yet sent to the subscription. The producer sends those rows in snapshots. `ConstructSnapshot`
 first takes a snapshot concurrently with the update graph, without a lock, and discards the attempt
 when the table ticks during the attempt. After `ConstructSnapshot.maxConcurrentAttempts` failed
-attempts (2 by default), or after one failed attempt longer than
+attempts (2 by default), or after a single failed attempt lasting longer than
 `ConstructSnapshot.maxConcurrentAttemptDurationMillis` (5 s by default), the snapshot takes the
 update graph's shared lock. No update cycle runs until the locked snapshot finishes, so every table
 on the update graph stops ticking, not only the subscribed table. A large snapshot of a ticking
@@ -37,7 +37,7 @@ The two kinds of subscription pull against that cap in opposite directions:
 - **Full subscriptions can wait, and grow.** A full subscription that needs more rows than one
   snapshot allows **grows** over several snapshots, behind the viewport requests. Growth has its own
   hazards:
-  - **Oversized snapshots.** Every row a round snapshots adds to the snapshot's length, and to the
+  - **Oversized snapshots.** Every row a round snapshots adds to the snapshot's size, and to the
     chance the snapshot falls back to the update graph's lock. A round's full-subscription rows must
     stay within the budget, whatever the table does between planning the round and taking the
     snapshot.
@@ -45,10 +45,10 @@ The two kinds of subscription pull against that cap in opposite directions:
     may snapshot. A full subscription whose completion depends on catching up to the end of the
     table then never completes, and keeps costing a snapshot every round. Completion must not depend
     on the table's growth rate.
-  - **Several full subscriptions growing at once.** Growing full subscriptions share what budget the
-    viewport requests leave. Positions that hold no rows must not use up the budget, a row reserved
-    once must serve every subscription that needs the row, and a full subscription that started
-    early must not wait for a full subscription that started later.
+  - **Several full subscriptions growing at once.** Growing full subscriptions share whatever
+    budget the viewport requests leave. Positions that hold no rows must not use up the budget, a
+    row reserved once must serve every subscription that needs the row, and a full subscription that
+    started early must not wait for a full subscription that started later.
   - **Wide subscriptions.** The budget is set in cells, and a subscription to many columns gets few
     rows per round. Rounding the row count down to zero would snapshot nothing, and a full
     subscription that gains no rows never completes.
@@ -64,19 +64,19 @@ The two kinds of subscription pull against that cap in opposite directions:
 - **Full subscription:** a subscription to every row of the table.
 - **Viewport request:** a new viewport subscription, or a change to the positions, columns or
   direction of an existing viewport subscription. Starting with the next snapshot round, a viewport
-  request takes up to a whole budget of positions each round, ahead of every full subscription. A
-  viewport of at most `B` positions arrives in one round; a larger viewport arrives over several
-  rounds.
+  request takes up to a whole budget of positions (`B`, defined under **Row budget** below) each
+  round, ahead of every full subscription. A viewport of at most `B` positions arrives in one round;
+  a larger viewport arrives over several rounds.
 - **Growing full subscription:** a full subscription, new or with changed columns, that does not yet
   hold every row.
 - **Stable subscription:** a subscription that holds every row the subscription asked for. A stable
   subscription receives only deltas and takes no snapshot budget.
-- **Remaining positions** (`growingRemainingViewport`): the positions a viewport request or a
-  growing full subscription has not yet received. A viewport subscription with a pending viewport
-  request has remaining positions until the request's last snapshot, and therefore is marked
-  `isGrowingViewport`. Despite the name, a full subscription with remaining positions is also marked
-  `isGrowingViewport` until the subscription holds the whole table. The field's Javadoc lists what
-  the flag drives.
+- **Remaining positions** (`growingRemainingViewport`), also called the **remaining set**: the
+  positions a viewport request or a growing full subscription has not yet received. A viewport
+  subscription with a pending viewport request has remaining positions until the request's last
+  snapshot, and is therefore marked `isGrowingViewport`. Despite the name, a full subscription with
+  remaining positions is also marked `isGrowingViewport` until the subscription holds the whole
+  table. The `isGrowingViewport` flag's Javadoc lists what the flag drives.
 - **Snapshot round:** one pass of `updateSubscriptionsSnapshotAndPropagate` that plans a snapshot for
   the pending viewport requests and growing full subscriptions, takes the snapshot, and writes the
   snapshot to those subscriptions.
@@ -97,7 +97,7 @@ The two kinds of subscription pull against that cap in opposite directions:
 producer's propagation job immediately, without waiting for the update interval. The job's next
 snapshot round serves the request. The producer runs one propagation job at a time, so a request
 that arrives while a job is running waits for that job to finish, and the request is served in the
-round right after.
+next round.
 
 ### One snapshot round
 
@@ -106,20 +106,20 @@ round right after.
    position 0 upward, so a full subscription that started later still needs every position an
    earlier full subscription needs, and the rows reserved for the full subscription nearest
    completion serve every full subscription in that direction. Sorting each round makes the order
-   independent of the order the producer holds the subscriptions in, which changes when a
-   subscription is removed.
+   independent of the order the producer holds the subscriptions in (an order that changes when a
+   subscription is removed).
 2. **Viewport requests.** Each viewport request first takes the positions earlier requests already
-   reserved this round, then reserves up to `B` more remaining positions, the positions below `T`
-   first, however little of the budget earlier requests left. Each request's cap is the whole
+   reserved this round, then reserves up to `B` more remaining positions, taking the positions below
+   `T` first, however little of the budget earlier requests left. Each request's cap is the whole
    budget, not what remains of the budget, so a viewport request never waits for another viewport
-   request. Only the positions below `T` count against `B`, which may go below zero, leaving
+   request. Only the positions below `T` count against the budget, which may go below zero, leaving
    nothing for full subscriptions. The positions at or past `T` hold no rows at planning and cost
    the full subscriptions nothing, but count against the request's own cap, so the rows the
    request's reservations snapshot stay within `B` however many rows the table gains before the
-   snapshot. The cap limits what a request reserves, the rows the request adds to the snapshot, not
-   what the request receives: positions other requests reserved cost the snapshot nothing more, so
-   a request can receive more than `B` rows in a round. When the viewport requests together exceed
-   `B`, the producer logs the overrun at debug level.
+   snapshot. The cap limits the rows a request adds to the snapshot, not the rows the request
+   receives. Positions that other requests reserved cost the snapshot nothing more, so a request can
+   receive more than `B` rows in a round. When the viewport requests together exceed `B`, the
+   producer logs the overrun at debug level.
 3. **Growing full subscriptions.** While budget remains, each growing full subscription takes the
    positions already reserved, then reserves remaining positions below `T`, up to the budget left. A
    full subscription never reserves a position at or past `T`.
@@ -127,23 +127,23 @@ round right after.
    subscriptions later in the round reserved, so a position reserved once serves every subscription
    that needs the position in that direction.
 5. **Snapshot.** The producer snapshots the reserved positions of the subscriptions' columns.
-6. **Finalize.** Under the producer's lock, where `parentTableSize` matches the snapshot,
+6. **Finalize.** Under the producer's lock, using the `parentTableSize` that matches the snapshot,
    `finalizeSnapshotForSubscriptions` moves each growing full subscription's remaining positions at
    or past `parentTableSize` into the subscription's viewport. The snapshot held no rows there, and
    once `promoteSnapshotToActive` scopes the deltas to the new viewport, every row later added at
    those positions reaches the subscription as an ordinary delta. Every subscription whose
    remaining set is now empty, or holds only positions at or past `parentTableSize`, becomes stable,
-   a viewport request included: the subscription's viewport
-   becomes the target viewport, `null` for a full subscription, which is how a client detects
-   completion. Blink tables are excluded from the move, and a full subscription to a blink table is
-   stable after the first snapshot, because a blink table's snapshot is empty.
+   a viewport request included. The subscription's viewport becomes the target viewport (`null` for
+   a full subscription), and a client detects completion from that `null`. Blink tables are excluded
+   from the move, and a full subscription to a blink table is stable after the first snapshot,
+   because a blink table's snapshot is empty.
 7. **Write.** The producer writes the snapshot to each subscription, viewport subscriptions first
    (see [Write order](#write-order)).
 
-Rows the table gains between planning (step 1, `T`) and the snapshot (step 5) sit at positions from
-`T` up to the snapshot's table size. No full subscription reserved those positions, and each
-viewport request reserved at most `B` positions in all, so the rows each viewport request's
-reservations snapshot and the full-subscription rows stay within `B` however fast the table grows.
+Rows the table gains between planning (steps 1–4, `T`) and the snapshot (step 5) sit at positions
+from `T` up to the snapshot's table size. No full subscription reserved those positions, and each
+viewport request reserved at most `B` positions in all, so the rows snapshotted for each viewport
+request and the full-subscription rows stay within `B` however fast the table grows.
 The positions no subscription reserved stay in the remaining set until a later round, which plans
 with a larger `T`.
 
@@ -174,7 +174,7 @@ targets, and the largest group still starts first among the full targets.
 
 A viewport subscriber's write is small and usually feeds a UI that someone is watching, while a full
 subscriber's write grows with the table, so a phase's full writes never delay the phase's viewport
-updates. Each write handles the write's own subscribers' failures. A failure that no viewport write
+updates. Each write handles failures of its own subscribers. A failure that no viewport write
 handles ends the phase before any full write starts.
 
 ## Guarantees
@@ -185,22 +185,23 @@ subscriptions need, and writes the rows before any full subscriber. Every round 
 at least `min(B, remaining)` of the request's positions, whether below or past the end of the
 table, and more when other requests reserved positions the request needs. So a viewport of at most
 `B` positions arrives in the round that picks up the request, and a larger viewport of `N`
-positions arrives within at most `⌈N / B⌉` rounds, where `B` is the smallest budget over those
+positions arrives within `⌈N / B⌉` rounds, where `B` is the smallest budget over those
 rounds, however the table changes.
 
 **A round's snapshot is bounded.** A round with `K` viewport requests snapshots at most `K × B` rows
 for the viewport requests, plus at most `L = max(0, B − V)` more rows for growing full
-subscriptions, where `V` is the positions below `T` the viewport requests reserved. Only viewport
-requests, and only together, exceed `B`. That bound holds however much the table grows between
+subscriptions, where `V` is the positions below `T` the viewport requests reserved. Only the
+viewport requests together can exceed `B`. That bound holds however much the table grows between
 planning and the snapshot.
 
-**Every round makes progress.** `B` is at least 1 row, so a round with any growing full subscription
-snapshots rows and the cell budget keeps being tuned. The snapshot itself falls back to a locked
-snapshot after `ConstructSnapshot`'s concurrent attempts run out, so every round ends.
+**Every round makes progress.** `B` is at least 1 row, so a round with any growing subscription,
+viewport or full, snapshots rows and the cell budget keeps being tuned. The snapshot itself falls
+back to a locked snapshot after `ConstructSnapshot`'s concurrent attempts run out, so every round
+ends.
 
 **A full subscription completes in bounded rounds, whatever the growth rate.** The bound below holds
 while every growing full subscription grows in the same direction, the viewport requests leave a
-budget `L > 0`, and the table does not shrink below the size of the subscription's first snapshot.
+budget `L > 0`, and the table does not shrink below its size at the subscription's first snapshot.
 After a full subscription's first snapshot, the subscription's remaining set holds only positions
 below the table size at that snapshot, and the set only shrinks. Each round reserves up to `L`
 positions that the full subscription nearest completion still needs, and every full subscription in
@@ -228,37 +229,36 @@ subscriber's write in the phase has finished.
   subscriptions in the reserving subscription's direction, and the budget goes to the subscription
   nearest completion in either direction. A full subscription can therefore wait for
   opposite-direction full subscriptions nearer completion, including ones that started later, and
-  the bound above does not apply.
+  the completion bound above does not apply.
 - A table that shrinks can delay a full subscription. A round reserves only remaining positions
   below the table size when the round is planned, and the snapshot moves into the viewport only
-  remaining positions at or past the table size when the snapshot is taken. A round planned while
-  the table is smaller than the subscription's first remaining position, with the table grown back
-  by the snapshot, therefore gives the subscription nothing. A shrink below that position that lasts
+  remaining positions at or past the table size when the snapshot is taken. If the table is smaller
+  than the subscription's first remaining position when a round is planned, but has grown back by
+  the snapshot, the round gives the subscription nothing. A shrink below that position that lasts
   through a snapshot completes the subscription instead, because every remaining position then lies
   past the end of the table. Only a table that is below that position at every planning and grown
-  back at every snapshot stalls the subscription indefinitely, which would require adversarial
-  execution.
+  back at every snapshot stalls the subscription indefinitely, which would require an adversarial
+  sequence of table sizes.
 
 ## Trade-offs
 
 - **Large viewports arrive over several rounds.** A viewport of more than `B` positions shows the
   user a partial view until the viewport's last round. A viewport that backs a UI holds the rows of
-  one screen, far fewer than `B`, so a viewport larger than `B` is off-nominal. The cap protects the
-  update graph from such a viewport, and is not expected to split the viewports of normal use.
+  one screen, far fewer than `B`, so a viewport larger than `B` is unusual. The cap protects the
+  update graph from such a viewport and is not expected to split the viewports of normal use.
 - **Viewport requests together exceed the budget.** Several viewport requests in one round snapshot
   up to `B` rows each. On a ticking table, that snapshot is more likely to fall back to the update
   graph's lock, and stops every table on the update graph from ticking for longer.
 - **Snapshot messages.** A growing full subscription carries a viewport ending at
   `Long.MAX_VALUE - 1`. Clients must treat the viewport as a set of positions, never as a count, and
-  detect completion as a `null` viewport; the Java, JS and C++ clients do.
+  detect completion as a `null` viewport; the Java, JS and C++ clients do. Clients receive a viewport
+  request's rows as one snapshot message per round, and receive rows appended while a full
+  subscription grows as updates, with the rows' data.
 - **Delta recording.** While a full subscription grows, the deltas record the data of appended rows
-  for the subscription. The work is the same one stable full subscription causes, adds nothing when
-  a stable full subscription already exists, and is less than snapshotting those rows later.
+  for the subscription. The work is the same work a stable full subscription causes, adds nothing
+  when a stable full subscription already exists, and is less than snapshotting those rows later.
 - **Full writes wait for viewport writes.** A full subscriber's update is delayed by the time the
   phase's viewport writes take.
-
-Clients receive a viewport request's rows as one snapshot message per round, and receive rows
-appended while a full subscription grows as updates, with the rows' data.
 
 ## Decisions recorded
 
@@ -291,11 +291,12 @@ appended while a full subscription grows as updates, with the rows' data.
 In `server/src/test/java/io/deephaven/server/barrage/`. Each test that waits for growth bounds the
 number of rounds with a snapshot hook that fails the test, so a regression fails instead of hanging.
 The tests size the tables from `BarrageUtil.MIN_SNAPSHOT_CELL_COUNT`, the smallest budget any round
-can have, so the tests span several rounds under any snapshot budget.
+can have, so the tests span several rounds under any snapshot budget. The tests are in
+`BarrageMessageSubscriptionRoundTripTestBase` unless the table names another class.
 
 | Guarantee | Test |
 | --- | --- |
-| Each viewport request takes up to a budget per round | `BarrageMessageSubscriptionRoundTripTestBase.testViewportLargerThanBudgetArrivesOverSeveralRounds` |
+| Each viewport request takes up to a budget per round | `testViewportLargerThanBudgetArrivesOverSeveralRounds` |
 | A viewport of at most `B` positions arrives in one round, however the table grows | `testViewportPastTheEndArrivesInOneRoundWhileTheTableGrows` |
 | Full subscriptions get only what viewport requests leave | `testViewportLargerThanBudgetLeavesFullSubscriptionsNothing`, `testFullSubscriptionsGetTheBudgetViewportsLeave` |
 | A late full subscription shares the budget | `testLateFullSubscriptionSharesGrowthBudget` |
@@ -307,5 +308,10 @@ can have, so the tests span several rounds under any snapshot budget.
 | A reverse full subscription completes as appended, inserted and removed rows cross the boundary | `testReverseFullSubscriptionCompletesAsRowsCrossTheBoundary` |
 | Viewport writes come first | `BarrageMessageParallelPropagationTest.testViewportSubscribersAreWrittenFirst` |
 
-The C++ client's `growing_subscription_test.cc` checks that rows appended while a full
-subscription's snapshot is taken arrive in one update with the rows' data.
+Two client tests cover the same behavior from the client side:
+
+- `cpp-client/deephaven/tests/src/growing_subscription_test.cc` checks that rows appended while a
+  full subscription's snapshot is taken arrive in one update with the rows' data.
+- `csharp/client/Dh_NetClientTests/GrowingSubscriptionTest.cs` subscribes to tables whose initial
+  snapshot the server delivers in several rounds, with a delta arriving in between, and checks that
+  the whole table arrives intact.
