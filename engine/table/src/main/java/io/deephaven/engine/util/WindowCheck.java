@@ -41,6 +41,12 @@ import java.util.*;
 
 /**
  * Adds a Boolean column that is true if a Timestamp is within the specified window.
+ *
+ * <p>
+ * A timestamp is in the window when it is less than {@code windowNanos} before the current time, that is when it is
+ * strictly greater than the current time minus {@code windowNanos}. A timestamp exactly {@code windowNanos} before the
+ * current time is out of the window. The comparison is exact for every timestamp and window, without overflow.
+ * </p>
  */
 public class WindowCheck {
 
@@ -48,12 +54,20 @@ public class WindowCheck {
 
     /**
      * <p>
-     * Adds a Boolean column that is false when a timestamp column is older than windowNanos.
+     * Adds a Boolean column that is true when a timestamp is less than windowNanos before the current time, and false
+     * when it is windowNanos or more before the current time.
      * </p>
      *
      * <p>
-     * If the timestamp is greater than or equal to the curent time - windowNanos, then the result column is true. If
-     * the timestamp is null; the InWindow value is null.
+     * If the timestamp is strictly greater than the current time - windowNanos, then the result column is true; a
+     * timestamp exactly windowNanos before the current time is out of the window. If the timestamp is null, the
+     * InWindow value is null.
+     * </p>
+     *
+     * <p>
+     * Timestamps after the current time are in the window. A windowNanos of zero therefore marks the rows whose
+     * timestamps have not yet passed, for example options that have not expired when the timestamp is the expiration
+     * time. A negative windowNanos marks the rows whose timestamps are more than -windowNanos after the current time.
      * </p>
      *
      * <p>
@@ -66,7 +80,8 @@ public class WindowCheck {
      *
      * @param table the input table
      * @param timestampColumn the timestamp column to monitor in table
-     * @param windowNanos how many nanoseconds in the past a timestamp can be before it is out of the window
+     * @param windowNanos the width of the window in nanoseconds: a timestamp is in the window while it is less than
+     *        this many nanoseconds before the current time
      * @param inWindowColumn the name of the new Boolean column.
      * @return a new table that contains an in-window Boolean column
      */
@@ -1030,11 +1045,21 @@ public class WindowCheck {
             if (tableNanos == QueryConstants.NULL_LONG) {
                 return null;
             }
-            return (time - tableNanos) < windowNanos;
+            return computeInWindowUnsafe(tableNanos, time);
         }
 
+        /**
+         * Whether {@code tableNanos} is less than {@link #windowNanos} before {@code time}, exactly for every pair of
+         * longs.
+         */
         private boolean computeInWindowUnsafe(long tableNanos, long time) {
-            return (time - tableNanos) < windowNanos;
+            final long elapsed = time - tableNanos;
+            if (((time ^ tableNanos) & (time ^ elapsed)) < 0) {
+                // the subtraction overflowed: the elapsed time exceeds Long.MAX_VALUE, which no window reaches, when
+                // the time is nonnegative, and is below Long.MIN_VALUE, which every window exceeds, when it is negative
+                return time < 0;
+            }
+            return elapsed < windowNanos;
         }
 
         private boolean computeInWindowUnsafe(long tableNanos) {
