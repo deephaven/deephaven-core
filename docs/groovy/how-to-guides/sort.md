@@ -29,7 +29,7 @@ Deephaven sorts values by their _natural order_, which is the order the column's
 - Numbers sort in numeric order.
 - Date-times sort in chronological order.
 - Strings sort character by character, and the comparison is case-sensitive, so uppercase letters sort before lowercase letters.
-- Other [`Comparable`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Comparable.html) values sort by their own `compareTo` method.
+- Other `Comparable` values sort by their own `compareTo` method.
 
 Deephaven's [sort](../reference/table-operations/sort/sort.md) is also _stable_: rows with equal sort values keep their original relative order.
 
@@ -37,7 +37,7 @@ Natural order has special rules for nulls, floating-point values, and arrays:
 
 - **Nulls:** In ascending order, [null values](./null-inf-nan.md) sort first. [Descending sorts](../reference/table-operations/sort/sort-descending.md) reverse this, so null values come last.
 - **Floating-point values:** [`NaN`](./null-inf-nan.md) sorts after all other values in ascending order and first in descending order. Positive zero and negative zero are equal, so two rows whose values are `0.0` and `-0.0` keep their original order.
-- **Arrays and vectors:** Deephaven sorts [array and vector columns](./work-with-arrays.md), such as the output of [`groupBy`](../reference/table-operations/group-and-aggregate/groupBy.md), lexicographically. It compares the first elements, then the second, and so on. An array that matches the start of a longer array sorts first. Deephaven registers comparators by default for columns whose type is exactly one of these array types: `byte[]`, `short[]`, `int[]`, `long[]`, `char[]`, `float[]`, `double[]`, `String[]`, `BigInteger[]`, `BigDecimal[]`, `Comparable[]`, `Instant[]`, `ZonedDateTime[]`, `LocalDate[]`, `LocalDateTime[]`, `LocalTime[]`, `Date[]`, and `Duration[]`. Sorting a column of any other array type, such as `Integer[]`, throws a `NotSortableColumnException`, even when the array's elements are `Comparable`.
+- **Arrays and vectors:** Deephaven sorts [array and vector columns](./work-with-arrays.md), such as the output of [`groupBy`](../reference/table-operations/group-and-aggregate/groupBy.md), lexicographically. It compares the first elements, then the second, and so on. An array that matches the start of a longer array sorts first. Deephaven registers comparators by default for columns whose type is exactly one of these array types: `byte[]`, `short[]`, `int[]`, `long[]`, `char[]`, `float[]`, `double[]`, `String[]`, `BigInteger[]`, `BigDecimal[]`, `Comparable[]`, `Instant[]`, `ZonedDateTime[]`, `LocalDate[]`, `LocalDateTime[]`, `LocalTime[]`, `Date[]`, and `Duration[]`. Sorting a column of any other array type, such as `Integer[]`, throws a [`NotSortableColumnException`](/core/javadoc/io/deephaven/engine/table/impl/NotSortableColumnException.html), even when the array's elements are `Comparable`.
 
 To see the null and `NaN` rules in action, let's sort a column that holds a null, a `NaN`, and two ordinary values in both directions:
 
@@ -103,17 +103,25 @@ However, sorting by `Number` throws an exception:
 tSorted = table.sort("Number")
 ```
 
-The call throws a `NotSortableException` whose message names the column you tried to sort on.
+The call throws a [`NotSortableException`](/core/javadoc/io/deephaven/engine/exceptions/NotSortableException.html) whose message names the column you tried to sort on.
 
-To remove the restriction, call [`clearSortingRestrictions`](/core/javadoc/io/deephaven/engine/table/GridAttributes.html#clearSortingRestrictions()) on the table. It returns a table that can be sorted on any column.
+To remove the restriction, call [`clearSortingRestrictions`](/core/javadoc/io/deephaven/engine/table/GridAttributes.html#clearSortingRestrictions()) on the table. It returns a table that can be sorted on any column:
+
+```groovy test-set=1 order=tSortedNumber
+tSortedNumber = table.clearSortingRestrictions().sort("Number")
+```
 
 ## Related documentation
 
 - [`sort`](../reference/table-operations/sort/sort.md)
 - [`sortDescending`](../reference/table-operations/sort/sort-descending.md)
 - [`restrictSortTo`](../reference/table-operations/sort/restrict-sort.md)
+- [`clearSortingRestrictions`](/core/javadoc/io/deephaven/engine/table/GridAttributes.html#clearSortingRestrictions())
 - [`SortColumn`](/core/javadoc/io/deephaven/api/SortColumn.html)
 - [`ColumnName`](/core/javadoc/io/deephaven/api/ColumnName.html)
+- [`NotSortableException`](/core/javadoc/io/deephaven/engine/exceptions/NotSortableException.html)
+- [`NotSortableColumnException`](/core/javadoc/io/deephaven/engine/table/impl/NotSortableColumnException.html)
 - [`reverse`](../reference/table-operations/sort/reverse.md)
-- [Null, infinity, and NaN values](./null-inf-nan.md)
+- [`groupBy`](../reference/table-operations/group-and-aggregate/groupBy.md)
+- [Null, NaN, and infinity values](./null-inf-nan.md)
 - [Work with arrays](./work-with-arrays.md)

@@ -2,12 +2,15 @@
 title: freeze
 ---
 
-The `freeze` method is used within [`setLayoutHints`](./layout-hints.md) to freeze columns in place at the front of the table. They will always be visible even when scrolling horizontally.
+The `freeze` method of [`LayoutHintBuilder`](/core/javadoc/io/deephaven/engine/util/LayoutHintBuilder.html) [freezes](../../../how-to-guides/user-interface/formatting-tables.md#freeze-column) the specified columns at the front of the table. Frozen columns stay visible when the table scrolls horizontally, and users cannot move them in the Deephaven web UI. Columns placed with [`atFront`](./atFront.md) appear after the frozen columns.
+
+To apply the hints to a table, call [`build`](/core/javadoc/io/deephaven/engine/util/LayoutHintBuilder.html#build()) and pass the result to [`setLayoutHints`](./layout-hints.md).
 
 ## Syntax
 
-```
-freeze(cols...)
+```groovy syntax
+LayoutHintBuilder.get().freeze(cols...)
+LayoutHintBuilder.get().freeze(cols)
 ```
 
 ## Parameters
@@ -15,23 +18,30 @@ freeze(cols...)
 <ParamTable>
 <Param name="cols" type="String...">
 
-The columns to freeze in place at the front of the table.
+The columns to freeze at the front of the table.
 
 </Param>
 <Param name="cols" type="Collection<String>">
 
-Indicate the specified columns should be frozen (displayed as the first N, unmovable columns) upon display.
+The columns to freeze at the front of the table.
 
 </Param>
 </ParamTable>
 
+## Multiple calls
+
+Repeated calls to `freeze` behave as follows:
+
+- Each call adds its columns after those from earlier calls.
+- A call to `freeze` with no columns clears any previously frozen columns.
+
 ## Returns
 
-A new table with layout instructions for the UI.
+The same [`LayoutHintBuilder`](/core/javadoc/io/deephaven/engine/util/LayoutHintBuilder.html), so callers can chain further layout-hint methods before calling [`build`](/core/javadoc/io/deephaven/engine/util/LayoutHintBuilder.html#build()).
 
 ## Examples
 
-In the following example, the column `Even` is frozen to the front of the table.
+In the following example, the UI displays the column `Even` as a frozen column at the front of the `result` table.
 
 ```groovy order=source,result default=result
 import io.deephaven.engine.util.LayoutHintBuilder
@@ -49,11 +59,19 @@ source = newTable(
 
 result = source.setLayoutHints(
     LayoutHintBuilder.get()
-    .freeze("Even")
-    .build()
+        .freeze("Even")
+        .build()
 )
 ```
 
+`result` holds the same data as `source`. Only its layout hints differ. When the UI displays `result`, `Even` is the first column, and it stays visible when the table scrolls horizontally.
+
 ## Related documentation
 
+- [Use table tools in the UI](../../../how-to-guides/user-interface/formatting-tables.md)
+- [`atFront`](./atFront.md)
+- [`intCol`](../create/intCol.md)
+- [`newTable`](../create/newTable.md)
+- [`setLayoutHints`](./layout-hints.md)
+- [`stringCol`](../create/stringCol.md)
 - [Javadoc](/core/javadoc/io/deephaven/engine/util/LayoutHintBuilder.html)
