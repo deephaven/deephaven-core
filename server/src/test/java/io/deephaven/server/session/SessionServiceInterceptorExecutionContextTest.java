@@ -46,7 +46,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * The server runs its calls on a direct executor, so a call starts on whatever thread delivered it. The
  * {@link AuthContext} that a call's authorization sees must come from the call's session, not from an
- * {@link ExecutionContext} that the thread already had open.
+ * {@link ExecutionContext} that the thread already had open, and a call with no session must otherwise leave the
+ * thread's state as it found it.
  */
 public class SessionServiceInterceptorExecutionContextTest {
 
@@ -59,12 +60,14 @@ public class SessionServiceInterceptorExecutionContextTest {
     public final GrpcCleanupRule grpcCleanup = new GrpcCleanupRule();
 
     /**
-     * The {@link AuthContext} that each call observed from the thread's {@link ExecutionContext} in its handler.
+     * What each call's handler observed on its thread.
      */
-    private final List<Optional<AuthContext>> observedByHandler = new ArrayList<>();
+    private final List<Observation> observedByHandler = new ArrayList<>();
 
     private SafeCloseable livenessScope;
     private SafeCloseable threadExecutionContext;
+    private ClassLoader originalClassLoader;
+    private ClassLoader threadClassLoader;
     private ConfigServiceGrpc.ConfigServiceBlockingStub stub;
 
     @Before
@@ -80,6 +83,7 @@ public class SessionServiceInterceptorExecutionContextTest {
                 Map.of(AUTH_TYPE, new TestAuthenticationHandler()),
                 Collections.emptySet());
 
+        // With direct executors on both sides, the server handles each call on the calling thread.
         final String serverName = InProcessServerBuilder.generateName();
         grpcCleanup.register(InProcessServerBuilder.forName(serverName)
                 .directExecutor()
@@ -95,43 +99,98 @@ public class SessionServiceInterceptorExecutionContextTest {
                 .build());
         stub = ConfigServiceGrpc.newBlockingStub(channel);
 
-        // With direct executors on both sides, the server handles each call on this thread.
-        threadExecutionContext = ExecutionContext.newBuilder()
-                .build()
-                .withAuthContext(THREAD_AUTH_CONTEXT)
-                .open();
+        // A class loader that no execution context has captured, so a call that installs another one is noticed.
+        originalClassLoader = Thread.currentThread().getContextClassLoader();
+        threadClassLoader = new ClassLoader(originalClassLoader) {};
     }
 
     @After
     public void tearDown() {
-        threadExecutionContext.close();
+        Thread.currentThread().setContextClassLoader(originalClassLoader);
+        if (threadExecutionContext != null) {
+            threadExecutionContext.close();
+        }
         livenessScope.close();
+    }
+
+    /**
+     * Gives this thread an execution context with an {@link AuthContext}, as a thread that did not close a context it
+     * opened would have.
+     */
+    private ExecutionContext openThreadExecutionContext() {
+        final ExecutionContext context = TestExecutionContext.createForUnitTests().withAuthContext(THREAD_AUTH_CONTEXT);
+        threadExecutionContext = context.open();
+        Thread.currentThread().setContextClassLoader(threadClassLoader);
+        return context;
     }
 
     @Test
     public void callWithNoSessionIsRefusedOnAThreadWithAnAuthContext() {
+        final ExecutionContext threadContext = openThreadExecutionContext();
+
         assertThatThrownBy(() -> stub.getConfigurationConstants(ConfigurationConstantsRequest.getDefaultInstance()))
                 .isInstanceOfSatisfying(StatusRuntimeException.class,
                         sre -> assertThat(sre.getStatus().getCode()).isEqualTo(Status.Code.UNAUTHENTICATED));
+
         assertThat(observedByHandler).isEmpty();
-        assertThat(ExecutionContext.getContext().getAuthContext()).isSameAs(THREAD_AUTH_CONTEXT);
+        assertThreadState(threadContext);
     }
 
     @Test
     public void callWithNoSessionSeesNoAuthContextOnAThreadWithAnAuthContext() {
+        final ExecutionContext threadContext = openThreadExecutionContext();
+
         stub.getAuthenticationConstants(AuthenticationConstantsRequest.getDefaultInstance());
-        assertThat(observedByHandler).containsExactly(Optional.empty());
-        assertThat(ExecutionContext.getContext().getAuthContext()).isSameAs(THREAD_AUTH_CONTEXT);
+
+        assertThat(observedByHandler).hasSize(1);
+        final Observation observed = observedByHandler.get(0);
+        assertThat(observed.executionContext.getAuthContext()).isNull();
+        // everything else about the thread is as the call found it
+        assertThat(observed.executionContext.getQueryScope()).isSameAs(threadContext.getQueryScope());
+        assertThat(observed.executionContext.getUpdateGraph()).isSameAs(threadContext.getUpdateGraph());
+        assertThat(observed.classLoader).isSameAs(threadClassLoader);
+        assertThreadState(threadContext);
+    }
+
+    @Test
+    public void callWithNoSessionLeavesAThreadWithNoAuthContextAsItIs() {
+        final ExecutionContext threadContext = ExecutionContext.getContext();
+        assertThat(threadContext.getAuthContext()).isNull();
+        Thread.currentThread().setContextClassLoader(threadClassLoader);
+
+        stub.getAuthenticationConstants(AuthenticationConstantsRequest.getDefaultInstance());
+
+        assertThat(observedByHandler).hasSize(1);
+        assertThat(observedByHandler.get(0).executionContext).isSameAs(threadContext);
+        assertThat(observedByHandler.get(0).classLoader).isSameAs(threadClassLoader);
+        assertThreadState(threadContext);
     }
 
     @Test
     public void callWithASessionSeesTheSessionAuthContext() {
+        final ExecutionContext threadContext = openThreadExecutionContext();
+
         final Metadata headers = new Metadata();
         headers.put(Authentication.AUTHORIZATION_HEADER, AUTH_TYPE + " payload");
         stub.withInterceptors(MetadataUtils.newAttachHeadersInterceptor(headers))
                 .getConfigurationConstants(ConfigurationConstantsRequest.getDefaultInstance());
-        assertThat(observedByHandler).containsExactly(Optional.of(SESSION_AUTH_CONTEXT));
-        assertThat(ExecutionContext.getContext().getAuthContext()).isSameAs(THREAD_AUTH_CONTEXT);
+
+        assertThat(observedByHandler).hasSize(1);
+        assertThat(observedByHandler.get(0).executionContext.getAuthContext()).isSameAs(SESSION_AUTH_CONTEXT);
+        assertThreadState(threadContext);
+    }
+
+    /**
+     * Asserts that a call left this thread's execution context and class loader as they were before it.
+     */
+    private void assertThreadState(final ExecutionContext threadContext) {
+        assertThat(ExecutionContext.getContext()).isSameAs(threadContext);
+        assertThat(Thread.currentThread().getContextClassLoader()).isSameAs(threadClassLoader);
+    }
+
+    private static final class Observation {
+        private final ExecutionContext executionContext = ExecutionContext.getContext();
+        private final ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
     }
 
     /**
@@ -169,7 +228,7 @@ public class SessionServiceInterceptorExecutionContextTest {
         public void getAuthenticationConstants(
                 final AuthenticationConstantsRequest request,
                 final StreamObserver<AuthenticationConstantsResponse> responseObserver) {
-            observedByHandler.add(Optional.ofNullable(ExecutionContext.getContext().getAuthContext()));
+            observedByHandler.add(new Observation());
             responseObserver.onNext(AuthenticationConstantsResponse.getDefaultInstance());
             responseObserver.onCompleted();
         }
@@ -178,7 +237,7 @@ public class SessionServiceInterceptorExecutionContextTest {
         public void getConfigurationConstants(
                 final ConfigurationConstantsRequest request,
                 final StreamObserver<ConfigurationConstantsResponse> responseObserver) {
-            observedByHandler.add(Optional.ofNullable(ExecutionContext.getContext().getAuthContext()));
+            observedByHandler.add(new Observation());
             responseObserver.onNext(ConfigurationConstantsResponse.getDefaultInstance());
             responseObserver.onCompleted();
         }
