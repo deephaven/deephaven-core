@@ -8,6 +8,8 @@ import io.deephaven.base.verify.Assert;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.internal.log.LoggerFactory;
 import io.deephaven.io.logger.Logger;
+import io.deephaven.proto.backplane.grpc.ConfigServiceGrpc;
+import io.deephaven.proto.backplane.script.grpc.ConsoleServiceGrpc;
 import io.deephaven.proto.util.Exceptions;
 import io.deephaven.util.function.ThrowingRunnable;
 import io.grpc.ForwardingServerCallListener;
@@ -19,11 +21,32 @@ import io.grpc.ServerMethodDefinition;
 import io.grpc.ServerServiceDefinition;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
+import io.grpc.health.v1.HealthGrpc;
+
+import java.util.Set;
 
 /**
  * This class is a marker interface for the generated service auth wiring classes.
+ * <p>
+ * A call that arrives without an {@link AuthContext}, because the client has not authenticated, is refused with
+ * {@link Status#UNAUTHENTICATED} before any authorization hook or the service implementation runs. The only exceptions
+ * are the methods for which {@link #isAllowedBeforeAuthentication(String)} is true; their hooks receive a null
+ * {@code AuthContext} for such a call.
  */
 public interface ServiceAuthWiring<ServiceImplBase> {
+    /**
+     * Whether a client may call a method before it has authenticated.
+     * <p>
+     * These are the methods a client needs in order to learn how to authenticate, and the health checks that load
+     * balancers and orchestrators make without credentials.
+     *
+     * @param fullMethodName the {@link MethodDescriptor#getFullMethodName() full method name}
+     * @return true if the method may be called without an {@link AuthContext}
+     */
+    static boolean isAllowedBeforeAuthentication(final String fullMethodName) {
+        return AuthorizingServerCallHandler.ALLOWED_BEFORE_AUTHENTICATION.contains(fullMethodName);
+    }
+
     static void operationNotAllowed() {
         operationNotAllowed("Operation not allowed");
     }
@@ -53,6 +76,13 @@ public interface ServiceAuthWiring<ServiceImplBase> {
     class AuthorizingServerCallHandler<ReqT, RespT> implements ServerCallHandler<ReqT, RespT> {
         private static final Logger log = LoggerFactory.getLogger(AuthorizingServerCallHandler.class);
 
+        private static final Set<String> ALLOWED_BEFORE_AUTHENTICATION = Set.of(
+                ConfigServiceGrpc.getGetAuthenticationConstantsMethod().getFullMethodName(),
+                // deephaven-core#3147: the web client asks for the console types before it logs in
+                ConsoleServiceGrpc.getGetConsoleTypesMethod().getFullMethodName(),
+                HealthGrpc.getCheckMethod().getFullMethodName(),
+                HealthGrpc.getWatchMethod().getFullMethodName());
+
         private final ServerCallHandler<ReqT, RespT> delegate;
         private final CallStartedCallback callStartedCallback;
         private final MessageReceivedCallback<ReqT> messageReceivedCallback;
@@ -60,6 +90,7 @@ public interface ServiceAuthWiring<ServiceImplBase> {
         private final MethodDescriptor.MethodType methodType;
         private final boolean mustHaveRequest;
         private final String fullMethodName;
+        private final boolean allowedBeforeAuthentication;
 
         public AuthorizingServerCallHandler(
                 final ServerCallHandler<ReqT, RespT> delegate,
@@ -72,6 +103,7 @@ public interface ServiceAuthWiring<ServiceImplBase> {
             methodType = method.getMethodDescriptor().getType();
             mustHaveRequest = methodType.clientSendsOneMessage();
             fullMethodName = method.getMethodDescriptor().getFullMethodName();
+            allowedBeforeAuthentication = isAllowedBeforeAuthentication(fullMethodName);
             // validate that we have handlers for the methods we will try to invoke
             if (!mustHaveRequest) {
                 Assert.neqNull(callStartedCallback, "callStartedCallback");
@@ -106,6 +138,12 @@ public interface ServiceAuthWiring<ServiceImplBase> {
         @Override
         public ServerCall.Listener<ReqT> startCall(ServerCall<ReqT, RespT> call, Metadata headers) {
             final AuthContext authContext = ExecutionContext.getContext().getAuthContext();
+
+            if (authContext == null && !allowedBeforeAuthentication) {
+                log.info().append(fullMethodName).append(": request unauthenticated").endl();
+                quietlyCloseCall(call, Status.UNAUTHENTICATED, new Metadata());
+                return new ServerCall.Listener<>() {};
+            }
 
             if (!mustHaveRequest && !validateAuth(call, () -> callStartedCallback.callStarted(authContext))) {
                 return new ServerCall.Listener<>() {};

@@ -11,6 +11,21 @@ places for your own implementations.
 Once you have a subclass of `AuthorizationProvider`, create your own main method following the patterns found in
 `io.deephaven.server.JettyMain` and `io.deephaven.server.NettyMain`.
 
+Unauthenticated Calls
+---------------------
+
+The services bound through a generated `ServiceAuthWiring` (Application, Config, Console, Health, Object, Session, and
+Storage) refuse a call from a client that has not authenticated with `UNAUTHENTICATED`, before any authorization hook
+or the service implementation runs. An `AuthorizationProvider` cannot grant anonymous access to these methods.
+
+The exceptions are the methods a client may call before it logs in:
+- `ConfigService/GetAuthenticationConstants`
+- `ConsoleService/GetConsoleTypes`
+- `grpc.health.v1.Health/Check` and `grpc.health.v1.Health/Watch`
+
+The hooks for these methods receive a null `AuthContext` when the caller has not authenticated.
+`ServiceAuthWiring.isAllowedBeforeAuthentication` reports whether a method is one of them.
+
 RPC Hook-Based Code Generation
 ------------------------------
 
