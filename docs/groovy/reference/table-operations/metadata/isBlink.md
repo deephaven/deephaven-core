@@ -2,14 +2,14 @@
 title: isBlink
 ---
 
-The `isBlink` method returns `true` if the table is a blink table, and `false` otherwise.
+The `isBlink` method returns `true` if the table is a [blink table](../../../conceptual/table-types.md#specialization-3-blink), and `false` otherwise.
 
-Blink tables keep only the set of rows received during the current update cycle. The table only consists of rows added in the current update cycle, and no rows persist for more than one update cycle.
+A blink table contains only the rows added during the current [update cycle](../../../conceptual/table-update-model.md). `isBlink` reads the table's `BlinkTable` attribute. A table returned by [`removeBlink`](../create/remove-blink.md) still drops its rows each update cycle, but it no longer has that attribute, so `isBlink` returns `false` for it.
 
 ## Syntax
 
 ```groovy syntax
-table.isBlink()
+source.isBlink() -> boolean
 ```
 
 ## Parameters
@@ -20,27 +20,26 @@ This method takes no arguments.
 
 A `boolean` value: `true` if the table is a blink table, `false` otherwise.
 
-## Examples
+## Example
 
-The following example demonstrates checking a table before and after converting it to a blink table.
+The following example creates two [time tables](../create/timeTable.md): one with `blinkTable` set to `true` and one with `blinkTable` set to `false`. It then prints the result of `isBlink` for each table: `true` for the first table and `false` for the second.
 
 ```groovy ticking-table order=:log
-import io.deephaven.engine.table.impl.AddOnlyToBlinkTableAdapter
+tt1 = timeTableBuilder().period("PT1S").blinkTable(true).build()
 
-source = timeTable("PT1S")
+tt2 = timeTableBuilder().period("PT1S").blinkTable(false).build()
 
-println "Before conversion: ${source.isBlink()}"
-
-result = AddOnlyToBlinkTableAdapter.toBlink(source)
-
-println "After conversion: ${result.isBlink()}"
+println tt1.isBlink()
+println tt2.isBlink()
 ```
 
 ## Related documentation
 
+- [Table types: Blink tables](../../../conceptual/table-types.md#specialization-3-blink)
+- [Table types: Specialized semantics for blink tables](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables)
+- [Table update model](../../../conceptual/table-update-model.md)
 - [`timeTable`](../create/timeTable.md)
-- [`addOnlyToBlink`](../create/addOnlyToBlink.md)
+- [`AddOnlyToBlinkTableAdapter.toBlink`](../create/addOnlyToBlink.md)
 - [`removeBlink`](../create/remove-blink.md)
 - [`blinkToAppendOnly`](../create/blink-to-append-only.md)
-- [Table types: Specialized semantics for blink tables](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables)
-- [Javadoc](https://docs.deephaven.io/core/javadoc/io/deephaven/engine/table/impl/BaseTable.html#isBlink())
+- [Javadoc](/core/javadoc/io/deephaven/engine/table/impl/BaseTable.html#isBlink())
