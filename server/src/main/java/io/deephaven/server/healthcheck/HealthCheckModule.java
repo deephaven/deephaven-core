@@ -33,10 +33,13 @@ public class HealthCheckModule {
 
     @Provides
     @IntoSet
-    BindableService bindHealthServiceImpl(
+    public BindableService bindHealthServiceImpl(
             AuthorizationProvider authorizationProvider, HealthStatusManager healthStatusManager) {
+        // Load balancers and orchestrators check health without credentials.
         return new AuthorizationWrappedGrpcBinding<>(
                 authorizationProvider.getHealthAuthWiring(),
-                (HealthGrpc.HealthImplBase) healthStatusManager.getHealthService());
+                (HealthGrpc.HealthImplBase) healthStatusManager.getHealthService(),
+                HealthGrpc.getCheckMethod(),
+                HealthGrpc.getWatchMethod());
     }
 }

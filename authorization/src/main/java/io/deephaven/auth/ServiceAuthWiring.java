@@ -8,8 +8,6 @@ import io.deephaven.base.verify.Assert;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.internal.log.LoggerFactory;
 import io.deephaven.io.logger.Logger;
-import io.deephaven.proto.backplane.grpc.ConfigServiceGrpc;
-import io.deephaven.proto.backplane.script.grpc.ConsoleServiceGrpc;
 import io.deephaven.proto.util.Exceptions;
 import io.deephaven.util.function.ThrowingRunnable;
 import io.grpc.ForwardingServerCallListener;
@@ -21,8 +19,8 @@ import io.grpc.ServerMethodDefinition;
 import io.grpc.ServerServiceDefinition;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
-import io.grpc.health.v1.HealthGrpc;
 
+import java.util.HashSet;
 import java.util.Set;
 
 /**
@@ -30,21 +28,55 @@ import java.util.Set;
  * <p>
  * A call that arrives without an {@link AuthContext}, because the client has not authenticated, is refused with
  * {@link Status#UNAUTHENTICATED} before any authorization hook or the service implementation runs. The only exceptions
- * are the methods for which {@link #isAllowedBeforeAuthentication(String)} is true; their hooks receive a null
+ * are the methods that the code binding a service names with
+ * {@link #allowBeforeAuthentication(ServerServiceDefinition, MethodDescriptor...)}; their hooks receive a null
  * {@code AuthContext} for such a call.
  */
 public interface ServiceAuthWiring<ServiceImplBase> {
     /**
-     * Whether a client may call a method before it has authenticated.
+     * Lets clients that have not authenticated call some of a service's methods.
      * <p>
-     * These are the methods a client needs in order to learn how to authenticate, and the health checks that load
-     * balancers and orchestrators make without credentials.
+     * The authorization hooks of these methods still run, and receive a null {@link AuthContext} when the caller has
+     * not authenticated. Every other method of the service continues to refuse such a caller.
      *
-     * @param fullMethodName the {@link MethodDescriptor#getFullMethodName() full method name}
-     * @return true if the method may be called without an {@link AuthContext}
+     * @param service a service definition that {@link #intercept(Object) intercept} produced
+     * @param methods the methods that may be called before authentication
+     * @return {@code service}, with the given methods open to clients that have not authenticated
      */
-    static boolean isAllowedBeforeAuthentication(final String fullMethodName) {
-        return AuthorizingServerCallHandler.ALLOWED_BEFORE_AUTHENTICATION.contains(fullMethodName);
+    static ServerServiceDefinition allowBeforeAuthentication(
+            final ServerServiceDefinition service,
+            final MethodDescriptor<?, ?>... methods) {
+        final Set<String> allowed = new HashSet<>();
+        for (final MethodDescriptor<?, ?> method : methods) {
+            final String fullMethodName = method.getFullMethodName();
+            final ServerMethodDefinition<?, ?> definition = service.getMethod(fullMethodName);
+            if (definition == null) {
+                throw new IllegalArgumentException(
+                        service.getServiceDescriptor().getName() + " has no method " + fullMethodName);
+            }
+            if (!(definition.getServerCallHandler() instanceof AuthorizingServerCallHandler)) {
+                throw new IllegalArgumentException(fullMethodName + " is not wrapped with authorization checks");
+            }
+            allowed.add(fullMethodName);
+        }
+        final ServerServiceDefinition.Builder builder = ServerServiceDefinition.builder(service.getServiceDescriptor());
+        for (final ServerMethodDefinition<?, ?> definition : service.getMethods()) {
+            if (allowed.contains(definition.getMethodDescriptor().getFullMethodName())) {
+                builder.addMethod(allowBeforeAuthentication(definition));
+            } else {
+                builder.addMethod(definition);
+            }
+        }
+        return builder.build();
+    }
+
+    private static <ReqT, RespT> ServerMethodDefinition<ReqT, RespT> allowBeforeAuthentication(
+            final ServerMethodDefinition<ReqT, RespT> method) {
+        // noinspection unchecked
+        final AuthorizingServerCallHandler<ReqT, RespT> handler =
+                (AuthorizingServerCallHandler<ReqT, RespT>) method.getServerCallHandler();
+        return method.withServerCallHandler(new AuthorizingServerCallHandler<>(
+                handler.delegate, method, handler.callStartedCallback, handler.messageReceivedCallback, true));
     }
 
     static void operationNotAllowed() {
@@ -76,13 +108,6 @@ public interface ServiceAuthWiring<ServiceImplBase> {
     class AuthorizingServerCallHandler<ReqT, RespT> implements ServerCallHandler<ReqT, RespT> {
         private static final Logger log = LoggerFactory.getLogger(AuthorizingServerCallHandler.class);
 
-        private static final Set<String> ALLOWED_BEFORE_AUTHENTICATION = Set.of(
-                ConfigServiceGrpc.getGetAuthenticationConstantsMethod().getFullMethodName(),
-                // deephaven-core#3147: the web client asks for the console types before it logs in
-                ConsoleServiceGrpc.getGetConsoleTypesMethod().getFullMethodName(),
-                HealthGrpc.getCheckMethod().getFullMethodName(),
-                HealthGrpc.getWatchMethod().getFullMethodName());
-
         private final ServerCallHandler<ReqT, RespT> delegate;
         private final CallStartedCallback callStartedCallback;
         private final MessageReceivedCallback<ReqT> messageReceivedCallback;
@@ -97,13 +122,22 @@ public interface ServiceAuthWiring<ServiceImplBase> {
                 final ServerMethodDefinition<ReqT, RespT> method,
                 final CallStartedCallback callStartedCallback,
                 final MessageReceivedCallback<ReqT> messageReceivedCallback) {
+            this(delegate, method, callStartedCallback, messageReceivedCallback, false);
+        }
+
+        private AuthorizingServerCallHandler(
+                final ServerCallHandler<ReqT, RespT> delegate,
+                final ServerMethodDefinition<ReqT, RespT> method,
+                final CallStartedCallback callStartedCallback,
+                final MessageReceivedCallback<ReqT> messageReceivedCallback,
+                final boolean allowedBeforeAuthentication) {
             this.delegate = delegate;
             this.callStartedCallback = callStartedCallback;
             this.messageReceivedCallback = messageReceivedCallback;
+            this.allowedBeforeAuthentication = allowedBeforeAuthentication;
             methodType = method.getMethodDescriptor().getType();
             mustHaveRequest = methodType.clientSendsOneMessage();
             fullMethodName = method.getMethodDescriptor().getFullMethodName();
-            allowedBeforeAuthentication = isAllowedBeforeAuthentication(fullMethodName);
             // validate that we have handlers for the methods we will try to invoke
             if (!mustHaveRequest) {
                 Assert.neqNull(callStartedCallback, "callStartedCallback");
@@ -115,7 +149,8 @@ public interface ServiceAuthWiring<ServiceImplBase> {
          * Wraps another implementation of the method this handler authorizes with the same authorization callbacks.
          * <p>
          * The replacement must have the same full method name and method type as the method this handler was created
-         * for, and must deliver requests of the type the callbacks accept.
+         * for, and must deliver requests of the type the callbacks accept. It may be called before authentication if
+         * this handler's method may.
          *
          * @param method the replacement method definition
          * @return {@code method}, with its server call handler wrapped in this handler's authorization checks
@@ -132,7 +167,8 @@ public interface ServiceAuthWiring<ServiceImplBase> {
                         + methodType + ") to a " + descriptor.getType() + " method");
             }
             return method.withServerCallHandler(new AuthorizingServerCallHandler<>(
-                    method.getServerCallHandler(), method, callStartedCallback, messageReceivedCallback));
+                    method.getServerCallHandler(), method, callStartedCallback, messageReceivedCallback,
+                    allowedBeforeAuthentication));
         }
 
         @Override

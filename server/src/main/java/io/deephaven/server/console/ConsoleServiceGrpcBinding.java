@@ -3,6 +3,7 @@
 //
 package io.deephaven.server.console;
 
+import io.deephaven.auth.ServiceAuthWiring;
 import io.deephaven.internal.log.LoggerFactory;
 import io.deephaven.io.logger.Logger;
 import io.deephaven.proto.backplane.script.grpc.AutoCompleteRequest;
@@ -37,7 +38,10 @@ public class ConsoleServiceGrpcBinding implements BindableService {
 
     @Override
     public ServerServiceDefinition bindService() {
-        ServerServiceDefinition authIntercepted = authProvider.getConsoleServiceAuthWiring().intercept(delegate);
+        // deephaven-core#3147: the web client asks for the console types before it logs in
+        ServerServiceDefinition authIntercepted = ServiceAuthWiring.allowBeforeAuthentication(
+                authProvider.getConsoleServiceAuthWiring().intercept(delegate),
+                ConsoleServiceGrpc.getGetConsoleTypesMethod());
         return GrpcServiceOverrideBuilder.newBuilder(authIntercepted)
                 .onBidiOverrideWithBrowserSupport(delegate::autoCompleteStream,
                         ConsoleServiceGrpc.getAutoCompleteStreamMethod(),

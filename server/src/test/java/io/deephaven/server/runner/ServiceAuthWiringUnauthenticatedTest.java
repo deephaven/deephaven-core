@@ -28,7 +28,6 @@ import io.deephaven.server.auth.AuthorizationProvider;
 import io.deephaven.server.config.ServerConfig;
 import io.deephaven.server.healthcheck.HealthCheckModule;
 import io.deephaven.server.test.TestAuthorizationProvider;
-import io.deephaven.server.util.AuthorizationWrappedGrpcBinding;
 import io.grpc.BindableService;
 import io.grpc.CallOptions;
 import io.grpc.ClientCall;
@@ -47,6 +46,7 @@ import javax.inject.Singleton;
 import java.io.PrintStream;
 import java.lang.reflect.Proxy;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -55,23 +55,21 @@ import java.util.stream.Collectors;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * A client that has not authenticated may call only the methods that
- * {@link ServiceAuthWiring#isAllowedBeforeAuthentication(String)} names. Every other method of a service bound through
- * {@link ServiceAuthWiring} must be refused before its authorization hooks or its implementation run.
+ * A client that has not authenticated may call only the methods that a service's binding allows before authentication.
+ * Every other method of a service bound through {@link ServiceAuthWiring} must be refused before its authorization
+ * hooks or its implementation run.
  */
 public class ServiceAuthWiringUnauthenticatedTest extends DeephavenApiServerSingleUnauthenticatedBase {
 
     /**
-     * Binds the health service as {@link HealthCheckModule} does, without that module's process shutdown task.
+     * Adds {@link HealthCheckModule}'s binding of the health service, without that module's process shutdown task.
      */
     @Module
     public interface HealthServiceModule {
         @Provides
         @IntoSet
         static BindableService bindHealthService(final AuthorizationProvider authorizationProvider) {
-            return new AuthorizationWrappedGrpcBinding<>(
-                    authorizationProvider.getHealthAuthWiring(),
-                    (HealthGrpc.HealthImplBase) new HealthStatusManager().getHealthService());
+            return new HealthCheckModule().bindHealthServiceImpl(authorizationProvider, new HealthStatusManager());
         }
     }
 
@@ -107,6 +105,12 @@ public class ServiceAuthWiringUnauthenticatedTest extends DeephavenApiServerSing
             SessionServiceGrpc.getServiceDescriptor(),
             StorageServiceGrpc.getServiceDescriptor());
 
+    private static final Set<String> ALLOWED_BEFORE_AUTHENTICATION = Set.of(
+            "io.deephaven.proto.backplane.grpc.ConfigService/GetAuthenticationConstants",
+            "io.deephaven.proto.backplane.script.grpc.ConsoleService/GetConsoleTypes",
+            "grpc.health.v1.Health/Check",
+            "grpc.health.v1.Health/Watch");
+
     private static final long TIMEOUT_SECONDS = 10;
 
     private final TestAuthorizationProvider authorizationProvider = new TestAuthorizationProvider();
@@ -141,15 +145,9 @@ public class ServiceAuthWiringUnauthenticatedTest extends DeephavenApiServerSing
     }
 
     @Test
-    public void methodsAllowedBeforeAuthentication() {
-        assertThat(methods().stream()
-                .map(MethodDescriptor::getFullMethodName)
-                .filter(ServiceAuthWiring::isAllowedBeforeAuthentication))
-                .containsExactlyInAnyOrder(
-                        "io.deephaven.proto.backplane.grpc.ConfigService/GetAuthenticationConstants",
-                        "io.deephaven.proto.backplane.script.grpc.ConsoleService/GetConsoleTypes",
-                        "grpc.health.v1.Health/Check",
-                        "grpc.health.v1.Health/Watch");
+    public void allowedMethodsExist() {
+        assertThat(methods().stream().map(MethodDescriptor::getFullMethodName))
+                .containsAll(ALLOWED_BEFORE_AUTHENTICATION);
     }
 
     @Test
@@ -157,7 +155,7 @@ public class ServiceAuthWiringUnauthenticatedTest extends DeephavenApiServerSing
         final SoftAssertions softly = new SoftAssertions();
         for (final MethodDescriptor<?, ?> method : methods()) {
             final String name = method.getFullMethodName();
-            if (ServiceAuthWiring.isAllowedBeforeAuthentication(name)) {
+            if (ALLOWED_BEFORE_AUTHENTICATION.contains(name)) {
                 continue;
             }
             hookCalls.clear();
@@ -176,7 +174,7 @@ public class ServiceAuthWiringUnauthenticatedTest extends DeephavenApiServerSing
         final SoftAssertions softly = new SoftAssertions();
         for (final MethodDescriptor<?, ?> method : methods()) {
             final String name = method.getFullMethodName();
-            if (!ServiceAuthWiring.isAllowedBeforeAuthentication(name)) {
+            if (!ALLOWED_BEFORE_AUTHENTICATION.contains(name)) {
                 continue;
             }
             hookCalls.clear();

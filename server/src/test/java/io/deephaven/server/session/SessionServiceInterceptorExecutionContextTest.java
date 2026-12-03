@@ -5,6 +5,7 @@ package io.deephaven.server.session;
 
 import io.deephaven.auth.AuthContext;
 import io.deephaven.auth.AuthenticationRequestHandler;
+import io.deephaven.auth.ServiceAuthWiring;
 import io.deephaven.auth.codegen.impl.ConfigServiceAuthWiring;
 import io.deephaven.client.impl.Authentication;
 import io.deephaven.engine.context.ExecutionContext;
@@ -83,7 +84,9 @@ public class SessionServiceInterceptorExecutionContextTest {
         grpcCleanup.register(InProcessServerBuilder.forName(serverName)
                 .directExecutor()
                 .addService(ServerInterceptors.intercept(
-                        new ConfigServiceAuthWiring.AllowAll().intercept(new ObservingConfigService()),
+                        ServiceAuthWiring.allowBeforeAuthentication(
+                                new ConfigServiceAuthWiring.AllowAll().intercept(new ObservingConfigService()),
+                                ConfigServiceGrpc.getGetAuthenticationConstantsMethod()),
                         new SessionServiceGrpcImpl.SessionServiceInterceptor(sessionService, errorTransformer)))
                 .build()
                 .start());

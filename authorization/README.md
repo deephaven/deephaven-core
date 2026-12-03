@@ -18,13 +18,14 @@ The services bound through a generated `ServiceAuthWiring` (Application, Config,
 Storage) refuse a call from a client that has not authenticated with `UNAUTHENTICATED`, before any authorization hook
 or the service implementation runs. An `AuthorizationProvider` cannot grant anonymous access to these methods.
 
-The exceptions are the methods a client may call before it logs in:
-- `ConfigService/GetAuthenticationConstants`
-- `ConsoleService/GetConsoleTypes`
-- `grpc.health.v1.Health/Check` and `grpc.health.v1.Health/Watch`
+The exceptions are the methods that the code binding a service names as callable before login, with
+`ServiceAuthWiring.allowBeforeAuthentication` or the `AuthorizationWrappedGrpcBinding` constructor that takes them.
+The server allows:
+- `ConfigService/GetAuthenticationConstants` (`ConfigServiceModule`)
+- `ConsoleService/GetConsoleTypes` (`ConsoleServiceGrpcBinding`)
+- `grpc.health.v1.Health/Check` and `grpc.health.v1.Health/Watch` (`HealthCheckModule`)
 
 The hooks for these methods receive a null `AuthContext` when the caller has not authenticated.
-`ServiceAuthWiring.isAllowedBeforeAuthentication` reports whether a method is one of them.
 
 RPC Hook-Based Code Generation
 ------------------------------
