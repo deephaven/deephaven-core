@@ -110,7 +110,7 @@ The following example set reads a partitioned directory into a [refreshing table
 
 First, the example empties `/data/grades` so that earlier runs leave no extra files. Then [`writeTable`](./writeTable.md) writes two tables to `part1.parquet` and `part2.parquet` in `/data/grades`. Each file is one partition of the dataset. Then `readTable` reads the directory twice: once with the refreshing instructions and once without them.
 
-```groovy test-set=1 order=null
+```groovy test-set=1 order=null ticking-table
 import io.deephaven.parquet.table.ParquetInstructions
 import io.deephaven.parquet.table.ParquetTools
 

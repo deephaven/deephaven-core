@@ -127,7 +127,7 @@ The following example set reads a partitioned directory into a [refreshing table
 
 First, the example empties `/data/grades` so that earlier runs leave no extra files. Then [`write`](./writeTable.md) writes two tables to `part1.parquet` and `part2.parquet` in `/data/grades`. Each file is one partition of the dataset. Then `read` reads the directory twice: once with `is_refreshing=True` and once with `is_refreshing=False`.
 
-```python test-set=1 order=null
+```python test-set=1 order=null ticking-table
 from deephaven import new_table
 from deephaven.column import int_col, double_col, string_col
 from deephaven.parquet import read, write
