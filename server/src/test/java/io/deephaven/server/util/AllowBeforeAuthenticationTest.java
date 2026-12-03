@@ -87,6 +87,12 @@ public class AllowBeforeAuthenticationTest {
     }
 
     @Test
+    public void serviceIsReturnedAsIsWhenNoMethodsAreGiven() {
+        final ServerServiceDefinition service = authorizedConsoleService();
+        assertThat(ServiceAuthWiring.allowBeforeAuthentication(service)).isSameAs(service);
+    }
+
+    @Test
     public void overrideOfAnAllowedMethodIsAllowed() throws Exception {
         assertThat(autoCompleteStreamStatus(ServiceAuthWiring.allowBeforeAuthentication(
                 authorizedConsoleService(), ConsoleServiceGrpc.getAutoCompleteStreamMethod())).getCode())

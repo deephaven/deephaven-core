@@ -41,11 +41,15 @@ public interface ServiceAuthWiring<ServiceImplBase> {
      *
      * @param service a service definition that {@link #intercept(Object) intercept} produced
      * @param methods the methods that may be called before authentication
-     * @return {@code service}, with the given methods open to clients that have not authenticated
+     * @return a service definition with the given methods open to clients that have not authenticated; {@code service}
+     *         itself when no methods are given
      */
     static ServerServiceDefinition allowBeforeAuthentication(
             final ServerServiceDefinition service,
             final MethodDescriptor<?, ?>... methods) {
+        if (methods.length == 0) {
+            return service;
+        }
         final Set<String> allowed = new HashSet<>();
         for (final MethodDescriptor<?, ?> method : methods) {
             final String fullMethodName = method.getFullMethodName();
