@@ -218,6 +218,10 @@ public class TimeSeriesFilter
             final long periodNanos,
             final boolean invert,
             @Nullable final Clock clock) {
+        if (periodNanos == Long.MAX_VALUE) {
+            // the window includes its start, so it is one nanosecond wider than the period
+            throw new IllegalArgumentException("TimeSeriesFilter period must be less than Long.MAX_VALUE nanoseconds");
+        }
         this.columnName = columnName;
         this.periodNanos = periodNanos;
         this.invert = invert;

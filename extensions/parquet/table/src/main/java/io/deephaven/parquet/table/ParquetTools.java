@@ -172,9 +172,10 @@ public class ParquetTools {
      * Write a table to a file. Data indexes to write are determined by those present on {@code sourceTable}.
      *
      * @param sourceTable source table
-     * @param destination destination path or URI; the file name should end in ".parquet" extension. If the path
-     *        includes non-existing directories, they are created. If there is an error any intermediate directories
-     *        previously created are removed; note this makes this method unsafe for concurrent use
+     * @param destination destination path or URI; the file name must end in a ".parquet" extension, or an
+     *        {@link IllegalArgumentException} is thrown. If the path includes non-existing directories, they are
+     *        created. If there is an error any intermediate directories previously created are removed; note this makes
+     *        this method unsafe for concurrent use
      */
     public static void writeTable(
             @NotNull final Table sourceTable,
@@ -187,9 +188,10 @@ public class ParquetTools {
      * Write a table to a file. Data indexes to write are determined by those present on {@code sourceTable}.
      *
      * @param sourceTable source table
-     * @param destination destination path or URI; the file name should end in ".parquet" extension. If the path
-     *        includes non-existing directories, they are created. If there is an error any intermediate directories
-     *        previously created are removed; note this makes this method unsafe for concurrent use
+     * @param destination destination path or URI; the file name must end in a ".parquet" extension, or an
+     *        {@link IllegalArgumentException} is thrown. If the path includes non-existing directories, they are
+     *        created. If there is an error any intermediate directories previously created are removed; note this makes
+     *        this method unsafe for concurrent use
      * @param writeInstructions instructions for customizations while writing
      */
     public static void writeTable(
@@ -797,7 +799,8 @@ public class ParquetTools {
      * the {@code writeInstructions}.
      *
      * @param sources The tables to write
-     * @param destinations The destination paths or URIs. Any non-existing directories in the paths provided are
+     * @param destinations The destination paths or URIs; each file name must end in a ".parquet" extension, or an
+     *        {@link IllegalArgumentException} is thrown. Any non-existing directories in the paths provided are
      *        created. If there is an error, any intermediate directories previously created are removed; note this
      *        makes this method unsafe for concurrent use.
      * @param writeInstructions Write instructions for customizations while writing
