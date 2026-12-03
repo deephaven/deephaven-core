@@ -1275,19 +1275,19 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
 
     @Override
     public Table withKeys(String... columns) {
-        return withAttributes(Map.of(Table.KEY_COLUMNS_ATTRIBUTE, formatKeyColumns(columns)));
+        return withAttributes(Map.of(Table.KEY_COLUMNS_ATTRIBUTE, formatKeyColumns("withKeys", columns)));
     }
 
     @Override
     public Table withUniqueKeys(String... columns) {
         return withAttributes(Map.of(
-                Table.KEY_COLUMNS_ATTRIBUTE, formatKeyColumns(columns),
+                Table.KEY_COLUMNS_ATTRIBUTE, formatKeyColumns("withUniqueKeys", columns),
                 Table.UNIQUE_KEYS_ATTRIBUTE, true));
     }
 
-    private String formatKeyColumns(String... columns) {
+    private String formatKeyColumns(final String methodName, String... columns) {
         if (columns == null || columns.length == 0) {
-            throw new IllegalArgumentException("withKeys() must be called with at least one key column");
+            throw new IllegalArgumentException(methodName + "() must be called with at least one key column");
         }
         checkAvailableColumns(Arrays.asList(columns));
         return String.join(",", columns);
