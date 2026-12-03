@@ -118,7 +118,7 @@ See [Capture Python client tables with Barrage](../how-to-guides/capture-tables.
 
 A viewport defines a window over a table: a set of row positions, typically a contiguous range, and a subset of columns. Viewports are essential for interactive applications where users scroll through large tables. Rather than streaming millions of rows, the server sends only the data visible in the current view.
 
-Deephaven's web UI manages viewports for you. When a user scrolls or resizes a table view, the UI updates its viewport subscription. Applications built on the [JavaScript client](../how-to-guides/use-jsapi.md) set the viewport themselves with [`setViewport`](/core/client-api/javascript/classes/dh.Table.html#setViewport).
+Deephaven's web UI manages viewports for you. When a user scrolls or resizes a table view, the UI updates its viewport subscription. Applications built on the [JavaScript client](../how-to-guides/use-jsapi.md) set the viewport themselves with [`setViewport`](/core/client-api/javascript/classes/dh.Table.html#setviewport).
 
 Viewports are also available from:
 
@@ -207,7 +207,7 @@ Barrage builds on [Arrow Flight](../how-to-guides/data-import-export/arrow-fligh
 - [Aggregations in Deephaven](./aggregations.md)
 - [Designing the Deephaven Core API](./deephaven-core-api.md)
 - [Capture Python client tables with Barrage](../how-to-guides/capture-tables.md)
-- [Barrage metrics for performance monitoring](../how-to-guides/performance/barrage-performance.md)
+- [Monitor and tune Barrage performance](../how-to-guides/performance/barrage-performance.md)
 - [Barrage schema annotation](../how-to-guides/data-import-export/barrage-schema.md)
 - [Arrow Flight and Deephaven](../how-to-guides/data-import-export/arrow-flight.md)
 - [Use URIs to share tables](../how-to-guides/use-uris.md)
