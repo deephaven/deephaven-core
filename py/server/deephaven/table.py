@@ -996,7 +996,7 @@ class _TableOperations(JObjectWrapper, Generic[T]):
         """Returns the DHError for an op that failed. The op raises it."""
 
     def drop_columns(self, cols: str | Sequence[str]) -> T:
-        """The drop_columns method creates a new table with the same size as this table but omits any of specified
+        """The drop_columns method creates a new table with the same rows as this table but without the specified
         columns.
 
         Args:
@@ -1006,7 +1006,7 @@ class _TableOperations(JObjectWrapper, Generic[T]):
             {returns}
 
         Raises:
-            DHError
+            DHError: if any of the named columns does not exist in this table
         """
         try:
             with self._extra_lock_ctx():
@@ -2353,7 +2353,8 @@ class Table(_TableOperations["Table"]):
 
     @property
     def meta_table(self) -> Table:
-        """The column definitions of the table in a Table form."""
+        """A table with one row per column of this table, with the columns Name, DataType, ColumnType, and
+        IsPartitioning."""
         return Table(j_table=self.j_table.meta())
 
     @property
@@ -2535,7 +2536,7 @@ class Table(_TableOperations["Table"]):
         return j_map_to_dict(j_map)
 
     def with_attributes(self, attrs: dict[str, Any]) -> Table:
-        """Returns a new Table that has the provided attributes defined on it and shares the underlying data and schema
+        """Returns a Table that has the provided attributes defined on it and shares the underlying data and schema
         with this table.
 
         Note, the table attributes are immutable once defined, and are mostly used internally by the Deephaven
@@ -2543,10 +2544,12 @@ class Table(_TableOperations["Table"]):
         custom-built plug-ins.
 
         Args:
-            attrs (dict[str, Any]): a dict of table attribute names and their values
+            attrs (dict[str, Any]): a dict of table attribute names and their values; names and values must not be
+                None
 
         Returns:
-            a new Table
+            a Table with the attributes added or replaced. If every attribute already has the given value, the result
+            is equal to this table.
 
         Raises:
             DHError
@@ -2687,11 +2690,12 @@ class Table(_TableOperations["Table"]):
         """Returns the first few rows of a table as a pipe-delimited string.
 
         Args:
-            num_rows (int): the number of rows at the beginning of the table
-            cols (str | Sequence[str] | None): the column name(s), default is None
+            num_rows (int): the number of rows from the beginning of the table to include, default is 10
+            cols (str | Sequence[str] | None): the column name(s) to include, default is None, which includes all
+                columns
 
         Returns:
-            string
+            a pipe-delimited string of the column names, a separator line, and the rows
 
         Raises:
             DHError
@@ -2722,9 +2726,12 @@ class Table(_TableOperations["Table"]):
         """The move_columns method creates a new table with specified columns moved to a specific column index value.
         Columns may be renamed with the same semantics as rename_columns. The renames are simultaneous and unordered,
         enabling direct swaps between column names. Specifying a source or destination more than once is prohibited.
+        If a new column name matches an existing column that is not itself moved, that existing column is silently
+        dropped from the result.
 
         Args:
-            idx (int): the column index where the specified columns will be moved in the new table.
+            idx (int): the column index where the specified columns will be moved in the new table. A negative index
+                moves them to the front, and an index past the last column moves them to the end.
             cols (str | Sequence[str]) : the column name(s) or the column rename expr(s) as "X = Y"
 
         Returns:
@@ -2743,7 +2750,8 @@ class Table(_TableOperations["Table"]):
         """The move_columns_down method creates a new table with specified columns appearing last in order, to the far
         right. Columns may be renamed with the same semantics as rename_columns. The renames are simultaneous and
         unordered, enabling direct swaps between column names. Specifying a source or destination more than once is
-        prohibited.
+        prohibited. If a new column name matches an existing column that is not itself moved, that existing column is
+        silently dropped from the result.
 
         Args:
             cols (str | Sequence[str]) : the column name(s) or the column rename expr(s) as "X = Y"
@@ -2764,7 +2772,8 @@ class Table(_TableOperations["Table"]):
         """The move_columns_up method creates a new table with specified columns appearing first in order, to the far
         left. Columns may be renamed with the same semantics as rename_columns. The renames are simultaneous and
         unordered, enabling direct swaps between column names. Specifying a source or destination more than once is
-        prohibited.
+        prohibited. If a new column name matches an existing column that is not itself moved, that existing column is
+        silently dropped from the result.
 
         Args:
             cols (str | Sequence[str]) : the column name(s) or the column rename expr(s) as "X = Y"
@@ -4055,8 +4064,8 @@ def table_diff(
     floating_comparison: Literal["exact", "absolute", "relative"] = "exact",
     ignore_column_order: bool = False,
 ) -> str:
-    """Returns the differences between this table and the provided table as a string. If the two tables are the same,
-    an empty string is returned. The differences are returned in a human-readable format.
+    """Returns the differences between t1 and t2 as a string. If the two tables are the same, an empty string is
+    returned. The differences are returned in a human-readable format.
 
     This method starts by comparing the table sizes, and then the schema of the two tables, such as the number of
     columns, column names, column types, column orders. Then it compares the data of the columns that exist in both
@@ -4075,10 +4084,9 @@ def table_diff(
     Args:
         t1 (Table): the table to compare
         t2 (Table): the table to compare against
-        max_diffs (int): the maximum number of differences to return, default is 1
+        max_diffs (int): the number of differences after which the comparison stops, default is 1
         floating_comparison (Literal['exact', 'absolute', 'relative']): the type of comparison to use for floating
-        numbers,
-            default is 'exact'
+            numbers, default is 'exact'
         ignore_column_order (bool): whether columns that exist in both tables but in different orders are
             treated as differences.  False indicates that column order matters (default), and True indicates that
             column order does not matter.
