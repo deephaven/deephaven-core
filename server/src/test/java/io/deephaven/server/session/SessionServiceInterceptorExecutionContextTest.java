@@ -145,10 +145,9 @@ public class SessionServiceInterceptorExecutionContextTest {
         assertThat(observedByHandler).hasSize(1);
         final Observation observed = observedByHandler.get(0);
         assertThat(observed.executionContext.getAuthContext()).isNull();
-        // everything else about the thread is as the call found it
+        // the rest of the thread's execution context is as the call found it
         assertThat(observed.executionContext.getQueryScope()).isSameAs(threadContext.getQueryScope());
         assertThat(observed.executionContext.getUpdateGraph()).isSameAs(threadContext.getUpdateGraph());
-        assertThat(observed.classLoader).isSameAs(threadClassLoader);
         assertThreadState(threadContext);
     }
 

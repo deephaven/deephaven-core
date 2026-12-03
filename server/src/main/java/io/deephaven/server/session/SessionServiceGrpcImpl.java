@@ -481,11 +481,7 @@ public class SessionServiceGrpcImpl extends SessionServiceGrpc.SessionServiceImp
         if (threadContext.getAuthContext() == null) {
             return null;
         }
-        // Opening a context installs its class loader, so give it the one this thread already has.
-        return threadContext
-                .withAuthContext(null)
-                .withClassLoader(Thread.currentThread().getContextClassLoader())
-                .open();
+        return threadContext.withAuthContext(null).open();
     }
 
     private static void safeClose(
