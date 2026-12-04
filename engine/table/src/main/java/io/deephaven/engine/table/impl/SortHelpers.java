@@ -120,7 +120,7 @@ public class SortHelpers {
      * back off to Integer.MAX_VALUE - 32 safely. We're being very conservative with 1 << 30 instead.
      */
     @VisibleForTesting
-    static int megaSortSize = Configuration.getInstance().getIntegerWithDefault("QueryTable.sortChunkSize", 1 << 30);
+    static int megaSortSize = Configuration.getInstance().getIntegerWithDefault("QueryTable.megaSortSize", 1 << 30);
     /**
      * The size of each chunk of a sort in a mega-merge based sort.
      */
@@ -788,8 +788,9 @@ public class SortHelpers {
         long accumulatedSize = 0;
         final LongMegaMergeKernel<Values, RowKeys> longMegaMergeKernel =
                 LongMegaMergeKernel.makeContext(columnSource.getChunkType(), order);
-        try (final LongSortKernel<Values, RowKeys> sortContext =
-                LongSortKernel.makeContext(columnSource.getChunkType(), order, sortChunkSize, true);
+        // megaSortSize and sortChunkSize are configured independently, so a mega sort may be smaller than one chunk
+        try (final LongSortKernel<Values, RowKeys> sortContext = LongSortKernel.makeContext(
+                columnSource.getChunkType(), order, (int) Math.min(sortChunkSize, sortSize), true);
                 final RowSequence.Iterator rsIt = rowSet.getRowSequenceIterator()) {
             while (rsIt.hasMore()) {
                 final RowSequence chunkOk = rsIt.getNextRowSequenceWithLength(sortChunkSize);
