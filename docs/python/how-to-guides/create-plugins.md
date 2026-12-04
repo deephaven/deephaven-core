@@ -309,7 +309,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "example_plugin_server"
 version = "0.0.1"
-dependencies = ["deephaven-plugin>=0.6.0", "deephaven-core>=42.7"]
+dependencies = ["deephaven-plugin>=0.6.0", "deephaven-core>=VAR::DHC_VERSION"]
 
 [project.entry-points."deephaven.plugin"]
 registration_cls = "example_plugin_server:ExampleServicePluginRegistration"
