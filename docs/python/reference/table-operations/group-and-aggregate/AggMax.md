@@ -10,13 +10,13 @@ title: "max_"
 ## Syntax
 
 ```
-max_(cols: str | list[str] | None = None) -> Aggregation
+max_(cols: str | Sequence[str] | None = None) -> Aggregation
 ```
 
 ## Parameters
 
 <ParamTable>
-<Param name="cols" type="str | list[str] | None" optional>
+<Param name="cols" type="str | Sequence[str] | None" optional>
 
 The source column(s) for the calculations. Leave it out only when you pass this aggregation to [`agg_all_by`](./AggAllBy.md), which applies it to every non-key column.
 

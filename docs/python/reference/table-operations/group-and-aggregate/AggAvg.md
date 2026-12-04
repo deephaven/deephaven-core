@@ -2,30 +2,30 @@
 title: avg
 ---
 
-`agg.avg`returns an aggregator that computes the average (mean) of values, within an aggregation group, for each input column.
+`agg.avg` returns an aggregator that computes the average (mean) of values, within an aggregation group, for each input column.
 
 ## Syntax
 
 ```python syntax
-avg(cols: str | list[str] | None = None) -> Aggregation
+avg(cols: str | Sequence[str] | None = None) -> Aggregation
 ```
 
 ## Parameters
 
 <ParamTable>
-<Param name="cols" type="str | list[str] | None" optional>
+<Param name="cols" type="str | Sequence[str] | None" optional>
 
 The source column(s) for the calculations. Leave it out only when you pass this aggregation to [`agg_all_by`](./AggAllBy.md), which applies it to every non-key column.
 
-- `["X"]` will output the average of values in the `X` column for each group.
-- `["Y = X]"` will output the average of values in the `X` column for each group and rename it to `Y`.
-- `["X", "A = B"]` will output the average of values in the `X` column for each group and the average of values in the `B` value column renaming it to `A`.
+- `["X"]` outputs the average of values in the `X` column for each group.
+- `["Y = X"]` outputs the average of values in the `X` column for each group and renames it to `Y`.
+- `["X", "A = B"]` outputs the average of values in the `X` column for each group and the average of values in the `B` column, renamed to `A`.
 
 </Param>
 </ParamTable>
 
 > [!CAUTION]
-> If an aggregation does not rename the resulting column, the aggregation column will appear in the output table, not the input column. If multiple aggregations on the same column do not rename the resulting columns, an error will result, because the aggregations are trying to create multiple columns with the same name. For example, in `table.agg_by([agg.sum_(cols=[“X”]), agg.avg(cols=["X"])`, both the sum and the average aggregators produce column `X`, which results in an error.
+> If an aggregation does not rename the resulting column, the aggregation column will appear in the output table, not the input column. If multiple aggregations on the same column do not rename the resulting columns, an error will result, because the aggregations are trying to create multiple columns with the same name. For example, in `table.agg_by([agg.sum_(cols=["X"]), agg.avg(cols=["X"])])`, both the sum and the average aggregators produce column `X`, which results in an error.
 
 ## Returns
 
@@ -33,7 +33,7 @@ An aggregator that computes the average (mean) of values, within an aggregation 
 
 ## Examples
 
-In this example, `agg.avg`returns the average value of `Number` as grouped by `X`.
+In this example, `agg.avg` returns the average value of `Number` as grouped by `X`.
 
 ```python order=source,result
 from deephaven import new_table
@@ -51,7 +51,7 @@ source = new_table(
 result = source.agg_by([agg.avg(cols=["Number"])], by=["X"])
 ```
 
-In this example, `agg.avg`returns the average value of `Number` (renamed to `Avg`), as grouped by `X`.
+In this example, `agg.avg` returns the average value of `Number` (renamed to `Avg`), as grouped by `X`.
 
 ```python order=source,result
 from deephaven import new_table
@@ -69,7 +69,7 @@ source = new_table(
 result = source.agg_by([agg.avg(cols=["Avg = Number"])], by=["X"])
 ```
 
-In this example, `agg.avg`returns the average value of `Number`, as grouped by `X` and `Y`.
+In this example, `agg.avg` returns the average value of `Number`, as grouped by `X` and `Y`.
 
 ```python order=source,result
 from deephaven import new_table
@@ -87,7 +87,7 @@ source = new_table(
 result = source.agg_by([agg.avg(cols=["Avg = Number"])], by=["X", "Y"])
 ```
 
-In this example, `agg.avg`returns the average value of `Number`, and `agg.std` returns the sample standard deviation of `Number`, as grouped by `X`.
+In this example, `agg.avg` returns the average value of `Number`, and `agg.std` returns the sample standard deviation of `Number`, as grouped by `X`.
 
 ```python order=source,result
 from deephaven import new_table
