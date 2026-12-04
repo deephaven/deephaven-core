@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+ * Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
  */
 
 syntax = "proto3";
@@ -12,15 +12,17 @@ option java_multiple_files = true;
 option optimize_for = SPEED;
 option go_package = "github.com/deephaven/deephaven-core/go/internal/proto";
 
+// Option numbers are in the 50000-99999 range descriptor.proto sets aside for options used
+// within one organization. They start with 6872, 'D' and 'H' in decimal ASCII.
+
 extend google.protobuf.ServiceOptions {
   // Indicates that the service requires server-side contextual authorization checks.
-  // (Numeric value is 'dh', to avoid collisions with nice round generated numbers.)
-  bool contextual_auth = 0x6E68;
+  bool contextual_auth = 68720;
 }
 
 extend google.protobuf.MethodOptions {
   // Indicates that the method may be called before authentication, otherwise
   // an already authenticated session is required.
   // Not supported on services with contextual_auth.
-  bool allowed_before_authentication = 0x6E69;
+  bool allowed_before_authentication = 68721;
 }

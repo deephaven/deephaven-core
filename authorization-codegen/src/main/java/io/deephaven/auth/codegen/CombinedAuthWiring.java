@@ -15,8 +15,8 @@ import java.util.Map;
 public class CombinedAuthWiring {
     // Field numbers of the options declared in contextual-auth.proto. This plugin is built before those protos are
     // compiled, so it reads the options as unknown fields rather than through generated extensions.
-    static final int CONTEXTUAL_AUTH_FIELD = 0x6E68;
-    static final int ALLOWED_BEFORE_AUTHENTICATION_FIELD = 0x6E69;
+    static final int CONTEXTUAL_AUTH_FIELD = 68720;
+    static final int ALLOWED_BEFORE_AUTHENTICATION_FIELD = 68721;
 
     static boolean hasBooleanOption(final UnknownFieldSet options, final int fieldNumber) {
         final List<Long> values = options.getField(fieldNumber).getVarintList();

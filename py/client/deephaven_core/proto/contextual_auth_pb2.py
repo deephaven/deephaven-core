@@ -25,7 +25,7 @@ _sym_db = _symbol_database.Default()
 from google.protobuf import descriptor_pb2 as google_dot_protobuf_dot_descriptor__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n*deephaven_core/proto/contextual-auth.proto\x12!io.deephaven.proto.backplane.grpc\x1a google/protobuf/descriptor.proto::\n\x0f\x63ontextual_auth\x12\x1f.google.protobuf.ServiceOptions\x18\xe8\xdc\x01 \x01(\x08:G\n\x1d\x61llowed_before_authentication\x12\x1e.google.protobuf.MethodOptions\x18\xe9\xdc\x01 \x01(\x08\x42;H\x01P\x01Z5github.com/deephaven/deephaven-core/go/internal/protob\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n*deephaven_core/proto/contextual-auth.proto\x12!io.deephaven.proto.backplane.grpc\x1a google/protobuf/descriptor.proto::\n\x0f\x63ontextual_auth\x12\x1f.google.protobuf.ServiceOptions\x18\xf0\x98\x04 \x01(\x08:G\n\x1d\x61llowed_before_authentication\x12\x1e.google.protobuf.MethodOptions\x18\xf1\x98\x04 \x01(\x08\x42;H\x01P\x01Z5github.com/deephaven/deephaven-core/go/internal/protob\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
