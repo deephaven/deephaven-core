@@ -262,10 +262,10 @@ repositories {
 
 dependencies {
     // Use the same version as your Deephaven server, which provides these classes at runtime
-    compileOnly 'io.deephaven:deephaven-plugin:42.7'
+    compileOnly 'io.deephaven:deephaven-plugin:VAR::DHC_VERSION'
 
     // Needed only if you write the plugin in Groovy: use the Groovy version that the server runs
-    compileOnly 'org.codehaus.groovy:groovy:3.0.25'
+    compileOnly 'org.apache.groovy:groovy:6.0.1'
 }
 
 java {
@@ -378,8 +378,8 @@ repositories {
 
 dependencies {
     // Use the same version as your Deephaven server
-    implementation 'io.deephaven:deephaven-java-client-session:42.7'
-    implementation 'org.apache.groovy:groovy-all:4.0.15'
+    implementation 'io.deephaven:deephaven-java-client-session:VAR::DHC_VERSION'
+    implementation 'org.apache.groovy:groovy-all:6.0.1'
 }
 
 java {

@@ -310,9 +310,9 @@ repositories {
 }
 
 dependencies {
-    implementation 'io.deephaven:deephaven-proto-backplane-grpc:42.7'
+    implementation 'io.deephaven:deephaven-proto-backplane-grpc:VAR::DHC_VERSION'
     implementation 'io.grpc:grpc-netty-shaded:1.76.2'
-    implementation 'org.apache.groovy:groovy:4.0.27'
+    implementation 'org.apache.groovy:groovy:6.0.1'
 }
 
 application {
@@ -320,7 +320,7 @@ application {
 }
 ```
 
-Replace `42.7` with your server's version. Use the `grpc-netty-shaded` version that matches the gRPC version the artifact's POM lists. Put the Groovy code from the following steps, in order, in `src/main/groovy/ConsoleClient.groovy`. Then run it with `gradle run`.
+Replace `VAR::DHC_VERSION` with your server's version. Use the `grpc-netty-shaded` version that matches the gRPC version the artifact's POM lists. Put the Groovy code from the following steps, in order, in `src/main/groovy/ConsoleClient.groovy`. Then run it with `gradle run`.
 
 ### Authenticate with a pre-shared key
 
