@@ -12,7 +12,7 @@ option go_package = "github.com/deephaven/deephaven-core/go/internal/proto/parti
 
 import "deephaven_core/proto/table.proto";
 import "deephaven_core/proto/ticket.proto";
-import "deephaven_core/proto/contextual-auth.proto";
+import "deephaven_core/proto/auth.proto";
 
 /*
  * This service provides tools to create and query partitioned tables.

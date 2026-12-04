@@ -22,10 +22,10 @@ _runtime_version.ValidateProtobufRuntimeVersion(
 _sym_db = _symbol_database.Default()
 
 
-from deephaven_core.proto import contextual_auth_pb2 as deephaven__core_dot_proto_dot_contextual__auth__pb2
+from deephaven_core.proto import auth_pb2 as deephaven__core_dot_proto_dot_auth__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n!deephaven_core/proto/config.proto\x12!io.deephaven.proto.backplane.grpc\x1a*deephaven_core/proto/contextual-auth.proto\" \n\x1e\x41uthenticationConstantsRequest\"\x1f\n\x1d\x43onfigurationConstantsRequest\"\xf3\x01\n\x1f\x41uthenticationConstantsResponse\x12k\n\rconfig_values\x18\x01 \x03(\x0b\x32T.io.deephaven.proto.backplane.grpc.AuthenticationConstantsResponse.ConfigValuesEntry\x1a\x63\n\x11\x43onfigValuesEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12=\n\x05value\x18\x02 \x01(\x0b\x32..io.deephaven.proto.backplane.grpc.ConfigValue:\x02\x38\x01\"\xf1\x01\n\x1e\x43onfigurationConstantsResponse\x12j\n\rconfig_values\x18\x01 \x03(\x0b\x32S.io.deephaven.proto.backplane.grpc.ConfigurationConstantsResponse.ConfigValuesEntry\x1a\x63\n\x11\x43onfigValuesEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12=\n\x05value\x18\x02 \x01(\x0b\x32..io.deephaven.proto.backplane.grpc.ConfigValue:\x02\x38\x01\"-\n\x0b\x43onfigValue\x12\x16\n\x0cstring_value\x18\x03 \x01(\tH\x00\x42\x06\n\x04kind2\xe0\x02\n\rConfigService\x12\xa9\x01\n\x1aGetAuthenticationConstants\x12\x41.io.deephaven.proto.backplane.grpc.AuthenticationConstantsRequest\x1a\x42.io.deephaven.proto.backplane.grpc.AuthenticationConstantsResponse\"\x04\x88\xc7!\x01\x12\xa2\x01\n\x19GetConfigurationConstants\x12@.io.deephaven.proto.backplane.grpc.ConfigurationConstantsRequest\x1a\x41.io.deephaven.proto.backplane.grpc.ConfigurationConstantsResponse\"\x00\x42\x42H\x01P\x01Z<github.com/deephaven/deephaven-core/go/internal/proto/configb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n!deephaven_core/proto/config.proto\x12!io.deephaven.proto.backplane.grpc\x1a\x1f\x64\x65\x65phaven_core/proto/auth.proto\" \n\x1e\x41uthenticationConstantsRequest\"\x1f\n\x1d\x43onfigurationConstantsRequest\"\xf3\x01\n\x1f\x41uthenticationConstantsResponse\x12k\n\rconfig_values\x18\x01 \x03(\x0b\x32T.io.deephaven.proto.backplane.grpc.AuthenticationConstantsResponse.ConfigValuesEntry\x1a\x63\n\x11\x43onfigValuesEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12=\n\x05value\x18\x02 \x01(\x0b\x32..io.deephaven.proto.backplane.grpc.ConfigValue:\x02\x38\x01\"\xf1\x01\n\x1e\x43onfigurationConstantsResponse\x12j\n\rconfig_values\x18\x01 \x03(\x0b\x32S.io.deephaven.proto.backplane.grpc.ConfigurationConstantsResponse.ConfigValuesEntry\x1a\x63\n\x11\x43onfigValuesEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12=\n\x05value\x18\x02 \x01(\x0b\x32..io.deephaven.proto.backplane.grpc.ConfigValue:\x02\x38\x01\"-\n\x0b\x43onfigValue\x12\x16\n\x0cstring_value\x18\x03 \x01(\tH\x00\x42\x06\n\x04kind2\xe0\x02\n\rConfigService\x12\xa9\x01\n\x1aGetAuthenticationConstants\x12\x41.io.deephaven.proto.backplane.grpc.AuthenticationConstantsRequest\x1a\x42.io.deephaven.proto.backplane.grpc.AuthenticationConstantsResponse\"\x04\x88\xc7!\x01\x12\xa2\x01\n\x19GetConfigurationConstants\x12@.io.deephaven.proto.backplane.grpc.ConfigurationConstantsRequest\x1a\x41.io.deephaven.proto.backplane.grpc.ConfigurationConstantsResponse\"\x00\x42\x42H\x01P\x01Z<github.com/deephaven/deephaven-core/go/internal/proto/configb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -39,20 +39,20 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_CONFIGURATIONCONSTANTSRESPONSE_CONFIGVALUESENTRY']._serialized_options = b'8\001'
   _globals['_CONFIGSERVICE'].methods_by_name['GetAuthenticationConstants']._loaded_options = None
   _globals['_CONFIGSERVICE'].methods_by_name['GetAuthenticationConstants']._serialized_options = b'\210\307!\001'
-  _globals['_AUTHENTICATIONCONSTANTSREQUEST']._serialized_start=116
-  _globals['_AUTHENTICATIONCONSTANTSREQUEST']._serialized_end=148
-  _globals['_CONFIGURATIONCONSTANTSREQUEST']._serialized_start=150
-  _globals['_CONFIGURATIONCONSTANTSREQUEST']._serialized_end=181
-  _globals['_AUTHENTICATIONCONSTANTSRESPONSE']._serialized_start=184
-  _globals['_AUTHENTICATIONCONSTANTSRESPONSE']._serialized_end=427
-  _globals['_AUTHENTICATIONCONSTANTSRESPONSE_CONFIGVALUESENTRY']._serialized_start=328
-  _globals['_AUTHENTICATIONCONSTANTSRESPONSE_CONFIGVALUESENTRY']._serialized_end=427
-  _globals['_CONFIGURATIONCONSTANTSRESPONSE']._serialized_start=430
-  _globals['_CONFIGURATIONCONSTANTSRESPONSE']._serialized_end=671
-  _globals['_CONFIGURATIONCONSTANTSRESPONSE_CONFIGVALUESENTRY']._serialized_start=328
-  _globals['_CONFIGURATIONCONSTANTSRESPONSE_CONFIGVALUESENTRY']._serialized_end=427
-  _globals['_CONFIGVALUE']._serialized_start=673
-  _globals['_CONFIGVALUE']._serialized_end=718
-  _globals['_CONFIGSERVICE']._serialized_start=721
-  _globals['_CONFIGSERVICE']._serialized_end=1073
+  _globals['_AUTHENTICATIONCONSTANTSREQUEST']._serialized_start=105
+  _globals['_AUTHENTICATIONCONSTANTSREQUEST']._serialized_end=137
+  _globals['_CONFIGURATIONCONSTANTSREQUEST']._serialized_start=139
+  _globals['_CONFIGURATIONCONSTANTSREQUEST']._serialized_end=170
+  _globals['_AUTHENTICATIONCONSTANTSRESPONSE']._serialized_start=173
+  _globals['_AUTHENTICATIONCONSTANTSRESPONSE']._serialized_end=416
+  _globals['_AUTHENTICATIONCONSTANTSRESPONSE_CONFIGVALUESENTRY']._serialized_start=317
+  _globals['_AUTHENTICATIONCONSTANTSRESPONSE_CONFIGVALUESENTRY']._serialized_end=416
+  _globals['_CONFIGURATIONCONSTANTSRESPONSE']._serialized_start=419
+  _globals['_CONFIGURATIONCONSTANTSRESPONSE']._serialized_end=660
+  _globals['_CONFIGURATIONCONSTANTSRESPONSE_CONFIGVALUESENTRY']._serialized_start=317
+  _globals['_CONFIGURATIONCONSTANTSRESPONSE_CONFIGVALUESENTRY']._serialized_end=416
+  _globals['_CONFIGVALUE']._serialized_start=662
+  _globals['_CONFIGVALUE']._serialized_end=707
+  _globals['_CONFIGSERVICE']._serialized_start=710
+  _globals['_CONFIGSERVICE']._serialized_end=1062
 # @@protoc_insertion_point(module_scope)

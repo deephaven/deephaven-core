@@ -11,7 +11,7 @@ option go_package = "github.com/deephaven/deephaven-core/go/internal/proto/conso
 
 import "deephaven_core/proto/ticket.proto";
 import "deephaven_core/proto/application.proto";
-import "deephaven_core/proto/contextual-auth.proto";
+import "deephaven_core/proto/auth.proto";
 
 /*
  * Console interaction service

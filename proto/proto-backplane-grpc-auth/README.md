@@ -35,7 +35,7 @@ The `authorization-codegen` project builds a protoc plugin, which the `generateP
 runs alongside the other code generators. Its output is published as that project's `authWiring` configuration, and
 this project compiles it.
 
-The plugin reads two options, declared in `deephaven_core/proto/contextual-auth.proto`:
+The plugin reads two options, declared in `deephaven_core/proto/auth.proto`:
 - `contextual_auth`, on a service, selects the contextual wiring (`<Service>ContextualAuthWiring`). Its hooks receive
   the tables the request operates on, so that authorization can depend on them.
 - `allowed_before_authentication`, on a method, lets a client that has not authenticated call it. It is not supported

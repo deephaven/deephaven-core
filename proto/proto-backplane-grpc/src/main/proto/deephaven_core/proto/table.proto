@@ -10,7 +10,7 @@ option optimize_for = SPEED;
 option go_package = "github.com/deephaven/deephaven-core/go/internal/proto/table";
 
 import "deephaven_core/proto/ticket.proto";
-import "deephaven_core/proto/contextual-auth.proto";
+import "deephaven_core/proto/auth.proto";
 
 service TableService {
   option (contextual_auth) = true;

@@ -33,7 +33,7 @@ RUN set -eux; \
     -I/includes \
     /dependencies/BrowserFlight.proto \
     /includes/deephaven_core/proto/ticket.proto \
-    /includes/deephaven_core/proto/contextual-auth.proto \
+    /includes/deephaven_core/proto/auth.proto \
     /includes/deephaven_core/proto/console.proto \
     /includes/deephaven_core/proto/object.proto \
     /includes/deephaven_core/proto/session.proto \
@@ -53,7 +53,7 @@ RUN set -eux; \
     /dependencies/BrowserFlight.proto \
     /dependencies/Flight.proto \
     /includes/deephaven_core/proto/ticket.proto \
-    /includes/deephaven_core/proto/contextual-auth.proto \
+    /includes/deephaven_core/proto/auth.proto \
     /includes/deephaven_core/proto/console.proto \
     /includes/deephaven_core/proto/object.proto \
     /includes/deephaven_core/proto/session.proto \
@@ -70,7 +70,7 @@ RUN set -eux; \
     --mypy_out=/generated/python \
     -I/includes \
     /includes/deephaven_core/proto/ticket.proto \
-    /includes/deephaven_core/proto/contextual-auth.proto \
+    /includes/deephaven_core/proto/auth.proto \
     /includes/deephaven_core/proto/console.proto \
     /includes/deephaven_core/proto/object.proto \
     /includes/deephaven_core/proto/session.proto \
@@ -90,7 +90,7 @@ RUN set -eux; \
     --go-grpc_opt=module=github.com/deephaven/deephaven-core/go \
     -I/includes \
     /includes/deephaven_core/proto/ticket.proto \
-    /includes/deephaven_core/proto/contextual-auth.proto \
+    /includes/deephaven_core/proto/auth.proto \
     /includes/deephaven_core/proto/console.proto \
     /includes/deephaven_core/proto/object.proto \
     /includes/deephaven_core/proto/session.proto \

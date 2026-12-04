@@ -10,7 +10,7 @@ import "google/protobuf/descriptor.proto";
 
 option java_multiple_files = true;
 option optimize_for = SPEED;
-option go_package = "github.com/deephaven/deephaven-core/go/internal/proto";
+option go_package = "github.com/deephaven/deephaven-core/go/internal/proto/auth";
 
 // Option numbers are in the 50000-99999 range descriptor.proto sets aside for options used
 // within one organization. They start with 6872, 'D' and 'H' in decimal ASCII.
