@@ -10,6 +10,7 @@ import io.deephaven.lang.generated.ChunkerDocument;
 import io.deephaven.lang.generated.ParseException;
 import io.deephaven.proto.backplane.script.grpc.ChangeDocumentRequest;
 import io.deephaven.proto.backplane.script.grpc.DocumentRange;
+import io.deephaven.util.thread.NamingThreadFactory;
 
 import java.io.Closeable;
 import java.util.List;
@@ -18,10 +19,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * A specialized parser for autocompletion; maybe better to call it a chunker than a parser...
@@ -97,15 +96,8 @@ public class CompletionParser implements Closeable {
      * @return a new executor
      */
     public static ExecutorService newParseExecutor(final int threads) {
-        final AtomicInteger threadCount = new AtomicInteger();
-        final ThreadFactory threadFactory = runnable -> {
-            final Thread thread = new Thread(runnable,
-                    CompletionParser.class.getSimpleName() + "-" + threadCount.incrementAndGet());
-            thread.setDaemon(true);
-            return thread;
-        };
         final ThreadPoolExecutor executor = new ThreadPoolExecutor(threads, threads, 60, TimeUnit.SECONDS,
-                new LinkedBlockingQueue<>(), threadFactory);
+                new LinkedBlockingQueue<>(), new NamingThreadFactory(CompletionParser.class, "parser"));
         executor.allowCoreThreadTimeOut(true);
         return executor;
     }
