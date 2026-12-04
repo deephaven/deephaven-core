@@ -1103,6 +1103,51 @@ public abstract class FlightMessageRoundTripTest {
     }
 
     @Test
+    public void testDoExchangeSecondSnapshotRequestRejected() throws Exception {
+        final String staticTableName = "secondSnapshotRequestTest";
+        final Table table = TableTools.emptyTable(10).update("I = i", "J = i + 0.01");
+        ExecutionContext.getContext().getQueryScope().putParam(staticTableName, table);
+
+        final byte[] magic = new byte[] {100, 112, 104, 110}; // equivalent to '0x6E687064' (ASCII "dphn")
+        final byte[] msg = BarrageUtil.createSnapshotRequestMetadataBytes(
+                ScopeTicketHelper.nameToBytes(staticTableName),
+                io.deephaven.extensions.barrage.BarrageSnapshotOptions.builder().build());
+
+        try (FlightClient.ExchangeReaderWriter erw = flightClient.doExchange(FlightDescriptor.command(magic));
+                final RootAllocator allocator = new RootAllocator(Integer.MAX_VALUE)) {
+            for (int ii = 0; ii < 2; ++ii) {
+                final ArrowBuf data = allocator.buffer(msg.length);
+                data.writeBytes(msg);
+                erw.getWriter().putMetadata(data);
+            }
+            erw.getWriter().completed();
+
+            final FlightRuntimeException exception = assertThrows(FlightRuntimeException.class, () -> {
+                // the first snapshot's data may arrive before the error closes the stream
+                while (erw.getReader().next()) {
+                }
+            });
+            assertEquals(FlightStatusCode.INVALID_ARGUMENT, exception.status().code());
+            assertTrue(exception.getMessage(), exception.getMessage().contains("only one BarrageSnapshotRequest"));
+        }
+
+        // the server still serves a snapshot on a new stream
+        try (FlightClient.ExchangeReaderWriter erw = flightClient.doExchange(FlightDescriptor.command(magic));
+                final RootAllocator allocator = new RootAllocator(Integer.MAX_VALUE)) {
+            final ArrowBuf data = allocator.buffer(msg.length);
+            data.writeBytes(msg);
+            erw.getWriter().putMetadata(data);
+            erw.getWriter().completed();
+
+            int totalRowCount = 0;
+            while (erw.getReader().next()) {
+                totalRowCount += erw.getReader().getRoot().getRowCount();
+            }
+            assertEquals(table.size(), totalRowCount);
+        }
+    }
+
+    @Test
     public void testDoExchangeProtocol() throws Exception {
         final String staticTableName = "flightInfoTest";
         final Table table = TableTools.emptyTable(10).update("I = i", "J = i + 0.01");
