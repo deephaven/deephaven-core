@@ -2,7 +2,7 @@
 title: How can I convert year, month, day, and minute to an Instant?
 ---
 
-_I have a table with columns containing an integer year, month of year, day of month, and minute of day. How can I convert these columns to a single Instant column?_
+_I have a table with columns containing an integer year, month of year, day of month, and minute of day. How can I convert these columns to a single `Instant` column?_
 
 > [!NOTE]
 > The example on this page uses the `ET` time zone. To use a different time zone, replace `'ET'` in the formula.
