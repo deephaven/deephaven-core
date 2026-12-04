@@ -378,7 +378,7 @@ repositories {
 
 dependencies {
     // Use the same version as your Deephaven server
-    implementation 'io.deephaven:deephaven-java-client-session:42.7'
+    implementation 'io.deephaven:deephaven-java-client-session:VAR::DHC_VERSION'
     implementation 'org.apache.groovy:groovy-all:6.0.1'
 }
 

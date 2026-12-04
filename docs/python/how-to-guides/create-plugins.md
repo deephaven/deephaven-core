@@ -421,7 +421,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "example_plugin_client"
 version = "0.0.1"
-dependencies = ["pydeephaven>=42.7", "pandas"]
+dependencies = ["pydeephaven>=VAR::DHC_VERSION", "pandas"]
 ```
 
 > [!NOTE]
