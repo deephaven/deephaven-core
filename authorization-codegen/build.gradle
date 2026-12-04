@@ -6,11 +6,6 @@ plugins {
 description 'Deephaven Authorization Code Generator'
 
 dependencies {
-    implementation project(':engine-api')
-
-    implementation platform(libs.grpc.bom)
-    implementation libs.grpc.services
-
     implementation libs.javapoet
 
     implementation libs.protobuf.java

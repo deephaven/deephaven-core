@@ -11,8 +11,6 @@ import com.palantir.javapoet.JavaFile;
 import com.palantir.javapoet.MethodSpec;
 import com.palantir.javapoet.ParameterizedTypeName;
 import com.palantir.javapoet.TypeSpec;
-import io.deephaven.auth.AuthContext;
-import io.deephaven.engine.table.Table;
 
 import javax.lang.model.element.Modifier;
 import java.io.IOException;

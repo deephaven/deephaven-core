@@ -3,7 +3,6 @@
 //
 package io.deephaven.auth.codegen;
 
-import com.google.common.base.Strings;
 import com.google.protobuf.DescriptorProtos;
 import com.google.protobuf.UnknownFieldSet;
 import com.google.protobuf.compiler.PluginProtos;
@@ -80,7 +79,7 @@ public class CombinedAuthWiring {
         if (file.hasOptions()) {
             realPackage = file.getOptions().getJavaPackage();
         }
-        if (Strings.isNullOrEmpty(realPackage)) {
+        if (realPackage == null || realPackage.isEmpty()) {
             realPackage = file.getPackage();
         }
         return realPackage;

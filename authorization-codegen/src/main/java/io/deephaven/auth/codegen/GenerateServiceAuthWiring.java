@@ -11,8 +11,6 @@ import com.palantir.javapoet.JavaFile;
 import com.palantir.javapoet.MethodSpec;
 import com.palantir.javapoet.ParameterizedTypeName;
 import com.palantir.javapoet.TypeSpec;
-import io.deephaven.auth.AuthContext;
-import io.grpc.ServerServiceDefinition;
 
 import javax.lang.model.element.Modifier;
 import java.io.IOException;
@@ -108,7 +106,7 @@ public class GenerateServiceAuthWiring {
         // this is a default method on the service interface that binds auth hooks to the rpc handlers
         final ClassName superClass = ClassName.bestGuess(
                 originalServicePackage + "." + service.getName() + "Grpc." + service.getName() + "ImplBase");
-        final ClassName serviceDefinitionClass = ClassName.get(ServerServiceDefinition.class);
+        final ClassName serviceDefinitionClass = ClassName.get("io.grpc", "ServerServiceDefinition");
         final MethodSpec.Builder interceptMethod = MethodSpec.methodBuilder("intercept")
                 .returns(serviceDefinitionClass)
                 .addModifiers(Modifier.PUBLIC, Modifier.DEFAULT)
