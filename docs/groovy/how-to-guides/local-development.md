@@ -22,7 +22,7 @@ repositories {
     mavenCentral()
 }
 
-def dhcVersion = '42.7' // Use the version that matches your Deephaven server
+def dhcVersion = 'VAR::DHC_VERSION' // Use the version that matches your Deephaven server
 
 dependencies {
     implementation "io.deephaven:deephaven-engine-api:$dhcVersion"
@@ -35,7 +35,7 @@ dependencies {
     runtimeOnly 'org.slf4j:slf4j-simple:2.0.9'
     // Align with the Groovy version Deephaven itself uses to avoid a
     // conflicting Groovy runtime on the classpath.
-    implementation "org.codehaus.groovy:groovy:3.0.25"
+    implementation "org.apache.groovy:groovy:6.0.1"
 }
 ```
 
@@ -45,7 +45,7 @@ Add dependencies to your `pom.xml`:
 
 ```xml
 <properties>
-    <dhc.version>42.7</dhc.version> <!-- Use the version that matches your Deephaven server -->
+    <dhc.version>VAR::DHC_VERSION</dhc.version> <!-- Use the version that matches your Deephaven server -->
 </properties>
 
 <dependencies>
@@ -92,9 +92,9 @@ Add dependencies to your `pom.xml`:
     <!-- Align with the Groovy version Deephaven itself uses to avoid a
          conflicting Groovy runtime on the classpath. -->
     <dependency>
-        <groupId>org.codehaus.groovy</groupId>
+        <groupId>org.apache.groovy</groupId>
         <artifactId>groovy</artifactId>
-        <version>3.0.25</version>
+        <version>6.0.1</version>
     </dependency>
 </dependencies>
 ```
@@ -107,7 +107,10 @@ To compile Groovy sources, add the `gmavenplus-plugin` to your build. Also pin a
         <plugin>
             <groupId>org.codehaus.gmavenplus</groupId>
             <artifactId>gmavenplus-plugin</artifactId>
-            <version>3.0.2</version>
+            <version>4.3.1</version>
+            <configuration>
+                <targetBytecode>17</targetBytecode>
+            </configuration>
             <executions>
                 <execution>
                     <goals>

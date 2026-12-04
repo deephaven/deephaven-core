@@ -312,7 +312,7 @@ repositories {
 dependencies {
     implementation 'io.deephaven:deephaven-proto-backplane-grpc:42.7'
     implementation 'io.grpc:grpc-netty-shaded:1.76.2'
-    implementation 'org.apache.groovy:groovy:4.0.27'
+    implementation 'org.apache.groovy:groovy:6.0.1'
 }
 
 application {
