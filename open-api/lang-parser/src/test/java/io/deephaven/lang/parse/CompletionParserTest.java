@@ -6,6 +6,10 @@ package io.deephaven.lang.parse;
 import io.deephaven.lang.api.ParseCancelled;
 import io.deephaven.lang.generated.Chunker;
 import io.deephaven.lang.generated.ParseException;
+import io.deephaven.lang.shared.lsp.CompletionCancelled;
+import io.deephaven.proto.backplane.script.grpc.ChangeDocumentRequest;
+import io.deephaven.proto.backplane.script.grpc.DocumentRange;
+import io.deephaven.proto.backplane.script.grpc.Position;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -14,8 +18,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -273,6 +279,64 @@ public class CompletionParserTest {
             Thread.sleep(10);
         }
         assertNull(text.get(), "closed document's text is still reachable");
+
+        release.countDown();
+        assertEquals("slow", parser.finish("busy").getSource());
+        assertTrue(escaped.isEmpty(), () -> "escaped: " + escaped);
+        parser.close();
+    }
+
+    @Test
+    public void unappliedEditCancelsCompletionWaitingOnQueuedParse() throws Exception {
+        final CountDownLatch slowStarted = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        final CompletionParser parser = new CompletionParser(recordingExecutor(1),
+                CompletionParser.DEFAULT_MAX_DOCUMENT_LENGTH, text -> {
+                    if (text.startsWith("slow")) {
+                        slowStarted.countDown();
+                        try {
+                            release.await();
+                        } catch (InterruptedException e) {
+                            throw new ParseCancelled();
+                        }
+                    }
+                    return chunk(text);
+                });
+
+        parser.open("slow", "busy", "1");
+        assertTrue(slowStarted.await(30, TimeUnit.SECONDS));
+        // the only thread is busy, so this document's parse stays queued
+        parser.open("t.where()", "queued", "1");
+
+        final CompletableFuture<ParsedDocument> completion = new CompletableFuture<>();
+        final Thread waiter = new Thread(() -> {
+            try {
+                completion.complete(parser.finish("queued"));
+            } catch (Throwable t) {
+                completion.completeExceptionally(t);
+            }
+        }, "completion-waiter");
+        waiter.setDaemon(true);
+        waiter.start();
+        final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        while (waiter.getState() != Thread.State.WAITING && System.nanoTime() < deadline) {
+            Thread.sleep(1);
+        }
+        assertEquals(Thread.State.WAITING, waiter.getState());
+
+        // an edit to a line the document does not have cannot be applied, so no new parse is requested
+        final ChangeDocumentRequest.TextDocumentContentChangeEvent unapplied =
+                ChangeDocumentRequest.TextDocumentContentChangeEvent.newBuilder()
+                        .setRange(DocumentRange.newBuilder()
+                                .setStart(Position.newBuilder().setLine(5).setCharacter(0))
+                                .setEnd(Position.newBuilder().setLine(5).setCharacter(0)))
+                        .setText("x")
+                        .build();
+        parser.update("queued", 2, List.of(unapplied));
+
+        final ExecutionException failure =
+                assertThrows(ExecutionException.class, () -> completion.get(30, TimeUnit.SECONDS));
+        assertTrue(failure.getCause() instanceof CompletionCancelled, () -> "failed with " + failure.getCause());
 
         release.countDown();
         assertEquals("slow", parser.finish("busy").getSource());

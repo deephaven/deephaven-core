@@ -416,6 +416,10 @@ public class PendingParse {
         valid = false;
         synchronized (lock) {
             interruptParser();
+            // A completion request may be waiting on a parse that has not started, so there is no parse to interrupt
+            // and nothing else to wake it; and if the edit cannot be applied, requestParse() is never called. Wake it,
+            // so that it sees the document is invalid and cancels.
+            lock.notifyAll();
         }
     }
 }
