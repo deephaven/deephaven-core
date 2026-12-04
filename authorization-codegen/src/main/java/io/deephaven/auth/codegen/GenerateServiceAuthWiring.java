@@ -15,8 +15,10 @@ import com.palantir.javapoet.TypeSpec;
 
 import javax.lang.model.element.Modifier;
 import java.io.IOException;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BiConsumer;
 
 import static io.deephaven.auth.codegen.CombinedAuthWiring.ALLOWED_BEFORE_AUTHENTICATION_FIELD;
@@ -95,11 +97,15 @@ public class GenerateServiceAuthWiring {
                 .addCode("        $T.builder(service.getServiceDescriptor());\n", serviceDefinitionClass)
                 .addCode("\n");
 
+        final Set<String> allowedBeforeAuthenticationMethods = new HashSet<>();
         for (final DescriptorProtos.MethodDescriptorProto method : service.getMethodList()) {
             final String name = method.getName();
             final String startCB = method.getClientStreaming() ? "this::" + ON_CALL_STARTED + name : "null";
             final boolean allowedBeforeAuthentication =
                     hasBooleanOption(method.getOptions().getUnknownFields(), ALLOWED_BEFORE_AUTHENTICATION_FIELD);
+            if (allowedBeforeAuthentication) {
+                allowedBeforeAuthenticationMethods.add(name);
+            }
             interceptMethod.addCode("serviceBuilder.addMethod(ServiceAuthWiring.intercept(\n")
                     .addCode("    service, $S, " + startCB + ", this::" + ON_MESSAGE_RECEIVED + name + ", $L));\n",
                             name, allowedBeforeAuthentication);
@@ -134,7 +140,12 @@ public class GenerateServiceAuthWiring {
                 method.addJavadoc("Authorize a request to open a client-streaming rpc $L.\n\n", methodName);
             }
 
-            method.addJavadoc("@param authContext the authentication context of the request\n");
+            if (allowedBeforeAuthenticationMethods.contains(methodName)) {
+                method.addJavadoc("@param authContext the authentication context of the request, or null if the caller "
+                        + "has not authenticated\n");
+            } else {
+                method.addJavadoc("@param authContext the authentication context of the request\n");
+            }
             if (hasRequest) {
                 method.addJavadoc("@param request the request to authorize\n");
             }

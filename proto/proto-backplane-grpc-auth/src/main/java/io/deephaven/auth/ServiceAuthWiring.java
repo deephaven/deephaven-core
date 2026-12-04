@@ -101,8 +101,8 @@ public interface ServiceAuthWiring<ServiceImplBase> {
          * Wraps another implementation of the method this handler authorizes with the same authorization callbacks.
          * <p>
          * The replacement must have the same full method name and method type as the method this handler was created
-         * for, and must deliver requests of the type the callbacks accept. It keeps this handler's
-         * {@link #isAllowedBeforeAuthentication()}.
+         * for, and must deliver requests of the type the callbacks accept. It keeps whether this handler's method is
+         * allowed before authentication.
          *
          * @param method the replacement method definition
          * @return {@code method}, with its server call handler wrapped in this handler's authorization checks
