@@ -2,7 +2,7 @@ FROM deephaven/protoc-base:local-build
 
 RUN set -eux; \
     apt-get -qq update; \
-    apt-get install -qq -y --no-install-recommends openjdk-17-jdk
+    apt-get install -qq -y --no-install-recommends openjdk-17-jre-headless
 
 COPY authzPlugin /authzPlugin
 
