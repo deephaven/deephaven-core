@@ -2,11 +2,11 @@
 title: without_attributes
 ---
 
-The `without_attributes` method returns a table that is identical to the source table, but with the specified attributes removed.
+Attributes are named metadata values on a table. Deephaven uses predefined attributes, such as [`InputTable`](/core/javadoc/io/deephaven/engine/table/Table.html#INPUT_TABLE_ATTRIBUTE) or [`AddOnly`](/core/javadoc/io/deephaven/engine/table/Table.html#ADD_ONLY_TABLE_ATTRIBUTE), as hints about how the table behaves, and you can add your own. The `without_attributes` method returns a table that is identical to the source table, but with the specified attributes removed. Only the metadata changes: the result shares the source table's data, and if the source is refreshing, the result receives the same updates on every cycle. To see which attributes a table has, use [`attributes`](../metadata/attributes.md).
 
 ## Syntax
 
-```
+```python syntax
 without_attributes(attrs: str | Sequence[str]) -> Table
 ```
 
@@ -15,24 +15,23 @@ without_attributes(attrs: str | Sequence[str]) -> Table
 <ParamTable>
 <Param name="attrs" type="str | Sequence[str]">
 
-The names of the attributes to remove.
+The name of the attribute to remove, or a sequence of names.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-A table with the specified attributes removed.
+A table with the specified attributes removed. Names that are not attributes of the source table are ignored; if none of the names are present, the result is backed by the source table itself.
 
 ## Examples
 
-The following example removes the `InputTable` attribute from an [Input Table](./input-table.md), which turns it back into a regular table.
+The following example removes the `InputTable` attribute from an [input table](./input-table.md) and uses [`attributes`](../metadata/attributes.md) to show the attributes before and after. The result is no longer an input table, but it shares the input table's data and keeps its other attributes, such as `AddOnly` and `AppendOnly`.
 
-```python order=source,result
+```python order=:log,source,result
 from deephaven import empty_table, input_table
 from deephaven import dtypes as dht
 
-# create a table
 init_table = empty_table(5).update(["X = i", "Y = (double)(2 * i)"])
 
 my_col_defs = {"X": dht.int32, "Y": dht.double}
@@ -47,12 +46,17 @@ print(source.attributes())
 # remove attribute
 result = source.without_attributes("InputTable")
 
-# prove that "InputTable" attribute has been removed successfully
+# show that the "InputTable" attribute has been removed
 print(result.attributes())
 ```
 
 ## Related documentation
 
-- [`time_table`](./timeTable.md)
+- [`attributes`](../metadata/attributes.md)
 - [`input_table`](./input-table.md)
+- [`remove_blink`](./remove-blink.md)
+- [`time_table`](./timeTable.md)
+- [`with_attributes`](./withAttributes.md)
+- [`with_keys`](./withKeys.md)
+- [`with_unique_keys`](./withUniqueKeys.md)
 - [Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.Table.without_attributes)
