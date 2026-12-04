@@ -5,6 +5,7 @@ package io.deephaven.auth.codegen;
 
 import com.google.common.base.Strings;
 import com.google.protobuf.DescriptorProtos;
+import com.google.protobuf.UnknownFieldSet;
 import com.google.protobuf.compiler.PluginProtos;
 
 import java.io.IOException;
@@ -13,6 +14,16 @@ import java.util.List;
 import java.util.Map;
 
 public class CombinedAuthWiring {
+    // Field numbers of the options declared in contextual-auth.proto. This plugin is built before those protos are
+    // compiled, so it reads the options as unknown fields rather than through generated extensions.
+    static final int CONTEXTUAL_AUTH_FIELD = 0x6E68;
+    static final int ALLOWED_BEFORE_AUTHENTICATION_FIELD = 0x6E69;
+
+    static boolean hasBooleanOption(final UnknownFieldSet options, final int fieldNumber) {
+        final List<Long> values = options.getField(fieldNumber).getVarintList();
+        return !values.isEmpty() && values.get(values.size() - 1) == 1;
+    }
+
     public static void main(String[] args) throws IOException {
         // First, initial setup to be shared by both plugin aspects
         final PluginProtos.CodeGeneratorRequest request = PluginProtos.CodeGeneratorRequest.parseFrom(System.in);
@@ -41,10 +52,7 @@ public class CombinedAuthWiring {
                 // In other circumstances we would generate from .proto first, then compile this plugin, then
                 // run the plugin on the remaining .proto files, but we aren't generalizing the plugin that far
                 // at this time.
-                List<Long> contextualAuthValue =
-                        service.getOptions().getUnknownFields().getField(0x6E68).getVarintList();
-                boolean hasContextualAuth = !contextualAuthValue.isEmpty() && contextualAuthValue.get(0) == 1;
-                if (hasContextualAuth) {
+                if (hasBooleanOption(service.getOptions().getUnknownFields(), CONTEXTUAL_AUTH_FIELD)) {
                     GenerateContextualAuthWiring.generateForService(response, service, typeMap);
                 } else {
                     GenerateServiceAuthWiring.generateForService(realPackage, response, service, typeMap);

@@ -19,8 +19,10 @@ import java.io.IOException;
 import java.util.Map;
 import java.util.function.BiConsumer;
 
+import static io.deephaven.auth.codegen.CombinedAuthWiring.ALLOWED_BEFORE_AUTHENTICATION_FIELD;
 import static io.deephaven.auth.codegen.CombinedAuthWiring.generateTypeMap;
 import static io.deephaven.auth.codegen.CombinedAuthWiring.getRealPackage;
+import static io.deephaven.auth.codegen.CombinedAuthWiring.hasBooleanOption;
 
 public class GenerateServiceAuthWiring {
     private static final String ON_CALL_STARTED = "onCallStarted";
@@ -119,8 +121,11 @@ public class GenerateServiceAuthWiring {
         for (final DescriptorProtos.MethodDescriptorProto method : service.getMethodList()) {
             final String name = method.getName();
             final String startCB = method.getClientStreaming() ? "this::" + ON_CALL_STARTED + name : "null";
+            final boolean allowedBeforeAuthentication =
+                    hasBooleanOption(method.getOptions().getUnknownFields(), ALLOWED_BEFORE_AUTHENTICATION_FIELD);
             interceptMethod.addCode("serviceBuilder.addMethod(ServiceAuthWiring.intercept(\n")
-                    .addCode("    service, $S, " + startCB + ", this::" + ON_MESSAGE_RECEIVED + name + "));\n", name);
+                    .addCode("    service, $S, " + startCB + ", this::" + ON_MESSAGE_RECEIVED + name + ", $L));\n",
+                            name, allowedBeforeAuthentication);
         }
 
         interceptMethod.addCode("\nreturn serviceBuilder.build();\n");

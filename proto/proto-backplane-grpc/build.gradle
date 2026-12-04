@@ -60,6 +60,8 @@ dependencies {
   authzPlugin project(path: ':authorization-codegen', configuration: 'shadow')
 
   testImplementation libs.junit4
+  testRuntimeOnly project(':log-to-slf4j')
+  testRuntimeOnly libs.slf4j.simple
 }
 
 def protoOutputDir = layout.buildDirectory.dir('protoc-output');

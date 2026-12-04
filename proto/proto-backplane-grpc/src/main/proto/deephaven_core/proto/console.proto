@@ -11,12 +11,15 @@ option go_package = "github.com/deephaven/deephaven-core/go/internal/proto/conso
 
 import "deephaven_core/proto/ticket.proto";
 import "deephaven_core/proto/application.proto";
+import "deephaven_core/proto/contextual-auth.proto";
 
 /*
  * Console interaction service
 */
 service ConsoleService {
-    rpc GetConsoleTypes(GetConsoleTypesRequest) returns (GetConsoleTypesResponse) {}
+    rpc GetConsoleTypes(GetConsoleTypesRequest) returns (GetConsoleTypesResponse) {
+        option (io.deephaven.proto.backplane.grpc.allowed_before_authentication) = true;
+    }
     rpc StartConsole(StartConsoleRequest) returns (StartConsoleResponse) {}
     rpc GetHeapInfo(GetHeapInfoRequest) returns (GetHeapInfoResponse) {}
 
