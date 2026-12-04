@@ -127,6 +127,12 @@ RUN set -eux; \
   /opt/protoc/bin/protoc \
     --plugin=protoc-gen-doc=/usr/local/bin/protoc-gen-doc \
     --doc_out=generated/proto-doc/multi-html \
+    --doc_opt=html,auth.html \
+    -I/includes \
+    /includes/deephaven_core/proto/auth.proto; \
+  /opt/protoc/bin/protoc \
+    --plugin=protoc-gen-doc=/usr/local/bin/protoc-gen-doc \
+    --doc_out=generated/proto-doc/multi-html \
     --doc_opt=html,console.html \
     -I/includes \
     /includes/deephaven_core/proto/console.proto; \
@@ -191,6 +197,12 @@ RUN set -eux; \
     --doc_opt=markdown,ticket.md \
     -I/includes \
     /includes/deephaven_core/proto/ticket.proto; \
+  /opt/protoc/bin/protoc \
+    --plugin=protoc-gen-doc=/usr/local/bin/protoc-gen-doc \
+    --doc_out=generated/proto-doc/multi-md \
+    --doc_opt=markdown,auth.md \
+    -I/includes \
+    /includes/deephaven_core/proto/auth.proto; \
   /opt/protoc/bin/protoc \
     --plugin=protoc-gen-doc=/usr/local/bin/protoc-gen-doc \
     --doc_out=generated/proto-doc/multi-md \
