@@ -128,7 +128,7 @@ public interface ServiceAuthWiring<ServiceImplBase> {
             final AuthContext authContext = ExecutionContext.getContext().getAuthContext();
 
             if (authContext == null && !allowedBeforeAuthentication) {
-                log.info().append(fullMethodName).append(": request unauthenticated").endl();
+                log.debug().append(fullMethodName).append(": request unauthenticated").endl();
                 quietlyCloseCall(call, Status.UNAUTHENTICATED, new Metadata());
                 return new ServerCall.Listener<>() {};
             }
