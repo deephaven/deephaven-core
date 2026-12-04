@@ -2,12 +2,12 @@
 title: restrictSortTo
 ---
 
-`restrictSortTo` only allows sorting on specified table columns. This can be useful to prevent users from accidentally performing expensive sort operations as they interact with tables in the UI.
+`restrictSortTo` returns a table that allows sorting only on the specified columns, both in the UI and in code. It prevents users from accidentally running expensive [sort](./sort.md) operations as they interact with tables in the UI.
 
 ## Syntax
 
-```
-table.restrictSortTo(allowedSortingColumns...)
+```groovy syntax
+table.restrictSortTo(String... allowedSortingColumns)
 ```
 
 ## Parameters
@@ -15,7 +15,7 @@ table.restrictSortTo(allowedSortingColumns...)
 <ParamTable>
 <Param name="allowedSortingColumns" type="String...">
 
-The column(s) on which sorting is allowed.
+The column(s) on which sorting is allowed. Every column must exist in the table. If no columns are given, no column can be sorted.
 
 </Param>
 </ParamTable>
@@ -24,7 +24,17 @@ The column(s) on which sorting is allowed.
 
 A new table that only allows sorting on the columns specified in the `allowedSortingColumns` argument.
 
+## Derived tables
+
+Tables derived from a `restrictSortTo` result with operations such as [`where`](../filter/where.md), [`update`](../select/update.md), [`select`](../select/select.md), [`view`](../select/view.md), and [`renameColumns`](../select/rename-columns.md) keep the restriction. In the derived table:
+
+- A sortable column renamed with [`renameColumns`](../select/rename-columns.md) stays sortable under its new name.
+- A column that [`update`](../select/update.md), [`select`](../select/select.md), or [`view`](../select/view.md) adds or replaces with a computed formula, such as `"Total = Price * 2"`, is not sortable.
+- A column whose formula only names a sortable column, such as `"TickerCopy = Ticker"`, is sortable.
+
 ## Examples
+
+The following example restricts sorting to the `Ticker` and `Exchange` columns, then sorts by each of them with [`sort`](./sort.md):
 
 ```groovy test-set=1 order=result,tickerSorted,exchangeSorted
 source = newTable(
@@ -39,19 +49,46 @@ tickerSorted = result.sort("Ticker")
 exchangeSorted = result.sort("Exchange")
 ```
 
-The table can be sorted by the columns `Ticker` or `Exchange` with success:
+Columns computed in a derived table are not sortable, but a column that copies a sortable column is. The following example adds a computed `Total` column and a `TickerCopy` column with [`update`](../select/update.md), then sorts by `TickerCopy`:
 
-An attempt to sort a column outside the arguments of `restrictSortTo` will result in an error:
+```groovy test-set=1 order=derived,derivedSorted
+derived = result.update("Total = Price * 2", "TickerCopy = Ticker")
+derivedSorted = derived.sort("TickerCopy")
+```
 
-```groovy skip-test
+`derivedSorted` is sorted by `TickerCopy`. Sorting `derived` by `Total` throws a [`NotSortableException`](/core/javadoc/io/deephaven/engine/exceptions/NotSortableException.html), because `Total` is computed.
+
+Sorting on a column that is not in `allowedSortingColumns` throws a [`NotSortableException`](/core/javadoc/io/deephaven/engine/exceptions/NotSortableException.html):
+
+```groovy test-set=1 skip-test
 priceSorted = result.sort("Price")
 ```
 
-![An error message stating that sorting is not allowed on this table](../../../assets/reference/sorts/restrict_sort2.png)
+The exception has the following message:
 
-<!-- TODO: issue 594 - error fix; update image https://github.com/deephaven/deephaven-core/issues/594 -->
+```text
+Sorting is not allowed on this table, but was attempted on: Price; sortable columns: Ticker, Exchange
+```
+
+To lift the restriction, call [`clearSortingRestrictions`](/core/javadoc/io/deephaven/engine/table/GridAttributes.html#clearSortingRestrictions()) on the restricted table:
+
+```groovy test-set=1 order=priceSortedCleared
+priceSortedCleared = result.clearSortingRestrictions().sort("Price")
+```
 
 ## Related documentation
 
 - [Create a new table](../../../how-to-guides/new-and-empty-table.md#newtable)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/engine/table/GridAttributes.html#restrictSortTo(java.lang.String...))
+- [Sort table data](../../../how-to-guides/sort.md)
+- [`intCol`](../create/intCol.md)
+- [`newTable`](../create/newTable.md)
+- [`renameColumns`](../select/rename-columns.md)
+- [`select`](../select/select.md)
+- [`sort`](./sort.md)
+- [`stringCol`](../create/stringCol.md)
+- [`update`](../select/update.md)
+- [`view`](../select/view.md)
+- [`where`](../filter/where.md)
+- [`restrictSortTo` Javadoc](/core/javadoc/io/deephaven/engine/table/GridAttributes.html#restrictSortTo(java.lang.String...))
+- [`clearSortingRestrictions` Javadoc](/core/javadoc/io/deephaven/engine/table/GridAttributes.html#clearSortingRestrictions())
+- [`NotSortableException` Javadoc](/core/javadoc/io/deephaven/engine/exceptions/NotSortableException.html)

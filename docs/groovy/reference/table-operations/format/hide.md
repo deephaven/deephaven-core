@@ -2,36 +2,46 @@
 title: hide
 ---
 
-The `hide` method is used within [`setLayoutHints`](./layout-hints.md) to hide columns in the table by default.
+The `hide` method of [`LayoutHintBuilder`](/core/javadoc/io/deephaven/engine/util/LayoutHintBuilder.html) [hides](../../../how-to-guides/user-interface/formatting-tables.md#hide-column) the specified columns by default. Users can still show hidden columns in the Deephaven web UI.
+
+To apply the hints to a table, call [`build`](/core/javadoc/io/deephaven/engine/util/LayoutHintBuilder.html#build()) and pass the result to [`setLayoutHints`](./layout-hints.md).
 
 ## Syntax
 
-```
-hide(cols...)
+```groovy syntax
+LayoutHintBuilder.get().hide(cols...)
+LayoutHintBuilder.get().hide(cols)
 ```
 
 ## Parameters
 
 <ParamTable>
-<Param name="cols" type="String">
+<Param name="cols" type="String...">
 
-The columns to hide in the table.
+The columns to hide by default.
 
 </Param>
 <Param name="cols" type="Collection<String>">
 
-The columns to hide in the table.
+The columns to hide by default.
 
 </Param>
 </ParamTable>
 
+## Multiple calls
+
+Repeated calls to `hide` behave as follows:
+
+- Each call adds its columns to those from earlier calls.
+- A call to `hide` with no columns clears any previously hidden columns.
+
 ## Returns
 
-A new table with layout instructions for the UI.
+The same [`LayoutHintBuilder`](/core/javadoc/io/deephaven/engine/util/LayoutHintBuilder.html), so callers can chain further layout-hint methods before calling [`build`](/core/javadoc/io/deephaven/engine/util/LayoutHintBuilder.html#build()).
 
 ## Examples
 
-In the following example, the column `Even` is hidden in the result table.
+In the following example, the UI hides the column `Even` when it displays the `result` table.
 
 ```groovy order=source,result default=result
 import io.deephaven.engine.util.LayoutHintBuilder
@@ -49,11 +59,18 @@ source = newTable(
 
 result = source.setLayoutHints(
     LayoutHintBuilder.get()
-    .hide("Even")
-    .build()
+        .hide("Even")
+        .build()
 )
 ```
 
+`result` holds the same data as `source`, including `Even`. Only its layout hints differ, so the UI hides `Even` when it displays `result`.
+
 ## Related documentation
 
+- [Use table tools in the UI](../../../how-to-guides/user-interface/formatting-tables.md)
+- [`intCol`](../create/intCol.md)
+- [`newTable`](../create/newTable.md)
+- [`setLayoutHints`](./layout-hints.md)
+- [`stringCol`](../create/stringCol.md)
 - [Javadoc](/core/javadoc/io/deephaven/engine/util/LayoutHintBuilder.html)

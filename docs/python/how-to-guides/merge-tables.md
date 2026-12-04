@@ -125,6 +125,6 @@ When you merge ticking tables, pass static tables first, then tables that grow s
 - [`merge`](../reference/table-operations/merge/merge.md)
 - [`merge_sorted`](../reference/table-operations/merge/merge-sorted.md)
 - [`sort`](../reference/table-operations/sort/sort.md)
-- [Javadoc: `merge`](https://deephaven.io/core/javadoc/io/deephaven/engine/util/TableTools.html#merge(java.util.Collection))
+- [Javadoc: `merge`](/core/javadoc/io/deephaven/engine/util/TableTools.html#merge(java.util.Collection))
 - [Pydoc: `merge`](/core/pydoc/code/deephaven.table_factory.html#deephaven.table_factory.merge)
 - [Pydoc: `merge_sorted`](/core/pydoc/code/deephaven.table_factory.html#deephaven.table_factory.merge_sorted)
