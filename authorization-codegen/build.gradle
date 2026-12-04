@@ -10,5 +10,3 @@ dependencies {
 
     implementation libs.protobuf.java
 }
-
-tasks.findByName('assemble').dependsOn(tasks.named('shadowJar'))
