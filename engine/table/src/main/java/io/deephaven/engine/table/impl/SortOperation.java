@@ -7,6 +7,7 @@ import io.deephaven.api.SortSpec;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.chunk.LongChunk;
 import io.deephaven.engine.table.ChunkSource;
+import io.deephaven.engine.table.DataIndexOptions;
 import io.deephaven.chunk.WritableLongChunk;
 import io.deephaven.engine.rowset.*;
 import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeys;
@@ -156,12 +157,12 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
      * Returns the optimal data index for the supplied table, or null if no index is available. The sort drops constant
      * columns, so the index is chosen from the remaining columns: the ideal index contains all of them, and otherwise
      * the index on the most leading columns is chosen, since the sort orders its groups and sorts the rows of each
-     * group by the columns after them. An index whose table is already computed and whose groups are too small for the
-     * sort to use is passed over for an index on fewer leading columns, whose groups are larger; an index whose table
-     * is not yet computed is chosen without computing it. The sort uses an index only when the comparator of each of
-     * its columns respects equality, since an index group holds equal values while a comparator may order unequal
-     * values as ties. An index table is an aggregation keyed by the indexed columns, and an aggregation cannot key on
-     * an array, so no index on an array column is chosen.
+     * group by the columns after them. An index whose table, full or partial, is already computed and whose groups are
+     * too small for the sort to use is passed over for an index on fewer leading columns, whose groups are larger; an
+     * index whose table is not yet computed is chosen without computing it. The sort uses an index only when the
+     * comparator of each of its columns respects equality, since an index group holds equal values while a comparator
+     * may order unequal values as ties. An index table is an aggregation keyed by the indexed columns, and an
+     * aggregation cannot key on an array, so no index on an array column is chosen.
      */
     @Nullable
     private DataIndex optimalIndex(final Table inputTable) {
@@ -176,7 +177,8 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
             final DataIndex dataIndex = DataIndexer.getDataIndex(inputTable, Arrays.stream(effectiveColumns, 0,
                     indexedColumns).mapToObj(ii -> sortColumnNames[ii]).toArray(String[]::new));
             if (dataIndex != null && (!dataIndex.tableIsCached()
-                    || SortHelpers.indexGroupsLargeEnough(dataIndex.table().size(), inputTable.size()))) {
+                    || SortHelpers.indexGroupsLargeEnough(
+                            dataIndex.table(DataIndexOptions.USING_PARTIAL_TABLE).size(), inputTable.size()))) {
                 return dataIndex;
             }
         }

@@ -22,6 +22,7 @@ import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeys;
 import io.deephaven.engine.rowset.chunkattributes.RowKeys;
 import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.table.DataIndex;
+import io.deephaven.engine.table.DataIndexOptions;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.WritableColumnSource;
 import io.deephaven.engine.table.impl.sort.LongMegaMergeKernel;
@@ -472,7 +473,8 @@ public class SortHelpers {
         if (dataIndex != null
                 && allTrue(comparatorsRespectEquality)
                 && dataIndex.keyColumnNames().size() == columnsToSortBy.length
-                && indexGroupsLargeEnough(dataIndex.table().size(), rowSetToSort.size())) {
+                && indexGroupsLargeEnough(dataIndex.table(DataIndexOptions.USING_PARTIAL_TABLE).size(),
+                        rowSetToSort.size())) {
             return getSortMappingIndexed(order, originalColumnsToSortBy, comparators, comparatorsRespectEquality,
                     dataIndex, rowSetToSort, usePrev);
         }
