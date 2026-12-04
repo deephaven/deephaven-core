@@ -271,9 +271,15 @@ public class IndirectTimsortKernelFactory {
 
         final String className = kernelName(chunkTypes, order, hasComparator);
         return COMPILED_KERNELS.computeIfAbsent(className, name -> {
-            final JavaFile javaFile = JavaFile
-                    .builder(PACKAGE, generateKernelType(chunkTypes, order, hasComparator, PACKAGE)).indent("    ")
-                    .build();
+            final TypeSpec kernelType = generateKernelType(chunkTypes, order, hasComparator, PACKAGE);
+            final int parameterSlots = maximumParameterSlots(kernelType);
+            if (parameterSlots > MAXIMUM_PARAMETER_SLOTS) {
+                // each sort column is one parameter of the widest method, so dropping the excess columns fits
+                final int maximumColumns = chunkTypes.length - (parameterSlots - MAXIMUM_PARAMETER_SLOTS);
+                throw new UnsupportedOperationException("Cannot sort by " + chunkTypes.length
+                        + " columns; at most " + maximumColumns + " sort columns are supported");
+            }
+            final JavaFile javaFile = JavaFile.builder(PACKAGE, kernelType).indent("    ").build();
             final String classBody = Arrays.stream(javaFile.toString().split("\n"))
                     .filter(s -> !s.startsWith("package "))
                     .collect(Collectors.joining("\n"));
@@ -292,6 +298,28 @@ public class IndirectTimsortKernelFactory {
                 throw new UncheckedDeephavenException("Compiled kernel " + name + " has no createContext method", e);
             }
         });
+    }
+
+    /** The most parameter slots the JVM allows a method, counting {@code this} for an instance method. */
+    private static final int MAXIMUM_PARAMETER_SLOTS = 255;
+
+    /**
+     * The most parameter slots of any method of the given type or its nested types; a long or double parameter takes
+     * two slots, any other one, and an instance method's {@code this} one more.
+     */
+    private static int maximumParameterSlots(final TypeSpec type) {
+        int maximumSlots = 0;
+        for (final MethodSpec method : type.methodSpecs()) {
+            int slots = method.modifiers().contains(Modifier.STATIC) ? 0 : 1;
+            for (final ParameterSpec parameter : method.parameters()) {
+                slots += parameter.type().equals(TypeName.LONG) || parameter.type().equals(TypeName.DOUBLE) ? 2 : 1;
+            }
+            maximumSlots = Math.max(maximumSlots, slots);
+        }
+        for (final TypeSpec nested : type.typeSpecs()) {
+            maximumSlots = Math.max(maximumSlots, maximumParameterSlots(nested));
+        }
+        return maximumSlots;
     }
 
     /**

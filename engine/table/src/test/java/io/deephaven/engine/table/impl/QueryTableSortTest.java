@@ -421,6 +421,60 @@ public class QueryTableSortTest extends QueryTableTestBase {
     }
 
     @Test
+    public void testSortColumnLimit() {
+        // the widest method of the generated multi-column kernel takes one parameter per sort column
+        checkSortColumnLimit(false, 250);
+        // a comparator column adds the comparator context to the comparison methods
+        checkSortColumnLimit(true, 249);
+    }
+
+    private static void checkSortColumnLimit(final boolean withComparator, final int maximumColumns) {
+        final QueryTable atLimit = sortColumnLimitTable(maximumColumns, withComparator);
+        final Table sorted = atLimit.sort(sortColumnLimitSpecs(maximumColumns, withComparator));
+        assertArrayEquals(new int[] {0, 0, 1, 1, 1}, ColumnVectors.ofInt(sorted, "C0").toArray());
+        assertArrayEquals(new int[] {1, 3, 0, 2, 4},
+                ColumnVectors.ofInt(sorted, "C" + (maximumColumns - 1)).toArray());
+
+        final QueryTable overLimit = sortColumnLimitTable(maximumColumns + 1, withComparator);
+        final UnsupportedOperationException tooMany = assertThrows(UnsupportedOperationException.class,
+                () -> overLimit.sort(sortColumnLimitSpecs(maximumColumns + 1, withComparator)));
+        assertEquals("Cannot sort by " + (maximumColumns + 1) + " columns; at most " + maximumColumns
+                + " sort columns are supported", tooMany.getMessage());
+    }
+
+    /**
+     * A table of int columns C0..C(numColumns-1) where C0 alternates, the last column descends, and the rest are zero,
+     * so a sort by every column orders C0 first and breaks its ties by the last column. With a comparator, C1 is a
+     * String column of equal values for the comparator to order.
+     */
+    private static QueryTable sortColumnLimitTable(final int numColumns, final boolean withComparator) {
+        final ColumnHolder<?>[] holders = new ColumnHolder[numColumns];
+        for (int ci = 0; ci < numColumns; ++ci) {
+            if (ci == 0) {
+                holders[ci] = intCol("C" + ci, 1, 0, 1, 0, 1);
+            } else if (ci == numColumns - 1) {
+                holders[ci] = intCol("C" + ci, 4, 3, 2, 1, 0);
+            } else if (ci == 1 && withComparator) {
+                holders[ci] = stringCol("C" + ci, "a", "a", "a", "a", "a");
+            } else {
+                holders[ci] = intCol("C" + ci, 0, 0, 0, 0, 0);
+            }
+        }
+        return (QueryTable) TableTools.newTable(holders);
+    }
+
+    private static SortSpec[] sortColumnLimitSpecs(final int numColumns, final boolean withComparator) {
+        final SortSpec[] specs = new SortSpec[numColumns];
+        for (int ci = 0; ci < numColumns; ++ci) {
+            specs[ci] = SortColumn.asc(ColumnName.of("C" + ci));
+        }
+        if (withComparator) {
+            specs[1] = ComparatorSortColumn.asc("C1", Comparator.naturalOrder());
+        }
+        return specs;
+    }
+
+    @Test
     public void testSortBool() {
         final QueryTable table = testRefreshingTable(i(10, 20, 30, 40, 50).toTracking(),
                 col("boolCol", false, true, null, true, false));
