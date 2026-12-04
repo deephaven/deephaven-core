@@ -36,6 +36,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -67,6 +68,11 @@ public class ServiceAuthWiringUnauthenticatedTest extends DeephavenApiServerSing
      * The authorization hooks the server has invoked, in order.
      */
     private final List<HookCall> hookCalls = new CopyOnWriteArrayList<>();
+
+    /**
+     * Whether the hooks deny each call after recording it, so that the service implementation does not run.
+     */
+    private volatile boolean hooksDeny;
 
     @Override
     protected AuthorizationProvider authorizationProvider() {
@@ -102,9 +108,7 @@ public class ServiceAuthWiringUnauthenticatedTest extends DeephavenApiServerSing
             }
             hookCalls.clear();
             final CallResult result = call(method, new Metadata());
-            softly.assertThat(result.status.get(TIMEOUT_SECONDS, TimeUnit.SECONDS).getCode())
-                    .as("status of %s", name)
-                    .isEqualTo(Status.Code.UNAUTHENTICATED);
+            softly.assertThat(closeStatus(result)).as("status of %s", name).isEqualTo("UNAUTHENTICATED");
             softly.assertThat(result.firstMessage).as("response to %s", name).isCompletedExceptionally();
             softly.assertThat(hookCalls).as("authorization hooks invoked for %s", name).isEmpty();
         }
@@ -145,6 +149,43 @@ public class ServiceAuthWiringUnauthenticatedTest extends DeephavenApiServerSing
         assertThat(hookCalls.get(0).authContext).isNotNull();
     }
 
+    @Test
+    public void everyMethodRunsItsHooksForAnAuthenticatedCall() throws Exception {
+        // Only a hook can deny with PERMISSION_DENIED, so this fails for a method whose binding lost its wiring,
+        // which the unauthenticated tests cannot tell from a handler refusing a call without a session.
+        hooksDeny = true;
+        final SoftAssertions softly = new SoftAssertions();
+        for (final MethodDescriptor<?, ?> method : methods()) {
+            final String name = method.getFullMethodName();
+            hookCalls.clear();
+            final Metadata headers = new Metadata();
+            headers.put(Authentication.AUTHORIZATION_HEADER, "Anonymous");
+            final CallResult result = call(method, headers);
+            softly.assertThat(closeStatus(result)).as("status of %s", name).isEqualTo("PERMISSION_DENIED");
+            final String hook = (method.getType().clientSendsOneMessage() ? "onMessageReceived" : "onCallStarted")
+                    + method.getBareMethodName();
+            softly.assertThat(hookCalls).as("authorization hooks invoked for %s", name).hasSize(1);
+            softly.assertThat(hookCalls).as("authorization hooks invoked for %s", name)
+                    .allSatisfy(call -> {
+                        assertThat(call.hook).isEqualTo(hook);
+                        assertThat(call.authContext).isNotNull();
+                    });
+        }
+        softly.assertAll();
+    }
+
+    /**
+     * The status code the call closed with, or a description of the call still being open, which it then cancels.
+     */
+    private static String closeStatus(final CallResult result) throws Exception {
+        try {
+            return result.status.get(TIMEOUT_SECONDS, TimeUnit.SECONDS).getCode().toString();
+        } catch (final TimeoutException e) {
+            result.call.cancel("test complete", null);
+            return "still open after " + TIMEOUT_SECONDS + "s";
+        }
+    }
+
     private static List<MethodDescriptor<?, ?>> methods() {
         return SERVICES.stream()
                 .flatMap(service -> service.getMethods().stream())
@@ -157,7 +198,7 @@ public class ServiceAuthWiringUnauthenticatedTest extends DeephavenApiServerSing
      */
     private <ReqT, RespT> CallResult call(final MethodDescriptor<ReqT, RespT> method, final Metadata headers) {
         final ClientCall<ReqT, RespT> call = channel.channel().newCall(method, CallOptions.DEFAULT);
-        final CallResult result = new CallResult();
+        final CallResult result = new CallResult(call);
         call.start(new ClientCall.Listener<>() {
             @Override
             public void onMessage(final RespT message) {
@@ -193,13 +234,21 @@ public class ServiceAuthWiringUnauthenticatedTest extends DeephavenApiServerSing
                         throw new UnsupportedOperationException(method.getName());
                     }
                     hookCalls.add(new HookCall(method.getName(), (AuthContext) args[0]));
+                    if (hooksDeny) {
+                        ServiceAuthWiring.operationNotAllowed();
+                    }
                     return null;
                 }));
     }
 
     private static final class CallResult {
+        private final ClientCall<?, ?> call;
         private final CompletableFuture<Object> firstMessage = new CompletableFuture<>();
         private final CompletableFuture<Status> status = new CompletableFuture<>();
+
+        private CallResult(final ClientCall<?, ?> call) {
+            this.call = call;
+        }
     }
 
     private static final class HookCall {
