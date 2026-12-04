@@ -18,45 +18,11 @@ import java.util.Map;
 import java.util.function.BiConsumer;
 
 import static io.deephaven.auth.codegen.CombinedAuthWiring.ALLOWED_BEFORE_AUTHENTICATION_FIELD;
-import static io.deephaven.auth.codegen.CombinedAuthWiring.generateTypeMap;
-import static io.deephaven.auth.codegen.CombinedAuthWiring.getRealPackage;
 import static io.deephaven.auth.codegen.CombinedAuthWiring.hasBooleanOption;
 
 public class GenerateServiceAuthWiring {
     private static final String ON_CALL_STARTED = "onCallStarted";
     private static final String ON_MESSAGE_RECEIVED = "onMessageReceived";
-
-    public static void main(String[] args) throws IOException {
-        final PluginProtos.CodeGeneratorRequest request = PluginProtos.CodeGeneratorRequest.parseFrom(System.in);
-        final PluginProtos.CodeGeneratorResponse.Builder response = PluginProtos.CodeGeneratorResponse.newBuilder();
-
-        // tell protoc that we support proto3's optional as synthetic oneof feature
-        response.setSupportedFeatures(PluginProtos.CodeGeneratorResponse.Feature.FEATURE_PROTO3_OPTIONAL_VALUE);
-
-        // create a mapping from message type to java type name
-        final Map<String, String> typeMap = generateTypeMap(request);
-
-        // for each service, generate the auth wiring
-        for (final DescriptorProtos.FileDescriptorProto file : request.getProtoFileList()) {
-            if (!request.getFileToGenerateList().contains(file.getName())) {
-                // Skip, this file wasn't requested to be generated, just included as a dependency
-                continue;
-            }
-            final String realPackage = getRealPackage(file);
-            for (final DescriptorProtos.ServiceDescriptorProto service : file.getServiceList()) {
-                if (service.getName().contains("TableService")) {
-                    // all table services perform an authorization check using contextual source tables
-                    continue;
-                } else if (service.getName().contains("BrowserFlightService")) {
-                    // the browser flight requests get converted to FlightService requests based on our binding
-                    continue;
-                }
-                generateForService(realPackage, response, service, typeMap);
-            }
-        }
-
-        response.build().toByteString().writeTo(System.out);
-    }
 
     public static void generateForService(
             final String originalServicePackage,

@@ -18,34 +18,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
 
-import static io.deephaven.auth.codegen.CombinedAuthWiring.generateTypeMap;
-
 public class GenerateContextualAuthWiring {
     private static final String CHECK_PERMISSION = "checkPermission";
     private static final ClassName TABLE = ClassName.get("io.deephaven.engine.table", "Table");
     private static final ParameterizedTypeName LIST_OF_TABLE =
             ParameterizedTypeName.get(ClassName.get(List.class), TABLE);
-
-    public static void main(String[] args) throws IOException {
-        final PluginProtos.CodeGeneratorRequest request = PluginProtos.CodeGeneratorRequest.parseFrom(System.in);
-        final PluginProtos.CodeGeneratorResponse.Builder response = PluginProtos.CodeGeneratorResponse.newBuilder();
-
-        // tell protoc that we support proto3's optional as synthetic oneof feature
-        response.setSupportedFeatures(PluginProtos.CodeGeneratorResponse.Feature.FEATURE_PROTO3_OPTIONAL_VALUE);
-
-        // create a mapping from message type to java type name
-        final Map<String, String> typeMap = generateTypeMap(request);
-
-        // for each service, generate the auth wiring
-        for (final DescriptorProtos.FileDescriptorProto file : request.getProtoFileList()) {
-            for (final DescriptorProtos.ServiceDescriptorProto service : file.getServiceList()) {
-                // only table services perform an authorization check using contextual source tables
-                generateForService(response, service, typeMap);
-            }
-        }
-
-        response.build().toByteString().writeTo(System.out);
-    }
 
     public static void generateForService(
             final PluginProtos.CodeGeneratorResponse.Builder response,

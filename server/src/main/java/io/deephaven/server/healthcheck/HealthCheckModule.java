@@ -6,12 +6,9 @@ package io.deephaven.server.healthcheck;
 import dagger.Module;
 import dagger.Provides;
 import dagger.multibindings.IntoSet;
-import io.deephaven.server.auth.AuthorizationProvider;
-import io.deephaven.server.util.AuthorizationWrappedGrpcBinding;
 import io.deephaven.util.process.ProcessEnvironment;
 import io.deephaven.util.process.ShutdownManager;
 import io.grpc.BindableService;
-import io.grpc.health.v1.HealthGrpc;
 import io.grpc.protobuf.services.HealthStatusManager;
 
 import javax.inject.Singleton;
@@ -33,8 +30,7 @@ public class HealthCheckModule {
 
     @Provides
     @IntoSet
-    BindableService bindHealthServiceImpl(
-            AuthorizationProvider authorizationProvider, HealthStatusManager healthStatusManager) {
-        return (HealthGrpc.HealthImplBase) healthStatusManager.getHealthService();
+    BindableService bindHealthServiceImpl(HealthStatusManager healthStatusManager) {
+        return healthStatusManager.getHealthService();
     }
 }
