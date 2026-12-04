@@ -18,6 +18,7 @@ import io.deephaven.proto.backplane.grpc.ApplicationServiceGrpc;
 import io.deephaven.proto.backplane.grpc.Auth;
 import io.deephaven.proto.backplane.grpc.Config;
 import io.deephaven.proto.backplane.grpc.ConfigServiceGrpc;
+import io.deephaven.proto.backplane.grpc.HandshakeRequest;
 import io.deephaven.proto.backplane.grpc.Hierarchicaltable;
 import io.deephaven.proto.backplane.grpc.Inputtable;
 import io.deephaven.proto.backplane.grpc.ObjectServiceGrpc;
@@ -34,6 +35,7 @@ import io.grpc.ServerMethodDefinition;
 import io.grpc.ServerServiceDefinition;
 import org.junit.Test;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -135,6 +137,23 @@ public class GeneratedServiceAuthWiringTest {
                         handler(method).isAllowedBeforeAuthentication(),
                         handler(reimplement(method)).isAllowedBeforeAuthentication());
             }
+        }
+    }
+
+    // NewSession and RefreshSessionToken were removed from SessionService before release 44; implementations that
+    // still override their hooks must keep compiling for a release.
+    @Test
+    public void sessionServiceKeepsDeprecatedHooksForRemovedMethods() {
+        for (final String name : List.of("onMessageReceivedNewSession", "onMessageReceivedRefreshSessionToken")) {
+            final Method hook;
+            try {
+                hook = SessionServiceAuthWiring.class.getMethod(name, AuthContext.class, HandshakeRequest.class);
+            } catch (final NoSuchMethodException e) {
+                throw new AssertionError("SessionServiceAuthWiring has " + name + "(AuthContext, HandshakeRequest)", e);
+            }
+            assertTrue(name + " is a default method", hook.isDefault());
+            final Deprecated deprecated = hook.getAnnotation(Deprecated.class);
+            assertTrue(name + " is deprecated for removal", deprecated != null && deprecated.forRemoval());
         }
     }
 
