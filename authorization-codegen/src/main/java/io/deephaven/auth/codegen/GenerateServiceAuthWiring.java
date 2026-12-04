@@ -5,6 +5,7 @@ package io.deephaven.auth.codegen;
 
 import com.google.protobuf.DescriptorProtos;
 import com.google.protobuf.compiler.PluginProtos;
+import com.palantir.javapoet.AnnotationSpec;
 import com.palantir.javapoet.ClassName;
 import com.palantir.javapoet.FieldSpec;
 import com.palantir.javapoet.JavaFile;
@@ -14,6 +15,7 @@ import com.palantir.javapoet.TypeSpec;
 
 import javax.lang.model.element.Modifier;
 import java.io.IOException;
+import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
 
@@ -23,6 +25,17 @@ import static io.deephaven.auth.codegen.CombinedAuthWiring.hasBooleanOption;
 public class GenerateServiceAuthWiring {
     private static final String ON_CALL_STARTED = "onCallStarted";
     private static final String ON_MESSAGE_RECEIVED = "onMessageReceived";
+
+    private record RemovedMethod(String service, String method, String requestType) {
+    }
+
+    // Hooks of methods removed from a service, generated as deprecated no-ops so that implementations which override
+    // them keep compiling for a release.
+    // TODO: remove after release 44, the first to omit NewSession and RefreshSessionToken (deephaven-core#9318).
+    private static final List<RemovedMethod> REMOVED_METHODS = List.of(
+            new RemovedMethod("SessionService", "NewSession", ".io.deephaven.proto.backplane.grpc.HandshakeRequest"),
+            new RemovedMethod("SessionService", "RefreshSessionToken",
+                    ".io.deephaven.proto.backplane.grpc.HandshakeRequest"));
 
     public static void generateForService(
             final String originalServicePackage,
@@ -103,6 +116,11 @@ public class GenerateServiceAuthWiring {
                 .addModifiers(Modifier.PUBLIC)
                 .addSuperinterface(superInterface)
                 .addMethod(interceptMethod.build());
+        for (final RemovedMethod removed : REMOVED_METHODS) {
+            if (removed.service().equals(service.getName())) {
+                typeSpec.addMethod(removedMethodHook(removed, typeMap));
+            }
+        }
         visitAllMethods(service, typeMap, typeSpec, (methodName, method) -> {
             boolean hasRequest = false;
 
@@ -146,6 +164,24 @@ public class GenerateServiceAuthWiring {
                 .setName("io/deephaven/auth/codegen/impl/" + serviceName + ".java")
                 .setContent(sb.toString())
                 .build());
+    }
+
+    private static MethodSpec removedMethodHook(final RemovedMethod removed, final Map<String, String> typeMap) {
+        final String realType = typeMap.get(removed.requestType());
+        if (realType == null) {
+            throw new IllegalStateException("Could not find type for: " + removed.requestType());
+        }
+        return MethodSpec.methodBuilder(ON_MESSAGE_RECEIVED + removed.method())
+                .addModifiers(Modifier.PUBLIC, Modifier.DEFAULT)
+                .addAnnotation(AnnotationSpec.builder(Deprecated.class).addMember("forRemoval", "true").build())
+                .addParameter(ClassName.get("io.deephaven.auth", "AuthContext"), "authContext")
+                .addParameter(ClassName.bestGuess(realType), "request")
+                .addJavadoc("Never called; the $L has no $L RPC.\n\n", removed.service(), removed.method())
+                .addJavadoc("@param authContext the authentication context of the request\n")
+                .addJavadoc("@param request the request to authorize\n")
+                .addJavadoc("@deprecated $L is no longer an RPC; implementations may remove their overrides\n",
+                        removed.method())
+                .build();
     }
 
     private static void visitAllMethods(
