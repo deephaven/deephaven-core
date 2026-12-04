@@ -23,6 +23,11 @@ import io.grpc.StatusRuntimeException;
 
 /**
  * This class is a marker interface for the generated service auth wiring classes.
+ * <p>
+ * A call that arrives without an {@link AuthContext}, because the client has not authenticated, is refused with
+ * {@link Status#UNAUTHENTICATED} before any authorization hook or the service implementation runs, unless its method's
+ * proto declares {@code allowed_before_authentication}. The hooks of such a method receive a null {@code AuthContext}
+ * for that call.
  */
 public interface ServiceAuthWiring<ServiceImplBase> {
     static void operationNotAllowed() {
@@ -121,6 +126,12 @@ public interface ServiceAuthWiring<ServiceImplBase> {
         @Override
         public ServerCall.Listener<ReqT> startCall(ServerCall<ReqT, RespT> call, Metadata headers) {
             final AuthContext authContext = ExecutionContext.getContext().getAuthContext();
+
+            if (authContext == null && !allowedBeforeAuthentication) {
+                log.info().append(fullMethodName).append(": request unauthenticated").endl();
+                quietlyCloseCall(call, Status.UNAUTHENTICATED, new Metadata());
+                return new ServerCall.Listener<>() {};
+            }
 
             if (!mustHaveRequest && !validateAuth(call, () -> callStartedCallback.callStarted(authContext))) {
                 return new ServerCall.Listener<>() {};

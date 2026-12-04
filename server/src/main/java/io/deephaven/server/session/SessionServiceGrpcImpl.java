@@ -8,6 +8,7 @@ import com.github.f4b6a3.uuid.exception.InvalidUuidException;
 import com.google.rpc.Code;
 import io.deephaven.auth.AuthenticationException;
 import io.deephaven.csv.util.MutableObject;
+import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.liveness.LivenessScopeStack;
 import io.deephaven.engine.table.impl.perf.QueryPerformanceNugget;
 import io.deephaven.engine.table.impl.perf.QueryPerformanceRecorder;
@@ -448,7 +449,7 @@ public class SessionServiceGrpcImpl extends SessionServiceGrpc.SessionServiceImp
             @NotNull final Runnable lambda) {
         Context previous = context.attach();
         // note: we'll open the execution context here so that it may be used by the error transformer
-        try (final SafeCloseable ignored1 = session == null ? null : session.getExecutionContext().open()) {
+        try (final SafeCloseable ignored1 = openExecutionContext(session)) {
             try (final SafeCloseable ignored2 = LivenessScopeStack.open()) {
                 lambda.run();
             } catch (final RuntimeException err) {
@@ -461,6 +462,26 @@ public class SessionServiceGrpcImpl extends SessionServiceGrpc.SessionServiceImp
         } finally {
             context.detach(previous);
         }
+    }
+
+    /**
+     * Opens the execution context that a call runs under: its session's, or for a call with no session, this thread's
+     * own context without its {@code AuthContext}. An {@code AuthContext} that the thread already had is therefore
+     * never taken for the caller's.
+     *
+     * @param session the session of the call, or null if it has none
+     * @return the opened context to close after the call, or null if the thread's context is used as it is
+     */
+    @Nullable
+    private static SafeCloseable openExecutionContext(@Nullable final SessionState session) {
+        if (session != null) {
+            return session.getExecutionContext().open();
+        }
+        final ExecutionContext threadContext = ExecutionContext.getContext();
+        if (threadContext.getAuthContext() == null) {
+            return null;
+        }
+        return threadContext.withAuthContext(null).open();
     }
 
     private static void safeClose(
