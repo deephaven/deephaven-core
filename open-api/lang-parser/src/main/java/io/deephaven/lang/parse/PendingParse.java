@@ -246,7 +246,9 @@ public class PendingParse {
             // only issued while holding the lock and parsingThread is set, so none can arrive after this.
             // noinspection ResultOfMethodCallIgnored
             Thread.interrupted();
-            if (Boolean.TRUE.equals(success)) {
+            if (!alive) {
+                // the document was closed while we parsed; keep none of its state
+            } else if (Boolean.TRUE.equals(success)) {
                 // pending state was successfully parsed, signal that it has a completed document, and should not be
                 // run again
                 completedState = lastParseState = pending;
@@ -278,6 +280,10 @@ public class PendingParse {
         // TODO: test if we _can_ even get into a bad state
         if (force || (localTargetState = targetState) == null || localTargetState.version.compareTo(version) < 0) {
             synchronized (lock) {
+                if (!alive) {
+                    // closed documents hold no text and are not parsed
+                    return;
+                }
                 // interrupt, in case the parser is running a stale job, we want it to die (it checks interrupt
                 // state). It's unlikely this will do much, since we already interrupted in invalidate(), but it's
                 // possible to need this if there's three edits in flight at once; invalidate() cancels the first, we
@@ -371,12 +377,18 @@ public class PendingParse {
     }
 
     /**
-     * Called when the user session is ended, and we need to shutdown.
+     * Called when the document is closed or the user session is ended, and we need to shutdown.
+     *
+     * The document's text and parse results are released at once: a parse task for this document may still be queued on
+     * the shared executor, and it should not keep the text alive until a thread reaches it.
      */
     public void cancel() {
-        alive = false;
         synchronized (lock) {
+            alive = false;
             interruptParser();
+            targetState = null;
+            lastParseState = null;
+            completedState = null;
             lock.notifyAll();
         }
     }

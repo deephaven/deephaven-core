@@ -9,6 +9,7 @@ import io.deephaven.lang.generated.ParseException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -21,6 +22,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -242,6 +244,49 @@ public class CompletionParserTest {
         assertEquals("t.where()", parser.finish("b").getSource());
         assertTrue(escaped.isEmpty(), () -> "escaped: " + escaped);
         parser.close();
+    }
+
+    @Test
+    public void removeReleasesTextOfQueuedDocument() throws InterruptedException {
+        final CountDownLatch slowStarted = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        final CompletionParser parser = new CompletionParser(recordingExecutor(1),
+                CompletionParser.DEFAULT_MAX_DOCUMENT_LENGTH, text -> {
+                    if (text.startsWith("slow")) {
+                        slowStarted.countDown();
+                        try {
+                            release.await();
+                        } catch (InterruptedException e) {
+                            throw new ParseCancelled();
+                        }
+                    }
+                    return chunk(text);
+                });
+
+        parser.open("slow", "busy", "1");
+        assertTrue(slowStarted.await(30, TimeUnit.SECONDS));
+        // the only thread is busy, so this document's parse task stays queued
+        final WeakReference<String> text = openUnreferenced(parser, "queued");
+        parser.remove("queued");
+        for (int ii = 0; ii < 50 && text.get() != null; ii++) {
+            System.gc();
+            Thread.sleep(10);
+        }
+        assertNull(text.get(), "closed document's text is still reachable");
+
+        release.countDown();
+        assertEquals("slow", parser.finish("busy").getSource());
+        assertTrue(escaped.isEmpty(), () -> "escaped: " + escaped);
+        parser.close();
+    }
+
+    /**
+     * Open a document whose text nothing in the test refers to.
+     */
+    private static WeakReference<String> openUnreferenced(final CompletionParser parser, final String uri) {
+        final String text = "t.where(\"" + "x".repeat(100_000) + "\")";
+        parser.open(text, uri, "1");
+        return new WeakReference<>(text);
     }
 
     private static void assertUnparsed(final CompletionParser parser, final String uri) {
