@@ -14,6 +14,7 @@ COPY dependencies /dependencies
 
 RUN set -eux; \
   mkdir -p /generated/java; \
+  mkdir -p /generated/auth-wiring; \
   mkdir -p /generated/js; \
   mkdir -p /generated/go; \
   mkdir -p /generated/python; \
@@ -27,7 +28,7 @@ RUN set -eux; \
     --plugin=protoc-gen-dh-auth=/authzPlugin/protoc-gen-auth-wiring \
     --java_out=/generated/java \
     --grpc_out=/generated/java \
-    --dh-auth_out=/generated/java \
+    --dh-auth_out=/generated/auth-wiring \
     -I/dependencies \
     -I/includes \
     /dependencies/BrowserFlight.proto \

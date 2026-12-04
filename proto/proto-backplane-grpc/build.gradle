@@ -19,6 +19,7 @@ configurations {
   python {}
   go {}
   protoDocs {}
+  authWiring {}
 }
 
 dependencies {
@@ -36,14 +37,6 @@ dependencies {
   api libs.grpc.api
   api libs.grpc.stub
 
-  api project(':engine-api')
-
-  api libs.arrow.flight.core
-
-  implementation project(':log-factory')
-
-//  runtimeOnly libs.boringssl
-
   // This is excessive, and brings in every grpc jar, making it compile-only limits what it pulls in to
   // downstream classpaths
   compileOnly libs.arrow.flight.core
@@ -60,8 +53,6 @@ dependencies {
   authzPlugin project(path: ':authorization-codegen', configuration: 'shadow')
 
   testImplementation libs.junit4
-  testRuntimeOnly project(':log-to-slf4j')
-  testRuntimeOnly libs.slf4j.simple
 }
 
 def protoOutputDir = layout.buildDirectory.dir('protoc-output');
@@ -102,10 +93,13 @@ def syncProtocJava = tasks.register('syncProtocJava', Sync) {
   into layout.buildDirectory.dir('generated/sources/protoc/java/main')
 }
 
-// Provide js, go, python output as distinct artifacts - the java output will be consumed in this project by
-// declaring it as a new sourceset, see below. This could definitely be more precisely stated, but given that
-// all are generated in the same docker image creation step, we don't need to get too clever here.
+// Provide js, go, python and authorization wiring output as distinct artifacts - the java output will be consumed in
+// this project by declaring it as a new sourceset, see below. This could definitely be more precisely stated, but given
+// that all are generated in the same docker image creation step, we don't need to get too clever here.
 artifacts {
+  authWiring(protoOutputDir.get().dir('auth-wiring')) {
+    builtBy generateProtobuf
+  }
   js(protoOutputDir.get().dir('js')) {
     builtBy generateProtobuf
   }
