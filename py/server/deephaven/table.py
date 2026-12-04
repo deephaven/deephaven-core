@@ -1179,8 +1179,9 @@ class _TableOperations(JObjectWrapper, Generic[T]):
             raise self._make_op_error(e, "where") from e
 
     def where_in(self, filter_table: Table | T, cols: str | Sequence[str]) -> T:
-        """The where_in method creates a new table containing rows from the source table, where the rows match
-        values in the filter table. The filter is updated whenever either table changes.
+        """The where_in method creates a new table containing the rows of the source table whose values in the matched
+        columns appear in the filter table. The result updates when the source table changes or when the set of values
+        in the filter table changes.
 
         {right_note}
 
@@ -1204,8 +1205,9 @@ class _TableOperations(JObjectWrapper, Generic[T]):
             raise self._make_op_error(e, "where_in") from e
 
     def where_not_in(self, filter_table: Table | T, cols: str | Sequence[str]) -> T:
-        """The where_not_in method creates a new table containing rows from the source table, where the rows do not
-        match values in the filter table.
+        """The where_not_in method creates a new table containing the rows of the source table whose values in the
+        matched columns do not appear in the filter table. The result updates when the source table changes or when the
+        set of values in the filter table changes.
 
         {right_note}
 
@@ -2827,8 +2829,9 @@ class Table(_TableOperations["Table"]):
         least one filter.
 
         Args:
-            filters (str | Filter | Sequence[str] | Sequence[Filter] | None): the filter condition expression(
-            s), default is None
+            filters (str | Filter | Sequence[str] | Sequence[Filter] | None): the filter condition
+                expression(s) or Filter object(s). At least one filter is required: None or an empty sequence
+                raises a DHError.
 
         Returns:
             a new table
@@ -3086,11 +3089,21 @@ class Table(_TableOperations["Table"]):
     # endregion
 
     def format_columns(self, formulas: str | Sequence[str]) -> Table:
-        """Applies color formatting to the columns of the table.
+        """Applies color, number, or date formatting to columns of the table, or color formatting to whole rows.
+        The data is unchanged: each format is stored in a hidden column that the UI applies to the column or row it
+        names. A later format of the same kind for the same column or row replaces the earlier one.
 
         Args:
-            formulas (str | Sequence[str]): formatting string(s) in the form of "column=color_expression"
-                where color_expression can be a color name or a Java ternary expression that results in a color.
+            formulas (str | Sequence[str]): format formula(s) of the form "column=format", or "*=color" to format
+                whole rows. The format is one of:
+
+                * a color expression, which must evaluate to a color (such as RED), a color string (a hex value such
+                  as ``#FF0000`` or a color name), or a formatting long value (such as the result of bg, fg, bgfg,
+                  bgfga, or heatmap)
+                * Decimal(pattern), which sets the number display format, for example ``Decimal(`#,##0.00`)``
+                * Date(pattern), which sets the date display format, for example ``Date(`yyyy-MM-dd`)``
+
+                Decimal and Date must make up the whole right side, and apply only to named columns, not to "*".
 
         Returns:
             a new table
@@ -3106,13 +3119,16 @@ class Table(_TableOperations["Table"]):
             raise DHError(e, "failed to color format columns.") from e
 
     def format_column_where(self, col: str, cond: str, formula: str) -> Table:
-        """Applies color formatting to a column of the table conditionally.
+        """Applies color formatting to a column of the table in the rows where a condition is true. Cells in rows
+        where the condition is false are not colored. This replaces any color format applied to the column earlier.
 
         Args:
             col (str): the column name
-            cond (str): the condition expression
-            formula (str): the color expression to apply where the condition is true, such as a color name or a
-                Java ternary expression that results in a color. It is not an assignment; col names the column.
+            cond (str): a boolean formula evaluated for each row. It must not evaluate to null: a null value raises an
+                error when the formatting is computed.
+            formula (str): the color to apply where the condition is true. It must evaluate to a color (such as RED),
+                a color string (a hex value or a color name), or a formatting long value (such as the result of bg or
+                bgfg). It is a color expression, not an assignment; col names the column.
 
         Returns:
             a new table
@@ -3127,12 +3143,15 @@ class Table(_TableOperations["Table"]):
             raise DHError(e, "failed to color format column conditionally.") from e
 
     def format_row_where(self, cond: str, formula: str) -> Table:
-        """Applies color formatting to rows of the table conditionally.
+        """Applies color formatting to entire rows of the table where a condition is true. Rows where the condition
+        is false are not colored. This replaces any row color format applied earlier.
 
         Args:
-            cond (str): the condition expression
-            formula (str): the color expression to apply to the rows where the condition is true, such as a color
-                name or a Java ternary expression that results in a color. It is not an assignment.
+            cond (str): a boolean formula evaluated for each row. It must not evaluate to null: a null value raises an
+                error when the formatting is computed.
+            formula (str): the color to apply to the rows where the condition is true. It must evaluate to a color
+                (such as RED), a color string (a hex value or a color name), or a formatting long value (such as the
+                result of bg or bgfg). It is a color expression, not an assignment.
 
         Returns:
             a new table
@@ -3159,7 +3178,8 @@ class Table(_TableOperations["Table"]):
 
         Args:
             front (str | Sequence[str] | None): the columns to show at the front.
-            back (str | Sequence[str] | None): the columns to show at the back.
+            back (str | Sequence[str] | None): the columns to show at the back. The UI fills back columns from the
+                end of the table, so the first column listed appears last, and the second appears just before it.
             freeze (str | Sequence[str] | None): the columns to freeze to the front.
                 These will not be affected by horizontal scrolling.
             hide (str | Sequence[str] | None): the columns to hide.
@@ -3172,9 +3192,9 @@ class Table(_TableOperations["Table"]):
                 * color (str | None): The hex color string or Deephaven color name
             search_display_mode (SearchDisplayMode | None): set the search bar to explicitly be accessible or
             inaccessible,
-                or use the system default. :attr:`SearchDisplayMode.SHOW` will show the search bar,
-                :attr:`SearchDisplayMode.HIDE` will hide the search bar, and :attr:`SearchDisplayMode.DEFAULT` will
-                use the default value configured by the user and system settings.
+                or use the system default. :attr:`SearchDisplayMode.SHOW` lets users open the search bar regardless
+                of user or system settings, :attr:`SearchDisplayMode.HIDE` prevents users from opening it, and
+                :attr:`SearchDisplayMode.DEFAULT` uses the user and system settings.
 
         Returns:
             a new table with the layout hints set
@@ -4179,13 +4199,15 @@ def keyed_transpose(
     - If ``aggs > 1``: Column names are prefixed with the aggregation column name. (ex. Count_INFO, MySum_INFO)
     - If ``col_by_cols > 1``: Values for the original columns are separated by an underscore (ex. INFO_OTHER1,
     WARN_OTHER2)
-    - If Reserved Word: Add the prefix "column_" to a name that is a Java keyword or a query language reserved name
-    (``in``, ``not``, ``i``, ``ii``, ``k``). (ex. column_not)
+    - If Reserved Word: Add the prefix "column_" to a name that is a Java keyword, a Java literal (``true``,
+    ``false``, ``null``), or a query language reserved name (``in``, ``not``, ``i``, ``ii``, ``k``). (ex. column_not)
     - If Illegal Characters: Remove every character other than letters, digits, "_", and "$". (ex. "a-b.c" becomes
     "abc")
     - If Starts with Number: After removing illegal characters, add the prefix "column_" to the column name. (ex.
     "1-2.3/4" becomes column_1234)
     - If Duplicate Column Name: Add a suffix to differentiate the columns. (ex. INFO, INFO2)
+    - If nothing remains after removing illegal characters, if removing them leaves a reserved word (for example,
+      ``i-`` becomes ``i``), or if the result matches a ``row_by_cols`` column name, the operation raises an error.
 
     Given the above contract, and to give you more control over the result, it may be necessary to sanitize data values
     that may be used as column names before using ``keyed_transpose``. Otherwise, "12.34" could be translated to

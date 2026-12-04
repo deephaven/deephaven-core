@@ -33,6 +33,12 @@ public interface TableOperations<TOPS extends TableOperations<TOPS, TABLE>, TABL
 
     // -------------------------------------------------------------------------------------------
 
+    /**
+     * Creates a new table with the same rows in reverse order: the first row becomes the last, and the last row becomes
+     * the first.
+     *
+     * @return the reversed table
+     */
     @ConcurrentMethod
     TOPS reverse();
 
@@ -89,12 +95,33 @@ public interface TableOperations<TOPS extends TableOperations<TOPS, TABLE>, TABL
 
     // -------------------------------------------------------------------------------------------
 
+    /**
+     * Sorts the rows of {@code this} table in ascending order by the given columns.
+     *
+     * @param columnsToSortBy the columns to sort by. The first column sets the primary order, and each later column
+     *        orders only the rows whose values are equal in all earlier columns.
+     * @return the sorted table
+     */
     @ConcurrentMethod
     TOPS sort(String... columnsToSortBy);
 
+    /**
+     * Sorts the rows of {@code this} table in descending order by the given columns.
+     *
+     * @param columnsToSortBy the columns to sort by. The first column sets the primary order, and each later column
+     *        orders only the rows whose values are equal in all earlier columns.
+     * @return the sorted table
+     */
     @ConcurrentMethod
     TOPS sortDescending(String... columnsToSortBy);
 
+    /**
+     * Sorts the rows of {@code this} table by the given sort columns, each in its own direction.
+     *
+     * @param columnsToSortBy the columns to sort by, each with its direction. The first column sets the primary order,
+     *        and each later column orders only the rows whose values are equal in all earlier columns.
+     * @return the sorted table
+     */
     @ConcurrentMethod
     TOPS sort(Collection<SortColumn> columnsToSortBy);
 
@@ -124,8 +151,9 @@ public interface TableOperations<TOPS extends TableOperations<TOPS, TABLE>, TABL
      * Filters {@code this} table based on the set of values in the {@code rightTable}.
      *
      * <p>
-     * Note that when the {@code rightTable} ticks, all of the rows in {@code this} table are going to be re-evaluated,
-     * thus the intention is that the {@code rightTable} is fairly slow moving compared with {@code this} table.
+     * Note that rows of {@code this} table are re-evaluated only when the set of values in the {@code rightTable}
+     * changes, and only the rows whose result can change. The intention is that the set of values in the
+     * {@code rightTable} changes infrequently compared with {@code this} table.
      *
      * @param rightTable the filtering table.
      * @param columnsToMatch the columns to match between the two tables
@@ -151,8 +179,9 @@ public interface TableOperations<TOPS extends TableOperations<TOPS, TABLE>, TABL
      * Filters {@code this} table based on the set of values <b>not</b> in the {@code rightTable}.
      *
      * <p>
-     * Note that when the {@code rightTable} ticks, all of the rows in {@code this} table are going to be re-evaluated,
-     * thus the intention is that the {@code rightTable} is fairly slow moving compared with {@code this} table.
+     * Note that rows of {@code this} table are re-evaluated only when the set of values in the {@code rightTable}
+     * changes, and only the rows whose result can change. The intention is that the set of values in the
+     * {@code rightTable} changes infrequently compared with {@code this} table.
      *
      * @param rightTable the filtering table.
      * @param columnsToMatch the columns to match between the two tables

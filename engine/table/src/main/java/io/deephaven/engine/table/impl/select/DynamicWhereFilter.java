@@ -43,7 +43,8 @@ import static io.deephaven.engine.table.impl.util.TypedHasherUtil.getPrevKeyChun
 /**
  * A where filter that extracts a set of inclusion or exclusion keys from a set table.
  * <p>
- * Each time the set table ticks, the entire where filter is recalculated.
+ * Each time the set of keys changes, the result re-evaluates only the rows that may have changed status. A set table
+ * update that leaves the set of keys unchanged re-evaluates no rows.
  */
 public class DynamicWhereFilter extends WhereFilterLivenessArtifactImpl
         implements NotificationAwareDependency, HasParentPerformanceIds {
