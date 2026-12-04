@@ -844,9 +844,8 @@ public class SortHelpers {
             }
 
             final int sortSegments = parallelSortSegments(chunkSize);
-            if (sortSegments > 1 && values.getChunkType() != ChunkType.Boolean) {
-                // the direct kernels sort segments of the values and row keys in place, merging pairwise; the
-                // boolean radix kernel has no segment primitives (and radix sorts of three-valued data are cheap)
+            if (sortSegments > 1) {
+                // the direct kernels sort segments of the values and row keys in place, merging pairwise
                 ParallelTimsort.sortDirect(
                         taskSize -> getSortContext(columnSource, order, taskSize, comparator, false),
                         rowKeys, values, sortSegments);
