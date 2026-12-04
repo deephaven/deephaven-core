@@ -548,13 +548,11 @@ public class SortHelpers {
             // figure out what the maximum region is, and determine how many bits of it there are
             int maxUpperPart = 0;
             int minTrailing = 32;
-            int maxSymbol = 0;
             for (int ii = 0; ii < originalSymbol.size(); ++ii) {
                 final long symTabId = originalSymbol.get(ii);
                 final long upperPart = (symTabId >> 32);
                 maxUpperPart = Math.max(maxUpperPart, (int) upperPart);
                 minTrailing = Math.min(minTrailing, Integer.numberOfTrailingZeros((int) upperPart));
-                maxSymbol = Math.max(maxSymbol, (int) symTabId);
             }
             final int maxShiftedRegion = maxUpperPart >> minTrailing;
             if (minTrailing == 32) {
@@ -564,7 +562,21 @@ public class SortHelpers {
                 minTrailing = 0;
             }
 
-            final int[][] lookupTable = new int[maxShiftedRegion + 1][maxSymbol + 1];
+            // each region that holds symbols gets a row of its own largest dictionary position plus one; a region that
+            // holds none gets no row
+            final int[] maxSymbolByRegion = new int[maxShiftedRegion + 1];
+            Arrays.fill(maxSymbolByRegion, -1);
+            for (int ii = 0; ii < originalSymbol.size(); ++ii) {
+                final long symTabId = originalSymbol.get(ii);
+                final int region = (int) (symTabId >> (32 + minTrailing));
+                maxSymbolByRegion[region] = Math.max(maxSymbolByRegion[region], (int) symTabId);
+            }
+            final int[][] lookupTable = new int[maxShiftedRegion + 1][];
+            for (int region = 0; region <= maxShiftedRegion; ++region) {
+                if (maxSymbolByRegion[region] >= 0) {
+                    lookupTable[region] = new int[maxSymbolByRegion[region] + 1];
+                }
+            }
 
             // maxMapping ends up being the largest rank, at most the number of unique values that we have. We compute
             // it so that we can map symbol IDs to these unique integers using the narrowest primitive sorting kernel
