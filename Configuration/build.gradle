@@ -4,8 +4,6 @@ plugins {
 }
 
 dependencies {
-    api libs.trove
-
     implementation project(':Base')
     implementation project(':IO')
     implementation project(':log-factory')
@@ -22,19 +20,6 @@ dependencies {
 
     testRuntimeOnly project(':log-to-slf4j')
     testRuntimeOnly libs.slf4j.simple
-}
-
-sourceSets {
-    main {
-        resources {
-            srcDir 'src/main/java' exclude '**/*.java'
-        }
-    }
-    test {
-        resources {
-            srcDir 'src/test/java' exclude '**/*.java'
-        }
-    }
 }
 
 test {

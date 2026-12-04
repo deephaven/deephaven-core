@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl;
 
@@ -86,7 +86,7 @@ public class ReverseOperation implements QueryTable.MemoizableOperation<QueryTab
 
         final Map<String, ColumnSource<?>> resultColumnSources = new LinkedHashMap<>();
         for (Map.Entry<String, ColumnSource<?>> entry : parent.getColumnSourceMap().entrySet()) {
-            resultColumnSources.put(entry.getKey(), new ReversedColumnSource<>(entry.getValue(), this));
+            resultColumnSources.put(entry.getKey(), ReversedColumnSource.create(entry.getValue(), this));
         }
 
         final TrackingWritableRowSet resultRowSet = transform(rowSetToReverse).toTracking();

@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.auth;
 
@@ -12,6 +12,7 @@ import io.deephaven.proto.util.Exceptions;
 import io.deephaven.util.function.ThrowingRunnable;
 import io.grpc.ForwardingServerCallListener;
 import io.grpc.Metadata;
+import io.grpc.MethodDescriptor;
 import io.grpc.ServerCall;
 import io.grpc.ServerCallHandler;
 import io.grpc.ServerMethodDefinition;
@@ -56,6 +57,7 @@ public interface ServiceAuthWiring<ServiceImplBase> {
         private final CallStartedCallback callStartedCallback;
         private final MessageReceivedCallback<ReqT> messageReceivedCallback;
 
+        private final MethodDescriptor.MethodType methodType;
         private final boolean mustHaveRequest;
         private final String fullMethodName;
 
@@ -67,13 +69,38 @@ public interface ServiceAuthWiring<ServiceImplBase> {
             this.delegate = delegate;
             this.callStartedCallback = callStartedCallback;
             this.messageReceivedCallback = messageReceivedCallback;
-            mustHaveRequest = method.getMethodDescriptor().getType().clientSendsOneMessage();
+            methodType = method.getMethodDescriptor().getType();
+            mustHaveRequest = methodType.clientSendsOneMessage();
             fullMethodName = method.getMethodDescriptor().getFullMethodName();
             // validate that we have handlers for the methods we will try to invoke
             if (!mustHaveRequest) {
                 Assert.neqNull(callStartedCallback, "callStartedCallback");
             }
             Assert.neqNull(messageReceivedCallback, "messageReceivedCallback");
+        }
+
+        /**
+         * Wraps another implementation of the method this handler authorizes with the same authorization callbacks.
+         * <p>
+         * The replacement must have the same full method name and method type as the method this handler was created
+         * for, and must deliver requests of the type the callbacks accept.
+         *
+         * @param method the replacement method definition
+         * @return {@code method}, with its server call handler wrapped in this handler's authorization checks
+         */
+        public <OtherRespT> ServerMethodDefinition<ReqT, OtherRespT> authorize(
+                final ServerMethodDefinition<ReqT, OtherRespT> method) {
+            final MethodDescriptor<ReqT, OtherRespT> descriptor = method.getMethodDescriptor();
+            if (!fullMethodName.equals(descriptor.getFullMethodName())) {
+                throw new IllegalArgumentException("Cannot apply the authorization for " + fullMethodName + " to "
+                        + descriptor.getFullMethodName());
+            }
+            if (methodType != descriptor.getType()) {
+                throw new IllegalArgumentException("Cannot apply the authorization for " + fullMethodName + " ("
+                        + methodType + ") to a " + descriptor.getType() + " method");
+            }
+            return method.withServerCallHandler(new AuthorizingServerCallHandler<>(
+                    method.getServerCallHandler(), method, callStartedCallback, messageReceivedCallback));
         }
 
         @Override

@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.parquet.table.metadata;
 
@@ -26,7 +26,7 @@ import java.util.Optional;
 public abstract class ColumnTypeInfo {
 
     /**
-     * @return The column name
+     * @return The parquet column name
      */
     public abstract String columnName();
 

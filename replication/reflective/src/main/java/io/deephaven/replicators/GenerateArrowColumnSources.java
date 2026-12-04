@@ -1,17 +1,18 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.replicators;
 
-import com.squareup.javapoet.AnnotationSpec;
-import com.squareup.javapoet.ClassName;
-import com.squareup.javapoet.JavaFile;
-import com.squareup.javapoet.MethodSpec;
-import com.squareup.javapoet.ParameterizedTypeName;
-import com.squareup.javapoet.TypeName;
-import com.squareup.javapoet.TypeSpec;
-import com.squareup.javapoet.TypeVariableName;
-import com.squareup.javapoet.WildcardTypeName;
+import static io.deephaven.replication.ReplicationUtils.replicatedDir;
+import com.palantir.javapoet.AnnotationSpec;
+import com.palantir.javapoet.ClassName;
+import com.palantir.javapoet.JavaFile;
+import com.palantir.javapoet.MethodSpec;
+import com.palantir.javapoet.ParameterizedTypeName;
+import com.palantir.javapoet.TypeName;
+import com.palantir.javapoet.TypeSpec;
+import com.palantir.javapoet.TypeVariableName;
+import com.palantir.javapoet.WildcardTypeName;
 import io.deephaven.chunk.WritableByteChunk;
 import io.deephaven.chunk.WritableCharChunk;
 import io.deephaven.chunk.WritableDoubleChunk;
@@ -54,6 +55,8 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 public class GenerateArrowColumnSources {
+    private static final String TASK = "generateArrowColumnSources";
+
 
     public static final String ARROW_VECTOR_PREFIX = "Arrow Vector: {@link ";
     public static final String RETURNS_PREFIX = "Deephaven Type: ";
@@ -121,15 +124,6 @@ public class GenerateArrowColumnSources {
                         preparePrivateExtractMethod(LocalTime.class, TimeMilliVector.class)
                                 .addStatement("$T localDateTime = vector.getObject(posInBlock)", LocalDateTime.class)
                                 .addStatement("return localDateTime != null ? localDateTime.toLocalTime() : null")
-                                .build()));
-
-        final ClassName instant = ClassName.get("java.time", "Instant");
-        generateArrowColumnSource("ArrowInstantColumnSource", instant, instant, TimeStampVector.class,
-                "get", "ForObject", WritableObjectChunk.class, List.of(
-                        preparePrivateExtractMethod(instant, TimeStampVector.class)
-                                .addStatement(
-                                        "return vector.isSet(posInBlock) == 0 ? null : io.deephaven.time.DateTimeUtils.epochNanosToInstant(vector.get(posInBlock))",
-                                        instant)
                                 .build()));
     }
 
@@ -309,13 +303,15 @@ public class GenerateArrowColumnSources {
                 .skipJavaLangImports(true)
                 .build();
 
-        String path = "extensions/arrow/src/main/java/io/deephaven/extensions/arrow/sources/" + className + ".java";
+        String path =
+                replicatedDir("extensions/arrow", TASK) + "/io/deephaven/extensions/arrow/sources/"
+                        + className + ".java";
         try {
-            String gradleTask = "generateArrowColumnSources";
+            String gradleTask = TASK;
             Class<?> generatorClass = GenerateArrowColumnSources.class;
             final String header = String.join("\n",
                     "//",
-                    "// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending",
+                    "// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending",
                     "//",
                     "// ****** AUTO-GENERATED CLASS - DO NOT EDIT MANUALLY",
                     "// ****** Run " + generatorClass.getSimpleName() + " or \"./gradlew " + gradleTask

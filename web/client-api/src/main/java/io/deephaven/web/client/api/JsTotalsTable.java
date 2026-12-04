@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.web.client.api;
 
@@ -8,13 +8,17 @@ import com.vertispan.tsdefs.annotations.TsName;
 import com.vertispan.tsdefs.annotations.TsTypeRef;
 import elemental2.core.JsArray;
 import elemental2.core.JsString;
+import elemental2.core.ReadonlyArray;
 import elemental2.promise.Promise;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.ticket_pb.TypedTicket;
+import io.deephaven.proto.backplane.grpc.TypedTicket;
 import io.deephaven.web.client.api.console.JsVariableType;
 import io.deephaven.web.client.api.event.Event;
 import io.deephaven.web.client.api.event.EventFn;
 import io.deephaven.web.client.api.filter.FilterCondition;
 import io.deephaven.web.client.api.subscription.AbstractTableSubscription;
+import io.deephaven.web.client.api.subscription.DataOptions;
+import io.deephaven.web.client.api.subscription.TableSubscription;
+import io.deephaven.web.client.api.subscription.TableViewportSubscription;
 import io.deephaven.web.client.api.subscription.ViewportData;
 import io.deephaven.web.client.state.ClientTableState;
 import io.deephaven.web.shared.fu.RemoverFn;
@@ -26,25 +30,30 @@ import jsinterop.annotations.JsProperty;
 import jsinterop.base.Js;
 
 /**
- * Behaves like a Table, but doesn't expose all of its API for changing the internal state. Instead, state is driven by
- * the upstream table - when it changes handle, this listens and updates its own handle accordingly.
+ * Behaves like a {@link JsTable dh.Table}, but doesn't expose all of its API for changing the internal state. Instead,
+ * state is driven by the upstream table - when its handle changes, this table listens and rebuilds its totals from the
+ * new state. If that rebuild fails, a <b>requestfailed</b> event fires with the failure message as its detail, and this
+ * table keeps the totals it last built until the upstream table changes again. If the rebuild succeeds but a filter,
+ * sort or custom column set on this table cannot be re-applied to it, the <b>requestfailed</b> event is the one any
+ * {@link JsTable dh.Table} fires for a rejected change, and this table shows the rebuilt totals without that change.
+ * <p>
+ * A new config is returned any time it is accessed. This is to:
+ * <ol>
+ * <li>Prevent accidental mutation.</li>
+ * <li>Allow it to be used as a template when fetching a new totals table or changing the totals table in use.</li>
+ * </ol>
  *
- * Additionally, this is automatically subscribed to its one and only row, across all columns.
- *
- * A new config is returned any time it is accessed, to prevent accidental mutation, and to allow it to be used as a
- * template when fetching a new totals table, or changing the totals table in use.
- *
- * A simplistic Table, providing access to aggregation of the table it is sourced from. This table is always
- * automatically subscribed to its parent, and adopts changes automatically from it. This class has limited methods
- * found on Table. Instances of this type always have a size of one when no groupBy is set on the config, but may
- * potentially contain as few as zero rows, or as many as the parent table if each row gets its own group.
- *
- * When using the `groupBy` feature, it may be desireable to also provide a row to the user with all values across all
- * rows. To achieve this, request the same Totals Table again, but remove the `groupBy` setting.
+ * This class has limited methods found on {@link JsTable dh.Table}. Instances of this type usually have a size of one
+ * when no {@link JsTotalsTableConfig#groupBy groupBy} is set on the config, but may potentially contain as few as zero
+ * rows if the parent table was empty, or as many as the parent table if each row gets its own group.
+ * <p>
+ * When using the {@link JsTotalsTableConfig#groupBy groupBy} feature, it may be desirable to also provide a row to the
+ * user with all values across all rows. To achieve this, request the same Totals Table again, but remove the
+ * {@link JsTotalsTableConfig#groupBy groupBy} setting.
  */
 @TsInterface
 @TsName(namespace = "dh", name = "TotalsTable")
-public class JsTotalsTable implements JoinableTable, ServerObject {
+public class JsTotalsTable implements JoinableTable, ServerObject, JsITable {
     private final JsTable wrappedTable;
     private final String directive;
     private final JsArray<JsString> groupBy;
@@ -57,10 +66,6 @@ public class JsTotalsTable implements JoinableTable, ServerObject {
     private Column[] columns;
     private Double updateIntervalMs;
 
-    /**
-     * Table is wrapped to let us delegate calls to it, the directive is a serialized string, and the groupBy is copied
-     * when passed in, as well as when it is accessed, to prevent accidental mutation of the array.
-     */
     public JsTotalsTable(JsTable wrappedTable, String directive, JsArray<String> groupBy) {
         this.wrappedTable = wrappedTable;
         this.directive = directive;
@@ -72,8 +77,12 @@ public class JsTotalsTable implements JoinableTable, ServerObject {
         return wrappedTable.getConnection();
     }
 
+    /**
+     * Re-applies the most recently set viewport options, if any. Does nothing once this table is closed, since a rebase
+     * that was in flight when it closed may still call this.
+     */
     public void refreshViewport() {
-        if (firstRow != null && lastRow != null) {
+        if (firstRow != null && lastRow != null && !wrappedTable.isClosed()) {
             setViewport(firstRow, lastRow, Js.uncheckedCast(columns), updateIntervalMs, null);
         }
     }
@@ -91,12 +100,36 @@ public class JsTotalsTable implements JoinableTable, ServerObject {
 
     @Override
     public TypedTicket typedTicket() {
-        TypedTicket typedTicket = new TypedTicket();
-        typedTicket.setTicket(state().getHandle().makeTicket());
-        typedTicket.setType(JsVariableType.TABLE);
-        return typedTicket;
+        return TypedTicket.newBuilder()
+                .setTicket(state().getHandle().makeTicket())
+                .setType(JsVariableType.TABLE)
+                .build();
     }
 
+    @Override
+    @JsMethod
+    public JsArray<String> getAttributes() {
+        return wrappedTable.getAttributes();
+    }
+
+    @Override
+    @JsMethod
+    @JsNullable
+    public Object getAttribute(String attributeName) {
+        return wrappedTable.getAttribute(attributeName);
+    }
+
+    @Override
+    @JsMethod
+    public Promise<JsColumnStatistics> getColumnStatistics(Column.ColumnOrName column) {
+        return wrappedTable.getColumnStatistics(column);
+    }
+
+    /**
+     * Gets the configuration used when creating this Totals Table.
+     *
+     * @return {@link JsTotalsTableConfig dh.TotalsTableConfig}
+     */
     @JsProperty
     public JsTotalsTableConfig getTotalsTableConfig() {
         JsTotalsTableConfig parsed = JsTotalsTableConfig.parse(directive);
@@ -114,10 +147,12 @@ public class JsTotalsTable implements JoinableTable, ServerObject {
      * @param lastRow
      * @param columns
      * @param updateIntervalMs
+     * @deprecated Use {@link #createViewportSubscription(Object)} instead.
      */
     @JsMethod
-    public void setViewport(double firstRow, double lastRow, @JsOptional JsArray<Column> columns,
-            @JsOptional Double updateIntervalMs, @JsOptional @JsNullable Boolean isReverseViewport) {
+    @Deprecated
+    public void setViewport(double firstRow, double lastRow, @JsOptional @JsNullable JsArray<Column> columns,
+            @JsOptional @JsNullable Double updateIntervalMs, @JsOptional @JsNullable Boolean isReverseViewport) {
         this.firstRow = firstRow;
         this.lastRow = lastRow;
         this.columns = columns != null ? Js.uncheckedCast(columns.slice()) : null;
@@ -130,10 +165,33 @@ public class JsTotalsTable implements JoinableTable, ServerObject {
      * resolve until that data is ready.
      * 
      * @return Promise of {@link TableData}
+     * @deprecated use {@link TableViewportSubscription#getViewportData()} on the result from
+     *             {@link #createViewportSubscription(Object)} instead.
      */
     @JsMethod
+    @Deprecated
     public Promise<AbstractTableSubscription.@TsTypeRef(ViewportData.class) UpdateEventData> getViewportData() {
         return wrappedTable.getViewportData();
+    }
+
+
+    @Override
+    @JsMethod
+    public TableSubscription createSubscription(@TsTypeRef(DataOptions.SubscriptionOptions.class) Object options) {
+        return wrappedTable.createSubscription(options);
+    }
+
+    @Override
+    @JsMethod
+    public TableViewportSubscription createViewportSubscription(
+            @TsTypeRef(DataOptions.ViewportSubscriptionOptions.class) Object options) {
+        return wrappedTable.createViewportSubscription(options);
+    }
+
+    @Override
+    @JsMethod
+    public Promise<TableData> createSnapshot(@TsTypeRef(DataOptions.SnapshotOptions.class) Object options) {
+        return wrappedTable.createSnapshot(options);
     }
 
     /**
@@ -149,8 +207,8 @@ public class JsTotalsTable implements JoinableTable, ServerObject {
     }
 
     /**
-     * a column by the given name. You should prefer to always retrieve a new Column instance instead of caching a
-     * returned value.
+     * A column by the given name. You should prefer to always retrieve a new {@code Column} instance instead of caching
+     * a returned value.
      * 
      * @param key
      * @return {@link Column}
@@ -162,7 +220,7 @@ public class JsTotalsTable implements JoinableTable, ServerObject {
     }
 
     /**
-     * multiple columns specified by the given names.
+     * Multiple columns specified by the given names.
      * 
      * @param keys
      * @return {@link Column} array
@@ -173,8 +231,8 @@ public class JsTotalsTable implements JoinableTable, ServerObject {
     }
 
     /**
-     * True if this table may receive updates from the server, including size changed events, updated events after
-     * initial snapshot.
+     * {@code true} if this table may receive updates from the server, including size changed events, updated events
+     * after initial snapshot.
      *
      * @return boolean
      */
@@ -184,7 +242,7 @@ public class JsTotalsTable implements JoinableTable, ServerObject {
     }
 
     /**
-     * True if this table has been closed.
+     * {@code true} if this table has been closed.
      *
      * @return boolean
      */
@@ -193,9 +251,7 @@ public class JsTotalsTable implements JoinableTable, ServerObject {
         return wrappedTable.isClosed();
     }
 
-    /**
-     * Indicates that the table will no longer be used, and resources used to provide it can be freed up on the server.
-     */
+    @Override
     @JsMethod
     public void close() {
         wrappedTable.close();
@@ -213,26 +269,58 @@ public class JsTotalsTable implements JoinableTable, ServerObject {
         return wrappedTable.getSize();
     }
 
+    /**
+     * Gets a string representation of this Totals Table instance.
+     *
+     * @return A string representation of this totals table.
+     */
     @Override
     public String toString() {
         return "JsTotalsTable { totalsTableConfig=" + getTotalsTableConfig() + " }";
     }
 
+    /**
+     * Adds an event listener to this table.
+     *
+     * @param name The event name.
+     * @param callback The callback to invoke when the event fires.
+     * @return A function that removes this event listener when invoked.
+     */
     @JsMethod
     public <T> RemoverFn addEventListener(String name, EventFn<T> callback) {
         return wrappedTable.addEventListener(name, callback);
     }
 
+    /**
+     * Removes an event listener from this table.
+     *
+     * @param name The event name.
+     * @param callback The callback to remove.
+     * @return {@code true} if a listener was removed; {@code false} otherwise.
+     */
     @JsMethod
     public <T> boolean removeEventListener(String name, EventFn<T> callback) {
         return wrappedTable.removeEventListener(name, callback);
     }
 
+    /**
+     * Returns a promise that resolves with the next occurrence of the specified event.
+     *
+     * @param eventName The event name.
+     * @param timeoutInMillis Optional timeout in milliseconds.
+     * @return A promise that resolves to the next event.
+     */
     @JsMethod
-    public <T> Promise<Event<T>> nextEvent(String eventName, Double timeoutInMillis) {
+    public <T> Promise<Event<T>> nextEvent(String eventName, @JsOptional Double timeoutInMillis) {
         return wrappedTable.nextEvent(eventName, timeoutInMillis);
     }
 
+    /**
+     * Checks whether this table has any listeners for the given event name.
+     *
+     * @param name The event name.
+     * @return {@code true} if there is at least one listener; {@code false} otherwise.
+     */
     @JsMethod
     public boolean hasListeners(String name) {
         return wrappedTable.hasListeners(name);
@@ -280,14 +368,19 @@ public class JsTotalsTable implements JoinableTable, ServerObject {
         return wrappedTable.applyFilter(filter);
     }
 
+    /**
+     * Gets the underlying {@link JsTable} instance used to back this Totals Table.
+     *
+     * @return The wrapped table.
+     */
     public JsTable getWrappedTable() {
         return wrappedTable;
     }
 
     /**
-     * An ordered list of Sorts to apply to the table. To update, call applySort(). Note that this getter will return
-     * the new value immediately, even though it may take a little time to update on the server. You may listen for the
-     * <b>sortchanged</b> event to know when to update the UI.
+     * An ordered list of Sorts to apply to the table. To update, call {@code applySort}. Note that this getter will
+     * return the new value immediately, even though it may take a little time to update on the server. You may listen
+     * for the <b>sortchanged</b> event to know when to update the UI.
      * 
      * @return {@link Sort} array
      */
@@ -297,9 +390,9 @@ public class JsTotalsTable implements JoinableTable, ServerObject {
     }
 
     /**
-     * An ordered list of Filters to apply to the table. To update, call applyFilter(). Note that this getter will
+     * An ordered list of Filters to apply to the table. To update, call {@code applyFilter}. Note that this getter will
      * return the new value immediately, even though it may take a little time to update on the server. You may listen
-     * for the <b>filterchanged</b> event to know when to update the UI.
+     * for the {@code filterchanged} event to know when to update the UI.
      * 
      * @return {@link FilterCondition} array
      */
@@ -310,7 +403,7 @@ public class JsTotalsTable implements JoinableTable, ServerObject {
 
     /**
      * Read-only. An ordered list of custom column formulas to add to the table, either adding new columns or replacing
-     * existing ones. To update, call <b>applyCustomColumns()</b>.
+     * existing ones. To update, call {@code applyCustomColumns}.
      * 
      * @return {@link CustomColumn} array
      */
@@ -319,51 +412,119 @@ public class JsTotalsTable implements JoinableTable, ServerObject {
         return wrappedTable.getCustomColumns();
     }
 
+    /**
+     * A server-side snapshot of this table (a server-side snapshot of the entire source table). Subscriptions on the
+     * snapshot table will not update. This does not change the original table, and the new table will not have any of
+     * the client side sorts/filters/columns. New client side sorts/filters/columns can be added to the snapshot copy.
+     * 
+     * @return a promise of the snapshot table
+     */
     @Override
     @JsMethod
     public Promise<JsTable> freeze() {
         return wrappedTable.freeze();
     }
 
+    /**
+     * Creates a server-side snapshot of {@code baseTable} when this table updates.
+     *
+     * @param baseTable The table to snapshot.
+     * @param doInitialSnapshot Whether to create an initial snapshot immediately.
+     * @param stampColumns Optional list of stamp column match pairs to include in the result.
+     * @return a promise of the snapshot table
+     */
     @Override
     @JsMethod
-    public Promise<JsTable> snapshot(JsTable baseTable, @JsOptional @JsNullable Boolean doInitialSnapshot,
-            @JsOptional @JsNullable String[] stampColumns) {
+    public Promise<JsTable> snapshot(JsTableReference baseTable,
+            @JsOptional @JsNullable Boolean doInitialSnapshot,
+            @JsOptional @JsNullable ReadonlyArray<JsTable.MatchPairUnion> stampColumns) {
         return wrappedTable.snapshot(baseTable, doInitialSnapshot, stampColumns);
     }
 
+    /**
+     * Joins this table to the provided table.
+     *
+     * @param joinType The join type.
+     * @param rightTable The table to join to.
+     * @param columnsToMatch Columns that should match.
+     * @param columnsToAdd Columns from the right table to add to the result.
+     * @param asOfMatchRule If joinType is {@code AJ}/{@code RAJ}/{@code ReverseAJ}, the match rule to use.
+     * @return a promise of the joined table
+     */
     @Override
     @JsMethod
-    public Promise<JsTable> join(String joinType, JoinableTable rightTable, JsArray<String> columnsToMatch,
-            @JsOptional JsArray<String> columnsToAdd, @JsOptional String asOfMatchRule) {
+    public Promise<JsTable> join(String joinType, JsTableReference rightTable,
+            ReadonlyArray<JsTable.MatchPairUnion> columnsToMatch,
+            @JsOptional @JsNullable ReadonlyArray<JsTable.MatchPairUnion> columnsToAdd,
+            @JsOptional @JsNullable String asOfMatchRule) {
         return wrappedTable.join(joinType, rightTable, columnsToMatch, columnsToAdd, asOfMatchRule);
     }
 
+    /**
+     * Performs an as-of join between this table and the provided table.
+     *
+     * @param rightTable The table to join to.
+     * @param columnsToMatch Columns that should match.
+     * @param columnsToAdd Columns from the right table to add to the result.
+     * @param asOfMatchRule The match rule to use.
+     * @return a promise of the joined table
+     */
     @Override
     @JsMethod
-    public Promise<JsTable> asOfJoin(JoinableTable rightTable, JsArray<String> columnsToMatch,
-            @JsOptional @JsNullable JsArray<String> columnsToAdd, @JsOptional @JsNullable String asOfMatchRule) {
+    public Promise<JsTable> asOfJoin(JsTableReference rightTable,
+            ReadonlyArray<JsTable.MatchPairUnion> columnsToMatch,
+            @JsOptional @JsNullable ReadonlyArray<JsTable.MatchPairUnion> columnsToAdd,
+            @JsOptional @JsNullable String asOfMatchRule) {
         return wrappedTable.asOfJoin(rightTable, columnsToMatch, columnsToAdd, asOfMatchRule);
     }
 
+    /**
+     * Performs a cross join between this table and the provided table.
+     *
+     * @param rightTable The table to join to.
+     * @param columnsToMatch Columns that should match.
+     * @param columnsToAdd Columns from the right table to add to the result.
+     * @param reserveBits Optional reserve bits for the join.
+     * @return a promise of the joined table
+     */
     @Override
     @JsMethod
-    public Promise<JsTable> crossJoin(JoinableTable rightTable, JsArray<String> columnsToMatch,
-            @JsOptional @JsNullable JsArray<String> columnsToAdd, @JsOptional @JsNullable Double reserveBits) {
+    public Promise<JsTable> crossJoin(JsTableReference rightTable,
+            ReadonlyArray<JsTable.MatchPairUnion> columnsToMatch,
+            @JsOptional @JsNullable ReadonlyArray<JsTable.MatchPairUnion> columnsToAdd,
+            @JsOptional @JsNullable Double reserveBits) {
         return wrappedTable.crossJoin(rightTable, columnsToMatch, columnsToAdd, reserveBits);
     }
 
+    /**
+     * Performs an exact join between this table and the provided table.
+     *
+     * @param rightTable The table to join to.
+     * @param columnsToMatch Columns that should match.
+     * @param columnsToAdd Columns from the right table to add to the result.
+     * @return a promise of the joined table
+     */
     @Override
     @JsMethod
-    public Promise<JsTable> exactJoin(JoinableTable rightTable, JsArray<String> columnsToMatch,
-            @JsOptional @JsNullable JsArray<String> columnsToAdd) {
+    public Promise<JsTable> exactJoin(JsTableReference rightTable,
+            ReadonlyArray<JsTable.MatchPairUnion> columnsToMatch,
+            @JsOptional @JsNullable ReadonlyArray<JsTable.MatchPairUnion> columnsToAdd) {
         return wrappedTable.exactJoin(rightTable, columnsToMatch, columnsToAdd);
     }
 
+    /**
+     * Performs a natural join between this table and the provided table.
+     *
+     * @param rightTable The table to join to.
+     * @param columnsToMatch Columns that should match.
+     * @param columnsToAdd Columns from the right table to add to the result.
+     * @return a promise of the joined table
+     */
     @Override
     @JsMethod
-    public Promise<JsTable> naturalJoin(JoinableTable rightTable, JsArray<String> columnsToMatch,
-            @JsOptional @JsNullable JsArray<String> columnsToAdd) {
+    public Promise<JsTable> naturalJoin(JsTableReference rightTable,
+            ReadonlyArray<JsTable.MatchPairUnion> columnsToMatch,
+            @JsOptional @JsNullable ReadonlyArray<JsTable.MatchPairUnion> columnsToAdd) {
         return wrappedTable.naturalJoin(rightTable, columnsToMatch, columnsToAdd);
     }
 }

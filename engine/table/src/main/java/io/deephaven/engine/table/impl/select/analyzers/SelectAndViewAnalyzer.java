@@ -1,11 +1,12 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.select.analyzers;
 
-import gnu.trove.map.TObjectIntMap;
-import gnu.trove.map.hash.TObjectIntHashMap;
-import io.deephaven.base.Pair;
+import it.unimi.dsi.fastutil.ints.IntList;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import io.deephaven.base.log.LogOutput;
 import io.deephaven.base.log.LogOutputAppendable;
 import io.deephaven.base.verify.Assert;
@@ -15,15 +16,11 @@ import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.rowset.RowSetShiftData;
 import io.deephaven.engine.rowset.TrackingRowSet;
 import io.deephaven.engine.table.*;
-import io.deephaven.engine.table.impl.MatchPair;
 import io.deephaven.engine.table.impl.QueryCompilerRequestProcessor;
 import io.deephaven.engine.table.impl.QueryTable;
 import io.deephaven.engine.table.impl.ShiftedColumnsFactory;
 import io.deephaven.engine.table.impl.TableUpdateImpl;
-import io.deephaven.engine.table.impl.select.FormulaColumn;
-import io.deephaven.engine.table.impl.select.SelectColumn;
-import io.deephaven.engine.table.impl.select.SourceColumn;
-import io.deephaven.engine.table.impl.select.SwitchColumn;
+import io.deephaven.engine.table.impl.select.*;
 import io.deephaven.engine.table.impl.sources.InMemoryColumnSource;
 import io.deephaven.engine.table.impl.sources.PossiblyImmutableColumnSource;
 import io.deephaven.engine.table.impl.sources.RedirectedColumnSource;
@@ -52,7 +49,7 @@ public class SelectAndViewAnalyzer implements LogOutputAppendable {
     };
 
     public enum Mode {
-        VIEW_LAZY, VIEW_EAGER, SELECT_STATIC, SELECT_REFRESHING, SELECT_REDIRECTED_REFRESHING, SELECT_REDIRECTED_STATIC
+        VIEW_LAZY, VIEW_EAGER, SELECT_STATIC, SELECT_REFRESHING, SELECT_REDIRECTED_REFRESHING, SELECT_REDIRECTED_POSITIONAL
     }
     public enum UpdateFlavor {
         Select, View, Update, UpdateView, LazyUpdate
@@ -91,14 +88,15 @@ public class SelectAndViewAnalyzer implements LogOutputAppendable {
         final TrackingRowSet rowSet = parentTable.getRowSet();
 
         final boolean parentIsFlat = parentTable.isFlat();
+        // a positional result may be flat, because the rows of its static or append-only parent never move
         final boolean flatResult = !parentIsFlat
                 && (columnSources.isEmpty() || !publishParentSources)
-                && mode == Mode.SELECT_STATIC;
+                && (mode == Mode.SELECT_STATIC || mode == Mode.SELECT_REDIRECTED_POSITIONAL);
         final AnalyzerContext context = new AnalyzerContext(parentTable, publishParentSources, flatResult);
 
         final Map<String, ColumnDefinition<?>> columnDefinitions = new LinkedHashMap<>();
         final RowRedirection rowRedirection;
-        if (mode == Mode.SELECT_REDIRECTED_STATIC) {
+        if (mode == Mode.SELECT_REDIRECTED_POSITIONAL) {
             rowRedirection = new InverseWrappedRowSetRowRedirection(rowSet);
         } else if (mode == Mode.SELECT_REDIRECTED_REFRESHING && rowSet.size() < Integer.MAX_VALUE) {
             final WritableRowRedirection writableRowRedirection =
@@ -118,10 +116,13 @@ public class SelectAndViewAnalyzer implements LogOutputAppendable {
             columnDefinitions.put(name, cd);
         }
 
+        final Set<Object> preShiftBarriers = Collections.newSetFromMap(new IdentityHashMap<>());
+
         final Set<String> resultColumnNames = new HashSet<>();
         for (final SelectColumn sc : selectColumns) {
             if (context.remainingCols != null) {
-                context.remainingCols.add(sc);
+                context.remainingCols
+                        .add(SelectColumnWithRespectedBarriers.removeRespectedBarriers(sc, preShiftBarriers));
                 continue;
             }
 
@@ -130,17 +131,16 @@ public class SelectAndViewAnalyzer implements LogOutputAppendable {
                     sc.getName(), sc.getReturnedType(), sc.getReturnedComponentType());
             columnDefinitions.put(sc.getName(), cd);
 
-            if (useShiftedColumns && hasConstantArrayAccess(sc)) {
+            if (useShiftedColumns && sc.hasConstantArrayAccess()) {
                 context.remainingCols = new LinkedList<>();
-                context.shiftColumn = sc instanceof FormulaColumn
-                        ? (FormulaColumn) sc
-                        : (FormulaColumn) ((SwitchColumn) sc).getRealColumn();
-                context.shiftColumnHasPositiveOffset = hasPositiveOffsetConstantArrayAccess(sc);
+                context.shiftColumn = sc.maybeGetFormulaColumn().orElseThrow(() -> new IllegalStateException(
+                        "Expected formula column when constant array access is present"));
+                context.shiftColumnHasPositiveOffset = hasPositiveOffsetConstantArrayAccess(context.shiftColumn);
                 continue;
             }
 
             // In our first pass, determine whether any columns will be preserved so that we don't prematurely flatten.
-            final SourceColumn realColumn = tryToGetSourceColumn(sc);
+            final SourceColumn realColumn = sc.maybeGetSourceColumn().orElse(null);
 
             if (realColumn != null && !resultColumnNames.contains(realColumn.getSourceName())) {
                 // if we are preserving a column, then we cannot change key space
@@ -151,32 +151,82 @@ public class SelectAndViewAnalyzer implements LogOutputAppendable {
             resultColumnNames.add(sc.getName());
 
             context.processedCols.add(sc);
+            if (sc.declaredBarriers() != null) {
+                preShiftBarriers.addAll(Arrays.asList(sc.declaredBarriers()));
+            }
         }
 
         compilationProcessor.compile();
 
+        final Map<Object, Integer> barrierToLayerIndex = new IdentityHashMap<>();
+        final List<Object> implicitSerialBarriers = new ArrayList<>();
+
+        if (context.shiftColumn != null) {
+            // the intermediate table for a shift column publishes the parent's columns, so it keeps the parent's rows
+            context.flatResult = false;
+        }
+        if (context.flatResult) {
+            context.flatResultRowSet = RowSetFactory.flat(rowSet.size()).toTracking();
+        }
+
         // Second pass builds the analyzer and destination columns
         final HashMap<String, ColumnSource<?>> resultAlias = new HashMap<>();
-        for (final SelectColumn sc : context.processedCols) {
+        for (int columnIndex = 0; columnIndex < context.processedCols.size(); ++columnIndex) {
+            SelectColumn sc = context.processedCols.get(columnIndex);
 
-            // if this select column depends on result column then its updates must happen in result-key-space
+            // A column that depends on a result column, or that uses i, ii or k, is evaluated at the result's row keys,
+            // so that it reads result columns where they are and k is the result's row key.
             // note: if flatResult is true then we are not preserving any parent columns
             final boolean useResultKeySpace = context.flatResult
-                    && Stream.concat(sc.getColumns().stream(), sc.getColumnArrays().stream())
-                            .anyMatch(columnName -> context.getLayerIndexFor(columnName) != Layer.PARENT_TABLE_INDEX);
+                    && (sc.hasVirtualRowVariables()
+                            || Stream.concat(sc.getColumns().stream(), sc.getColumnArrays().stream())
+                                    .anyMatch(columnName -> context
+                                            .getLayerIndexFor(columnName) != Layer.PARENT_TABLE_INDEX));
 
-            sc.initInputs(rowSet, useResultKeySpace ? context.allSourcesInResultKeySpace : context.allSources);
+            if (useResultKeySpace) {
+                // the column is evaluated at result row keys, so positional variables such as ii use the result rows
+                sc.initInputs(context.flatResultRowSet, context.allSourcesInResultKeySpace);
+            } else {
+                sc.initInputs(rowSet, context.allSources);
+            }
+
+            if (QueryTable.SERIAL_SELECT_IMPLICIT_BARRIERS && !sc.isStateless()) {
+                final Object implicitBarrier = new ImplicitBarrier(sc.getName(), columnIndex);
+                if (!implicitSerialBarriers.isEmpty()) {
+                    sc = sc.withRespectedBarriers(implicitSerialBarriers.toArray())
+                            .withDeclaredBarriers(implicitBarrier);
+                } else {
+                    sc = sc.withDeclaredBarriers(implicitBarrier);
+                }
+                implicitSerialBarriers.add(implicitBarrier);
+            }
 
             // TODO (deephaven-core#5760): If layers may define more than one column, we'll need to fix resultAlias.
             // new columns shadow known aliases
             resultAlias.remove(sc.getName());
+
+            // execution dependencies are based on layer; the recomputation dependendencies are done by name (a barrier
+            // can reach across name aliases, but the formula inputs cannot)
+            final IntList execDeps = new IntArrayList();
+            final Object[] respectedBarriers = sc.respectedBarriers();
+            if (respectedBarriers != null) {
+                for (final Object barrier : respectedBarriers) {
+                    final Integer layerForBarrier = barrierToLayerIndex.get(barrier);
+                    if (layerForBarrier == null) {
+                        throw new IllegalArgumentException(
+                                "Respected barrier, " + barrier + ", is not defined for " + sc.getName());
+                    }
+                    execDeps.add(layerForBarrier.intValue());
+                }
+            }
 
             final Stream<String> allDependencies =
                     Stream.concat(sc.getColumns().stream(), sc.getColumnArrays().stream());
             final String[] distinctDeps = allDependencies.distinct().toArray(String[]::new);
             final ModifiedColumnSet mcsBuilder = new ModifiedColumnSet(parentTable.getModifiedColumnSetForUpdates());
 
-            if (useShiftedColumns && hasConstantArrayAccess(sc)) {
+
+            if (useShiftedColumns && sc.hasConstantArrayAccess()) {
                 // we use the first shifted column to split between processed columns and remaining columns
                 throw new IllegalStateException("Found ShiftedColumn in processed column list");
             }
@@ -187,23 +237,35 @@ public class SelectAndViewAnalyzer implements LogOutputAppendable {
                 sc.validateSafeForRefresh(parentTable);
             }
 
-            if (hasConstantValue(sc)) {
+            if (sc.hasConstantValue()) {
+                if (sc.declaredBarriers() != null && sc.declaredBarriers().length > 0) {
+                    throw new IllegalArgumentException(
+                            "Constant values are not evaluated during select() and update() processing, therefore may not declare barriers");
+                }
+                if (sc.respectedBarriers() != null && sc.respectedBarriers().length > 0) {
+                    throw new IllegalArgumentException(
+                            "Constant values are not evaluated during select() and update() processing, therefore may not respect barriers");
+                }
                 final WritableColumnSource<?> constViewSource =
                         SingleValueColumnSource.getSingleValueColumnSource(sc.getReturnedType());
-                context.addLayer(new ConstantColumnLayer(context, sc, constViewSource, distinctDeps, mcsBuilder));
+                final ConstantColumnLayer layer =
+                        new ConstantColumnLayer(context, sc, constViewSource, distinctDeps, mcsBuilder);
+                context.addLayer(layer);
                 continue;
             }
 
-            final SourceColumn realColumn = tryToGetSourceColumn(sc);
+            final SourceColumn realColumn = sc.maybeGetSourceColumn().orElse(null);
             if (realColumn != null) {
                 if (shouldPreserve(sc.getDataView())) {
-                    context.addLayer(new PreserveColumnLayer(context, sc, sc.getDataView(), distinctDeps, mcsBuilder));
+                    addDeclaredBarriersToMap(sc, barrierToLayerIndex,
+                            new PreserveColumnLayer(context, sc, sc.getDataView(), distinctDeps, mcsBuilder), context);
                     continue;
                 }
                 // look for an existing alias that can be preserved instead
                 final ColumnSource<?> alias = resultAlias.get(realColumn.getSourceName());
                 if (alias != null) {
-                    context.addLayer(new PreserveColumnLayer(context, sc, alias, distinctDeps, mcsBuilder));
+                    addDeclaredBarriersToMap(sc, barrierToLayerIndex,
+                            new PreserveColumnLayer(context, sc, alias, distinctDeps, mcsBuilder), context);
                     continue;
                 }
             }
@@ -214,17 +276,24 @@ public class SelectAndViewAnalyzer implements LogOutputAppendable {
 
             final long targetDestinationCapacity =
                     rowSet.isEmpty() ? 0 : (context.flatResult ? rowSet.size() : rowSet.lastRowKey() + 1);
+            final Layer layer;
             switch (mode) {
                 case VIEW_LAZY: {
                     final ColumnSource<?> viewCs = sc.getLazyView();
                     maybeCreateAlias.accept(viewCs);
-                    context.addLayer(new ViewColumnLayer(context, sc, viewCs, distinctDeps, mcsBuilder));
+                    layer = new ViewColumnLayer(context, sc, viewCs, distinctDeps, mcsBuilder);
                     break;
                 }
                 case VIEW_EAGER: {
                     final ColumnSource<?> viewCs = sc.getDataView();
+                    if (sc.maybeGetFormulaColumn().isPresent()) {
+                        // noinspection EmptyTryBlock
+                        try (final SafeCloseable ignored = viewCs.makeFillContext(0);
+                                final SafeCloseable ignored2 = viewCs.makeGetContext(0)) {
+                        }
+                    }
                     maybeCreateAlias.accept(viewCs);
-                    context.addLayer(new ViewColumnLayer(context, sc, viewCs, distinctDeps, mcsBuilder));
+                    layer = new ViewColumnLayer(context, sc, viewCs, distinctDeps, mcsBuilder);
                     break;
                 }
                 case SELECT_STATIC: {
@@ -233,22 +302,36 @@ public class SelectAndViewAnalyzer implements LogOutputAppendable {
                     final WritableColumnSource<?> scs = parentIsFlat || context.flatResult
                             ? sc.newFlatDestInstance(targetDestinationCapacity)
                             : sc.newDestInstance(targetDestinationCapacity);
-                    maybeSetStaticColumnSourceImmutable(scs);
+                    maybeSetColumnSourceImmutable(scs);
                     maybeCreateAlias.accept(scs);
-                    context.addLayer(new SelectColumnLayer(
-                            updateGraph, rowSet, context, sc, scs, null, distinctDeps, mcsBuilder, false,
-                            useResultKeySpace));
+                    layer = new SelectColumnLayer(
+                            updateGraph, rowSet, context, sc, scs, null, distinctDeps, execDeps.toIntArray(),
+                            mcsBuilder,
+                            false, false, useResultKeySpace);
                     break;
                 }
-                case SELECT_REDIRECTED_STATIC: {
+                case SELECT_REDIRECTED_POSITIONAL: {
+                    if (context.flatResult) {
+                        // result row keys are positions, so the column needs no redirection
+                        final WritableColumnSource<?> scs = parentTable.isRefreshing()
+                                ? sc.newDestInstance(targetDestinationCapacity)
+                                : sc.newFlatDestInstance(targetDestinationCapacity);
+                        maybeSetColumnSourceImmutable(scs);
+                        maybeCreateAlias.accept(scs);
+                        layer = new SelectColumnLayer(
+                                updateGraph, rowSet, context, sc, scs, null, distinctDeps, execDeps.toIntArray(),
+                                mcsBuilder, false, false, useResultKeySpace);
+                        break;
+                    }
                     final WritableColumnSource<?> underlyingSource = sc.newDestInstance(rowSet.size());
                     final WritableColumnSource<?> scs = WritableRedirectedColumnSource.maybeRedirect(
                             rowRedirection, underlyingSource, rowSet.size());
-                    maybeSetStaticColumnSourceImmutable(scs);
+                    maybeSetColumnSourceImmutable(scs);
                     maybeCreateAlias.accept(scs);
-                    context.addLayer(new SelectColumnLayer(
-                            updateGraph, rowSet, context, sc, scs, underlyingSource, distinctDeps, mcsBuilder, true,
-                            useResultKeySpace));
+                    layer = new SelectColumnLayer(
+                            updateGraph, rowSet, context, sc, scs, underlyingSource, distinctDeps,
+                            execDeps.toIntArray(),
+                            mcsBuilder, false, true, useResultKeySpace);
                     break;
                 }
                 case SELECT_REDIRECTED_REFRESHING:
@@ -263,80 +346,58 @@ public class SelectAndViewAnalyzer implements LogOutputAppendable {
                                 rowRedirection, underlyingSource, rowSet.intSize());
                     }
                     maybeCreateAlias.accept(scs);
-                    context.addLayer(new SelectColumnLayer(
-                            updateGraph, rowSet, context, sc, scs, underlyingSource, distinctDeps, mcsBuilder,
-                            rowRedirection != null, useResultKeySpace));
+                    layer = new SelectColumnLayer(
+                            updateGraph, rowSet, context, sc, scs, underlyingSource, distinctDeps,
+                            execDeps.toIntArray(),
+                            mcsBuilder, rowRedirection != null, false, useResultKeySpace);
                     break;
                 }
                 default:
                     throw new UnsupportedOperationException("Unsupported case " + mode);
             }
+
+            addDeclaredBarriersToMap(sc, barrierToLayerIndex, layer, context);
         }
 
         return context;
     }
 
-    private static void maybeSetStaticColumnSourceImmutable(final ColumnSource<?> columnSource) {
+    private static void addDeclaredBarriersToMap(final SelectColumn sc,
+            final Map<Object, Integer> barrierToLayerIndex,
+            final Layer layer,
+            final AnalyzerContext context) {
+        final Object[] declaredBarriers = sc.declaredBarriers();
+        if (declaredBarriers != null) {
+            for (final Object barrier : declaredBarriers) {
+                final Integer oldIndex = barrierToLayerIndex.put(barrier, layer.getLayerIndex());
+                if (oldIndex != null) {
+                    throw new IllegalArgumentException("Duplicate barrier, " + barrier + ", declared for "
+                            + String.join(", ", context.layers.get(oldIndex).getLayerColumnNames()) + " and "
+                            + sc.getName());
+                }
+            }
+        }
+
+        context.addLayer(layer);
+    }
+
+    private static void maybeSetColumnSourceImmutable(final ColumnSource<?> columnSource) {
         if (columnSource instanceof PossiblyImmutableColumnSource) {
             ((PossiblyImmutableColumnSource) columnSource).setImmutable();
         }
     }
 
-    private static @Nullable SourceColumn tryToGetSourceColumn(final SelectColumn sc) {
-        final SourceColumn realColumn;
-        if (sc instanceof SourceColumn) {
-            realColumn = (SourceColumn) sc;
-        } else if ((sc instanceof SwitchColumn) && ((SwitchColumn) sc).getRealColumn() instanceof SourceColumn) {
-            realColumn = (SourceColumn) ((SwitchColumn) sc).getRealColumn();
-        } else {
-            realColumn = null;
-        }
-        return realColumn;
-    }
-
-    private static boolean hasConstantArrayAccess(final SelectColumn sc) {
-        if (sc instanceof FormulaColumn) {
-            return ((FormulaColumn) sc).hasConstantArrayAccess();
-        } else if (sc instanceof SwitchColumn) {
-            final SelectColumn realColumn = ((SwitchColumn) sc).getRealColumn();
-            if (realColumn instanceof FormulaColumn) {
-                return ((FormulaColumn) realColumn).hasConstantArrayAccess();
-            }
-        }
-        return false;
-    }
-
-    private static boolean hasPositiveOffsetConstantArrayAccess(final SelectColumn sc) {
-        Pair<String, Map<Long, List<MatchPair>>> shifts = null;
-        if (sc instanceof FormulaColumn) {
-            shifts = ((FormulaColumn) sc).getFormulaShiftColPair();
-        } else if (sc instanceof SwitchColumn) {
-            final SelectColumn realColumn = ((SwitchColumn) sc).getRealColumn();
-            if (realColumn instanceof FormulaColumn) {
-                shifts = ((FormulaColumn) realColumn).getFormulaShiftColPair();
-            }
-        }
+    private static boolean hasPositiveOffsetConstantArrayAccess(final FormulaColumn fc) {
+        Set<ShiftedColumnDefinition> shifts = fc.getFormulaShiftedColumnDefinitions();
         if (shifts == null) {
-            throw new IllegalStateException("Column " + sc.getName() + " does not have constant array access");
+            throw new IllegalStateException("Column " + fc.getName() + " does not have constant array access");
         }
-        return shifts.getSecond().keySet().stream().max(Long::compareTo).orElse(0L) > 0;
+        return shifts.stream().anyMatch(col -> col.getShiftAmount() > 0);
     }
 
-
-    private static boolean hasConstantValue(final SelectColumn sc) {
-        if (sc instanceof FormulaColumn) {
-            return ((FormulaColumn) sc).hasConstantValue();
-        } else if (sc instanceof SwitchColumn) {
-            final SelectColumn realColumn = ((SwitchColumn) sc).getRealColumn();
-            if (realColumn instanceof FormulaColumn) {
-                return ((FormulaColumn) realColumn).hasConstantValue();
-            }
-        }
-        return false;
-    }
 
     private static boolean shouldPreserve(final ColumnSource<?> columnSource) {
-        return columnSource instanceof InMemoryColumnSource && ((InMemoryColumnSource) columnSource).isInMemory()
+        return InMemoryColumnSource.isInMemory(columnSource)
                 && !Vector.class.isAssignableFrom(columnSource.getType());
     }
 
@@ -377,7 +438,7 @@ public class SelectAndViewAnalyzer implements LogOutputAppendable {
         /** The sources that are published to the child table. */
         private final Map<String, ColumnSource<?>> publishedSources = new LinkedHashMap<>();
         /** A mapping from result column name to the layer index that created it. */
-        private final TObjectIntMap<String> columnToLayerIndex;
+        private final Object2IntMap<String> columnToLayerIndex;
         /** The select columns that have been processed so far. */
         private final List<SelectColumn> processedCols = new ArrayList<>();
 
@@ -389,6 +450,8 @@ public class SelectAndViewAnalyzer implements LogOutputAppendable {
         private List<SelectColumn> remainingCols;
         /** Whether the result should be flat. */
         private boolean flatResult;
+        /** The row set of a flat result, which a refreshing result grows as its parent appends rows. */
+        private TrackingRowSet flatResultRowSet;
         /** The layer that will be used to process redirection, if we have one. */
         private int redirectionLayer = Layer.UNSET_INDEX;
 
@@ -397,7 +460,9 @@ public class SelectAndViewAnalyzer implements LogOutputAppendable {
                 final boolean publishParentSources,
                 final boolean flatResult) {
             final Map<String, ColumnSource<?>> parentSources = parentTable.getColumnSourceMap();
-            columnToLayerIndex = new TObjectIntHashMap<>(parentSources.size(), 0.5f, Layer.UNSET_INDEX);
+            final Object2IntOpenHashMap<String> tmp = new Object2IntOpenHashMap<>(parentSources.size(), 0.5f);
+            tmp.defaultReturnValue(Layer.UNSET_INDEX);
+            columnToLayerIndex = tmp;
 
             this.flatResult = flatResult;
 
@@ -463,7 +528,7 @@ public class SelectAndViewAnalyzer implements LogOutputAppendable {
          * @return the layerIndex
          */
         int getLayerIndexFor(String column) {
-            final int layerIndex = columnToLayerIndex.get(column);
+            final int layerIndex = columnToLayerIndex.getInt(column);
             if (layerIndex == Layer.UNSET_INDEX) {
                 throw new IllegalStateException("Column " + column + " not found in any layer of the analyzer");
             }
@@ -491,24 +556,6 @@ public class SelectAndViewAnalyzer implements LogOutputAppendable {
         }
 
         /**
-         * Populate the layer dependency set with the layer indices that the dependencies are in.
-         *
-         * @param layerDependencySet the result bitset to populate
-         * @param dependencies the dependencies
-         */
-        void populateLayerDependencySet(
-                final BitSet layerDependencySet,
-                final String[] dependencies) {
-            for (final String dep : dependencies) {
-                final int layerIndex = getLayerIndexFor(dep);
-                if (layerIndex != Layer.PARENT_TABLE_INDEX) {
-                    // note that implicitly preserved columns do not belong to a layer.
-                    layerDependencySet.or(layers.get(layerIndex).getLayerDependencySet());
-                }
-            }
-        }
-
-        /**
          * Set the redirection layer in the bitset if the analyzer has any redirection.
          *
          * @param layerDependencies the result bitset to populate
@@ -517,6 +564,13 @@ public class SelectAndViewAnalyzer implements LogOutputAppendable {
             if (redirectionLayer != Layer.UNSET_INDEX) {
                 layerDependencies.set(redirectionLayer);
             }
+        }
+
+        /**
+         * @return the row set of a flat result, or null if the result is not flat
+         */
+        public TrackingRowSet getFlatResultRowSet() {
+            return flatResultRowSet;
         }
 
         /**
@@ -765,6 +819,11 @@ public class SelectAndViewAnalyzer implements LogOutputAppendable {
         }
     }
 
+    /**
+     * Memoizes row sets that every layer of a single update needs. Layers that do not depend on one another run
+     * concurrently on the job scheduler and share one helper, so the lazily computed values are guarded by this
+     * helper's monitor.
+     */
     public static class UpdateHelper implements SafeCloseable {
         private RowSet existingRows;
         private TableUpdate upstreamInResultSpace;
@@ -780,15 +839,20 @@ public class SelectAndViewAnalyzer implements LogOutputAppendable {
         }
 
         /**
-         * Flatten the upstream update from the parent key space to the destination key space. We are guaranteed to be
-         * in STATIC_SELECT mode.
+         * Flatten the upstream update from the parent key space to the destination key space. The result is flat, so
+         * the parent is static or append-only, and the upstream update consists only of adds, which occupy the final
+         * positions of the parent.
          *
          * @return the flattened update
          */
-        TableUpdate resultKeySpaceUpdate() {
+        synchronized TableUpdate resultKeySpaceUpdate() {
             if (upstreamInResultSpace == null) {
+                final long addedSize = upstream.added().size();
+                final long firstAddedPosition = parentRowSet.size() - addedSize;
                 upstreamInResultSpace = new TableUpdateImpl(
-                        RowSetFactory.flat(upstream.added().size()), RowSetFactory.empty(), RowSetFactory.empty(),
+                        addedSize == 0 ? RowSetFactory.empty()
+                                : RowSetFactory.fromRange(firstAddedPosition, firstAddedPosition + addedSize - 1),
+                        RowSetFactory.empty(), RowSetFactory.empty(),
                         RowSetShiftData.EMPTY, ModifiedColumnSet.EMPTY);
             }
             return upstreamInResultSpace;
@@ -813,7 +877,7 @@ public class SelectAndViewAnalyzer implements LogOutputAppendable {
             }
         }
 
-        RowSet getPreShifted(boolean withModifies) {
+        synchronized RowSet getPreShifted(boolean withModifies) {
             if (!withModifies && upstream.modified().isEmpty()) {
                 return getPreShifted(true);
             }
@@ -821,7 +885,7 @@ public class SelectAndViewAnalyzer implements LogOutputAppendable {
             return withModifies ? shiftedWithModifies.first : shiftedWithoutModifies.first;
         }
 
-        RowSet getPostShifted(boolean withModifies) {
+        synchronized RowSet getPostShifted(boolean withModifies) {
             if (!withModifies && upstream.modified().isEmpty()) {
                 return getPostShifted(true);
             }
@@ -830,7 +894,7 @@ public class SelectAndViewAnalyzer implements LogOutputAppendable {
         }
 
         @Override
-        public void close() {
+        public synchronized void close() {
             if (existingRows != null) {
                 existingRows.close();
                 existingRows = null;
@@ -889,6 +953,24 @@ public class SelectAndViewAnalyzer implements LogOutputAppendable {
         }
 
         scheduler.tryToKickOffWork();
+    }
+
+    /**
+     * A class used as an implicit barrier for serial selectables, with a useful toString.
+     */
+    private static class ImplicitBarrier {
+        private final String name;
+        private final int fci;
+
+        public ImplicitBarrier(String name, int fci) {
+            this.name = name;
+            this.fci = fci;
+        }
+
+        @Override
+        public String toString() {
+            return "Implicit barrier for Serial column " + name + " (index " + fci + ")";
+        }
     }
 
     private class UpdateScheduler {
@@ -1002,12 +1084,13 @@ public class SelectAndViewAnalyzer implements LogOutputAppendable {
     }
 
     /**
-     * Can all of our columns permit parallel updates?
+     * Are any of our columns parallel? If so, then we should use the parallel job scheduler (but individual columns may
+     * be evaluated all at once).
      */
-    public boolean allowCrossColumnParallelization() {
+    public boolean anyParallelColumns() {
         return Arrays.stream(layers)
                 .filter(Objects::nonNull)
-                .allMatch(Layer::allowCrossColumnParallelization);
+                .anyMatch(Layer::allowCrossColumnParallelization);
     }
 
     @Override

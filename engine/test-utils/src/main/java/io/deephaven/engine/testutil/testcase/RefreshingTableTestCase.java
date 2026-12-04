@@ -1,9 +1,8 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.testutil.testcase;
 
-import io.deephaven.base.testing.BaseArrayTestCase;
 import io.deephaven.chunk.util.pools.ChunkPoolReleaseTracking;
 import io.deephaven.configuration.Configuration;
 import io.deephaven.engine.context.ExecutionContext;
@@ -13,14 +12,21 @@ import io.deephaven.engine.liveness.LivenessScope;
 import io.deephaven.engine.liveness.LivenessScopeStack;
 import io.deephaven.engine.table.impl.QueryTable;
 import io.deephaven.engine.table.impl.UpdateErrorReporter;
+import io.deephaven.engine.table.impl.perf.UpdatePerformanceTracker;
 import io.deephaven.engine.table.impl.util.AsyncClientErrorNotifier;
 import io.deephaven.engine.table.impl.util.AsyncErrorLogger;
+import io.deephaven.engine.table.impl.util.DelayedErrorNotifier;
 import io.deephaven.engine.testutil.*;
+import io.deephaven.engine.updategraph.UpdateGraph;
+import io.deephaven.engine.updategraph.impl.PeriodicUpdateGraph;
 import io.deephaven.engine.util.systemicmarking.SystemicObjectTracker;
 import io.deephaven.util.ExceptionDetails;
 import io.deephaven.util.SafeCloseable;
 import io.deephaven.util.process.ProcessEnvironment;
-import junit.framework.TestCase;
+import org.jetbrains.annotations.NotNull;
+import org.junit.After;
+import org.junit.Assert;
+import org.junit.Before;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -30,7 +36,7 @@ import java.util.Random;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
-abstract public class RefreshingTableTestCase extends BaseArrayTestCase implements UpdateErrorReporter {
+abstract public class RefreshingTableTestCase implements UpdateErrorReporter {
     public static boolean printTableUpdates = Configuration.getInstance()
             .getBooleanForClassWithDefault(RefreshingTableTestCase.class, "printTableUpdates", false);
     private static final boolean ENABLE_QUERY_COMPILER_LOGGING = Configuration.getInstance()
@@ -45,21 +51,29 @@ abstract public class RefreshingTableTestCase extends BaseArrayTestCase implemen
     private boolean oldSerialSafe;
     private SafeCloseable executionContext;
 
+    protected ArrayList<DelayedErrorNotifier> delayedErrors = new ArrayList<>();
+
     List<Throwable> errors;
 
     public static int scaleToDesiredTestLength(final int maxIter) {
         return TstUtils.scaleToDesiredTestLength(maxIter);
     }
 
-    @Override
+    @Before
     public void setUp() throws Exception {
-        super.setUp();
-
         oldProcessEnvironment = ProcessEnvironment.tryGet();
         ProcessEnvironment.set(FakeProcessEnvironment.INSTANCE, true);
 
+        // clear out any old performance tracker and update graph
+        UpdatePerformanceTracker.resetForUnitTests();
+        PeriodicUpdateGraph.removeInstance(PeriodicUpdateGraph.DEFAULT_UPDATE_GRAPH_NAME);
+        // the primary PUG needs to be named DEFAULT or else UpdatePerformanceTracker will fail to initialize
+        PeriodicUpdateGraph.newBuilder(PeriodicUpdateGraph.DEFAULT_UPDATE_GRAPH_NAME)
+                .numUpdateThreads(PeriodicUpdateGraph.NUM_THREADS_DEFAULT_UPDATE_GRAPH)
+                .existingOrBuild();
+
         // initialize the unit test's execution context
-        executionContext = TestExecutionContext.createForUnitTests().open();
+        executionContext = makeExecutionContext().open();
 
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         updateGraph.enableUnitTestMode();
@@ -68,6 +82,7 @@ abstract public class RefreshingTableTestCase extends BaseArrayTestCase implemen
         oldMemoize = QueryTable.setMemoizeResults(false);
         oldReporter = AsyncClientErrorNotifier.setReporter(this);
         errors = null;
+        delayedErrors.clear();
         livenessScopeCloseable = LivenessScopeStack.open(new LivenessScope(true), true);
 
         oldLogEnabled = QueryCompilerImpl.setLogEnabled(ENABLE_QUERY_COMPILER_LOGGING);
@@ -76,9 +91,39 @@ abstract public class RefreshingTableTestCase extends BaseArrayTestCase implemen
         ChunkPoolReleaseTracking.enableStrict();
     }
 
-    @Override
+    protected ExecutionContext makeExecutionContext() {
+        final UpdateGraph ug = new ControlledUpdateGraph(TestExecutionContext.OPERATION_INITIALIZATION) {
+            @Override
+            public void addSource(@NotNull Runnable updateSource) {
+                super.addSource(updateSource);
+                if (updateSource instanceof DelayedErrorNotifier) {
+                    synchronized (delayedErrors) {
+                        delayedErrors.add((DelayedErrorNotifier) updateSource);
+                    }
+                }
+            }
+        };
+        return TestExecutionContext.createForUnitTests().withUpdateGraph(ug);
+    }
+
+    @After
     public void tearDown() throws Exception {
+        // shutdown the UPT before we check for leaked chunks
+        UpdatePerformanceTracker.resetForUnitTests();
+        livenessScopeCloseable.close();
+
         ChunkPoolReleaseTracking.checkAndDisable();
+        if (!delayedErrors.isEmpty()) {
+            final StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < delayedErrors.size(); i++) {
+                final DelayedErrorNotifier delayedErrpr = delayedErrors.get(i);
+                sb.append("Delayed error notification " + i + ": \n"
+                        + new ExceptionDetails(delayedErrpr.getError()).getFullStackTrace());
+                sb.append("\n");
+            }
+            Assert.fail("ERROR: " + delayedErrors.size()
+                    + " delayed error notifications were generated during the test: \n" + sb);
+        }
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         updateGraph.setSerialTableOperationsSafe(oldSerialSafe);
         QueryCompilerImpl.setLogEnabled(oldLogEnabled);
@@ -86,7 +131,6 @@ abstract public class RefreshingTableTestCase extends BaseArrayTestCase implemen
         // reset the execution context
         executionContext.close();
 
-        livenessScopeCloseable.close();
         AsyncClientErrorNotifier.setReporter(oldReporter);
         QueryTable.setMemoizeResults(oldMemoize);
         updateGraph.resetForUnitTests(true);
@@ -96,15 +140,13 @@ abstract public class RefreshingTableTestCase extends BaseArrayTestCase implemen
         } else {
             ProcessEnvironment.set(oldProcessEnvironment, true);
         }
-
-        super.tearDown();
     }
 
     @Override
     public void reportUpdateError(Throwable t) throws IOException {
         if (!expectError) {
             System.err.println("Received error notification: " + new ExceptionDetails(t).getFullStackTrace());
-            TestCase.fail(t.getMessage());
+            Assert.fail(t.getMessage());
         }
         if (errors == null) {
             errors = new ArrayList<>();
@@ -127,6 +169,19 @@ abstract public class RefreshingTableTestCase extends BaseArrayTestCase implemen
         this.expectError = expectError;
     }
 
+    public class ExpectingError implements SafeCloseable {
+        final boolean originalExpectError = getExpectError();
+
+        public ExpectingError() {
+            setExpectError(true);
+        }
+
+        @Override
+        public void close() {
+            setExpectError(originalExpectError);
+        }
+    }
+
     public <T> T allowingError(Supplier<T> function, Predicate<List<Throwable>> errorsAcceptable) {
         final boolean original = getExpectError();
         T retval;
@@ -137,7 +192,7 @@ abstract public class RefreshingTableTestCase extends BaseArrayTestCase implemen
             setExpectError(original);
         }
         if (errors != null && !errorsAcceptable.test(errors)) {
-            TestCase.fail("Unacceptable errors: " + errors);
+            Assert.fail("Unacceptable errors: " + errors);
         }
         return retval;
     }

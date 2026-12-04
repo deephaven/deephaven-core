@@ -1,16 +1,24 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.sources.regioned;
 
 import io.deephaven.base.verify.Assert;
 import io.deephaven.chunk.attributes.Values;
-import io.deephaven.engine.table.impl.AbstractColumnSource;
+import io.deephaven.engine.rowset.RowSet;
+import io.deephaven.engine.table.ColumnSource;
+import io.deephaven.engine.table.impl.*;
 import io.deephaven.chunk.WritableChunk;
 import io.deephaven.engine.rowset.RowSequence;
+import io.deephaven.engine.table.impl.select.WhereFilter;
+import io.deephaven.engine.table.impl.util.JobScheduler;
 import io.deephaven.util.annotations.TestUseOnly;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+
+import java.util.List;
+import java.util.function.Consumer;
+import java.util.function.LongConsumer;
 
 /**
  * Partial implementation of {@link RegionedColumnSource} for array-backed and delegating implementations to extend.
@@ -18,6 +26,8 @@ import org.jetbrains.annotations.Nullable;
 abstract class RegionedColumnSourceBase<DATA_TYPE, ATTR extends Values, REGION_TYPE extends ColumnRegion<ATTR>>
         extends AbstractColumnSource<DATA_TYPE>
         implements RegionedPageStore<Values, ATTR, REGION_TYPE>, RegionedColumnSource<DATA_TYPE> {
+
+    protected final RegionedColumnSourceManager manager;
 
     static final Parameters PARAMETERS;
     static {
@@ -29,12 +39,18 @@ abstract class RegionedColumnSourceBase<DATA_TYPE, ATTR extends Values, REGION_T
                 "SUB_REGION_ELEMENT_INDEX_ADDRESS_BITS");
     }
 
-    RegionedColumnSourceBase(@NotNull final Class<DATA_TYPE> type, @Nullable final Class<?> componentType) {
+    RegionedColumnSourceBase(
+            @NotNull final RegionedColumnSourceManager manager,
+            @NotNull final Class<DATA_TYPE> type,
+            @Nullable final Class<?> componentType) {
         super(type, componentType);
+        this.manager = manager;
     }
 
-    RegionedColumnSourceBase(@NotNull final Class<DATA_TYPE> type) {
-        this(type, null);
+    RegionedColumnSourceBase(
+            @NotNull final RegionedColumnSourceManager manager,
+            @NotNull final Class<DATA_TYPE> type) {
+        this(manager, type, null);
     }
 
     @Override
@@ -83,4 +99,75 @@ abstract class RegionedColumnSourceBase<DATA_TYPE, ATTR extends Values, REGION_T
      */
     @NotNull
     abstract REGION_TYPE getNullRegion();
+
+    @Override
+    public PushdownPredicateManager pushdownManager() {
+        return manager;
+    }
+
+    @Override
+    public void estimatePushdownFilterCost(
+            final WhereFilter filter,
+            final RowSet selection,
+            final boolean usePrev,
+            final PushdownFilterContext context,
+            final JobScheduler jobScheduler,
+            final LongConsumer onComplete,
+            final Consumer<Exception> onError) {
+        final RegionedPushdownFilterContext filterContext = (RegionedPushdownFilterContext) context;
+        manager.estimatePushdownFilterCostHelper(
+                selection,
+                "RegionedColumnSourceBase#estimatePushdownFilterCost",
+                jobScheduler,
+                (regionIndex, location, shiftedRowSet, onCost, nec) -> {
+                    getRegion(regionIndex).estimatePushdownFilterCost(
+                            filter,
+                            shiftedRowSet,
+                            usePrev,
+                            filterContext,
+                            jobScheduler,
+                            onCost,
+                            nec);
+                },
+                onComplete,
+                onError);
+    }
+
+    @Override
+    public void pushdownFilter(
+            final WhereFilter filter,
+            final RowSet selection,
+            final boolean usePrev,
+            final PushdownFilterContext context,
+            final long costCeiling,
+            final JobScheduler jobScheduler,
+            final Consumer<PushdownResult> onComplete,
+            final Consumer<Exception> onError) {
+        final RegionedPushdownFilterContext filterContext = (RegionedPushdownFilterContext) context;
+        manager.pushdownFilterHelper(
+                selection,
+                "RegionedColumnSourceBase#pushdownFilter",
+                jobScheduler,
+                (regionIndex, location, shiftedRowSet, onResult, nec) -> {
+                    getRegion(regionIndex).pushdownFilter(
+                            filter,
+                            shiftedRowSet,
+                            usePrev,
+                            filterContext,
+                            costCeiling,
+                            jobScheduler,
+                            onResult,
+                            nec);
+                },
+                onComplete,
+                onError);
+    }
+
+    @Override
+    public PushdownFilterContext makePushdownFilterContext(
+            final WhereFilter filter,
+            final List<ColumnSource<?>> filterSources) {
+        // Delegate to the manager.
+        return manager.makePushdownFilterContext(filter, filterSources);
+    }
 }

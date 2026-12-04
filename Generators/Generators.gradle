@@ -1,9 +1,6 @@
 plugins {
-    id 'com.bmuschko.docker-remote-api'
     id 'io.deephaven.project.register'
 }
-
-evaluationDependsOn Docker.registryProject('python')
 
 configurations {
     combinedJavadoc
@@ -15,13 +12,15 @@ dependencies {
     implementation project(':extensions-csv')
     implementation project(':extensions-kafka')
     implementation project(':extensions-parquet-table')
-    implementation libs.trove
+    implementation libs.dsi.fastutil
 
     implementation libs.groovy
     implementation libs.groovy.json
 
-    runtimeOnly project(path: ':configs')
-    runtimeOnly project(path: ':test-configs')
+    implementation project(':util-annotations')
+
+    runtimeOnly project(':configs')
+    runtimeOnly project(':test-configs')
     runtimeOnly project(':extensions-kafka')
 
     runtimeOnly project(':log-to-slf4j')
@@ -29,8 +28,8 @@ dependencies {
 
     testImplementation project(path: ':Base', configuration: 'tests')
 
-    testRuntimeOnly project(path: ':configs')
-    testRuntimeOnly project(path: ':test-configs')
+    testRuntimeOnly project(':configs')
+    testRuntimeOnly project(':test-configs')
 
     combinedJavadoc project(path: ':combined-javadoc', targetConfiguration: 'combinedJavadoc')
 }

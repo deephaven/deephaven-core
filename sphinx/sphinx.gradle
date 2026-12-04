@@ -32,21 +32,16 @@ def sphinxDockerfile = tasks.register('sphinxDockerfile', Dockerfile) {
     from Docker.localImageName('server-jetty')
 
     copyFile "./wheel", "/wheel"
-    copyFile "./lib", '${VIRTUAL_ENV}/lib/python3.10/site-packages/'
+    copyFile "./lib", '${VIRTUAL_ENV}/lib/python3.14/site-packages/'
 
     environmentVariable 'DEEPHAVEN_CLASSPATH', "/opt/deephaven/server/lib/*.jar"
     environmentVariable 'DEEPHAVEN_WORKSPACE', '/tmp/workspace'
     environmentVariable 'DEEPHAVEN_PROPFILE', 'dh-defaults.prop'
     environmentVariable 'DEEPHAVEN_VERSION', project.version
 
-    // For the time being we lock the sphinx version to 7.1.2
-    // This works around the bug described in
-    // https://github.com/sphinx-doc/sphinx/issues/11605
-    // We should leave this here until 'breathe' updates their code to be
-    // compatible with the breaking sphinx change.
     runCommand '''set -eux; \\
                   mkdir /tmp/workspace; \\
-                  python -m pip install sphinx==7.1.2 sphinx-autodoc-typehints pyarrow protobuf grpcio bitstring /wheel/*.whl breathe furo
+                  python -m pip install sphinx sphinx-autodoc-typehints pyarrow protobuf grpcio /wheel/*.whl breathe furo
                   '''
 }
 
@@ -122,11 +117,11 @@ def cppClientDoxygenTask = Docker.registerDockerTask(project, 'cppClientDoxygen'
     parentContainers = [project(':docker-server-jetty').tasks.findByName('buildDocker-server-jetty')] // deephaven/server-jetty
     containerOutPath = '/project/doc/doxygenoutput'
     copyOut {
-        into "$buildDir/cppClientDoxygen"
+        into layout.buildDirectory.dir('cppClientDoxygen')
     }
 }
 
-def pythonDocs = makePyDocTask('pythonDocs', 'dh-python-docs', [("$projectDir/source".toString()):'source'], "$buildDir/docs")
+def pythonDocs = makePyDocTask('pythonDocs', 'dh-python-docs', [("$projectDir/source".toString()):'source'], layout.buildDirectory.dir('docs').get().asFile.path)
 //TODO why do docs depend on this, but the wheel itself doesn't? makes more sense to depend on assert, right?
 project.tasks.named('pythonDocsPrepareDocker').configure {
     dependsOn ':Generators:generateFigureImmutable'
@@ -136,22 +131,22 @@ project.tasks.named('pythonDocsPrepareDocker').configure {
 makePyDocTask('pydeephavenDocs', 'pydeephaven', [
         ("$rootDir/py/client/docs/source".toString()):'source',
         ("$rootDir/py/client/pydeephaven".toString()):'pydeephaven'
-], "$buildDir/pyclient-docs")
+], layout.buildDirectory.dir('pyclient-docs').get().asFile.path)
 
 
 def cppClientDocs = makePyDocTask('cppClientDocs', 'cpp-client', [
-        ("$buildDir/cppClientDoxygen".toString()):'source/doxygenoutput',
+        (layout.buildDirectory.dir('cppClientDoxygen').get().asFile.path):'source/doxygenoutput',
         ("$rootDir/cpp-client/doc".toString()):'source',
         ("$rootDir/cpp-client/deephaven".toString()):'deephaven',
-], "$buildDir/cppClientDocs")
+], layout.buildDirectory.dir('cppClientDocs').get().asFile.path)
 tasks.named('cppClientDocsPrepareDocker').configure {
     dependsOn cppClientDoxygenTask
 }
 
 makePyDocTask('cppExamplesDocs', 'cpp-examples', [
         ("$rootDir/cpp-client/deephaven/examples/doc".toString()):'source',
-        ("$buildDir/cppClientDocs".toString()):'cpp'
-], "$buildDir/cppExamplesDocs")
+        (layout.buildDirectory.dir('cppClientDocs').get().asFile.path):'cpp'
+], layout.buildDirectory.dir('cppExamplesDocs').get().asFile.path)
 tasks.named('cppExamplesDocsPrepareDocker').configure {
     dependsOn cppClientDocs
 }

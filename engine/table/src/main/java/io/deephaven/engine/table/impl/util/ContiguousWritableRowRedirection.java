@@ -1,11 +1,14 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.util;
 
-import gnu.trove.map.hash.TLongLongHashMap;
+import it.unimi.dsi.fastutil.longs.Long2LongMap;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.base.verify.Require;
+import io.deephaven.chunk.Chunk;
+import io.deephaven.chunk.LongChunk;
 import io.deephaven.chunk.WritableChunk;
 import io.deephaven.chunk.WritableLongChunk;
 import io.deephaven.engine.context.ExecutionContext;
@@ -24,7 +27,7 @@ public class ContiguousWritableRowRedirection implements WritableRowRedirection 
     // how many entries in redirections are actually valid
     int size;
     // How things looked on the last clock tick
-    private volatile TLongLongHashMap checkpoint;
+    private volatile Long2LongMap checkpoint;
     private UpdateCommitter<ContiguousWritableRowRedirection> updateCommitter;
 
     @SuppressWarnings("unused")
@@ -47,22 +50,78 @@ public class ContiguousWritableRowRedirection implements WritableRowRedirection 
     public long put(long outerRowKey, long innerRowKey) {
         Require.requirement(outerRowKey <= Integer.MAX_VALUE && outerRowKey >= 0,
                 "key <= Integer.MAX_VALUE && key >= 0", outerRowKey, "key");
-        if (outerRowKey >= redirections.length) {
-            final long[] newRedirections = new long[Math.max((int) outerRowKey + 100, redirections.length * 2)];
-            System.arraycopy(redirections, 0, newRedirections, 0, redirections.length);
-            Arrays.fill(newRedirections, redirections.length, newRedirections.length, RowSequence.NULL_ROW_KEY);
-            redirections = newRedirections;
-        }
+        ensureCapacity(outerRowKey);
         final long previous = redirections[(int) outerRowKey];
         if (previous == RowSequence.NULL_ROW_KEY) {
             size++;
         }
         redirections[(int) outerRowKey] = innerRowKey;
 
-        if (previous != innerRowKey) {
+        // without prev tracking there is no checkpoint to record the previous value in
+        if (previous != innerRowKey && updateCommitter != null) {
             onRemove(outerRowKey, previous);
         }
         return previous;
+    }
+
+    private void ensureCapacity(final long maxOuterRowKey) {
+        if (maxOuterRowKey >= redirections.length) {
+            final long[] newRedirections = new long[Math.max((int) maxOuterRowKey + 100, redirections.length * 2)];
+            System.arraycopy(redirections, 0, newRedirections, 0, redirections.length);
+            Arrays.fill(newRedirections, redirections.length, newRedirections.length, RowSequence.NULL_ROW_KEY);
+            redirections = newRedirections;
+        }
+    }
+
+    @Override
+    public void fillFromChunkUnordered(
+            @NotNull final FillFromContext context,
+            @NotNull final Chunk<? extends RowKeys> innerRowKeys,
+            @NotNull final LongChunk<RowKeys> outerRowKeys) {
+        final LongChunk<? extends RowKeys> innerRowKeysTyped = innerRowKeys.asLongChunk();
+        final int count = outerRowKeys.size();
+        if (count == 0) {
+            return;
+        }
+        long minOuterRowKey = Long.MAX_VALUE;
+        long maxOuterRowKey = Long.MIN_VALUE;
+        for (int ii = 0; ii < count; ++ii) {
+            final long outerRowKey = outerRowKeys.get(ii);
+            minOuterRowKey = Math.min(minOuterRowKey, outerRowKey);
+            maxOuterRowKey = Math.max(maxOuterRowKey, outerRowKey);
+        }
+        Require.requirement(maxOuterRowKey <= Integer.MAX_VALUE && minOuterRowKey >= 0,
+                "maxOuterRowKey <= Integer.MAX_VALUE && minOuterRowKey >= 0");
+        ensureCapacity(maxOuterRowKey);
+
+        // a NULL_ROW_KEY inner row key removes the mapping, and size counts the mapped outer row keys
+        int sizeDelta = 0;
+        if (updateCommitter == null) {
+            for (int ii = 0; ii < count; ++ii) {
+                final int outerRowKey = (int) outerRowKeys.get(ii);
+                final long innerRowKey = innerRowKeysTyped.get(ii);
+                final long previous = redirections[outerRowKey];
+                redirections[outerRowKey] = innerRowKey;
+                sizeDelta += (previous == RowSequence.NULL_ROW_KEY ? 1 : 0)
+                        - (innerRowKey == RowSequence.NULL_ROW_KEY ? 1 : 0);
+            }
+        } else {
+            synchronized (this) {
+                updateCommitter.maybeActivate();
+                for (int ii = 0; ii < count; ++ii) {
+                    final int outerRowKey = (int) outerRowKeys.get(ii);
+                    final long innerRowKey = innerRowKeysTyped.get(ii);
+                    final long previous = redirections[outerRowKey];
+                    redirections[outerRowKey] = innerRowKey;
+                    sizeDelta += (previous == RowSequence.NULL_ROW_KEY ? 1 : 0)
+                            - (innerRowKey == RowSequence.NULL_ROW_KEY ? 1 : 0);
+                    if (previous != innerRowKey) {
+                        checkpoint.putIfAbsent(outerRowKey, previous);
+                    }
+                }
+            }
+        }
+        size += sizeDelta;
     }
 
     private synchronized void onRemove(long key, long previous) {
@@ -146,8 +205,8 @@ public class ContiguousWritableRowRedirection implements WritableRowRedirection 
 
     public synchronized void startTrackingPrevValues() {
         Assert.eqNull(updateCommitter, "updateCommitter");
-        checkpoint =
-                new TLongLongHashMap(Math.min(size, 1024 * 1024), 0.75f, UPDATES_KEY_NOT_FOUND, UPDATES_KEY_NOT_FOUND);
+        checkpoint = new Long2LongOpenHashMap(Math.min(size, 1024 * 1024), 0.75f);
+        checkpoint.defaultReturnValue(UPDATES_KEY_NOT_FOUND);
         updateCommitter = new UpdateCommitter<>(this,
                 ExecutionContext.getContext().getUpdateGraph(),
                 ContiguousWritableRowRedirection::commitUpdates);

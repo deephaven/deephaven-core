@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.select;
 
@@ -17,25 +17,32 @@ import io.deephaven.engine.table.ColumnDefinition;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableDefinition;
 import io.deephaven.engine.table.impl.QueryCompilerRequestProcessor;
+import io.deephaven.engine.table.impl.QueryTable;
 import io.deephaven.engine.table.impl.lang.QueryLanguageParser;
 import io.deephaven.engine.table.impl.util.codegen.CodeGenerator;
 import io.deephaven.engine.context.QueryScopeParam;
+import io.deephaven.engine.util.PyCallableWrapper;
 import io.deephaven.time.TimeLiteralReplacedExpression;
 import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.chunk.*;
 import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeys;
-import io.deephaven.util.SafeCloseable;
 import io.deephaven.util.SafeCloseableList;
 import io.deephaven.util.text.Indenter;
 import io.deephaven.util.type.TypeUtils;
 import groovy.json.StringEscapeUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jpy.PyObject;
 
 import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
@@ -49,18 +56,28 @@ import static io.deephaven.engine.table.impl.select.DhFormulaColumn.COLUMN_SUFFI
  */
 public class ConditionFilter extends AbstractConditionFilter {
     public static final int CHUNK_SIZE = 4096;
+    protected static final String CLASS_NAME = "GeneratedFilterKernel";
+
     private Future<Class<?>> filterKernelClassFuture = null;
-    private List<Pair<String, Class<?>>> usedInputs; // that is columns and special variables
+    /**
+     * The columns and special variables used by this filter, paired with the types the generated kernel consumes them
+     * as. Assigned by {@link #getClassBody}, which {@link AbstractConditionFilter#checkAndInitializeVectorization}
+     * skips for a vectorizable Python function (it installs a chunk filter and marks the filter initialized instead).
+     * Never null, so that {@link #permitParallelization()} is answerable on that path too.
+     */
+    private List<Pair<String, Class<?>>> usedInputs = List.of();
     private String classBody;
     private Filter filter = null;
+    private boolean pythonFilter = false;
     private boolean filterValidForCopy = true;
 
     private ConditionFilter(@NotNull String formula) {
         super(formula, false);
     }
 
-    private ConditionFilter(@NotNull String formula, Map<String, String> renames) {
-        super(formula, renames, false);
+    private ConditionFilter(@NotNull String formula, Map<String, String> renames,
+            @Nullable Set<String> formulaColumns, @Nullable Map<String, Object> formulaVariables) {
+        super(formula, renames, formulaColumns, formulaVariables, false);
     }
 
     public static WhereFilter createConditionFilter(@NotNull String formula, FormulaParserConfiguration parser) {
@@ -78,8 +95,66 @@ public class ConditionFilter extends AbstractConditionFilter {
         return createConditionFilter(formula, FormulaParserConfiguration.parser);
     }
 
+    /**
+     * Return an {@link Optional} containing the {@link ConditionFilter} that implements the provided filter: the filter
+     * itself when it is a {@link ConditionFilter}, or the {@link ConditionFilter} that a {@link MatchFilter} or
+     * {@link RangeFilter} is implemented by. Otherwise returns {@code Optional.empty()}.
+     *
+     * @param filter an initialized filter
+     * @return the {@link ConditionFilter} that implements {@code filter}, if any
+     */
+    public static Optional<ConditionFilter> extractConditionFilter(@NotNull final WhereFilter filter) {
+        if (filter instanceof ConditionFilter) {
+            return Optional.of((ConditionFilter) filter);
+        }
+        if (filter instanceof MatchFilter) {
+            return Optional.ofNullable(((MatchFilter) filter).getFailoverFilter());
+        }
+        if (filter instanceof RangeFilter && ((RangeFilter) filter).getRealFilter() instanceof ConditionFilter) {
+            return Optional.of((ConditionFilter) ((RangeFilter) filter).getRealFilter());
+        }
+        return Optional.empty();
+    }
+
+    public static WhereFilter createStateless(@NotNull String formula) {
+        return new ConditionFilter(formula) {
+            @Override
+            public boolean permitParallelization() {
+                return true;
+            }
+        };
+    }
+
     String getClassBodyStr() {
         return classBody;
+    }
+
+    /**
+     * Get the number of inputs (columns and special variables) used by this filter.
+     *
+     * <p>
+     * The count is derived from the formula analysis that {@link #init(TableDefinition)} performs, so it is answerable
+     * for every initialized filter, including one initialized from a vectorizable Python function, which never runs
+     * {@link #getClassBody}. Returns {@code 0} before initialization.
+     * </p>
+     */
+    public int getNumInputsUsed() {
+        if (usedColumns == null) {
+            return 0;
+        }
+        // usedColumns holds no duplicates, but the vectorized Python path records i/ii/k in it as well as in the flags,
+        // so count a flag only when its variable is not already there.
+        int count = usedColumns.size();
+        if (usesI && !usedColumns.contains("i")) {
+            ++count;
+        }
+        if (usesII && !usedColumns.contains("ii")) {
+            ++count;
+        }
+        if (usesK && !usedColumns.contains("k")) {
+            ++count;
+        }
+        return count;
     }
 
     public interface FilterKernel<CONTEXT extends FilterKernel.Context> {
@@ -374,11 +449,6 @@ public class ConditionFilter extends AbstractConditionFilter {
                                 filterKernel.filter(context, currentChunkRowSequence.asRowKeyChunk(), inputChunks);
                         resultBuilder.appendOrderedRowKeysChunk(matchedIndices);
                     } catch (Exception e) {
-                        // Clean up the contexts before throwing the exception.
-                        SafeCloseable.closeAll(sourceContexts);
-                        if (sharedContext != null) {
-                            sharedContext.close();
-                        }
                         throw new FormulaEvaluationException(e.getClass().getName() + " encountered in filter={ "
                                 + StringEscapeUtils.escapeJava(truncateLongFormula(formula)) + " }", e);
                     }
@@ -460,7 +530,7 @@ public class ConditionFilter extends AbstractConditionFilter {
 
         filterKernelClassFuture = compilationProcessor.submit(QueryCompilerRequest.builder()
                 .description("Filter Expression: " + formula)
-                .className("GeneratedFilterKernel")
+                .className(CLASS_NAME)
                 .classBody(this.classBody)
                 .packageNameRoot(QueryCompilerImpl.FORMULA_CLASS_PREFIX)
                 .putAllParameterClasses(QueryScopeParamTypeUtil.expandParameterClasses(paramClasses))
@@ -495,8 +565,7 @@ public class ConditionFilter extends AbstractConditionFilter {
         classBody
                 .append(CodeGenerator
                         .create(ExecutionContext.getContext().getQueryLibrary().getImportStrings().toArray()).build())
-                .append(
-                        "\n\npublic class $CLASSNAME$ implements ")
+                .append("\n\npublic class ").append(CLASS_NAME).append(" implements ")
                 .append(FilterKernel.class.getCanonicalName()).append("<FilterKernel.Context>{\n");
         classBody.append("\n").append(timeConversionResult.getInstanceVariablesString()).append("\n");
         final Indenter indenter = new Indenter();
@@ -536,8 +605,8 @@ public class ConditionFilter extends AbstractConditionFilter {
             classBody.append("\n");
         }
 
-        classBody.append("\n").append(indenter)
-                .append("public $CLASSNAME$(Table __table, RowSet __fullSet, QueryScopeParam... __params) {\n");
+        classBody.append("\n").append(indenter).append("public ").append(CLASS_NAME)
+                .append("(Table __table, RowSet __fullSet, QueryScopeParam... __params) {\n");
         indenter.increaseLevel();
         for (int i = 0; i < params.length; i++) {
             final QueryScopeParam<?> param = params[i];
@@ -658,7 +727,6 @@ public class ConditionFilter extends AbstractConditionFilter {
         indenter.indent(classBody, "" +
                 "final boolean __newResult = " + result.getConvertedExpression() + ";\n" +
                 "__results.set(__my_i__, __newResult);\n" +
-                "__results.set(__my_i__, __newResult);\n" +
                 "// increment the count if the new result is TRUE\n" +
                 "__count += __newResult ? 1 : 0;\n");
 
@@ -710,40 +778,45 @@ public class ConditionFilter extends AbstractConditionFilter {
     public Filter getFilter(Table table, RowSet fullSet)
             throws InstantiationException, IllegalAccessException, NoSuchMethodException, InvocationTargetException {
         if (filter == null) {
+            Class<?> filterKernelClass;
             try {
-                final FilterKernel<?> filterKernel = (FilterKernel<?>) filterKernelClassFuture
-                        .get(0, TimeUnit.SECONDS)
-                        .getConstructor(Table.class, RowSet.class, QueryScopeParam[].class)
-                        .newInstance(table, fullSet, (Object) params);
-                final String[] columnNames = usedInputs.stream()
-                        .map(p -> outerToInnerNames.getOrDefault(p.first, p.first))
-                        .toArray(String[]::new);
-                filter = new ChunkFilter(filterKernel, columnNames, CHUNK_SIZE);
-                // note this filter is not valid for use in other contexts, as it captures references from the source
-                // table
-                filterValidForCopy = false;
+                filterKernelClass = filterKernelClassFuture.get(0, TimeUnit.SECONDS);
             } catch (InterruptedException | TimeoutException e) {
-                throw new IllegalStateException("Formula factory not already compiled!");
+                throw new IllegalStateException("Formula factory not already compiled!", e);
             } catch (ExecutionException e) {
                 throw new FormulaCompilationException("Formula compilation error for: " + formula, e.getCause());
             }
+
+            final FilterKernel<?> filterKernel = (FilterKernel<?>) filterKernelClass
+                    .getConstructor(Table.class, RowSet.class, QueryScopeParam[].class)
+                    .newInstance(table, fullSet, (Object) params);
+            final String[] columnNames = usedInputs.stream()
+                    .map(p -> outerToInnerNames.getOrDefault(p.first, p.first))
+                    .toArray(String[]::new);
+            filter = new ChunkFilter(filterKernel, columnNames, CHUNK_SIZE);
+            // note this filter is not valid for use in other contexts, as it captures references from the source table
+            filterValidForCopy = false;
         }
         return filter;
     }
 
     @Override
-    protected void setFilter(Filter filter) {
+    protected void setPythonFilter(Filter filter) {
         this.filter = filter;
+        this.pythonFilter = true;
     }
 
     @Override
     public ConditionFilter copy() {
-        final ConditionFilter copy = new ConditionFilter(formula, outerToInnerNames);
+        final ConditionFilter copy = new ConditionFilter(formula, outerToInnerNames, formulaColumns, formulaVariables);
         onCopy(copy);
         if (initialized) {
             copy.filterKernelClassFuture = filterKernelClassFuture;
             copy.usedInputs = usedInputs;
             copy.classBody = classBody;
+            // The copy is a Python filter iff this one is; permitParallelization() consults the marker to decide
+            // whether the interpreter's threading model allows parallel evaluation.
+            copy.pythonFilter = pythonFilter;
             if (filterValidForCopy) {
                 copy.filter = filter;
             }
@@ -752,13 +825,49 @@ public class ConditionFilter extends AbstractConditionFilter {
     }
 
     @Override
-    public ConditionFilter renameFilter(Map<String, String> renames) {
-        return new ConditionFilter(formula, renames);
+    public Optional<WhereFilter> renamedFilter(Map<String, String> renames) {
+        if (!initialized) {
+            throw new IllegalStateException("Filter must be initialized to invoke renamedFilter: " + formula);
+        }
+        if (hasConstantArrayAccess()) {
+            // shifted columns read other rows of the table being filtered, so the filter stays after the view
+            return Optional.empty();
+        }
+        // renames maps the columns this filter reads to the table being filtered, and outerToInnerNames maps formula
+        // names to the columns this filter reads; compose the two into a map from formula names to the table being
+        // filtered. A formula name absent from outerToInnerNames reads the column of the same name, so renames
+        // applies to that formula name directly.
+        final Map<String, String> composed = new HashMap<>(renames);
+        // A formula name in outerToInnerNames follows outerToInnerNames first, then renames, and replaces any entry of
+        // renames under the same name: after a swap of A and B, formula name A reads column B, so the entry of renames
+        // for column A must not apply to formula name A.
+        outerToInnerNames.forEach((outerName, innerName) -> composed.put(outerName,
+                renames.getOrDefault(innerName, innerName)));
+        // the renamed filter may resolve as columns only the names this filter resolved as columns
+        final Set<String> resolvedColumns = new HashSet<>(usedColumns);
+        resolvedColumns.addAll(usedColumnArrays);
+        // the renamed filter reads the query-scope variables this filter read, with the values this filter read, even
+        // when initialized under another query scope
+        final Map<String, Object> readVariables = new HashMap<>();
+        for (final QueryScopeParam<?> param : params) {
+            readVariables.put(param.getName(), param.getValue());
+        }
+        return Optional.of(new ConditionFilter(formula, composed, Collections.unmodifiableSet(resolvedColumns),
+                Collections.unmodifiableMap(readVariables)));
     }
 
     @Override
     public boolean permitParallelization() {
-        // TODO (https://github.com/deephaven/deephaven-core/issues/4896): Assume statelessness by default.
-        return false;
+        // If we have a vectorizable Python function or any Python inputs, then we must check for free-threaded Python
+        // before using the default value of statelessness.
+        final boolean usesPython =
+                pythonFilter || usedInputs.stream().anyMatch(pp -> PyCallableWrapper.class.isAssignableFrom(pp.second)
+                        || PyObject.class.isAssignableFrom(pp.second));
+        if (usesPython) {
+            if (!PythonFreeThreadUtil.isPythonFreeThreaded()) {
+                return false;
+            }
+        }
+        return QueryTable.STATELESS_FILTERS_BY_DEFAULT;
     }
 }

@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.sources;
 
@@ -29,6 +29,14 @@ public interface InMemoryColumnSource {
      */
     default boolean isInMemory() {
         return true;
+    }
+
+    /**
+     * @param columnSource the column source to check
+     * @return true if {@code columnSource} is an {@link InMemoryColumnSource} that is entirely in memory
+     */
+    static boolean isInMemory(final ColumnSource<?> columnSource) {
+        return columnSource instanceof InMemoryColumnSource && ((InMemoryColumnSource) columnSource).isInMemory();
     }
 
     // We would like to use jdk.internal.util.ArraysSupport.MAX_ARRAY_LENGTH, but it is not exported

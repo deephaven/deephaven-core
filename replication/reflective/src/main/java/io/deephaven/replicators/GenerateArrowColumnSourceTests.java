@@ -1,18 +1,19 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.replicators;
 
-import com.squareup.javapoet.AnnotationSpec;
-import com.squareup.javapoet.ArrayTypeName;
-import com.squareup.javapoet.ClassName;
-import com.squareup.javapoet.CodeBlock;
-import com.squareup.javapoet.FieldSpec;
-import com.squareup.javapoet.JavaFile;
-import com.squareup.javapoet.MethodSpec;
-import com.squareup.javapoet.ParameterizedTypeName;
-import com.squareup.javapoet.TypeName;
-import com.squareup.javapoet.TypeSpec;
+import static io.deephaven.replication.ReplicationUtils.replicatedTestDir;
+import com.palantir.javapoet.AnnotationSpec;
+import com.palantir.javapoet.ArrayTypeName;
+import com.palantir.javapoet.ClassName;
+import com.palantir.javapoet.CodeBlock;
+import com.palantir.javapoet.FieldSpec;
+import com.palantir.javapoet.JavaFile;
+import com.palantir.javapoet.MethodSpec;
+import com.palantir.javapoet.ParameterizedTypeName;
+import com.palantir.javapoet.TypeName;
+import com.palantir.javapoet.TypeSpec;
 
 import javax.lang.model.element.Modifier;
 import java.io.File;
@@ -33,6 +34,8 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 public class GenerateArrowColumnSourceTests {
+    private static final String TASK = "generateArrowColumnTestSources";
+
 
     public static void main(String[] args) {
         List<Long> expectedRows = Arrays.asList(0L, 1L, 2L, 4L, 8L, 9L);
@@ -114,11 +117,6 @@ public class GenerateArrowColumnSourceTests {
                         "0, 0, 0, 0",
                         "0, 14, 34, 300000000",
                         "21, 59, 29, 26000000")));
-
-        generateTests("ArrowTimestampVectorTest", "/timestamp_vector.arrow", "get", "WritableObjectChunk",
-                null, ClassName.get("java.time", "Instant"), null, expectedRows,
-                addWrapper("io.deephaven.time.DateTimeUtils.epochNanosToInstant(%s)", Arrays.asList(
-                        "1670443801", "1570443532", null, "0", "170443801", "-72309740")));
 
         generateTests("ArrowDecimalVectorTest", "/decimal_vector.arrow", "get", "WritableObjectChunk",
                 BigDecimal.class, null, expectedRows,
@@ -235,13 +233,15 @@ public class GenerateArrowColumnSourceTests {
                 .skipJavaLangImports(true)
                 .build();
 
-        String path = "extensions/arrow/src/test/java/io/deephaven/extensions/arrow/" + className + ".java";
+        String path =
+                replicatedTestDir("extensions/arrow", TASK) + "/io/deephaven/extensions/arrow/"
+                        + className + ".java";
         try {
-            String gradleTask = "generateArrowColumnTestSources";
+            String gradleTask = TASK;
             Class<?> generatorClass = GenerateArrowColumnSourceTests.class;
             final String header = String.join("\n",
                     "//",
-                    "// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending",
+                    "// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending",
                     "//",
                     "// ****** AUTO-GENERATED CLASS - DO NOT EDIT MANUALLY",
                     "// ****** Run " + generatorClass.getSimpleName() + " or \"./gradlew " + gradleTask

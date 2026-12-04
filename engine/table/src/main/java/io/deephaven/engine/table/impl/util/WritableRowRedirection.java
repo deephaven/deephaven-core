@@ -1,17 +1,19 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.util;
 
-import gnu.trove.map.TLongLongMap;
 import io.deephaven.engine.rowset.RowSequence;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.rowset.RowSetShiftData;
+import io.deephaven.engine.rowset.TrackingRowSet;
 import io.deephaven.engine.table.ChunkSink;
 import io.deephaven.engine.rowset.chunkattributes.RowKeys;
 import io.deephaven.chunk.Chunk;
 import io.deephaven.chunk.LongChunk;
+import io.deephaven.engine.table.impl.util.hash.NullableLongLongMap;
 import io.deephaven.util.mutable.MutableInt;
+import it.unimi.dsi.fastutil.longs.Long2LongMap;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -96,7 +98,7 @@ public interface WritableRowRedirection extends RowRedirection, ChunkSink<RowKey
      */
     default void removeAllUnordered(final LongChunk<RowKeys> outerRowKeys) {
         for (int ii = 0; ii < outerRowKeys.size(); ++ii) {
-            removeVoid(get(ii));
+            removeVoid(outerRowKeys.get(ii));
         }
     }
 
@@ -171,18 +173,37 @@ public interface WritableRowRedirection extends RowRedirection, ChunkSink<RowKey
     }
 
     /**
+     * Release, at the end of this cycle, storage that holds only outer row keys absent from {@code outerRowSet}. The
+     * values of such row keys are unused after this cycle. An owner whose outer row keys are the rows of
+     * {@code outerRowSet} calls this at most once per cycle, for a cycle in which {@code outerRowSet} changed.
+     *
+     * <p>
+     * The default implementation does nothing.
+     * </p>
+     *
+     * @param removed the outer row keys removed from {@code outerRowSet} this cycle, in the pre-shift key space
+     * @param shifted the shifts applied to {@code outerRowSet} this cycle
+     * @param outerRowSet the outer row keys this redirection maps, whose previous value is the row set at the start of
+     *        this cycle
+     */
+    default void releaseVacatedStorage(
+            @NotNull final RowSet removed,
+            @NotNull final RowSetShiftData shifted,
+            @NotNull final TrackingRowSet outerRowSet) {}
+
+    /**
      * Factory for producing WritableRowRedirections and their components.
      */
     interface Factory {
-        TLongLongMap createUnderlyingMapWithCapacity(int initialCapacity);
+        NullableLongLongMap createUnderlyingMapWithCapacity(int initialCapacity);
 
         WritableRowRedirection createRowRedirection(int initialCapacity);
 
         /**
-         * @param map The initial {@link TLongLongMap} to use for backing the result WritableRowRedirection. Needs to
+         * @param map The initial {@link Long2LongMap} to use for backing the result WritableRowRedirection. Needs to
          *        have the same dynamic type as that returned by {@link #createUnderlyingMapWithCapacity(int)}.
          */
-        RowRedirection createRowRedirection(TLongLongMap map);
+        RowRedirection createRowRedirection(NullableLongLongMap map);
     }
 
     Factory FACTORY = new RowRedirectionLockFreeFactory();

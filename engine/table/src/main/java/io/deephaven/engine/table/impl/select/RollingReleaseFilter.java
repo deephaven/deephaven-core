@@ -1,10 +1,9 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.select;
 
 import io.deephaven.base.verify.Assert;
-import io.deephaven.engine.rowset.TrackingWritableRowSet;
 import io.deephaven.engine.rowset.WritableRowSet;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableDefinition;
@@ -65,8 +64,7 @@ public class RollingReleaseFilter
         }
 
         if (offset + workingSize <= fullSet.size()) {
-            final TrackingWritableRowSet sub =
-                    fullSet.subSetByPositionRange(offset, offset + workingSize).toTracking();
+            final WritableRowSet sub = fullSet.subSetByPositionRange(offset, offset + workingSize);
             sub.retain(selection);
             return sub;
         }
@@ -109,6 +107,12 @@ public class RollingReleaseFilter
 
     @Override
     public boolean isRefreshing() {
+        return true;
+    }
+
+    @Override
+    public boolean hasVirtualRowVariables() {
+        // releases a window, by position, of the rows that the where receives, as a filter on ii would
         return true;
     }
 

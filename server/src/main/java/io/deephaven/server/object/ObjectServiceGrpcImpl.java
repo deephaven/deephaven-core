@@ -1,25 +1,31 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.server.object;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.protobuf.ByteString;
 import com.google.rpc.Code;
-import io.deephaven.base.verify.Assert;
+import io.deephaven.auth.AuthContext;
+import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.liveness.LivenessScope;
 import io.deephaven.engine.liveness.LivenessScopeStack;
 import io.deephaven.engine.table.impl.perf.QueryPerformanceNugget;
 import io.deephaven.engine.table.impl.perf.QueryPerformanceRecorder;
 import io.deephaven.extensions.barrage.util.GrpcUtil;
+import io.deephaven.internal.log.LoggerFactory;
+import io.deephaven.io.logger.Logger;
 import io.deephaven.plugin.type.ObjectCommunicationException;
 import io.deephaven.plugin.type.ObjectType;
 import io.deephaven.plugin.type.ObjectTypeLookup;
 import io.deephaven.proto.backplane.grpc.*;
 import io.deephaven.proto.util.Exceptions;
+import io.deephaven.server.auth.AuthorizationProvider;
 import io.deephaven.server.grpc.GrpcErrorHelper;
 import io.deephaven.server.session.SessionService;
 import io.deephaven.server.session.SessionState;
 import io.deephaven.server.session.SessionState.ExportObject;
+import io.deephaven.server.session.TicketResolver;
 import io.deephaven.server.session.TicketRouter;
 import io.deephaven.util.SafeCloseable;
 import io.deephaven.util.function.ThrowingRunnable;
@@ -36,17 +42,26 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Queue;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 public class ObjectServiceGrpcImpl extends ObjectServiceGrpc.ObjectServiceImplBase {
+    private static final Logger log = LoggerFactory.getLogger(ObjectServiceGrpcImpl.class);
+
     private final SessionService sessionService;
     private final TicketRouter ticketRouter;
     private final ObjectTypeLookup objectTypeLookup;
     private final TypeLookup typeLookup;
     private final SessionService.ErrorTransformer errorTransformer;
+    private final TicketResolver.Authorization authorization;
+    private final PluginReferenceAuthorizationPolicy referenceAuthorizationPolicy;
+
+    /** ObjectType names that have already been warned about under the fail-closed policy; warn at most once each. */
+    private final Set<String> warnedUndeclaredPlugins = ConcurrentHashMap.newKeySet();
 
     @FunctionalInterface
     interface StreamOperation extends ThrowingRunnable<ObjectCommunicationException> {
@@ -55,16 +70,90 @@ public class ObjectServiceGrpcImpl extends ObjectServiceGrpc.ObjectServiceImplBa
     @Inject
     public ObjectServiceGrpcImpl(SessionService sessionService, TicketRouter ticketRouter,
             ObjectTypeLookup objectTypeLookup, TypeLookup typeLookup,
-            SessionService.ErrorTransformer errorTransformer) {
+            SessionService.ErrorTransformer errorTransformer, AuthorizationProvider authorizationProvider,
+            PluginReferenceAuthorizationPolicy referenceAuthorizationPolicy) {
         this.sessionService = Objects.requireNonNull(sessionService);
         this.ticketRouter = Objects.requireNonNull(ticketRouter);
         this.objectTypeLookup = Objects.requireNonNull(objectTypeLookup);
         this.typeLookup = Objects.requireNonNull(typeLookup);
         this.errorTransformer = Objects.requireNonNull(errorTransformer);
+        this.authorization = Objects.requireNonNull(authorizationProvider.getTicketResolverAuthorization());
+        this.referenceAuthorizationPolicy = Objects.requireNonNull(referenceAuthorizationPolicy);
     }
 
     private enum EnqueuedState {
         WAITING, RUNNING, CLOSED
+    }
+
+    /**
+     * Runs operations one at a time, in the order they were submitted, and roughly like
+     * {@code SerializingExecutor(directExecutor())} in that an operation is started on the thread that submits it. The
+     * distinction is that an operation may continue off-thread; it holds the dispatcher until it calls
+     * {@link #operationComplete()}, which releases the dispatcher and starts whatever is next.
+     */
+    @VisibleForTesting
+    static final class OperationDispatcher {
+        private final Queue<Runnable> operations = new ConcurrentLinkedQueue<>();
+        private final AtomicReference<EnqueuedState> runState = new AtomicReference<>(EnqueuedState.WAITING);
+
+        /**
+         * Submits an operation, starting it on the calling thread if no other operation holds the dispatcher.
+         */
+        void submit(final Runnable operation) {
+            operations.add(operation);
+            dispatch();
+            if (isClosed()) {
+                // close() may have cleared the queue before this operation landed; it will never be started, so
+                // discard it rather than retaining the work it holds
+                operations.clear();
+            }
+        }
+
+        /**
+         * Releases the dispatcher on behalf of the operation holding it and starts the next operation, if any.
+         */
+        void operationComplete() {
+            if (runState.compareAndSet(EnqueuedState.RUNNING, EnqueuedState.WAITING)) {
+                dispatch();
+            } // else we have been closed, and no further operations may be started
+        }
+
+        /**
+         * Prevents any further operations from being started and discards those that have not started yet.
+         */
+        void close() {
+            runState.set(EnqueuedState.CLOSED);
+            operations.clear();
+        }
+
+        boolean isClosed() {
+            return runState.get() == EnqueuedState.CLOSED;
+        }
+
+        private void dispatch() {
+            // More than one thread can arrive here at the same time, but only the one that passes the compareAndSet
+            // holds the dispatcher. Because only the holder polls, operations run one at a time and in order.
+            while (runState.compareAndSet(EnqueuedState.WAITING, EnqueuedState.RUNNING)) {
+                final Runnable next = operations.poll();
+                if (next != null) {
+                    // The dispatcher now belongs to this operation until it calls operationComplete()
+                    next.run();
+                    return;
+                }
+
+                // Nothing was queued after all, so release the dispatcher. A failed compareAndSet means we were closed
+                // while holding it, and no further operations may be started.
+                if (!runState.compareAndSet(EnqueuedState.RUNNING, EnqueuedState.WAITING)) {
+                    return;
+                }
+
+                // An operation may have been submitted between the poll and the release by a thread that saw us as
+                // RUNNING and therefore did not start it; loop so that it is not stranded.
+                if (operations.isEmpty()) {
+                    return;
+                }
+            }
+        }
     }
 
     private final class SendMessageObserver implements StreamObserver<StreamRequest> {
@@ -74,8 +163,7 @@ public class ObjectServiceGrpcImpl extends ObjectServiceGrpc.ObjectServiceImplBa
         private boolean seenConnect = false;
         private ObjectType.MessageStream messageStream;
 
-        private final Queue<EnqueuedStreamOperation> operations = new ConcurrentLinkedQueue<>();
-        private final AtomicReference<EnqueuedState> runState = new AtomicReference<>(EnqueuedState.WAITING);
+        private final OperationDispatcher dispatcher = new OperationDispatcher();
 
         class EnqueuedStreamOperation {
             private final StreamOperation wrapped;
@@ -91,22 +179,25 @@ public class ObjectServiceGrpcImpl extends ObjectServiceGrpc.ObjectServiceImplBa
 
             public void run() {
                 nonExport.submit(() -> {
-                    if (runState.get() == EnqueuedState.CLOSED) {
+                    if (dispatcher.isClosed()) {
                         return;
                     }
-                    // Run the specified work. Note that we're not concerned about exceptions, the stream will
-                    // be dead (via onError) and won't be used again.
+                    boolean succeeded = false;
                     try {
                         wrapped.run();
+                        succeeded = true;
                     } catch (ObjectCommunicationException e) {
                         throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
                                 "Error performing MessageStream operation");
+                    } finally {
+                        if (succeeded) {
+                            dispatcher.operationComplete();
+                        } else {
+                            // The stream is failing and will be torn down via onError; keep the dispatcher terminal
+                            // rather than starting the operations queued behind this one.
+                            dispatcher.close();
+                        }
                     }
-
-                    // Set state to WAITING if it is RUNNING so that any new work can race being added
-                    if (runState.compareAndSet(EnqueuedState.RUNNING, EnqueuedState.WAITING)) {
-                        doWork();
-                    } // else the stream should be ended and no more work done
                 });
             }
         }
@@ -143,7 +234,10 @@ public class ObjectServiceGrpcImpl extends ObjectServiceGrpc.ObjectServiceImplBa
                     final Object o = object.get();
                     final ObjectType objectType = getObjectTypeInstance(type, o);
 
-                    PluginMessageSender clientConnection = new PluginMessageSender(responseObserver, session);
+                    ObjectType.MessageStream clientConnection = new PluginMessageSender(responseObserver, session);
+                    if (shouldTransformReferences(objectType)) {
+                        clientConnection = new AuthorizingMessageStream(clientConnection, objectType.name());
+                    }
                     messageStream = objectType.clientConnection(o, clientConnection);
                 });
             } else if (request.hasData()) {
@@ -173,42 +267,20 @@ public class ObjectServiceGrpcImpl extends ObjectServiceGrpc.ObjectServiceImplBa
         }
 
         /**
-         * Helper to serialize incoming ObjectType messages. These methods are intended to roughly behave like
-         * SerializingExecutor(directExecutor()) in that only one can be running at a time, and will be started on the
-         * current thread, with the distinction that submitted work will continue off-thread and will signal when it is
-         * finished.
+         * Helper to serialize incoming ObjectType messages.
          *
          * @param dependencies other ExportObjects that must be resolve to perform the operation
          * @param operation the lambda to execute when it is our turn to run
          */
         private void runOrEnqueue(Collection<? extends ExportObject<?>> dependencies, StreamOperation operation) {
             // gRPC guarantees we can't race enqueuing
-            operations.add(new EnqueuedStreamOperation(dependencies, operation));
-            doWork();
-        }
-
-        private void doWork() {
-            // More than one thread (at most two) can arrive here at the same time, but only one will pass the
-            // compareAndSet
-            EnqueuedStreamOperation next = operations.peek();
-
-            // If we fail the null check, no work to do, leave state as WAITING (though if work was added right after
-            // peek(), that thread will make it into here and start). If we fail the state check, something else has
-            // already started work
-            if (next != null && runState.compareAndSet(EnqueuedState.WAITING, EnqueuedState.RUNNING)) {
-                // We successfully set state to running, and should remove the item we just peeked at
-                EnqueuedStreamOperation actualNext = operations.poll();
-                Assert.eq(next, "next", actualNext, "actualNext");
-
-                // Run the new item
-                next.run();
-            }
+            dispatcher.submit(new EnqueuedStreamOperation(dependencies, operation)::run);
         }
 
         @Override
         public void onError(final Throwable t) {
             // Avoid starting more work
-            runState.set(EnqueuedState.CLOSED);
+            dispatcher.close();
 
             // Safely inform the client that an error happened
             GrpcUtil.safelyError(responseObserver, errorTransformer.transform(t));
@@ -218,8 +290,6 @@ public class ObjectServiceGrpcImpl extends ObjectServiceGrpc.ObjectServiceImplBa
                 closeMessageStream();
             }
 
-            // Don't attempt to run additional work
-            operations.clear();
         }
 
         private void closeMessageStream() {
@@ -234,7 +304,7 @@ public class ObjectServiceGrpcImpl extends ObjectServiceGrpc.ObjectServiceImplBa
         public void onCompleted() {
             // Don't finalize until we've processed earlier messages
             runOrEnqueue(Collections.emptyList(), () -> {
-                runState.set(EnqueuedState.CLOSED);
+                dispatcher.close();
                 // Respond by closing the stream - note that closing here allows the server plugin to respond to earlier
                 // messages without error, but those responses will be ignored by the client.
                 GrpcUtil.safelyComplete(responseObserver);
@@ -302,7 +372,11 @@ public class ObjectServiceGrpcImpl extends ObjectServiceGrpc.ObjectServiceImplBa
                                 isClosed.set(true);
                             }
                         };
-                        PluginMessageSender connection = new PluginMessageSender(wrappedResponseObserver, session);
+                        ObjectType.MessageStream connection =
+                                new PluginMessageSender(wrappedResponseObserver, session);
+                        if (shouldTransformReferences(objectTypeInstance)) {
+                            connection = new AuthorizingMessageStream(connection, objectTypeInstance.name());
+                        }
                         objectTypeInstance.clientConnection(o, connection);
 
                         FetchObjectResponse message = singleResponse.get();
@@ -345,6 +419,40 @@ public class ObjectServiceGrpcImpl extends ObjectServiceGrpc.ObjectServiceImplBa
         return objectType;
     }
 
+    /**
+     * Determines whether the references a plugin exports through {@link ObjectType.MessageStream#onData} should be run
+     * through the authorization transform, applying the server's {@link PluginReferenceAuthorizationPolicy} to plugins
+     * that make no declaration. Under {@link PluginReferenceAuthorizationPolicy#FAIL_CLOSED fail-closed}, an undeclared
+     * plugin has its references transformed and a warning is logged prompting the plugin to declare its behavior.
+     *
+     * @param objectType the plugin
+     * @return true if the references should be transformed
+     */
+    private boolean shouldTransformReferences(ObjectType objectType) {
+        final ObjectType.AuthorizationExportBehavior behavior = objectType.authorizationExportBehavior();
+        switch (behavior) {
+            case TRANSFORM:
+                return true;
+            case MANUAL:
+                return false;
+            case UNSET:
+                if (referenceAuthorizationPolicy == PluginReferenceAuthorizationPolicy.FAIL_CLOSED) {
+                    if (warnedUndeclaredPlugins.add(objectType.name())) {
+                        log.warn().append("ObjectType '").append(objectType.name())
+                                .append("' does not declare an authorization export behavior; requiring transformation "
+                                        + "of its exported references under the fail-closed plugin reference "
+                                        + "authorization policy. The plugin should declare "
+                                        + "AuthorizationExportBehavior.TRANSFORM or MANUAL.")
+                                .endl();
+                    }
+                    return true;
+                }
+                return false;
+            default:
+                throw new IllegalStateException("Unexpected AuthorizationExportBehavior: " + behavior);
+        }
+    }
+
     private static void cleanup(Collection<ExportObject<?>> exports, Throwable t) {
         for (ExportObject<?> export : exports) {
             try {
@@ -352,6 +460,62 @@ public class ObjectServiceGrpcImpl extends ObjectServiceGrpc.ObjectServiceImplBa
             } catch (Throwable inner) {
                 t.addSuppressed(inner);
             }
+        }
+    }
+
+    private static class FailedAuthorization {
+        private final Object originalReference;
+        private final Exception exception;
+
+        FailedAuthorization(final Object originalReference, final Exception exception) {
+            this.originalReference = originalReference;
+            this.exception = exception;
+        }
+    }
+
+    /**
+     * Wraps a {@link ObjectType.MessageStream} and runs each reference passed to {@link #onData} through the
+     * authorization transform before delegating. Used when a plugin's references must be authorized by the server; if
+     * the transform denies access to a reference, then it resolves to a failure.
+     */
+    private final class AuthorizingMessageStream implements ObjectType.MessageStream {
+        private final ObjectType.MessageStream delegate;
+        private final String name;
+
+        AuthorizingMessageStream(ObjectType.MessageStream delegate, String name) {
+            this.delegate = delegate;
+            this.name = name;
+        }
+
+        @Override
+        public void onData(ByteBuffer payload, Object... references) throws ObjectCommunicationException {
+            final Object[] transformed = new Object[references.length];
+            for (int ii = 0; ii < references.length; ii++) {
+                Object reference = references[ii];
+                if (reference == null) {
+                    transformed[ii] = null;
+                    continue;
+                }
+
+                final Object authorized = authorization.transform(reference);
+                if (authorized == null) {
+                    final AuthContext authContext = ExecutionContext.getContext().getAuthContext();
+                    log.error().append("Plugin reference is not authorized for ").append(authContext)
+                            .append(": class=").append(reference.getClass().getCanonicalName())
+                            .append(", index=").append(ii).endl();
+                    transformed[ii] = new FailedAuthorization(reference, Exceptions.statusRuntimeException(
+                            Code.PERMISSION_DENIED,
+                            "Not authorized to access a reference returned by the " + name + " plugin"));
+                } else {
+                    transformed[ii] = authorized;
+                }
+            }
+            delegate.onData(payload, transformed);
+        }
+
+        @Override
+        public void onClose() {
+            delegate.onClose();
         }
     }
 
@@ -371,8 +535,22 @@ public class ObjectServiceGrpcImpl extends ObjectServiceGrpc.ObjectServiceImplBa
                 ServerData.Builder payload = ServerData.newBuilder().setPayload(ByteString.copyFrom(message));
 
                 for (Object reference : references) {
-                    final String type = typeLookup.type(reference).orElse(null);
-                    final ExportObject<?> exportObject = sessionState.newServerSideExport(reference);
+                    final String type;
+                    final ExportObject<?> exportObject;
+                    if (reference instanceof FailedAuthorization) {
+                        final FailedAuthorization failedAuthorization = (FailedAuthorization) reference;
+                        exportObject = sessionState.newFailedServerSideExport(failedAuthorization.exception);
+                        // We are purposefully leaking the type of the object the user cannot see. This makes the
+                        // error reporting useful in terms of seeing "Error: Not authorized to access a reference
+                        // returned by the plugin" in our UI. Without the type, we see "Error: Unsupported descriptor".
+                        type = typeLookup.type(failedAuthorization.originalReference).orElse(null);
+                    } else if (reference == null) {
+                        exportObject = sessionState.newServerSideExport(null);
+                        type = null;
+                    } else {
+                        exportObject = sessionState.newServerSideExport(reference);
+                        type = typeLookup.type(reference).orElse(null);
+                    }
                     exports.add(exportObject);
                     TypedTicket typedTicket = ticketForExport(exportObject, type);
                     payload.addExportedReferences(typedTicket);

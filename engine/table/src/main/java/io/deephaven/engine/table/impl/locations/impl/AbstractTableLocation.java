@@ -1,17 +1,25 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.locations.impl;
 
 import io.deephaven.base.verify.Require;
 import io.deephaven.engine.liveness.*;
 import io.deephaven.engine.table.BasicDataIndex;
+import io.deephaven.engine.table.ColumnSource;
+import io.deephaven.engine.table.impl.PushdownFilterContext;
+import io.deephaven.engine.table.impl.PushdownResult;
+import io.deephaven.engine.table.impl.select.WhereFilter;
+import io.deephaven.engine.table.impl.sources.regioned.RegionedPushdownAction;
+import io.deephaven.engine.table.impl.sources.regioned.RegionedPushdownFilterContext;
 import io.deephaven.engine.table.impl.util.FieldUtils;
+import io.deephaven.engine.table.impl.util.JobScheduler;
 import io.deephaven.engine.util.string.StringUtils;
 import io.deephaven.engine.table.impl.locations.*;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.hash.KeyedObjectHashMap;
 import io.deephaven.hash.KeyedObjectKey;
+import io.deephaven.util.SafeCloseable;
 import io.deephaven.util.annotations.InternalUseOnly;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -20,8 +28,12 @@ import javax.annotation.OverridingMethodsMustInvokeSuper;
 import java.lang.ref.SoftReference;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
+import java.util.function.Consumer;
+import java.util.function.LongConsumer;
+import java.util.stream.Collectors;
 
 /**
  * Partial TableLocation implementation for use by TableDataService implementations.
@@ -198,7 +210,7 @@ public abstract class AbstractTableLocation
      * Clear all column locations (usually because a truncated location was observed).
      */
     @SuppressWarnings("unused")
-    public final void clearColumnLocations() {
+    public void clearColumnLocations() {
         columnLocations.clear();
     }
 
@@ -217,6 +229,10 @@ public abstract class AbstractTableLocation
 
         private List<String> getColumns() {
             return columns;
+        }
+
+        private boolean cached() {
+            return indexReference != null && indexReference.get() != null;
         }
 
         private BasicDataIndex getDataIndex() {
@@ -241,6 +257,25 @@ public abstract class AbstractTableLocation
                 return localIndex;
             }
         }
+    }
+
+    protected boolean hasAnyCachedDataIndex() {
+        final KeyedObjectHashMap<List<String>, CachedDataIndex> localCachedDataIndexes = cachedDataIndexes;
+        return localCachedDataIndexes != null && !localCachedDataIndexes.isEmpty();
+    }
+
+    @Override
+    public boolean hasCachedDataIndex(@NotNull final String... columns) {
+        final List<String> columnNames = new ArrayList<>(columns.length);
+        Collections.addAll(columnNames, columns);
+        columnNames.sort(String::compareTo);
+
+        final KeyedObjectHashMap<List<String>, CachedDataIndex> localCachedDataIndexes =
+                FieldUtils.ensureField(this, CACHED_DATA_INDEXES_UPDATER, null,
+                        () -> new KeyedObjectHashMap<>(CACHED_DATA_INDEX_KEY));
+        final CachedDataIndex cachedDataIndex = localCachedDataIndexes.get(columnNames);
+
+        return cachedDataIndex != null && cachedDataIndex.cached();
     }
 
     @Override
@@ -269,6 +304,124 @@ public abstract class AbstractTableLocation
     @InternalUseOnly
     @Nullable
     public abstract BasicDataIndex loadDataIndex(@NotNull String... columns);
+
+    // ------------------------------------------------------------------------------------------------------------------
+    // PushdownFilterMatcher default implementation
+    // ------------------------------------------------------------------------------------------------------------------
+
+    @Override
+    public void estimatePushdownFilterCost(
+            final WhereFilter filter,
+            final RowSet selection,
+            final boolean usePrev,
+            final PushdownFilterContext context,
+            final JobScheduler jobScheduler,
+            final LongConsumer onComplete,
+            final Consumer<Exception> onError) {
+        if (selection.isEmpty()) {
+            // If the selection is empty, we can skip all pushdown filtering.
+            onComplete.accept(PushdownResult.UNSUPPORTED_ACTION_COST);
+            return;
+        }
+
+        final RegionedPushdownFilterContext filterCtx = (RegionedPushdownFilterContext) context;
+
+        // Generate a list of all the allowed actions, sorted by minimum cost.
+        final List<RegionedPushdownAction> sorted = supportedActions()
+                .stream()
+                .filter(action -> action.allows(this, null, filterCtx))
+                .sorted(Comparator.comparingLong(RegionedPushdownAction::filterCost))
+                .collect(Collectors.toList());
+
+        // If no modes are allowed, we can skip all pushdown filtering.
+        if (sorted.isEmpty()) {
+            onComplete.accept(PushdownResult.UNSUPPORTED_ACTION_COST);
+            return;
+        }
+
+        // Delegate to TableLocation to determine which of the supported actions applies to this particular location.
+        // The list is sorted by filterCost, so the first supported action is the minimum cost.
+        long minCost = PushdownResult.UNSUPPORTED_ACTION_COST;
+        try (final RegionedPushdownAction.EstimateContext estimateCtx = makeEstimateContext(filter, filterCtx)) {
+            for (final RegionedPushdownAction action : sorted) {
+                final long cost = estimatePushdownAction(action, filter, selection, usePrev, filterCtx, estimateCtx);
+                if (cost != PushdownResult.UNSUPPORTED_ACTION_COST) {
+                    minCost = cost;
+                    break;
+                }
+            }
+        } catch (final Exception e) {
+            onError.accept(e);
+            return;
+        }
+        onComplete.accept(minCost);
+    }
+
+    @Override
+    public void pushdownFilter(
+            final WhereFilter filter,
+            final RowSet selection,
+            final boolean usePrev,
+            final PushdownFilterContext context,
+            final long costCeiling,
+            final JobScheduler jobScheduler,
+            final Consumer<PushdownResult> onComplete,
+            final Consumer<Exception> onError) {
+        if (selection.isEmpty()) {
+            // If the selection is empty, we can skip all pushdown filtering.
+            onComplete.accept(PushdownResult.noneMatch(selection));
+            return;
+        }
+
+        final RegionedPushdownFilterContext filterCtx = (RegionedPushdownFilterContext) context;
+
+        // Generate a list of all the supported allowed actions, sorted by minimum cost.
+        final List<RegionedPushdownAction> sorted = supportedActions()
+                .stream()
+                .filter(action -> action.allows(this, null, filterCtx, costCeiling))
+                .sorted(Comparator.comparingLong(RegionedPushdownAction::filterCost))
+                .collect(Collectors.toList());
+
+        // If no modes are allowed, we can skip all pushdown filtering.
+        if (sorted.isEmpty()) {
+            onComplete.accept(PushdownResult.allMaybeMatch(selection));
+            return;
+        }
+
+        // Delegate to TableLocation and perform each supported action..
+        PushdownResult result = null;
+        try (final RegionedPushdownAction.ActionContext actionCtx = makeActionContext(filter, filterCtx)) {
+            // Initialize the pushdown result with the selection rowset as "maybe" rows
+            result = PushdownResult.allMaybeMatch(selection);
+            for (final RegionedPushdownAction action : sorted) {
+                // Each action's input is closed whether or not the action succeeds. Set result to null so it isn't
+                // closed twice on an exception.
+                final PushdownResult input = result;
+                result = null;
+                try (input) {
+                    result = performPushdownAction(action, filter, selection, input, usePrev, filterCtx, actionCtx);
+                }
+                if (result.maybeMatch().isEmpty()) {
+                    // No maybe rows remaining, so no reason to continue filtering.
+                    break;
+                }
+            }
+        } catch (final Exception e) {
+            SafeCloseable.closeAllDuringFailure(e, result);
+            onError.accept(e);
+            return;
+        }
+        // Return the final result
+        onComplete.accept(result);
+    }
+
+    @Override
+    public PushdownFilterContext makePushdownFilterContext(
+            final WhereFilter filter,
+            final List<ColumnSource<?>> filterSources) {
+        throw new UnsupportedOperationException(
+                "makePushdownFilterContext() not supported for AbstractTableLocation");
+    }
 
     // ------------------------------------------------------------------------------------------------------------------
     // Reference counting implementation

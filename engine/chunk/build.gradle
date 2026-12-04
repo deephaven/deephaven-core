@@ -1,6 +1,7 @@
 plugins {
     id 'java-library'
     id 'io.deephaven.project.register'
+    id 'io.deephaven.java-gwt-dependency'
 }
 
 description 'Engine Chunks: Array-like data structures for dense, efficient data movement'
@@ -9,11 +10,14 @@ dependencies {
     api project(':Util')
     api project(':codec-api:')
     implementation project(':Base')
+    implementation project(':Configuration')
+    implementation project(':engine-function')
 
+    testImplementation project(':base-test-utils')
     testImplementation libs.junit4
 
     testRuntimeOnly project(':log-to-slf4j')
-    testRuntimeOnly project(path: ':configs')
-    testRuntimeOnly project(path: ':test-configs')
+    testRuntimeOnly project(':configs')
+    testRuntimeOnly project(':test-configs')
     testRuntimeOnly libs.slf4j.simple
 }

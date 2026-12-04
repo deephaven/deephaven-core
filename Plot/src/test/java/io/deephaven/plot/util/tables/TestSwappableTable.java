@@ -1,12 +1,15 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.plot.util.tables;
 
-import io.deephaven.base.testing.BaseArrayTestCase;
+import org.junit.Test;
 
-public class TestSwappableTable extends BaseArrayTestCase {
+import static io.deephaven.base.testing.Asserts.assertEquals;
 
+public class TestSwappableTable {
+
+    @Test
     public void testSwappableTableOneClickMap() {
         // todo
     }

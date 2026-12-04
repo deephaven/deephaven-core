@@ -1,17 +1,17 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.extensions.barrage.table;
 
 import com.google.common.annotations.VisibleForTesting;
-import gnu.trove.list.TLongList;
-import gnu.trove.list.linked.TLongLinkedList;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.chunk.ChunkType;
 import io.deephaven.chunk.util.pools.ChunkPoolConstants;
 import io.deephaven.configuration.Configuration;
 import io.deephaven.engine.context.ExecutionContext;
+import io.deephaven.engine.table.impl.HasRefreshingSource;
 import io.deephaven.engine.table.impl.InstrumentedTableUpdateSource;
+import io.deephaven.engine.table.impl.perf.PerformanceEntry;
 import io.deephaven.engine.table.impl.sources.ZonedDateTimeArraySource;
 import io.deephaven.engine.table.impl.util.*;
 import io.deephaven.engine.updategraph.LogicalClock;
@@ -27,6 +27,7 @@ import io.deephaven.engine.table.impl.sources.WritableRedirectedColumnSource;
 import io.deephaven.engine.updategraph.*;
 import io.deephaven.extensions.barrage.BarragePerformanceLog;
 import io.deephaven.extensions.barrage.BarrageSubscriptionPerformanceLogger;
+import io.deephaven.extensions.barrage.BarrageSubscriptionPerformanceLogger.StatType;
 import io.deephaven.extensions.barrage.util.BarrageUtil;
 import io.deephaven.internal.log.LoggerFactory;
 import io.deephaven.io.log.LogEntry;
@@ -34,6 +35,8 @@ import io.deephaven.io.log.LogLevel;
 import io.deephaven.io.logger.Logger;
 import io.deephaven.time.DateTimeUtils;
 import io.deephaven.util.annotations.InternalUseOnly;
+import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
+import it.unimi.dsi.fastutil.longs.LongPriorityQueue;
 import org.HdrHistogram.Histogram;
 import org.apache.arrow.vector.types.pojo.ArrowType;
 import org.apache.arrow.vector.types.pojo.Field;
@@ -52,6 +55,7 @@ import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.function.Function;
 import java.util.function.LongConsumer;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 
 /**
  * A client side {@link Table} that mirrors an upstream/server side {@code Table}.
@@ -59,7 +63,7 @@ import java.util.function.Predicate;
  * <p>
  * Note that <b>viewport</b>s are defined in row positions of the upstream table.
  */
-public abstract class BarrageTable extends QueryTable implements BarrageMessage.Listener {
+public abstract class BarrageTable extends QueryTable implements BarrageMessage.Listener, HasRefreshingSource {
 
     public interface ViewportChangedCallback {
         /**
@@ -95,11 +99,15 @@ public abstract class BarrageTable extends QueryTable implements BarrageMessage.
     private final ScheduledExecutorService executorService;
 
     protected final Stats stats;
+    @Nullable
+    private final String channelName;
 
     /** the capacity that the destSources been set to */
     protected long capacity = 0;
     /** the reinterpreted destination writable sources */
     protected final WritableColumnSource<?>[] destSources;
+    /** The most rows {@link #ensureSourceCapacity()} has grown the subscribed columns' sources to hold. */
+    private long allocatedCapacity = 0;
 
     /**
      * The client and the server update asynchronously with respect to one another. The client requests a viewport, the
@@ -140,7 +148,7 @@ public abstract class BarrageTable extends QueryTable implements BarrageMessage.
             AtomicIntegerFieldUpdater.newUpdater(BarrageTable.class, "prevTrackingEnabled");
 
     private final List<Object> processedData;
-    private final TLongList processedStep;
+    private final LongPriorityQueue processedStep;
 
     private final SourceRefresher refresher;
 
@@ -151,7 +159,9 @@ public abstract class BarrageTable extends QueryTable implements BarrageMessage.
     @Nullable
     private ViewportChangedCallback viewportChangedCallback;
 
-    protected BarrageTable(final UpdateSourceRegistrar registrar,
+    protected BarrageTable(
+            @Nullable final String channelName,
+            final UpdateSourceRegistrar registrar,
             final NotificationQueue notificationQueue,
             @Nullable final ScheduledExecutorService executorService,
             final LinkedHashMap<String, ColumnSource<?>> columns,
@@ -159,6 +169,7 @@ public abstract class BarrageTable extends QueryTable implements BarrageMessage.
             final Map<String, Object> attributes,
             @Nullable final ViewportChangedCallback viewportChangedCallback) {
         super(RowSetFactory.empty().toTracking(), columns);
+        this.channelName = channelName;
         attributes.entrySet().stream()
                 .filter(e -> !e.getKey().equals(Table.SYSTEMIC_TABLE_ATTRIBUTE))
                 .forEach(e -> setAttribute(e.getKey(), e.getValue()));
@@ -187,7 +198,7 @@ public abstract class BarrageTable extends QueryTable implements BarrageMessage.
 
         if (DEBUG_ENABLED) {
             processedData = new LinkedList<>();
-            processedStep = new TLongLinkedList();
+            processedStep = new LongArrayFIFOQueue();
         } else {
             processedData = null;
             processedStep = null;
@@ -195,6 +206,11 @@ public abstract class BarrageTable extends QueryTable implements BarrageMessage.
 
         this.refresher = new SourceRefresher();
         this.viewportChangedCallback = viewportChangedCallback;
+    }
+
+    @Override
+    public String getDescription() {
+        return channelName == null ? super.getDescription() : getClass().getSimpleName() + "(" + channelName + ")";
     }
 
     /**
@@ -205,6 +221,11 @@ public abstract class BarrageTable extends QueryTable implements BarrageMessage.
     public void addSourceToRegistrar() {
         setRefreshing(true);
         registrar.addSource(refresher);
+    }
+
+    @Override
+    public @NotNull Stream<PerformanceEntry> sourceEntries() {
+        return Stream.of(refresher.getEntry());
     }
 
     abstract protected TableUpdate applyUpdates(ArrayDeque<BarrageMessage> localPendingUpdates);
@@ -310,6 +331,9 @@ public abstract class BarrageTable extends QueryTable implements BarrageMessage.
         serverColumns = finalColumns;
         serverReverseViewport = reverseViewport;
 
+        // a column subscribed for the first time needs storage for the rows this table already holds
+        ensureSourceCapacity();
+
         if (viewportChangedCallback == null) {
             return;
         }
@@ -328,6 +352,24 @@ public abstract class BarrageTable extends QueryTable implements BarrageMessage.
 
     protected boolean isSubscribedColumn(int i) {
         return serverColumns == null || serverColumns.get(i);
+    }
+
+    /**
+     * Grows the source of each subscribed column to hold {@link #capacity} rows, or more if a source was grown larger
+     * before. The source of a column that is not subscribed does not grow, as nothing is written to it: an array-backed
+     * source reads as null at every row past its capacity, so a column that has never been subscribed holds no values
+     * at all, and costs no storage.
+     */
+    protected void ensureSourceCapacity() {
+        allocatedCapacity = Math.max(allocatedCapacity, capacity);
+        if (allocatedCapacity == 0) {
+            return;
+        }
+        for (int ii = 0; ii < destSources.length; ++ii) {
+            if (isSubscribedColumn(ii)) {
+                destSources[ii].ensureCapacity(allocatedCapacity);
+            }
+        }
     }
 
     private synchronized void realRefresh() {
@@ -425,26 +467,27 @@ public abstract class BarrageTable extends QueryTable implements BarrageMessage.
     /**
      * Set up a replicated table from the given proxy, id and columns. This is intended for internal use only.
      *
-     *
+     * @param channelName a string representation of the channel for use in Performance Logs
      * @param executorService an executor service used to flush stats
      * @param schema the table schema
      * @param isFullSubscription whether this table is a full subscription
      * @param vpCallback a callback for viewport changes
-     *
      * @return a properly initialized {@link BarrageTable}
      */
     @InternalUseOnly
     public static BarrageTable make(
+            @Nullable final String channelName,
             @Nullable final ScheduledExecutorService executorService,
             @NotNull final BarrageUtil.ConvertedArrowSchema schema,
             final boolean isFullSubscription,
             @Nullable final ViewportChangedCallback vpCallback) {
         final UpdateGraph ug = ExecutionContext.getContext().getUpdateGraph();
-        return make(ug, ug, executorService, schema, isFullSubscription, vpCallback);
+        return make(channelName, ug, ug, executorService, schema, isFullSubscription, vpCallback);
     }
 
     @VisibleForTesting
     public static BarrageTable make(
+            @Nullable String channelName,
             final UpdateSourceRegistrar registrar,
             final NotificationQueue queue,
             @Nullable final ScheduledExecutorService executor,
@@ -464,7 +507,8 @@ public abstract class BarrageTable extends QueryTable implements BarrageMessage.
         if (getAttribute.test(Table.BLINK_TABLE_ATTRIBUTE)) {
             final LinkedHashMap<String, ColumnSource<?>> finalColumns = makeColumns(schema, writableSources);
             table = new BarrageBlinkTable(
-                    registrar, queue, executor, finalColumns, writableSources, schema.attributes, vpCallback);
+                    channelName, registrar, queue, executor, finalColumns, writableSources, schema.attributes,
+                    vpCallback);
         } else {
             final WritableRowRedirection rowRedirection;
             final boolean isFlat = getAttribute.test(BarrageUtil.TABLE_ATTRIBUTE_IS_FLAT);
@@ -477,7 +521,8 @@ public abstract class BarrageTable extends QueryTable implements BarrageMessage.
             final LinkedHashMap<String, ColumnSource<?>> finalColumns =
                     makeColumns(schema, writableSources, rowRedirection);
             table = new BarrageRedirectedTable(
-                    registrar, queue, executor, finalColumns, writableSources, rowRedirection, schema.attributes,
+                    channelName, registrar, queue, executor, finalColumns, writableSources, rowRedirection,
+                    schema.attributes,
                     isFlat, isFullSubscription, vpCallback);
         }
 
@@ -539,7 +584,11 @@ public abstract class BarrageTable extends QueryTable implements BarrageMessage.
             @NotNull final ColumnDefinition<?> column) {
         ZoneId bestZone = ZoneId.systemDefault();
         try {
-            final Field field = schema.arrowSchema.findField(column.getName());
+            Field field = schema.arrowSchema.findField(column.getName());
+            if (field.getType().getTypeID() == ArrowType.ArrowTypeID.RunEndEncoded) {
+                // the values child (child[1]) carries the column's type; run_ends (child[0]) is just an index
+                field = field.getChildren().get(1);
+            }
             if (field.getType().getTypeID() == ArrowType.ArrowTypeID.Timestamp) {
                 bestZone = ZoneId.of(((ArrowType.Timestamp) field.getType()).getTimezone());
             }
@@ -555,10 +604,10 @@ public abstract class BarrageTable extends QueryTable implements BarrageMessage.
         if (processedData.size() > 10) {
             final BarrageMessage msg = (BarrageMessage) processedData.remove(0);
             msg.close();
-            processedStep.remove(0);
+            processedStep.dequeueLong();
         }
         processedData.add(snapshotOrDelta.clone());
-        processedStep.add(getUpdateGraph().clock().currentStep());
+        processedStep.enqueue(getUpdateGraph().clock().currentStep());
     }
 
     protected boolean maybeEnablePrevTracking() {
@@ -651,9 +700,9 @@ public abstract class BarrageTable extends QueryTable implements BarrageMessage.
                     BarragePerformanceLog.getInstance().getSubscriptionLogger();
             // noinspection SynchronizationOnLocalVariableOrMethodParameter
             synchronized (logger) {
-                flush(now, logger, deserialize, "DeserializationMillis");
-                flush(now, logger, processUpdate, "ProcessUpdateMillis");
-                flush(now, logger, refresh, "RefreshMillis");
+                flush(now, logger, deserialize, StatType.DESERIALIZATION_NANOS);
+                flush(now, logger, processUpdate, StatType.PROCESS_UPDATE_NANOS);
+                flush(now, logger, refresh, StatType.REFRESH_NANOS);
             }
         }
 

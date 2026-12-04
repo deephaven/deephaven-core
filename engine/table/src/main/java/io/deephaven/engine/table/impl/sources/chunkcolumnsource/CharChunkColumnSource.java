@@ -1,12 +1,14 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.sources.chunkcolumnsource;
 
-import gnu.trove.list.array.TLongArrayList;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongArrays;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.chunk.attributes.Any;
 import io.deephaven.chunk.attributes.Values;
+import io.deephaven.chunk.util.pools.PoolableChunk;
 import io.deephaven.engine.table.ChunkSource;
 import io.deephaven.engine.table.impl.DefaultGetContext;
 import io.deephaven.engine.table.SharedContext;
@@ -15,7 +17,6 @@ import io.deephaven.engine.table.impl.ImmutableColumnSourceGetDefaults;
 import io.deephaven.chunk.*;
 import io.deephaven.engine.rowset.RowSequence;
 import io.deephaven.util.QueryConstants;
-import io.deephaven.util.SafeCloseable;
 import io.deephaven.util.mutable.MutableInt;
 import org.jetbrains.annotations.NotNull;
 
@@ -30,16 +31,16 @@ import java.util.ArrayList;
  */
 public class CharChunkColumnSource extends AbstractColumnSource<Character>
         implements ImmutableColumnSourceGetDefaults.ForChar, ChunkColumnSource<Character> {
-    private final ArrayList<WritableCharChunk<? extends Values>> data = new ArrayList<>();
-    private final TLongArrayList firstOffsetForData;
+    private final ArrayList<CharChunk<? extends Values>> data = new ArrayList<>();
+    private final LongArrayList firstOffsetForData;
     private long totalSize = 0;
 
     // region constructor
     public CharChunkColumnSource() {
-        this(new TLongArrayList());
+        this(new LongArrayList());
     }
 
-    protected CharChunkColumnSource(final TLongArrayList firstOffsetForData) {
+    protected CharChunkColumnSource(final LongArrayList firstOffsetForData) {
         super(Character.class);
         this.firstOffsetForData = firstOffsetForData;
     }
@@ -52,7 +53,7 @@ public class CharChunkColumnSource extends AbstractColumnSource<Character>
         }
 
         final int chunkIndex = getChunkIndex(rowKey);
-        final long offset = firstOffsetForData.getQuick(chunkIndex);
+        final long offset = firstOffsetForData.getLong(chunkIndex);
         return data.get(chunkIndex).get((int) (rowKey - offset));
     }
 
@@ -87,7 +88,7 @@ public class CharChunkColumnSource extends AbstractColumnSource<Character>
             final int firstChunk = getChunkIndex(firstKey);
             final int lastChunk = getChunkIndex(rowSequence.lastRowKey(), firstChunk);
             if (firstChunk == lastChunk) {
-                final int offset = (int) (firstKey - firstOffsetForData.get(firstChunk));
+                final int offset = (int) (firstKey - firstOffsetForData.getLong(firstChunk));
                 final int length = rowSequence.intSize();
                 final CharChunk<? extends Values> charChunk = data.get(firstChunk);
                 if (offset == 0 && length == charChunk.size()) {
@@ -107,7 +108,7 @@ public class CharChunkColumnSource extends AbstractColumnSource<Character>
         rowSequence.forAllRowKeyRanges((s, e) -> {
             while (s <= e) {
                 final int chunkIndex = getChunkIndex(s, searchStartChunkIndex.get());
-                final int offsetWithinChunk = (int) (s - firstOffsetForData.get(chunkIndex));
+                final int offsetWithinChunk = (int) (s - firstOffsetForData.getLong(chunkIndex));
                 Assert.geqZero(offsetWithinChunk, "offsetWithinChunk");
                 final CharChunk<? extends Values> charChunk = data.get(chunkIndex);
                 final int chunkSize = charChunk.size();
@@ -153,10 +154,11 @@ public class CharChunkColumnSource extends AbstractColumnSource<Character>
      */
 
     private int getChunkIndex(final long start, final int startChunk) {
-        if (start == firstOffsetForData.get(startChunk)) {
+        if (start == firstOffsetForData.getLong(startChunk)) {
             return startChunk;
         }
-        int index = firstOffsetForData.binarySearch(start, startChunk, firstOffsetForData.size());
+        int index =
+                LongArrays.binarySearch(firstOffsetForData.elements(), startChunk, firstOffsetForData.size(), start);
         if (index < 0) {
             index = -index - 2;
         }
@@ -170,7 +172,7 @@ public class CharChunkColumnSource extends AbstractColumnSource<Character>
      *
      * @param chunk the chunk of data to add
      */
-    public void addChunk(@NotNull final WritableCharChunk<? extends Values> chunk) {
+    public void addChunk(@NotNull final CharChunk<? extends Values> chunk) {
         Assert.gtZero(chunk.size(), "chunk.size()");
         data.add(chunk);
         if (data.size() > firstOffsetForData.size()) {
@@ -180,16 +182,18 @@ public class CharChunkColumnSource extends AbstractColumnSource<Character>
     }
 
     @Override
-    public void addChunk(@NotNull final WritableChunk<? extends Values> chunk) {
-        addChunk(chunk.asWritableCharChunk());
+    public void addChunk(@NotNull final Chunk<? extends Values> chunk) {
+        addChunk(chunk.asCharChunk());
     }
 
     @Override
-    public synchronized void clear() {
+    public synchronized void clear(final boolean closeChunks) {
         totalSize = 0;
-        data.forEach(SafeCloseable::close);
+        if (closeChunks) {
+            data.forEach(PoolableChunk::closeIfPoolable);
+        }
         data.clear();
-        firstOffsetForData.resetQuick();
+        firstOffsetForData.clear();
     }
 
     @Override

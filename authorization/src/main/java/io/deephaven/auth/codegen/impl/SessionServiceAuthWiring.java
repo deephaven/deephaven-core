@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.auth.codegen.impl;
 
@@ -30,10 +30,6 @@ public interface SessionServiceAuthWiring extends ServiceAuthWiring<SessionServi
                 ServerServiceDefinition.builder(service.getServiceDescriptor());
 
         serviceBuilder.addMethod(ServiceAuthWiring.intercept(
-                service, "NewSession", null, this::onMessageReceivedNewSession));
-        serviceBuilder.addMethod(ServiceAuthWiring.intercept(
-                service, "RefreshSessionToken", null, this::onMessageReceivedRefreshSessionToken));
-        serviceBuilder.addMethod(ServiceAuthWiring.intercept(
                 service, "CloseSession", null, this::onMessageReceivedCloseSession));
         serviceBuilder.addMethod(ServiceAuthWiring.intercept(
                 service, "Release", null, this::onMessageReceivedRelease));
@@ -50,22 +46,24 @@ public interface SessionServiceAuthWiring extends ServiceAuthWiring<SessionServi
     }
 
     /**
-     * Authorize a request to NewSession.
+     * Never called; the SessionService has no NewSession RPC.
      *
      * @param authContext the authentication context of the request
      * @param request the request to authorize
-     * @throws io.grpc.StatusRuntimeException if the user is not authorized to invoke NewSession
+     * @deprecated NewSession is no longer an RPC; implementations may remove their overrides
      */
-    void onMessageReceivedNewSession(AuthContext authContext, HandshakeRequest request);
+    @Deprecated(forRemoval = true)
+    default void onMessageReceivedNewSession(AuthContext authContext, HandshakeRequest request) {}
 
     /**
-     * Authorize a request to RefreshSessionToken.
+     * Never called; the SessionService has no RefreshSessionToken RPC.
      *
      * @param authContext the authentication context of the request
      * @param request the request to authorize
-     * @throws io.grpc.StatusRuntimeException if the user is not authorized to invoke RefreshSessionToken
+     * @deprecated RefreshSessionToken is no longer an RPC; implementations may remove their overrides
      */
-    void onMessageReceivedRefreshSessionToken(AuthContext authContext, HandshakeRequest request);
+    @Deprecated(forRemoval = true)
+    default void onMessageReceivedRefreshSessionToken(AuthContext authContext, HandshakeRequest request) {}
 
     /**
      * Authorize a request to CloseSession.
@@ -124,11 +122,6 @@ public interface SessionServiceAuthWiring extends ServiceAuthWiring<SessionServi
             TerminationNotificationRequest request);
 
     class AllowAll implements SessionServiceAuthWiring {
-        public void onMessageReceivedNewSession(AuthContext authContext, HandshakeRequest request) {}
-
-        public void onMessageReceivedRefreshSessionToken(AuthContext authContext,
-                HandshakeRequest request) {}
-
         public void onMessageReceivedCloseSession(AuthContext authContext, HandshakeRequest request) {}
 
         public void onMessageReceivedRelease(AuthContext authContext, ReleaseRequest request) {}
@@ -146,15 +139,6 @@ public interface SessionServiceAuthWiring extends ServiceAuthWiring<SessionServi
     }
 
     class DenyAll implements SessionServiceAuthWiring {
-        public void onMessageReceivedNewSession(AuthContext authContext, HandshakeRequest request) {
-            ServiceAuthWiring.operationNotAllowed();
-        }
-
-        public void onMessageReceivedRefreshSessionToken(AuthContext authContext,
-                HandshakeRequest request) {
-            ServiceAuthWiring.operationNotAllowed();
-        }
-
         public void onMessageReceivedCloseSession(AuthContext authContext, HandshakeRequest request) {
             ServiceAuthWiring.operationNotAllowed();
         }
@@ -185,19 +169,6 @@ public interface SessionServiceAuthWiring extends ServiceAuthWiring<SessionServi
 
     class TestUseOnly implements SessionServiceAuthWiring {
         public SessionServiceAuthWiring delegate;
-
-        public void onMessageReceivedNewSession(AuthContext authContext, HandshakeRequest request) {
-            if (delegate != null) {
-                delegate.onMessageReceivedNewSession(authContext, request);
-            }
-        }
-
-        public void onMessageReceivedRefreshSessionToken(AuthContext authContext,
-                HandshakeRequest request) {
-            if (delegate != null) {
-                delegate.onMessageReceivedRefreshSessionToken(authContext, request);
-            }
-        }
 
         public void onMessageReceivedCloseSession(AuthContext authContext, HandshakeRequest request) {
             if (delegate != null) {

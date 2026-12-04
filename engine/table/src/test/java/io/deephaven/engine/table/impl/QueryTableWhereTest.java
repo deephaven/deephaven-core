@@ -1,10 +1,14 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl;
 
+import com.google.common.collect.Lists;
+import it.unimi.dsi.fastutil.longs.LongList;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import io.deephaven.api.RawString;
 import io.deephaven.api.filter.Filter;
+import io.deephaven.base.FileUtils;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.chunk.*;
 import io.deephaven.chunk.attributes.Values;
@@ -12,55 +16,72 @@ import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.context.QueryScope;
 import io.deephaven.engine.exceptions.CancellationException;
 import io.deephaven.engine.exceptions.TableInitializationException;
+import io.deephaven.engine.liveness.LivenessScopeStack;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.rowset.RowSetFactory;
+import io.deephaven.engine.rowset.WritableRowSet;
 import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeys;
-import io.deephaven.engine.table.ShiftObliviousListener;
-import io.deephaven.engine.table.Table;
+import io.deephaven.engine.rowset.impl.WritableRowSetImpl;
+import io.deephaven.engine.table.*;
 import io.deephaven.engine.table.impl.chunkfilter.ChunkFilter;
 import io.deephaven.engine.table.impl.chunkfilter.IntRangeComparator;
 import io.deephaven.engine.table.impl.indexer.DataIndexer;
 import io.deephaven.engine.table.impl.select.*;
-import io.deephaven.engine.table.impl.sources.RowKeyColumnSource;
-import io.deephaven.engine.table.impl.sources.UnionRedirection;
+import io.deephaven.engine.table.impl.select.vectorchunkfilter.VectorComponentFilterWrapper;
+import io.deephaven.engine.table.impl.sources.*;
+import io.deephaven.engine.table.impl.util.JobScheduler;
 import io.deephaven.engine.table.impl.verify.TableAssertions;
-import io.deephaven.engine.table.vectors.ColumnVectors;
 import io.deephaven.engine.testutil.*;
 import io.deephaven.engine.testutil.QueryTableTestBase.TableComparator;
+import io.deephaven.engine.testutil.filters.ParallelizedRowSetCapturingFilter;
+import io.deephaven.engine.testutil.filters.RowSetCapturingFilter;
 import io.deephaven.engine.testutil.generator.*;
 import io.deephaven.engine.testutil.junit4.EngineCleanup;
-import io.deephaven.engine.util.PrintListener;
+import io.deephaven.engine.testutil.sources.IntTestSource;
 import io.deephaven.engine.util.TableTools;
 import io.deephaven.gui.table.filters.Condition;
 import io.deephaven.internal.log.LoggerFactory;
 import io.deephaven.io.logger.Logger;
+import io.deephaven.parquet.table.ParquetTools;
 import io.deephaven.time.DateTimeUtils;
 import io.deephaven.util.QueryConstants;
 import io.deephaven.util.SafeCloseable;
 import io.deephaven.util.annotations.ReflexiveUse;
 import io.deephaven.util.datastructures.CachingSupplier;
-import junit.framework.TestCase;
 import org.apache.commons.lang3.mutable.MutableBoolean;
 import org.apache.commons.lang3.mutable.MutableObject;
+import org.jetbrains.annotations.NotNull;
+import org.junit.After;
+import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 
+import java.io.File;
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.nio.file.Files;
 import java.time.Instant;
 import java.time.ZonedDateTime;
-import java.util.Collections;
-import java.util.Random;
+import java.util.*;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.function.IntUnaryOperator;
+import java.util.function.LongConsumer;
+import java.util.function.LongSupplier;
+import java.util.function.LongUnaryOperator;
+import java.util.function.UnaryOperator;
 import java.util.stream.IntStream;
 
 import static io.deephaven.engine.testutil.TstUtils.*;
 import static io.deephaven.engine.testutil.testcase.RefreshingTableTestCase.printTableUpdates;
 import static io.deephaven.engine.testutil.testcase.RefreshingTableTestCase.simulateShiftAwareStep;
 import static io.deephaven.engine.util.TableTools.*;
+import static io.deephaven.time.DateTimeUtils.parseInstant;
 import static org.junit.Assert.*;
 
 public abstract class QueryTableWhereTest {
@@ -68,6 +89,30 @@ public abstract class QueryTableWhereTest {
 
     @Rule
     public final EngineCleanup base = new EngineCleanup();
+
+    private boolean oldParallel;
+    private boolean oldDisable;
+    private int oldSegments;
+    private long oldSize;
+    private boolean oldUseDataIndex;
+
+    @Before
+    public void setUp() throws Exception {
+        oldParallel = QueryTable.FORCE_PARALLEL_WHERE;
+        oldDisable = QueryTable.DISABLE_PARALLEL_WHERE;
+        oldSegments = QueryTable.PARALLEL_WHERE_SEGMENTS;
+        oldSize = QueryTable.PARALLEL_WHERE_ROWS_PER_SEGMENT;
+        oldUseDataIndex = QueryTable.USE_DATA_INDEX_FOR_WHERE;
+    }
+
+    @After
+    public void tearDown() throws Exception {
+        QueryTable.FORCE_PARALLEL_WHERE = oldParallel;
+        QueryTable.DISABLE_PARALLEL_WHERE = oldDisable;
+        QueryTable.PARALLEL_WHERE_SEGMENTS = oldSegments;
+        QueryTable.PARALLEL_WHERE_ROWS_PER_SEGMENT = oldSize;
+        QueryTable.USE_DATA_INDEX_FOR_WHERE = oldUseDataIndex;
+    }
 
     @Test
     public void testWhere() {
@@ -143,6 +188,19 @@ public abstract class QueryTableWhereTest {
         assertEquals(base.removed, i());
         assertEquals(base.modified, i());
 
+    }
+
+    @Test
+    public void testFailedFilter() {
+        final Table input = TableTools.newTable(stringCol("Date", "2025-05-14", "2025-05-30", "2025-06-02"));
+        // This failed filter previously would double free a chunk. The double free Exception would have been
+        // suppresssed by the filter exception. The validation here is simply validating that the check() on the
+        // ReleaseTracker did not identify a double-free during execution.
+        final Exception e = assertThrows(Exception.class, () -> input.where("Date>= 2005"));
+        assertTrue(e.getMessage().contains(
+                "Error while initializing where([RangeFilter(Date greater than or equal to 2005)]): an exception occurred while performing the initial filter"));
+        assertTrue(e.getCause().getMessage()
+                .contains("java.lang.ClassCastException encountered in filter={ Date>= 2005 }"));
     }
 
     @Test
@@ -233,491 +291,6 @@ public abstract class QueryTableWhereTest {
     }
 
     @Test
-    public void testWhereInDependency() {
-        testWhereInDependencyInternal(false, false, true, true);
-        testWhereInDependencyInternal(false, false, true, false);
-        testWhereInDependencyInternal(false, false, false, true);
-        testWhereInDependencyInternal(false, false, false, false);
-    }
-
-    @Test
-    public void testWhereInDependencyIndexed() {
-        testWhereInDependencyInternal(true, false, true, true);
-        testWhereInDependencyInternal(true, false, true, false);
-        testWhereInDependencyInternal(true, false, false, true);
-        testWhereInDependencyInternal(true, false, false, false);
-
-        testWhereInDependencyInternal(false, true, true, true);
-        testWhereInDependencyInternal(false, true, true, false);
-        testWhereInDependencyInternal(false, true, false, true);
-        testWhereInDependencyInternal(false, true, false, false);
-
-        testWhereInDependencyInternal(true, true, true, true);
-        testWhereInDependencyInternal(true, true, true, false);
-        testWhereInDependencyInternal(true, true, false, true);
-        testWhereInDependencyInternal(true, true, false, false);
-    }
-
-    private void testWhereInDependencyInternal(
-            boolean filterIndexed,
-            boolean setIndexed,
-            boolean sourceRefreshing,
-            boolean setRefreshing) {
-
-        final QueryTable tableToFilter = sourceRefreshing
-                ? testRefreshingTable(i(10, 11, 12, 13, 14, 15).toTracking(), col("A", 1, 2, 3, 4, 5, 6),
-                        col("B", 2, 4, 6, 8, 10, 12), col("C", 'a', 'b', 'c', 'd', 'e', 'f'))
-                : testTable(i(10, 11, 12, 13, 14, 15).toTracking(), col("A", 1, 2, 3, 4, 5, 6),
-                        col("B", 2, 4, 6, 8, 10, 12), col("C", 'a', 'b', 'c', 'd', 'e', 'f'));
-        if (filterIndexed) {
-            DataIndexer.getOrCreateDataIndex(tableToFilter, "A");
-            DataIndexer.getOrCreateDataIndex(tableToFilter, "B");
-        }
-
-        final QueryTable setTable = setRefreshing
-                ? testRefreshingTable(i(100, 101, 102).toTracking(), col("A", 1, 2, 3), col("B", 2, 4, 6))
-                : testTable(i(100, 101, 102).toTracking(), col("A", 1, 2, 3), col("B", 2, 4, 6));
-        final Table setTable1 = setTable.where("A > 2");
-        final Table setTable2 = setTable.where("B > 6");
-        if (setIndexed) {
-            DataIndexer.getOrCreateDataIndex(setTable, "A");
-            DataIndexer.getOrCreateDataIndex(setTable, "B");
-
-            DataIndexer.getOrCreateDataIndex(setTable1, "A");
-            DataIndexer.getOrCreateDataIndex(setTable1, "B");
-
-            DataIndexer.getOrCreateDataIndex(setTable2, "A");
-            DataIndexer.getOrCreateDataIndex(setTable2, "B");
-        }
-
-        final DynamicWhereFilter dynamicFilter1 =
-                new DynamicWhereFilter((QueryTable) setTable1, true, MatchPairFactory.getExpressions("A"));
-        final DynamicWhereFilter dynamicFilter2 =
-                new DynamicWhereFilter((QueryTable) setTable2, true, MatchPairFactory.getExpressions("B"));
-
-        final WhereFilter composedFilter = DisjunctiveFilter.makeDisjunctiveFilter(dynamicFilter1, dynamicFilter2);
-        final Table composed = tableToFilter.where(composedFilter);
-
-        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
-        updateGraph.runWithinUnitTestCycle(() -> {
-            TestCase.assertTrue(dynamicFilter1.satisfied(updateGraph.clock().currentStep()));
-            TestCase.assertTrue(dynamicFilter2.satisfied(updateGraph.clock().currentStep()));
-            TestCase.assertTrue(composed.satisfied(updateGraph.clock().currentStep()));
-        });
-
-        if (setRefreshing) {
-            updateGraph.runWithinUnitTestCycle(() -> {
-                addToTable(setTable, i(103), col("A", 5), col("B", 8));
-                setTable.notifyListeners(i(103), i(), i());
-            });
-
-            TableTools.show(composed);
-
-            final Table expected =
-                    TableTools.newTable(intCol("A", 3, 4, 5), intCol("B", 6, 8, 10), charCol("C", 'c', 'd', 'e'));
-
-            assertTableEquals(composed, expected);
-        }
-    }
-
-    @Test
-    public void testWhereInOptimalIndexSelectionWithNoneAvailable() {
-        final Table lhs = emptyTable(10).update("Part=ii % 2 == 0 ? `Apple` : `Pie`", "Hello=ii", "Goodbye = `A`+ii");
-        DataIndexer.getOrCreateDataIndex(lhs, "Part");
-        final Table rhs = emptyTable(2).update("Hello=ii", "Goodbye = `A`+ii");
-        final Table result = lhs.whereIn(rhs, "Goodbye");
-        assertTableEquals(lhs.head(2), result);
-    }
-
-    @Test
-    public void testWhereDynamicIn() {
-        final QueryTable setTable = testRefreshingTable(i(2, 4, 6, 8).toTracking(), col("X", "A", "B", "C", "B"));
-        final QueryTable filteredTable = testRefreshingTable(i(1, 2, 3, 4, 5).toTracking(),
-                col("X", "A", "B", "C", "D", "E"));
-
-        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
-
-        final Table result = updateGraph.exclusiveLock().computeLocked(
-                () -> filteredTable.whereIn(setTable, "X"));
-        final Table resultInverse = updateGraph.exclusiveLock().computeLocked(
-                () -> filteredTable.whereNotIn(setTable, "X"));
-        show(result);
-        assertEquals(3, result.size());
-        assertArrayEquals(new String[] {"A", "B", "C"}, ColumnVectors.ofObject(result, "X", String.class).toArray());
-        assertEquals(2, resultInverse.size());
-        assertArrayEquals(new String[] {"D", "E"}, ColumnVectors.ofObject(resultInverse, "X", String.class).toArray());
-
-        updateGraph.runWithinUnitTestCycle(() -> {
-            addToTable(filteredTable, i(6), col("X", "A"));
-            filteredTable.notifyListeners(i(6), i(), i());
-        });
-        show(result);
-        assertEquals(4, result.size());
-        assertArrayEquals(new String[] {"A", "B", "C", "A"},
-                ColumnVectors.ofObject(result, "X", String.class).toArray());
-        assertEquals(2, resultInverse.size());
-        assertArrayEquals(new String[] {"D", "E"}, ColumnVectors.ofObject(resultInverse, "X", String.class).toArray());
-
-        updateGraph.runWithinUnitTestCycle(() -> {
-            addToTable(setTable, i(7), col("X", "D"));
-            setTable.notifyListeners(i(7), i(), i());
-        });
-        showWithRowSet(result);
-        assertEquals(5, result.size());
-        assertArrayEquals(new String[] {"A", "B", "C", "D", "A"},
-                ColumnVectors.ofObject(result, "X", String.class).toArray());
-        assertEquals(1, resultInverse.size());
-        assertArrayEquals(new String[] {"E"}, ColumnVectors.ofObject(resultInverse, "X", String.class).toArray());
-
-        // Real modification to set table, followed by spurious modification to set table
-        IntStream.range(0, 2).forEach(ri -> {
-            updateGraph.runWithinUnitTestCycle(() -> {
-                addToTable(setTable, i(7), col("X", "C"));
-                setTable.notifyListeners(i(), i(), i(7));
-            });
-            showWithRowSet(result);
-            assertEquals(4, result.size());
-            assertArrayEquals(new String[] {"A", "B", "C", "A"},
-                    ColumnVectors.ofObject(result, "X", String.class).toArray());
-            assertEquals(2, resultInverse.size());
-            assertArrayEquals(new String[] {"D", "E"},
-                    ColumnVectors.ofObject(resultInverse, "X", String.class).toArray());
-        });
-    }
-
-    @Test
-    public void testWhereDynamicInIncremental() {
-        testWhereDynamicIncrementalInternal(false, false, true, true);
-        testWhereDynamicIncrementalInternal(false, false, true, false);
-        testWhereDynamicIncrementalInternal(false, false, false, true);
-        testWhereDynamicIncrementalInternal(false, false, false, false);
-    }
-
-    @Test
-    public void testWhereDynamicInIncrementalIndexed() {
-        testWhereDynamicIncrementalInternal(true, false, true, true);
-        testWhereDynamicIncrementalInternal(true, false, true, false);
-        testWhereDynamicIncrementalInternal(true, false, false, true);
-        testWhereDynamicIncrementalInternal(true, false, false, false);
-
-        testWhereDynamicIncrementalInternal(false, true, true, true);
-        testWhereDynamicIncrementalInternal(false, true, true, false);
-        testWhereDynamicIncrementalInternal(false, true, false, true);
-        testWhereDynamicIncrementalInternal(false, true, false, false);
-
-        testWhereDynamicIncrementalInternal(true, true, true, true);
-        testWhereDynamicIncrementalInternal(true, true, true, false);
-        testWhereDynamicIncrementalInternal(true, true, false, true);
-        testWhereDynamicIncrementalInternal(true, true, false, false);
-    }
-
-    private static void testWhereDynamicIncrementalInternal(
-            boolean filterIndexed,
-            boolean setIndexed,
-            boolean sourceRefreshing,
-            boolean setRefreshing) {
-        final ColumnInfo<?, ?>[] setInfo;
-        final ColumnInfo<?, ?>[] filteredInfo;
-
-        final int setSize = 100;
-        final int filteredSize = 5000;
-        final Random random = new Random(0);
-
-        final String[] columnNames =
-                new String[] {"Sym", "intCol", "doubleCol", "charCol", "byteCol", "floatCol", "longCol", "shortCol"};
-
-        final QueryTable setTable = getTable(setRefreshing, setSize, random, setInfo = initColumnInfos(
-                columnNames,
-                new SetGenerator<>("aa", "bb"),
-                new IntGenerator(0, 10),
-                new DoubleGenerator(0, 100),
-                new SetGenerator<>('a', 'b', 'c', 'd', 'e', 'f'),
-                new ByteGenerator((byte) 0, (byte) 64),
-                new SetGenerator<>(1.0f, 2.0f, 3.3f, null),
-                new LongGenerator(0, 1000),
-                new ShortGenerator((short) 500, (short) 600)));
-        if (setIndexed) {
-            // Add an index on every column but "doubleCol"
-            for (final String columnName : columnNames) {
-                if (!columnName.equals("doubleCol")) {
-                    DataIndexer.getOrCreateDataIndex(setTable, columnName);
-                }
-            }
-            // Add the multi-column index for "Sym", "intCol"
-            DataIndexer.getOrCreateDataIndex(setTable, "Sym", "intCol");
-        }
-
-        final QueryTable filteredTable = getTable(sourceRefreshing, filteredSize, random,
-                filteredInfo = initColumnInfos(
-                        columnNames,
-                        new SetGenerator<>("aa", "bb", "cc", "dd"),
-                        new IntGenerator(0, 20),
-                        new DoubleGenerator(0, 100),
-                        new CharGenerator('a', 'z'),
-                        new ByteGenerator((byte) 0, (byte) 127),
-                        new SetGenerator<>(1.0f, 2.0f, 3.3f, null, 4.4f, 5.5f, 6.6f),
-                        new LongGenerator(1500, 2500),
-                        new ShortGenerator((short) 400, (short) 700)));
-
-        if (filterIndexed) {
-            // Add an index on every column but "doubleCol"
-            for (final String columnName : columnNames) {
-                if (!columnName.equals("doubleCol")) {
-                    DataIndexer.getOrCreateDataIndex(filteredTable, columnName);
-                }
-            }
-            // Add the multi-column index for "Sym", "intCol"
-            DataIndexer.getOrCreateDataIndex(filteredTable, "Sym", "intCol");
-        }
-
-        final EvalNugget[] en = new EvalNugget[] {
-                EvalNugget.from(() -> filteredTable.whereIn(setTable, "Sym")),
-                EvalNugget.from(() -> filteredTable.whereNotIn(setTable, "Sym")),
-                EvalNugget.from(() -> filteredTable.whereIn(setTable, "Sym", "intCol")),
-                EvalNugget.from(() -> filteredTable.whereIn(setTable, "intCol", "Sym")),
-                EvalNugget.from(() -> filteredTable.whereIn(setTable, "charCol")),
-                EvalNugget.from(() -> filteredTable.whereIn(setTable, "byteCol")),
-                EvalNugget.from(() -> filteredTable.whereIn(setTable, "shortCol")),
-                EvalNugget.from(() -> filteredTable.whereIn(setTable, "intCol")),
-                EvalNugget.from(() -> filteredTable.whereIn(setTable, "longCol")),
-                EvalNugget.from(() -> filteredTable.whereIn(setTable, "floatCol")),
-                EvalNugget.from(() -> filteredTable.whereNotIn(setTable, "Sym", "intCol")),
-                EvalNugget.from(() -> filteredTable.whereNotIn(setTable, "intCol", "Sym")),
-                EvalNugget.from(() -> filteredTable.whereNotIn(setTable, "charCol")),
-                EvalNugget.from(() -> filteredTable.whereNotIn(setTable, "byteCol")),
-                EvalNugget.from(() -> filteredTable.whereNotIn(setTable, "shortCol")),
-                EvalNugget.from(() -> filteredTable.whereNotIn(setTable, "intCol")),
-                EvalNugget.from(() -> filteredTable.whereNotIn(setTable, "longCol")),
-                EvalNugget.from(() -> filteredTable.whereNotIn(setTable, "floatCol")),
-        };
-
-        validate(en);
-
-        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
-        for (int step = 0; step < 100; step++) {
-            final boolean modSet = random.nextInt(10) < 1;
-            final boolean modFiltered = random.nextBoolean();
-
-            if (setRefreshing) {
-                updateGraph.runWithinUnitTestCycle(() -> {
-                    if (modSet) {
-                        GenerateTableUpdates.generateShiftAwareTableUpdates(GenerateTableUpdates.DEFAULT_PROFILE,
-                                setSize, random, setTable, setInfo);
-                    }
-                });
-                validate(en);
-            }
-
-            if (sourceRefreshing) {
-                updateGraph.runWithinUnitTestCycle(() -> {
-                    if (modFiltered) {
-                        GenerateTableUpdates.generateShiftAwareTableUpdates(GenerateTableUpdates.DEFAULT_PROFILE,
-                                filteredSize, random, filteredTable, filteredInfo);
-                    }
-                });
-                validate(en);
-            }
-        }
-    }
-
-    @Test
-    public void testWhereInDynamicPartial() {
-        testWhereInDynamicPartialIndexedInternal(true);
-        testWhereInDynamicPartialIndexedInternal(false);
-    }
-
-    private void testWhereInDynamicPartialIndexedInternal(final boolean setRefreshing) {
-        final ColumnInfo<?, ?>[] setInfo;
-        final ColumnInfo<?, ?>[] filteredInfo;
-
-        final int setSize = 100;
-        final int filteredSize = 5000;
-        final Random random = new Random(0);
-
-        final String[] columnNames =
-                new String[] {"Sym", "intCol", "doubleCol", "charCol", "byteCol", "floatCol", "longCol", "shortCol"};
-
-        final QueryTable setTable = getTable(setRefreshing, setSize, random, setInfo = initColumnInfos(
-                columnNames,
-                new SetGenerator<>("aa", "bb"),
-                new IntGenerator(0, 10),
-                new DoubleGenerator(0, 100),
-                new SetGenerator<>('a', 'b', 'c', 'd', 'e', 'f'),
-                new ByteGenerator((byte) 0, (byte) 64),
-                new SetGenerator<>(1.0f, 2.0f, 3.3f, null),
-                new LongGenerator(0, 1000),
-                new ShortGenerator((short) 500, (short) 600)));
-
-        final QueryTable filteredTable = getTable(filteredSize, random, filteredInfo = initColumnInfos(
-                columnNames,
-                new SetGenerator<>("aa", "bb", "cc", "dd"),
-                new IntGenerator(0, 20),
-                new DoubleGenerator(0, 100),
-                new CharGenerator('a', 'z'),
-                new ByteGenerator((byte) 0, (byte) 127),
-                new SetGenerator<>(1.0f, 2.0f, 3.3f, null, 4.4f, 5.5f, 6.6f),
-                new LongGenerator(1500, 2500),
-                new ShortGenerator((short) 400, (short) 700)));
-
-        DataIndexer.getOrCreateDataIndex(filteredTable, "Sym");
-        DataIndexer.getOrCreateDataIndex(filteredTable, "Sym", "charCol");
-        DataIndexer.getOrCreateDataIndex(filteredTable, "Sym", "charCol", "longCol");
-        DataIndexer.getOrCreateDataIndex(filteredTable, "Sym", "charCol", "longCol", "shortCol");
-
-        final EvalNugget[] en = new EvalNugget[] {
-                EvalNugget.from(() -> filteredTable.whereIn(setTable, "Sym", "intCol")),
-                EvalNugget.from(() -> filteredTable.whereNotIn(setTable, "Sym", "intCol")),
-
-                EvalNugget.from(() -> filteredTable.whereIn(setTable, "intCol", "Sym")),
-                EvalNugget.from(() -> filteredTable.whereNotIn(setTable, "intCol", "Sym")),
-
-                EvalNugget.from(() -> filteredTable.whereIn(setTable, "Sym", "charCol", "intCol")),
-                EvalNugget.from(() -> filteredTable.whereNotIn(setTable, "Sym", "charCol", "intCol")),
-
-                EvalNugget.from(() -> filteredTable.whereIn(setTable, "intCol", "charCol", "Sym")),
-                EvalNugget.from(() -> filteredTable.whereNotIn(setTable, "intCol", "charCol", "Sym")),
-
-                EvalNugget.from(() -> filteredTable.whereIn(setTable, "Sym", "charCol", "longCol", "byteCol")),
-                EvalNugget.from(() -> filteredTable.whereNotIn(setTable, "Sym", "charCol", "longCol", "byteCol")),
-
-                EvalNugget.from(() -> filteredTable.whereIn(setTable, "charCol", "Sym", "byteCol", "longCol")),
-                EvalNugget.from(() -> filteredTable.whereNotIn(setTable, "charCol", "Sym", "byteCol", "longCol")),
-
-                EvalNugget.from(
-                        () -> filteredTable.whereIn(setTable, "Sym", "charCol", "longCol", "shortCol", "byteCol")),
-                EvalNugget.from(
-                        () -> filteredTable.whereNotIn(setTable, "Sym", "charCol", "longCol", "shortCol", "byteCol")),
-
-                EvalNugget.from(
-                        () -> filteredTable.whereIn(setTable, "charCol", "Sym", "byteCol", "longCol", "shortCol")),
-                EvalNugget.from(
-                        () -> filteredTable.whereNotIn(setTable, "charCol", "Sym", "byteCol", "longCol", "shortCol")),
-
-        };
-
-        validate(en);
-
-        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
-        for (int step = 0; step < 100; step++) {
-            final boolean modSet = random.nextInt(10) < 1;
-            final boolean modFiltered = random.nextBoolean();
-
-            if (setRefreshing) {
-                updateGraph.runWithinUnitTestCycle(() -> {
-                    if (modSet) {
-                        GenerateTableUpdates.generateShiftAwareTableUpdates(GenerateTableUpdates.DEFAULT_PROFILE,
-                                setSize, random, setTable, setInfo);
-                    }
-                });
-                validate(en);
-            }
-
-            updateGraph.runWithinUnitTestCycle(() -> {
-                if (modFiltered) {
-                    GenerateTableUpdates.generateShiftAwareTableUpdates(GenerateTableUpdates.DEFAULT_PROFILE,
-                            filteredSize, random, filteredTable, filteredInfo);
-                }
-            });
-            validate(en);
-        }
-    }
-
-    @Test
-    public void testWhereRefresh() {
-        final Table t1 = TableTools.newTable(col("A", "b", "c", "d"));
-        assertFalse(t1.isRefreshing());
-        final Table t2 = ExecutionContext.getContext().getUpdateGraph().exclusiveLock()
-                .computeLocked(() -> t1.where("A in `b`"));
-        assertFalse(t2.isRefreshing());
-        final Table t3 =
-                ExecutionContext.getContext().getUpdateGraph().exclusiveLock().computeLocked(() -> t1.whereIn(t1, "A"));
-        assertFalse(t3.isRefreshing());
-
-        final Random random = new Random(0);
-        final QueryTable t4 = getTable(10, random, initColumnInfos(new String[] {"B"}, new SetGenerator<>("a", "b")));
-        assertTrue(t4.isRefreshing());
-        final Table t5 = ExecutionContext.getContext().getUpdateGraph().exclusiveLock()
-                .computeLocked(() -> t4.where("B in `b`"));
-        assertTrue(t5.isRefreshing());
-        final Table t6 = ExecutionContext.getContext().getUpdateGraph().exclusiveLock()
-                .computeLocked(() -> t4.whereIn(t1, "B=A"));
-        assertTrue(t6.isRefreshing());
-
-        final Table t7 = ExecutionContext.getContext().getUpdateGraph().exclusiveLock()
-                .computeLocked(() -> t1.whereIn(t4, "A=B"));
-        assertTrue(t7.isRefreshing());
-    }
-
-    @Test
-    public void testWhereInDiamond() {
-        final ColumnInfo<?, ?>[] filteredInfo;
-
-        final int size = 500;
-        final Random random = new Random(0);
-
-        final QueryTable table = getTable(size, random,
-                filteredInfo = initColumnInfos(new String[] {"Sym", "intCol", "intCol2"},
-                        new SetGenerator<>("aa", "bb", "bc", "cc", "dd", "ee", "ff", "gg", "hh", "ii"),
-                        new IntGenerator(0, 100),
-                        new IntGenerator(0, 100)));
-
-        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
-        final EvalNugget[] en = new EvalNugget[] {
-                EvalNugget.from(() -> updateGraph.exclusiveLock().computeLocked(
-                        () -> table.whereIn(table.where("intCol % 25 == 0"), "intCol2=intCol"))),
-        };
-
-        try {
-            for (int step = 0; step < 1000; step++) {
-                updateGraph.runWithinUnitTestCycle(() -> GenerateTableUpdates.generateShiftAwareTableUpdates(
-                        GenerateTableUpdates.DEFAULT_PROFILE, size, random, table, filteredInfo));
-                validate(en);
-            }
-        } catch (Exception e) {
-            TestCase.fail(e.getClass().getName() + ": " + e.getMessage());
-        }
-    }
-
-    @Test
-    public void testWhereInDiamond2() {
-        final QueryTable table = testRefreshingTable(i(1, 2, 3).toTracking(), col("x", 1, 2, 3), col("y", 2, 4, 6));
-        final Table setTable = table.where("x % 2 == 0").dropColumns("y");
-        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
-        final Table filteredTable = updateGraph.exclusiveLock().computeLocked(
-                () -> table.whereIn(setTable, "y=x"));
-
-        TableTools.show(filteredTable);
-
-        updateGraph.runWithinUnitTestCycle(() -> {
-            addToTable(table, i(4), col("x", 4), col("y", 8));
-            table.notifyListeners(i(4), i(), i());
-        });
-
-        TableTools.show(setTable);
-        TableTools.show(filteredTable);
-    }
-
-    @Test
-    public void testWhereNotInEmpty() {
-        final Table x = newTable(intCol("X", 1, 2, 3));
-        final Table emptyX = newTable(intCol("X"));
-        final Table xWhereNotIn = x.whereNotIn(emptyX, "X");
-        assertTableEquals(x, xWhereNotIn);
-
-        final int[] emptyArray = new int[0];
-        QueryScope.addParam("emptyArray", emptyArray);
-        final Table expressionNot = x.where("X not in emptyArray");
-        assertTableEquals(x, expressionNot);
-
-        final Table xWhereIn = x.whereIn(emptyX, "X");
-        assertTableEquals(emptyX, xWhereIn);
-
-        final Table expressionIn = x.where("X in emptyArray");
-        assertTableEquals(emptyX, expressionIn);
-        QueryScope.addParam("emptyArray", null);
-    }
-
-    @Test
     public void testWhereOneOfIncremental() {
 
         final ColumnInfo<?, ?>[] filteredInfo;
@@ -757,7 +330,7 @@ public abstract class QueryTableWhereTest {
                 validate(en);
             }
         } catch (Exception e) {
-            TestCase.fail(e.getMessage());
+            fail(e.getMessage());
         }
     }
 
@@ -811,10 +384,9 @@ public abstract class QueryTableWhereTest {
         final EvalNugget[] en = new EvalNugget[] {
                 EvalNugget.from(() -> filteredTable.where("boolCol")),
                 EvalNugget.from(() -> filteredTable.where("!boolCol")),
-                EvalNugget.from(() -> SparseSelect.sparseSelect(filteredTable).where("boolCol")),
-                EvalNugget.from(() -> SparseSelect.sparseSelect(filteredTable).sort("Sentinel").where("boolCol")),
-                EvalNugget.from(
-                        () -> SparseSelect.sparseSelect(filteredTable).sort("Sentinel").reverse().where("boolCol")),
+                EvalNugget.from(() -> filteredTable.select().where("boolCol")),
+                EvalNugget.from(() -> filteredTable.select().sort("Sentinel").where("boolCol")),
+                EvalNugget.from(() -> filteredTable.select().sort("Sentinel").reverse().where("boolCol")),
                 EvalNugget.from(() -> filteredTable.updateView("boolCol2=!!boolCol").where("boolCol2")),
         };
 
@@ -853,15 +425,26 @@ public abstract class QueryTableWhereTest {
     }
 
     private static class TestChunkFilter implements ChunkFilter {
-        final CountDownLatch latch = new CountDownLatch(1);
         final ChunkFilter actualFilter;
-        final long sleepDurationNanos;
+        /** The invocation, counting from one, that interrupts the filtering thread; zero never interrupts. */
+        final long interruptAtInvocation;
         long invokes;
         long invokedValues;
 
-        private TestChunkFilter(ChunkFilter actualFilter, long sleepDurationNanos) {
+        private TestChunkFilter(ChunkFilter actualFilter) {
+            this(actualFilter, 0);
+        }
+
+        private TestChunkFilter(ChunkFilter actualFilter, long interruptAtInvocation) {
             this.actualFilter = actualFilter;
-            this.sleepDurationNanos = sleepDurationNanos;
+            this.interruptAtInvocation = interruptAtInvocation;
+        }
+
+        private void beforeFilter(final int size) {
+            if (++invokes == interruptAtInvocation) {
+                Thread.currentThread().interrupt();
+            }
+            invokedValues += size;
         }
 
         @Override
@@ -869,17 +452,7 @@ public abstract class QueryTableWhereTest {
                 final Chunk<? extends Values> values,
                 final LongChunk<OrderedRowKeys> keys,
                 final WritableLongChunk<OrderedRowKeys> results) {
-            if (++invokes == 1) {
-                latch.countDown();
-            }
-            invokedValues += values.size();
-            if (sleepDurationNanos > 0) {
-                long nanos = sleepDurationNanos * values.size();
-                final long start = System.nanoTime();
-                final long end = start + nanos;
-                // noinspection StatementWithEmptyBody
-                while (System.nanoTime() < end);
-            }
+            beforeFilter(values.size());
             actualFilter.filter(values, keys, results);
         }
 
@@ -887,17 +460,7 @@ public abstract class QueryTableWhereTest {
         public int filter(
                 final Chunk<? extends Values> values,
                 final WritableBooleanChunk<Values> results) {
-            if (++invokes == 1) {
-                latch.countDown();
-            }
-            invokedValues += values.size();
-            if (sleepDurationNanos > 0) {
-                long nanos = sleepDurationNanos * values.size();
-                final long timeStart = System.nanoTime();
-                final long timeEnd = timeStart + nanos;
-                // noinspection StatementWithEmptyBody
-                while (System.nanoTime() < timeEnd);
-            }
+            beforeFilter(values.size());
             return actualFilter.filter(values, results);
         }
 
@@ -905,17 +468,7 @@ public abstract class QueryTableWhereTest {
         public int filterAnd(
                 final Chunk<? extends Values> values,
                 final WritableBooleanChunk<Values> results) {
-            if (++invokes == 1) {
-                latch.countDown();
-            }
-            invokedValues += values.size();
-            if (sleepDurationNanos > 0) {
-                long nanos = sleepDurationNanos * values.size();
-                final long timeStart = System.nanoTime();
-                final long timeEnd = timeStart + nanos;
-                // noinspection StatementWithEmptyBody
-                while (System.nanoTime() < timeEnd);
-            }
+            beforeFilter(values.size());
             return actualFilter.filterAnd(values, results);
         }
 
@@ -953,7 +506,9 @@ public abstract class QueryTableWhereTest {
         final Thread t = new Thread(() -> {
             final long start1 = System.currentTimeMillis();
             try (final SafeCloseable ignored = executionContext.open()) {
-                tableToFilter.where("slowCounter.applyAsInt(X) % 2 == 0", "fastCounter.applyAsInt(X) % 3 == 0");
+                tableToFilter.where(Filter.and(
+                        RawString.of("slowCounter.applyAsInt(X) % 2 == 0").withSerial(),
+                        RawString.of("fastCounter.applyAsInt(X) % 3 == 0").withSerial()));
             } catch (Exception e) {
                 log.error().append("extra thread caught ").append(e).endl();
                 caught.setValue(e);
@@ -1010,58 +565,91 @@ public abstract class QueryTableWhereTest {
     @Test
     public void testChunkFilterInterruption() {
         final Table tableToFilter = TableTools.emptyTable(2_000_000).update("X=i");
+        final ColumnSource<?> columnSource = tableToFilter.getColumnSource("X");
 
-        final TestChunkFilter slowCounter =
-                new TestChunkFilter(IntRangeComparator.makeIntFilter(0, 1_000_000, true, false), 100);
+        final TestChunkFilter counter =
+                new TestChunkFilter(IntRangeComparator.makeIntFilter(0, 1_000_000, true, false));
+        try (final RowSet result =
+                ChunkFilter.applyChunkFilter(tableToFilter.getRowSet(), columnSource, false, counter)) {
+            assertEquals(RowSetFactory.fromRange(0, 999_999), result);
+        }
+        assertEquals(2_000_000, counter.invokedValues);
 
-        QueryScope.addParam("slowCounter", slowCounter);
+        // The filter interrupts its own thread while filtering the first chunk, which the first interruption
+        // check observes one INITIAL_INTERRUPTION_SIZE of rows later.
+        final TestChunkFilter interrupting =
+                new TestChunkFilter(IntRangeComparator.makeIntFilter(0, 1_000_000, true, false), 1);
+        assertThrows(CancellationException.class,
+                () -> ChunkFilter.applyChunkFilter(tableToFilter.getRowSet(), columnSource, false, interrupting));
 
-        final long start = System.currentTimeMillis();
-        final RowSet result =
-                ChunkFilter.applyChunkFilter(tableToFilter.getRowSet(), tableToFilter.getColumnSource("X"),
-                        false, slowCounter);
-        final long end = System.currentTimeMillis();
-        log.debug().append("Duration: " + (end - start)).endl();
+        System.out.println("Invoked Values: " + interrupting.invokedValues);
+        assertEquals(ChunkFilter.INITIAL_INTERRUPTION_SIZE, interrupting.invokedValues);
+    }
 
-        assertEquals(RowSetFactory.fromRange(0, 999_999), result);
+    private static final long FIRST_WINDOW_CHUNKS =
+            ChunkFilter.INITIAL_INTERRUPTION_SIZE / ChunkFilter.FILTER_CHUNK_SIZE;
 
-        assertEquals(2_000_000, slowCounter.invokedValues);
-        slowCounter.reset();
+    /**
+     * Filter {@code totalChunks} chunks of rows, against a clock that reports {@code chunksToMillis} of the chunks
+     * filtered so far, and return the number of chunks filtered between successive interruption checks.
+     */
+    private static long[] interruptionWindows(final long totalChunks, final LongUnaryOperator chunksToMillis) {
+        // Nothing reads the values, so an empty column source and a filter that rejects everything suffice.
+        final TestChunkFilter counter = new TestChunkFilter(IntRangeComparator.makeIntFilter(0, 1, true, false));
 
-        final MutableObject<Exception> caught = new MutableObject<>();
-        final ExecutionContext executionContext = ExecutionContext.getContext();
-        final Thread t = new Thread(() -> {
-            final long start1 = System.currentTimeMillis();
-            try (final SafeCloseable ignored = executionContext.open()) {
-                ChunkFilter.applyChunkFilter(tableToFilter.getRowSet(), tableToFilter.getColumnSource("X"), false,
-                        slowCounter);
-            } catch (Exception e) {
-                caught.setValue(e);
-            }
-            final long end1 = System.currentTimeMillis();
-            log.debug().append("Duration: " + (end1 - start1)).endl();
-        });
-        t.start();
+        // The clock is read once before filtering begins, and once per interruption check.
+        final LongArrayList checkedAfterChunks = new LongArrayList();
+        final LongSupplier clockMillis = () -> {
+            checkedAfterChunks.add(counter.invokes);
+            return chunksToMillis.applyAsLong(counter.invokes);
+        };
 
-        waitForLatch(slowCounter.latch);
-
-        t.interrupt();
-
-        try {
-            t.join();
-        } catch (InterruptedException e) {
-            e.printStackTrace();
+        try (final RowSet selection = RowSetFactory.flat(totalChunks * ChunkFilter.FILTER_CHUNK_SIZE);
+                final RowSet result = ChunkFilter.applyChunkFilter(selection,
+                        NullValueColumnSource.getInstance(int.class, null), false, counter, clockMillis)) {
+            assertTrue(result.isEmpty());
+            assertEquals(totalChunks, counter.invokes);
         }
 
-        log.debug().append("Invoked Values: " + slowCounter.invokedValues).endl();
-        log.debug().append("Invokes: " + slowCounter.invokes).endl();
+        final long[] windows = new long[checkedAfterChunks.size() - 1];
+        for (int ii = 0; ii < windows.length; ++ii) {
+            windows[ii] = checkedAfterChunks.getLong(ii + 1) - checkedAfterChunks.getLong(ii);
+        }
+        return windows;
+    }
 
-        assertTrue(slowCounter.invokedValues < 2_000_000L);
-        assertEquals(1 << 20, slowCounter.invokedValues);
-        assertNotNull(caught.getValue());
-        assertEquals(CancellationException.class, caught.getValue().getClass());
+    @Test
+    public void testInterruptionIntervalDoublesWhenChecksAreInstantaneous() {
+        // A clock that never advances leaves nothing to measure, so the interval simply doubles.
+        final long[] windows = interruptionWindows(7 * FIRST_WINDOW_CHUNKS + 1, chunks -> 0);
+        assertArrayEquals(
+                new long[] {FIRST_WINDOW_CHUNKS, 2 * FIRST_WINDOW_CHUNKS, 4 * FIRST_WINDOW_CHUNKS},
+                windows);
+    }
 
-        QueryScope.addParam("slowCounter", null);
+    @Test
+    public void testInterruptionIntervalGrowthIsCappedAtDoubling() {
+        // The first window takes a quarter of the goal duration, which asks for four times as many chunks; the
+        // interval may only double.
+        final long[] windows = interruptionWindows(3 * FIRST_WINDOW_CHUNKS + 1,
+                chunks -> chunks * ChunkFilter.INTERRUPTION_GOAL_MILLIS / (4 * FIRST_WINDOW_CHUNKS));
+        assertArrayEquals(new long[] {FIRST_WINDOW_CHUNKS, 2 * FIRST_WINDOW_CHUNKS}, windows);
+    }
+
+    @Test
+    public void testInterruptionIntervalConvergesOnTheGoalDuration() {
+        // A millisecond per chunk: the first window overshoots the goal, and one retune lands on it exactly.
+        final long[] windows = interruptionWindows(
+                FIRST_WINDOW_CHUNKS + 2 * ChunkFilter.INTERRUPTION_GOAL_MILLIS + 1, chunks -> chunks);
+        assertArrayEquals(new long[] {FIRST_WINDOW_CHUNKS, ChunkFilter.INTERRUPTION_GOAL_MILLIS,
+                ChunkFilter.INTERRUPTION_GOAL_MILLIS}, windows);
+    }
+
+    @Test
+    public void testInterruptionIntervalNeverShrinksBelowOneChunk() {
+        // A second per chunk: a single chunk already overshoots the goal, so the interval bottoms out at one.
+        final long[] windows = interruptionWindows(FIRST_WINDOW_CHUNKS + 3, chunks -> chunks * 1000);
+        assertArrayEquals(new long[] {FIRST_WINDOW_CHUNKS, 1, 1}, windows);
     }
 
     @ReflexiveUse(referrers = "QueryTableWhereTest.class")
@@ -1292,6 +880,20 @@ public abstract class QueryTableWhereTest {
                 new TableComparator(augmented.where("L1 < 100"), augmented.where("BI2 < 100")),
                 new TableComparator(augmented.where("L1 >= 100"), augmented.where("BI2 >= 100")),
                 new TableComparator(augmented.where("L1 <= 100"), augmented.where("BI2 <= 100")),
+
+                new TableComparator(augmented.where("L1 > 100"),
+                        augmented.where(SingleSidedComparableRangeFilter
+                                .makeForTest("BI2", BigInteger.valueOf(100), false, true))),
+                new TableComparator(augmented.where("L1 < 100"),
+                        augmented.where(SingleSidedComparableRangeFilter
+                                .makeForTest("BI2", BigInteger.valueOf(100), false, false))),
+                new TableComparator(augmented.where("L1 >= 100"),
+                        augmented.where(SingleSidedComparableRangeFilter
+                                .makeForTest("BI2", BigInteger.valueOf(100), true, true))),
+                new TableComparator(augmented.where("L1 <= 100"),
+                        augmented.where(SingleSidedComparableRangeFilter
+                                .makeForTest("BI2", BigInteger.valueOf(100), true, false))),
+
                 new TableComparator(augmented.where("L1 > 95 && L1 <= 100"),
                         augmented.where(ComparableRangeFilter.makeForTest("BI2", BigInteger.valueOf(95),
                                 BigInteger.valueOf(100), false, true))),
@@ -1304,6 +906,74 @@ public abstract class QueryTableWhereTest {
                 new TableComparator(augmented.where("L1 >= 95 && L1 <= 100"),
                         augmented.where(ComparableRangeFilter.makeForTest("BI2", BigInteger.valueOf(95),
                                 BigInteger.valueOf(100), true, true))),
+        };
+
+        for (int i = 0; i < 500; i++) {
+            simulateShiftAwareStep(size, random, table, columnInfo, en);
+        }
+    }
+
+    @Test
+    public void testComparableRangeFilterCopies() {
+        final Random random = new Random(0);
+
+        final int size = 100;
+
+        final ColumnInfo<?, ?>[] columnInfo;
+        final QueryTable table = getTable(size, random,
+                columnInfo = initColumnInfos(new String[] {"L1"}, new LongGenerator(90, 110, 0.1)));
+
+        final String bigIntConversion = "BI2=" + getClass().getCanonicalName() + ".convertToBigInteger(L1)";
+        final Table augmented = table.update(bigIntConversion);
+
+        final EvalNuggetInterface[] en = new EvalNuggetInterface[] {
+                // Test the SingleSidedComparableRangeFilter against copies
+                new TableComparator(
+                        augmented.where(SingleSidedComparableRangeFilter
+                                .makeForTest("BI2", BigInteger.valueOf(100), false, true)),
+                        augmented.where(SingleSidedComparableRangeFilter
+                                .makeForTest("BI2", BigInteger.valueOf(100), false, true).copy())),
+                new TableComparator(
+                        augmented.where(SingleSidedComparableRangeFilter
+                                .makeForTest("BI2", BigInteger.valueOf(100), false, false)),
+                        augmented.where(SingleSidedComparableRangeFilter
+                                .makeForTest("BI2", BigInteger.valueOf(100), false, false).copy())),
+                new TableComparator(
+                        augmented.where(SingleSidedComparableRangeFilter
+                                .makeForTest("BI2", BigInteger.valueOf(100), true, true)),
+                        augmented.where(SingleSidedComparableRangeFilter
+                                .makeForTest("BI2", BigInteger.valueOf(100), true, true).copy())),
+                new TableComparator(
+                        augmented.where(SingleSidedComparableRangeFilter
+                                .makeForTest("BI2", BigInteger.valueOf(100), true, false)),
+                        augmented.where(SingleSidedComparableRangeFilter
+                                .makeForTest("BI2", BigInteger.valueOf(100), true, false).copy())),
+
+                // Test the ComparableRangeFilter against copies
+                new TableComparator(
+                        augmented.where(ComparableRangeFilter
+                                .makeForTest("BI2", BigInteger.valueOf(95), BigInteger.valueOf(100), false, true)),
+                        augmented.where(ComparableRangeFilter
+                                .makeForTest("BI2", BigInteger.valueOf(95), BigInteger.valueOf(100), false, true)
+                                .copy())),
+                new TableComparator(
+                        augmented.where(ComparableRangeFilter
+                                .makeForTest("BI2", BigInteger.valueOf(95), BigInteger.valueOf(100), false, false)),
+                        augmented.where(ComparableRangeFilter
+                                .makeForTest("BI2", BigInteger.valueOf(95), BigInteger.valueOf(100), false, false)
+                                .copy())),
+                new TableComparator(
+                        augmented.where(ComparableRangeFilter
+                                .makeForTest("BI2", BigInteger.valueOf(95), BigInteger.valueOf(100), true, true)),
+                        augmented.where(ComparableRangeFilter
+                                .makeForTest("BI2", BigInteger.valueOf(95), BigInteger.valueOf(100), true, true)
+                                .copy())),
+                new TableComparator(
+                        augmented.where(ComparableRangeFilter
+                                .makeForTest("BI2", BigInteger.valueOf(95), BigInteger.valueOf(100), true, false)),
+                        augmented.where(ComparableRangeFilter
+                                .makeForTest("BI2", BigInteger.valueOf(95), BigInteger.valueOf(100), true, false)
+                                .copy())),
         };
 
         for (int i = 0; i < 500; i++) {
@@ -1406,6 +1076,188 @@ public abstract class QueryTableWhereTest {
         Assert.eqTrue(whereResult.isFailed(), "whereResult.isFailed()");
     }
 
+    // region Set table failures (DH-23666)
+
+    /**
+     * Assert that every error reported to the async client error notifier is one of {@code expected}, that is, one of
+     * the failures the test itself caused. An engine error raised while propagating them is not acceptable.
+     */
+    private void assertOnlyReportedErrors(final Throwable... expected) {
+        final Set<Throwable> allowed = Collections.newSetFromMap(new IdentityHashMap<>());
+        allowed.addAll(Arrays.asList(expected));
+        for (final Throwable reported : base.getUpdateErrors()) {
+            assertTrue("unexpected error reported: " + reported, allowed.contains(reported));
+        }
+    }
+
+    private static DynamicWhereFilter keyIn(final Table setTable) {
+        return new DynamicWhereFilter(setTable, true, new MatchPair("Key", "Key"));
+    }
+
+    /**
+     * When a set table fails, every result filtered by it fails, exactly once, with the set's own error. Two filters in
+     * one {@code where} share a result, and a second {@code where} over the same set shares the set's listener, so the
+     * failure must reach each of those results once and only once.
+     */
+    @Test
+    public void testSetFailureFailsEveryResultOnceWithTwoFiltersSharingOneResult() {
+        final QueryTable source = testRefreshingTable(i(2, 4, 6).toTracking(), intCol("Key", 1, 2, 3));
+        final QueryTable setTable = testRefreshingTable(i(0).toTracking(), intCol("Key", 1));
+
+        // Copies of one filter share a single set listener; independent filters over the same table would not.
+        final DynamicWhereFilter filter = keyIn(setTable);
+        final Table twoFilters = source.where(Filter.and(filter.copy(), filter.copy()));
+        final Table oneFilter = source.where(filter.copy());
+        final FailureRecordingListener twoFiltersFailures = new FailureRecordingListener(twoFilters);
+        final FailureRecordingListener oneFilterFailures = new FailureRecordingListener(oneFilter);
+        assertFalse(twoFilters.isFailed());
+        assertFalse(oneFilter.isFailed());
+
+        final RuntimeException setError = new RuntimeException("set table failure");
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        try (final SafeCloseable ignored = base.new ErrorExpectation()) {
+            updateGraph.runWithinUnitTestCycle(() -> setTable.notifyListenersOnError(setError, null));
+        }
+
+        assertTrue("the result with two filters over the set must fail", twoFilters.isFailed());
+        assertTrue("the result with one filter over the set must fail", oneFilter.isFailed());
+        twoFiltersFailures.assertFailedOnceWith(setError);
+        oneFilterFailures.assertFailedOnceWith(setError);
+        assertOnlyReportedErrors(setError);
+    }
+
+    /**
+     * When two set tables fail on the same cycle, a result filtered by both fails exactly once, and a result filtered
+     * by only the second set still fails. The first failure to arrive fails the shared result; the second must not
+     * disturb it, and must still reach every other result of its own set.
+     */
+    @Test
+    public void testSetFailuresFailEveryResultOnceWhenTwoSetsFailInOneCycle() {
+        final QueryTable source = testRefreshingTable(i(2, 4, 6).toTracking(), intCol("Key", 1, 2, 3));
+        final QueryTable firstSet = testRefreshingTable(i(0).toTracking(), intCol("Key", 1));
+        final QueryTable secondSet = testRefreshingTable(i(0).toTracking(), intCol("Key", 1));
+
+        // Copies of one filter share a single set listener, so both results hear about the second set from it.
+        final DynamicWhereFilter secondSetFilter = keyIn(secondSet);
+        final Table bothSets = source.where(Filter.and(keyIn(firstSet), secondSetFilter.copy()));
+        final Table secondSetOnly = source.where(secondSetFilter.copy());
+        final FailureRecordingListener bothSetsFailures = new FailureRecordingListener(bothSets);
+        final FailureRecordingListener secondSetOnlyFailures = new FailureRecordingListener(secondSetOnly);
+        assertFalse(bothSets.isFailed());
+        assertFalse(secondSetOnly.isFailed());
+
+        final RuntimeException firstError = new RuntimeException("first set table failure");
+        final RuntimeException secondError = new RuntimeException("second set table failure");
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        try (final SafeCloseable ignored = base.new ErrorExpectation()) {
+            updateGraph.runWithinUnitTestCycle(() -> {
+                firstSet.notifyListenersOnError(firstError, null);
+                secondSet.notifyListenersOnError(secondError, null);
+            });
+        }
+
+        assertTrue("the result over both sets must fail", bothSets.isFailed());
+        assertTrue("the result over the second set alone must fail", secondSetOnly.isFailed());
+        // Whichever set's failure arrives first is the one the shared result fails with; there must be only one.
+        assertEquals(1, bothSetsFailures.failureCount());
+        secondSetOnlyFailures.assertFailedOnceWith(secondError);
+        assertOnlyReportedErrors(firstError, secondError);
+    }
+
+    /**
+     * When a set table fails on the same cycle its source ticks, the result fails exactly once, on that cycle, with the
+     * set's error. The source update must not be applied to a result whose set is gone, and it must not produce a
+     * second notification of any kind.
+     */
+    @Test
+    public void testSetFailureWhileSourceTicksFailsResultOnce() {
+        final QueryTable source = testRefreshingTable(i(2, 4, 6).toTracking(), intCol("Key", 1, 2, 3));
+        final QueryTable setTable = testRefreshingTable(i(0).toTracking(), intCol("Key", 1));
+
+        final Table result = source.where(keyIn(setTable));
+        final FailureRecordingListener failures = new FailureRecordingListener(result);
+        assertFalse(result.isFailed());
+
+        final RuntimeException setError = new RuntimeException("set table failure");
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        try (final SafeCloseable ignored = base.new ErrorExpectation()) {
+            updateGraph.runWithinUnitTestCycle(() -> {
+                setTable.notifyListenersOnError(setError, null);
+                addToTable(source, i(8), intCol("Key", 1));
+                source.notifyListeners(i(8), i(), i());
+            });
+        }
+
+        assertTrue("the result must fail on the cycle its set failed", result.isFailed());
+        failures.assertFailedOnceWith(setError);
+        assertOnlyReportedErrors(setError);
+    }
+
+    /**
+     * A {@code where} over a static source with a refreshing set is driven by a where listener with no recorder, which
+     * hears only from its filters. When the set fails, that listener must fail the result exactly once, with the set's
+     * error.
+     */
+    @Test
+    public void testStaticSourceSetFailureFailsResultOnce() {
+        final QueryTable source = testTable(i(2, 4, 6).toTracking(), intCol("Key", 1, 2, 3));
+        final QueryTable setTable = testRefreshingTable(i(0).toTracking(), intCol("Key", 1));
+
+        final Table result = source.where(keyIn(setTable));
+        assertTrue("a static source filtered by a refreshing set is refreshing", result.isRefreshing());
+        final FailureRecordingListener failures = new FailureRecordingListener(result);
+        assertFalse(result.isFailed());
+
+        final RuntimeException setError = new RuntimeException("set table failure");
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        try (final SafeCloseable ignored = base.new ErrorExpectation()) {
+            updateGraph.runWithinUnitTestCycle(() -> setTable.notifyListenersOnError(setError, null));
+        }
+
+        assertTrue("the result must fail on the cycle its set failed", result.isFailed());
+        failures.assertFailedOnceWith(setError);
+        assertOnlyReportedErrors(setError);
+    }
+
+    /**
+     * A filter error fails the result from outside its listener's notification. When the set table fails afterwards,
+     * the failure request that reaches the listener must leave the already-failed result alone, rather than failing it
+     * a second time, and must not surface as an engine error.
+     */
+    @Test
+    public void testSetFailureAfterAFilterErrorLeavesTheFailedResultAlone() {
+        final QueryTable source = testRefreshingTable(i(2, 4, 6).toTracking(),
+                intCol("Key", 1, 2, 3), col("y", "a", "b", "c"));
+        final QueryTable setTable = testRefreshingTable(i(0).toTracking(), intCol("Key", 1));
+
+        final Table result =
+                source.where(Filter.and(keyIn(setTable), WhereFilterFactory.getExpression("y.length() > 0")));
+        final FailureRecordingListener failures = new FailureRecordingListener(result);
+        assertFalse(result.isFailed());
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        final RuntimeException setError = new RuntimeException("set table failure");
+        try (final SafeCloseable ignored = base.new ErrorExpectation()) {
+            // A null y makes the formula filter throw, which fails the result through the filter error path.
+            updateGraph.runWithinUnitTestCycle(() -> {
+                addToTable(source, i(8), intCol("Key", 1), col("y", (String) null));
+                source.notifyListeners(i(8), i(), i());
+            });
+            assertTrue("the filter error must fail the result", result.isFailed());
+            assertEquals(1, failures.failureCount());
+
+            updateGraph.runWithinUnitTestCycle(() -> setTable.notifyListenersOnError(setError, null));
+        }
+
+        assertEquals("the set failure must not fail the result a second time", 1, failures.failureCount());
+        for (final Throwable reported : base.getUpdateErrors()) {
+            assertTrue("unexpected error reported: " + reported,
+                    reported == setError || reported instanceof FormulaEvaluationException);
+        }
+    }
+
+    // endregion Set table failures (DH-23666)
+
     @Test
     public void testMatchFilterFallback() {
         final Table table = emptyTable(10).update("X=i");
@@ -1418,7 +1270,8 @@ public abstract class QueryTableWhereTest {
                     called.setValue(true);
                     return (ConditionFilter) ConditionFilter.createConditionFilter("var1 != var2");
                 }),
-                MatchFilter.CaseSensitivity.IgnoreCase, MatchFilter.MatchType.Inverted, "var1", "var2");
+                MatchOptions.builder().caseInsensitive(true).inverted(true).build(),
+                "var1", new String[] {"var2"}, null);
 
         final Table result = table.where(filter);
         assertTableEquals(table, result);
@@ -1685,36 +1538,6 @@ public abstract class QueryTableWhereTest {
     }
 
     @Test
-    public void testAddAndRemoveRefilter() {
-        final QueryTable source = testRefreshingTable(i(10, 20, 30).toTracking(), stringCol("FV", "A", "B", "C"),
-                intCol("Sentinel", 10, 20, 30));
-        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
-
-        final QueryTable setTable = testRefreshingTable(i(10, 30).toTracking(), stringCol("FV", "A", "C"));
-
-        final Table result = source.whereIn(setTable, "FV");
-        final SimpleListener listener = new SimpleListener(result);
-        result.addUpdateListener(listener);
-
-        final PrintListener plResult = new PrintListener("testAddAndRemoveRefilter-result", result);
-        assertTableEquals(source.where("FV in `A`, `C`"), result);
-
-        updateGraph.runWithinUnitTestCycle(() -> {
-            TstUtils.addToTable(setTable, i(20), stringCol("FV", "B"));
-            TstUtils.removeRows(setTable, i(30));
-            setTable.notifyListeners(i(20), i(30), i());
-            TstUtils.addToTable(source, i(10), stringCol("FV", "A"), intCol("Sentinel", 40));
-            source.notifyListeners(i(10), i(10), i());
-        });
-
-        assertEquals(i(10, 20), listener.update.added());
-        assertEquals(i(10, 30), listener.update.removed());
-        assertEquals(i(), listener.update.modified());
-
-        assertTableEquals(source.where("FV in `A`, `B`"), result);
-    }
-
-    @Test
     public void testWhereFilterEquality() {
         final Table x = TableTools.newTable(intCol("A", 1, 2, 3), intCol("B", 4, 2, 1), stringCol("S", "A", "B", "C"));
 
@@ -1752,5 +1575,2483 @@ public abstract class QueryTableWhereTest {
         final Table ignored5 = x.where(fof2);
         // the ConditionFilters do not compare as equal, so this is unfortunate, but expected behavior
         assertNotEquals(fof1, fof2);
+    }
+
+    /**
+     * Test column sources that simulate push-down operations.
+     */
+    private static class PushdownColumnSourceHeler {
+        static void pushdownFilter(
+                final WhereFilter filter,
+                final RowSet selection,
+                final boolean usePrev,
+                final ColumnSource<?> source,
+                final double maybePercentage,
+                final Consumer<PushdownResult> onComplete) {
+            try (final SafeCloseable ignored = LivenessScopeStack.open()) {
+                final String colName = filter.getColumns().get(0);
+                final Map<String, ColumnSource<?>> csMap = Collections.singletonMap(colName, source);
+                final Table dummy = new QueryTable(selection.copy().toTracking(), csMap);
+
+                try (final WritableRowSet matches = filter.filter(selection, selection, dummy, usePrev)) {
+                    final long size = matches.size();
+                    final long maybeSize = (long) (size * maybePercentage);
+                    try (
+                            final WritableRowSet addedRowSet = matches.subSetByPositionRange(0, maybeSize);
+                            final WritableRowSet maybeRowSet = matches.subSetByPositionRange(maybeSize, size)) {
+                        // Obvious these row sets do not overlap
+                        onComplete.accept(PushdownResult.of(selection, addedRowSet, maybeRowSet));
+                    }
+                }
+            }
+        }
+    }
+
+    private static class PushdownIntTestSource extends IntTestSource {
+        private static final AtomicInteger counter = new AtomicInteger(0);
+
+        private final long pushdownCost;
+        private final double maybePercentage;
+
+        private int encounterOrder = -1;
+
+        public PushdownIntTestSource(RowSet rowSet, long pushdownCost, double maybePercentage, int... data) {
+            super(rowSet, IntChunk.chunkWrap(data));
+            this.pushdownCost = pushdownCost;
+            this.maybePercentage = maybePercentage;
+        }
+
+        @Override
+        public void estimatePushdownFilterCost(WhereFilter filter, RowSet selection, boolean usePrev,
+                PushdownFilterContext context, JobScheduler jobScheduler, LongConsumer onComplete,
+                Consumer<Exception> onError) {
+            onComplete.accept(pushdownCost);
+        }
+
+        @Override
+        public void pushdownFilter(final WhereFilter filter, final RowSet input,
+                final boolean usePrev, final PushdownFilterContext context,
+                final long costCeiling, final JobScheduler jobScheduler, final Consumer<PushdownResult> onComplete,
+                final Consumer<Exception> onError) {
+            encounterOrder = counter.getAndIncrement();
+            PushdownColumnSourceHeler.pushdownFilter(filter, input, usePrev, this, maybePercentage, onComplete);
+        }
+
+        public static void resetCounter() {
+            counter.set(0);
+        }
+
+        public int getEncounterOrder() {
+            return encounterOrder;
+        }
+    }
+
+    @Test
+    public void testWherePushdownSingleColumn() {
+        final WritableRowSet rowSet = RowSetFactory.flat(5);
+        final Map<String, ColumnSource<?>> csMap = Map.of(
+                "A", new PushdownIntTestSource(rowSet, 100L, 0.5, 1, 2, 3, 4, 5),
+                "B", new PushdownIntTestSource(rowSet, 90L, 0.0, 1, 2, 3, 4, 5),
+                "C", new PushdownIntTestSource(rowSet, 80L, 1.0, 1, 2, 3, 4, 5));
+
+        final Table source = new QueryTable(rowSet.toTracking(), csMap);
+        Table result;
+
+        final WhereFilter f1 = WhereFilterFactory.getExpression("A <= 4");
+        result = source.where(f1);
+        try (final RowSet expected = i(0, 1, 2, 3)) {
+            assertEquals("result.getRowSet().equals(expected)", result.getRowSet(), expected);
+        }
+
+        final WhereFilter f2 = WhereFilterFactory.getExpression("A >= 2");
+        result = source.where(Filter.and(f1, f2));
+        try (final RowSet expected = i(1, 2, 3)) {
+            assertEquals("result.getRowSet().equals(expected)", result.getRowSet(), expected);
+        }
+
+        final WhereFilter f3 = WhereFilterFactory.getExpression("B <= 4");
+        result = source.where(f3);
+        try (final RowSet expected = i(0, 1, 2, 3)) {
+            assertEquals("result.getRowSet().equals(expected)", result.getRowSet(), expected);
+        }
+
+        final WhereFilter f4 = WhereFilterFactory.getExpression("B >= 2");
+        result = source.where(Filter.and(f3, f4));
+        try (final RowSet expected = i(1, 2, 3)) {
+            assertEquals("result.getRowSet().equals(expected)", result.getRowSet(), expected);
+        }
+
+        final WhereFilter f5 = WhereFilterFactory.getExpression("C <= 4");
+        result = source.where(f5);
+        try (final RowSet expected = i(0, 1, 2, 3)) {
+            assertEquals("result.getRowSet().equals(expected)", result.getRowSet(), expected);
+        }
+
+        final WhereFilter f6 = WhereFilterFactory.getExpression("C >= 2");
+        result = source.where(Filter.and(f5, f6));
+        try (final RowSet expected = i(1, 2, 3)) {
+            assertEquals("result.getRowSet().equals(expected)", result.getRowSet(), expected);
+        }
+    }
+
+    /**
+     * Validate that user filter order is maintained when pushdown filter costs are equal.
+     */
+    @Test
+    public void testWherePushdownUserOrder() {
+        final WritableRowSet rowSet = RowSetFactory.flat(10);
+
+        // Thse have the same cost, so user order should be followed.
+        final PushdownIntTestSource sourceA =
+                new PushdownIntTestSource(rowSet, 100L, 0.5, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9);
+        final PushdownIntTestSource sourceB =
+                new PushdownIntTestSource(rowSet, 100L, 0.0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9);
+        final PushdownIntTestSource sourceC =
+                new PushdownIntTestSource(rowSet, 100L, 1.0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9);
+
+        final Map<String, ColumnSource<?>> csMap = Map.of("A", sourceA, "B", sourceB, "C", sourceC);
+
+        final Table source = new QueryTable(rowSet.toTracking(), csMap);
+        Table result;
+
+        // Two column test #1
+        PushdownIntTestSource.resetCounter();
+        result = source.where("A <= 4", "B >= 2");
+        try (final RowSet expected = i(2, 3, 4)) {
+            assertEquals("result.getRowSet().equals(expected)", result.getRowSet(), expected);
+        }
+        Assert.eqTrue(sourceA.getEncounterOrder() == 0, "sourceA.getEncounterOrder()");
+        Assert.eqTrue(sourceB.getEncounterOrder() == 1, "sourceB.getEncounterOrder()");
+
+        // Two column test #2
+        PushdownIntTestSource.resetCounter();
+        result = source.where("B >= 2", "A <= 4");
+        try (final RowSet expected = i(2, 3, 4)) {
+            assertEquals("result.getRowSet().equals(expected)", result.getRowSet(), expected);
+        }
+        Assert.eqTrue(sourceB.getEncounterOrder() == 0, "sourceB.getEncounterOrder()");
+        Assert.eqTrue(sourceA.getEncounterOrder() == 1, "sourceA.getEncounterOrder()");
+
+        // Two column test #3
+        PushdownIntTestSource.resetCounter();
+        result = source.where("C = 3", "A <= 4");
+        try (final RowSet expected = i(3)) {
+            assertEquals("result.getRowSet().equals(expected)", result.getRowSet(), expected);
+        }
+        Assert.eqTrue(sourceC.getEncounterOrder() == 0, "sourceC.getEncounterOrder()");
+        Assert.eqTrue(sourceA.getEncounterOrder() == 1, "sourceA.getEncounterOrder()");
+
+        // Three column test #1
+        PushdownIntTestSource.resetCounter();
+        result = source.where("A <= 4", "B >= 2", "C=3");
+        try (final RowSet expected = i(3)) {
+            assertEquals("result.getRowSet().equals(expected)", result.getRowSet(), expected);
+        }
+        Assert.eqTrue(sourceA.getEncounterOrder() == 0, "sourceA.getEncounterOrder()");
+        Assert.eqTrue(sourceB.getEncounterOrder() == 1, "sourceB.getEncounterOrder()");
+        Assert.eqTrue(sourceC.getEncounterOrder() == 2, "sourceC.getEncounterOrder()");
+
+        // Three column test #2
+        PushdownIntTestSource.resetCounter();
+        result = source.where("B >= 2", "A <= 4", "C=3");
+        try (final RowSet expected = i(3)) {
+            assertEquals("result.getRowSet().equals(expected)", result.getRowSet(), expected);
+        }
+        Assert.eqTrue(sourceB.getEncounterOrder() == 0, "sourceB.getEncounterOrder()");
+        Assert.eqTrue(sourceA.getEncounterOrder() == 1, "sourceA.getEncounterOrder()");
+        Assert.eqTrue(sourceC.getEncounterOrder() == 2, "sourceC.getEncounterOrder()");
+
+        // Three column test #3
+        PushdownIntTestSource.resetCounter();
+        result = source.where("C=3", "A <= 4", "B >= 2");
+        try (final RowSet expected = i(3)) {
+            assertEquals("result.getRowSet().equals(expected)", result.getRowSet(), expected);
+        }
+        Assert.eqTrue(sourceC.getEncounterOrder() == 0, "sourceC.getEncounterOrder()");
+        Assert.eqTrue(sourceA.getEncounterOrder() == 1, "sourceA.getEncounterOrder()");
+        Assert.eqTrue(sourceB.getEncounterOrder() == 2, "sourceB.getEncounterOrder()");
+
+        // Three column test #4
+        PushdownIntTestSource.resetCounter();
+        result = source.where("A <= 4", "C=3", "B >= 2");
+        try (final RowSet expected = i(3)) {
+            assertEquals("result.getRowSet().equals(expected)", result.getRowSet(), expected);
+        }
+        Assert.eqTrue(sourceA.getEncounterOrder() == 0, "sourceA.getEncounterOrder()");
+        Assert.eqTrue(sourceC.getEncounterOrder() == 1, "sourceC.getEncounterOrder()");
+        Assert.eqTrue(sourceB.getEncounterOrder() == 2, "sourceB.getEncounterOrder()");
+    }
+
+    /**
+     * A pushdown source that, like a real one, declines to push down again once its pushdown has run at a cost at least
+     * its own, and that records the input row sets it is given and the results it hands out. It reports the first
+     * {@code matchFraction} of the rows its filter matches as matches, and the rest as maybe matches.
+     */
+    private static class RecordingPushdownIntTestSource extends IntTestSource {
+        private final long pushdownCost;
+        private final double matchFraction;
+
+        private final List<RowSet> inputs = new ArrayList<>();
+        private final List<PushdownResult> results = new ArrayList<>();
+
+        private RecordingPushdownIntTestSource(RowSet rowSet, long pushdownCost, double matchFraction,
+                int... data) {
+            super(rowSet, IntChunk.chunkWrap(data));
+            this.pushdownCost = pushdownCost;
+            this.matchFraction = matchFraction;
+        }
+
+        @Override
+        public PushdownFilterContext makePushdownFilterContext(
+                final WhereFilter filter,
+                final List<ColumnSource<?>> filterSources) {
+            return new BasePushdownFilterContextImpl(filter, filterSources);
+        }
+
+        @Override
+        public void estimatePushdownFilterCost(WhereFilter filter, RowSet selection, boolean usePrev,
+                PushdownFilterContext context, JobScheduler jobScheduler, LongConsumer onComplete,
+                Consumer<Exception> onError) {
+            onComplete.accept(context.executedFilterCost() >= pushdownCost
+                    ? PushdownResult.UNSUPPORTED_ACTION_COST
+                    : pushdownCost);
+        }
+
+        @Override
+        public void pushdownFilter(final WhereFilter filter, final RowSet input,
+                final boolean usePrev, final PushdownFilterContext context,
+                final long costCeiling, final JobScheduler jobScheduler, final Consumer<PushdownResult> onComplete,
+                final Consumer<Exception> onError) {
+            inputs.add(input);
+            PushdownColumnSourceHeler.pushdownFilter(filter, input, usePrev, this, matchFraction, result -> {
+                results.add(result);
+                onComplete.accept(result);
+            });
+        }
+
+        private void assertAllClosed() {
+            assertFalse("sanity: the source must have pushed down", results.isEmpty());
+            for (final RowSet input : inputs) {
+                assertClosed("pushdown input", input);
+            }
+            for (final PushdownResult result : results) {
+                assertClosed("pushdown result match", result.match());
+                assertClosed("pushdown result maybeMatch", result.maybeMatch());
+            }
+        }
+    }
+
+    /**
+     * A filter that records the row sets it returns, so that a test can check the engine released them.
+     * <p>
+     * A filter's result belongs to its caller, here the filter driver, which must close it or move its contents into
+     * another row set. The leak tests below use this filter to check that every result was released. It extends
+     * {@link RowSetCapturingFilter} only to reuse its delegation to the wrapped filter; the captured input copies are
+     * unused, and are closed with the filter.
+     */
+    private static class OutputRecordingFilter extends RowSetCapturingFilter {
+        // References to the returned row sets themselves, not copies: a copy is never closed by the engine, so it could
+        // not show whether the original was released. They are owned by the engine and not safe to read, so this
+        // filter never closes or inspects their contents.
+        private final List<RowSet> outputs = new ArrayList<>();
+
+        private OutputRecordingFilter(final Filter filter) {
+            super(filter);
+        }
+
+        @NotNull
+        @Override
+        public WritableRowSet filter(
+                @NotNull RowSet selection, @NotNull RowSet fullSet, @NotNull Table table, boolean usePrev) {
+            final WritableRowSet output = super.filter(selection, fullSet, table, usePrev);
+            synchronized (outputs) {
+                outputs.add(output);
+            }
+            return output;
+        }
+
+        /**
+         * Returns this filter, rather than a copy wrapping a copied inner filter as the base does, so that a result
+         * produced by any copy the engine makes is recorded in {@link #outputs}.
+         */
+        @Override
+        public WhereFilter copy() {
+            return this;
+        }
+
+        /**
+         * Asserts that the filter ran, and that the engine released every row set it returned.
+         */
+        private void assertAllClosed() {
+            assertFalse("sanity: the filter must have run", outputs.isEmpty());
+            for (final RowSet output : outputs) {
+                assertClosed("filter output", output);
+            }
+        }
+    }
+
+    /**
+     * A row set that has been closed, or whose contents were moved into a tracking row set, has released its contents.
+     */
+    private static void assertClosed(final String description, final RowSet rowSet) {
+        assertNull(description + " must be closed", ((WritableRowSetImpl) rowSet).getInnerSet());
+    }
+
+    /**
+     * A pushdown that resolves every row replaces the filter input with its matches; both the replaced input and the
+     * pushdown result must be closed.
+     */
+    @Test
+    public void testWherePushdownFullyResolvingClosesResources() {
+        final WritableRowSet rowSet = RowSetFactory.flat(5);
+        final RecordingPushdownIntTestSource sourceA =
+                new RecordingPushdownIntTestSource(rowSet, 100L, 1.0, 1, 2, 3, 4, 5);
+        final Table source = new QueryTable(rowSet.toTracking(), Map.of("A", sourceA));
+
+        final Table result = source.where("A <= 4");
+        try (final RowSet expected = i(0, 1, 2, 3)) {
+            assertEquals(expected, result.getRowSet());
+        }
+        sourceA.assertAllClosed();
+    }
+
+    /**
+     * A pushdown that leaves maybe rows, after which another filter becomes cheapest, stores its result for its final
+     * filter to use later. Every input it replaced, every pushdown result and every row set the final filter produced
+     * must be closed.
+     */
+    @Test
+    public void testWherePushdownDeferredClosesResources() {
+        final WritableRowSet rowSet = RowSetFactory.flat(5);
+        // A is cheapest, and reports half its matches as maybe rows. It then declines to push down again, which makes B
+        // cheapest, and B resolves every row.
+        final RecordingPushdownIntTestSource sourceA =
+                new RecordingPushdownIntTestSource(rowSet, 50L, 0.5, 1, 2, 3, 4, 5);
+        final RecordingPushdownIntTestSource sourceB =
+                new RecordingPushdownIntTestSource(rowSet, 100L, 1.0, 1, 2, 3, 4, 5);
+        final Table source = new QueryTable(rowSet.toTracking(), Map.of("A", sourceA, "B", sourceB));
+
+        try (final OutputRecordingFilter filterA = new OutputRecordingFilter(RawString.of("A <= 4"))) {
+            final Table result = source.where(Filter.and(filterA, RawString.of("B >= 2")));
+            try (final RowSet expected = i(1, 2, 3)) {
+                assertEquals(expected, result.getRowSet());
+            }
+            assertEquals("sanity: A must have pushed down once", 1, sourceA.results.size());
+            assertEquals("sanity: B must have pushed down once", 1, sourceB.results.size());
+            sourceA.assertAllClosed();
+            sourceB.assertAllClosed();
+            filterA.assertAllClosed();
+        }
+    }
+
+    /**
+     * A disjunction accumulates its components' results; every one of them must be closed or become the result.
+     */
+    @Test
+    public void testDisjunctiveFilterClosesComponentResults() {
+        final Table source = TableTools.emptyTable(10).update("A = i");
+        try (final OutputRecordingFilter filterA = new OutputRecordingFilter(RawString.of("A < 3"));
+                final OutputRecordingFilter filterB = new OutputRecordingFilter(RawString.of("A > 7"))) {
+            final Table result = source.where(Filter.or(filterA, filterB));
+            try (final RowSet expected = i(0, 1, 2, 8, 9)) {
+                assertEquals(expected, result.getRowSet());
+            }
+            filterA.assertAllClosed();
+            filterB.assertAllClosed();
+        }
+    }
+
+    /**
+     * When a later component of a disjunction throws, the results accumulated from the earlier ones must be closed.
+     */
+    @Test
+    public void testDisjunctiveFilterClosesComponentResultsOnError() {
+        final Table source = TableTools.emptyTable(10).update("A = i");
+        try (final OutputRecordingFilter filterA = new OutputRecordingFilter(RawString.of("A < 3"));
+                final RowSetCapturingFilter filterB = new RowSetCapturingFilter(RawString.of("A > 7")) {
+                    @NotNull
+                    @Override
+                    public WritableRowSet filter(
+                            @NotNull RowSet selection, @NotNull RowSet fullSet, @NotNull Table table,
+                            boolean usePrev) {
+                        throw new IllegalStateException("injected component failure");
+                    }
+
+                    @Override
+                    public WhereFilter copy() {
+                        return this;
+                    }
+                }) {
+            final Exception thrown = assertThrows(Exception.class, () -> source.where(Filter.or(filterA, filterB)));
+            boolean found = false;
+            for (Throwable t = thrown; t != null; t = t.getCause()) {
+                found |= "injected component failure".equals(t.getMessage());
+            }
+            assertTrue("injected failure not found in cause chain of " + thrown, found);
+            filterA.assertAllClosed();
+        }
+    }
+
+    /**
+     * A disjunction of no filters matches nothing, and so does the inverse of a conjunction of no filters.
+     */
+    @Test
+    public void testEmptyDisjunctionMatchesNothing() {
+        final Table source = TableTools.emptyTable(10);
+        final WhereFilter emptyOr = DisjunctiveFilter.makeDisjunctiveFilter();
+        final WhereFilter emptyAnd = ConjunctiveFilter.makeConjunctiveFilter();
+        try (final WritableRowSet orResult =
+                emptyOr.filter(source.getRowSet(), source.getRowSet(), source, false);
+                final WritableRowSet andInverseResult =
+                        emptyAnd.filterInverse(source.getRowSet(), source.getRowSet(), source, false)) {
+            assertTrue("an empty disjunction matches nothing, but matched " + orResult, orResult.isEmpty());
+            assertTrue("the inverse of an empty conjunction matches nothing, but matched " + andInverseResult,
+                    andInverseResult.isEmpty());
+        }
+    }
+
+    /**
+     * An {@link AbstractColumnSource} -- so it resolves as its own pushdown matcher -- whose pushdown context
+     * construction fails.
+     */
+    private static final class ThrowingPushdownContextSource extends IntegerArraySource {
+        static final String MESSAGE = "injected pushdown context construction failure";
+
+        @Override
+        public PushdownFilterContext makePushdownFilterContext(
+                final WhereFilter filter,
+                final List<ColumnSource<?>> filterSources) {
+            throw new IllegalStateException(MESSAGE);
+        }
+    }
+
+    private static QueryTable makePushdownContextTable(final IntegerArraySource source) {
+        final int size = 100;
+        source.ensureCapacity(size, false);
+        for (int ii = 0; ii < size; ii++) {
+            source.set(ii, ii);
+        }
+        return new QueryTable(RowSetFactory.flat(size).toTracking(), Map.of("X", source));
+    }
+
+    private static void assertInjectedPushdownFailure(final Throwable thrown) {
+        for (Throwable t = thrown; t != null; t = t.getCause()) {
+            if (t instanceof IllegalStateException && ThrowingPushdownContextSource.MESSAGE.equals(t.getMessage())) {
+                return;
+            }
+        }
+        throw new AssertionError("injected failure not found in cause chain of " + thrown, thrown);
+    }
+
+    /**
+     * A failure while constructing a filter's pushdown context is a broken engine invariant, so it must fail the
+     * {@code where()} loudly, with the failure as the cause, rather than silently degrade to plain filtering.
+     */
+    @Test
+    public void testPushdownContextConstructionFailureFailsTheOperation() {
+        final QueryTable table = makePushdownContextTable(new ThrowingPushdownContextSource());
+
+        final TableInitializationException thrown =
+                assertThrows(TableInitializationException.class, () -> table.where("X >= 50"));
+        assertInjectedPushdownFailure(thrown);
+    }
+
+    /** An {@link Error} that {@link ErrorPushdownContextSource} throws, distinguishable from any other. */
+    private static final class InjectedPushdownError extends Error {
+        InjectedPushdownError() {
+            super("injected pushdown context construction error");
+        }
+    }
+
+    /** An {@link AbstractColumnSource} whose pushdown context construction throws an {@link Error}. */
+    private static final class ErrorPushdownContextSource extends IntegerArraySource {
+        @Override
+        public PushdownFilterContext makePushdownFilterContext(
+                final WhereFilter filter,
+                final List<ColumnSource<?>> filterSources) {
+            throw new InjectedPushdownError();
+        }
+    }
+
+    /** An {@link AbstractColumnSource} whose pushdown contexts record whether they were closed. */
+    private static final class CloseTrackingPushdownContextSource extends IntegerArraySource {
+        final List<MutableBoolean> contextsClosed = Collections.synchronizedList(new ArrayList<>());
+
+        @Override
+        public PushdownFilterContext makePushdownFilterContext(
+                final WhereFilter filter,
+                final List<ColumnSource<?>> filterSources) {
+            final MutableBoolean closed = new MutableBoolean(false);
+            contextsClosed.add(closed);
+            return new BasePushdownFilterContextImpl(filter, filterSources) {
+                @Override
+                public void close() {
+                    closed.setTrue();
+                    super.close();
+                }
+            };
+        }
+    }
+
+    /**
+     * An {@link Error} while constructing one filter's pushdown context must not leak the contexts already built for
+     * the filters before it.
+     */
+    @Test
+    public void testPushdownContextConstructionErrorClosesEarlierContexts() {
+        final int size = 100;
+        final CloseTrackingPushdownContextSource tracking = new CloseTrackingPushdownContextSource();
+        final ErrorPushdownContextSource failing = new ErrorPushdownContextSource();
+        for (final IntegerArraySource source : List.of(tracking, failing)) {
+            source.ensureCapacity(size, false);
+            for (int ii = 0; ii < size; ii++) {
+                source.set(ii, ii);
+            }
+        }
+        final QueryTable table = new QueryTable(RowSetFactory.flat(size).toTracking(),
+                Map.of("X", tracking, "Y", failing));
+
+        final Throwable thrown = assertThrows(Throwable.class, () -> table.where("X >= 50", "Y >= 50"));
+        boolean found = false;
+        for (Throwable t = thrown; t != null; t = t.getCause()) {
+            found |= t instanceof InjectedPushdownError;
+        }
+        assertTrue("injected error not found in cause chain of " + thrown, found);
+
+        assertFalse("sanity: the first filter built a context", tracking.contextsClosed.isEmpty());
+        for (final MutableBoolean closed : tracking.contextsClosed) {
+            assertTrue("the first filter's context must be closed", closed.booleanValue());
+        }
+    }
+
+    /**
+     * A fresh 100-row table with {@code A = ii % 3}. Only the instances the caller indexes carry a data index. The
+     * modulus matters: with {@code % 10} the index table would have 10 rows in {@code A} order, and {@code ii % 2 == 0}
+     * evaluated against it would coincidentally agree with the source predicate.
+     */
+    private static QueryTable makeVirtualRowVariableTable() {
+        return (QueryTable) testRefreshingTable(RowSetFactory.flat(100).toTracking()).update("A = (int) (ii % 3)");
+    }
+
+    /**
+     * Runs {@code A = 1 || ii % 2 == 0}, a disjunction {@code where()} cannot split, against an indexed table and
+     * against an unindexed oracle, and requires the two to agree. If the composed filter were pushed down to the data
+     * index, {@code ii} would be evaluated against the 3-row index table and select whole {@code A} groups instead of
+     * the even source rows.
+     */
+    private void assertVirtualRowVariableDisjunctionNotPushedDown(final UnaryOperator<Filter> wrapper) {
+        assertIndexedWhereMatchesUnindexed(
+                wrapper.apply(Filter.or(RawString.of("A = 1"), RawString.of("ii % 2 == 0"))));
+    }
+
+    /**
+     * Returns a fresh {@link #makeVirtualRowVariableTable()} with a cached data index on {@code A}. where() only uses
+     * fully-populated indexes (WhereListener.extractFilterDataIndexMap checks tableIsCached()), so the index table is
+     * materialized; otherwise the table would take the plain filtering path.
+     */
+    private static QueryTable makeIndexedVirtualRowVariableTable() {
+        final QueryTable indexedTable = makeVirtualRowVariableTable();
+        final DataIndex dataIndex = DataIndexer.getOrCreateDataIndex(indexedTable, "A");
+        dataIndex.table();
+        assertTrue("the data index must be cached for where() to consider it", dataIndex.tableIsCached());
+        return indexedTable;
+    }
+
+    /**
+     * Runs {@code filter} against an indexed {@link #makeVirtualRowVariableTable()} and against an unindexed oracle,
+     * and requires the two to agree.
+     */
+    private void assertIndexedWhereMatchesUnindexed(final Filter filter) {
+        final QueryTable indexedTable = makeIndexedVirtualRowVariableTable();
+
+        // Pin the flag on both sides so the comparison holds whatever the test JVM's configured default is; tearDown
+        // restores it.
+        final Table oracle;
+        QueryTable.USE_DATA_INDEX_FOR_WHERE = false;
+        oracle = makeVirtualRowVariableTable().where(filter).coalesce();
+
+        QueryTable.USE_DATA_INDEX_FOR_WHERE = true;
+        assertTableEquals(oracle, indexedTable.where(filter).coalesce());
+    }
+
+    /**
+     * A composed filter that uses virtual row variables must not be pushed down to a data index (see
+     * {@code ComposedFilter#hasVirtualRowVariables()}).
+     */
+    @Test
+    public void testVirtualRowVariableDisjunctionNotPushedDownToDataIndex() {
+        assertVirtualRowVariableDisjunctionNotPushedDown(UnaryOperator.identity());
+    }
+
+    /**
+     * The same through a barrier wrapper, which must report the wrapped filter's virtual row variables (see
+     * {@code WhereFilterDelegatingBase#hasVirtualRowVariables()}).
+     */
+    @Test
+    public void testBarrierWrappedVirtualRowVariableDisjunctionNotPushedDownToDataIndex() {
+        assertVirtualRowVariableDisjunctionNotPushedDown(f -> f.withDeclaredBarriers("VIRTUAL_ROW_VARIABLE_BARRIER"));
+    }
+
+    /**
+     * {@code A >= ii} parses to a {@link RangeFilter} whose value cannot be converted, so it falls back to a
+     * {@link ConditionFilter} that uses {@code ii}. The {@link RangeFilter} must report that, or it is pushed down to
+     * the data index and {@code ii} selects index-table positions: every {@code A} group passes instead of the three
+     * source rows where {@code A >= ii}.
+     */
+    @Test
+    public void testRangeFilterWithVirtualRowVariableNotPushedDownToDataIndex() {
+        final WhereFilter filter = WhereFilter.of(RawString.of("A >= ii"));
+        filter.init(makeVirtualRowVariableTable().getDefinition());
+        assertTrue("sanity: parses to a RangeFilter, was " + filter.getClass(), filter instanceof RangeFilter);
+        assertTrue("sanity: falls back to a ConditionFilter",
+                ((RangeFilter) filter).getRealFilter() instanceof ConditionFilter);
+
+        assertIndexedWhereMatchesUnindexed(RawString.of("A >= ii"));
+    }
+
+    /**
+     * {@code A == ii} parses to a {@link MatchFilter} that fails over to a {@link ConditionFilter} that uses
+     * {@code ii}. The {@link MatchFilter} must report that, or it is pushed down to the data index.
+     */
+    @Test
+    public void testMatchFilterWithVirtualRowVariableNotPushedDownToDataIndex() {
+        final WhereFilter filter = WhereFilter.of(RawString.of("A == ii"));
+        filter.init(makeVirtualRowVariableTable().getDefinition());
+        assertTrue("sanity: parses to a MatchFilter, was " + filter.getClass(), filter instanceof MatchFilter);
+        assertNotNull("sanity: fails over to a ConditionFilter", ((MatchFilter) filter).getFailoverFilter());
+
+        assertIndexedWhereMatchesUnindexed(RawString.of("A == ii"));
+    }
+
+    /**
+     * A filter on {@code A} that fails when it is evaluated against any table with other columns -- in particular the
+     * data index table, which adds the row set column -- and otherwise accepts every row.
+     */
+    private static final class IndexTableRejectingFilter extends WhereFilterImpl {
+        static final String MESSAGE = "injected failure evaluating against the data index table";
+
+        @Override
+        public List<String> getColumns() {
+            return List.of("A");
+        }
+
+        @Override
+        public List<String> getColumnArrays() {
+            return Collections.emptyList();
+        }
+
+        @Override
+        public void init(@NotNull final TableDefinition tableDefinition) {}
+
+        @NotNull
+        @Override
+        public WritableRowSet filter(
+                @NotNull final RowSet selection, @NotNull final RowSet fullSet, @NotNull final Table table,
+                final boolean usePrev) {
+            if (!table.getDefinition().getColumnNames().equals(List.of("A"))) {
+                throw new IllegalStateException(MESSAGE);
+            }
+            return selection.copy();
+        }
+
+        @Override
+        public boolean isSimpleFilter() {
+            return true;
+        }
+
+        @Override
+        public void setRecomputeListener(final RecomputeListener result) {}
+
+        @Override
+        public WhereFilter copy() {
+            return new IndexTableRejectingFilter();
+        }
+    }
+
+    /**
+     * A failure while applying a filter to the data index table must reach the caller with the original failure in its
+     * cause chain. The error message must not be built from something that can itself throw and mask it.
+     */
+    @Test
+    public void testDataIndexFilterFailureKeepsCause() {
+        final QueryTable indexedTable = makeIndexedVirtualRowVariableTable();
+        QueryTable.USE_DATA_INDEX_FOR_WHERE = true;
+
+        final TableInitializationException thrown = assertThrows(TableInitializationException.class,
+                () -> indexedTable.where(new IndexTableRejectingFilter()));
+        for (Throwable t = thrown; t != null; t = t.getCause()) {
+            if (t instanceof IllegalStateException && IndexTableRejectingFilter.MESSAGE.equals(t.getMessage())) {
+                return;
+            }
+        }
+        throw new AssertionError("injected failure not found in cause chain of " + thrown, thrown);
+    }
+
+    /**
+     * Test PPM for simple verification of filter execution code.
+     */
+    private static class TestPPM implements PushdownPredicateManager {
+        private final long pushdownCost;
+        private final double maybePercentage;
+
+        private Table table;
+
+        public TestPPM(long pushdownCost, double maybePercentage) {
+            this.pushdownCost = pushdownCost;
+            this.maybePercentage = maybePercentage;
+        }
+
+        public void assignTable(Table table) {
+            this.table = table;
+        }
+
+        @Override
+        public void estimatePushdownFilterCost(
+                final WhereFilter filter,
+                final RowSet selection,
+                final boolean usePrev,
+                final PushdownFilterContext context,
+                final JobScheduler jobScheduler,
+                final LongConsumer onComplete,
+                final Consumer<Exception> onError) {
+            onComplete.accept(pushdownCost);
+        }
+
+        @Override
+        public void pushdownFilter(
+                final WhereFilter filter,
+                final RowSet selection,
+                final boolean usePrev,
+                final PushdownFilterContext context,
+                final long costCeiling,
+                final JobScheduler jobScheduler,
+                final Consumer<PushdownResult> onComplete,
+                final Consumer<Exception> onError) {
+            if (table == null) {
+                throw new IllegalStateException("Table not assigned to TestPPM");
+            }
+            try (
+                    final SafeCloseable ignored = LivenessScopeStack.open();
+                    final WritableRowSet matches = filter.filter(selection, table.getRowSet(), table, usePrev)) {
+                final long size = matches.size();
+                final long maybeSize = (long) (size * maybePercentage);
+                try (
+                        final WritableRowSet addedRowSet = matches.subSetByPositionRange(0, maybeSize);
+                        final WritableRowSet maybeRowSet = matches.subSetByPositionRange(maybeSize, size)) {
+                    // Obvious these row sets do not overlap
+                    onComplete.accept(PushdownResult.of(selection, addedRowSet, maybeRowSet));
+                }
+            }
+        }
+
+        @Override
+        public PushdownFilterContext makePushdownFilterContext(
+                final WhereFilter filter,
+                final List<ColumnSource<?>> filterSources) {
+            return PushdownFilterContext.NO_PUSHDOWN_CONTEXT;
+        }
+    }
+
+    private static class PPMIntTestSource extends IntTestSource {
+        final PushdownPredicateManager ppm;
+
+        public PPMIntTestSource(PushdownPredicateManager ppm, RowSet rowSet, int... data) {
+            super(rowSet, IntChunk.chunkWrap(data));
+            this.ppm = ppm;
+        }
+
+        @Override
+        public PushdownPredicateManager pushdownManager() {
+            return ppm;
+        }
+    }
+
+    @Test
+    public void testWherePushdownMultiColumn() {
+        final TestPPM ppm = new TestPPM(100L, 0.5);
+
+        final WritableRowSet rowSet = RowSetFactory.flat(5);
+        final Map<String, ColumnSource<?>> csMap = Map.of(
+                "A", new PPMIntTestSource(ppm, rowSet, 1, 2, 3, 4, 5),
+                "B", new PPMIntTestSource(ppm, rowSet, 1, 2, 3, 4, 5),
+                "C", new PPMIntTestSource(ppm, rowSet, 1, 2, 3, 4, 5));
+
+        final Table source = new QueryTable(rowSet.toTracking(), csMap);
+        // This test PPM needs to be aware of the source table to simulate pushdown filtering.
+        ppm.assignTable(source);
+
+        Table result;
+
+        final WhereFilter f1 = WhereFilterFactory.getExpression("A <= 1");
+        final WhereFilter f2 = WhereFilterFactory.getExpression("B >= 5");
+
+        result = source.where(Filter.or(f1, f2));
+        try (final RowSet expected = i(0, 4)) {
+            assertEquals("result.getRowSet().equals(expected)", result.getRowSet(), expected);
+        }
+
+        final WhereFilter f3 = WhereFilterFactory.getExpression("C = 3");
+        result = source.where(Filter.or(f1, f2, f3));
+        try (final RowSet expected = i(0, 2, 4)) {
+            assertEquals("result.getRowSet().equals(expected)", result.getRowSet(), expected);
+        }
+    }
+
+    @Test
+    public void testDataIndexNoBarrierPrioritizes() {
+        // this is a baseline test for the barrier related tests that follow
+        QueryTable.PARALLEL_WHERE_SEGMENTS = 10;
+        QueryTable.PARALLEL_WHERE_ROWS_PER_SEGMENT = 10_000;
+        final QueryTable source = testRefreshingTable(RowSetFactory.flat(100_000).toTracking());
+        final QueryTable sourceWithData = (QueryTable) source.update("A = ii % 100");
+        final DataIndex dataIndex = DataIndexer.getOrCreateDataIndex(sourceWithData, "A");
+        // where uses only data indexes whose tables are populated
+        dataIndex.table();
+
+        final RowSetCapturingFilter preFilter = new RowSetCapturingFilter();
+        final RowSetCapturingFilter postFilter = new RowSetCapturingFilter();
+
+        final RowSetCapturingFilter filter = new RowSetCapturingFilter(RawString.of("A < 50"));
+
+        final Table result = sourceWithData.where(
+                Filter.and(preFilter, filter, postFilter));
+
+        // we expect the pre-filter to run after the raw-string filter
+        assertEquals(50_000, preFilter.numRowsProcessed());
+        assertEquals(50_000, postFilter.numRowsProcessed());
+        assertEquals(50_000, result.size());
+
+        assertEquals(100, filter.numRowsProcessed()); // index table size
+    }
+
+    @Test
+    public void testDataIndexSerialDoesNotPrioritize() {
+        QueryTable.PARALLEL_WHERE_SEGMENTS = 10;
+        QueryTable.PARALLEL_WHERE_ROWS_PER_SEGMENT = 10_000;
+        final QueryTable source = testRefreshingTable(RowSetFactory.flat(100_000).toTracking());
+        final QueryTable sourceWithData = (QueryTable) source.update("A = ii % 100");
+        final DataIndex dataIndex = DataIndexer.getOrCreateDataIndex(sourceWithData, "A");
+
+        final RowSetCapturingFilter preFilter = new RowSetCapturingFilter();
+        final RowSetCapturingFilter postFilter = new RowSetCapturingFilter();
+
+        final RowSetCapturingFilter filter = new RowSetCapturingFilter(RawString.of("A < 50"));
+
+        final Table result = sourceWithData.where(
+                Filter.and(preFilter, filter.withSerial(), postFilter));
+
+        assertEquals(100_000, numRowsFiltered(preFilter));
+        assertEquals(50_000, numRowsFiltered(postFilter));
+        assertEquals(50_000, result.size());
+
+        assertEquals(100_000, filter.numRowsProcessed()); // serial so index table ignored
+    }
+
+    @Test
+    public void testDataIndexRespectBarrierDoesNotPrioritize() {
+        QueryTable.PARALLEL_WHERE_SEGMENTS = 10;
+        QueryTable.PARALLEL_WHERE_ROWS_PER_SEGMENT = 10_000;
+        final QueryTable source = testRefreshingTable(RowSetFactory.flat(100_000).toTracking());
+        final QueryTable sourceWithData = (QueryTable) source.update("A = ii % 100");
+        final DataIndex dataIndex = DataIndexer.getOrCreateDataIndex(sourceWithData, "A");
+        // where uses only data indexes whose tables are populated
+        dataIndex.table();
+
+        final RowSetCapturingFilter preFilter = new RowSetCapturingFilter();
+        final RowSetCapturingFilter postFilter = new RowSetCapturingFilter();
+
+        final RowSetCapturingFilter filter = new RowSetCapturingFilter(RawString.of("A < 50"));
+
+        final Object barrier = new Object(); // dummy barrier object for testing
+        final Table result = sourceWithData.where(
+                Filter.and(
+                        preFilter.withDeclaredBarriers(barrier),
+                        filter.withRespectedBarriers(barrier),
+                        postFilter));
+
+        assertEquals(100_000, numRowsFiltered(preFilter));
+        assertEquals(50_000, numRowsFiltered(postFilter));
+        assertEquals(50_000, result.size());
+
+        assertEquals(100, filter.numRowsProcessed()); // index table size
+    }
+
+    @Test
+    public void testDataIndexRespectBarrierPartialPrioritization() {
+        QueryTable.PARALLEL_WHERE_SEGMENTS = 10;
+        QueryTable.PARALLEL_WHERE_ROWS_PER_SEGMENT = 10_000;
+        final QueryTable source = testRefreshingTable(RowSetFactory.flat(100_000).toTracking());
+        final QueryTable sourceWithData = (QueryTable) source.update("A = ii % 100");
+        final DataIndex dataIndex = DataIndexer.getOrCreateDataIndex(sourceWithData, "A");
+        // where uses only data indexes whose tables are populated
+        dataIndex.table();
+
+        final RowSetCapturingFilter preFilter = new RowSetCapturingFilter();
+        final RowSetCapturingFilter preFilter2 = new RowSetCapturingFilter();
+        final RowSetCapturingFilter postFilter = new RowSetCapturingFilter();
+
+        final RowSetCapturingFilter filter = new RowSetCapturingFilter(RawString.of("A < 50"));
+
+        final Object barrier = new Object(); // dummy barrier object for testing
+        // we are looking to see the RawString prioritize over preFilter2
+        final Table result = sourceWithData.where(
+                Filter.and(
+                        preFilter.withDeclaredBarriers(barrier),
+                        preFilter2,
+                        filter.withRespectedBarriers(barrier),
+                        postFilter));
+
+        assertEquals(100_000, numRowsFiltered(preFilter));
+        assertEquals(50_000, numRowsFiltered(preFilter2)); // raw-string prioritizes over prefilter2
+        assertEquals(50_000, numRowsFiltered(postFilter));
+        assertEquals(50_000, result.size());
+
+        assertEquals(100, filter.numRowsProcessed()); // index table size
+    }
+
+    @Test
+    public void testDataIndexRespectBarrierDeepEqValidates() {
+        QueryTable.PARALLEL_WHERE_SEGMENTS = 10;
+        QueryTable.PARALLEL_WHERE_ROWS_PER_SEGMENT = 10_000;
+        final QueryTable source = testRefreshingTable(RowSetFactory.flat(100_000).toTracking());
+        final QueryTable sourceWithData = (QueryTable) source.update("A = ii % 100");
+        final DataIndex dataIndex = DataIndexer.getOrCreateDataIndex(sourceWithData, "A");
+        // where uses only data indexes whose tables are populated
+        dataIndex.table();
+
+        final RowSetCapturingFilter preFilter = new RowSetCapturingFilter();
+        final RowSetCapturingFilter postFilter = new RowSetCapturingFilter();
+
+        final RowSetCapturingFilter filter = new RowSetCapturingFilter(RawString.of("A < 50"));
+
+        final class DeepEqBarrier {
+            final String name;
+
+            DeepEqBarrier(String name) {
+                this.name = name;
+            }
+
+            @Override
+            public boolean equals(Object obj) {
+                if (this == obj)
+                    return true;
+                if (!(obj instanceof DeepEqBarrier))
+                    return false;
+                final DeepEqBarrier other = (DeepEqBarrier) obj;
+                return name.equals(other.name);
+            }
+
+            @Override
+            public int hashCode() {
+                return name.hashCode();
+            }
+        }
+
+        final Table result = sourceWithData.where(
+                Filter.and(
+                        preFilter.withDeclaredBarriers(new DeepEqBarrier("my_test_barrier")),
+                        filter.withRespectedBarriers(new DeepEqBarrier("my_test_barrier")),
+                        postFilter));
+
+        assertEquals(100_000, numRowsFiltered(preFilter));
+        assertEquals(50_000, numRowsFiltered(postFilter));
+        assertEquals(50_000, result.size());
+
+        assertEquals(100, filter.numRowsProcessed()); // index table size
+    }
+
+    @Test
+    public void testNullBarrierRejected() {
+        final WhereFilter filter = WhereFilterFactory.getExpression("A < 50");
+        final IllegalArgumentException declared =
+                assertThrows(IllegalArgumentException.class, () -> filter.withDeclaredBarriers((Object) null));
+        assertTrue(declared.getMessage().contains("may not declare a null barrier"));
+        final IllegalArgumentException respected =
+                assertThrows(IllegalArgumentException.class, () -> filter.withRespectedBarriers(new Object(), null));
+        assertTrue(respected.getMessage().contains("may not respect a null barrier"));
+
+        // A table-api filter reaches the same check when where converts it.
+        final Table source = emptyTable(10).update("A = ii");
+        final Filter apiFilter = RawString.of("A < 5").withDeclaredBarriers((Object) null);
+        assertThrows(IllegalArgumentException.class, () -> source.where(apiFilter));
+    }
+
+    @Test
+    public void testDataIndexRespectBarrierThrowsIfNotFound() {
+        QueryTable.PARALLEL_WHERE_SEGMENTS = 10;
+        QueryTable.PARALLEL_WHERE_ROWS_PER_SEGMENT = 10_000;
+        final QueryTable source = testRefreshingTable(RowSetFactory.flat(100_000).toTracking());
+        final QueryTable sourceWithData = (QueryTable) source.update("A = ii % 100");
+        final DataIndex dataIndex = DataIndexer.getOrCreateDataIndex(sourceWithData, "A");
+
+        final RowSetCapturingFilter preFilter = new RowSetCapturingFilter();
+        final RowSetCapturingFilter postFilter = new RowSetCapturingFilter();
+
+        final RowSetCapturingFilter filter = new RowSetCapturingFilter(RawString.of("A < 50"));
+
+        final IllegalArgumentException err = assertThrows(IllegalArgumentException.class, () -> {
+            sourceWithData.where(Filter.and(
+                    preFilter.withDeclaredBarriers(new Object()),
+                    filter.withRespectedBarriers(new Object()),
+                    postFilter));
+        });
+        assertTrue(err.getMessage().contains("respects barrier"));
+        assertTrue(err.getMessage().contains("that is not declared by any filter"));
+
+        // filters should not have run at all
+        assertEquals(0, getAndSortSizes(preFilter).size());
+        assertEquals(0, getAndSortSizes(postFilter).size());
+
+        assertEquals(0, filter.numRowsProcessed());
+    }
+
+    @Test
+    public void testDuplicateBarrierDeclarationThrows() {
+        QueryTable.PARALLEL_WHERE_SEGMENTS = 10;
+        QueryTable.PARALLEL_WHERE_ROWS_PER_SEGMENT = 10_000;
+        final QueryTable source = testRefreshingTable(RowSetFactory.flat(100_000).toTracking());
+        final QueryTable sourceWithData = (QueryTable) source.update("A = ii % 100");
+        final DataIndex dataIndex = DataIndexer.getOrCreateDataIndex(sourceWithData, "A");
+
+        final Object barrier = new Object(); // dummy barrier object for testing
+        final RowSetCapturingFilter preFilter = new RowSetCapturingFilter();
+        final RowSetCapturingFilter postFilter = new RowSetCapturingFilter();
+
+        final RowSetCapturingFilter filter = new RowSetCapturingFilter(RawString.of("A < 50"));
+
+        final IllegalArgumentException err = assertThrows(IllegalArgumentException.class, () -> {
+            sourceWithData.where(Filter.and(
+                    preFilter.withDeclaredBarriers(barrier),
+                    filter.withDeclaredBarriers(barrier),
+                    postFilter));
+        });
+        assertTrue(err.getMessage().contains("Filter Barriers must be unique!"));
+
+        // filters should not have run at all
+        assertEquals(0, getAndSortSizes(preFilter).size());
+        assertEquals(0, getAndSortSizes(postFilter).size());
+
+        assertEquals(0, filter.numRowsProcessed());
+    }
+
+    @Test
+    public void testDataIndexPrioritizesBarriersAndDependees() {
+        QueryTable.PARALLEL_WHERE_SEGMENTS = 10;
+        QueryTable.PARALLEL_WHERE_ROWS_PER_SEGMENT = 10_000;
+        final QueryTable source = testRefreshingTable(RowSetFactory.flat(100_000).toTracking());
+        final QueryTable sourceWithData = (QueryTable) source.update("A = ii % 100");
+        final DataIndex dataIndex = DataIndexer.getOrCreateDataIndex(sourceWithData, "A");
+        // where uses only data indexes whose tables are populated
+        dataIndex.table();
+
+        final Object barrier = new Object();
+        final RowSetCapturingFilter preFilter = new RowSetCapturingFilter();
+        final RowSetCapturingFilter midFilter = new RowSetCapturingFilter();
+        final RowSetCapturingFilter postFilter = new RowSetCapturingFilter();
+
+        final RowSetCapturingFilter filter1 = new RowSetCapturingFilter(RawString.of("A < 50"));
+        final RowSetCapturingFilter filter2 = new RowSetCapturingFilter(RawString.of("A < 25"));
+
+
+        final Table result = sourceWithData.where(
+                Filter.and(
+                        preFilter,
+                        filter1.withDeclaredBarriers(barrier),
+                        midFilter.withRespectedBarriers(barrier),
+                        filter2.withRespectedBarriers(barrier),
+                        postFilter));
+
+        // note that while the mid-filter respects the barrier, but will not be prioritized
+        assertEquals(25_000, numRowsFiltered(preFilter));
+        assertEquals(25_000, numRowsFiltered(midFilter));
+        assertEquals(25_000, numRowsFiltered(postFilter));
+
+        assertEquals(100, filter1.numRowsProcessed()); // index table size
+        // A barrier respecter is shown only the index keys in its selection: those filter1 kept.
+        assertEquals(50, filter2.numRowsProcessed());
+    }
+
+    @Test
+    public void testDataIndexBarriersRespectTransitiveDependencies() {
+        QueryTable.PARALLEL_WHERE_SEGMENTS = 10;
+        QueryTable.PARALLEL_WHERE_ROWS_PER_SEGMENT = 10_000;
+        final QueryTable source = testRefreshingTable(RowSetFactory.flat(100_000).toTracking());
+        final QueryTable sourceWithData = (QueryTable) source.update("A = ii % 100");
+        final DataIndex dataIndex = DataIndexer.getOrCreateDataIndex(sourceWithData, "A");
+        // where uses only data indexes whose tables are populated
+        dataIndex.table();
+
+        final Object barrier = new Object();
+        final RowSetCapturingFilter preFilter = new RowSetCapturingFilter();
+        final RowSetCapturingFilter midFilter = new RowSetCapturingFilter();
+        final RowSetCapturingFilter postFilter = new RowSetCapturingFilter();
+
+        final RowSetCapturingFilter filter1 = new RowSetCapturingFilter(RawString.of("A < 50"));
+        final RowSetCapturingFilter filter2 = new RowSetCapturingFilter(RawString.of("A < 25"));
+
+        final Table result = sourceWithData.where(
+                Filter.and(
+                        preFilter,
+                        filter1.withSerial().withDeclaredBarriers(barrier),
+                        midFilter.withDeclaredBarriers("mid_barrier").withRespectedBarriers(barrier),
+                        filter2.withRespectedBarriers("mid_barrier"),
+                        postFilter));
+
+        // note that while the mid-filter respects the barrier, but will not be prioritized
+        assertEquals(100_000, numRowsFiltered(preFilter));
+        assertEquals(100_000, numRowsFiltered(filter1)); // forced to be serial
+        assertEquals(50_000, numRowsFiltered(midFilter));
+        // A barrier respecter is shown only the index keys in its selection: those filter1 kept.
+        assertEquals(50, numRowsFiltered(filter2));
+        assertEquals(25_000, numRowsFiltered(postFilter));
+    }
+
+    /**
+     * A {@link PushdownIntTestSource} whose values are its row keys, and that records the cost ceiling of every
+     * pushdown it runs.
+     */
+    private static class CeilingRecordingPushdownIntTestSource extends PushdownIntTestSource {
+        private final List<Long> costCeilings = Collections.synchronizedList(new ArrayList<>());
+
+        public CeilingRecordingPushdownIntTestSource(RowSet rowSet, long pushdownCost, double maybePercentage) {
+            super(rowSet, pushdownCost, maybePercentage, IntStream.range(0, rowSet.intSize()).toArray());
+        }
+
+        @Override
+        public void pushdownFilter(final WhereFilter filter, final RowSet input,
+                final boolean usePrev, final PushdownFilterContext context,
+                final long costCeiling, final JobScheduler jobScheduler, final Consumer<PushdownResult> onComplete,
+                final Consumer<Exception> onError) {
+            costCeilings.add(costCeiling);
+            super.pushdownFilter(filter, input, usePrev, context, costCeiling, jobScheduler, onComplete, onError);
+        }
+    }
+
+    /**
+     * Builds a flat table of {@code size} rows whose column {@code C<k>} holds the row key and pushes down at
+     * {@code costs[k]}, reporting {@code maybePercentages[k]} of its matches as maybe matches.
+     */
+    private static QueryTable barrierOrderingTable(final int size, final long[] costs,
+            final double[] maybePercentages) {
+        final WritableRowSet rowSet = RowSetFactory.flat(size);
+        final Map<String, ColumnSource<?>> csMap = new LinkedHashMap<>();
+        for (int ii = 0; ii < costs.length; ++ii) {
+            csMap.put("C" + ii, new CeilingRecordingPushdownIntTestSource(rowSet, costs[ii], maybePercentages[ii]));
+        }
+        return new QueryTable(rowSet.toTracking(), csMap);
+    }
+
+    @Test
+    public void testRespecterDoesNotRunBeforeDeclarerAcrossUnrelatedFilter() {
+        // User order is declarer, unrelated, respecter with strictly descending costs. Each adjacent pair is unrelated
+        // or ordered by cost, so a comparator that only consults barriers for directly related pairs lets a sort run
+        // the respecter, and its pushdown, before the declarer without ever comparing the two.
+        final QueryTable source = barrierOrderingTable(1_000,
+                new long[] {45_000L, 30_000L, 25_000L}, new double[] {0.5, 0.5, 0.5});
+        final CeilingRecordingPushdownIntTestSource declarerSource =
+                (CeilingRecordingPushdownIntTestSource) source.getColumnSourceMap().get("C0");
+
+        final Object barrier = new Object();
+        final RowSetCapturingFilter declarer = new RowSetCapturingFilter(RawString.of("C0 >= 500"));
+        final RowSetCapturingFilter unrelated = new RowSetCapturingFilter(RawString.of("C1 >= 0"));
+        final RowSetCapturingFilter respecter = new RowSetCapturingFilter(RawString.of("C2 >= 0"));
+
+        final Table result = source.where(Filter.and(
+                declarer.withDeclaredBarriers(barrier),
+                unrelated,
+                respecter.withRespectedBarriers(barrier)));
+        assertEquals(500, result.size());
+
+        // The respecter sees only what the declarer kept.
+        assertFalse(respecter.rowSets().isEmpty());
+        for (final RowSet rowSet : respecter.rowSets()) {
+            assertTrue("respecter saw a row the declarer removes: " + rowSet,
+                    rowSet.isEmpty() || rowSet.firstRowKey() >= 500);
+        }
+
+        // The respecter cannot run before the declarer, so its lower cost must not cap the declarer's pushdown.
+        assertFalse(declarerSource.costCeilings.isEmpty());
+        for (final long costCeiling : declarerSource.costCeilings) {
+            assertTrue("declarer pushdown capped below its own cost: " + costCeiling, costCeiling >= 45_000L);
+        }
+    }
+
+    @Test
+    public void testBarrierOrderingRandomized() {
+        final long[] costs = {1_000L, 5_000L, 10_000L, 25_000L, 30_000L, 45_000L, Long.MAX_VALUE};
+        final int size = 2_000;
+        for (int seed = 0; seed < 100; ++seed) {
+            final Random random = new Random(seed);
+            // Past 32 filters Arrays.sort merges runs, and can detect an inconsistent comparator and throw.
+            final int numFilters = 3 + random.nextInt(seed % 4 == 0 ? 45 : 12);
+
+            final long[] filterCosts = new long[numFilters];
+            final double[] maybePercentages = new double[numFilters];
+            for (int ii = 0; ii < numFilters; ++ii) {
+                filterCosts[ii] = costs[random.nextInt(costs.length)];
+                maybePercentages[ii] = random.nextDouble();
+            }
+            final QueryTable source = barrierOrderingTable(size, filterCosts, maybePercentages);
+
+            // Filter k removes the rows whose key is k modulo 4 * numFilters, and may declare barrier k and respect any
+            // barrier declared before it; mustFollow[k] collects every filter k must run after, transitively.
+            final int modulus = 4 * numFilters;
+            final RowSetCapturingFilter[] capturing = new RowSetCapturingFilter[numFilters];
+            final Filter[] filters = new Filter[numFilters];
+            final List<Integer> declarers = new ArrayList<>();
+            final List<Set<Integer>> mustFollow = new ArrayList<>();
+            for (int kk = 0; kk < numFilters; ++kk) {
+                capturing[kk] = new RowSetCapturingFilter(RawString.of("C" + kk + " % " + modulus + " != " + kk));
+                WhereFilter filter = capturing[kk];
+                final Set<Integer> follows = new HashSet<>();
+                for (final int declarer : declarers) {
+                    if (random.nextInt(3) == 0) {
+                        filter = filter.withRespectedBarriers("barrier" + declarer);
+                        follows.add(declarer);
+                        follows.addAll(mustFollow.get(declarer));
+                    }
+                }
+                if (random.nextBoolean()) {
+                    filter = filter.withDeclaredBarriers("barrier" + kk);
+                    declarers.add(kk);
+                }
+                filters[kk] = filter;
+                mustFollow.add(follows);
+            }
+
+            final Table result = source.where(Filter.and(filters));
+            final long expectedSize = IntStream.range(0, size).filter(key -> key % modulus >= numFilters).count();
+            assertEquals("seed " + seed, expectedSize, result.size());
+
+            for (int kk = 0; kk < numFilters; ++kk) {
+                final String context = "seed " + seed + ": filter " + kk;
+                final Set<Integer> follows = mustFollow.get(kk);
+                for (final RowSet rowSet : capturing[kk].rowSets()) {
+                    rowSet.forAllRowKeys(key -> {
+                        final int remover = (int) (key % modulus);
+                        if (follows.contains(remover)) {
+                            fail(context + " saw row " + key + " that filter " + remover
+                                    + ", which it must follow, removes");
+                        }
+                    });
+                }
+            }
+        }
+    }
+
+    private Table getMultiColumnTestSourceTable() {
+        final QueryTable source = testRefreshingTable(RowSetFactory.flat(100_000).toTracking());
+        return source.update("A = ii % 97", "B = ii % 11", "C = ii");
+    }
+
+    private void testMultiColumnDataIndexInternal(
+            final Table source,
+            final String columnA,
+            final String columnB,
+            final String columnC) {
+        QueryTable.PARALLEL_WHERE_SEGMENTS = 10;
+        QueryTable.PARALLEL_WHERE_ROWS_PER_SEGMENT = 10_000;
+
+        final RowSetCapturingFilter preFilter = new RowSetCapturingFilter();
+        final RowSetCapturingFilter postFilter = new RowSetCapturingFilter();
+
+        final RowSetCapturingFilter filterA = new ParallelizedRowSetCapturingFilter(RawString.of(columnA + " < 50"));
+        final RowSetCapturingFilter filterB = new ParallelizedRowSetCapturingFilter(RawString.of(columnB + " < 3"));
+        final RowSetCapturingFilter filterAConditional =
+                new ParallelizedRowSetCapturingFilter(RawString.of(columnA + " < (49 + 1)"));
+        final RowSetCapturingFilter filterBConditional =
+                new ParallelizedRowSetCapturingFilter(RawString.of(columnB + " < (2 + 1)"));
+        final RowSetCapturingFilter filterABConditional =
+                new ParallelizedRowSetCapturingFilter(RawString.of(columnA + " < 50 && " + columnB + " < 3"));
+
+        final ArrayList<RowSetCapturingFilter> allFilters = Lists.newArrayList(preFilter, postFilter, filterA, filterB,
+                filterAConditional, filterBConditional, filterABConditional);
+
+        Table result;
+
+        // Single column filter
+        result = source.where(Filter.and(preFilter.withSerial(), filterA, postFilter));
+
+        assertEquals(100_000, preFilter.numRowsProcessed());
+        assertEquals(97, filterA.numRowsProcessed()); // indexA table size
+        assertEquals(51550, postFilter.numRowsProcessed());
+        assertEquals(51550, result.size());
+
+        allFilters.forEach(RowSetCapturingFilter::reset);
+
+        // Single column filter
+        result = source.where(Filter.and(preFilter.withSerial(), filterB, postFilter));
+
+        assertEquals(100_000, preFilter.numRowsProcessed());
+        assertEquals(1_067, filterB.numRowsProcessed()); // indexAB table size
+        assertEquals(27273, postFilter.numRowsProcessed());
+        assertEquals(27273, result.size());
+
+        allFilters.forEach(RowSetCapturingFilter::reset);
+
+        // Conjunctive filter
+        result = source.where(Filter.and(preFilter.withSerial(), Filter.and(filterA, filterB), postFilter));
+
+        assertEquals(100_000, preFilter.numRowsProcessed());
+        assertEquals(97, filterA.numRowsProcessed()); // indexA table size
+        assertEquals(1_067, filterB.numRowsProcessed()); // indexAB table size
+        assertEquals(14062, postFilter.numRowsProcessed());
+        assertEquals(14062, result.size());
+
+        allFilters.forEach(RowSetCapturingFilter::reset);
+
+        // Conditional multi-column filter
+        result = source.where(Filter.and(preFilter.withSerial(), filterABConditional, postFilter));
+
+        assertEquals(100_000, preFilter.numRowsProcessed());
+        assertEquals(1_067, filterABConditional.numRowsProcessed()); // indexAB table size
+        assertEquals(14062, postFilter.numRowsProcessed());
+        assertEquals(14062, result.size());
+
+        allFilters.forEach(RowSetCapturingFilter::reset);
+
+        // Conditional single column filter
+        result = source.where(Filter.and(preFilter.withSerial(), filterAConditional, postFilter));
+
+        assertEquals(100_000, preFilter.numRowsProcessed());
+        assertEquals(97, filterAConditional.numRowsProcessed()); // indexA table size
+        assertEquals(51550, postFilter.numRowsProcessed());
+        assertEquals(51550, result.size());
+
+        allFilters.forEach(RowSetCapturingFilter::reset);
+
+        // Conditional single column filter
+        result = source.where(Filter.and(preFilter.withSerial(), filterBConditional, postFilter));
+
+        assertEquals(100_000, preFilter.numRowsProcessed());
+        assertEquals(1_067, filterBConditional.numRowsProcessed()); // indexAB table size
+        assertEquals(27273, postFilter.numRowsProcessed());
+        assertEquals(27273, result.size());
+
+        allFilters.forEach(RowSetCapturingFilter::reset);
+
+        // Disjunctive filter
+        result = source.where(Filter.and(preFilter.withSerial(), Filter.or(filterA, filterB), postFilter));
+
+        assertEquals(100_000, preFilter.numRowsProcessed());
+        // NOTE: the disjunctive filter is executed completely against the indexAB table, running A first
+        // then B against the A == false results
+        assertEquals(1_067, filterA.numRowsProcessed()); // indexAB table size
+        assertEquals(517, filterB.numRowsProcessed()); // indexAB minus A == true
+        assertEquals(64761, postFilter.numRowsProcessed());
+        assertEquals(64761, result.size());
+
+        allFilters.forEach(RowSetCapturingFilter::reset);
+
+        // Complex filter with internal barriers
+        RowSetCapturingFilter tmpFilter = new ParallelizedRowSetCapturingFilter(RawString.of(columnA + " > 10"));
+        result = source.where(Filter.and(preFilter.withSerial(),
+                Filter.and(
+                        filterB.withDeclaredBarriers("b1"),
+                        Filter.and(
+                                tmpFilter.withDeclaredBarriers("b2"),
+                                filterA.withRespectedBarriers("b1", "b2"))),
+                postFilter));
+
+        assertEquals(100_000, preFilter.numRowsProcessed());
+        // A barrier respecter is shown only the index keys in its selection: those filterB and tmpFilter kept.
+        assertEquals(86, filterA.numRowsProcessed());
+        assertEquals(1_067, filterB.numRowsProcessed()); // indexAB table size
+        assertEquals(97, tmpFilter.numRowsProcessed()); // indexA table size
+        assertEquals(10969, postFilter.numRowsProcessed());
+        assertEquals(10969, result.size());
+
+        allFilters.forEach(RowSetCapturingFilter::reset);
+
+        // Ensure data-index-capable filters are prioritized over other filters (when no barriers are present)
+        tmpFilter = new RowSetCapturingFilter(RawString.of(columnC + " > 50000")); // non-indexed column
+
+        // force the pre-filter to run before the user filters
+        result = source.where(Filter.and(
+                preFilter.withSerial(),
+                tmpFilter, // user order puts this before filterA
+                filterABConditional,
+                postFilter));
+
+        assertEquals(100_000, preFilter.numRowsProcessed());
+        assertEquals(1_067, filterABConditional.numRowsProcessed()); // indexAB table size
+        assertEquals(14062, tmpFilter.numRowsProcessed()); // only rows that passed through indexed filter
+        assertEquals(7025, postFilter.numRowsProcessed());
+        assertEquals(7025, result.size());
+
+        allFilters.forEach(RowSetCapturingFilter::reset);
+
+        // Ensure data-index-capable filters honor barriers
+        tmpFilter = new RowSetCapturingFilter(RawString.of(columnC + " > 50000")); // non-indexed column
+
+        result = source.where(Filter.and(
+                preFilter.withSerial(),
+                tmpFilter.withDeclaredBarriers("b1"),
+                filterABConditional.withRespectedBarriers("b1"),
+                postFilter));
+
+        assertEquals(100_000, preFilter.numRowsProcessed());
+        assertEquals(100_000, tmpFilter.numRowsProcessed()); // processes all rows
+        assertEquals(1_067, filterABConditional.numRowsProcessed()); // indexAB table size
+        assertEquals(7025, postFilter.numRowsProcessed());
+        assertEquals(7025, result.size());
+
+        allFilters.forEach(RowSetCapturingFilter::reset);
+
+        // make the non-data-index-capable filter serial
+        tmpFilter = new RowSetCapturingFilter(RawString.of(columnC + " > 50000")); // non-indexed column
+
+        result = source.where(Filter.and(
+                preFilter.withSerial(),
+                tmpFilter.withSerial(),
+                filterABConditional,
+                postFilter));
+
+        assertEquals(100_000, preFilter.numRowsProcessed());
+        assertEquals(100_000, tmpFilter.numRowsProcessed()); // processes all rows
+        assertEquals(1_067, filterABConditional.numRowsProcessed()); // indexAB table size
+        assertEquals(7025, postFilter.numRowsProcessed());
+        assertEquals(7025, result.size());
+
+        allFilters.forEach(RowSetCapturingFilter::reset);
+    }
+
+    @Test
+    public void testMultiColumnDataIndex() {
+        final Table source = getMultiColumnTestSourceTable();
+
+        final DataIndex dataIndexA = DataIndexer.getOrCreateDataIndex(source, "A");
+        final DataIndex dataIndexAB = DataIndexer.getOrCreateDataIndex(source, "A", "B");
+        // where uses only data indexes whose tables are populated
+        dataIndexA.table();
+        dataIndexAB.table();
+
+        testMultiColumnDataIndexInternal(source, "A", "B", "C");
+    }
+
+    @Test
+    public void testMultiColumnDataIndexRenamedColumns() {
+        final Table source = getMultiColumnTestSourceTable();
+
+        final DataIndex dataIndexA = DataIndexer.getOrCreateDataIndex(source, "A");
+        final DataIndex dataIndexAB = DataIndexer.getOrCreateDataIndex(source, "A", "B");
+        // where uses only data indexes whose tables are populated
+        dataIndexA.table();
+        dataIndexAB.table();
+
+        final Table renamedTable = source.renameColumns("A_renamed=A", "B_renamed=B", "C_renamed=C");
+
+        testMultiColumnDataIndexInternal(renamedTable, "A_renamed", "B_renamed", "C_renamed");
+    }
+
+    @Test
+    public void testMultiColumnDataIndexOnRenamedColumns() {
+        final Table source = getMultiColumnTestSourceTable();
+        final DataIndex dataIndexA = DataIndexer.getOrCreateDataIndex(source, "A");
+        // where uses only data indexes whose tables are populated
+        dataIndexA.table();
+
+        final Table renamedTable = source.renameColumns("A_renamed=A", "B_renamed=B", "C_renamed=C");
+        final DataIndex dataIndexAB = DataIndexer.getOrCreateDataIndex(renamedTable, "A_renamed", "B_renamed");
+        dataIndexAB.table();
+
+        testMultiColumnDataIndexInternal(renamedTable, "A_renamed", "B_renamed", "C_renamed");
+    }
+
+    @Test
+    public void testPushdownBarriersAndSerial() {
+        QueryTable.PARALLEL_WHERE_SEGMENTS = 10;
+        QueryTable.PARALLEL_WHERE_ROWS_PER_SEGMENT = 10_000;
+
+        final int[] columnData = new int[100_000];
+        for (int ii = 0; ii < columnData.length; ++ii) {
+            columnData[ii] = ii;
+        }
+
+        final WritableRowSet rowSet = RowSetFactory.flat(columnData.length);
+        final Map<String, ColumnSource<?>> csMap = Map.of(
+                "A", new PushdownIntTestSource(rowSet, 100L, 1.0, columnData),
+                "B", new PushdownIntTestSource(rowSet, 90L, 1.0, columnData),
+                "C", new PushdownIntTestSource(rowSet, 80L, 1.0, columnData));
+
+        final Table source = new QueryTable(rowSet.toTracking(), csMap);
+        final QueryTable sourceWithData = (QueryTable) source.update("I = ii");
+        DataIndexer.getOrCreateDataIndex(sourceWithData, "I");
+
+        final Object barrier = new Object();
+        final RowSetCapturingFilter preFilter = new RowSetCapturingFilter();
+        final RowSetCapturingFilter midFilter = new RowSetCapturingFilter();
+        final RowSetCapturingFilter postFilter = new RowSetCapturingFilter();
+
+        final RowSetCapturingFilter filter1 = new RowSetCapturingFilter(RawString.of("A >= 20000"));
+        final RowSetCapturingFilter filter2 = new RowSetCapturingFilter(RawString.of("C < 25000"));
+
+        final ArrayList<RowSetCapturingFilter> allFilters =
+                Lists.newArrayList(preFilter, midFilter, postFilter, filter1, filter2);
+
+        // total reorder filter2 in front of filter1
+        sourceWithData.where(Filter.and(
+                preFilter,
+                filter1,
+                midFilter,
+                filter2,
+                postFilter));
+        // should bubble up filter2, then filter1, finally remaining three filters
+        assertEquals(5_000, numRowsFiltered(preFilter));
+        assertEquals(25_000, numRowsFiltered(filter1));
+        assertEquals(5_000, numRowsFiltered(midFilter));
+        assertEquals(100_000, numRowsFiltered(filter2));
+        assertEquals(5_000, numRowsFiltered(postFilter));
+
+        // partial reorder filter2 right behind filter1
+        allFilters.forEach(RowSetCapturingFilter::reset);
+        sourceWithData.where(Filter.and(
+                preFilter,
+                filter1.withDeclaredBarriers(barrier),
+                midFilter,
+                filter2.withRespectedBarriers(barrier),
+                postFilter));
+        // should bubble up filter1, then filter2, finally remaining three filters
+        assertEquals(5_000, numRowsFiltered(preFilter));
+        assertEquals(100_000, numRowsFiltered(filter1));
+        assertEquals(5_000, numRowsFiltered(midFilter));
+        assertEquals(80_000, numRowsFiltered(filter2));
+        assertEquals(5_000, numRowsFiltered(postFilter));
+
+        // partial reorder where filter2 bumps up to the serial filter, but not up to the respected barrier
+        allFilters.forEach(RowSetCapturingFilter::reset);
+        sourceWithData.where(Filter.and(
+                preFilter,
+                filter1.withDeclaredBarriers(barrier),
+                midFilter.withSerial(),
+                postFilter,
+                filter2.withRespectedBarriers(barrier)));
+        // should bubble up filter 1, preFilter, midFilter, then filter2 and postFilter
+        assertEquals(80_000, numRowsFiltered(preFilter));
+        assertEquals(100_000, numRowsFiltered(filter1));
+        assertEquals(80_000, numRowsFiltered(midFilter));
+        assertEquals(80_000, numRowsFiltered(filter2));
+        assertEquals(5_000, numRowsFiltered(postFilter));
+
+        // partial reorder where filter 1 cannot move, and filter 2 bumps up to the serial filter
+        allFilters.forEach(RowSetCapturingFilter::reset);
+        sourceWithData.where(Filter.and(
+                preFilter.withDeclaredBarriers(preFilter),
+                filter1.withRespectedBarriers(preFilter).withDeclaredBarriers(barrier),
+                midFilter.withSerial(),
+                postFilter,
+                filter2.withRespectedBarriers(barrier)));
+        // should bubble up preFilter, filter 1, midFilter, then filter2 and postFilter
+        assertEquals(100_000, numRowsFiltered(preFilter));
+        assertEquals(100_000, numRowsFiltered(filter1));
+        assertEquals(80_000, numRowsFiltered(midFilter));
+        assertEquals(80_000, numRowsFiltered(filter2));
+        assertEquals(5_000, numRowsFiltered(postFilter));
+    }
+
+    @Test
+    public void testPushdownTransitiveBarriers() {
+        QueryTable.PARALLEL_WHERE_SEGMENTS = 10;
+        QueryTable.PARALLEL_WHERE_ROWS_PER_SEGMENT = 10_000;
+
+        final int[] columnData = new int[100_000];
+        for (int ii = 0; ii < columnData.length; ++ii) {
+            columnData[ii] = ii;
+        }
+
+        final WritableRowSet rowSet = RowSetFactory.flat(columnData.length);
+        final Map<String, ColumnSource<?>> csMap = Map.of(
+                "A", new PushdownIntTestSource(rowSet, 100L, 1.0, columnData),
+                "B", new PushdownIntTestSource(rowSet, 90L, 1.0, columnData),
+                "C", new PushdownIntTestSource(rowSet, 80L, 1.0, columnData));
+
+        final Table source = new QueryTable(rowSet.toTracking(), csMap);
+        final QueryTable sourceWithData = (QueryTable) source.update("I = ii");
+        DataIndexer.getOrCreateDataIndex(sourceWithData, "I");
+
+        final RowSetCapturingFilter preFilter = new RowSetCapturingFilter();
+        final RowSetCapturingFilter postFilter = new RowSetCapturingFilter();
+
+        final RowSetCapturingFilter filter1 = new RowSetCapturingFilter(RawString.of("A >= 20000"));
+        final RowSetCapturingFilter filter2 = new RowSetCapturingFilter(RawString.of("B < 50000"));
+        final RowSetCapturingFilter filter3 = new RowSetCapturingFilter(RawString.of("C < 25000"));
+
+        sourceWithData.where(Filter.and(
+                preFilter,
+                filter1.withDeclaredBarriers("1"),
+                filter2.withRespectedBarriers("1").withDeclaredBarriers("2"),
+                filter3.withRespectedBarriers("2"),
+                postFilter));
+        // should be f1, f2, f3, pre, then post
+        assertEquals(5_000, numRowsFiltered(preFilter));
+        assertEquals(100_000, numRowsFiltered(filter1));
+        assertEquals(80_000, numRowsFiltered(filter2));
+        assertEquals(30_000, numRowsFiltered(filter3));
+        assertEquals(5_000, numRowsFiltered(postFilter));
+    }
+
+    @Test
+    public void testSerialOnConstantArrayAccess() {
+        QueryTable.PARALLEL_WHERE_SEGMENTS = 10;
+        QueryTable.PARALLEL_WHERE_ROWS_PER_SEGMENT = 10_000;
+        final QueryTable source = testRefreshingTable(RowSetFactory.flat(100_000).toTracking());
+        final QueryTable sourceWithData = (QueryTable) source.update("A = ii");
+        final DataIndex dataIndex = DataIndexer.getOrCreateDataIndex(sourceWithData, "A");
+
+        final RowSetCapturingFilter filter0 = new RowSetCapturingFilter(RawString.of("A < 50000"));
+        final RowSetCapturingFilter filter1 = new RowSetCapturingFilter(RawString.of("A > 15000"));
+
+        final Table res0 = sourceWithData.where(Filter.and(
+                filter0,
+                RawString.of("A_[ii - 1] < 25000").withSerial(),
+                filter1));
+        assertEquals(filter0.numRowsProcessed(), 100000);
+        assertEquals(10_000, res0.size());
+        assertEquals(filter1.numRowsProcessed(), 25001);
+    }
+
+
+    @Test
+    public void testBarrierOnConstantArrayAccess() {
+        QueryTable.PARALLEL_WHERE_SEGMENTS = 10;
+        QueryTable.PARALLEL_WHERE_ROWS_PER_SEGMENT = 10_000;
+        final QueryTable source = testRefreshingTable(RowSetFactory.flat(100_000).toTracking());
+        final QueryTable sourceWithData = (QueryTable) source.update("A = ii");
+        final DataIndex dataIndex = DataIndexer.getOrCreateDataIndex(sourceWithData, "A");
+
+        final Object barrier = new Object();
+        final RowSetCapturingFilter filter0 = new RowSetCapturingFilter(RawString.of("A < 50000"));
+        final RowSetCapturingFilter filter1 = new RowSetCapturingFilter(RawString.of("A > 15000"));
+
+        final Table res0 = sourceWithData.where(Filter.and(
+                filter0,
+                RawString.of("A_[ii - 1] < 25000").withDeclaredBarriers(barrier),
+                filter1.withRespectedBarriers(barrier)));
+        assertEquals(filter0.numRowsProcessed(), 100000);
+        assertEquals(10_000, res0.size());
+        assertEquals(filter1.numRowsProcessed(), 25001);
+    }
+
+    @Test
+    public void testRespectsBarrierOnConstantArrayAccess() {
+        QueryTable.PARALLEL_WHERE_SEGMENTS = 10;
+        QueryTable.PARALLEL_WHERE_ROWS_PER_SEGMENT = 10_000;
+        final QueryTable source = testRefreshingTable(RowSetFactory.flat(100_000).toTracking());
+        final QueryTable sourceWithData = (QueryTable) source.update("A = ii");
+
+        final Object barrier = new Object();
+        final RowSetCapturingFilter filter0 = new RowSetCapturingFilter(RawString.of("A < 50000"));
+        // note that we can't fetch the inner filter from RowSetCapturingFilter
+        final RowSetCapturingFilter preFilter = new RowSetCapturingFilter();
+
+        // ensure that we get what we expect without the respectsBarrier first
+        final Table res0 = sourceWithData.where(Filter.and(
+                filter0.withDeclaredBarriers(barrier),
+                preFilter,
+                RawString.of("A_[ii - 1] < 25000")));
+        assertEquals(filter0.numRowsProcessed(), 100000);
+        assertEquals(preFilter.numRowsProcessed(), 50000);
+        assertEquals(25_001, res0.size());
+
+        filter0.reset();
+        preFilter.reset();
+
+        // TODO: this respectsBarrier could be lost and we wouldn't know it!
+        final Table res1 = sourceWithData.where(Filter.and(
+                filter0.withDeclaredBarriers(barrier),
+                preFilter,
+                RawString.of("A_[ii - 1] < 25000").withRespectedBarriers(barrier)));
+        assertEquals(filter0.numRowsProcessed(), 100000);
+        assertEquals(preFilter.numRowsProcessed(), 50000);
+        assertEquals(25_001, res1.size());
+
+        TstUtils.assertTableEquals(res0, res1);
+    }
+
+    @Test
+    public void testRowKeyAgnosticColumnSources() {
+        SingleValueColumnSource<?> src;
+
+        // Boolean Source
+        src = SingleValueColumnSource.getSingleValueColumnSource(boolean.class);
+        ((SingleValueColumnSource<Boolean>) src).set(true);
+        testRowKeyAgnosticColumnSource(src, "A", "A != null", "A == null"); // null
+        testRowKeyAgnosticColumnSource(src, "A", "A = true", "A = false"); // match
+        ((SingleValueColumnSource<Boolean>) src).set(false); // change the value
+        testRowKeyAgnosticColumnSource(src, "A", "A = false", "A = true"); // match
+
+        // Byte Source
+        src = SingleValueColumnSource.getSingleValueColumnSource(byte.class);
+        src.set((byte) 42);
+        testRowKeyAgnosticColumnSource(src, "A", "A != null", "A == null"); // null
+        testRowKeyAgnosticColumnSource(src, "A", "A = 42", "A = 0"); // match
+        testRowKeyAgnosticColumnSource(src, "A", "A >= 42", "A < 42"); // range
+        testRowKeyAgnosticColumnSource(src, "A", "A + 1 >= 43", "A + 1 < 43"); // condition
+        src.set((byte) 0); // change the value
+        testRowKeyAgnosticColumnSource(src, "A", "A = 0", "A = 42"); // match
+        testRowKeyAgnosticColumnSource(src, "A", "A >= 0", "A < 0"); // range
+        testRowKeyAgnosticColumnSource(src, "A", "A + 1 >= 1", "A + 1 < 1"); // condition
+
+        // Char Source
+        src = SingleValueColumnSource.getSingleValueColumnSource(char.class);
+        src.set('A');
+        testRowKeyAgnosticColumnSource(src, "A", "A != null", "A == null"); // null
+        testRowKeyAgnosticColumnSource(src, "A", "A = 'A'", "A = 'B'"); // match
+        testRowKeyAgnosticColumnSource(src, "A", "A >= 'A'", "A < 'A'"); // range
+        testRowKeyAgnosticColumnSource(src, "A", "A + 1 >= 'B'", "A + 1 < 'B'"); // condition
+        src.set('B'); // change the value
+        testRowKeyAgnosticColumnSource(src, "A", "A = 'B'", "A = 'A'"); // match
+        testRowKeyAgnosticColumnSource(src, "A", "A >= 'B'", "A < 'B'"); // range
+        testRowKeyAgnosticColumnSource(src, "A", "A + 1 >= 'C'", "A + 1 < 'C'"); // condition
+
+        // Short Source
+        src = SingleValueColumnSource.getSingleValueColumnSource(short.class);
+        src.set((short) 42);
+        testRowKeyAgnosticColumnSource(src, "A", "A != null", "A == null"); // null
+        testRowKeyAgnosticColumnSource(src, "A", "A = 42", "A = 0"); // match
+        testRowKeyAgnosticColumnSource(src, "A", "A >= 42", "A < 42"); // range
+        testRowKeyAgnosticColumnSource(src, "A", "A + 1 >= 43", "A + 1 < 43"); // condition
+        src.set((short) 0); // change the value
+        testRowKeyAgnosticColumnSource(src, "A", "A = 0", "A = 42"); // match
+        testRowKeyAgnosticColumnSource(src, "A", "A >= 0", "A < 0"); // range
+        testRowKeyAgnosticColumnSource(src, "A", "A + 1 >= 1", "A + 1 < 1"); // condition
+
+        // Int Source
+        src = SingleValueColumnSource.getSingleValueColumnSource(int.class);
+        src.set(42);
+        testRowKeyAgnosticColumnSource(src, "A", "A != null", "A == null"); // null
+        testRowKeyAgnosticColumnSource(src, "A", "A = 42", "A = 0"); // match
+        testRowKeyAgnosticColumnSource(src, "A", "A >= 42", "A < 42"); // range
+        testRowKeyAgnosticColumnSource(src, "A", "A + 1 >= 43", "A + 1 < 43"); // condition
+        src.set(0); // change the value
+        testRowKeyAgnosticColumnSource(src, "A", "A = 0", "A = 42"); // match
+        testRowKeyAgnosticColumnSource(src, "A", "A >= 0", "A < 0"); // range
+        testRowKeyAgnosticColumnSource(src, "A", "A + 1 >= 1", "A + 1 < 1"); // condition
+
+        // Long Source
+        src = SingleValueColumnSource.getSingleValueColumnSource(long.class);
+        src.set(42L);
+        testRowKeyAgnosticColumnSource(src, "A", "A != null", "A == null"); // null
+        testRowKeyAgnosticColumnSource(src, "A", "A = 42", "A = 0"); // match
+        testRowKeyAgnosticColumnSource(src, "A", "A >= 42", "A < 42"); // range
+        testRowKeyAgnosticColumnSource(src, "A", "A + 1 >= 43", "A + 1 < 43"); // condition
+        src.set(0L); // change the value
+        testRowKeyAgnosticColumnSource(src, "A", "A = 0", "A = 42"); // match
+        testRowKeyAgnosticColumnSource(src, "A", "A >= 0", "A < 0"); // range
+        testRowKeyAgnosticColumnSource(src, "A", "A + 1 >= 1", "A + 1 < 1"); // condition
+
+        // Float Source
+        src = SingleValueColumnSource.getSingleValueColumnSource(float.class);
+        src.set(42.0f);
+        testRowKeyAgnosticColumnSource(src, "A", "A != null", "A == null"); // null
+        testRowKeyAgnosticColumnSource(src, "A", "A = 42", "A = 0"); // match
+        testRowKeyAgnosticColumnSource(src, "A", "A >= 42", "A < 42"); // range
+        testRowKeyAgnosticColumnSource(src, "A", "A + 1 >= 43", "A + 1 < 43"); // condition
+        src.set(0.0f); // change the value
+        testRowKeyAgnosticColumnSource(src, "A", "A = 0", "A = 42"); // match
+        testRowKeyAgnosticColumnSource(src, "A", "A >= 0", "A < 0"); // range
+        testRowKeyAgnosticColumnSource(src, "A", "A + 1 >= 1", "A + 1 < 1"); // condition
+
+        // Double Source
+        src = SingleValueColumnSource.getSingleValueColumnSource(double.class);
+        src.set(42.0);
+        testRowKeyAgnosticColumnSource(src, "A", "A != null", "A == null"); // null
+        testRowKeyAgnosticColumnSource(src, "A", "A = 42", "A = 0"); // match
+        testRowKeyAgnosticColumnSource(src, "A", "A >= 42", "A < 42"); // range
+        testRowKeyAgnosticColumnSource(src, "A", "A + 1 >= 43", "A + 1 < 43"); // condition
+        src.set(0.0); // change the value
+        testRowKeyAgnosticColumnSource(src, "A", "A = 0", "A = 42"); // match
+        testRowKeyAgnosticColumnSource(src, "A", "A >= 0", "A < 0"); // range
+        testRowKeyAgnosticColumnSource(src, "A", "A + 1 >= 1", "A + 1 < 1"); // condition
+
+        // Object Source
+        SingleValueColumnSource<String> objectSource = SingleValueColumnSource.getSingleValueColumnSource(String.class);
+        objectSource.set("AAA");
+        testRowKeyAgnosticColumnSource(objectSource, "A", "A != null", "A == null"); // null
+        testRowKeyAgnosticColumnSource(objectSource, "A", "A = `AAA`", "A = `BBB`"); // match
+        testRowKeyAgnosticColumnSource(objectSource, "A", "A >= `AAA`", "A < `AAA`"); // range
+        testRowKeyAgnosticColumnSource(objectSource, "A", "A + `BBB` >= `AAABBB`", "A + `BBB` < `AAABBB`"); // condition
+        objectSource.set("BBB"); // change the value
+        testRowKeyAgnosticColumnSource(objectSource, "A", "A = `BBB`", "A = `AAA`"); // match
+        testRowKeyAgnosticColumnSource(objectSource, "A", "A >= `BBB`", "A < `BBB`"); // range
+        testRowKeyAgnosticColumnSource(objectSource, "A", "A + `CCC` >= `BBBCCC`", "A + `CCC` < `BBBCCC`"); // condition
+
+        // Instant Source
+        SingleValueColumnSource<Instant> instantSource =
+                SingleValueColumnSource.getSingleValueColumnSource(Instant.class);
+        instantSource.set(parseInstant("2020-01-01T00:00:00 NY"));
+        testRowKeyAgnosticColumnSource(instantSource, "A", "A != null", "A == null"); // null
+        testRowKeyAgnosticColumnSource(instantSource, "A", "A = '2020-01-01T00:00:00 NY'",
+                "A = '2020-01-02T00:00:00 NY'"); // match
+        testRowKeyAgnosticColumnSource(instantSource, "A", "A <= '2020-01-01T00:00:00 NY'",
+                "A > '2020-01-01T00:00:00 NY'"); // range
+        testRowKeyAgnosticColumnSource(instantSource, "A",
+                "A >= '2020-01-01T00:00:00 NY' && A <= '2020-01-01T00:00:00 NY'",
+                "A >= '2020-01-02T00:00:00 NY' && A <= '2020-01-02T00:00:00 NY'"); // condition
+        instantSource.set(parseInstant("2020-01-02T00:00:00 NY")); // change the value
+        testRowKeyAgnosticColumnSource(instantSource, "A", "A = '2020-01-02T00:00:00 NY'",
+                "A = '2020-01-01T00:00:00 NY'"); // match
+        testRowKeyAgnosticColumnSource(instantSource, "A", "A <= '2020-01-02T00:00:00 NY'",
+                "A > '2020-01-02T00:00:00 NY'"); // range
+        testRowKeyAgnosticColumnSource(instantSource, "A",
+                "A >= '2020-01-02T00:00:00 NY' && A <= '2020-01-02T00:00:00 NY'",
+                "A >= '2020-01-01T00:00:00 NY' && A <= '2020-01-01T00:00:00 NY'"); // condition
+    }
+
+    @Test
+    public void testImmutableRowKeyAgnosticColumnSources() {
+        ColumnSource<?> src;
+
+        // Immutable Byte Source
+        src = InMemoryColumnSource.makeImmutableConstantSource(byte.class, null, (byte) 42);
+        testRowKeyAgnosticColumnSource(src, "A", "A != null", "A = null"); // null
+        testRowKeyAgnosticColumnSource(src, "A", "A = 42", "A = 0"); // match
+        testRowKeyAgnosticColumnSource(src, "A", "A >= 42", "A < 42"); // range
+        testRowKeyAgnosticColumnSource(src, "A", "A + 1 >= 43", "A + 1 < 43"); // condition
+
+        // Immutable Char Source
+        src = InMemoryColumnSource.makeImmutableConstantSource(char.class, null, 'A');
+        testRowKeyAgnosticColumnSource(src, "A", "A != null", "A = null"); // null
+        testRowKeyAgnosticColumnSource(src, "A", "A = 'A'", "A = 'B'"); // match
+        testRowKeyAgnosticColumnSource(src, "A", "A >= 'A'", "A < 'A'"); // range
+        testRowKeyAgnosticColumnSource(src, "A", "A + 1 >= 'B'", "A + 1 < 'B'"); // condition
+
+        // Immutable Short Source
+        src = InMemoryColumnSource.makeImmutableConstantSource(short.class, null, (short) 42);
+        testRowKeyAgnosticColumnSource(src, "A", "A != null", "A = null"); // null
+        testRowKeyAgnosticColumnSource(src, "A", "A = 42", "A = 0"); // match
+        testRowKeyAgnosticColumnSource(src, "A", "A >= 42", "A < 42"); // range
+        testRowKeyAgnosticColumnSource(src, "A", "A + 1 >= 43", "A + 1 < 43"); // condition
+
+        // Immutable Int Source
+        src = InMemoryColumnSource.makeImmutableConstantSource(int.class, null, 42);
+        testRowKeyAgnosticColumnSource(src, "A", "A != null", "A = null"); // null
+        testRowKeyAgnosticColumnSource(src, "A", "A = 42", "A = 0"); // match
+        testRowKeyAgnosticColumnSource(src, "A", "A >= 42", "A < 42"); // range
+        testRowKeyAgnosticColumnSource(src, "A", "A + 1 >= 43", "A + 1 < 43"); // condition
+
+        // Immutable Long Source
+        src = InMemoryColumnSource.makeImmutableConstantSource(long.class, null, 42L);
+        testRowKeyAgnosticColumnSource(src, "A", "A != null", "A = null"); // null
+        testRowKeyAgnosticColumnSource(src, "A", "A = 42", "A = 0"); // match
+        testRowKeyAgnosticColumnSource(src, "A", "A >= 42", "A < 42"); // range
+        testRowKeyAgnosticColumnSource(src, "A", "A + 1 >= 43", "A + 1 < 43"); // condition
+
+        // Immutable Float Source
+        src = InMemoryColumnSource.makeImmutableConstantSource(float.class, null, 42.0f);
+        testRowKeyAgnosticColumnSource(src, "A", "A != null", "A = null"); // null
+        testRowKeyAgnosticColumnSource(src, "A", "A = 42", "A = 0"); // match
+        testRowKeyAgnosticColumnSource(src, "A", "A >= 42", "A < 42"); // range
+        testRowKeyAgnosticColumnSource(src, "A", "A + 1 >= 43", "A + 1 < 43"); // condition
+
+        // Immutable Double Source
+        src = InMemoryColumnSource.makeImmutableConstantSource(double.class, null, 42.0);
+        testRowKeyAgnosticColumnSource(src, "A", "A != null", "A = null"); // null
+        testRowKeyAgnosticColumnSource(src, "A", "A = 42", "A = 0"); // match
+        testRowKeyAgnosticColumnSource(src, "A", "A >= 42", "A < 42"); // range
+        testRowKeyAgnosticColumnSource(src, "A", "A + 1 >= 43", "A + 1 < 43"); // condition
+
+        // Immutable Object Source
+        src = InMemoryColumnSource.makeImmutableConstantSource(String.class, null, "AAA");
+        testRowKeyAgnosticColumnSource(src, "A", "A != null", "A = null"); // null
+        testRowKeyAgnosticColumnSource(src, "A", "A = `AAA`", "A = `BBB`"); // match
+        testRowKeyAgnosticColumnSource(src, "A", "A >= `AAA`", "A < `AAA`"); // range
+        testRowKeyAgnosticColumnSource(src, "A", "A + `BBB` >= `AAABBB`", "A + `BBB` < `AAABBB`"); // condition
+
+        // Immutable Instant Source
+        src = InMemoryColumnSource.makeImmutableConstantSource(Instant.class, null,
+                parseInstant("2020-01-01T00:00:00 NY"));
+        testRowKeyAgnosticColumnSource(src, "A", "A != null", "A = null"); // null
+        testRowKeyAgnosticColumnSource(src, "A", "A = '2020-01-01T00:00:00 NY'",
+                "A = '2020-01-02T00:00:00 NY'"); // match
+        testRowKeyAgnosticColumnSource(src, "A", "A <= '2020-01-01T00:00:00 NY'", "A > '2020-01-01T00:00:00 NY'"); // range
+        testRowKeyAgnosticColumnSource(src, "A",
+                "A >= '2020-01-01T00:00:00 NY' && A <= '2020-01-01T00:00:00 NY'",
+                "A >= '2020-01-02T00:00:00 NY' && A <= '2020-01-02T00:00:00 NY'"); // condition
+    }
+
+    @Test
+    public void testNullRowKeyAgnosticColumnSources() {
+        // Null Byte Source
+        testRowKeyAgnosticColumnSource(
+                NullValueColumnSource.getInstance(byte.class, null),
+                "A", "A = null", "A != null");
+
+        // Null Char Source
+        testRowKeyAgnosticColumnSource(
+                NullValueColumnSource.getInstance(char.class, null),
+                "A", "A = null", "A != null");
+
+        // Null Short Source
+        testRowKeyAgnosticColumnSource(
+                NullValueColumnSource.getInstance(short.class, null),
+                "A", "A = null", "A != null");
+
+        // Null Int Source
+        testRowKeyAgnosticColumnSource(
+                NullValueColumnSource.getInstance(int.class, null),
+                "A", "A = null", "A != null");
+
+        // Null Long Source
+        testRowKeyAgnosticColumnSource(
+                NullValueColumnSource.getInstance(long.class, null),
+                "A", "A = null", "A != null");
+
+        // Null Float Source
+        testRowKeyAgnosticColumnSource(
+                NullValueColumnSource.getInstance(float.class, null),
+                "A", "A = null", "A != null");
+
+        // Null Double Source
+        testRowKeyAgnosticColumnSource(
+                NullValueColumnSource.getInstance(double.class, null),
+                "A", "A = null", "A != null");
+
+        // Null Boolean Source
+        testRowKeyAgnosticColumnSource(
+                NullValueColumnSource.getInstance(Boolean.class, null),
+                "A", "A = null", "A != null");
+
+        // Null String Source
+        testRowKeyAgnosticColumnSource(
+                NullValueColumnSource.getInstance(String.class, null),
+                "A", "A = null", "A != null");
+
+        // Null Instant Source
+        testRowKeyAgnosticColumnSource(
+                NullValueColumnSource.getInstance(Instant.class, null),
+                "A", "A = null", "A != null");
+    }
+
+    private void testRowKeyAgnosticColumnSource(
+            final ColumnSource<?> columnSource,
+            final String columnName,
+            final String filterAllPass,
+            final String filterNonePass) {
+
+        final Map<String, ColumnSource<?>> columnSourceMap = Map.of(columnName, columnSource);
+        final QueryTable source = new QueryTable(RowSetFactory.flat(100_000).toTracking(), columnSourceMap);
+        source.setRefreshing(true);
+
+        final RowSetCapturingFilter preFilter = new RowSetCapturingFilter();
+        final RowSetCapturingFilter filter0 = new ParallelizedRowSetCapturingFilter(RawString.of(filterAllPass));
+        final RowSetCapturingFilter postFilter = new RowSetCapturingFilter();
+
+        // force pre and post filters to run when expected using barriers
+        final Table res0 = source.where(Filter.and(
+                preFilter.withDeclaredBarriers("1"),
+                filter0.withRespectedBarriers("1").withDeclaredBarriers("2"),
+                postFilter.withRespectedBarriers("2")));
+        assertEquals(100_000, preFilter.numRowsProcessed());
+        assertTrue(filter0.numRowsProcessed() <= 1); // Constant (0 if chunk filtered, 1 if table filtered)
+        assertEquals(100_000, postFilter.numRowsProcessed()); // All rows passed
+
+        assertEquals(100_000, res0.size());
+
+        preFilter.reset();
+        postFilter.reset();
+
+        // The rowset capturing filters ignore some optimization opportunities (like chunk filtering) so run these
+        // again without wrappers and compare the results.
+        assertTableEquals(res0, source.where(filterAllPass));
+
+        final RowSetCapturingFilter filter1 = new ParallelizedRowSetCapturingFilter(RawString.of(filterNonePass));
+
+        // force pre and post filters to run when expected using barriers
+        final Table res1 = source.where(Filter.and(
+                preFilter.withDeclaredBarriers("1"),
+                filter1.withRespectedBarriers("1").withDeclaredBarriers("2"),
+                postFilter.withRespectedBarriers("2")));
+        assertEquals(100_000, preFilter.numRowsProcessed());
+        assertTrue(filter1.numRowsProcessed() <= 1); // Constant (0 if chunk filtered, 1 if table filtered)
+        assertEquals(0, postFilter.numRowsProcessed()); // No rows passed
+
+        assertEquals(0, res1.size());
+
+        assertTableEquals(res1, source.where(filterNonePass));
+    }
+
+    @Test
+    public void testMergedTableSources() {
+        final Table source1 = testRefreshingTable(RowSetFactory.flat(100_000).toTracking())
+                .update("A = ii");
+        final Table source2 = testRefreshingTable(RowSetFactory.flat(100_000).toTracking())
+                .update("A = 42L"); // RowKeyAgnosticColumnSource
+
+        final RowSetCapturingFilter preFilter = new RowSetCapturingFilter();
+        final RowSetCapturingFilter filter0 = new ParallelizedRowSetCapturingFilter(RawString.of("A = 42"));
+        final RowSetCapturingFilter filter1 = new ParallelizedRowSetCapturingFilter(RawString.of("A != 42"));
+        final RowSetCapturingFilter postFilter = new RowSetCapturingFilter();
+
+        Table merged;
+
+        merged = TableTools.merge(source1, source2);
+
+        // force pre and post filters to run when expected using barriers
+        final Table res0 = merged.where(Filter.and(
+                preFilter.withDeclaredBarriers("1"),
+                filter0.withRespectedBarriers("1").withDeclaredBarriers("2"),
+                postFilter.withRespectedBarriers("2")));
+        assertEquals(200_000, preFilter.numRowsProcessed());
+        assertEquals(100_000, filter0.numRowsProcessed()); // 100_000 from source1, 0 from source2
+        assertEquals(100_001, postFilter.numRowsProcessed()); // 1 from source1, 100_000 from source2
+
+        assertEquals(100_001, res0.size()); // 1 from source1, 100_000 from source2
+
+        preFilter.reset();
+        postFilter.reset();
+
+        // force pre and post filters to run when expected using barriers
+        final Table res1 = merged.where(Filter.and(
+                preFilter.withDeclaredBarriers("1"),
+                filter1.withRespectedBarriers("1").withDeclaredBarriers("2"),
+                postFilter.withRespectedBarriers("2")));
+        assertEquals(200_000, preFilter.numRowsProcessed());
+        assertEquals(100_000, filter1.numRowsProcessed()); // 100_000 from source1, 0 from source2
+        assertEquals(99_999, postFilter.numRowsProcessed()); // 99_000 from source1, 0 from source2
+
+        assertEquals(99_999, res1.size());
+
+        preFilter.reset();
+        postFilter.reset();
+    }
+
+    @Test
+    public void testMergedTableSourcesWithRenames() {
+        final Table source1 = testRefreshingTable(RowSetFactory.flat(100_000).toTracking())
+                .update("A = ii");
+        final Table source2 = testRefreshingTable(RowSetFactory.flat(100_000).toTracking())
+                .update("A = 42L"); // RowKeyAgnosticColumnSource
+
+        final RowSetCapturingFilter preFilter = new RowSetCapturingFilter();
+        final RowSetCapturingFilter filter0 = new ParallelizedRowSetCapturingFilter(RawString.of("B = 42"));
+        final RowSetCapturingFilter postFilter = new RowSetCapturingFilter();
+
+        final Table merged = TableTools.merge(source1, source2).renameColumns("B=A");
+
+        // force pre and post filters to run when expected using barriers
+        final Table res0 = merged.where(Filter.and(
+                preFilter.withDeclaredBarriers("1"),
+                filter0.withRespectedBarriers("1").withDeclaredBarriers("2"),
+                postFilter.withRespectedBarriers("2")));
+        assertEquals(200_000, preFilter.numRowsProcessed());
+        assertEquals(100_000, filter0.numRowsProcessed()); // 100_000 from source1, source2 constant
+        assertEquals(100_001, postFilter.numRowsProcessed()); // 1 from source1, 100_000 from source2
+
+        assertEquals(100_001, res0.size()); // 1 from source1, 100_000 from source2
+
+        preFilter.reset();
+        postFilter.reset();
+    }
+
+    @Test
+    public void testMergedTableSourcesWithRenames2() {
+        final Table source1 = testRefreshingTable(RowSetFactory.flat(5).toTracking())
+                .update("A = 4", "B=42", "C=1");
+        final Table source2 = testRefreshingTable(RowSetFactory.flat(5).toTracking())
+                .update("A = 42", "B=2", "C=3");
+
+        final RowSetCapturingFilter preFilter = new RowSetCapturingFilter();
+        // NOTE: filter0 won't be tracked, will be applied as a chunk filter to constant regions.
+        final RowSetCapturingFilter filter0 = new ParallelizedRowSetCapturingFilter(RawString.of("B = 42"));
+        final RowSetCapturingFilter postFilter = new RowSetCapturingFilter();
+
+        // flip around A and B
+        final Table merged = TableTools.merge(source1, source2).updateView("D=B", "B=A", "A=D").dropColumns("D");
+
+        // force pre and post filters to run when expected using barriers
+        final Table res0 = merged.where(Filter.and(
+                preFilter.withDeclaredBarriers("1"),
+                filter0.withRespectedBarriers("1").withDeclaredBarriers("2"),
+                postFilter.withRespectedBarriers("2")));
+
+        TableTools.showWithRowSet(res0);
+
+        assertEquals(10, preFilter.numRowsProcessed());
+        assertEquals(0, filter0.numRowsProcessed());
+        assertEquals(5, postFilter.numRowsProcessed()); // 5 from source2
+        assertEquals(5, res0.size());
+
+        preFilter.reset();
+        postFilter.reset();
+
+        assertTableEquals(TableTools.emptyTable(5).update("A=2", "B=42", "C=3"), res0);
+    }
+
+    @Test
+    public void testInterestingMergedTableSources() {
+        // Filter the merged table sources before merging
+        final Table source1 = testRefreshingTable(RowSetFactory.flat(100_000).toTracking())
+                .update("A = ii").where("ii % 3 == 0");
+        final Table source2 = testRefreshingTable(RowSetFactory.flat(100_000).toTracking())
+                .update("A = 42L").where("ii % 7 == 0");
+
+        final RowSetCapturingFilter preFilter = new RowSetCapturingFilter();
+        final RowSetCapturingFilter filter = new ParallelizedRowSetCapturingFilter(RawString.of("A = 42"));
+        final RowSetCapturingFilter postFilter = new RowSetCapturingFilter();
+
+        Table merged;
+
+        merged = TableTools.merge(source1, source2);
+
+        // force pre and post filters to run when expected using barriers
+        final Table res0 = merged.where(Filter.and(
+                preFilter.withDeclaredBarriers("1"),
+                filter.withRespectedBarriers("1").withDeclaredBarriers("2"),
+                postFilter.withRespectedBarriers("2")));
+        assertEquals(47620, preFilter.numRowsProcessed()); // 33334 from source1, 14286 from source2
+        assertEquals(33334, filter.numRowsProcessed()); // 33334 from source1, source2 constant (not tracked)
+        assertEquals(14287, postFilter.numRowsProcessed()); // 1 from source1, 14286 from source2
+
+        assertEquals(14287, res0.size()); // 1 from source1, 100_000 from source2
+
+        preFilter.reset();
+        postFilter.reset();
+
+        // Filter the merged table and add it (twice) to a new merged table
+        merged = TableTools.merge(source1, merged, source2, merged).where("ii % 11 == 0");
+        final Table memoryTable = merged.select();
+
+        assertTableEquals(memoryTable, merged);
+
+        // Compare filters against an in-memory table
+        assertTableEquals(memoryTable.where("A > 50"), merged.where("A > 50"));
+        assertTableEquals(memoryTable.where("A < 10"), merged.where("A < 10"));
+        assertTableEquals(memoryTable.where("A = 10"), merged.where("A = 10"));
+        assertTableEquals(memoryTable.where("A = 42"), merged.where("A = 42"));
+    }
+
+    @Test
+    public void testNestedMergedTables() {
+        final Table source1 = testRefreshingTable(RowSetFactory.flat(100_000).toTracking())
+                .update("A = ii");
+        final Table source2 = testRefreshingTable(RowSetFactory.flat(100_000).toTracking())
+                .update("A = 42L"); // RowKeyAgnosticColumnSource
+
+        final Table merged1 = TableTools.merge(source1, source2);
+
+        final Table source3 = testRefreshingTable(RowSetFactory.flat(100_000).toTracking())
+                .update("A = ii + 200000");
+        final Table source4 = testRefreshingTable(RowSetFactory.flat(100_000).toTracking())
+                .update("A = 43L"); // RowKeyAgnosticColumnSource
+
+        final Table merged2 = TableTools.merge(source3, source4);
+
+        final RowSetCapturingFilter preFilter = new RowSetCapturingFilter();
+        final RowSetCapturingFilter filter0 = new ParallelizedRowSetCapturingFilter(RawString.of("A = 42"));
+        final RowSetCapturingFilter filter1 = new ParallelizedRowSetCapturingFilter(RawString.of("A <= 43"));
+        final RowSetCapturingFilter postFilter = new RowSetCapturingFilter();
+
+        Table merged;
+
+        merged = TableTools.merge(merged1, merged2);
+
+        // force pre and post filters to run when expected using barriers
+        final Table res0 = merged.where(Filter.and(
+                preFilter.withDeclaredBarriers("1"),
+                filter0.withRespectedBarriers("1").withDeclaredBarriers("2"),
+                postFilter.withRespectedBarriers("2")));
+        assertEquals(400_000, preFilter.numRowsProcessed());
+        // 100_000 from source1, 100_000 from source3, source2 and source4 are constant (not tracked)
+        assertEquals(200_000, filter0.numRowsProcessed());
+        assertEquals(100_001, postFilter.numRowsProcessed()); // 1 from source1, 100_000 from source2
+
+        assertEquals(100_001, res0.size()); // 1 from source1, 100_000 from source2
+
+        preFilter.reset();
+        postFilter.reset();
+
+        // force pre and post filters to run when expected using barriers
+        final Table res1 = merged.where(Filter.and(
+                preFilter.withDeclaredBarriers("1"),
+                filter1.withRespectedBarriers("1").withDeclaredBarriers("2"),
+                postFilter.withRespectedBarriers("2")));
+        assertEquals(400_000, preFilter.numRowsProcessed());
+        // 100_000 from source1, 100_000 from source3, , source2 and source4 are constant (not tracked)
+        assertEquals(200_000, filter1.numRowsProcessed());
+        // 44 from source1, 100_000 from source2, 100_000 from source4
+        assertEquals(200044, postFilter.numRowsProcessed());
+        assertEquals(200044, res1.size());
+
+        preFilter.reset();
+        postFilter.reset();
+    }
+
+    @Test
+    public void testNoPushdownWrapperMergedTables() {
+        final Table source1_raw = testRefreshingTable(RowSetFactory.flat(100_000).toTracking())
+                .update("A = ii");
+
+        final Map<String, ColumnSource<?>> columnSourceMap1 = new LinkedHashMap<>();
+        source1_raw.getColumnSourceMap().forEach(
+                (name, source) -> columnSourceMap1.put(name, new NoPushdownColumnSourceWrapper<>(source)));
+        final Table source1 = new QueryTable(source1_raw.getRowSet(), columnSourceMap1);
+
+        final Table source2_raw = testRefreshingTable(RowSetFactory.flat(100_000).toTracking())
+                .update("A = 42L"); // RowKeyAgnosticColumnSource
+
+        final Map<String, ColumnSource<?>> columnSourceMap2 = new LinkedHashMap<>();
+        source2_raw.getColumnSourceMap().forEach(
+                (name, source) -> columnSourceMap2.put(name, new NoPushdownColumnSourceWrapper<>(source)));
+        final Table source2 = new QueryTable(source2_raw.getRowSet(), columnSourceMap2);
+
+        final Table source3 = testRefreshingTable(RowSetFactory.flat(100_000).toTracking())
+                .update("A = 2L"); // RowKeyAgnosticColumnSource
+
+        final RowSetCapturingFilter preFilter = new RowSetCapturingFilter();
+        // NOTE: filter0 won't be tracked, will be applied as a chunk filter to constant regions.
+        final RowSetCapturingFilter filter0 = new ParallelizedRowSetCapturingFilter(RawString.of("A = 42"));
+        final RowSetCapturingFilter postFilter = new RowSetCapturingFilter();
+
+        Table merged;
+
+        merged = TableTools.merge(source1, source2, source3);
+
+        // force pre and post filters to run when expected using barriers
+        final Table res0 = merged.where(Filter.and(
+                preFilter.withDeclaredBarriers("1"),
+                filter0.withRespectedBarriers("1").withDeclaredBarriers("2"),
+                postFilter.withRespectedBarriers("2")));
+        assertEquals(300_000, preFilter.numRowsProcessed());
+        assertEquals(200_000, filter0.numRowsProcessed()); // 100_000 source1, 100_000 source2
+        assertEquals(100_001, postFilter.numRowsProcessed()); // 1 source1, 100_000 source2, 0 source3
+
+        assertEquals(100_001, res0.size()); // 1 from source1, 100_000 from source2
+
+        preFilter.reset();
+        postFilter.reset();
+
+        // force pre and post filters to run when expected using barriers
+        final Table res1 = merged.where(Filter.and(
+                preFilter.withDeclaredBarriers("1"),
+                RawString.of("A != 42").withRespectedBarriers("1").withDeclaredBarriers("2"),
+                postFilter.withRespectedBarriers("2")));
+        assertEquals(300_000, preFilter.numRowsProcessed());
+        assertEquals(200_000, filter0.numRowsProcessed()); // 100_000 source1, 1 source2, 100_000 source3
+        assertEquals(199_999, postFilter.numRowsProcessed()); // 99_999 source1, 0 source2, 100_000 source3
+
+        assertEquals(199_999, res1.size());
+
+        preFilter.reset();
+        postFilter.reset();
+    }
+
+    protected static LongList getAndSortSizes(final RowSetCapturingFilter filter) {
+        final List<RowSet> rowSets = filter.rowSets();
+        LongList sizes = new LongArrayList(rowSets.size());
+        filter.rowSets().stream()
+                .mapToLong(RowSet::size)
+                .forEach(sizes::add);
+        sizes.sort(null);
+        return sizes;
+    }
+
+    protected static long numRowsFiltered(final RowSetCapturingFilter filter) {
+        return filter.rowSets().stream()
+                .mapToLong(RowSet::size)
+                .sum();
+    }
+
+    @Test
+    public void testQuickFilterVector() {
+        final Table v1 = emptyTable(10).update("X=Long.toString(ii)", "Y=ii%2").groupBy("Y");
+        final WhereFilter[] whereFilters = WhereFilterFactory.expandQuickFilter(v1.getDefinition(), "6", Set.of());
+        final Table f1 = v1.where(Filter.or(whereFilters));
+        assertTableEquals(v1.where("Y in 0"), f1);
+
+        final Table v2 = emptyTable(10).update("X=ii", "Y=ii%2").groupBy("Y");
+        final WhereFilter[] whereFilters2 = WhereFilterFactory.expandQuickFilter(v2.getDefinition(), "7", Set.of());
+        final Table f2 = v2.where(Filter.or(whereFilters2));
+        assertTableEquals(v2.where("Y in 1"), f2);
+
+        final Table a2 = v2.update("X=X.toArray()");
+        final WhereFilter[] whereFilters3 = WhereFilterFactory.expandQuickFilter(a2.getDefinition(), "7", Set.of());
+        final Table fa2 = a2.where(Filter.or(whereFilters3));
+        assertTableEquals(a2.where("Y in 1"), fa2);
+
+    }
+
+    @Test
+    public void testFilterType() throws IOException {
+        final Table t1 =
+                newTable(stringCol("Key", "A", "B", "C"), longCol("Value", 1, 2, 3), intCol("Sentinel", 101, 102, 103));
+        // The type doesn't match here, when we try to compare the long to a String we get a false
+        final Table t2 = t1.where("Value = `2`");
+        assertTableEquals(t1.head(0), t2);
+
+        final File tmpDir = Files.createTempDirectory("QueryTableWhereTest-FilterType").toFile();
+        try {
+            ParquetTools.writeTable(t1, tmpDir + "/Partition=p0/data.parquet");
+
+            final Table fromDisk = ParquetTools.readTable(tmpDir.getPath());
+
+            final Table t3 = fromDisk.where("Value = `2`").coalesce();
+            // make sure we have the same behavior for the regioned column sources
+            assertTableEquals(t1.view("Partition=`p0`", "Key", "Value", "Sentinel").head(0), t3);
+        } finally {
+            FileUtils.deleteRecursively(tmpDir);
+        }
+    }
+
+    /**
+     * A filter on a partitioned table that uses virtual row variables must not be applied to the location table, where
+     * {@code i} and {@code ii} are location positions: it would keep or drop whole partitions instead of rows.
+     */
+    @Test
+    public void testVirtualRowVariableFilterNotAppliedToPartitions() throws IOException {
+        final File tmpDir = Files.createTempDirectory("QueryTableWhereTest-PartitionVirtualRowVariables").toFile();
+        try {
+            for (final String partition : List.of("A", "B", "C")) {
+                ParquetTools.writeTable(emptyTable(4).update("V = (int) ii"),
+                        tmpDir + "/PC=" + partition + "/data.parquet");
+            }
+            final Table fromDisk = ParquetTools.readTable(tmpDir.getPath());
+            assertTrue("sanity: a partitioned table, was " + fromDisk.getClass(),
+                    fromDisk instanceof PartitionAwareSourceTable);
+            final Table inMemory = fromDisk.select();
+
+            for (final String filter : List.of("ii % 2 == 0", "i % 2 == 0", "PC == `A` || ii % 2 == 0")) {
+                assertTableEquals(filter, inMemory.where(filter), fromDisk.where(filter).coalesce());
+            }
+        } finally {
+            FileUtils.deleteRecursively(tmpDir);
+        }
+    }
+
+    /**
+     * Use fairly large chunks so that we can validate cases that span more than one input chunk are handled as
+     * expected.
+     */
+    @Test
+    public void testVectorWrapperChunking() {
+        for (final int testRow : List.of(0, 300, 3000, 2047 * 3, 2048 * 3, 3332 * 3)) {
+            for (final boolean breakTyping : new boolean[] {true, false}) {
+                testVectorWrapperChunking(3, 10000, Integer.toString(testRow), 0, breakTyping);
+                testVectorWrapperChunking(3, 10000, Integer.toString(testRow + 1), 1, breakTyping);
+                testVectorWrapperChunking(3, 10000, Integer.toString(testRow + 2), 2, breakTyping);
+            }
+        }
+    }
+
+    private void testVectorWrapperChunking(int nGroups, int tableSize, String quickFilter, long expectedMatches,
+            boolean breakTyping) {
+        final Table v1 = emptyTable(tableSize).update("X=ii", "Y=ii % " + nGroups).groupBy("Y");
+        final WhereFilter[] vectorFilters =
+                WhereFilterFactory.expandQuickFilter(v1.getDefinition(), quickFilter, Set.of("X"));
+        final Table f1 = v1.where(Filter.or(breakTyping ? breakChunkType(vectorFilters) : vectorFilters));
+        assertTableEquals(v1.where("Y in " + expectedMatches), f1);
+
+        final Table a1 = v1.update("X=X.toArray()");
+        final WhereFilter[] arrayFilters =
+                WhereFilterFactory.expandQuickFilter(a1.getDefinition(), quickFilter, Set.of("X"));
+        final Table fa1 = a1.where(Filter.or(breakTyping ? breakChunkType(arrayFilters) : arrayFilters));
+        assertTableEquals(fa1.where("Y in " + expectedMatches), fa1);
+    }
+
+    final WhereFilter[] breakChunkType(final WhereFilter[] filters) {
+        if (filters.length != 1) {
+            throw new IllegalArgumentException("Filters must contain exactly one filter");
+        }
+        final VectorComponentFilterWrapper vectorComponentFilterWrapper = (VectorComponentFilterWrapper) filters[0];
+        return new WhereFilter[] {vectorComponentFilterWrapper.breakChunkType()};
+    }
+
+    /**
+     * A filter that declares columns that need not exist in the table being filtered, accepting all rows regardless.
+     * Models filters (like ClockFilter) whose {@code init} does not validate column presence.
+     */
+    private static final class DeclaredColumnsFilter extends WhereFilterImpl {
+        private final List<String> declaredColumns;
+
+        private DeclaredColumnsFilter(final String... declaredColumns) {
+            this.declaredColumns = List.of(declaredColumns);
+        }
+
+        @Override
+        public List<String> getColumns() {
+            return declaredColumns;
+        }
+
+        @Override
+        public List<String> getColumnArrays() {
+            return Collections.emptyList();
+        }
+
+        @Override
+        public void init(@NotNull final TableDefinition tableDefinition) {}
+
+        @NotNull
+        @Override
+        public WritableRowSet filter(
+                @NotNull final RowSet selection, @NotNull final RowSet fullSet, @NotNull final Table table,
+                final boolean usePrev) {
+            return selection.copy();
+        }
+
+        @Override
+        public boolean isSimpleFilter() {
+            return true;
+        }
+
+        @Override
+        public void setRecomputeListener(final RecomputeListener result) {}
+
+        @Override
+        public WhereFilter copy() {
+            return this;
+        }
+    }
+
+    @Test
+    public void testPushdownFilterColumnMissingFromTable() {
+        // Regression test for DH-23106: a pushdown-eligible filter whose declared column is not present in the
+        // source table must not crash pushdown matcher selection (previously IndexOutOfBoundsException from
+        // PushdownFilterMatcher.getPushdownFilterMatcher indexing an empty source list).
+        final Table source = emptyTable(100).update("X = ii");
+        final Table result = source.where(new DeclaredColumnsFilter("Phantom"));
+        assertTableEquals(source, result);
+    }
+
+    @Test
+    public void testPushdownFilterSomeColumnsMissingFromTable() {
+        // Regression test for DH-23106: a multi-column filter with only some columns present must skip pushdown
+        // entirely rather than hand a partial source list to PushdownPredicateManager.getSharedPPM.
+        final Table source = emptyTable(100).update("X = ii");
+        final Table result = source.where(new DeclaredColumnsFilter("X", "Phantom"));
+        assertTableEquals(source, result);
+    }
+
+    /**
+     * When a filter's operation fails to begin, the operations already begun by the filters before it are closed,
+     * whether the filters are applied directly, composed in a disjunction, or matched by wouldMatch.
+     */
+    @Test
+    public void testBeginOperationFailureClosesOperationsBegun() {
+        final Table source = emptyTable(10).update("A = ii");
+        checkBeginOperationFailureClosesOperationsBegun((begun, failing) -> source.where(Filter.and(begun, failing)));
+        checkBeginOperationFailureClosesOperationsBegun((begun, failing) -> source.where(Filter.or(begun, failing)));
+        checkBeginOperationFailureClosesOperationsBegun((begun, failing) -> source.wouldMatch(
+                new WouldMatchPair("Begun", begun), new WouldMatchPair("Failing", failing)));
+    }
+
+    private static void checkBeginOperationFailureClosesOperationsBegun(
+            final BiConsumer<WhereFilter, WhereFilter> operation) {
+        final AtomicInteger closed = new AtomicInteger();
+        final WhereFilter begun = new RowSetCapturingFilter() {
+            @Override
+            public SafeCloseable beginOperation(@NotNull final Table sourceTable) {
+                return closed::incrementAndGet;
+            }
+        };
+        final WhereFilter failing = new RowSetCapturingFilter() {
+            @Override
+            public SafeCloseable beginOperation(@NotNull final Table sourceTable) {
+                throw new IllegalStateException("beginOperation failed");
+            }
+        };
+        final IllegalStateException failure =
+                assertThrows(IllegalStateException.class, () -> operation.accept(begun, failing));
+        assertEquals("beginOperation failed", failure.getMessage());
+        assertEquals(1, closed.get());
     }
 }

@@ -1,10 +1,11 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.select;
 
 import io.deephaven.api.filter.FilterOr;
 import io.deephaven.engine.exceptions.CancellationException;
+import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.rowset.WritableRowSet;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.rowset.RowSet;
@@ -22,6 +23,10 @@ public class DisjunctiveFilter extends ComposedFilter {
 
     public static WhereFilter of(FilterOr ors) {
         return DisjunctiveFilter.makeDisjunctiveFilter(WhereFilter.from(ors.filters()));
+    }
+
+    public static WhereFilter of(WhereFilter... filters) {
+        return makeDisjunctiveFilter(filters);
     }
 
     public static WhereFilter makeDisjunctiveFilter(WhereFilter... componentFilters) {
@@ -59,7 +64,7 @@ public class DisjunctiveFilter extends ComposedFilter {
                     matched = filterMatched;
                 } else {
                     try (final SafeCloseable ignored = filterMatched) {
-                        matched.insert(filterMatched);
+                        matched.subsume(filterMatched);
                     }
                 }
                 if (matched.size() == selection.size()) {
@@ -67,8 +72,12 @@ public class DisjunctiveFilter extends ComposedFilter {
                     break;
                 }
             }
+        } catch (final Throwable t) {
+            SafeCloseable.closeAllDuringFailure(t, matched);
+            throw t;
         }
-        return matched == null ? selection.copy() : matched.copy();
+        // A disjunction of no filters matches nothing
+        return matched == null ? RowSetFactory.empty() : matched;
     }
 
     @NotNull
@@ -93,5 +102,10 @@ public class DisjunctiveFilter extends ComposedFilter {
     @Override
     public String toString() {
         return "DisjunctiveFilter(" + Arrays.toString(componentFilters) + ')';
+    }
+
+    @Override
+    public final <T> T walk(Visitor<T> visitor) {
+        return visitor.visit(this);
     }
 }

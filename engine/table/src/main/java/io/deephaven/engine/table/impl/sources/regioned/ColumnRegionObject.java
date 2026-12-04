@@ -1,10 +1,14 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.sources.regioned;
 
 import io.deephaven.chunk.attributes.Any;
 import io.deephaven.engine.page.PagingContextHolder;
+import io.deephaven.engine.table.ColumnSource;
+import io.deephaven.engine.table.impl.BasePushdownFilterContext;
+import io.deephaven.engine.table.impl.PushdownFilterContext;
+import io.deephaven.engine.table.impl.PushdownResult;
 import io.deephaven.engine.table.impl.chunkattributes.DictionaryKeys;
 import io.deephaven.chunk.ChunkType;
 import io.deephaven.chunk.WritableChunk;
@@ -13,9 +17,17 @@ import io.deephaven.engine.page.Page;
 import io.deephaven.engine.rowset.RowSequence;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.rowset.RowSetBuilderSequential;
+import io.deephaven.engine.table.impl.select.WhereFilter;
+import io.deephaven.engine.table.impl.sources.InMemoryColumnSource;
+import io.deephaven.engine.table.impl.sources.SingleValuePushdownHelper;
 import io.deephaven.util.annotations.FinalDefault;
 import org.jetbrains.annotations.NotNull;
 
+import io.deephaven.engine.table.impl.locations.ColumnLocation;
+
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.stream.IntStream;
 
 import static io.deephaven.util.QueryConstants.NULL_LONG;
@@ -83,7 +95,7 @@ public interface ColumnRegionObject<DATA_TYPE, ATTR extends Any> extends ColumnR
      * @param sequentialBuilder Output builder; implementations should append ranges for row keys not found in
      *        {@code knownKeys}
      * @throws UnsupportedOperationException If this region is incapable of gathering its dictionary values RowSet
-     * @return Whether {@code keysToVisit} has been exhausted
+     * @return Whether there are any remaining {@code keysToVisit}
      */
     default boolean gatherDictionaryValuesRowSet(@NotNull final RowSet.SearchIterator keysToVisit,
             @NotNull final RowSequence.Iterator knownKeys,
@@ -142,9 +154,11 @@ public interface ColumnRegionObject<DATA_TYPE, ATTR extends Any> extends ColumnR
         private static final ColumnRegionObject DEFAULT_INSTANCE =
                 new ColumnRegionObject.Null(RegionedColumnSourceBase.PARAMETERS.regionMask);
 
-        private ColumnRegionLong<DictionaryKeys> dictionaryKeysRegion;
+        // Lazily initialized without locking; volatile so that a racing reader sees a fully constructed region. A race
+        // may build duplicates, which is harmless.
+        private volatile ColumnRegionLong<DictionaryKeys> dictionaryKeysRegion;
 
-        private Null(final long pageMask) {
+        public Null(final long pageMask) {
             super(pageMask);
         }
 
@@ -181,10 +195,22 @@ public interface ColumnRegionObject<DATA_TYPE, ATTR extends Any> extends ColumnR
 
         private static final ColumnRegionLong<DictionaryKeys> DEFAULT_SINGLETON_DICTIONARY_KEYS_REGION =
                 new ColumnRegionLong.Constant<>(RegionedColumnSourceBase.PARAMETERS.regionMask, 0L);
+        /**
+         * The supported pushdown action for constant object regions.
+         */
+        private static final RegionedPushdownAction.Region CONSTANT_COLUMN_REGION =
+                new RegionedPushdownAction.Region(
+                        () -> false,
+                        PushdownResult.REGION_SINGLE_VALUE_COST,
+                        (ctx) -> true,
+                        (tl, cr) -> cr instanceof Constant);
+        private static final List<RegionedPushdownAction> SUPPORTED_ACTIONS = List.of(CONSTANT_COLUMN_REGION);
 
         private final DATA_TYPE value;
 
-        private ColumnRegionLong<DictionaryKeys> dictionaryKeysRegion;
+        // Lazily initialized without locking; volatile so that a racing reader sees a fully constructed region. A race
+        // may build duplicates, which is harmless.
+        private volatile ColumnRegionLong<DictionaryKeys> dictionaryKeysRegion;
 
         public Constant(final long pageMask, final DATA_TYPE value) {
             super(pageMask);
@@ -221,18 +247,87 @@ public interface ColumnRegionObject<DATA_TYPE, ATTR extends Any> extends ColumnR
             return dictionaryKeysRegion == null ? dictionaryKeysRegion = createConstantDictionaryKeysRegion(mask())
                     : dictionaryKeysRegion;
         }
+
+        @Override
+        public List<RegionedPushdownAction> supportedActions() {
+            return SUPPORTED_ACTIONS;
+        }
+
+        @Override
+        public long estimatePushdownAction(
+                final RegionedPushdownAction action,
+                final WhereFilter filter,
+                final RowSet selection,
+                final boolean usePrev,
+                final PushdownFilterContext filterContext,
+                final RegionedPushdownAction.EstimateContext estimateContext) {
+            return action == CONSTANT_COLUMN_REGION ? CONSTANT_COLUMN_REGION.filterCost()
+                    : PushdownResult.UNSUPPORTED_ACTION_COST;
+        }
+
+        @Override
+        public PushdownResult performPushdownAction(
+                final RegionedPushdownAction action,
+                final WhereFilter filter,
+                final RowSet selection,
+                final PushdownResult input,
+                final boolean usePrev,
+                final PushdownFilterContext filterContext,
+                final RegionedPushdownAction.ActionContext actionContext) {
+            final BasePushdownFilterContext filterCtx = (BasePushdownFilterContext) filterContext;
+
+            final boolean matches;
+            if (Objects.isNull(value)) {
+                // We can resolve all the maybe rows with one test.
+                final BasePushdownFilterContext.FilterNullBehavior nullBehavior = filterCtx.filterNullBehavior();
+                if (nullBehavior == BasePushdownFilterContext.FilterNullBehavior.FAILS_ON_NULLS) {
+                    return input.copy();
+                }
+                matches = nullBehavior == BasePushdownFilterContext.FilterNullBehavior.INCLUDES_NULLS;
+            } else {
+                if (filterCtx.supportsChunkFiltering()) {
+                    matches = SingleValuePushdownHelper.chunkFilter(filterCtx,
+                            () -> SingleValuePushdownHelper.makeChunk(value));
+                } else {
+                    @SuppressWarnings("unchecked")
+                    final ColumnSource<Object> columnSource = InMemoryColumnSource.makeImmutableConstantSource(
+                            (Class<Object>) value.getClass(),
+                            value.getClass().getComponentType(),
+                            value);
+                    matches = SingleValuePushdownHelper.tableFilter(filter, selection, usePrev, columnSource);
+                }
+            }
+            if (matches) {
+                // Promote all maybe rows to match.
+                try (final RowSet allMatch = input.match().union(input.maybeMatch())) {
+                    return PushdownResult.exactMatch(selection, allMatch);
+                }
+            }
+            // None of these rows match, return the original match rows.
+            return PushdownResult.exactMatch(selection, input.match());
+        }
     }
 
     final class StaticPageStore<DATA_TYPE, ATTR extends Any>
             extends RegionedPageStore.Static<ATTR, ATTR, ColumnRegionObject<DATA_TYPE, ATTR>>
             implements ColumnRegionObject<DATA_TYPE, ATTR> {
 
-        private ColumnRegionLong<DictionaryKeys> dictionaryKeysRegion;
-        private ColumnRegionObject<DATA_TYPE, ATTR> dictionaryValuesRegion;
+        private final ColumnLocation columnLocation;
+        // Lazily initialized without locking; volatile so that a racing reader sees a fully constructed region. A race
+        // may build duplicates, which is harmless.
+        private volatile ColumnRegionLong<DictionaryKeys> dictionaryKeysRegion;
+        private volatile ColumnRegionObject<DATA_TYPE, ATTR> dictionaryValuesRegion;
 
         public StaticPageStore(@NotNull final Parameters parameters,
-                @NotNull final ColumnRegionObject<DATA_TYPE, ATTR>[] regions) {
+                @NotNull final ColumnRegionObject<DATA_TYPE, ATTR>[] regions,
+                @NotNull final ColumnLocation columnLocation) {
             super(parameters, regions);
+            this.columnLocation = columnLocation;
+        }
+
+        @Override
+        public Optional<ColumnLocation> getColumnLocation() {
+            return Optional.of(columnLocation);
         }
 
         @Override
@@ -279,7 +374,8 @@ public interface ColumnRegionObject<DATA_TYPE, ATTR extends Any> extends ColumnR
         public ColumnRegionLong<DictionaryKeys> getDictionaryKeysRegion() {
             return dictionaryKeysRegion == null
                     ? dictionaryKeysRegion =
-                            new ColumnRegionLong.StaticPageStore<>(parameters(), mapRegionsToDictionaryKeys())
+                            new ColumnRegionLong.StaticPageStore<>(parameters(), mapRegionsToDictionaryKeys(),
+                                    columnLocation)
                     : dictionaryKeysRegion;
         }
 
@@ -287,7 +383,8 @@ public interface ColumnRegionObject<DATA_TYPE, ATTR extends Any> extends ColumnR
         public ColumnRegionObject<DATA_TYPE, ATTR> getDictionaryValuesRegion() {
             return dictionaryValuesRegion == null
                     ? dictionaryValuesRegion =
-                            new ColumnRegionObject.StaticPageStore<>(parameters(), mapRegionsToDictionaryValues())
+                            new ColumnRegionObject.StaticPageStore<>(parameters(), mapRegionsToDictionaryValues(),
+                                    columnLocation)
                     : dictionaryValuesRegion;
         }
 
@@ -304,6 +401,40 @@ public interface ColumnRegionObject<DATA_TYPE, ATTR extends Any> extends ColumnR
                     .mapToObj(ri -> getRegion(ri).getDictionaryValuesRegion())
                     .toArray(ColumnRegionObject[]::new);
         }
+
+        // region pushdown support
+
+        @Override
+        public List<RegionedPushdownAction> supportedActions() {
+            return PageStorePushdownHelper.supportedActions(this);
+        }
+
+        @Override
+        public long estimatePushdownAction(
+                final RegionedPushdownAction action,
+                final WhereFilter filter,
+                final RowSet selection,
+                final boolean usePrev,
+                final PushdownFilterContext filterContext,
+                final RegionedPushdownAction.EstimateContext estimateContext) {
+            return PageStorePushdownHelper.estimatePushdownAction(
+                    this, action, filter, selection, usePrev, filterContext, estimateContext);
+        }
+
+        @Override
+        public PushdownResult performPushdownAction(
+                final RegionedPushdownAction action,
+                final WhereFilter filter,
+                final RowSet selection,
+                final PushdownResult input,
+                final boolean usePrev,
+                final PushdownFilterContext filterContext,
+                final RegionedPushdownAction.ActionContext actionContext) {
+            return PageStorePushdownHelper.performPushdownAction(
+                    this, action, filter, selection, input, usePrev, filterContext, actionContext);
+        }
+
+        // endregion pushdown support
     }
 
     final class DictionaryKeysWrapper implements ColumnRegionLong<DictionaryKeys>, Page.WithDefaults<DictionaryKeys> {

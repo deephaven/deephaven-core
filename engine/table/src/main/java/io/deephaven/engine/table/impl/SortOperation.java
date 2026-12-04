@@ -1,36 +1,41 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl;
 
+import io.deephaven.api.SortSpec;
 import io.deephaven.base.verify.Assert;
-import io.deephaven.base.verify.Require;
 import io.deephaven.chunk.LongChunk;
+import io.deephaven.engine.table.ChunkSource;
 import io.deephaven.chunk.WritableLongChunk;
 import io.deephaven.engine.rowset.*;
+import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeys;
+import io.deephaven.engine.rowset.chunkattributes.RowKeys;
 import io.deephaven.engine.table.*;
 import io.deephaven.engine.table.impl.indexer.DataIndexer;
+import io.deephaven.engine.table.impl.sources.regioned.kernel.BinarySearchKernelHelper;
 import io.deephaven.engine.table.impl.sources.RedirectedColumnSource;
 import io.deephaven.engine.table.impl.sources.ReinterpretUtils;
 import io.deephaven.engine.table.impl.sources.SwitchColumnSource;
 import io.deephaven.engine.table.impl.sources.chunkcolumnsource.LongChunkColumnSource;
 import io.deephaven.engine.table.impl.util.LongColumnSourceRowRedirection;
 import io.deephaven.engine.table.impl.util.RowRedirection;
-import io.deephaven.engine.table.impl.util.WritableRowRedirection;
-import io.deephaven.engine.table.iterators.ChunkedLongColumnIterator;
-import io.deephaven.engine.table.iterators.LongColumnIterator;
 import io.deephaven.util.SafeCloseableList;
-import io.deephaven.util.datastructures.hash.HashMapK4V4;
-import io.deephaven.util.datastructures.hash.HashMapLockFreeK4V4;
+import io.deephaven.engine.table.impl.util.hash.NullableLongLongMap;
+import io.deephaven.engine.table.impl.util.hash.NullableLongLongMaps;
+import io.deephaven.engine.table.impl.util.hash.NullableLongLongMaps.Shape;
 import org.apache.commons.lang3.mutable.MutableObject;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
+import java.util.function.IntPredicate;
 import java.util.function.LongUnaryOperator;
 
 import static io.deephaven.engine.table.Table.SORT_REVERSE_LOOKUP_ATTRIBUTE;
 import static io.deephaven.engine.table.Table.SORT_ROW_REDIRECTION_ATTRIBUTE;
+import static io.deephaven.engine.table.impl.SortHelpers.AllowSymbolTable.ALLOW_SYMBOL_TABLE;
+import static io.deephaven.engine.table.impl.SortHelpers.AllowSymbolTable.DISALLOW_SYMBOL_TABLE;
 
 public class SortOperation implements QueryTable.MemoizableOperation<QueryTable> {
     static final Map<String, Object> IDENTITY_REDIRECTION_ATTRIBUTES;
@@ -46,9 +51,11 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
     private QueryTable resultTable;
     private RowRedirection sortMapping;
 
-    private final SortPair[] sortPairs;
-    private final SortingOrder[] sortOrder;
     private final String[] sortColumnNames;
+    private final SortSpec[] sortSpec;
+    private final SortingOrder[] sortOrder;
+    private final Comparator[] comparators;
+    private final boolean[] comparatorsRespectEquality;
     /** Stores original column sources. */
     private final ColumnSource<Comparable<?>>[] originalSortColumns;
     /** Stores reinterpreted column sources. */
@@ -56,39 +63,74 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
 
     private final DataIndex dataIndex;
 
-    public SortOperation(QueryTable parent, SortPair[] sortPairs) {
+    public SortOperation(final QueryTable parent, final SortSpec[] sortSpecIn) {
         this.parent = parent;
-        this.sortPairs = sortPairs;
-        this.sortOrder = Arrays.stream(sortPairs).map(SortPair::getOrder).toArray(SortingOrder[]::new);
-        this.sortColumnNames = Arrays.stream(sortPairs).map(SortPair::getColumn).toArray(String[]::new);
-
+        this.sortSpec = sortSpecIn;
+        this.sortOrder = Arrays.stream(sortSpecIn).map(SortingOrder::from).toArray(SortingOrder[]::new);
+        this.sortColumnNames = new String[sortSpecIn.length];
+        this.comparators = new Comparator[sortSpec.length];
+        this.comparatorsRespectEquality = new boolean[sortSpec.length];
         // noinspection unchecked
-        originalSortColumns = new ColumnSource[sortColumnNames.length];
+        originalSortColumns = new ColumnSource[sortSpecIn.length];
         // noinspection unchecked
-        sortColumns = new ColumnSource[sortColumnNames.length];
+        sortColumns = new ColumnSource[sortSpecIn.length];
 
-        for (int ii = 0; ii < sortColumnNames.length; ++ii) {
-            originalSortColumns[ii] = parent.getColumnSource(sortColumnNames[ii]);
+        for (int ii = 0; ii < sortSpecIn.length; ++ii) {
+            final String sortColumnName = sortColumnNames[ii] = sortSpecIn[ii].column().name();
+
+            originalSortColumns[ii] = parent.getColumnSource(sortColumnName);
             // noinspection unchecked
             sortColumns[ii] =
                     (ColumnSource<Comparable<?>>) ReinterpretUtils.maybeConvertToPrimitive(originalSortColumns[ii]);
 
-            Require.requirement(
-                    Comparable.class.isAssignableFrom(sortColumns[ii].getType())
-                            || sortColumns[ii].getType().isPrimitive(),
-                    "Comparable.class.isAssignableFrom(sortColumns[ii].getType()) || sortColumns[ii].getType().isPrimitive()",
-                    sortColumnNames[ii], "sortColumnNames[ii]", sortColumns[ii].getType(), "sortColumns[ii].getType()");
+            final Class<?> columnType = sortColumns[ii].getType();
+
+            if (ComparatorSortColumn.hasComparator(sortSpecIn[ii])) {
+                if (columnType.isPrimitive()) {
+                    throw new NotSortableColumnException(sortColumnName + " is a primitive column (" + columnType
+                            + "), therefore cannot accept a Comparator");
+                }
+
+                comparators[ii] = ((ComparatorSortColumn) sortSpecIn[ii]).comparator();
+                comparatorsRespectEquality[ii] = ((ComparatorSortColumn) sortSpecIn[ii]).respectsEquality();
+            } else {
+                final Comparator<?> defaultComparator = ComparatorRegistry.INSTANCE.getComparator(columnType);
+                // a registered comparator orders a type that is not Comparable, such as an array, whose equals it need
+                // not agree with; a natural order respects equality for a primitive and for a type that the engine
+                // knows to order consistently with equals
+                comparatorsRespectEquality[ii] = defaultComparator == null && (columnType.isPrimitive()
+                        || BinarySearchKernelHelper.compareConsistentWithEquality(columnType));
+                if (defaultComparator == null) {
+                    final boolean isSortable =
+                            Comparable.class.isAssignableFrom(columnType) || columnType.isPrimitive();
+                    if (!isSortable) {
+                        throw new NotSortableColumnException(sortColumnName + " is not a sortable type: " + columnType);
+                    }
+                } else {
+                    comparators[ii] = defaultComparator;
+                }
+            }
         }
 
         parent.assertSortable(sortColumnNames);
 
         // This sort operation might leverage a data index.
         dataIndex = optimalIndex(parent);
+
+        if (QueryTable.USE_INDIRECT_SORT_KERNELS) {
+            // Resolve (compiling on demand if necessary) the multi-column sort kernel for this sort now, while we
+            // are on a thread whose ExecutionContext has a QueryCompiler; the sort listener may otherwise be the
+            // first to need it, on an update graph thread that cannot compile. This is required even when this sort
+            // has a data index: the index accelerates the initial sort, but the listener's incremental sorts of
+            // added and modified rows do not use it. For an initially empty table (a refreshing blink table, for
+            // instance) the listener is always first.
+            SortHelpers.prepareSortKernel(sortOrder, sortColumns, comparators, comparatorsRespectEquality);
+        }
     }
 
     @Override
     public String getDescription() {
-        return "sort(" + Arrays.toString(sortPairs) + ")";
+        return "sort(" + Arrays.toString(sortSpec) + ")";
     }
 
     @Override
@@ -98,7 +140,7 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
 
     @Override
     public MemoizedOperationKey getMemoizedOperationKey() {
-        return MemoizedOperationKey.sort(sortPairs);
+        return MemoizedOperationKey.sort(sortSpec);
     }
 
     @Override
@@ -109,22 +151,36 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
     }
 
     /**
-     * Returns the optimal data index for the supplied table, or null if no index is available. The ideal index would
-     * contain all key columns but matching the first column is still useful.
+     * Returns the optimal data index for the supplied table, or null if no index is available. The sort drops constant
+     * columns, so the index is chosen from the remaining columns: the ideal index contains all of them, but an index on
+     * the first of them is still useful. The sort uses an index only when the comparator of each of its columns
+     * respects equality, since an index group holds equal values while a comparator may order unequal values as ties.
+     * An index table is an aggregation keyed by the indexed columns, and an aggregation cannot key on an array, so no
+     * index on an array column is chosen.
      */
     @Nullable
     private DataIndex optimalIndex(final Table inputTable) {
-        final DataIndex full = DataIndexer.getDataIndex(inputTable, sortColumnNames);
-        if (full != null) {
-            // We have an index for all sort columns.
-            return full;
+        final int[] effectiveColumns = SortHelpers.effectiveSortColumns(sortColumns, comparatorsRespectEquality);
+        final IntPredicate usableIndexKey =
+                ii -> comparatorsRespectEquality[ii] && !sortColumns[ii].getType().isArray();
+        if (effectiveColumns.length == 0 || !usableIndexKey.test(effectiveColumns[0])) {
+            return null;
         }
-        // Return an index for the first column (if one exists) or null.
-        return DataIndexer.getDataIndex(inputTable, sortColumnNames[0]);
+        if (Arrays.stream(effectiveColumns).allMatch(usableIndexKey)) {
+            final DataIndex full = DataIndexer.getDataIndex(inputTable,
+                    Arrays.stream(effectiveColumns).mapToObj(ii -> sortColumnNames[ii]).toArray(String[]::new));
+            if (full != null) {
+                return full;
+            }
+        }
+        return DataIndexer.getDataIndex(inputTable, sortColumnNames[effectiveColumns[0]]);
     }
 
     private static boolean alreadySorted(final QueryTable parent, @NotNull final SortHelpers.SortMapping sortedKeys) {
         if (sortedKeys.size() == 0) {
+            return true;
+        }
+        if (sortedKeys instanceof SortHelpers.IdentitySortMapping) {
             return true;
         }
         try (RowSet.Iterator it = parent.getRowSet().iterator()) {
@@ -138,7 +194,7 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
             return withSorted(parent);
         }
 
-        final WritableRowRedirection sortMapping = sortedKeys.makeHistoricalRowRedirection();
+        final RowRedirection sortMapping = sortedKeys.makeHistoricalRowRedirection();
         final TrackingRowSet resultRowSet = RowSetFactory.flat(sortedKeys.size()).toTracking();
 
         final Map<String, ColumnSource<?>> resultMap = new LinkedHashMap<>();
@@ -152,19 +208,36 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
         return resultTable;
     }
 
+    /**
+     * The row keys of a blink sort's sorted rows, by position: the column source of a mega sort's row keys, or else a
+     * chunk source over the array of row keys, reusing recycled when it is not null.
+     */
+    @NotNull
+    private static ColumnSource<Long> blinkInnerRedirectionSource(
+            @NotNull final SortHelpers.SortMapping sortedKeys,
+            @Nullable final LongChunkColumnSource recycled) {
+        if (sortedKeys instanceof SortHelpers.ColumnSourceSortMapping) {
+            return ((SortHelpers.ColumnSourceSortMapping) sortedKeys).columnSource;
+        }
+        final LongChunkColumnSource innerRedirectionSource = recycled == null ? new LongChunkColumnSource() : recycled;
+        if (sortedKeys.size() > 0) {
+            innerRedirectionSource.addChunk(WritableLongChunk.writableChunkWrap(sortedKeys.getArrayMapping()));
+        }
+        return innerRedirectionSource;
+    }
+
     @NotNull
     private Result<QueryTable> blinkTableSort(@NotNull final SortHelpers.SortMapping initialSortedKeys) {
-        final LongChunkColumnSource initialInnerRedirectionSource = new LongChunkColumnSource();
-        if (initialSortedKeys.size() > 0) {
-            initialInnerRedirectionSource
-                    .addChunk(WritableLongChunk.writableChunkWrap(initialSortedKeys.getArrayMapping()));
-        }
         final MutableObject<LongChunkColumnSource> recycledInnerRedirectionSource = new MutableObject<>();
-        final SwitchColumnSource<Long> redirectionSource = new SwitchColumnSource<>(initialInnerRedirectionSource,
+        final SwitchColumnSource<Long> redirectionSource = new SwitchColumnSource<>(
+                blinkInnerRedirectionSource(initialSortedKeys, null),
                 (final ColumnSource<Long> previousInnerRedirectionSource) -> {
-                    final LongChunkColumnSource recycled = (LongChunkColumnSource) previousInnerRedirectionSource;
-                    recycled.clear();
-                    recycledInnerRedirectionSource.setValue(recycled);
+                    // a mega sort's column source is not reused
+                    if (previousInnerRedirectionSource instanceof LongChunkColumnSource) {
+                        final LongChunkColumnSource recycled = (LongChunkColumnSource) previousInnerRedirectionSource;
+                        recycled.clear();
+                        recycledInnerRedirectionSource.setValue(recycled);
+                    }
                 });
 
         sortMapping = new LongColumnSourceRowRedirection<>(redirectionSource);
@@ -200,17 +273,17 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
                         }
 
                         final SortHelpers.SortMapping updateSortedKeys =
-                                SortHelpers.getSortedKeys(sortOrder, originalSortColumns, sortColumns, null,
-                                        upstream.added(), false, false);
+                                SortHelpers.getSortedKeys(sortOrder, originalSortColumns, sortColumns,
+                                        comparators,
+                                        comparatorsRespectEquality, null,
+                                        upstream.added(), false, DISALLOW_SYMBOL_TABLE);
                         final LongChunkColumnSource recycled = recycledInnerRedirectionSource.getValue();
-                        recycledInnerRedirectionSource.setValue(null);
-                        final LongChunkColumnSource updateInnerRedirectSource =
-                                recycled == null ? new LongChunkColumnSource() : recycled;
-                        if (updateSortedKeys.size() > 0) {
-                            updateInnerRedirectSource
-                                    .addChunk(WritableLongChunk.writableChunkWrap(updateSortedKeys.getArrayMapping()));
+                        final ColumnSource<Long> updateInnerRedirectionSource =
+                                blinkInnerRedirectionSource(updateSortedKeys, recycled);
+                        if (updateInnerRedirectionSource == recycled) {
+                            recycledInnerRedirectionSource.setValue(null);
                         }
-                        redirectionSource.setNewCurrent(updateInnerRedirectSource);
+                        redirectionSource.setNewCurrent(updateInnerRedirectionSource);
 
                         final RowSet added = RowSetFactory.flat(upstream.added().size());
                         final RowSet removed = RowSetFactory.flat(upstream.removed().size());
@@ -228,11 +301,17 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
     }
 
     private void setSorted(QueryTable table) {
-        // no matter what we are always sorted by the first column
-        SortedColumnsAttribute.setOrderForColumn(table, sortColumnNames[0], sortOrder[0]);
+        // The attribute declares the natural order of the first column, so a first column ordered by an explicit
+        // comparator is not recorded.
+        if (!ComparatorSortColumn.hasComparator(sortSpec[0])) {
+            SortedColumnsAttribute.setOrderForColumn(table, sortColumnNames[0], sortOrder[0]);
+        }
     }
 
     private QueryTable withSorted(QueryTable table) {
+        if (ComparatorSortColumn.hasComparator(sortSpec[0])) {
+            return (QueryTable) table.withAttributes(IDENTITY_REDIRECTION_ATTRIBUTES);
+        }
         return (QueryTable) SortedColumnsAttribute.withOrderForColumn(table, sortColumnNames[0], sortOrder[0],
                 IDENTITY_REDIRECTION_ATTRIBUTES);
     }
@@ -241,14 +320,15 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
     public Result<QueryTable> initialize(boolean usePrev, long beforeClock) {
         if (!parent.isRefreshing()) {
             final SortHelpers.SortMapping sortedKeys =
-                    SortHelpers.getSortedKeys(sortOrder, originalSortColumns, sortColumns, dataIndex,
-                            parent.getRowSet(), false);
+                    SortHelpers.getSortedKeys(sortOrder, originalSortColumns, sortColumns, comparators,
+                            comparatorsRespectEquality, dataIndex, parent.getRowSet(), false, ALLOW_SYMBOL_TABLE);
             return new Result<>(historicalSort(sortedKeys));
         }
         if (parent.isBlink()) {
             final RowSet rowSetToUse = usePrev ? parent.getRowSet().prev() : parent.getRowSet();
-            final SortHelpers.SortMapping sortedKeys = SortHelpers.getSortedKeys(
-                    sortOrder, originalSortColumns, sortColumns, dataIndex, rowSetToUse, usePrev);
+            final SortHelpers.SortMapping sortedKeys =
+                    SortHelpers.getSortedKeys(sortOrder, originalSortColumns, sortColumns, comparators,
+                            comparatorsRespectEquality, dataIndex, rowSetToUse, usePrev, ALLOW_SYMBOL_TABLE);
             return blinkTableSort(sortedKeys);
         }
 
@@ -258,15 +338,19 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
 
             final RowSet rowSetToSort = usePrev ? parent.getRowSet().prev() : parent.getRowSet();
 
-            if (rowSetToSort.size() >= Integer.MAX_VALUE) {
-                throw new UnsupportedOperationException("Can not perform ticking sort for table larger than "
-                        + Integer.MAX_VALUE + " rows, table is" + rowSetToSort.size());
-            }
+            SortHelpers.checkTickingSortSize(rowSetToSort.size());
 
-            final long[] sortedKeys = SortHelpers.getSortedKeys(
-                    sortOrder, originalSortColumns, sortColumns, dataIndex, rowSetToSort, usePrev).getArrayMapping();
+            final long[] sortedKeys = SortHelpers
+                    .getSortedKeys(sortOrder, originalSortColumns, sortColumns, comparators, comparatorsRespectEquality,
+                            dataIndex, rowSetToSort, usePrev, ALLOW_SYMBOL_TABLE)
+                    .getArrayMapping();
 
-            final HashMapK4V4 reverseLookup = new HashMapLockFreeK4V4(sortedKeys.length, .75f, -3);
+            // Size the map so the initial population completes without any rehashing. K4V4 outright: the reverse
+            // lookup is built dense (load factor 0.75) and read-heavy, and K4V4's reads switch to the windowed (AMAC)
+            // strategy by footprint on their own (see NullableLongLongMaps.wantWindowedReads).
+            final NullableLongLongMap reverseLookup =
+                    NullableLongLongMaps.ofExpectedSize(Shape.K4V4, sortedKeys.length, 0.75, -3);
+
             sortMapping = SortHelpers.createSortRowRedirection();
 
             // Center the keys around middleKeyToUse
@@ -275,8 +359,10 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
                     ? RowSetFactory.empty()
                     : RowSetFactory.fromRange(offset, offset + sortedKeys.length - 1)).toTracking();
 
+            final NullableLongLongMap.ScalarAccess reverseLookupAccess =
+                    new NullableLongLongMap.ScalarAccess(reverseLookup);
             for (int i = 0; i < sortedKeys.length; i++) {
-                reverseLookup.put(sortedKeys[i], i + offset);
+                reverseLookupAccess.put(sortedKeys[i], i + offset);
             }
 
             // fillFromChunk may convert the provided RowSequence to a KeyRanges (or RowKeys) chunk that is owned by
@@ -288,28 +374,18 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
 
             String sortMappingColumnName = populateRedirectedColumns(resultMap, sortMapping);
 
-            // noinspection unchecked
-            final ColumnSource<Comparable<?>>[] sortedColumnsToSortBy =
-                    Arrays.stream(sortColumnNames).map(resultMap::get).toArray(ColumnSource[]::new);
-            // we also reinterpret our sortedColumnsToSortBy, which are guaranteed to be redirected sources of the inner
-            // source
-            for (int ii = 0; ii < sortedColumnsToSortBy.length; ++ii) {
-                // noinspection unchecked
-                sortedColumnsToSortBy[ii] = (ColumnSource<Comparable<?>>) ReinterpretUtils
-                        .maybeConvertToPrimitive(sortedColumnsToSortBy[ii]);
-            }
-
             resultTable = new QueryTable(resultRowSet, resultMap);
             parent.copyAttributes(resultTable, BaseTable.CopyAttributeOperation.Sort);
             resultTable.setAttribute(SORT_ROW_REDIRECTION_ATTRIBUTE, sortMappingColumnName);
             setReverseLookup(resultTable, (final long innerRowKey) -> {
-                final long outerRowKey = reverseLookup.get(innerRowKey);
-                return outerRowKey == reverseLookup.getNoEntryValue() ? RowSequence.NULL_ROW_KEY : outerRowKey;
+                final long outerRowKey = getSingle(reverseLookup, innerRowKey);
+                return outerRowKey == reverseLookup.defaultReturnValue() ? RowSequence.NULL_ROW_KEY : outerRowKey;
             });
 
             final SortListener listener = new SortListener(parent, resultTable, reverseLookup,
-                    originalSortColumns, sortColumns, sortOrder,
-                    sortMapping.writableCast(), sortedColumnsToSortBy,
+                    originalSortColumns, sortColumns, sortOrder, comparators,
+                    comparatorsRespectEquality,
+                    sortMapping.writableCast(),
                     parent.newModifiedColumnSetIdentityTransformer(resultTable),
                     parent.newModifiedColumnSet(sortColumnNames));
 
@@ -387,20 +463,50 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
         if (sortRedirection == null) {
             return null;
         }
-        final HashMapK4V4 reverseLookup = new HashMapLockFreeK4V4(sortResult.intSize(), .75f, RowSequence.NULL_ROW_KEY);
-        try (final LongColumnIterator innerRowKeys =
-                new ChunkedLongColumnIterator(sortRedirection, sortResult.getRowSet());
-                final RowSet.Iterator outerRowKeys = sortResult.getRowSet().iterator()) {
-            while (outerRowKeys.hasNext()) {
-                reverseLookup.put(innerRowKeys.nextLong(), outerRowKeys.nextLong());
+        // Size the map so the population below completes without any rehashing. (Reads adapt by footprint on their
+        // own; see the comment at the other call site.)
+        final NullableLongLongMap reverseLookup =
+                NullableLongLongMaps.ofExpectedSize(Shape.K4V4, sortResult.intSize(), 0.75, RowSequence.NULL_ROW_KEY);
+        // Populate it a chunk at a time: the redirection's inner keys for a run of outer keys, the run's own keys, and
+        // one put of the pairs. The map is new, so there are no previous values to report.
+        final RowSet outerRowSet = sortResult.getRowSet();
+        final int chunkSize = (int) Math.min(REVERSE_LOOKUP_CHUNK_SIZE, Math.max(1, outerRowSet.size()));
+        try (final RowSequence.Iterator outerRuns = outerRowSet.getRowSequenceIterator();
+                final ChunkSource.GetContext innerContext = sortRedirection.makeGetContext(chunkSize);
+                final WritableLongChunk<OrderedRowKeys> outerRowKeys = WritableLongChunk.makeWritableChunk(chunkSize)) {
+            while (outerRuns.hasMore()) {
+                final RowSequence outerRun = outerRuns.getNextRowSequenceWithLength(chunkSize);
+                final LongChunk<? extends RowKeys> innerRowKeys =
+                        sortRedirection.getChunk(innerContext, outerRun).asLongChunk();
+                outerRun.fillRowKeyChunk(outerRowKeys);
+                reverseLookup.put(innerRowKeys, outerRowKeys);
             }
         }
-        return reverseLookup::get;
+        return (final long innerRowKey) -> getSingle(reverseLookup, innerRowKey);
     }
 
     private static void setReverseLookup(
             @NotNull final QueryTable sortResult,
             @NotNull final LongUnaryOperator reverseLookup) {
         sortResult.setAttribute(SORT_REVERSE_LOOKUP_ATTRIBUTE, reverseLookup);
+    }
+
+    /** The chunk size for populating a reverse lookup from its sort redirection. */
+    private static final int REVERSE_LOOKUP_CHUNK_SIZE = 4096;
+
+    private static final ThreadLocal<NullableLongLongMap.AutoCloseableScalarAccess> REVERSE_LOOKUP_SCALAR_ACCESS =
+            ThreadLocal.withInitial(NullableLongLongMap.AutoCloseableScalarAccess::new);
+
+    /**
+     * Per-element adapter for the {@link LongUnaryOperator} reverse-lookup contract, which is per-element by design.
+     * Deliberately private so batch-capable callers use the chunked {@link NullableLongLongMap#get} directly. The
+     * cursor is bound for the one read and released: a thread-local cursor outlives every sorted table the thread
+     * touches, and must not keep the last one's map reachable.
+     */
+    private static long getSingle(final NullableLongLongMap map, final long key) {
+        try (final NullableLongLongMap.AutoCloseableScalarAccess scalarAccess = REVERSE_LOOKUP_SCALAR_ACCESS.get()) {
+            scalarAccess.reset(map);
+            return scalarAccess.get(key);
+        }
     }
 }

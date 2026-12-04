@@ -1,15 +1,18 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.numerics.movingaverages;
 
-import junit.framework.TestCase;
+import org.junit.Test;
+
+import static org.junit.Assert.*;
 
 /**
  * Test ExponentiallyDecayedSum.
  */
-public class ExponentiallyDecayedSumTest extends TestCase {
+public class ExponentiallyDecayedSumTest {
 
+    @Test
     public void testEverything() {
         double tol = 1e-10;
         double rate = 200;

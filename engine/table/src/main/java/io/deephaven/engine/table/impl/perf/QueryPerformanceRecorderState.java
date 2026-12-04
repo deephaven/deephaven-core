@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.perf;
 
@@ -33,7 +33,8 @@ public abstract class QueryPerformanceRecorderState {
 
     static final QueryPerformanceRecorder DUMMY_RECORDER = new DummyQueryPerformanceRecorder();
     static final AtomicLong QUERIES_PROCESSED = new AtomicLong(0);
-    static final ThreadLocal<QueryPerformanceRecorder> THE_LOCAL = ThreadLocal.withInitial(() -> DUMMY_RECORDER);
+    private static final ThreadLocal<QueryPerformanceRecorder> THE_LOCAL =
+            ThreadLocal.withInitial(() -> DUMMY_RECORDER);
 
     private static final String[] PACKAGE_FILTERS;
     private static final ThreadLocal<String> CACHED_CALLSITE = new ThreadLocal<>();
@@ -74,6 +75,13 @@ public abstract class QueryPerformanceRecorderState {
 
     public static QueryPerformanceRecorder getInstance() {
         return THE_LOCAL.get();
+    }
+
+    /**
+     * Install {@code recorder} as the current thread's recorder.
+     */
+    static void setInstance(@NotNull final QueryPerformanceRecorder recorder) {
+        THE_LOCAL.set(recorder);
     }
 
     static void resetInstance() {
@@ -186,6 +194,26 @@ public abstract class QueryPerformanceRecorderState {
         }
 
         return false;
+    }
+
+    /**
+     * See {@link QueryPerformanceRecorder#setCallsiteWithCloseable()}.
+     */
+    static SafeCloseable setCallSiteWithCloseable() {
+        if (setCallsite()) {
+            return QueryPerformanceRecorder::clearCallsite;
+        }
+        return null;
+    }
+
+    /**
+     * See {@link QueryPerformanceRecorder#setCallsiteWithCloseable(String)}.
+     */
+    static SafeCloseable setCallSiteWithCloseable(final String callsite) {
+        if (setCallsite(callsite)) {
+            return QueryPerformanceRecorder::clearCallsite;
+        }
+        return null;
     }
 
     /**

@@ -1,17 +1,20 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.replicators;
 
-import com.squareup.javapoet.ClassName;
-import com.squareup.javapoet.JavaFile;
-import com.squareup.javapoet.MethodSpec;
-import com.squareup.javapoet.ParameterSpec;
-import com.squareup.javapoet.TypeSpec;
+import static io.deephaven.replication.ReplicationUtils.replicatedDir;
+import com.palantir.javapoet.ClassName;
+import com.palantir.javapoet.JavaFile;
+import com.palantir.javapoet.MethodSpec;
+import com.palantir.javapoet.ParameterSpec;
+import com.palantir.javapoet.TypeSpec;
 import io.deephaven.chunk.ChunkType;
 import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.table.impl.asofjoin.RightIncrementalAsOfJoinStateManagerTypedBase;
 import io.deephaven.engine.table.impl.asofjoin.StaticAsOfJoinStateManagerTypedBase;
+import io.deephaven.engine.table.impl.join.IncrementalKeyIdHasherTypedBase;
+import io.deephaven.engine.table.impl.join.KeyIdHasherTypedBase;
 import io.deephaven.engine.table.impl.multijoin.IncrementalMultiJoinStateManagerTypedBase;
 import io.deephaven.engine.table.impl.multijoin.StaticMultiJoinStateManagerTypedBase;
 import io.deephaven.engine.table.impl.naturaljoin.RightIncrementalNaturalJoinStateManagerTypedBase;
@@ -32,6 +35,8 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 
 public class ReplicateTypedHashers {
+    private static final String TASK = "replicateTypedHashers";
+
     public static void main(String[] args) throws IOException {
         generatePackage(StaticChunkedOperatorAggregationStateManagerOpenAddressedBase.class, true);
         generatePackage(IncrementalChunkedOperatorAggregationStateManagerOpenAddressedBase.class, true);
@@ -43,12 +48,14 @@ public class ReplicateTypedHashers {
         generatePackage(UpdateByStateManagerTypedBase.class, true);
         generatePackage(StaticMultiJoinStateManagerTypedBase.class, false);
         generatePackage(IncrementalMultiJoinStateManagerTypedBase.class, false);
+        generatePackage(KeyIdHasherTypedBase.class, false);
+        generatePackage(IncrementalKeyIdHasherTypedBase.class, false);
     }
 
     private static void generatePackage(Class<?> baseClass, boolean doDouble) throws IOException {
         final HasherConfig<?> hasherConfig = TypedHasherFactory.hasherConfigForBase(baseClass);
         final String packageName = TypedHasherFactory.packageName(hasherConfig);
-        final File sourceRoot = new File("engine/table/src/main/java/");
+        final File sourceRoot = new File(replicatedDir("engine/table", TASK));
 
         final MethodSpec singleDispatch = generateSingleDispatch(baseClass, hasherConfig, packageName, sourceRoot);
         final MethodSpec doubleDispatch;
@@ -59,7 +66,7 @@ public class ReplicateTypedHashers {
         }
 
         final String extraInit = hasherConfig.extraConstructorParameters.isEmpty() ? ""
-                : ", " + hasherConfig.extraConstructorParameters.stream().map(spec -> spec.name)
+                : ", " + hasherConfig.extraConstructorParameters.stream().map(ParameterSpec::name)
                         .collect(Collectors.joining(", "));
 
         final MethodSpec.Builder dispatchMethodBuilder = MethodSpec.methodBuilder("dispatch")
@@ -96,11 +103,11 @@ public class ReplicateTypedHashers {
 
         final JavaFile.Builder fileBuilder = JavaFile.builder(packageName, dispatchBuilder.build()).indent("    ");
         fileBuilder.addFileComment("\n");
-        fileBuilder.addFileComment("Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending\n");
+        fileBuilder.addFileComment("Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending\n");
         fileBuilder.addFileComment("\n");
         fileBuilder.addFileComment("****** AUTO-GENERATED CLASS - DO NOT EDIT MANUALLY\n");
         fileBuilder.addFileComment("****** Run " + ReplicateTypedHashers.class.getSimpleName()
-                + " or ./gradlew replicateTypedHashers to regenerate\n");
+                + " or ./gradlew " + TASK + " to regenerate\n");
         fileBuilder.addFileComment("\n");
         fileBuilder.addFileComment("@formatter:off");
 
@@ -122,7 +129,7 @@ public class ReplicateTypedHashers {
                 "Invalid chunk type for typed hashers: ");
 
         final String extraInit = hasherConfig.extraConstructorParameters.isEmpty() ? ""
-                : ", " + hasherConfig.extraConstructorParameters.stream().map(spec -> spec.name)
+                : ", " + hasherConfig.extraConstructorParameters.stream().map(ParameterSpec::name)
                         .collect(Collectors.joining(", "));
 
         final ChunkType[] array = new ChunkType[1];
@@ -160,7 +167,7 @@ public class ReplicateTypedHashers {
         addHasherParametersAndReturnType(doubleDispatchBuilder, baseClass, hasherConfig.extraConstructorParameters);
 
         final String extraInit = hasherConfig.extraConstructorParameters.isEmpty() ? ""
-                : ", " + hasherConfig.extraConstructorParameters.stream().map(spec -> spec.type + " " + spec.name)
+                : ", " + hasherConfig.extraConstructorParameters.stream().map(spec -> spec.type() + " " + spec.name())
                         .collect(Collectors.joining(", "));
 
         doubleDispatchBuilder.beginControlFlow("switch (chunkType0)");

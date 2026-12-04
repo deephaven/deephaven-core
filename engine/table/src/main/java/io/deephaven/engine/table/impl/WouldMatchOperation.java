@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl;
 
@@ -12,7 +12,10 @@ import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.table.*;
 import io.deephaven.engine.updategraph.NotificationQueue;
 import io.deephaven.engine.liveness.LivenessArtifact;
+import io.deephaven.engine.table.impl.select.MatchFilter;
 import io.deephaven.engine.table.impl.select.WhereFilter;
+import io.deephaven.engine.table.impl.select.WhereFilterDelegating;
+import io.deephaven.engine.table.impl.util.JobScheduler;
 import io.deephaven.chunk.WritableChunk;
 import io.deephaven.chunk.WritableObjectChunk;
 import io.deephaven.util.SafeCloseable;
@@ -22,6 +25,8 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
+import java.util.function.Consumer;
+import java.util.function.LongConsumer;
 import java.util.stream.Collectors;
 
 /**
@@ -92,11 +97,8 @@ public class WouldMatchOperation implements QueryTable.MemoizableOperation<Query
 
     @Override
     public SafeCloseable beginOperation(@NotNull final QueryTable parent) {
-        return Arrays.stream(whereFilters)
-                .map((final WhereFilter filter) -> {
-                    // Ensure we gather the correct dependencies when building a snapshot control.
-                    return filter.beginOperation(parent);
-                }).collect(SafeCloseableList.COLLECTOR);
+        // Ensure we gather the correct dependencies when building a snapshot control.
+        return WhereFilter.beginOperations(parent, whereFilters);
     }
 
     /**
@@ -114,21 +116,22 @@ public class WouldMatchOperation implements QueryTable.MemoizableOperation<Query
         final QueryCompilerRequestProcessor.BatchProcessor compilationProcessor = QueryCompilerRequestProcessor.batch();
         Arrays.stream(whereFilters).forEach(filter -> filter.init(parent.getDefinition(), compilationProcessor));
 
-        final List<WhereFilter> disallowedRowVariables =
-                Arrays.stream(whereFilters).filter(WhereFilter::hasVirtualRowVariables).collect(Collectors.toList());
-        if (!disallowedRowVariables.isEmpty()) {
-            throw new UncheckedTableException(
-                    "wouldMatch filters cannot use virtual row variables (i, ii, and k): " + disallowedRowVariables);
-        }
-
-        final List<WhereFilter> disallowedColumnVectors =
-                Arrays.stream(whereFilters).filter(wf -> !wf.getColumnArrays().isEmpty()).collect(Collectors.toList());
-        if (!disallowedColumnVectors.isEmpty()) {
-            throw new UncheckedTableException(
-                    "wouldMatch filters cannot use column Vectors (_ syntax): " + disallowedColumnVectors);
+        // a filter's result for an unchanged row may change when other rows change, but only changed rows are
+        // refiltered
+        final List<WhereFilter> crossRowFilters =
+                Arrays.stream(whereFilters).filter(WhereFilter::hasCrossRowDependencies).collect(Collectors.toList());
+        if (!crossRowFilters.isEmpty()) {
+            throw new UncheckedTableException("wouldMatch filters cannot use cross-row dependencies (virtual row "
+                    + "variables or column arrays): " + crossRowFilters);
         }
 
         compilationProcessor.compile();
+    }
+
+    @Override
+    public boolean snapshotNeeded(@NotNull final QueryTable parent) {
+        // Snapshot control is needed if the parent is refreshing or any filter has refreshing dependencies.
+        return parent.isRefreshing() || !WhereListener.extractDependencies(whereFilters).isEmpty();
     }
 
     @Override
@@ -141,7 +144,7 @@ public class WouldMatchOperation implements QueryTable.MemoizableOperation<Query
     }
 
     @Override
-    public Result<QueryTable> initialize(boolean usePrev, long beforeClock) {
+    public Result<QueryTable> initialize(final boolean usePrev, final long beforeClock) {
         MutableBoolean anyRefreshing = new MutableBoolean(false);
 
         try (final SafeCloseableList closer = new SafeCloseableList()) {
@@ -169,13 +172,11 @@ public class WouldMatchOperation implements QueryTable.MemoizableOperation<Query
             transformer =
                     parent.newModifiedColumnSetTransformer(resultTable, parent.getDefinition().getColumnNamesArray());
 
-            // Set up the column to be a listener for recomputes
             matchColumns.forEach(mc -> {
                 if (mc.getFilter() instanceof LivenessReferent) {
                     resultTable.manage((LivenessArtifact) mc.getFilter());
                 }
                 mc.column.setResultTable(resultTable);
-                mc.getFilter().setRecomputeListener(mc.column);
             });
 
             TableUpdateListener eventualListener = null;
@@ -202,6 +203,11 @@ public class WouldMatchOperation implements QueryTable.MemoizableOperation<Query
                 matchColumns.forEach(h -> h.column.setMergedListener(finalMergedListener));
             }
 
+            // Set up the column to be a listener for recomputes. This must come last: a refreshing filter's inputs
+            // can tick as soon as it has its recompute listener, and the resulting request has nothing to notify
+            // until the merged listener above is installed.
+            matchColumns.forEach(mc -> mc.getFilter().setRecomputeListener(mc.column));
+
             return new Result<>(resultTable, eventualListener);
         }
     }
@@ -213,51 +219,67 @@ public class WouldMatchOperation implements QueryTable.MemoizableOperation<Query
     }
 
     /**
+     * This attempt's match columns, in {@link #matchColumns} order.
+     * <p>
+     * A listener captures these, and every other piece of its attempt's state, rather than reading the operation's
+     * fields, which {@link #initialize} reassigns on every attempt. A notification queued for a rejected attempt can
+     * run after a retry has replaced those fields, and a listener that followed them would act on the committed
+     * attempt's result.
+     */
+    private List<IndexWrapperColumnSource> captureMatchColumns() {
+        return matchColumns.stream().map(holder -> holder.column).collect(Collectors.toUnmodifiableList());
+    }
+
+    /**
      * A {@link MergedListener} implementation for {@link Table#wouldMatch(WouldMatchPair...)} when the parent table is
      * ticking.
      */
-    private class Listener extends MergedListener {
-        final ListenerRecorder recorder;
+    private final class Listener extends GuardedMergedListener {
+        private final ListenerRecorder recorder;
+        private final List<IndexWrapperColumnSource> columns;
+        private final ModifiedColumnSet.Transformer transformer;
 
         Listener(@NotNull ListenerRecorder recorder,
                 @NotNull List<NotificationQueue.Dependency> dependencies) {
-            super(Collections.singletonList(recorder),
-                    dependencies,
-                    "merge(" + makeDescription() + ")",
-                    resultTable);
+            super(Collections.singletonList(recorder), dependencies, "merge(" + makeDescription() + ")", resultTable);
             this.recorder = recorder;
+            this.columns = captureMatchColumns();
+            this.transformer = WouldMatchOperation.this.transformer;
         }
 
         @Override
-        protected void process() {
+        protected void processRetained() {
             final TableUpdate downstream = new TableUpdateImpl(
                     recorder.getAdded().copy(),
                     recorder.getRemoved().copy(),
                     recorder.getModified().copy(),
                     recorder.getShifted(),
-                    resultTable.getModifiedColumnSetForUpdates());
+                    result.getModifiedColumnSetForUpdates());
 
             transformer.clearAndTransform(recorder.getModifiedColumnSet(), downstream.modifiedColumnSet());
 
             // Propagate the updates to each column, inserting any additional modified rows post-shift that were
             // produced
             // by each column (ie. if a filter required a recompute
-            matchColumns.stream()
-                    .map(vc -> vc.column.update(recorder.getAdded(),
-                            recorder.getRemoved(),
-                            recorder.getModified(),
-                            recorder.getModifiedPreShift(),
-                            recorder.getShifted(),
-                            recorder.getModifiedColumnSet(),
-                            downstream.modifiedColumnSet(),
-                            parent))
-                    .filter(Objects::nonNull)
-                    .forEach(rs -> {
-                        downstream.modified().writableCast().insert(rs);
-                        rs.close();
-                    });
+            try (final RowSetUnionBatcher recomputed = new RowSetUnionBatcher(columns.size())) {
+                columns.stream()
+                        .map(column -> column.update(recorder.getAdded(),
+                                recorder.getRemoved(),
+                                recorder.getModified(),
+                                recorder.getModifiedPreShift(),
+                                recorder.getShifted(),
+                                recorder.getModifiedColumnSet(),
+                                downstream.modifiedColumnSet(),
+                                parent))
+                        .filter(Objects::nonNull)
+                        .forEach(recomputed::add);
+                try (final WritableRowSet additionalModified = recomputed.build()) {
+                    downstream.modified().writableCast().subsume(additionalModified);
+                }
+            }
 
-            resultTable.notifyListeners(downstream);
+
+            result.notifyListeners(downstream);
         }
     }
 
@@ -265,37 +287,43 @@ public class WouldMatchOperation implements QueryTable.MemoizableOperation<Query
      * A {@link MergedListener} implementation for {@link Table#wouldMatch(WouldMatchPair...)} when * the parent table
      * is static (not ticking).
      */
-    private class StaticListener extends MergedListener {
+    private final class StaticListener extends GuardedMergedListener {
+        /** This attempt's state; see {@link #captureMatchColumns()} for why it is not read through the operation. */
+        private final List<IndexWrapperColumnSource> columns;
+
         StaticListener(@NotNull List<NotificationQueue.Dependency> dependencies) {
-            super(Collections.emptyList(),
-                    dependencies,
-                    "wouldMatch(" + makeDescription() + ")",
-                    resultTable);
+            super(Collections.emptyList(), dependencies, "wouldMatch(" + makeDescription() + ")", resultTable);
+            this.columns = captureMatchColumns();
         }
 
         @Override
-        protected void process() {
+        protected void processRetained() {
             TableUpdate downstream = null;
-            for (final ColumnHolder holder : matchColumns) {
-                if (holder.column.recomputeRequested()) {
-                    if (downstream == null) {
-                        downstream =
-                                new TableUpdateImpl(RowSetFactory.empty(),
-                                        RowSetFactory.empty(),
-                                        RowSetFactory.empty(),
-                                        RowSetShiftData.EMPTY,
-                                        resultTable.getModifiedColumnSetForUpdates());
-                    }
+            try (final RowSetUnionBatcher recomputed = new RowSetUnionBatcher(columns.size())) {
+                for (final IndexWrapperColumnSource column : columns) {
+                    if (column.recomputeRequested()) {
+                        if (downstream == null) {
+                            downstream =
+                                    new TableUpdateImpl(RowSetFactory.empty(),
+                                            RowSetFactory.empty(),
+                                            RowSetFactory.empty(),
+                                            RowSetShiftData.EMPTY,
+                                            result.getModifiedColumnSetForUpdates());
+                        }
 
-                    downstream.modifiedColumnSet().setAll(holder.getColumnName());
-                    try (final RowSet recomputed = holder.column.recompute(parent, EMPTY_INDEX)) {
-                        downstream.modified().writableCast().insert(recomputed);
+                        downstream.modifiedColumnSet().setAll(column.name);
+                        recomputed.add(column.recompute(parent, EMPTY_INDEX));
+                    }
+                }
+                if (downstream != null) {
+                    try (final WritableRowSet modified = recomputed.build()) {
+                        downstream.modified().writableCast().subsume(modified);
                     }
                 }
             }
 
             if (downstream != null) {
-                resultTable.notifyListeners(downstream);
+                result.notifyListeners(downstream);
             }
         }
     }
@@ -362,19 +390,61 @@ public class WouldMatchOperation implements QueryTable.MemoizableOperation<Query
         }
 
         @Override
-        public WritableRowSet match(
-                final boolean invertMatch,
+        public void estimatePushdownFilterCost(
+                final WhereFilter filter,
+                final RowSet selection,
                 final boolean usePrev,
-                final boolean caseInsensitive,
-                @Nullable final DataIndex dataIndex,
-                @NotNull final RowSet mapper,
-                final Object... keys) {
+                final PushdownFilterContext context,
+                final JobScheduler jobScheduler,
+                final LongConsumer onComplete,
+                final Consumer<Exception> onError) {
+            final boolean supported =
+                    MatchFilter.extractMatchFilter(WhereFilterDelegating.maybeUnwrapFilter(filter)).isPresent();
+            final long cost = supported ? PushdownResult.TABLE_ROW_SET_COST : PushdownResult.UNSUPPORTED_ACTION_COST;
+            onComplete.accept(cost);
+        }
+
+        /**
+         * Answer a match filter from {@link #source}, without reading the column a chunk at a time.
+         */
+        @Override
+        public void pushdownFilter(
+                final WhereFilter filter,
+                final RowSet selection,
+                final boolean usePrev,
+                final PushdownFilterContext context,
+                final long costCeiling,
+                final JobScheduler jobScheduler,
+                final Consumer<PushdownResult> onComplete,
+                final Consumer<Exception> onError) {
+            if (costCeiling < PushdownResult.TABLE_ROW_SET_COST) {
+                onComplete.accept(PushdownResult.allMaybeMatch(selection));
+                return;
+            }
+            final MatchFilter matchFilter =
+                    MatchFilter.extractMatchFilter(WhereFilterDelegating.maybeUnwrapFilter(filter)).orElse(null);
+            if (matchFilter != null) {
+                onComplete.accept(pushdownMatchFilter(matchFilter, selection, usePrev));
+                return;
+            }
+            onComplete.accept(PushdownResult.allMaybeMatch(selection));
+        }
+
+        /**
+         * The rows of {@code selection} that {@code matchFilter} selects, from {@link #source} or its previous value.
+         */
+        @NotNull
+        private PushdownResult pushdownMatchFilter(
+                @NotNull final MatchFilter matchFilter,
+                @NotNull final RowSet selection,
+                final boolean usePrev) {
+            // A row's value is true exactly when the source row set contains the row, and is never null, so a null
+            // value matches no row.
             boolean hasFalse = false;
             boolean hasTrue = false;
-
-            for (Object key : keys) {
-                if (key instanceof Boolean) {
-                    if ((Boolean) key) {
+            for (final Object value : matchFilter.getValues()) {
+                if (value instanceof Boolean) {
+                    if ((Boolean) value) {
                         hasTrue = true;
                     } else {
                         hasFalse = true;
@@ -382,24 +452,18 @@ public class WouldMatchOperation implements QueryTable.MemoizableOperation<Query
                 }
             }
 
+            final boolean inverted = matchFilter.getMatchOptions().inverted();
             if (hasTrue && hasFalse) {
-                return invertMatch ? RowSetFactory.empty() : mapper.copy();
+                return inverted ? PushdownResult.noneMatch(selection) : PushdownResult.allMatch(selection);
             } else if (!hasTrue && !hasFalse) {
-                return invertMatch ? mapper.copy() : RowSetFactory.empty();
+                return inverted ? PushdownResult.allMatch(selection) : PushdownResult.noneMatch(selection);
             }
 
             try (final SafeCloseableList closer = new SafeCloseableList()) {
-                final WritableRowSet intersection;
-                if (usePrev) {
-                    intersection = mapper.intersect(closer.add(source.copyPrev()));
-                } else {
-                    intersection = mapper.intersect(source);
-                }
-                if (invertMatch ^ hasFalse) {
-                    closer.add(intersection);
-                    return mapper.minus(intersection);
-                }
-                return intersection;
+                // the previous row set is read only for this one intersection, during the updating phase
+                final WritableRowSet intersection = closer.add(selection.intersect(usePrev ? source.prev() : source));
+                final RowSet matching = inverted ^ hasFalse ? closer.add(selection.minus(intersection)) : intersection;
+                return PushdownResult.exactMatch(selection, matching);
             }
         }
 
@@ -480,6 +544,15 @@ public class WouldMatchOperation implements QueryTable.MemoizableOperation<Query
             Require.neqNull(mergedListener, "mergedListener").notifyChanges();
         }
 
+        @Override
+        public void requestFailure(
+                @NotNull final Throwable error,
+                @Nullable final TableListener.Entry sourceEntry) {
+            // Fail through the listener rather than directly: it fails the result exactly once, from inside its own
+            // notification, where it cannot collide with the update it might otherwise deliver for this step.
+            Require.neqNull(mergedListener, "mergedListener").notifyOnUpstreamError(error, sourceEntry);
+        }
+
         @NotNull
         @Override
         public QueryTable getTable() {
@@ -492,8 +565,8 @@ public class WouldMatchOperation implements QueryTable.MemoizableOperation<Query
         }
 
         /**
-         * Update the internal RowSet with the upstream {@link TableUpdateImpl}. If the column was recomputed, return an
-         * optional containing rows that were modified.
+         * Update the internal RowSet with the upstream {@link TableUpdateImpl}. If the column was recomputed, return
+         * the rows that were modified, and otherwise {@code null}.
          *
          * @param added the set of added rows in the update
          * @param removed the set of removed rows in the update
@@ -504,10 +577,11 @@ public class WouldMatchOperation implements QueryTable.MemoizableOperation<Query
          * @param downstreamModified the modified set for the downstream notification
          * @param table the table to apply filters to
          *
-         * @return an Optional containing rows modified to add to the downstream update
+         * @return The rows to add to the downstream update's modified set, or {@code null} when this column produced
+         *         none
          */
         @Nullable
-        private RowSet update(RowSet added, RowSet removed, RowSet modified,
+        private WritableRowSet update(RowSet added, RowSet removed, RowSet modified,
                 RowSet modPreShift, RowSetShiftData shift,
                 ModifiedColumnSet upstreamModified, ModifiedColumnSet downstreamModified,
                 QueryTable table) {
@@ -551,9 +625,9 @@ public class WouldMatchOperation implements QueryTable.MemoizableOperation<Query
             return null;
         }
 
-        private RowSet recompute(QueryTable table, RowSet upstreamAdded) {
+        private WritableRowSet recompute(QueryTable table, RowSet upstreamAdded) {
             doRecompute = false;
-            final RowSet rowsChanged;
+            final WritableRowSet rowsChanged;
             try (final SafeCloseableList toClose = new SafeCloseableList()) {
                 final WritableRowSet refiltered =
                         toClose.add(filter.filter(table.getRowSet().copy(), table.getRowSet(), table, false));

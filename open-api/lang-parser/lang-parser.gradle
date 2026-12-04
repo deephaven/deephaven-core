@@ -42,8 +42,8 @@ compileJavacc {
 
 
 jjdoc {
-    inputDirectory = file(project.buildDir.absolutePath + '/generated/jjtree')
-    outputDirectory = file(project.buildDir.absolutePath + '/generated/jjdoc')
+    inputDirectory = layout.buildDirectory.dir('generated/jjtree').get().asFile
+    outputDirectory = layout.buildDirectory.dir('generated/jjdoc').get().asFile
     arguments = [html: 'true']
 }
 
@@ -51,9 +51,6 @@ sourceSets {
     main {
         java {
             srcDirs = [ 'src/main/java/', compileJavacc.outputDirectory, compileJjtree.outputDirectory ]
-        }
-        resources {
-            srcDirs = [ 'src/main/resources' ]
         }
     }
 }
@@ -63,9 +60,6 @@ sourceSets {
     main {
         java {
             srcDirs = [ 'src/main/java/', 'src/javacc/java', 'src/jjtree/java' ]
-        }
-        resources {
-            srcDirs = [ 'src/main/resources' ]
         }
     }
 }

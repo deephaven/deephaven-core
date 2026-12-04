@@ -1,9 +1,9 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.iterators;
 
-import io.deephaven.engine.primitive.iterator.CloseableIterator;
+import io.deephaven.engine.primitive.value.iterator.ValueIterator;
 import io.deephaven.util.SafeCloseable;
 
 /**
@@ -12,13 +12,9 @@ import io.deephaven.util.SafeCloseable;
  * @apiNote ColumnIterators must be explicitly {@link #close() closed} or used until exhausted in order to avoid
  *          resource leaks.
  */
-public interface ColumnIterator<DATA_TYPE> extends CloseableIterator<DATA_TYPE>, SafeCloseable {
+public interface ColumnIterator<DATA_TYPE> extends ValueIterator<DATA_TYPE>, SafeCloseable {
 
     @Override
     default void close() {}
 
-    /**
-     * @return The number of elements remaining in this ColumnIterator
-     */
-    long remaining();
 }

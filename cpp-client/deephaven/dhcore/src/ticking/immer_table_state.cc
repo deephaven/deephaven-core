@@ -1,29 +1,34 @@
 /*
- * Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+ * Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
  */
 #include "deephaven/dhcore/ticking/immer_table_state.h"
 
-#include <optional>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <stdexcept>
+#include <string>
 #include <utility>
 
 #include "deephaven/dhcore/chunk/chunk.h"
 #include "deephaven/dhcore/clienttable/schema.h"
 #include "deephaven/dhcore/column/column_source.h"
+#include "deephaven/dhcore/container/container.h"
 #include "deephaven/dhcore/container/row_sequence.h"
 #include "deephaven/dhcore/immerutil/abstract_flex_vector.h"
 #include "deephaven/dhcore/ticking/shift_processor.h"
 #include "deephaven/dhcore/types.h"
 #include "deephaven/dhcore/utility/utility.h"
-#include "deephaven/third_party/fmt/format.h"
+#include "deephaven/third_party/fmt/core.h"
 
 using deephaven::dhcore::ElementTypeId;
-using deephaven::dhcore::VisitElementTypeId;
 using deephaven::dhcore::chunk::AnyChunk;
 using deephaven::dhcore::chunk::Chunk;
 using deephaven::dhcore::chunk::ChunkVisitor;
 using deephaven::dhcore::chunk::Int64Chunk;
 using deephaven::dhcore::column::ColumnSource;
 using deephaven::dhcore::column::ColumnSourceVisitor;
+using deephaven::dhcore::container::ContainerBase;
 using deephaven::dhcore::container::RowSequence;
 using deephaven::dhcore::container::RowSequenceBuilder;
 using deephaven::dhcore::container::RowSequenceIterator;
@@ -84,7 +89,7 @@ std::vector<std::unique_ptr<AbstractFlexVectorBase>> MakeEmptyFlexVectorsFromSch
 std::unique_ptr<AbstractFlexVectorBase> MakeFlexVectorFromColumnSource(const ColumnSource &source, size_t begin,
     size_t end);
 void AssertAllSame(size_t val0, size_t val1, size_t val2);
-void AssertLeq(size_t lhs, size_t rhs, const char *format);
+void AssertLeq(size_t lhs, size_t rhs, fmt::format_string<size_t, size_t> format);
 }  // namespace
 
 ImmerTableState::ImmerTableState(std::shared_ptr<Schema> schema) : schema_(std::move(schema)) {
@@ -136,12 +141,23 @@ void ImmerTableState::AddData(const std::vector<std::shared_ptr<ColumnSource>> &
 }
 
 std::shared_ptr<RowSequence> ImmerTableState::Erase(const RowSequence &rows_to_erase_key_space) {
-  auto result = spaceMapper_.ConvertKeysToIndices(rows_to_erase_key_space);
+  // Only the rows we hold can be erased. A full subscription is sent the server's entire removed
+  // set, which while the initial snapshot is still arriving can name rows this client has not been
+  // given yet; those are skipped rather than rejected.
+  auto result = spaceMapper_.ConvertPresentKeysToIndices(rows_to_erase_key_space);
+  if (result->Empty()) {
+    // None of the named rows is held, so there is nothing to do, not even to the key mapping.
+    return result;
+  }
 
   auto erase_chunk = [this](uint64_t begin_key, uint64_t end_key) {
-    auto size = end_key - begin_key;
+    // The keys held in [begin_key, end_key) occupy consecutive ranks, so they are one slice of
+    // every column. Both ranks are taken before the erasure changes them.
+    auto end_index = spaceMapper_.ZeroBasedRank(end_key);
     auto begin_index = spaceMapper_.EraseRange(begin_key, end_key);
-    auto end_index = begin_index + size;
+    if (begin_index == end_index) {
+      return;
+    }
 
     for (auto &fv : flexVectors_) {
       auto fv_temp = std::move(fv);
@@ -157,6 +173,35 @@ std::shared_ptr<RowSequence> ImmerTableState::Erase(const RowSequence &rows_to_e
 std::shared_ptr<RowSequence> ImmerTableState::ConvertKeysToIndices(
     const RowSequence &keys_row_space) const {
   return spaceMapper_.ConvertKeysToIndices(keys_row_space);
+}
+
+std::shared_ptr<RowSequence> ImmerTableState::CombineErasures(const RowSequence &first,
+    const RowSequence &second) {
+  RowSequenceBuilder builder;
+  std::vector<std::pair<uint64_t, uint64_t>> first_intervals;
+  first.ForEachInterval([&builder, &first_intervals](uint64_t begin, uint64_t end) {
+    if (begin == end) {
+      return;
+    }
+    builder.AddInterval(begin, end);
+    first_intervals.emplace_back(begin, end);
+  });
+
+  // A position q in the later index space is position q + k in the original, where k counts the
+  // rows of 'first' that lie ahead of it there. Walking both in ascending order, k only ever grows.
+  size_t next_first = 0;
+  uint64_t lifted = 0;
+  second.ForEachInterval([&](uint64_t begin, uint64_t end) {
+    for (auto position = begin; position != end; ++position) {
+      while (next_first != first_intervals.size() &&
+          first_intervals[next_first].first <= position + lifted) {
+        lifted += first_intervals[next_first].second - first_intervals[next_first].first;
+        ++next_first;
+      }
+      builder.Add(position + lifted);
+    }
+  });
+  return builder.Build();
 }
 
 void ImmerTableState::ModifyData(size_t col_num, const ColumnSource &src, size_t begin, size_t end,
@@ -216,77 +261,150 @@ std::shared_ptr<RowSequence> MyTable::GetRowSequence() const {
   return rb.Build();
 }
 
-struct FlexVectorFromTypeMaker final {
-  template<typename T>
-  void operator()() {
-    if constexpr(DeephavenTraits<T>::kIsNumeric) {
-      result_ = std::make_unique<NumericAbstractFlexVector<T>>();
-    } else {
-      result_ = std::make_unique<GenericAbstractFlexVector<T>>();
-    }
+std::unique_ptr<AbstractFlexVectorBase> MakeFlexVectorFromType(const ElementType &element_type) {
+  if (element_type.ListDepth() > 1) {
+    auto message = fmt::format("Don't know how to make flex vectors with list depth {}",
+        element_type.ListDepth());
+    throw std::runtime_error(DEEPHAVEN_LOCATION_STR(message));
   }
 
-  std::unique_ptr<AbstractFlexVectorBase> result_;
-};
+  if (element_type.ListDepth() == 1) {
+    return std::make_unique<GenericAbstractFlexVector<std::shared_ptr<ContainerBase>>>(element_type);
+  }
+
+  // Note: element_type.ListDepth() == 0
+
+  switch (element_type.Id()) {
+    case ElementTypeId::kChar: {
+      return std::make_unique<NumericAbstractFlexVector<char16_t>>(element_type);
+    }
+
+    case ElementTypeId::kInt8: {
+      return std::make_unique<NumericAbstractFlexVector<int8_t>>(element_type);
+    }
+
+    case ElementTypeId::kInt16: {
+      return std::make_unique<NumericAbstractFlexVector<int16_t>>(element_type);
+    }
+
+    case ElementTypeId::kInt32: {
+      return std::make_unique<NumericAbstractFlexVector<int32_t>>(element_type);
+    }
+
+    case ElementTypeId::kInt64: {
+      return std::make_unique<NumericAbstractFlexVector<int64_t>>(element_type);
+    }
+
+    case ElementTypeId::kFloat: {
+      return std::make_unique<NumericAbstractFlexVector<float>>(element_type);
+    }
+
+    case ElementTypeId::kDouble: {
+      return std::make_unique<NumericAbstractFlexVector<double>>(element_type);
+    }
+
+    case ElementTypeId::kBool: {
+      return std::make_unique<GenericAbstractFlexVector<bool>>(element_type);
+    }
+
+    case ElementTypeId::kString: {
+      return std::make_unique<GenericAbstractFlexVector<std::string>>(element_type);
+    }
+
+    case ElementTypeId::kTimestamp: {
+      return std::make_unique<GenericAbstractFlexVector<DateTime>>(element_type);
+    }
+
+    case ElementTypeId::kLocalDate: {
+      return std::make_unique<GenericAbstractFlexVector<LocalDate>>(element_type);
+    }
+
+    case ElementTypeId::kLocalTime: {
+      return std::make_unique<GenericAbstractFlexVector<LocalTime>>(element_type);
+    }
+
+    default: {
+      auto message = fmt::format("Internal error: elementTypeId {} not supported here",
+          static_cast<int>(element_type.Id()));
+      throw std::runtime_error(DEEPHAVEN_LOCATION_STR(message));
+    }
+  }
+}
 
 std::vector<std::unique_ptr<AbstractFlexVectorBase>> MakeEmptyFlexVectorsFromSchema(const Schema &schema) {
   auto ncols = schema.NumCols();
   auto result = MakeReservedVector<std::unique_ptr<AbstractFlexVectorBase>>(ncols);
-  for (auto type_id : schema.Types()) {
-    FlexVectorFromTypeMaker fvm;
-    VisitElementTypeId(type_id, &fvm);
-    result.push_back(std::move(fvm.result_));
+  for (const auto &type_id : schema.ElementTypes()) {
+    auto fv = MakeFlexVectorFromType(type_id);
+    result.push_back(std::move(fv));
   }
   return result;
 }
 
 struct FlexVectorFromSourceMaker final : public ColumnSourceVisitor {
   void Visit(const column::CharColumnSource &/*source*/) final {
-    result_ = std::make_unique<NumericAbstractFlexVector<char16_t>>();
+    result_ = std::make_unique<NumericAbstractFlexVector<char16_t>>(
+        ElementType::Of(ElementTypeId::kChar));
   }
 
   void Visit(const column::Int8ColumnSource &/*source*/) final {
-    result_ = std::make_unique<NumericAbstractFlexVector<int8_t>>();
+    result_ = std::make_unique<NumericAbstractFlexVector<int8_t>>(
+        ElementType::Of(ElementTypeId::kInt8));
   }
 
   void Visit(const column::Int16ColumnSource &/*source*/) final {
-    result_ = std::make_unique<NumericAbstractFlexVector<int16_t>>();
+    result_ = std::make_unique<NumericAbstractFlexVector<int16_t>>(
+        ElementType::Of(ElementTypeId::kInt16));
   }
 
   void Visit(const column::Int32ColumnSource &/*source*/) final {
-    result_ = std::make_unique<NumericAbstractFlexVector<int32_t>>();
+    result_ = std::make_unique<NumericAbstractFlexVector<int32_t>>(
+        ElementType::Of(ElementTypeId::kInt32));
   }
 
   void Visit(const column::Int64ColumnSource &/*source*/) final {
-    result_ = std::make_unique<NumericAbstractFlexVector<int64_t>>();
+    result_ = std::make_unique<NumericAbstractFlexVector<int64_t>>(
+        ElementType::Of(ElementTypeId::kInt64));
   }
 
   void Visit(const column::FloatColumnSource &/*source*/) final {
-    result_ = std::make_unique<NumericAbstractFlexVector<float>>();
+    result_ = std::make_unique<NumericAbstractFlexVector<float>>(
+        ElementType::Of(ElementTypeId::kFloat));
   }
 
   void Visit(const column::DoubleColumnSource &/*source*/) final {
-    result_ = std::make_unique<NumericAbstractFlexVector<double>>();
+    result_ = std::make_unique<NumericAbstractFlexVector<double>>(
+        ElementType::Of(ElementTypeId::kDouble));
   }
 
   void Visit(const column::BooleanColumnSource &/*source*/) final {
-    result_ = std::make_unique<GenericAbstractFlexVector<bool>>();
+    result_ = std::make_unique<GenericAbstractFlexVector<bool>>(
+        ElementType::Of(ElementTypeId::kBool));
   }
 
   void Visit(const column::StringColumnSource &/*source*/) final {
-    result_ = std::make_unique<GenericAbstractFlexVector<std::string>>();
+    result_ = std::make_unique<GenericAbstractFlexVector<std::string>>(
+        ElementType::Of(ElementTypeId::kString));
   }
 
   void Visit(const column::DateTimeColumnSource &/*source*/) final {
-    result_ = std::make_unique<GenericAbstractFlexVector<DateTime>>();
+    result_ = std::make_unique<GenericAbstractFlexVector<DateTime>>(
+        ElementType::Of(ElementTypeId::kTimestamp));
   }
 
   void Visit(const column::LocalDateColumnSource &/*source*/) final {
-    result_ = std::make_unique<GenericAbstractFlexVector<LocalDate>>();
+    result_ = std::make_unique<GenericAbstractFlexVector<LocalDate>>(
+        ElementType::Of(ElementTypeId::kLocalDate));
   }
 
   void Visit(const column::LocalTimeColumnSource &/*source*/) final {
-    result_ = std::make_unique<GenericAbstractFlexVector<LocalTime>>();
+    result_ = std::make_unique<GenericAbstractFlexVector<LocalTime>>(
+        ElementType::Of(ElementTypeId::kLocalTime));
+  }
+
+  void Visit(const column::ContainerBaseColumnSource &source) final {
+    result_ = std::make_unique<GenericAbstractFlexVector<std::shared_ptr<ContainerBase>>>(
+        source.GetElementType());
   }
 
   std::unique_ptr<AbstractFlexVectorBase> result_;
@@ -307,11 +425,14 @@ void AssertAllSame(size_t val0, size_t val1, size_t val2) {
   }
 }
 
-void AssertLeq(size_t lhs, size_t rhs, const char *format) {
+// Taking fmt::format_string (rather than const char*) lets fmt check the
+// callers' literal format strings at compile time. Inside, forward through
+// vformat: fmt::format would try to re-check the (now runtime) string.
+void AssertLeq(size_t lhs, size_t rhs, fmt::format_string<size_t, size_t> format) {
   if (lhs <= rhs) {
     return;
   }
-  auto message = fmt::format(format, lhs, rhs);
+  auto message = fmt::vformat(format, fmt::make_format_args(lhs, rhs));
   throw std::runtime_error(message);
 }
 }  // namespace

@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.by;
 
@@ -33,11 +33,8 @@ import io.deephaven.api.object.UnionObject;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.chunk.ChunkType;
 import io.deephaven.chunk.attributes.Values;
-import io.deephaven.engine.table.ChunkSource;
-import io.deephaven.engine.table.ColumnDefinition;
-import io.deephaven.engine.table.ColumnSource;
+import io.deephaven.engine.table.*;
 import io.deephaven.engine.table.impl.*;
-import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.impl.by.rollup.NullColumns;
 import io.deephaven.engine.table.impl.by.rollup.RollupAggregation;
 import io.deephaven.engine.table.impl.by.rollup.RollupAggregationOutputs;
@@ -73,33 +70,49 @@ import io.deephaven.engine.table.impl.by.ssmcountdistinct.distinct.ObjectChunked
 import io.deephaven.engine.table.impl.by.ssmcountdistinct.distinct.ObjectRollupDistinctOperator;
 import io.deephaven.engine.table.impl.by.ssmcountdistinct.distinct.ShortChunkedDistinctOperator;
 import io.deephaven.engine.table.impl.by.ssmcountdistinct.distinct.ShortRollupDistinctOperator;
+import io.deephaven.engine.table.impl.by.ssmcountdistinct.unique.ByteChunkedAddOnlyUniqueOperator;
 import io.deephaven.engine.table.impl.by.ssmcountdistinct.unique.ByteChunkedUniqueOperator;
 import io.deephaven.engine.table.impl.by.ssmcountdistinct.unique.ByteRollupUniqueOperator;
+import io.deephaven.engine.table.impl.by.ssmcountdistinct.unique.CharChunkedAddOnlyUniqueOperator;
 import io.deephaven.engine.table.impl.by.ssmcountdistinct.unique.CharChunkedUniqueOperator;
 import io.deephaven.engine.table.impl.by.ssmcountdistinct.unique.CharRollupUniqueOperator;
+import io.deephaven.engine.table.impl.by.ssmcountdistinct.unique.DoubleChunkedAddOnlyUniqueOperator;
 import io.deephaven.engine.table.impl.by.ssmcountdistinct.unique.DoubleChunkedUniqueOperator;
 import io.deephaven.engine.table.impl.by.ssmcountdistinct.unique.DoubleRollupUniqueOperator;
+import io.deephaven.engine.table.impl.by.ssmcountdistinct.unique.FloatChunkedAddOnlyUniqueOperator;
 import io.deephaven.engine.table.impl.by.ssmcountdistinct.unique.FloatChunkedUniqueOperator;
 import io.deephaven.engine.table.impl.by.ssmcountdistinct.unique.FloatRollupUniqueOperator;
+import io.deephaven.engine.table.impl.by.ssmcountdistinct.unique.IntChunkedAddOnlyUniqueOperator;
 import io.deephaven.engine.table.impl.by.ssmcountdistinct.unique.IntChunkedUniqueOperator;
 import io.deephaven.engine.table.impl.by.ssmcountdistinct.unique.IntRollupUniqueOperator;
+import io.deephaven.engine.table.impl.by.ssmcountdistinct.unique.LongChunkedAddOnlyUniqueOperator;
 import io.deephaven.engine.table.impl.by.ssmcountdistinct.unique.LongChunkedUniqueOperator;
 import io.deephaven.engine.table.impl.by.ssmcountdistinct.unique.LongRollupUniqueOperator;
+import io.deephaven.engine.table.impl.by.ssmcountdistinct.unique.ObjectChunkedAddOnlyUniqueOperator;
 import io.deephaven.engine.table.impl.by.ssmcountdistinct.unique.ObjectChunkedUniqueOperator;
 import io.deephaven.engine.table.impl.by.ssmcountdistinct.unique.ObjectRollupUniqueOperator;
+import io.deephaven.engine.table.impl.by.ssmcountdistinct.unique.ShortChunkedAddOnlyUniqueOperator;
 import io.deephaven.engine.table.impl.by.ssmcountdistinct.unique.ShortChunkedUniqueOperator;
 import io.deephaven.engine.table.impl.by.ssmcountdistinct.unique.ShortRollupUniqueOperator;
 import io.deephaven.engine.table.impl.by.ssmminmax.SsmChunkedMinMaxOperator;
 import io.deephaven.engine.table.impl.by.ssmpercentile.SsmChunkedPercentileOperator;
+import io.deephaven.engine.table.impl.by.staticpercentile.StaticPercentileOperator;
 import io.deephaven.engine.table.impl.select.SelectColumn;
 import io.deephaven.engine.table.impl.select.WhereFilter;
+import io.deephaven.engine.table.impl.sources.IntegerSingleValueSource;
+import io.deephaven.engine.table.impl.sources.ObjectSingleValueSource;
 import io.deephaven.engine.table.impl.sources.ReinterpretUtils;
+import io.deephaven.engine.table.impl.ssms.EqualsConsistentObjectSegmentedSortedMultiset;
 import io.deephaven.engine.table.impl.ssms.SegmentedSortedMultiSet;
 import io.deephaven.engine.table.impl.util.freezeby.FreezeByCountOperator;
 import io.deephaven.engine.table.impl.util.freezeby.FreezeByOperator;
+import io.deephaven.qst.type.IntType;
+import io.deephaven.qst.type.StringType;
 import io.deephaven.time.DateTimeUtils;
 import io.deephaven.util.annotations.FinalDefault;
 import io.deephaven.util.type.ArrayTypeUtils;
+import io.deephaven.vector.ObjectVector;
+import io.deephaven.vector.ObjectVectorDirect;
 import io.deephaven.vector.VectorFactory;
 import org.apache.commons.lang3.mutable.MutableBoolean;
 import org.jetbrains.annotations.NotNull;
@@ -119,6 +132,7 @@ import static io.deephaven.engine.table.ChunkSource.WithPrev.ZERO_LENGTH_CHUNK_S
 import static io.deephaven.engine.table.Table.AGGREGATION_ROW_LOOKUP_ATTRIBUTE;
 import static io.deephaven.engine.table.impl.by.IterativeChunkedAggregationOperator.ZERO_LENGTH_ITERATIVE_CHUNKED_AGGREGATION_OPERATOR_ARRAY;
 import static io.deephaven.engine.table.impl.by.RollupConstants.*;
+import static io.deephaven.engine.table.impl.sources.regioned.kernel.BinarySearchKernelHelper.compareConsistentWithEquality;
 import static io.deephaven.util.QueryConstants.*;
 import static io.deephaven.util.type.TypeUtils.getBoxedType;
 import static io.deephaven.util.type.NumericTypeUtils.isNumeric;
@@ -188,7 +202,8 @@ public class AggregationProcessor implements AggregationContextFactory {
         baseAggregations.addAll(aggregations);
         baseAggregations.add(includeConstituents
                 ? Partition.of(rollupColumn)
-                : RollupAggregation.nullColumns(rollupColumn.name(), Table.class));
+                : RollupAggregation.nullColumns(
+                        ColumnDefinition.of(rollupColumn.name(), io.deephaven.qst.type.Type.find(Table.class))));
         return new AggregationProcessor(baseAggregations, Type.ROLLUP_BASE);
     }
 
@@ -199,12 +214,15 @@ public class AggregationProcessor implements AggregationContextFactory {
      * @param aggregations The {@link Aggregation aggregations}. Must not be further mutated by the caller. Will not be
      *        mutated by {@link AggregationProcessor}.
      * @param nullColumns Map of group-by column names and data types to aggregate with a null-column aggregation
+     * @param rollupColumn the name of the rollup column in the result, used to traverse to the next lower level nodes
+     * @param source the original source table of the rollup (not the table we are reaggregating)
      * @return The {@link AggregationContextFactory}
      */
     public static AggregationContextFactory forRollupReaggregated(
             @NotNull final Collection<? extends Aggregation> aggregations,
-            @NotNull final Map<String, Class<?>> nullColumns,
-            @NotNull final ColumnName rollupColumn) {
+            @NotNull final Collection<ColumnDefinition<?>> nullColumns,
+            @NotNull final ColumnName rollupColumn,
+            @NotNull final Table source) {
         if (aggregations.stream().anyMatch(agg -> agg instanceof Partition)) {
             rollupUnsupported("Partition");
         }
@@ -212,6 +230,31 @@ public class AggregationProcessor implements AggregationContextFactory {
         reaggregations.add(RollupAggregation.nullColumns(nullColumns));
         reaggregations.addAll(aggregations);
         reaggregations.add(Partition.of(rollupColumn));
+        return new WithSource(reaggregations, Type.ROLLUP_REAGGREGATED, source);
+    }
+
+    /**
+     * Convert a collection of {@link Aggregation aggregations} to an {@link AggregationContextFactory} for use in
+     * computing a reaggregated table, but without the ability to descend to the lower level (the rollupColumn is null).
+     *
+     * @param aggregations The {@link Aggregation aggregations}. Must not be further mutated by the caller. Will not be
+     *        mutated by {@link AggregationProcessor}.
+     * @param nullColumns Map of group-by column names and data types to aggregate with a null-column aggregation
+     * @param rollupColumn the name of the rollup column in the result, which is always a null result
+     * @return The {@link AggregationContextFactory}
+     */
+    public static AggregationContextFactory forRollupReaggregatedLeaf(
+            @NotNull final Collection<? extends Aggregation> aggregations,
+            @NotNull final Collection<ColumnDefinition<?>> nullColumns,
+            @NotNull final ColumnName rollupColumn) {
+        if (aggregations.stream().anyMatch(agg -> agg instanceof Partition)) {
+            rollupUnsupported("Partition");
+        }
+        final Collection<Aggregation> reaggregations = new ArrayList<>(aggregations.size() + 2);
+        reaggregations.add(RollupAggregation.nullColumns(nullColumns));
+        reaggregations.addAll(aggregations);
+        reaggregations.add(RollupAggregation
+                .nullColumns(ColumnDefinition.of(rollupColumn.name(), io.deephaven.qst.type.Type.find(Table.class))));
         return new AggregationProcessor(reaggregations, Type.ROLLUP_REAGGREGATED);
     }
 
@@ -235,6 +278,26 @@ public class AggregationProcessor implements AggregationContextFactory {
     }
 
     public static final ColumnName EXPOSED_GROUP_ROW_SETS = ColumnName.of("__EXPOSED_GROUP_ROW_SETS__");
+
+    /**
+     * The name of the column we inject into AggFormula to permit the user to vary the formula based on which level of
+     * the rollup is being evaluated.
+     */
+    public static final ColumnName ROLLUP_FORMULA_DEPTH = ColumnName.of("__FORMULA_DEPTH__");
+    /**
+     * The name of the column we inject into AggFormula to permit the user to vary the formula based on the names of the
+     * key columns, by adding them as a {@link io.deephaven.vector.Vector<String>}. Use together with
+     * {@code __FORMULA_DEPTH__}.
+     */
+    public static final ColumnName ROLLUP_FORMULA_KEYS = ColumnName.of("__FORMULA_KEYS__");
+
+    /**
+     * The definition of the formula depth and keys column in a rollup.
+     */
+    private static final Map<String, ColumnDefinition<?>> EXTRA_ROLLUP_FORMULA_DEFINITIONS =
+            Map.of(ROLLUP_FORMULA_DEPTH.name(),
+                    ColumnDefinition.of(ROLLUP_FORMULA_DEPTH.name(), IntType.of()), ROLLUP_FORMULA_KEYS.name(),
+                    ColumnDefinition.of(ROLLUP_FORMULA_KEYS.name(), ObjectVector.type(StringType.of())));
 
     /**
      * Create a trivial {@link AggregationContextFactory} to {@link Aggregation#AggGroup(String...) group} the input
@@ -319,6 +382,7 @@ public class AggregationProcessor implements AggregationContextFactory {
         final List<String[]> inputColumnNames = new ArrayList<>();
         final List<ChunkSource.WithPrev<Values>> inputSources = new ArrayList<>();
         final List<AggregationContextTransformer> transformers = new ArrayList<>();
+        final QueryCompilerRequestProcessor.BatchProcessor compilationProcessor = QueryCompilerRequestProcessor.batch();
 
         List<Pair> resultPairs = List.of();
         int freezeByCountIndex = -1;
@@ -339,7 +403,9 @@ public class AggregationProcessor implements AggregationContextFactory {
         AggregationContext build() {
             walkAllAggregations();
             transformers.add(new RowLookupAttributeSetter());
-            return makeAggregationContext();
+            AggregationContext aggregationContext = makeAggregationContext();
+            compilationProcessor.compile();
+            return aggregationContext;
         }
 
         final void walkAllAggregations() {
@@ -475,13 +541,13 @@ public class AggregationProcessor implements AggregationContextFactory {
                     inputName);
         }
 
-        final void addFreezeOperators() {
+        final void addFreezeOperators(final boolean onlyAdds) {
             final FreezeByCountOperator countOperator;
             if (freezeByCountIndex >= 0) {
                 countOperator = (FreezeByCountOperator) operators.get(freezeByCountIndex);
             } else {
                 freezeByCountIndex = operators.size();
-                addNoInputOperator(countOperator = new FreezeByCountOperator());
+                addNoInputOperator(countOperator = new FreezeByCountOperator(onlyAdds));
             }
             addBasicOperators((t, n) -> new FreezeByOperator(t, n, countOperator));
         }
@@ -508,12 +574,27 @@ public class AggregationProcessor implements AggregationContextFactory {
                 }
                 final IterativeChunkedAggregationOperator operator = operators.get(ii);
                 if (operator instanceof SsmChunkedMinMaxOperator) {
-                    final SsmChunkedMinMaxOperator minMaxOperator = (SsmChunkedMinMaxOperator) operator;
-                    addOperator(minMaxOperator.makeSecondaryOperator(isMin, resultName), null, inputName);
-                    return;
+                    final Collection<? extends ColumnSource<?>> resultColumns = operator.getResultColumns().values();
+                    Assert.eq(1, "1", resultColumns.size(), "SsmChunkedMinMaxOperator.resultColumns.size()");
+                    final Class<?> existingOperatorType = resultColumns.iterator().next().getType();
+                    if (existingOperatorType == type) {
+                        final SsmChunkedMinMaxOperator minMaxOperator = (SsmChunkedMinMaxOperator) operator;
+                        addOperator(minMaxOperator.makeSecondaryOperator(isMin, resultName), null, inputName);
+                        return;
+                    }
                 }
             }
             addOperator(makeMinOrMaxOperator(type, resultName, isMin, isAddOnly || isBlink), inputSource, inputName);
+        }
+
+        final IterativeChunkedAggregationOperator makePercentileOperator(final Class<?> type, final String name,
+                final double percentile, final boolean averageEvenlyDivided, final boolean onlyAdds) {
+            if (!table.isRefreshing()) {
+                return StaticPercentileOperator.make(type, compareConsistentWithEquality(type), percentile,
+                        averageEvenlyDivided, name);
+            }
+            return new SsmChunkedPercentileOperator(type, compareConsistentWithEquality(type), percentile,
+                    averageEvenlyDivided, onlyAdds, name);
         }
 
         final void addFirstOrLastOperators(final boolean isFirst, final String exposeRedirectionAs) {
@@ -547,27 +628,37 @@ public class AggregationProcessor implements AggregationContextFactory {
             addNoInputOperator(operator);
         }
 
-        final void addSortedFirstOrLastOperator(@NotNull final List<SortColumn> sortColumns, final boolean isFirst) {
+        final void addSortedFirstOrLastOperator(@NotNull final List<SortColumn> sortColumns, final boolean isFirst,
+                final String exposeRedirectionAs) {
+            if (exposeRedirectionAs != null) {
+                unsupportedForBlinkTables((isFirst ? "SortedFirst" : "SortedLast") +
+                        " with exposed row redirections (e.g. for rollup())");
+            }
             final String[] sortColumnNames = sortColumns.stream().map(sc -> {
                 descendingSortedFirstOrLastUnsupported(sc, isFirst);
                 return sc.column().name();
             }).toArray(String[]::new);
             final ChunkSource.WithPrev<Values> inputSource;
+            final Class<?> inputType;
             if (sortColumnNames.length == 1) {
-                inputSource = table.getColumnSource(sortColumnNames[0]);
+                final ColumnSource<?> sortSource = table.getColumnSource(sortColumnNames[0]);
+                inputSource = sortSource;
+                inputType = sortSource.getType();
             } else {
                 // Create a tuple source, because our underlying SSA does not handle multiple sort columns
                 inputSource = TupleSourceFactory.makeTupleSource(
                         Arrays.stream(sortColumnNames).map(table::getColumnSource).toArray(ColumnSource[]::new));
+                // tuples order their elements by compareTo but test them for equality with equals
+                inputType = Object.class;
             }
             addOperator(
-                    makeSortedFirstOrLastOperator(inputSource.getChunkType(), isFirst, aggregations.size() > 1,
-                            MatchPair.fromPairs(resultPairs), table),
+                    makeSortedFirstOrLastOperator(inputSource.getChunkType(), inputType, isFirst,
+                            aggregations.size() > 1, MatchPair.fromPairs(resultPairs), table, exposeRedirectionAs),
                     inputSource, sortColumnNames);
         }
 
         final void descendingSortedFirstOrLastUnsupported(@NotNull final SortColumn sortColumn, final boolean isFirst) {
-            if (sortColumn.order() == SortColumn.Order.ASCENDING) {
+            if (sortColumn.isAscending()) {
                 return;
             }
             throw new UnsupportedOperationException(String.format("%s does not support sort order in %s",
@@ -577,7 +668,8 @@ public class AggregationProcessor implements AggregationContextFactory {
         final void addWeightedAvgOrSumOperator(
                 @NotNull final String weightName,
                 final boolean isSum,
-                final boolean exposeInternal) {
+                final boolean exposeInternal,
+                final boolean onlyAdds) {
             final ColumnSource<?> weightSource = table.getColumnSource(weightName);
             final boolean weightSourceIsFloatingPoint;
             if (isInteger(weightSource.getChunkType())) {
@@ -639,14 +731,14 @@ public class AggregationProcessor implements AggregationContextFactory {
                 if (isSum) {
                     if (r.type == WeightedOpResultType.INTEGER) {
                         resultOperator = new LongChunkedWeightedSumOperator(
-                                r.source.getChunkType(), longWeightOperator, r.pair.output().name());
+                                r.source.getChunkType(), longWeightOperator, onlyAdds, r.pair.output().name());
                     } else {
                         resultOperator = new DoubleChunkedWeightedSumOperator(
-                                r.source.getChunkType(), doubleWeightOperator, r.pair.output().name());
+                                r.source.getChunkType(), doubleWeightOperator, onlyAdds, r.pair.output().name());
                     }
                 } else {
-                    resultOperator = new ChunkedWeightedAverageOperator(
-                            r.source.getChunkType(), doubleWeightOperator, r.pair.output().name(), exposeInternal);
+                    resultOperator = new ChunkedWeightedAverageOperator(r.source.getChunkType(),
+                            doubleWeightOperator, r.pair.output().name(), exposeInternal, onlyAdds);
                 }
                 addOperator(resultOperator, r.source, r.pair.input().name(), weightName);
             });
@@ -700,6 +792,185 @@ public class AggregationProcessor implements AggregationContextFactory {
             addOperator(new CountWhereOperator(countWhere.column().name(), whereFilters, recorders, filterRecorders),
                     null, inputColumnNames);
         }
+
+        /**
+         * @return the index of an existing group by operator, or -1 if no operator was found
+         */
+        int existingGroupByOperatorIndex() {
+            for (int ii = 0; ii < operators.size(); ++ii) {
+                if (operators.get(ii) instanceof GroupByChunkedOperator) {
+                    return ii;
+                }
+            }
+            return -1;
+        }
+
+        /**
+         * @return the index of an existing group by reaggregation operator, or -1 if no operator was found
+         */
+        int existingGroupByReaggregateIndex() {
+            for (int ii = 0; ii < operators.size(); ++ii) {
+                if (operators.get(ii) instanceof GroupByReaggregateOperator) {
+                    return ii;
+                }
+            }
+            return -1;
+        }
+
+        /**
+         * Ensures that the existing GroupByChunkedOperator has the required input/output columns
+         * 
+         * @param createExtraPairs When true, create all of the pairs for the group by operator. When false, if there
+         *        are any inputs that match the pairs we'll pass the operator through. The AggGroup aggregation can't
+         *        just tack pairs onto an existing operator, because the order would be incorrect. Formulas in a rollup
+         *        don't expose the results of the shared grouping, so just tacking them on is fine.
+         * @param hideExtras true if the extra pairs should be hidden from results, false otherwise
+         */
+        GroupByChunkedOperator ensureGroupByOperator(final QueryTable table,
+                final int existingOperatorIndex,
+                final String exposeRowSetAs,
+                final MatchPair[] matchPairs,
+                final boolean createExtraPairs,
+                final boolean hideExtras) {
+            boolean recreate = false;
+            final GroupByChunkedOperator existing = (GroupByChunkedOperator) operators.get(existingOperatorIndex);
+            if (exposeRowSetAs != null) {
+                if (existing.getExposedRowSetsAs() == null) {
+                    recreate = true;
+                } else {
+                    if (!existing.getExposedRowSetsAs().equals(exposeRowSetAs)) {
+                        throw new UnsupportedOperationException(
+                                "AggGroupBy cannot have inconsistent exposed row redirections names: " +
+                                        existing.getExposedRowSetsAs() + " != " + exposeRowSetAs);
+                    }
+                }
+            }
+            final List<MatchPair> newPairs = new ArrayList<>(Arrays.asList(existing.getAggregatedColumnPairs()));
+            List<String> existingHidden = existing.getHiddenResults();
+            final List<String> hiddenResults = new ArrayList<>(existingHidden == null ? List.of() : existingHidden);
+            for (MatchPair matchPair : matchPairs) {
+                final String input = matchPair.input().name();
+                if (Arrays.stream(existing.getAggregatedColumnPairs()).noneMatch(p -> p.input().name().equals(input))) {
+                    // we didn't have this in the input at all
+                    newPairs.add(matchPair);
+                    hiddenResults.add(matchPair.output().name());
+                    recreate = true;
+                } else if (createExtraPairs
+                        && Arrays.stream(existing.getAggregatedColumnPairs()).noneMatch(p -> p.equals(matchPair))) {
+                    newPairs.add(matchPair);
+                    if (hideExtras) {
+                        hiddenResults.add(matchPair.output().name());
+                    }
+                    recreate = true;
+                }
+            }
+            if (!recreate) {
+                // we're totally satisfied with the existing operator for use with a secondary operator that pulls an
+                // output from it to the desired name
+                return existing;
+            }
+
+            final String newExposeRowsetName = exposeRowSetAs == null ? existing.getExposedRowSetsAs() : exposeRowSetAs;
+            final MatchPair[] newMatchPairArray = newPairs.toArray(MatchPair[]::new);
+            final GroupByChunkedOperator newOperator =
+                    new GroupByChunkedOperator(table, true, newExposeRowsetName, hiddenResults, newMatchPairArray);
+
+            // any formula operators that used the old group by operator must be updated
+            for (IterativeChunkedAggregationOperator operator : operators) {
+                if (operator instanceof FormulaMultiColumnChunkedOperator) {
+                    ((FormulaMultiColumnChunkedOperator) operator).updateGroupBy(newOperator, false);
+                } else if (operator instanceof FormulaChunkedOperator) {
+                    ((FormulaChunkedOperator) operator).updateGroupBy(newOperator, false);
+                }
+            }
+
+            operators.set(existingOperatorIndex, newOperator);
+            return newOperator;
+        }
+
+        /**
+         * Make sure the group by reaggregate operator at existingOperatorIndex has the needed outputs.
+         * 
+         * @return the existing operator; or a new one that has suitable outputs.
+         */
+        GroupByReaggregateOperator ensureGroupByReaggregateOperator(final QueryTable table,
+                final int existingOperatorIndex,
+                final String exposeRowSetAs,
+                final MatchPair[] matchPairs) {
+            boolean recreate = false;
+            final GroupByReaggregateOperator existing =
+                    (GroupByReaggregateOperator) operators.get(existingOperatorIndex);
+            if (exposeRowSetAs != null) {
+                if (existing.getExposedRowSetsAs() == null) {
+                    recreate = true;
+                } else {
+                    if (!existing.getExposedRowSetsAs().equals(exposeRowSetAs)) {
+                        throw new UnsupportedOperationException(
+                                "AggGroupBy cannot have inconsistent exposed row redirections names: " +
+                                        existing.getExposedRowSetsAs() + " != " + exposeRowSetAs);
+                    }
+                }
+            }
+            final List<MatchPair> newPairs = new ArrayList<>(Arrays.asList(existing.getAggregatedColumnPairs()));
+            List<String> existingHidden = existing.getHiddenResults();
+            final List<String> hiddenResults = new ArrayList<>(existingHidden == null ? List.of() : existingHidden);
+            for (MatchPair matchPair : matchPairs) {
+                final String input = matchPair.input().name();
+                if (Arrays.stream(existing.getAggregatedColumnPairs()).noneMatch(p -> p.input().name().equals(input))) {
+                    newPairs.add(matchPair);
+                    hiddenResults.add(matchPair.output().name());
+                    recreate = true;
+                }
+            }
+            if (!recreate) {
+                // we're totally satisfied with the existing operator for use with a secondary operator that pulls an
+                // output from it to the desired name
+                return existing;
+            }
+
+            final String newExposeRowsetName = exposeRowSetAs == null ? existing.getExposedRowSetsAs() : exposeRowSetAs;
+            final MatchPair[] newMatchPairArray = newPairs.toArray(MatchPair[]::new);
+            final GroupByReaggregateOperator newOperator =
+                    new GroupByReaggregateOperator(table, true, newExposeRowsetName, hiddenResults, newMatchPairArray);
+
+            // any formula operators that used the old group by operator must be updated
+            for (IterativeChunkedAggregationOperator operator : operators) {
+                // Only FormulaMultiColumn operators need to be adjusted, a FormulaChunkedOperator cannot participate
+                // in a rollup.
+                if (operator instanceof FormulaMultiColumnChunkedOperator) {
+                    ((FormulaMultiColumnChunkedOperator) operator).updateGroupBy(newOperator, false);
+                }
+            }
+
+            operators.set(existingOperatorIndex, newOperator);
+            return newOperator;
+        }
+
+        @NotNull
+        PrepareFormulaResult prepareFormula(SelectColumn selectColumn,
+                final TableDefinition tableDefinition,
+                final Map<String, ColumnDefinition<?>> extraColumns) {
+            // Get or create a column definition map composed of vectors of the original column types (or scalars when
+            // part of the key columns).
+            final Set<String> groupByColumnSet = Set.of(groupByColumnNames);
+
+            maybeInitializeVectorColumns(groupByColumnSet, tableDefinition, extraColumns);
+
+            // Get the input column names from the formula and provide them to the groupBy operator
+            final String[] allInputColumns =
+                    selectColumn.initDef(vectorColumnDefinitions, compilationProcessor).toArray(String[]::new);
+
+            final Map<Boolean, List<String>> partitioned = Arrays.stream(allInputColumns)
+                    .collect(Collectors.partitioningBy(
+                            o -> groupByColumnSet.contains(o) || ROLLUP_FORMULA_DEPTH.name().equals(o)
+                                    || ROLLUP_FORMULA_KEYS.name().equals(o)));
+            final String[] inputKeyColumns = partitioned.get(true).toArray(String[]::new);
+            final String[] inputNonKeyColumns = partitioned.get(false).toArray(String[]::new);
+
+            validateSelectColumnForFormula(selectColumn);
+
+            return new PrepareFormulaResult(inputKeyColumns, inputNonKeyColumns);
+        }
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -711,21 +982,18 @@ public class AggregationProcessor implements AggregationContextFactory {
      * {@link AggregationContext} for standard aggregations. Accumulates state by visiting each aggregation.
      */
     private final class NormalConverter extends Converter {
-        private final QueryCompilerRequestProcessor.BatchProcessor compilationProcessor;
+        /**
+         * Whether the operators only ever receive additions: static and add-only inputs never remove or modify rows,
+         * and aggregations of blink inputs ignore removals. Operators may then omit the state those changes need.
+         */
+        private final boolean onlyAdds;
 
         private NormalConverter(
                 @NotNull final Table table,
                 final boolean requireStateChangeRecorder,
                 @NotNull final String... groupByColumnNames) {
             super(table, requireStateChangeRecorder, groupByColumnNames);
-            this.compilationProcessor = QueryCompilerRequestProcessor.batch();
-        }
-
-        @Override
-        AggregationContext build() {
-            final AggregationContext resultContext = super.build();
-            compilationProcessor.compile();
-            return resultContext;
+            onlyAdds = isAddOnly || isBlink;
         }
 
         // -------------------------------------------------------------------------------------------------------------
@@ -766,45 +1034,27 @@ public class AggregationProcessor implements AggregationContextFactory {
 
         @Override
         public void visit(@NotNull final Formula formula) {
+            unsupportedForBlinkTables("Formula");
+            validateFormulaIsNotReaggregating(formula);
             final SelectColumn selectColumn = SelectColumn.of(formula.selectable());
 
-            // Get or create a column definition map composed of vectors of the original column types (or scalars when
-            // part of the key columns).
-            final Set<String> groupByColumnSet = Set.of(groupByColumnNames);
-            if (vectorColumnDefinitions == null) {
-                vectorColumnDefinitions = table.getDefinition().getColumnStream().collect(Collectors.toMap(
-                        ColumnDefinition::getName,
-                        (final ColumnDefinition<?> cd) -> groupByColumnSet.contains(cd.getName())
-                                ? cd
-                                : ColumnDefinition.fromGenericType(
-                                        cd.getName(),
-                                        VectorFactory.forElementType(cd.getDataType()).vectorType(),
-                                        cd.getDataType())));
-            }
+            final PrepareFormulaResult prepareFormula = prepareFormula(selectColumn, table.getDefinition(), Map.of());
 
-            // Get the input column names from the formula and provide them to the groupBy operator
-            final String[] allInputColumns =
-                    selectColumn.initDef(vectorColumnDefinitions, compilationProcessor).toArray(String[]::new);
-
-            final Map<Boolean, List<String>> partitioned = Arrays.stream(allInputColumns)
-                    .collect(Collectors.partitioningBy(groupByColumnSet::contains));
-            final String[] inputKeyColumns = partitioned.get(true).toArray(String[]::new);
-            final String[] inputNonKeyColumns = partitioned.get(false).toArray(String[]::new);
-
-            if (!selectColumn.getColumnArrays().isEmpty()) {
-                throw new IllegalArgumentException("AggFormula does not support column arrays ("
-                        + selectColumn.getColumnArrays() + ")");
+            final GroupByChunkedOperator groupByChunkedOperator;
+            final int existingGroupByOperatorIndex = existingGroupByOperatorIndex();
+            if (existingGroupByOperatorIndex >= 0) {
+                // if we have an existing group by operator, then use it (or update it to reflect our input columns)
+                groupByChunkedOperator = ensureGroupByOperator(table, existingGroupByOperatorIndex, null,
+                        makeSymmetricMatchPairs(prepareFormula.inputNonKeyColumns), false, false);
+            } else {
+                groupByChunkedOperator =
+                        makeGroupByOperatorForFormula(makeSymmetricMatchPairs(prepareFormula.inputNonKeyColumns), table,
+                                null);
             }
-            if (selectColumn.hasVirtualRowVariables()) {
-                throw new IllegalArgumentException("AggFormula does not support virtual row variables");
-            }
-            // TODO: re-use shared groupBy operators (https://github.com/deephaven/deephaven-core/issues/6363)
-            final GroupByChunkedOperator groupByChunkedOperator = new GroupByChunkedOperator(table, false, null,
-                    Arrays.stream(inputNonKeyColumns).map(col -> MatchPair.of(Pair.parse(col)))
-                            .toArray(MatchPair[]::new));
 
             final FormulaMultiColumnChunkedOperator op = new FormulaMultiColumnChunkedOperator(table,
-                    groupByChunkedOperator, true, selectColumn, inputKeyColumns);
+                    groupByChunkedOperator, existingGroupByOperatorIndex < 0, selectColumn,
+                    prepareFormula.inputKeyColumns, null, null, null);
             addNoInputOperator(op);
         }
 
@@ -814,7 +1064,7 @@ public class AggregationProcessor implements AggregationContextFactory {
 
         @Override
         public void visit(@NotNull final AggSpecAbsSum absSum) {
-            addBasicOperators((t, n) -> makeSumOperator(t, n, true));
+            addBasicOperators((t, n) -> makeSumOperator(t, n, true, onlyAdds));
         }
 
         @Override
@@ -825,17 +1075,19 @@ public class AggregationProcessor implements AggregationContextFactory {
 
         @Override
         public void visit(@NotNull final AggSpecAvg avg) {
-            addBasicOperators((t, n) -> makeAvgOperator(t, n, false));
+            addBasicOperators((t, n) -> makeAvgOperator(t, n, false, onlyAdds));
         }
 
         @Override
         public void visit(@NotNull final AggSpecCountDistinct countDistinct) {
-            addBasicOperators((t, n) -> makeCountDistinctOperator(t, n, countDistinct.countNulls(), false, false));
+            addBasicOperators((t, n) -> makeCountDistinctOperator(t, compareConsistentWithEquality(t), n,
+                    countDistinct.countNulls(), false, false));
         }
 
         @Override
         public void visit(@NotNull final AggSpecDistinct distinct) {
-            addBasicOperators((t, n) -> makeDistinctOperator(t, n, distinct.includeNulls(), false, false));
+            addBasicOperators((t, n) -> makeDistinctOperator(t, compareConsistentWithEquality(t), n,
+                    distinct.includeNulls(), false, false));
         }
 
         @Override
@@ -846,8 +1098,9 @@ public class AggregationProcessor implements AggregationContextFactory {
         @Override
         public void visit(@NotNull final AggSpecFormula formula) {
             unsupportedForBlinkTables("Formula");
-            // TODO: re-use shared groupBy operators (https://github.com/deephaven/deephaven-core/issues/6363)
-            final GroupByChunkedOperator groupByChunkedOperator = new GroupByChunkedOperator(table, false, null,
+            // Note: we do not attempt to reuse the groupBy operator for the deprecated "each" formula, we only reuse
+            // them for the new-style multi-column formula operators
+            final GroupByChunkedOperator groupByChunkedOperator = new GroupByChunkedOperator(table, false, null, null,
                     resultPairs.stream().map(pair -> MatchPair.of((Pair) pair.input())).toArray(MatchPair[]::new));
             final FormulaChunkedOperator formulaChunkedOperator = new FormulaChunkedOperator(groupByChunkedOperator,
                     true, formula.formula(), formula.paramToken(), compilationProcessor,
@@ -857,13 +1110,24 @@ public class AggregationProcessor implements AggregationContextFactory {
 
         @Override
         public void visit(AggSpecFreeze freeze) {
-            addFreezeOperators();
+            addFreezeOperators(onlyAdds);
         }
 
         @Override
         public void visit(@NotNull final AggSpecGroup group) {
             unsupportedForBlinkTables("Group");
-            addNoInputOperator(new GroupByChunkedOperator(table, true, null, MatchPair.fromPairs(resultPairs)));
+
+            final int existingOperator = existingGroupByOperatorIndex();
+            if (existingOperator >= 0) {
+                // Reuse the operator, adding a result extractor for the new result pairs
+                GroupByChunkedOperator existing =
+                        ensureGroupByOperator(table, existingOperator, null, MatchPair.fromPairs(resultPairs), false,
+                                false);
+                addNoInputOperator(existing.resultExtractor(resultPairs));
+            } else {
+                addNoInputOperator(
+                        new GroupByChunkedOperator(table, true, null, null, MatchPair.fromPairs(resultPairs)));
+            }
         }
 
         @Override
@@ -878,7 +1142,8 @@ public class AggregationProcessor implements AggregationContextFactory {
 
         @Override
         public void visit(@NotNull final AggSpecMedian median) {
-            addBasicOperators((t, n) -> new SsmChunkedPercentileOperator(t, 0.50d, median.averageEvenlyDivided(), n));
+            addBasicOperators(
+                    (t, n) -> makePercentileOperator(t, n, 0.50d, median.averageEvenlyDivided(), onlyAdds));
         }
 
         @Override
@@ -889,27 +1154,27 @@ public class AggregationProcessor implements AggregationContextFactory {
         @Override
         public void visit(@NotNull final AggSpecPercentile pct) {
             addBasicOperators(
-                    (t, n) -> new SsmChunkedPercentileOperator(t, pct.percentile(), pct.averageEvenlyDivided(), n));
+                    (t, n) -> makePercentileOperator(t, n, pct.percentile(), pct.averageEvenlyDivided(), onlyAdds));
         }
 
         @Override
         public void visit(@NotNull final AggSpecSortedFirst sortedFirst) {
-            addSortedFirstOrLastOperator(sortedFirst.columns(), true);
+            addSortedFirstOrLastOperator(sortedFirst.columns(), true, null);
         }
 
         @Override
         public void visit(@NotNull final AggSpecSortedLast sortedLast) {
-            addSortedFirstOrLastOperator(sortedLast.columns(), false);
+            addSortedFirstOrLastOperator(sortedLast.columns(), false, null);
         }
 
         @Override
         public void visit(@NotNull final AggSpecStd std) {
-            addBasicOperators((t, n) -> makeVarOrStdOperator(t, n, true, false));
+            addBasicOperators((t, n) -> makeVarOrStdOperator(t, n, true, false, onlyAdds));
         }
 
         @Override
         public void visit(@NotNull final AggSpecSum sum) {
-            addBasicOperators((t, n) -> makeSumOperator(t, n, false));
+            addBasicOperators((t, n) -> makeSumOperator(t, n, false, onlyAdds));
         }
 
         public void visit(@NotNull final AggSpecTDigest tDigest) {
@@ -920,24 +1185,103 @@ public class AggregationProcessor implements AggregationContextFactory {
 
         @Override
         public void visit(@NotNull final AggSpecUnique unique) {
-            addBasicOperators((t, n) -> makeUniqueOperator(t, n, unique.includeNulls(), null,
-                    unique.nonUniqueSentinel().orElse(null), false, false));
+            addBasicOperators((t, n) -> makeUniqueOperator(t, compareConsistentWithEquality(t), n,
+                    unique.includeNulls(), null, unique.nonUniqueSentinel().orElse(null), false, onlyAdds, false,
+                    null));
         }
 
         @Override
         public void visit(@NotNull final AggSpecWAvg wAvg) {
-            addWeightedAvgOrSumOperator(wAvg.weight().name(), false, false);
+            addWeightedAvgOrSumOperator(wAvg.weight().name(), false, false, onlyAdds);
         }
 
         @Override
         public void visit(@NotNull final AggSpecWSum wSum) {
-            addWeightedAvgOrSumOperator(wSum.weight().name(), true, false);
+            addWeightedAvgOrSumOperator(wSum.weight().name(), true, false, onlyAdds);
         }
 
         @Override
         public void visit(@NotNull final AggSpecVar var) {
-            addBasicOperators((t, n) -> makeVarOrStdOperator(t, n, false, false));
+            addBasicOperators((t, n) -> makeVarOrStdOperator(t, n, false, false, onlyAdds));
         }
+    }
+
+    /**
+     * AggFormula SelectColumns read the rows of one bucket, so they are not permitted to have
+     * {@link SelectColumn#hasCrossRowDependencies() cross-row dependencies} (virtual row variables or column arrays);
+     * verify that.
+     */
+    private static void validateSelectColumnForFormula(SelectColumn selectColumn) {
+        if (selectColumn.hasCrossRowDependencies()) {
+            throw new IllegalArgumentException("AggFormula cannot use cross-row dependencies (virtual row variables or "
+                    + "column arrays): " + selectColumn);
+        }
+    }
+
+    /**
+     * Don't let AggFormula formulas reaggregate except in a rollup.
+     */
+    private static void validateFormulaIsNotReaggregating(Formula formula) {
+        if (formula.reaggregateAggregatedValues()) {
+            throw new IllegalArgumentException("AggFormula does not support reaggregating except in a rollup.");
+        }
+    }
+
+    /**
+     * Setup the column definitions for a formula.
+     * 
+     * @param groupByColumnSet group by columns are passed through unchanged (as scalars)
+     * @param definition the definition of our source table
+     * @param extraColumns extra columns to add (for formula depth)
+     */
+    private void maybeInitializeVectorColumns(Set<String> groupByColumnSet, final TableDefinition definition,
+            Map<String, ColumnDefinition<?>> extraColumns) {
+        if (vectorColumnDefinitions != null) {
+            return;
+        }
+        vectorColumnDefinitions = new LinkedHashMap<>();
+        definition.getColumnStream().forEach(cd -> {
+            ColumnDefinition<?> resultDefinition;
+            if (groupByColumnSet.contains(cd.getName())) {
+                resultDefinition = cd;
+            } else {
+                resultDefinition = ColumnDefinition.ofVector(
+                        cd.getName(),
+                        VectorFactory.forElementType(cd.getDataType()).vectorType(),
+                        cd.getDataType());
+            }
+            vectorColumnDefinitions.put(cd.getName(), resultDefinition);
+        });
+        vectorColumnDefinitions.putAll(extraColumns);
+    }
+
+
+    private @NotNull GroupByChunkedOperator makeGroupByOperatorForFormula(final MatchPair[] pairs,
+            final QueryTable table, final String exposedRowsets) {
+        final boolean register = exposedRowsets != null;
+        return new GroupByChunkedOperator(table, register, exposedRowsets, null, pairs);
+    }
+
+    /**
+     * Convert the array of column names to MatchPairs of the form {@code Col_GRP__ROLLUP__}
+     *
+     * @param cols the columns to convert
+     * @return the mangled name matchpairs
+     */
+    private static MatchPair @NotNull [] makeMangledMatchPairs(String[] cols) {
+        return Arrays
+                .stream(cols).map(col -> new MatchPair(col + ROLLUP_GRP_COLUMN_ID + ROLLUP_COLUMN_SUFFIX, col))
+                .toArray(MatchPair[]::new);
+    }
+
+    /**
+     * Convert the array of strings to MatchPairs of the form Col=Col
+     *
+     * @param columns the columns to convert to MatchPairs
+     * @return an array of MatchPairs
+     */
+    private static MatchPair @NotNull [] makeSymmetricMatchPairs(String[] columns) {
+        return Arrays.stream(columns).map(col -> new MatchPair(col, col)).toArray(MatchPair[]::new);
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -962,12 +1306,6 @@ public class AggregationProcessor implements AggregationContextFactory {
             rollupUnsupported("LastRowKey");
         }
 
-        @Override
-        @FinalDefault
-        default void visit(@NotNull final Formula formula) {
-            rollupUnsupported("Formula");
-        }
-
         // -------------------------------------------------------------------------------------------------------------
         // AggSpec.Visitor for unsupported column aggregation specs
         // -------------------------------------------------------------------------------------------------------------
@@ -981,12 +1319,6 @@ public class AggregationProcessor implements AggregationContextFactory {
         @Override
         default void visit(AggSpecFreeze freeze) {
             rollupUnsupported("Freeze");
-        }
-
-        @Override
-        @FinalDefault
-        default void visit(@NotNull final AggSpecGroup group) {
-            rollupUnsupported("Group");
         }
 
         @Override
@@ -1044,6 +1376,12 @@ public class AggregationProcessor implements AggregationContextFactory {
             super(table, requireStateChangeRecorder, groupByColumnNames);
         }
 
+        @Override
+        AggregationContext build() {
+            final AggregationContext resultContext = super.build();
+            return resultContext;
+        }
+
         // -------------------------------------------------------------------------------------------------------------
         // RollupAggregation.Visitor
         // -------------------------------------------------------------------------------------------------------------
@@ -1076,28 +1414,104 @@ public class AggregationProcessor implements AggregationContextFactory {
             addNoInputOperator(partitionOperator);
         }
 
+        @Override
+        public void visit(AggSpecGroup group) {
+            unsupportedForBlinkTables("Group for rollup");
+
+            final int indexOfExistingOperator = existingGroupByOperatorIndex();
+            if (indexOfExistingOperator >= 0) {
+                // share the existing operator for groupBy in a rollup base
+                final GroupByChunkedOperator existing = ensureGroupByOperator(table, indexOfExistingOperator,
+                        EXPOSED_GROUP_ROW_SETS.name(), MatchPair.fromPairs(resultPairs), false, false);
+                addNoInputOperator(existing.resultExtractor(resultPairs));
+            } else {
+                addNoInputOperator(new GroupByChunkedOperator(table, true, EXPOSED_GROUP_ROW_SETS.name(),
+                        null,
+                        MatchPair.fromPairs(resultPairs)));
+            }
+        }
+
+        @Override
+        public void visit(Formula formula) {
+            unsupportedForBlinkTables("Formula for rollup");
+
+            final SelectColumn selectColumn = SelectColumn.of(formula.selectable());
+
+            final PrepareFormulaResult prepareFormula =
+                    prepareFormula(selectColumn, table.getDefinition(), EXTRA_ROLLUP_FORMULA_DEFINITIONS);
+
+            final GroupByChunkedOperator groupByChunkedOperator;
+            final boolean delegate;
+
+            final int existingGroupByOperatorIndex = existingGroupByOperatorIndex();
+            final MatchPair[] mangledMatchPairs = makeMangledMatchPairs(prepareFormula.inputNonKeyColumns);
+
+            if (formula.reaggregateAggregatedValues()) {
+                if (existingGroupByOperatorIndex >= 0) {
+                    groupByChunkedOperator =
+                            ensureGroupByOperator(table, existingGroupByOperatorIndex, null, mangledMatchPairs, true,
+                                    true);
+                    delegate = false;
+                } else {
+                    // When we are reaggregating, we do not expose the rowsets, because the next level creates a
+                    // completely fresh operator
+                    groupByChunkedOperator = makeGroupByOperatorForFormula(mangledMatchPairs, table, null);
+                    // the operator is not added, so there is delegation
+                    delegate = true;
+                }
+            } else {
+                if (existingGroupByOperatorIndex >= 0) {
+                    groupByChunkedOperator = ensureGroupByOperator(table, existingGroupByOperatorIndex,
+                            EXPOSED_GROUP_ROW_SETS.name(), mangledMatchPairs, true, false);
+                    delegate = false;
+                } else {
+                    // When we do not reaggregate, the next level needs access to our exposed group row sets
+                    groupByChunkedOperator =
+                            makeGroupByOperatorForFormula(mangledMatchPairs, table, EXPOSED_GROUP_ROW_SETS.name());
+                    addNoInputOperator(groupByChunkedOperator);
+                    // we added the operator, so we cannot delegate
+                    delegate = false;
+                }
+            }
+
+            final IntegerSingleValueSource depthSource = new IntegerSingleValueSource();
+            depthSource.set(groupByColumnNames.length);
+
+            // noinspection rawtypes
+            final ObjectSingleValueSource<ObjectVector<String>> keyNameSource =
+                    (ObjectSingleValueSource) new ObjectSingleValueSource<>(ObjectVector.class, String.class);
+            keyNameSource.set(new ObjectVectorDirect<>(groupByColumnNames));
+
+            final FormulaMultiColumnChunkedOperator op = new FormulaMultiColumnChunkedOperator(table,
+                    groupByChunkedOperator, delegate, selectColumn, prepareFormula.inputKeyColumns, null, depthSource,
+                    keyNameSource);
+            addNoInputOperator(op);
+        }
+
         // -------------------------------------------------------------------------------------------------------------
         // AggSpec.Visitor
         // -------------------------------------------------------------------------------------------------------------
 
         @Override
         public void visit(@NotNull final AggSpecAbsSum absSum) {
-            addBasicOperators((t, n) -> makeSumOperator(t, n, true));
+            addBasicOperators((t, n) -> makeSumOperator(t, n, true, false));
         }
 
         @Override
         public void visit(@NotNull final AggSpecAvg avg) {
-            addBasicOperators((t, n) -> makeAvgOperator(t, n, true));
+            addBasicOperators((t, n) -> makeAvgOperator(t, n, true, false));
         }
 
         @Override
         public void visit(@NotNull final AggSpecCountDistinct countDistinct) {
-            addBasicOperators((t, n) -> makeCountDistinctOperator(t, n, countDistinct.countNulls(), true, false));
+            addBasicOperators((t, n) -> makeCountDistinctOperator(t, compareConsistentWithEquality(t), n,
+                    countDistinct.countNulls(), true, false));
         }
 
         @Override
         public void visit(@NotNull final AggSpecDistinct distinct) {
-            addBasicOperators((t, n) -> makeDistinctOperator(t, n, distinct.includeNulls(), true, false));
+            addBasicOperators((t, n) -> makeDistinctOperator(t, compareConsistentWithEquality(t), n,
+                    distinct.includeNulls(), true, false));
         }
 
         @Override
@@ -1122,45 +1536,45 @@ public class AggregationProcessor implements AggregationContextFactory {
 
         @Override
         public void visit(@NotNull final AggSpecSortedFirst sortedFirst) {
-            addSortedFirstOrLastOperator(sortedFirst.columns(), true);
+            addSortedFirstOrLastOperator(sortedFirst.columns(), true, makeRedirectionName(nextColumnIdentifier++));
         }
 
         @Override
         public void visit(@NotNull final AggSpecSortedLast sortedLast) {
-            addSortedFirstOrLastOperator(sortedLast.columns(), false);
+            addSortedFirstOrLastOperator(sortedLast.columns(), false, makeRedirectionName(nextColumnIdentifier++));
         }
 
         @Override
         public void visit(@NotNull final AggSpecStd std) {
-            addBasicOperators((t, n) -> makeVarOrStdOperator(t, n, true, true));
+            addBasicOperators((t, n) -> makeVarOrStdOperator(t, n, true, true, false));
         }
 
         @Override
         public void visit(@NotNull final AggSpecSum sum) {
-            addBasicOperators((t, n) -> makeSumOperator(t, n, false));
+            addBasicOperators((t, n) -> makeSumOperator(t, n, false, false));
         }
 
         @Override
         public void visit(@NotNull final AggSpecUnique unique) {
-            addBasicOperators((t, n) -> makeUniqueOperator(t, n, unique.includeNulls(), null,
-                    unique.nonUniqueSentinel().orElse(null), true, false));
+            addBasicOperators((t, n) -> makeUniqueOperator(t, compareConsistentWithEquality(t), n,
+                    unique.includeNulls(), null, unique.nonUniqueSentinel().orElse(null), true, false, false, null));
         }
 
         @Override
         public void visit(@NotNull final AggSpecWSum wSum) {
             // Weighted sum does not need to expose internal columns to re-aggregate.
-            addWeightedAvgOrSumOperator(wSum.weight().name(), true, false);
+            addWeightedAvgOrSumOperator(wSum.weight().name(), true, false, false);
         }
 
         @Override
         public void visit(@NotNull final AggSpecWAvg wAvg) {
             // Weighted average needs access internal columns to re-aggregate.
-            addWeightedAvgOrSumOperator(wAvg.weight().name(), false, true);
+            addWeightedAvgOrSumOperator(wAvg.weight().name(), false, true, false);
         }
 
         @Override
         public void visit(@NotNull final AggSpecVar var) {
-            addBasicOperators((t, n) -> makeVarOrStdOperator(t, n, false, true));
+            addBasicOperators((t, n) -> makeVarOrStdOperator(t, n, false, true, false));
         }
     }
 
@@ -1200,14 +1614,14 @@ public class AggregationProcessor implements AggregationContextFactory {
         public void visit(@NotNull final Count count) {
             final String resultName = count.column().name();
             final ColumnSource<?> resultSource = table.getColumnSource(resultName);
-            addOperator(makeSumOperator(resultSource.getType(), resultName, false), resultSource, resultName);
+            addOperator(makeSumOperator(resultSource.getType(), resultName, false, false), resultSource, resultName);
         }
 
         @Override
         public void visit(@NotNull final CountWhere countWhere) {
             final String resultName = countWhere.column().name();
             final ColumnSource<?> resultSource = table.getColumnSource(resultName);
-            addOperator(makeSumOperator(resultSource.getType(), resultName, false), resultSource, resultName);
+            addOperator(makeSumOperator(resultSource.getType(), resultName, false, false), resultSource, resultName);
         }
 
         @Override
@@ -1233,6 +1647,123 @@ public class AggregationProcessor implements AggregationContextFactory {
             addNoInputOperator(partitionOperator);
         }
 
+        @Override
+        public void visit(AggSpecGroup group) {
+            final ColumnSource<?> groupRowSet = table.getColumnSource(EXPOSED_GROUP_ROW_SETS.name());
+            final MatchPair[] pairs = new MatchPair[resultPairs.size()];
+            for (int ii = 0; ii < resultPairs.size(); ++ii) {
+                pairs[ii] = new MatchPair(resultPairs.get(ii).output().name(), resultPairs.get(ii).output().name());
+            }
+            final int existingGroupByOperatorIndex = existingGroupByReaggregateIndex();
+            if (existingGroupByOperatorIndex >= 0) {
+                final GroupByReaggregateOperator existing = ensureGroupByReaggregateOperator(table,
+                        existingGroupByOperatorIndex, EXPOSED_GROUP_ROW_SETS.name(), pairs);
+                addNoInputOperator(existing.resultExtractor(resultPairs));
+            } else {
+                addOperator(new GroupByReaggregateOperator(table, true, EXPOSED_GROUP_ROW_SETS.name(), null, pairs),
+                        groupRowSet,
+                        EXPOSED_GROUP_ROW_SETS.name());
+            }
+        }
+
+        @Override
+        public void visit(Formula formula) {
+            final SelectColumn selectColumn = SelectColumn.of(formula.selectable());
+
+            final TableDefinition sourceDefinition;
+            if (formula.reaggregateAggregatedValues()) {
+                sourceDefinition = table.getDefinition();
+            } else {
+                sourceDefinition = ((WithSource) AggregationProcessor.this).source.getDefinition();
+            }
+
+            final PrepareFormulaResult prepareFormula = prepareFormula(selectColumn,
+                    sourceDefinition, EXTRA_ROLLUP_FORMULA_DEFINITIONS);
+
+            final Map<String, String> renames = new HashMap<>();
+            final MatchPair[] groupPairs = new MatchPair[prepareFormula.inputNonKeyColumns.length];
+
+            for (int ii = 0; ii < prepareFormula.inputNonKeyColumns.length; ++ii) {
+                final String mangledColumn =
+                        prepareFormula.inputNonKeyColumns[ii] + ROLLUP_GRP_COLUMN_ID + ROLLUP_COLUMN_SUFFIX;
+                if (table.hasColumns(mangledColumn)) {
+                    groupPairs[ii] = new MatchPair(mangledColumn, mangledColumn);
+                    renames.put(mangledColumn, prepareFormula.inputNonKeyColumns[ii]);
+                } else {
+                    // reagg uses the output name
+                    groupPairs[ii] = new MatchPair(mangledColumn, prepareFormula.inputNonKeyColumns[ii]);
+                    // we are not changing the input column name, so don't need the rename
+                    renames.put(prepareFormula.inputNonKeyColumns[ii], prepareFormula.inputNonKeyColumns[ii]);
+                }
+            }
+
+            // we need to make sure the returned type is consistent with the source table
+            final Class<?> returnedType = selectColumn.getReturnedType();
+            final Class<?> returnedComponentType = selectColumn.getReturnedComponentType();
+            final String name = selectColumn.getName();
+            final ColumnSource<?> parentSource = table.getColumnSource(name);
+            final Class<?> expectedType = parentSource.getType();
+            final Class<?> expectedComponentType = parentSource.getComponentType();
+            if (!expectedType.equals(returnedType)) {
+                throw new IllegalArgumentException(
+                        "Inconsistent return type in rollup for Formula column '" + name + "': previous level was "
+                                + expectedType + ", but level " + groupByColumnNames.length + " is " + returnedType);
+            }
+            if (!Objects.equals(expectedComponentType, returnedComponentType)) {
+                throw new IllegalArgumentException("Inconsistent return component type in rollup for Formula column '"
+                        + name + "': previous level was " + expectedComponentType + ", but level "
+                        + groupByColumnNames.length + " is " + returnedComponentType);
+            }
+
+            final IntegerSingleValueSource depthSource = new IntegerSingleValueSource();
+            depthSource.set(groupByColumnNames.length);
+            final ObjectSingleValueSource<ObjectVector<String>> keyNameSource =
+                    (ObjectSingleValueSource) new ObjectSingleValueSource<>(ObjectVector.class, String.class);
+            keyNameSource.set(new ObjectVectorDirect<>(groupByColumnNames));
+
+            if (formula.reaggregateAggregatedValues()) {
+                GroupByChunkedOperator groupByOperator;
+
+                /*
+                 * There is no point looking for an existing {@link GroupByChunkedOperator}. Because we are
+                 * reaggregating; an existing AggGroup would use the {@link GroupByReaggregateOperator}, and any
+                 * formulas would have a delegated operator that is not exposed.
+                 */
+                final List<String> hiddenPairs =
+                        Arrays.stream(groupPairs).map(mp -> mp.left().name()).collect(Collectors.toList());
+                groupByOperator = new GroupByChunkedOperator(table, false, null, hiddenPairs, groupPairs);
+
+                // everything gets hidden
+                final FormulaMultiColumnChunkedOperator op =
+                        new FormulaMultiColumnChunkedOperator(table, groupByOperator,
+                                true, selectColumn, prepareFormula.inputKeyColumns, renames, depthSource,
+                                keyNameSource);
+
+                addOperator(op, null, prepareFormula.inputNonKeyColumns);
+            } else {
+                final ColumnSource<?> groupRowSet = table.getColumnSource(EXPOSED_GROUP_ROW_SETS.name());
+                GroupByReaggregateOperator groupByOperator;
+
+                final int existingIndex = existingGroupByReaggregateIndex();
+                if (existingIndex >= 0) {
+                    groupByOperator = ensureGroupByReaggregateOperator(table, existingIndex,
+                            EXPOSED_GROUP_ROW_SETS.name(), groupPairs);
+                } else {
+                    groupByOperator =
+                            new GroupByReaggregateOperator(table, true, EXPOSED_GROUP_ROW_SETS.name(), null,
+                                    groupPairs);
+                    addOperator(groupByOperator, groupRowSet, EXPOSED_GROUP_ROW_SETS.name());
+                }
+
+                final FormulaMultiColumnChunkedOperator op =
+                        new FormulaMultiColumnChunkedOperator(table, groupByOperator,
+                                false, selectColumn, prepareFormula.inputKeyColumns, renames, depthSource,
+                                keyNameSource);
+                addOperator(op, groupRowSet, EXPOSED_GROUP_ROW_SETS.name());
+            }
+        }
+
+
         // -------------------------------------------------------------------------------------------------------------
         // AggSpec.Visitor
         // -------------------------------------------------------------------------------------------------------------
@@ -1250,13 +1781,15 @@ public class AggregationProcessor implements AggregationContextFactory {
         @Override
         public void visit(@NotNull final AggSpecCountDistinct countDistinct) {
             reaggregateSsmBackedOperator((ssmSrc, priorResultSrc, n) -> makeCountDistinctOperator(
-                    ssmSrc.getComponentType(), n, countDistinct.countNulls(), true, true));
+                    ssmSrc.getComponentType(), ssmsEqualsConsistent(ssmSrc), n, countDistinct.countNulls(), true,
+                    true));
         }
 
         @Override
         public void visit(@NotNull final AggSpecDistinct distinct) {
             reaggregateSsmBackedOperator((ssmSrc, priorResultSrc, n) -> makeDistinctOperator(
-                    priorResultSrc.getComponentType(), n, distinct.includeNulls(), true, true));
+                    priorResultSrc.getComponentType(), ssmsEqualsConsistent(ssmSrc), n, distinct.includeNulls(), true,
+                    true));
         }
 
         @Override
@@ -1301,8 +1834,23 @@ public class AggregationProcessor implements AggregationContextFactory {
 
         @Override
         public void visit(@NotNull final AggSpecUnique unique) {
-            reaggregateSsmBackedOperator((ssmSrc, priorResultSrc, n) -> makeUniqueOperator(priorResultSrc.getType(), n,
-                    unique.includeNulls(), null, unique.nonUniqueSentinel().orElse(null), true, true));
+            // The unique reaggregation reads each constituent's value column plus its singletonCount column (which
+            // classifies the constituent as empty, uniquely a single value, or non-unique) rather than its SSM.
+            for (final Pair pair : resultPairs) {
+                final String resultName = pair.output().name();
+                final ColumnSource<?> rawValueSource = table.getColumnSource(resultName);
+                // Need both the raw value source and the reinterpreted one: Instant aggregates as long, so the
+                // operator reads long chunks, but the raw type is what picks the operator and its Instant result type.
+                final ColumnSource<?> valueSource = maybeReinterpretInstantAsLong(rawValueSource);
+                final String singletonCountName =
+                        resultName + ROLLUP_DISTINCT_SSM_COUNT_COLUMN_ID + ROLLUP_COLUMN_SUFFIX;
+                final ColumnSource<?> singletonCountSource = table.getColumnSource(singletonCountName);
+                final Class<?> rawValueType = rawValueSource.getType();
+                final IterativeChunkedAggregationOperator operator = makeUniqueOperator(rawValueType,
+                        compareConsistentWithEquality(rawValueType), resultName, unique.includeNulls(), null,
+                        unique.nonUniqueSentinel().orElse(null), true, false, true, singletonCountSource);
+                addOperator(operator, valueSource, resultName, singletonCountName);
+            }
         }
 
         @Override
@@ -1326,7 +1874,8 @@ public class AggregationProcessor implements AggregationContextFactory {
                 final String resultName = pair.output().name();
                 final ColumnSource<?> resultSource = table.getColumnSource(resultName);
 
-                addOperator(makeSumOperator(resultSource.getType(), resultName, false), resultSource, resultName);
+                addOperator(makeSumOperator(resultSource.getType(), resultName, false, false), resultSource,
+                        resultName);
             }
         }
 
@@ -1349,13 +1898,26 @@ public class AggregationProcessor implements AggregationContextFactory {
                     resultPairs.stream().map(Pair::output),
                     Stream.of(redirectionColumnName))
                     .collect(Collectors.toList());
-            addSortedFirstOrLastOperator(List.of(SortColumn.asc(redirectionColumnName)), isFirst);
+            addSortedFirstOrLastOperator(List.of(SortColumn.asc(redirectionColumnName)), isFirst, null);
         }
 
         private void reaggregateSortedFirstOrLastOperator(
                 @NotNull final List<SortColumn> sortColumns, final boolean isFirst) {
-            resultPairs = resultPairs.stream().map(Pair::output).collect(Collectors.toList());
-            addSortedFirstOrLastOperator(sortColumns, isFirst);
+            // Carry the originating source row key forward, exactly as First/Last does, so this re-aggregation breaks
+            // sort-value ties by the original row key instead of by this level's row keys. The child level exposed its
+            // selected source row key under this same name (the identifier sequence matches across levels); we re-sort
+            // by the sort columns with that carried row key appended as the final, tie-breaking sort column, and add it
+            // to resultPairs so it is re-exposed (redirected from the child) for the next level up.
+            final ColumnName redirectionColumnName = ColumnName.of(makeRedirectionName(nextColumnIdentifier++));
+            resultPairs = Stream.concat(
+                    resultPairs.stream().map(Pair::output),
+                    Stream.of(redirectionColumnName))
+                    .collect(Collectors.toList());
+            final List<SortColumn> reaggregationSortColumns = Stream.concat(
+                    sortColumns.stream(),
+                    Stream.of(SortColumn.asc(redirectionColumnName)))
+                    .collect(Collectors.toList());
+            addSortedFirstOrLastOperator(reaggregationSortColumns, isFirst, null);
         }
 
         private void reaggregateMinOrMaxOperators(final boolean isMin) {
@@ -1430,7 +1992,7 @@ public class AggregationProcessor implements AggregationContextFactory {
 
                 // The sum of weights column is directly usable as the weights for the WAvg re-aggregation.
                 final IterativeChunkedAggregationOperator resultOperator = new ChunkedWeightedAverageOperator(
-                        weightedAveragesSource.getChunkType(), doubleWeightOperator, resultName, true);
+                        weightedAveragesSource.getChunkType(), doubleWeightOperator, resultName, true, false);
 
                 addOperator(resultOperator, weightedAveragesSource, resultName, sumOfWeightsName);
             }
@@ -1488,19 +2050,19 @@ public class AggregationProcessor implements AggregationContextFactory {
         }
 
         private BigDecimalChunkedSumOperator addAndGetBigDecimalSumOperator(@NotNull final String inputColumnName) {
-            return getAndAddBasicOperator(n -> new BigDecimalChunkedSumOperator(false, n), inputColumnName);
+            return getAndAddBasicOperator(n -> new BigDecimalChunkedSumOperator(false, false, n), inputColumnName);
         }
 
         private BigIntegerChunkedSumOperator addAndGetBigIntegerSumOperator(@NotNull final String inputColumnName) {
-            return getAndAddBasicOperator(n -> new BigIntegerChunkedSumOperator(false, n), inputColumnName);
+            return getAndAddBasicOperator(n -> new BigIntegerChunkedSumOperator(false, false, n), inputColumnName);
         }
 
         private DoubleChunkedSumOperator addAndGetDoubleSumOperator(@NotNull final String inputColumnName) {
-            return getAndAddBasicOperator(n -> new DoubleChunkedSumOperator(false, n), inputColumnName);
+            return getAndAddBasicOperator(n -> new DoubleChunkedSumOperator(false, false, n), inputColumnName);
         }
 
         private LongChunkedSumOperator addAndGetLongSumOperator(@NotNull final String inputColumnName) {
-            return getAndAddBasicOperator(n -> new LongChunkedSumOperator(false, n), inputColumnName);
+            return getAndAddBasicOperator(n -> new LongChunkedSumOperator(false, false, n), inputColumnName);
         }
 
         private <OP_TYPE extends IterativeChunkedAggregationOperator> OP_TYPE getAndAddBasicOperator(
@@ -1551,7 +2113,7 @@ public class AggregationProcessor implements AggregationContextFactory {
             // noinspection unchecked
             return new AggregationContext(
                     new IterativeChunkedAggregationOperator[] {
-                            new GroupByChunkedOperator(inputQueryTable, true, EXPOSED_GROUP_ROW_SETS.name()),
+                            new GroupByChunkedOperator(inputQueryTable, true, EXPOSED_GROUP_ROW_SETS.name(), null),
                             new CountAggregationOperator(null)
                     },
                     new String[][] {ArrayTypeUtils.EMPTY_STRING_ARRAY, ArrayTypeUtils.EMPTY_STRING_ARRAY},
@@ -1561,7 +2123,7 @@ public class AggregationProcessor implements AggregationContextFactory {
         // noinspection unchecked
         return new AggregationContext(
                 new IterativeChunkedAggregationOperator[] {
-                        new GroupByChunkedOperator(inputQueryTable, true, EXPOSED_GROUP_ROW_SETS.name())
+                        new GroupByChunkedOperator(inputQueryTable, true, EXPOSED_GROUP_ROW_SETS.name(), null)
                 },
                 new String[][] {ArrayTypeUtils.EMPTY_STRING_ARRAY},
                 new ChunkSource.WithPrev[] {null},
@@ -1610,30 +2172,35 @@ public class AggregationProcessor implements AggregationContextFactory {
     // Operator Construction Helpers (e.g. to multiplex on input/output data type)
     // -----------------------------------------------------------------------------------------------------------------
 
+    /**
+     * @param onlyAdds whether the operator only ever receives additions, so it may omit the state that removals and
+     *        modifications need
+     */
     private static IterativeChunkedAggregationOperator makeSumOperator(
             @NotNull final Class<?> type,
             @NotNull final String name,
-            final boolean isAbsolute) {
+            final boolean isAbsolute,
+            final boolean onlyAdds) {
         if (type == Boolean.class || type == boolean.class) {
-            return new BooleanChunkedSumOperator(name);
+            return new BooleanChunkedSumOperator(onlyAdds, name);
         } else if (type == Byte.class || type == byte.class) {
-            return new ByteChunkedSumOperator(isAbsolute, name);
+            return new ByteChunkedSumOperator(isAbsolute, onlyAdds, name);
         } else if (type == Character.class || type == char.class) {
-            return new CharChunkedSumOperator(isAbsolute, name);
+            return new CharChunkedSumOperator(isAbsolute, onlyAdds, name);
         } else if (type == Double.class || type == double.class) {
-            return new DoubleChunkedSumOperator(isAbsolute, name);
+            return new DoubleChunkedSumOperator(isAbsolute, onlyAdds, name);
         } else if (type == Float.class || type == float.class) {
-            return new FloatChunkedSumOperator(isAbsolute, name);
+            return new FloatChunkedSumOperator(isAbsolute, onlyAdds, name);
         } else if (type == Integer.class || type == int.class) {
-            return new IntChunkedSumOperator(isAbsolute, name);
+            return new IntChunkedSumOperator(isAbsolute, onlyAdds, name);
         } else if (type == Long.class || type == long.class) {
-            return new LongChunkedSumOperator(isAbsolute, name);
+            return new LongChunkedSumOperator(isAbsolute, onlyAdds, name);
         } else if (type == Short.class || type == short.class) {
-            return new ShortChunkedSumOperator(isAbsolute, name);
+            return new ShortChunkedSumOperator(isAbsolute, onlyAdds, name);
         } else if (type == BigInteger.class) {
-            return new BigIntegerChunkedSumOperator(isAbsolute, name);
+            return new BigIntegerChunkedSumOperator(isAbsolute, onlyAdds, name);
         } else if (type == BigDecimal.class) {
-            return new BigDecimalChunkedSumOperator(isAbsolute, name);
+            return new BigDecimalChunkedSumOperator(isAbsolute, onlyAdds, name);
         }
         throw new UnsupportedOperationException("Unsupported type " + type);
     }
@@ -1644,7 +2211,7 @@ public class AggregationProcessor implements AggregationContextFactory {
             final boolean isMin,
             final boolean isBlinkOrAddOnly) {
         if (!isBlinkOrAddOnly) {
-            return new SsmChunkedMinMaxOperator(type, isMin, name);
+            return new SsmChunkedMinMaxOperator(type, compareConsistentWithEquality(type), isMin, name);
         }
         if (type == Byte.class || type == byte.class) {
             return new ByteChunkedAddOnlyMinMaxOperator(isMin, name);
@@ -1667,8 +2234,23 @@ public class AggregationProcessor implements AggregationContextFactory {
         }
     }
 
+    /**
+     * A reaggregated rollup level merges the sets of the level below into its own, so it adopts the equality decision
+     * with which those sets were created, and every level of the rollup holds sets of one family. An Object set column
+     * has the data type of the sets it holds (see
+     * {@link io.deephaven.engine.table.impl.by.ssmcountdistinct.ObjectSsmBackedSource}); other set columns ignore the
+     * decision.
+     *
+     * @param ssmSource the set column of the level below
+     * @return true when the sets of the level below are EqualsConsistentObject sets
+     */
+    private static boolean ssmsEqualsConsistent(@NotNull final ColumnSource<?> ssmSource) {
+        return ssmSource.getType() == EqualsConsistentObjectSegmentedSortedMultiset.class;
+    }
+
     private static IterativeChunkedAggregationOperator makeCountDistinctOperator(
             @NotNull final Class<?> type,
+            final boolean equalsConsistent,
             @NotNull final String name,
             final boolean countNulls,
             final boolean exposeInternal,
@@ -1703,13 +2285,14 @@ public class AggregationProcessor implements AggregationContextFactory {
                     : new ShortChunkedCountDistinctOperator(name, countNulls, exposeInternal);
         } else {
             return reaggregated
-                    ? new ObjectRollupCountDistinctOperator(type, name, countNulls)
-                    : new ObjectChunkedCountDistinctOperator(type, name, countNulls, exposeInternal);
+                    ? new ObjectRollupCountDistinctOperator(type, equalsConsistent, name, countNulls)
+                    : new ObjectChunkedCountDistinctOperator(type, equalsConsistent, name, countNulls, exposeInternal);
         }
     }
 
     private static IterativeChunkedAggregationOperator makeDistinctOperator(
             @NotNull final Class<?> type,
+            final boolean equalsConsistent,
             @NotNull final String name,
             final boolean includeNulls,
             final boolean exposeInternal,
@@ -1744,51 +2327,69 @@ public class AggregationProcessor implements AggregationContextFactory {
                     : new ShortChunkedDistinctOperator(name, includeNulls, exposeInternal);
         } else {
             return reaggregated
-                    ? new ObjectRollupDistinctOperator(type, name, includeNulls)
-                    : new ObjectChunkedDistinctOperator(type, name, includeNulls, exposeInternal);
+                    ? new ObjectRollupDistinctOperator(type, equalsConsistent, name, includeNulls)
+                    : new ObjectChunkedDistinctOperator(type, equalsConsistent, name, includeNulls, exposeInternal);
         }
     }
 
     private static IterativeChunkedAggregationOperator makeUniqueOperator(
             @NotNull final Class<?> type,
+            final boolean equalsConsistent,
             @NotNull final String resultName,
             final boolean includeNulls,
             @SuppressWarnings("SameParameterValue") final UnionObject onlyNullsSentinel,
             final UnionObject nonUniqueSentinel,
             final boolean exposeInternal,
-            final boolean reaggregated) {
+            final boolean onlyAdds,
+            final boolean reaggregated,
+            final ColumnSource<?> constituentSingletonCount) {
         checkType(resultName, "Only Nulls Sentinel", type, onlyNullsSentinel);
         checkType(resultName, "Non Unique Sentinel", type, nonUniqueSentinel);
         if (type == Byte.class || type == byte.class) {
             final byte onsAsType = UnionObjectUtils.byteValue(onlyNullsSentinel);
             final byte nusAsType = UnionObjectUtils.byteValue(nonUniqueSentinel);
             return reaggregated
-                    ? new ByteRollupUniqueOperator(resultName, includeNulls, onsAsType, nusAsType)
-                    : new ByteChunkedUniqueOperator(resultName, includeNulls, exposeInternal, onsAsType, nusAsType);
+                    ? new ByteRollupUniqueOperator(resultName, onsAsType, nusAsType, constituentSingletonCount)
+                    : onlyAdds
+                            ? new ByteChunkedAddOnlyUniqueOperator(resultName, includeNulls, onsAsType, nusAsType)
+                            : new ByteChunkedUniqueOperator(resultName, includeNulls, exposeInternal, onsAsType,
+                                    nusAsType);
         } else if (type == Character.class || type == char.class) {
             final char onsAsType = UnionObjectUtils.charValue(onlyNullsSentinel);
             final char nusAsType = UnionObjectUtils.charValue(nonUniqueSentinel);
             return reaggregated
-                    ? new CharRollupUniqueOperator(resultName, includeNulls, onsAsType, nusAsType)
-                    : new CharChunkedUniqueOperator(resultName, includeNulls, exposeInternal, onsAsType, nusAsType);
+                    ? new CharRollupUniqueOperator(resultName, onsAsType, nusAsType, constituentSingletonCount)
+                    : onlyAdds
+                            ? new CharChunkedAddOnlyUniqueOperator(resultName, includeNulls, onsAsType, nusAsType)
+                            : new CharChunkedUniqueOperator(resultName, includeNulls, exposeInternal, onsAsType,
+                                    nusAsType);
         } else if (type == Double.class || type == double.class) {
             final double onsAsType = UnionObjectUtils.doubleValue(onlyNullsSentinel);
             final double nusAsType = UnionObjectUtils.doubleValue(nonUniqueSentinel);
             return reaggregated
-                    ? new DoubleRollupUniqueOperator(resultName, includeNulls, onsAsType, nusAsType)
-                    : new DoubleChunkedUniqueOperator(resultName, includeNulls, exposeInternal, onsAsType, nusAsType);
+                    ? new DoubleRollupUniqueOperator(resultName, onsAsType, nusAsType, constituentSingletonCount)
+                    : onlyAdds
+                            ? new DoubleChunkedAddOnlyUniqueOperator(resultName, includeNulls, onsAsType, nusAsType)
+                            : new DoubleChunkedUniqueOperator(resultName, includeNulls, exposeInternal, onsAsType,
+                                    nusAsType);
         } else if (type == Float.class || type == float.class) {
             final float onsAsType = UnionObjectUtils.floatValue(onlyNullsSentinel);
             final float nusAsType = UnionObjectUtils.floatValue(nonUniqueSentinel);
             return reaggregated
-                    ? new FloatRollupUniqueOperator(resultName, includeNulls, onsAsType, nusAsType)
-                    : new FloatChunkedUniqueOperator(resultName, includeNulls, exposeInternal, onsAsType, nusAsType);
+                    ? new FloatRollupUniqueOperator(resultName, onsAsType, nusAsType, constituentSingletonCount)
+                    : onlyAdds
+                            ? new FloatChunkedAddOnlyUniqueOperator(resultName, includeNulls, onsAsType, nusAsType)
+                            : new FloatChunkedUniqueOperator(resultName, includeNulls, exposeInternal, onsAsType,
+                                    nusAsType);
         } else if (type == Integer.class || type == int.class) {
             final int onsAsType = UnionObjectUtils.intValue(onlyNullsSentinel);
             final int nusAsType = UnionObjectUtils.intValue(nonUniqueSentinel);
             return reaggregated
-                    ? new IntRollupUniqueOperator(resultName, includeNulls, onsAsType, nusAsType)
-                    : new IntChunkedUniqueOperator(resultName, includeNulls, exposeInternal, onsAsType, nusAsType);
+                    ? new IntRollupUniqueOperator(resultName, onsAsType, nusAsType, constituentSingletonCount)
+                    : onlyAdds
+                            ? new IntChunkedAddOnlyUniqueOperator(resultName, includeNulls, onsAsType, nusAsType)
+                            : new IntChunkedUniqueOperator(resultName, includeNulls, exposeInternal, onsAsType,
+                                    nusAsType);
         } else if (type == Long.class || type == long.class || type == Instant.class) {
             final long onsAsType;
             final long nusAsType;
@@ -1800,21 +2401,31 @@ public class AggregationProcessor implements AggregationContextFactory {
                 nusAsType = UnionObjectUtils.longValue(nonUniqueSentinel);
             }
             return reaggregated
-                    ? new LongRollupUniqueOperator(type, resultName, includeNulls, onsAsType, nusAsType)
-                    : new LongChunkedUniqueOperator(type, resultName, includeNulls, exposeInternal, onsAsType,
-                            nusAsType);
+                    ? new LongRollupUniqueOperator(type, resultName, onsAsType, nusAsType, constituentSingletonCount)
+                    : onlyAdds
+                            ? new LongChunkedAddOnlyUniqueOperator(type, resultName, includeNulls, onsAsType, nusAsType)
+                            : new LongChunkedUniqueOperator(type, resultName, includeNulls, exposeInternal, onsAsType,
+                                    nusAsType);
         } else if (type == Short.class || type == short.class) {
             final short onsAsType = UnionObjectUtils.shortValue(onlyNullsSentinel);
             final short nusAsType = UnionObjectUtils.shortValue(nonUniqueSentinel);
             return reaggregated
-                    ? new ShortRollupUniqueOperator(resultName, includeNulls, onsAsType, nusAsType)
-                    : new ShortChunkedUniqueOperator(resultName, includeNulls, exposeInternal, onsAsType, nusAsType);
+                    ? new ShortRollupUniqueOperator(resultName, onsAsType, nusAsType, constituentSingletonCount)
+                    : onlyAdds
+                            ? new ShortChunkedAddOnlyUniqueOperator(resultName, includeNulls, onsAsType, nusAsType)
+                            : new ShortChunkedUniqueOperator(resultName, includeNulls, exposeInternal, onsAsType,
+                                    nusAsType);
         }
         final Object onsAsType = maybeConvertType(type, onlyNullsSentinel);
         final Object nusAsType = maybeConvertType(type, nonUniqueSentinel);
         return reaggregated
-                ? new ObjectRollupUniqueOperator(type, resultName, includeNulls, onsAsType, nusAsType)
-                : new ObjectChunkedUniqueOperator(type, resultName, includeNulls, exposeInternal, onsAsType, nusAsType);
+                ? new ObjectRollupUniqueOperator(type, equalsConsistent, resultName, onsAsType, nusAsType,
+                        constituentSingletonCount)
+                : onlyAdds
+                        ? new ObjectChunkedAddOnlyUniqueOperator(type, equalsConsistent, resultName, includeNulls,
+                                onsAsType, nusAsType)
+                        : new ObjectChunkedUniqueOperator(type, equalsConsistent, resultName, includeNulls,
+                                exposeInternal, onsAsType, nusAsType);
     }
 
     private static long instantNanosValue(UnionObject obj) {
@@ -2004,18 +2615,22 @@ public class AggregationProcessor implements AggregationContextFactory {
         return !Double.isFinite(value.doubleValue());
     }
 
+    /**
+     * @param onlyAdds whether the operator only ever receives additions, so it may omit the state that removals need
+     */
     private static IterativeChunkedAggregationOperator makeAvgOperator(
             @NotNull final Class<?> type,
             @NotNull final String name,
-            final boolean exposeInternal) {
+            final boolean exposeInternal,
+            final boolean onlyAdds) {
         if (type == Byte.class || type == byte.class) {
             return new ByteChunkedAvgOperator(name, exposeInternal);
         } else if (type == Character.class || type == char.class) {
             return new CharChunkedAvgOperator(name, exposeInternal);
         } else if (type == Double.class || type == double.class) {
-            return new DoubleChunkedAvgOperator(name, exposeInternal);
+            return new DoubleChunkedAvgOperator(name, exposeInternal, onlyAdds);
         } else if (type == Float.class || type == float.class) {
-            return new FloatChunkedAvgOperator(name, exposeInternal);
+            return new FloatChunkedAvgOperator(name, exposeInternal, onlyAdds);
         } else if (type == Integer.class || type == int.class) {
             return new IntChunkedAvgOperator(name, exposeInternal);
         } else if (type == Long.class || type == long.class) {
@@ -2030,19 +2645,23 @@ public class AggregationProcessor implements AggregationContextFactory {
         throw new UnsupportedOperationException("Unsupported type " + type);
     }
 
+    /**
+     * @param onlyAdds whether the operator only ever receives additions, so it may omit the state that removals need
+     */
     private static IterativeChunkedAggregationOperator makeVarOrStdOperator(
             @NotNull final Class<?> type,
             @NotNull final String name,
             final boolean isStd,
-            final boolean exposeInternal) {
+            final boolean exposeInternal,
+            final boolean onlyAdds) {
         if (type == Byte.class || type == byte.class) {
             return new ByteChunkedVarOperator(isStd, name, exposeInternal);
         } else if (type == Character.class || type == char.class) {
             return new CharChunkedVarOperator(isStd, name, exposeInternal);
         } else if (type == Double.class || type == double.class) {
-            return new DoubleChunkedVarOperator(isStd, name, exposeInternal);
+            return new DoubleChunkedVarOperator(isStd, name, exposeInternal, onlyAdds);
         } else if (type == Float.class || type == float.class) {
-            return new FloatChunkedVarOperator(isStd, name, exposeInternal);
+            return new FloatChunkedVarOperator(isStd, name, exposeInternal, onlyAdds);
         } else if (type == Integer.class || type == int.class) {
             return new IntChunkedVarOperator(isStd, name, exposeInternal);
         } else if (type == Long.class || type == long.class) {
@@ -2059,22 +2678,24 @@ public class AggregationProcessor implements AggregationContextFactory {
 
     static IterativeChunkedAggregationOperator makeSortedFirstOrLastOperator(
             @NotNull final ChunkType chunkType,
+            @NotNull final Class<?> dataType,
             final boolean isFirst,
             final boolean multipleAggs,
             @NotNull final MatchPair[] resultPairs,
-            @NotNull final QueryTable sourceTable) {
+            @NotNull final QueryTable sourceTable,
+            final String exposeRedirectionAs) {
         if (sourceTable.isAddOnly()) {
             // @formatter:off
             switch (chunkType) {
                 case Boolean: throw new UnsupportedOperationException("Columns never use boolean chunks");
-                case    Char: return new CharAddOnlySortedFirstOrLastChunkedOperator(  isFirst, resultPairs, sourceTable, null);
-                case    Byte: return new ByteAddOnlySortedFirstOrLastChunkedOperator(  isFirst, resultPairs, sourceTable, null);
-                case   Short: return new ShortAddOnlySortedFirstOrLastChunkedOperator( isFirst, resultPairs, sourceTable, null);
-                case     Int: return new IntAddOnlySortedFirstOrLastChunkedOperator(   isFirst, resultPairs, sourceTable, null);
-                case    Long: return new LongAddOnlySortedFirstOrLastChunkedOperator(  isFirst, resultPairs, sourceTable, null);
-                case   Float: return new FloatAddOnlySortedFirstOrLastChunkedOperator( isFirst, resultPairs, sourceTable, null);
-                case  Double: return new DoubleAddOnlySortedFirstOrLastChunkedOperator(isFirst, resultPairs, sourceTable, null);
-                case  Object: return new ObjectAddOnlySortedFirstOrLastChunkedOperator(isFirst, resultPairs, sourceTable, null);
+                case    Char: return new CharAddOnlySortedFirstOrLastChunkedOperator(  isFirst, resultPairs, sourceTable, exposeRedirectionAs);
+                case    Byte: return new ByteAddOnlySortedFirstOrLastChunkedOperator(  isFirst, resultPairs, sourceTable, exposeRedirectionAs);
+                case   Short: return new ShortAddOnlySortedFirstOrLastChunkedOperator( isFirst, resultPairs, sourceTable, exposeRedirectionAs);
+                case     Int: return new IntAddOnlySortedFirstOrLastChunkedOperator(   isFirst, resultPairs, sourceTable, exposeRedirectionAs);
+                case    Long: return new LongAddOnlySortedFirstOrLastChunkedOperator(  isFirst, resultPairs, sourceTable, exposeRedirectionAs);
+                case   Float: return new FloatAddOnlySortedFirstOrLastChunkedOperator( isFirst, resultPairs, sourceTable, exposeRedirectionAs);
+                case  Double: return new DoubleAddOnlySortedFirstOrLastChunkedOperator(isFirst, resultPairs, sourceTable, exposeRedirectionAs);
+                case  Object: return new ObjectAddOnlySortedFirstOrLastChunkedOperator(isFirst, resultPairs, sourceTable, exposeRedirectionAs);
             }
             // @formatter:on
         }
@@ -2093,7 +2714,8 @@ public class AggregationProcessor implements AggregationContextFactory {
             }
             // @formatter:on
         }
-        return new SortedFirstOrLastChunkedOperator(chunkType, isFirst, resultPairs, sourceTable);
+        return new SortedFirstOrLastChunkedOperator(chunkType, dataType, isFirst, resultPairs, sourceTable,
+                exposeRedirectionAs);
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -2126,5 +2748,25 @@ public class AggregationProcessor implements AggregationContextFactory {
         final Object value = aggregationResult.getAttribute(AGGREGATION_ROW_LOOKUP_ATTRIBUTE);
         Assert.neqNull(value, "aggregation result row lookup");
         return (AggregationRowLookup) value;
+    }
+
+    private static class WithSource extends AggregationProcessor {
+        private final @NotNull Table source;
+
+        private WithSource(@NotNull Collection<? extends Aggregation> aggregations, @NotNull Type type,
+                @NotNull Table source) {
+            super(aggregations, type);
+            this.source = source;
+        }
+    }
+
+    private static class PrepareFormulaResult {
+        public final String[] inputKeyColumns;
+        public final String[] inputNonKeyColumns;
+
+        public PrepareFormulaResult(String[] inputKeyColumns, String[] inputNonKeyColumns) {
+            this.inputKeyColumns = inputKeyColumns;
+            this.inputNonKeyColumns = inputNonKeyColumns;
+        }
     }
 }

@@ -7,80 +7,97 @@ on:
     # 2AM EST == 6AM UTC
     - cron:  '0 6 * * *'
   push:
-    branches: [ 'nightly/**', 'release/v*', 'dependabot/**', 'coverage/**']
+    branches: [ 'nightly/**', 'release/v*', 'dependabot/**', 'coverage/**', 'rc/v*']
 
 jobs:
   nightly:
+    name: nightly (${{ matrix.gradle-task }}, Java ${{ matrix.test-jvm-version }})
     strategy:
       fail-fast: false
       matrix:
         gradle-task: ['check', 'testSerial', 'testParallel', 'testOutOfBand']
-        test-jvm-version: ['11', '17', '21', '23']
+        test-jvm-version: ['17', '21', '25']
+
     if: ${{ github.repository_owner == 'deephaven' || github.event_name != 'schedule' }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Publishes the surefire test report as a check run on main.
+      checks: write
     concurrency:
       group: ${{ matrix.gradle-task }}-${{ matrix.test-jvm-version }}-${{ github.workflow }}-${{ github.ref }}
       cancel-in-progress: true
     env:
       COVER: ${{ (github.event_name == 'schedule' || startsWith(github.ref_name, 'coverage/')) && matrix.test-jvm-version == '21' }}
     steps:
+      - name: Free Disk Space
+        uses: endersonmenezes/free-disk-space@8ffcdf1b35c974f0b10496711e9a22bcb0ff3790 # v4.0.2
+        with:
+          remove_haskell: true
+          remove_folders: "/usr/share/swift /usr/share/miniconda /usr/share/az* /usr/local/share/chromium /usr/local/share/powershell /usr/local/julia /usr/local/aws-cli /usr/share/gradle"
+          testing: false
+
+      - name: Starting available disk space
+        run: df -h
+
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           lfs: true
 
-      - name: Setup JDK 11
-        id: setup-java-11
-        uses: actions/setup-java@v4
+      - name: Setup JDKs
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: 'temurin'
-          java-version: '11'
-
-      - name: Setup JDK 17
-        id: setup-java-17
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '17'
-
-      - name: Setup JDK 21
-        id: setup-java-21
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '21'
-
-      - name: Setup JDK 23
-        id: setup-java-23
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '23'
+          java-version: |
+            25
+            17
+            21
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Set JAVA_HOME
-        run: echo "JAVA_HOME=${{ steps.setup-java-11.outputs.path }}" >> $GITHUB_ENV
+        uses: ./.github/actions/gradle-setup
 
       - name: Setup gradle properties
         run: |
-          .github/scripts/gradle-properties.sh >> gradle.properties
+          .github/scripts/gradle-properties.sh 17 21 25 >> gradle.properties
           cat gradle.properties
+
+      - name: Start hang watchdog
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/build/test-results/watchdog"
+          nohup .github/scripts/hang-watchdog.sh \
+            > "$GITHUB_WORKSPACE/build/test-results/watchdog/watchdog.log" 2>&1 &
+          echo "watchdog started, pid $!"
 
       - name: Run gradle ${{ matrix.gradle-task }} on java ${{ matrix.test-jvm-version }} with coverage=${{ env.COVER }}
         run: ./gradlew --scan --continue --rerun-tasks ${{ matrix.gradle-task }} -PtestRuntimeVersion=${{ matrix.test-jvm-version }} -Pcoverage.enabled=$COVER
-        
+
+      - name: Report downloaded dependencies
+        if: always()
+        run: .github/scripts/gradle-deps-report.sh
+
+      - name: Run df -h after build
+        run: |
+          df -h
+
+      - name: Run du on build directories
+        run: find . -name build |xargs du -hs |sort -h | tail -n 20
+
+      - name: List docker images
+        run: docker image ls -a
+
       - name: Upload Coverage Results
         if: ${{ env.COVER == 'true' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-${{ matrix.gradle-task }}-results
           path: |
             **/build/jacoco/*.exec
+            **/build/test-results/**/coverage/*.tsv
+            **/build/test-results/**/coverage/*.html
 
       - name: Upload Test Results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: nightly-${{ matrix.gradle-task }}-java${{ matrix.test-jvm-version }}-ci-results
@@ -89,7 +106,7 @@ jobs:
             **/build/reports/tests/**
 
       - name: Upload JVM Error Logs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: nightly-${{ matrix.gradle-task }}-java${{ matrix.test-jvm-version }}-ci-jvm-err
@@ -99,25 +116,30 @@ jobs:
           if-no-files-found: ignore
 
       - name: Publish Test Results
-        uses: scacap/action-surefire-report@v1
+        uses: ScalableCapital/action-surefire-report@4004a71652495d6ed111f5b717c2cf9aa0f37627 # v2.0.5
         if: ${{ github.repository_owner == 'deephaven' && github.ref == 'refs/heads/main' }}
         env:
           NODE_OPTIONS: '--max_old_space_size=4096'
         with:
+          # This step only runs for the scheduled build, where the default report_mode of "auto"
+          # would resolve to a workflow summary rather than a check run.
+          report_mode: check-run
           # We have to make a unique report per run https://github.com/ScaCap/action-surefire-report/issues/70
           check_name: check report ${{ matrix.gradle-task }} java${{ matrix.test-jvm-version }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
           report_paths: '**/build/test-results/*/TEST-*.xml'
 
       - name: Slack Nightly Failure
-        uses: slackapi/slack-github-action@v2.0.0
+        uses: slackapi/slack-github-action@dcb1066f776dd043e64d0e8ba94ca15cc7e1875d # v4.0.0
         id: slack-nightly-failure
         if: ${{ failure() && github.repository_owner == 'deephaven' && github.ref == 'refs/heads/main' }}
         with:
           webhook-type: webhook-trigger
+          # Fail the step if the alert cannot be delivered; the default hides it.
+          errors: true
           payload: |
             {
-              "slack_message": "Nightly build failure in ${{ matrix.gradle-task }} on Java ${{ matrix.test-jvm-version }} @ ${{ github.head_ref }} ${{ github.sha }} ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+              "slack_message": "Nightly build failure in ${{ matrix.gradle-task }} on Java ${{ matrix.test-jvm-version }} @ ${{ github.head_ref || github.ref_name }} ${{ github.sha }} ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
             }
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_NIGHTLY_FAILURE }}
@@ -126,41 +148,33 @@ jobs:
     if: ${{ github.event_name == 'schedule' || startsWith(github.ref_name, 'coverage/') }}
     needs: nightly
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           lfs: true
 
       - name: Download Coverage Results
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: coverage-*-results
           merge-multiple: true
 
-      - name: Setup JDK 21
-        id: setup-java-21
-        uses: actions/setup-java@v4
+      - name: Setup JDKs
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: 'temurin'
-          java-version: '21'
-
-      - name: Setup JDK 11
-        id: setup-java-11
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '11'
+          java-version: |
+            21
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Set JAVA_HOME
-        run: echo "JAVA_HOME=${{ steps.setup-java-11.outputs.path }}" >> $GITHUB_ENV
+        uses: ./.github/actions/gradle-setup
 
       - name: Setup gradle properties
         run: |
-          .github/scripts/gradle-properties.sh >> gradle.properties
+          .github/scripts/gradle-properties.sh 21 >> gradle.properties
           cat gradle.properties
           
       - name: Run gradle ${{ matrix.gradle-task }}
@@ -169,9 +183,10 @@ jobs:
           ./gradlew -Pcoverage.enabled=true coverage:coverage-merge
           
       - name: Upload Combined Coverage Results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: combined-coverage-results
           path: |
-            coverage/build/reports/jacoco/**
+            coverage/build/reports/java/**
+            coverage/build/reports/python/**
             coverage/build/reports/coverage/**

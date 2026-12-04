@@ -1,20 +1,24 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.vector;
 
 // region IteratorTypeImport
 import io.deephaven.engine.primitive.iterator.CloseablePrimitiveIteratorOfChar;
 // endregion IteratorTypeImport
+import io.deephaven.util.QueryConstants;
+import io.deephaven.util.mutable.MutableInt;
 import org.jetbrains.annotations.NotNull;
 import org.junit.Test;
 
 // region NullConstantImport
 import java.util.stream.IntStream;
 
+import static io.deephaven.base.testing.Asserts.assertEquals;
 import static io.deephaven.util.QueryConstants.NULL_CHAR;
 // endregion NullConstantImport
-import static junit.framework.TestCase.*;
+import static io.deephaven.util.QueryConstants.NULL_INT;
+import static org.junit.Assert.*;
 
 /**
  * Unit tests for various permutations of {@link CharVector}.
@@ -190,6 +194,46 @@ public abstract class CharVectorTest {
         assertEquals(CharVector.type().clazz(), CharVector.class);
         // endregion TestType
     }
+
+    @Test
+    public void testForBoxedNulls() {
+        final char[] data = new char[10_000];
+        for (int ei = 0; ei < data.length; ++ei) {
+            data[ei] = ei % 4 == 0 ? NULL_CHAR : (char) ei;
+        }
+        final CharVector vector = makeTestVector(data);
+        assertEquals(vector, new CharVectorDirect(vector.toArray()));
+        final MutableInt numNulls = new MutableInt(0);
+        vector.iterator().stream().forEach(c -> {
+            if (c == null) {
+                numNulls.add(1);
+            } else if (c == NULL_CHAR) {
+                throw new IllegalStateException("Expected null, but got boxed NULL_CHAR");
+            }
+        });
+        assertEquals("numNulls.get() == (data.length + 3) / 4", (data.length + 3) / 4, numNulls.get());
+    }
+
+    // region streamAsIntTest
+    @Test
+    public void testForStreamAsIntNulls() {
+        final char[] data = new char[10_000];
+        for (int ei = 0; ei < data.length; ++ei) {
+            data[ei] = ei % 4 == 0 ? NULL_CHAR : (char) ei;
+        }
+        final CharVector vector = makeTestVector(data);
+        assertEquals(vector, new CharVectorDirect(vector.toArray()));
+        final MutableInt numNulls = new MutableInt(0);
+        vector.iterator().streamAsInt().forEach(c -> {
+            if (c == NULL_INT) {
+                numNulls.add(1);
+            } else if (c == NULL_CHAR) {
+                throw new IllegalStateException("Expected NULL_INT, but got NULL_CHAR");
+            }
+        });
+        assertEquals("numNulls.get() == (data.length + 3) / 4", (data.length + 3) / 4, numNulls.get());
+    }
+    // endregion streamAsIntTest
 
     private static void checkSubVector(
             final CharVector vector,

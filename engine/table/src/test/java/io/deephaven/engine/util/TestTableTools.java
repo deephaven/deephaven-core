@@ -1,18 +1,27 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.util;
 
+import io.deephaven.api.util.NameValidator;
 import io.deephaven.chunk.IntChunk;
+import io.deephaven.chunk.WritableObjectChunk;
 import io.deephaven.chunk.attributes.Values;
 import io.deephaven.engine.context.*;
+import io.deephaven.engine.liveness.LivenessScope;
+import io.deephaven.engine.liveness.LivenessScopeStack;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.rowset.RowSetShiftData;
+import io.deephaven.engine.rowset.WritableRowSet;
 import io.deephaven.engine.table.*;
+import io.deephaven.engine.table.impl.InMemoryTable;
 import io.deephaven.engine.table.impl.InstrumentedTableUpdateListener;
 import io.deephaven.engine.table.impl.QueryTable;
 import io.deephaven.engine.table.impl.TableUpdateImpl;
+import io.deephaven.engine.table.impl.partitioned.PartitionedTableCreatorImpl;
+import io.deephaven.engine.table.impl.sources.ConstituentTableException;
+import io.deephaven.engine.table.impl.sources.NullValueColumnSource;
 import io.deephaven.engine.table.impl.sources.UnionRedirection;
 import io.deephaven.engine.table.impl.util.ColumnHolder;
 import io.deephaven.engine.table.vectors.ColumnVectors;
@@ -24,28 +33,34 @@ import io.deephaven.engine.testutil.generator.StringGenerator;
 import io.deephaven.engine.testutil.junit4.EngineCleanup;
 import io.deephaven.engine.testutil.rowset.RowSetTstUtils;
 import io.deephaven.engine.updategraph.LogicalClockImpl;
+import io.deephaven.engine.updategraph.UpdateGraph;
 import io.deephaven.test.types.OutOfBandTest;
 import io.deephaven.time.DateTimeUtils;
 import io.deephaven.util.QueryConstants;
+import io.deephaven.util.SafeCloseable;
 import io.deephaven.util.type.ArrayTypeUtils;
 import io.deephaven.vector.IntVector;
-import junit.framework.TestCase;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.experimental.categories.Category;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import static io.deephaven.engine.testutil.TstUtils.*;
 import static io.deephaven.engine.util.TableTools.*;
 import static io.deephaven.util.QueryConstants.NULL_FLOAT;
 import static io.deephaven.util.QueryConstants.NULL_INT;
-import static org.junit.Assert.assertArrayEquals;
-import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.*;
 
 /**
  * Unit tests for {@link TableTools}.
@@ -73,6 +88,32 @@ public class TestTableTools {
     }
 
     @Test
+    public void testMergeLock() {
+        final UpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph();
+        try (final SafeCloseable ignored = new SafeCloseable() {
+            final boolean restore = updateGraph.setSerialTableOperationsSafe(false);
+
+            @Override
+            public void close() {
+                updateGraph.setSerialTableOperationsSafe(restore);
+            }
+        }) {
+            final Table t1 = TableTools.emptyTable(1).update("Col=`A`");
+            t1.setRefreshing(true);
+            final Table t2 = TableTools.emptyTable(2).update("Col=`B`");
+            t2.setRefreshing(true);
+
+            final IllegalStateException ise = Assert.assertThrows(IllegalStateException.class, () -> merge(t1, t2));
+            assertEquals(
+                    "May not initiate serial table operations for update graph TEST: exclusiveLockHeld=false, sharedLockHeld=false, currentThreadProcessesUpdates=false",
+                    ise.getMessage());
+
+            final Table m = updateGraph.sharedLock().computeLocked(() -> merge(t1, t2));
+            assertTableEquals(TableTools.newTable(stringCol("Col", "A", "B", "B")), m);
+        }
+    }
+
+    @Test
     public void testMerge() {
         final Table result = TableTools.merge(table1, table1, table1);
         tableRangesAreEqual(table1, result, 0, 0, table1.size());
@@ -97,34 +138,63 @@ public class TestTableTools {
     }
 
     @Test
+    public void testMergeSingleTable() {
+        assertSame(table1, TableTools.merge(table1));
+        assertSame(table1, TableTools.merge(null, table1, null));
+        assertSame(table1, TableTools.merge(List.of(table1)));
+
+        final Table staticTable = emptyTable(10).update("X=ii");
+        assertSame(staticTable, TableTools.merge(staticTable));
+
+        final LivenessScope creationScope = new LivenessScope();
+        final QueryTable refreshing;
+        try (final SafeCloseable ignored = LivenessScopeStack.open(creationScope, false)) {
+            refreshing = testRefreshingTable(i(2, 4).toTracking(), intCol("X", 1, 2));
+        }
+
+        final LivenessScope mergeScope = new LivenessScope();
+        try (final SafeCloseable ignored = LivenessScopeStack.open(mergeScope, false)) {
+            assertSame(refreshing, TableTools.merge(refreshing));
+        }
+
+        // the merge scope keeps the table alive after its creation scope is released
+        creationScope.release();
+        assertTrue(refreshing.tryRetainReference());
+        refreshing.dropReference();
+
+        mergeScope.release();
+        assertFalse(refreshing.tryRetainReference());
+    }
+
+    @Test
     public void testMergeOfMismatchedTables() {
         try {
             TableTools.merge(table1, table2);
-            TestCase.fail("Expected exception");
+            fail("Expected exception");
         } catch (TableDefinition.IncompatibleTableDefinitionException expected) {
         }
 
         try {
             TableTools.merge(table2, table1);
-            TestCase.fail("Expected exception");
+            fail("Expected exception");
         } catch (TableDefinition.IncompatibleTableDefinitionException expected) {
         }
 
         try {
             TableTools.merge(table2, emptyTable);
-            TestCase.fail("Expected exception");
+            fail("Expected exception");
         } catch (TableDefinition.IncompatibleTableDefinitionException expected) {
         }
 
         try {
             TableTools.merge(table2, table2.updateView("S2=StringKeys1"));
-            TestCase.fail("Expected exception");
+            fail("Expected exception");
         } catch (TableDefinition.IncompatibleTableDefinitionException expected) {
         }
 
         try {
             TableTools.merge(table2, table2.dropColumns("StringKeys1"));
-            TestCase.fail("Expected exception");
+            fail("Expected exception");
         } catch (TableDefinition.IncompatibleTableDefinitionException expected) {
         }
     }
@@ -220,6 +290,42 @@ public class TestTableTools {
                 "Column x different from the expected set, first difference at row 0 encountered 1.0E-12 expected 2.0E-12 (difference = 1.0E-12)\n",
                 TableTools.diff(TableTools.newTable(floatCol("x", 0.000000000001f, 0.000000000002f, 0.000000000003f)),
                         TableTools.newTable(floatCol("x", 0.000000000002f, NULL_FLOAT, NULL_FLOAT)), 10));
+    }
+
+    @Test
+    public void testNewTableValidatesColumnNames() {
+        // Column definitions validate their names, so newTable(TableDefinition) and
+        // newTable(TableDefinition, ColumnHolder...) can never be given a definition with an invalid column name: the
+        // definition cannot be created in the first place
+        Assert.assertThrows(NameValidator.InvalidNameException.class, () -> ColumnDefinition.ofInt("Asdf:"));
+
+        // newTable(long, Map<String, ColumnSource>)
+        final Map<String, ColumnSource<?>> badColumns = new LinkedHashMap<>();
+        badColumns.put("Asdf:", NullValueColumnSource.getInstance(int.class, null));
+        Assert.assertThrows(NameValidator.InvalidNameException.class, () -> TableTools.newTable(0, badColumns));
+
+        // newTable(long, List<String>, List<ColumnSource>)
+        Assert.assertThrows(NameValidator.InvalidNameException.class, () -> TableTools.newTable(0,
+                List.of("Asdf:"), List.of(NullValueColumnSource.getInstance(int.class, null))));
+
+        // A legal column name still produces a table.
+        final Table good = TableTools.newTable(TableDefinition.of(ColumnDefinition.ofInt("Asdf")));
+        assertEquals(1, good.numColumns());
+    }
+
+    @Test
+    public void testInMemoryTableValidatesColumnNames() {
+        // InMemoryTable(String[], Object[])
+        Assert.assertThrows(NameValidator.InvalidNameException.class,
+                () -> new InMemoryTable(new String[] {"Asdf:"}, new Object[] {new int[] {1, 2, 3}}));
+
+        // InMemoryTable(TableDefinition, int)
+        Assert.assertThrows(NameValidator.InvalidNameException.class,
+                () -> new InMemoryTable(TableDefinition.of(ColumnDefinition.ofInt("Asdf:")), 0));
+
+        // A legal column name still produces a table.
+        final Table good = new InMemoryTable(new String[] {"Asdf"}, new Object[] {new int[] {1, 2, 3}});
+        assertEquals(3, good.size());
     }
 
     @Test
@@ -572,7 +678,7 @@ public class TestTableTools {
                 TstUtils.validate(en);
             }
         } catch (Exception e) {
-            TestCase.fail(e.getMessage());
+            fail(e.getMessage());
         }
     }
 
@@ -828,7 +934,7 @@ public class TestTableTools {
         result = TableTools.merge(TableTools.newTable(table1.getDefinition()), table1);
         tableRangesAreEqual(table1, result, 0, 0, table1.size());
         result = TableTools.merge(TableTools.newTable(table1.getDefinition()), emptyLikeTable1, emptyLikeTable1);
-        TestCase.assertEquals(0, result.size());
+        assertEquals(0, result.size());
     }
 
     @Test
@@ -963,23 +1069,23 @@ public class TestTableTools {
     @Test
     public void testEmptyTable() {
         Table emptyTable = TableTools.emptyTable(2);
-        TestCase.assertEquals(2, emptyTable.size());
+        assertEquals(2, emptyTable.size());
 
         Table emptyTable2 = TableTools.emptyTable(2).update("col=1");
-        TestCase.assertEquals(2, emptyTable2.size());
+        assertEquals(2, emptyTable2.size());
         IntVector columnVector = ColumnVectors.ofInt(emptyTable2, "col");
-        TestCase.assertEquals(2, columnVector.size());
-        TestCase.assertEquals(1, columnVector.get(0));
-        TestCase.assertEquals(1, columnVector.get(1));
+        assertEquals(2, columnVector.size());
+        assertEquals(1, columnVector.get(0));
+        assertEquals(1, columnVector.get(1));
 
         TableTools.show(emptyTable2);
 
         Table emptyTable3 = TableTools.emptyTable(2).updateView("col=1");
-        TestCase.assertEquals(2, emptyTable3.size());
+        assertEquals(2, emptyTable3.size());
         columnVector = ColumnVectors.ofInt(emptyTable3, "col");
-        TestCase.assertEquals(2, columnVector.size());
-        TestCase.assertEquals(1, columnVector.get(0));
-        TestCase.assertEquals(1, columnVector.get(1));
+        assertEquals(2, columnVector.size());
+        assertEquals(1, columnVector.get(0));
+        assertEquals(1, columnVector.get(1));
 
         TableTools.show(emptyTable3);
     }
@@ -1022,7 +1128,7 @@ public class TestTableTools {
             stepStart = end;
             System.out.println("Step=" + step + ", duration=" + duration + "ms, stepDuration=" + stepDuration + "ms");
             if (duration > 30_000) {
-                TestCase.fail(
+                fail(
                         "This test is expected to take around 5 seconds on a Mac with the new shift behavior, something is not right.");
             }
         }
@@ -1030,5 +1136,198 @@ public class TestTableTools {
         final Table check = joined.sort("IntCol");
         final Table mergeSort = merged.sort("IntCol");
         assertTableEquals(check, mergeSort);
+    }
+
+    @Test
+    public void testShow() {
+        final Table t = emptyTable(3).update("A=1", "B=`Banana`");
+
+        final String result;
+
+        try (final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                final PrintStream printStream = new PrintStream(bytes, false, StandardCharsets.UTF_8)) {
+            TableTools.showWithRowSet(t, 0, 10, printStream);
+            printStream.flush();
+            result = bytes.toString(StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+
+        // System.out.println(result);
+
+        final String[] lines = result.split("\n");
+        assertEquals(lines.length, 5);
+        final int line1Idx = lines[0].indexOf("|");
+        final int line2Idx = lines[1].indexOf("+");
+        final int line3Idx = lines[2].indexOf("|");
+        assertEquals(line1Idx, line2Idx);
+        assertEquals(line1Idx, line3Idx);
+    }
+
+    @Test
+    public void testMergeWithRemovedPartitions_DH_19570() {
+        final long origSize = 65536L;
+        final String CONSTITUENT_NAME = PartitionedTableCreatorImpl.CONSTITUENT.name();
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+
+        final QueryTable[] pSources = new QueryTable[] {
+                testRefreshingTable(RowSetFactory.flat(origSize).toTracking()),
+                testRefreshingTable(RowSetFactory.flat(origSize).toTracking()),
+                testRefreshingTable(RowSetFactory.flat(origSize).toTracking()),
+                testRefreshingTable(RowSetFactory.flat(origSize).toTracking())
+        };
+        final Table[] pTables = new Table[] {
+                pSources[0].update("Partition = 0", "Value = `A_` + ii"),
+                pSources[1].update("Partition = 1", "Value = `B_` + ii"),
+                pSources[2].update("Partition = 2", "Value = `C_` + ii"),
+                pSources[3].update("Partition = 3", "Value = `D_` + ii")
+        };
+
+        final QueryTable manualPT = testRefreshingTable(RowSetFactory.flat(4).toTracking(),
+                col("Partition", 0, 1, 2, 3),
+                col(CONSTITUENT_NAME, pTables));
+
+        final PartitionedTable pt = PartitionedTableCreatorImpl.INSTANCE.of(
+                manualPT, Set.of("Partition"), false, CONSTITUENT_NAME,
+                pTables[0].getDefinition(), true);
+
+        final Table resultTable = pt.merge();
+        final ColumnSource<Object> unionedSource = resultTable.getColumnSource("Value");
+
+        updateGraph.runWithinUnitTestCycle(() -> {
+            removeRows(manualPT, i(2, 3));
+            manualPT.notifyListeners(i(), i(2, 3), i());
+
+            // double all partitions, so that the slot lookup looks valid past the end of the array
+            for (final QueryTable table : pSources) {
+                final WritableRowSet toAdd = RowSetFactory.fromRange(origSize, 2 * origSize - 1);
+                addToTable(table, toAdd);
+                table.notifyListeners(toAdd, i(), i());
+            }
+
+            updateGraph.markSourcesRefreshedForUnitTests();
+            updateGraph.flushAllNormalNotificationsForUnitTests();
+
+            try (final WritableObjectChunk<String, Values> chk =
+                    WritableObjectChunk.makeWritableChunk(resultTable.getRowSet().intSizePrev());
+                    final ChunkSource.FillContext ctxt = unionedSource.makeFillContext(chk.size());
+                    final WritableRowSet fetchRows = resultTable.getRowSet().subSetByPositionRange(
+                            3 * origSize, 4 * origSize - 1)) {
+
+                // we need to target a slot that will be past the end of the partition-size array
+                unionedSource.fillPrevChunk(ctxt, chk, fetchRows);
+                Assert.assertEquals(chk.size(), fetchRows.size());
+                for (int ii = 0; ii < chk.size(); ++ii) {
+                    Assert.assertEquals("D_" + ii, chk.get(ii));
+                }
+
+                // swap from prev to curr so that we poke into the slot-binary-searched array, but we need to stay
+                // tricky by sending a row key that is in the prev slot
+                unionedSource.fillChunk(ctxt, chk, fetchRows);
+                Assert.assertEquals(chk.size(), fetchRows.intSize());
+                for (int ii = 0; ii < chk.size(); ++ii) {
+                    Assert.assertEquals("B_" + (origSize + ii), chk.get(ii));
+                }
+            }
+        }, false);
+    }
+
+    @Test
+    public void testMergeWithFirstConstituentFailure() {
+        final QueryTable t1 = testRefreshingTable(RowSetFactory.empty().toTracking());
+        final QueryTable t2 = testRefreshingTable(RowSetFactory.empty().toTracking());
+        final Table res = TableTools.merge(t1, t2);
+
+        final RuntimeException err = new RuntimeException("Test failure for merge with constituent failure");
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+
+        final AtomicReference<Throwable> errRef = new AtomicReference<>();
+        res.addUpdateListener(new InstrumentedTableUpdateListener("") {
+            @Override
+            public void onUpdate(final TableUpdate upstream) {}
+
+            @Override
+            protected void onFailureInternal(Throwable originalException, Entry sourceEntry) {
+                errRef.set(originalException);
+            }
+        });
+
+        framework.setExpectError(true);
+        try (final SafeCloseable ignoredCompleter = updateGraph::completeCycleForUnitTests) {
+            updateGraph.startCycleForUnitTests(false);
+            t1.notifyListenersOnError(err, null);
+            updateGraph.markSourcesRefreshedForUnitTests();
+        }
+
+        Assert.assertTrue(res.isFailed());
+        Assert.assertTrue(errRef.get() instanceof ConstituentTableException);
+        Assert.assertEquals(err, errRef.get().getCause());
+    }
+
+    @Test
+    public void testMergeWithLastConstituentFailure() {
+        final QueryTable t1 = testRefreshingTable(RowSetFactory.empty().toTracking());
+        final QueryTable t2 = testRefreshingTable(RowSetFactory.empty().toTracking());
+        final Table res = TableTools.merge(t1, t2);
+
+        final RuntimeException err = new RuntimeException("Test failure for merge with constituent failure");
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+
+        final AtomicReference<Throwable> errRef = new AtomicReference<>();
+        res.addUpdateListener(new InstrumentedTableUpdateListener("") {
+            @Override
+            public void onUpdate(final TableUpdate upstream) {}
+
+            @Override
+            protected void onFailureInternal(Throwable originalException, Entry sourceEntry) {
+                errRef.set(originalException);
+            }
+        });
+
+        framework.setExpectError(true);
+        try (final SafeCloseable ignoredCompleter = updateGraph::completeCycleForUnitTests) {
+            updateGraph.startCycleForUnitTests(false);
+            t2.notifyListenersOnError(err, null);
+            updateGraph.markSourcesRefreshedForUnitTests();
+        }
+
+        Assert.assertTrue(res.isFailed());
+        Assert.assertTrue(errRef.get() instanceof ConstituentTableException);
+        Assert.assertEquals(err, errRef.get().getCause());
+    }
+
+    @Test
+    public void testMergeAddOnly() {
+        testMergeAddOnly(true);
+        testMergeAddOnly(false);
+    }
+
+    private void testMergeAddOnly(boolean systemic) {
+        final io.deephaven.engine.updategraph.UpdateSourceCombiner combiner =
+                new io.deephaven.engine.updategraph.UpdateSourceCombiner(
+                        ExecutionContext.getContext().getUpdateGraph());
+        final TestClock clock = new TestClock(0);
+        final Table timeTable =
+                io.deephaven.engine.table.impl.TimeTable.newBuilder()
+                        .registrar(combiner)
+                        .clock(clock)
+                        .period(1)
+                        .build();
+
+        final QueryTable merged =
+                (QueryTable) io.deephaven.engine.util.systemicmarking.SystemicObjectTracker.executeSystemically(
+                        systemic,
+                        () -> merge(emptyTable(500_000_000), timeTable.dropColumns("Timestamp")));
+
+        assertTrue(merged.isAddOnly());
+        assertTrue(merged.isAppendOnly());
+
+        final QueryTable bigTable =
+                (QueryTable) io.deephaven.engine.util.systemicmarking.SystemicObjectTracker.executeSystemically(
+                        systemic,
+                        () -> merged.updateView("Row=ii"));
+
+        assertTrue(bigTable.isAddOnly());
+        assertTrue(bigTable.isAppendOnly());
     }
 }

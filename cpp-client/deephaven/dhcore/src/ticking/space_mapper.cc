@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+ * Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
  */
 #include "deephaven/dhcore/container/row_sequence.h"
 #include "deephaven/dhcore/ticking/space_mapper.h"
@@ -117,6 +117,20 @@ std::shared_ptr<RowSequence> SpaceMapper::ConvertKeysToIndices(const RowSequence
     builder.AddInterval(next_rank, next_rank + size);
   };
   keys.ForEachInterval(convert_interval);
+  return builder.Build();
+}
+
+std::shared_ptr<RowSequence> SpaceMapper::ConvertPresentKeysToIndices(const RowSequence &keys) const {
+  RowSequenceBuilder builder;
+  keys.ForEachInterval([this, &builder](uint64_t begin_key, uint64_t end_key) {
+    // The keys held in [begin_key, end_key) occupy consecutive ranks, starting at the rank of the
+    // first held key at or after begin_key, so each interval maps to one range of positions.
+    auto begin_index = ZeroBasedRank(begin_key);
+    auto end_index = ZeroBasedRank(end_key);
+    if (begin_index != end_index) {
+      builder.AddInterval(begin_index, end_index);
+    }
+  });
   return builder.Build();
 }
 

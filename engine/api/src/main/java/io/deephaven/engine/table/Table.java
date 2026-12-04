@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table;
 
@@ -40,13 +40,20 @@ public interface Table extends
     // Metadata
     // -----------------------------------------------------------------------------------------------------------------
 
+    /**
+     * Get the definition of this table: the name, data type, component type, and column type of each of its columns, in
+     * column order.
+     *
+     * @return The definition of this table
+     */
     @ConcurrentMethod
     TableDefinition getDefinition();
 
     /**
      * Provides column metadata in Table form.
      *
-     * @return A Table of metadata about this Table's columns.
+     * @return A Table with one row per column of this Table, with the columns Name, DataType, ColumnType, and
+     *         IsPartitioning
      */
     @ConcurrentMethod
     Table meta();
@@ -55,7 +62,7 @@ public interface Table extends
     String getDescription();
 
     /**
-     * Get the number of columns defined for this table. Equivalent to {@code getDefinition().getColumns().length}.
+     * Get the number of columns defined for this table. Equivalent to {@code getDefinition().numColumns()}.
      *
      * @return The number of columns defined for this table
      */
@@ -161,8 +168,18 @@ public interface Table extends
      * <li>{@link #partitionedAggBy(Collection, boolean, Table, String...) partitionedAggBy} is unsupported</li>
      * <li>{@link #aggBy aggBy} is unsupported if either {@link io.deephaven.api.agg.spec.AggSpecGroup group} or
      * {@link io.deephaven.api.agg.Partition partition} is used</li>
-     * <li>{@link #rollup(Collection, boolean, Collection) rollup} is unsupported if
-     * {@code includeConstituents == true}</li>
+     * <li>{@link #rollup(Collection, boolean, Collection) rollup} is unsupported if:
+     * <ul>
+     * <li>{@code includeConstituents == true}</li>
+     * <li>it uses a {@link io.deephaven.api.agg.spec.AggSpecFirst first}, {@link io.deephaven.api.agg.spec.AggSpecLast
+     * last}, {@link io.deephaven.api.agg.spec.AggSpecSortedFirst sorted first}, or
+     * {@link io.deephaven.api.agg.spec.AggSpecSortedLast sorted last} aggregation. {@link #aggBy aggBy} supports these
+     * on blink tables, but rollup does not, because its levels need row redirections that a blink table cannot
+     * provide.</li>
+     * <li>it uses a {@link io.deephaven.api.agg.spec.AggSpecGroup group} or {@link io.deephaven.api.agg.Formula
+     * formula} aggregation, which {@link #aggBy aggBy} does not support on blink tables either</li>
+     * </ul>
+     * </li>
      * <li>{@link #tree(String, String) tree} is unsupported</li>
      * </ol>
      * <p>
@@ -229,6 +246,29 @@ public interface Table extends
      * See {@code org.apache.arrow.vector.types.pojo.Schema}.
      */
     String BARRAGE_SCHEMA_ATTRIBUTE = "BarrageSchema";
+    /**
+     * A comma-separated, ordered list of compression types (the built-in {@code gzip}, {@code zstd}, {@code snappy} and
+     * {@code deflate}, or types that an {@code io.deephaven.grpc.compression.CompressionCodecProvider} adds; e.g.
+     * {@code "zstd,snappy,gzip"}) that allows compressing this table's Barrage snapshots and subscriptions. The server
+     * uses the first listed type that the client accepts, as listed in its {@code grpc-accept-encoding} header, and
+     * sends uncompressed data when none match. Tables with no attribute set use the server's default list, from the
+     * {@code TransportCompression.defaultTypes} property; the property is unset by default, so those tables are never
+     * compressed. An attribute set to an empty list means never compress, even when the server has a default list.
+     * <p>
+     * Prefer setting it with {@code io.deephaven.extensions.barrage.TransportCompressionAttribute.withCompression},
+     * which rejects unsupported names when called, and removing it with {@code resetCompression} in the same class. The
+     * server ignores a value it cannot parse, using its default list instead, and logs a warning the first time a
+     * client fetches a table with that value.
+     * <p>
+     * Operations whose result holds only this table's values keep the attribute: filtering, sorting, reversing,
+     * flattening, dropping or renaming columns, {@code partitionBy} constituents, {@code firstBy}, {@code lastBy},
+     * column previews and coalescing. Operations that compute new values or bring in another table's data drop it,
+     * including {@code view}, {@code updateView}, joins, {@code wouldMatch}, rollups and trees; so do operations that
+     * copy no attributes, such as {@code head}, {@code select} and {@code update}. Their results have no attribute set,
+     * so they use the server's default list, even when this table's attribute is an empty list. To compress a rollup or
+     * tree table, set the attribute on the rollup or tree table itself.
+     */
+    String TRANSPORT_COMPRESSION_ATTRIBUTE = "TransportCompression";
 
     // -----------------------------------------------------------------------------------------------------------------
     // ColumnSources for fetching data by row key
@@ -252,10 +292,11 @@ public interface Table extends
     <T> ColumnSource<T> getColumnSource(String sourceName);
 
     /**
-     * Retrieves a {@code ColumnSource} and {@link ColumnSource#cast(Class) casts} it to the target class {@code clazz}.
+     * Retrieves a {@code ColumnSource} and {@link ColumnSource#cast(Class, String) casts} it to the target class
+     * {@code clazz}.
      *
      * <p>
-     * The success of this call is equivalent to {@code getDefinition().checkColumn(sourceName, clazz)}, which is the
+     * The success of this call is equivalent to {@code getDefinition().checkHasColumn(sourceName, clazz)}, which is the
      * preferred way to check for compatibility in scenarios where the caller does not want to the implementation to
      * potentially invoke {@link #coalesce()}.
      *
@@ -263,29 +304,47 @@ public interface Table extends
      * @param clazz The target type
      * @param <T> The target type, as a type parameter. Intended to be inferred from {@code clazz}.
      * @return The column source for {@code sourceName}, parameterized by {@code T}
-     * @see ColumnSource#cast(Class)
+     * @see ColumnSource#cast(Class, String)
      * @see TableDefinition#checkHasColumn(String, Class)
      */
     <T> ColumnSource<T> getColumnSource(String sourceName, Class<? extends T> clazz);
 
     /**
-     * Retrieves a {@code ColumnSource} and {@link ColumnSource#cast(Class, Class)} casts} it to the target class
+     * Retrieves a {@code ColumnSource} and {@link ColumnSource#cast(Class, Class, String) casts} it to the target class
      * {@code clazz} and {@code componentType}.
      *
      * <p>
-     * The success of this call is equivalent to {@code getDefinition().checkColumn(sourceName, clazz, componentType)},
-     * which is the preferred way to check for compatibility in scenarios where the caller does not want the
-     * implementation to potentially invoke {@link #coalesce()}.
+     * The success of this call is equivalent to
+     * {@code getDefinition().checkHasColumn(sourceName, clazz, componentType)}, which is the preferred way to check for
+     * compatibility in scenarios where the caller does not want the implementation to potentially invoke
+     * {@link #coalesce()}.
      *
      * @param sourceName The name of the column
      * @param clazz The target type
      * @param componentType The target component type, may be null
      * @param <T> The target type, as a type parameter. Intended to be inferred from {@code clazz}.
      * @return The column source for {@code sourceName}, parameterized by {@code T}
-     * @see ColumnSource#cast(Class, Class)
+     * @see ColumnSource#cast(Class, Class, String)
      * @see TableDefinition#checkHasColumn(String, Class, Class)
      */
     <T> ColumnSource<T> getColumnSource(String sourceName, Class<? extends T> clazz, @Nullable Class<?> componentType);
+
+    /**
+     * Retrieves a {@code ColumnSource} and {@link ColumnSource#cast(Class, Class, String) casts} it to the target
+     * {@link ColumnDefinition#getDataType() dataType} and {@link ColumnDefinition#getComponentType() componentType}.
+     *
+     * <p>
+     * The success of this call is equivalent to {@code getDefinition().checkHasColumn(columnDefinition)}, which is the
+     * preferred way to check for compatibility in scenarios where the caller does not want the implementation to
+     * potentially invoke {@link #coalesce()}.
+     *
+     * @param columnDefinition the column definition
+     * @param <T> The target type, as a type parameter.
+     * @return The column source for {@code columnDefinition.getName()}, parameterized by {@code T}
+     * @see ColumnSource#cast(Class, Class, String)
+     * @see TableDefinition#checkHasColumn(ColumnDefinition)
+     */
+    <T> ColumnSource<T> getColumnSource(ColumnDefinition<? extends T> columnDefinition);
 
     Map<String, ? extends ColumnSource<?>> getColumnSourceMap();
 
@@ -345,6 +404,9 @@ public interface Table extends
      * simultaneous and unordered, enabling direct swaps between column names. The resulting table retains the original
      * column ordering after applying the specified renames.
      * <p>
+     * NOTE: If a new column name matches an existing column that is not itself renamed, that existing column is
+     * silently dropped from the result. When the existing column is also renamed (a swap), nothing is dropped.
+     * <p>
      * {@link IllegalArgumentException} will be thrown:
      * <ul>
      * <li>if a source column does not exist</li>
@@ -363,6 +425,9 @@ public interface Table extends
      * The renames are simultaneous and unordered, enabling direct swaps between column names. The resulting table
      * retains the original column ordering after applying the specified renames.
      * <p>
+     * NOTE: If a new column name matches an existing column that is not itself renamed, that existing column is
+     * silently dropped from the result. When the existing column is also renamed (a swap), nothing is dropped.
+     * <p>
      * {@link IllegalArgumentException} will be thrown:
      * <ul>
      * <li>if a source column does not exist</li>
@@ -380,6 +445,8 @@ public interface Table extends
      * Produce a new table with the specified columns renamed using the provided function. The renames are simultaneous
      * and unordered, enabling direct swaps between column names. The resulting table retains the original column
      * ordering after applying the specified renames.
+     * <p>
+     * NOTE: Because every column is renamed, no existing column is dropped from the result.
      * <p>
      * {@link IllegalArgumentException} will be thrown:
      * <ul>
@@ -403,8 +470,9 @@ public interface Table extends
 
     /**
      * Produce a new table with the specified columns moved to the leftmost position. Columns can be renamed with the
-     * usual syntax, i.e. {@code "NewColumnName=OldColumnName")}. The renames are simultaneous and unordered, enabling
-     * direct swaps between column names. All other columns are left in their original order.
+     * usual syntax, i.e. {@code "NewColumnName=OldColumnName"}. The renames are simultaneous and unordered, enabling
+     * direct swaps between column names. If a new column name matches an existing column that is not itself moved, that
+     * existing column is dropped from the result. All other columns are left in their original order.
      * <p>
      * {@link IllegalArgumentException} will be thrown:
      * <ul>
@@ -421,8 +489,9 @@ public interface Table extends
 
     /**
      * Produce a new table with the specified columns moved to the rightmost position. Columns can be renamed with the
-     * usual syntax, i.e. {@code "NewColumnName=OldColumnName")}. The renames are simultaneous and unordered, enabling
-     * direct swaps between column names. All other columns are left in their original order.
+     * usual syntax, i.e. {@code "NewColumnName=OldColumnName"}. The renames are simultaneous and unordered, enabling
+     * direct swaps between column names. If a new column name matches an existing column that is not itself moved, that
+     * existing column is dropped from the result. All other columns are left in their original order.
      * <p>
      * {@link IllegalArgumentException} will be thrown:
      * <ul>
@@ -439,10 +508,11 @@ public interface Table extends
 
     /**
      * Produce a new table with the specified columns moved to the specified {@code index}. Column indices begin at 0.
-     * Columns can be renamed with the usual syntax, i.e. {@code "NewColumnName=OldColumnName")}. The renames are
-     * simultaneous and unordered, enabling direct swaps between column names. The resulting table retains the original
-     * column ordering except for the specified columns, which are inserted at the specified index, in the order of
-     * {@code columnsToMove}, after the effects of applying any renames.
+     * Columns can be renamed with the usual syntax, i.e. {@code "NewColumnName=OldColumnName"}. The renames are
+     * simultaneous and unordered, enabling direct swaps between column names. If a new column name matches an existing
+     * column that is not itself moved, that existing column is dropped from the result. The resulting table retains the
+     * original column ordering except for the specified columns, which are inserted at the specified index, in the
+     * order of {@code columnsToMove}, after the effects of applying any renames.
      * <p>
      * {@link IllegalArgumentException} will be thrown:
      * <ul>
@@ -484,7 +554,7 @@ public interface Table extends
      * Provides a head that selects a dynamic number of rows based on a percent.
      *
      * @param percent the fraction of the table to return between [0, 1]. The number of rows will be rounded up. For
-     *        example if there are 3 rows, headPct(50) returns the first two rows. For percent values outside [0, 1],
+     *        example if there are 3 rows, headPct(0.5) returns the first two rows. For percent values outside [0, 1],
      *        the function will throw an exception.
      */
     @ConcurrentMethod
@@ -494,8 +564,8 @@ public interface Table extends
      * Provides a tail that selects a dynamic number of rows based on a percent.
      *
      * @param percent the fraction of the table to return between [0, 1]. The number of rows will be rounded up. For
-     *        example if there are 3 rows, tailPct(50) returns the last two rows. For percent values outside [0, 1], the
-     *        function will throw an exception.
+     *        example if there are 3 rows, tailPct(0.5) returns the last two rows. For percent values outside [0, 1],
+     *        the function will throw an exception.
      */
     @ConcurrentMethod
     Table tailPct(double percent);
@@ -550,10 +620,93 @@ public interface Table extends
      * If this table is a blink table, i.e. it has {@link #BLINK_TABLE_ATTRIBUTE} set to {@code true}, return a child
      * without the attribute, restoring standard semantics for aggregation operations.
      *
+     * <p>
+     * Removing the {@link #BLINK_TABLE_ATTRIBUTE blink attribute} does not change the underlying update pattern of the
+     * table. On each cycle, all existing rows are removed. When used with an aggregation this has the effect of
+     * providing the aggregated values for only this cycle, because aggregating the result table will no longer apply
+     * special blink semantics.
+     * </p>
+     *
+     * <p>
+     * A blink table can be converted to an append-only table with
+     * {@link io.deephaven.engine.table.impl.BlinkTableTools#blinkToAppendOnly(io.deephaven.engine.table.Table)}.
+     * </p>
+     *
+     * <p>
+     * Some aggregations (in particular {@link #groupBy} and {@link #partitionBy} cannot provide the desired blink table
+     * aggregation semantics because doing so would require storing the entire stream of blink updates in memory. If
+     * that behavior is desired, use {@code blinkToAppendOnly}. If on the other hand, you would like to group or
+     * partition only values from the current update, remove the blink attribute with this method.
+     * </p>
+     *
+     * <p>
+     * To add the blink attribute to a table that generates updates consistent with blink semantics, use
+     * {@link #assertBlink()}.
+     * </p>
+     *
      * @return A non-blink child table, or this table if it is not a blink table
      */
     @ConcurrentMethod
     Table removeBlink();
+
+    /**
+     * Returns {@code this} or a child Table with {@link #BLINK_TABLE_ATTRIBUTE} set to {@code true}.
+     *
+     * <p>
+     * This table must already produce an update pattern that conforms to blink semantics. If it produces an update that
+     * does not conform to blink semantics, then the returned table will notify of an error and cease updating.
+     * </p>
+     *
+     * <p>
+     * A static table never removes its rows, so it cannot be a blink table.
+     * </p>
+     *
+     * @return A child table with the blink attribute set, or this table if already a blink table.
+     * @throws IllegalArgumentException if this table is not {@link #isRefreshing() refreshing}
+     */
+    @ConcurrentMethod
+    Table assertBlink();
+
+    /**
+     * Returns {@code this} or a child Table with {@link #ADD_ONLY_TABLE_ATTRIBUTE} set to {@code true}.
+     *
+     * <p>
+     * This table must already produce an update pattern that conforms to add-only semantics. If it produces an update
+     * that does not conform to add-only semantics, then the returned table will notify of an error and cease updating.
+     * </p>
+     *
+     * <p>
+     * If the engine can identify a table as add only, then some query operations may be optimized (for example, a
+     * lastBy operation need only track the current last row per-group rather than all of the rows in a group). In
+     * formulas, the {@code k} variable (for the current row key) can be used safely.
+     * </p>
+     *
+     * @return A child table with the add-only attribute set, or this table if the attribute is already set.
+     */
+    @ConcurrentMethod
+    Table assertAddOnly();
+
+    /**
+     * Returns {@code this} or a child Table with {@link #APPEND_ONLY_TABLE_ATTRIBUTE} set to {@code true}.
+     *
+     * <p>
+     * This table must already produce an update pattern that conforms to append-only semantics. If it produces an
+     * update that does not conform to append-only semantics, then the returned table will notify of an error and cease
+     * updating.
+     * </p>
+     *
+     * <p>
+     * If the engine can identify a table as append only, then some query operations may be optimized (for example, a
+     * lastBy operation need only track the current last row per-group rather than all of the rows in a group). In
+     * formulas, the {@code i} (for the current row position), {@code ii} (for the current row position), and {@code k}
+     * (for the current row key) variables can be used safely.
+     * </p>
+     *
+     *
+     * @return A child table with the append-only attribute set, or this table if the attribute is already set.
+     */
+    @ConcurrentMethod
+    Table assertAppendOnly();
 
     // -----------------------------------------------------------------------------------------------------------------
     // PartitionBy Operations

@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl;
 
@@ -21,9 +21,10 @@ import io.deephaven.chunk.attributes.Values;
 import io.deephaven.configuration.Configuration;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.exceptions.CancellationException;
+import io.deephaven.engine.exceptions.TableAlreadyFailedException;
 import io.deephaven.engine.exceptions.TableInitializationException;
-import io.deephaven.engine.liveness.Liveness;
 import io.deephaven.engine.liveness.LivenessScope;
+import io.deephaven.engine.liveness.LivenessScopeStack;
 import io.deephaven.engine.primitive.iterator.*;
 import io.deephaven.engine.rowset.*;
 import io.deephaven.engine.table.*;
@@ -31,6 +32,7 @@ import io.deephaven.engine.table.hierarchical.RollupTable;
 import io.deephaven.engine.table.hierarchical.TreeTable;
 import io.deephaven.engine.table.impl.MemoizedOperationKey.SelectUpdateViewOrUpdateView.Flavor;
 import io.deephaven.engine.table.impl.by.*;
+import io.deephaven.engine.table.impl.filter.*;
 import io.deephaven.engine.table.impl.hierarchical.RollupTableImpl;
 import io.deephaven.engine.table.impl.hierarchical.TreeTableImpl;
 import io.deephaven.engine.table.impl.indexer.DataIndexer;
@@ -57,12 +59,9 @@ import io.deephaven.engine.updategraph.NotificationQueue;
 import io.deephaven.engine.updategraph.UpdateGraph;
 import io.deephaven.engine.util.IterableUtils;
 import io.deephaven.engine.util.TableTools;
-import io.deephaven.engine.util.systemicmarking.SystemicObject;
-import io.deephaven.engine.util.systemicmarking.SystemicObjectTracker;
 import io.deephaven.internal.log.LoggerFactory;
 import io.deephaven.io.logger.Logger;
 import io.deephaven.util.SafeCloseable;
-import io.deephaven.util.SafeCloseableList;
 import io.deephaven.util.annotations.InternalUseOnly;
 import io.deephaven.util.annotations.ReferentialIntegrity;
 import io.deephaven.util.annotations.TestUseOnly;
@@ -75,8 +74,6 @@ import org.apache.commons.lang3.mutable.MutableObject;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.lang.ref.WeakReference;
-import java.lang.reflect.Array;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -99,8 +96,16 @@ public class QueryTable extends BaseTable<QueryTable> {
 
     public interface Operation<T extends DynamicNode & NotificationStepReceiver> {
 
-        default boolean snapshotNeeded() {
-            return true;
+        /**
+         * Whether this operation must initialize under a snapshot control. By default, that is whenever the parent is
+         * refreshing. An operation with other inputs that may tick, such as a filter over a refreshing set table, needs
+         * one for a static parent as well.
+         *
+         * @param parent The parent table for the operation
+         * @return Whether a snapshot control is needed
+         */
+        default boolean snapshotNeeded(@NotNull final QueryTable parent) {
+            return parent.isRefreshing();
         }
 
         /**
@@ -205,6 +210,17 @@ public class QueryTable extends BaseTable<QueryTable> {
             Configuration.getInstance().getBooleanWithDefault("QueryTable.useDataIndexForWhere", true);
 
     /**
+     * Before using a data index for a where filter, ensure that the index table size is strictly less than this
+     * fraction of the size of the rows remaining to be filtered. If the fraction is at or above this threshold, then
+     * the engine will ignore the index table and filter the rows directly.
+     * <p>
+     * The default, {@code 1 / 16}, uses an index only when the rows to be filtered average more than 16 per index key:
+     * below that, reading and merging a row set per key costs more than matching each row.
+     */
+    public static double DATA_INDEX_FOR_WHERE_THRESHOLD =
+            Configuration.getInstance().getDoubleWithDefault("QueryTable.dataIndexForWhereThreshold", 1.0 / 16);
+
+    /**
      * If the Configuration property "QueryTable.useDataIndexForAggregation" is set to true (default), then permit
      * aggregation to use a data index, when applicable. If false, data indexes are not used even if present.
      */
@@ -218,6 +234,18 @@ public class QueryTable extends BaseTable<QueryTable> {
     public static boolean USE_DATA_INDEX_FOR_JOINS =
             Configuration.getInstance().getBooleanWithDefault("QueryTable.useDataIndexForJoins", true);
 
+    /**
+     * If the Configuration property "QueryTable.useIndirectSortKernels" is set to true (default), then sorts of Object
+     * columns and sorts of multiple columns use generated indirect timsort kernels that compare each column in turn
+     * while permuting only a parallel chunk of positions (the permuted row keys are assembled in a single linear pass
+     * at the end). The single-column kernels are pregenerated; every multi-column shape — any mix of column types, sort
+     * directions, and per-column comparators — is compiled on demand and cached, so multi-column sorts never fall back
+     * to sorting one column at a time. Single-column sorts of primitive types always use the existing direct kernels,
+     * which are faster for them. If false, sorting always uses the existing one-column-at-a-time kernels with run
+     * finding in between.
+     */
+    public static boolean USE_INDIRECT_SORT_KERNELS =
+            Configuration.getInstance().getBooleanWithDefault("QueryTable.useIndirectSortKernels", true);
 
     /**
      * For a static select(), we would prefer to flatten the table to avoid using memory unnecessarily (because the data
@@ -257,6 +285,57 @@ public class QueryTable extends BaseTable<QueryTable> {
             Configuration.getInstance().getIntegerWithDefault("QueryTable.parallelWhereSegments", -1);
 
     /**
+     * Disable the usage of push-down filtering on a merged table.
+     */
+    public static boolean DISABLE_WHERE_PUSHDOWN_MERGED_TABLES =
+            Configuration.getInstance().getBooleanWithDefault("QueryTable.disableWherePushdownMergedTables",
+                    false);
+
+    /**
+     * Disable the usage of parquet row group metadata during push-down filtering.
+     */
+    public static boolean DISABLE_WHERE_PUSHDOWN_PARQUET_ROW_GROUP_METADATA =
+            Configuration.getInstance().getBooleanWithDefault("QueryTable.disableWherePushdownParquetRowGroupMetadata",
+                    false);
+
+    /**
+     * Disable the usage of local data file indexes during push-down filtering.
+     */
+    public static boolean DISABLE_WHERE_PUSHDOWN_DATA_INDEX =
+            Configuration.getInstance().getBooleanWithDefault("QueryTable.disableWherePushdownDataIndex", false);
+
+    /**
+     * Disable the usage of parquet row group dictionaries during push-down filtering.
+     */
+    public static boolean DISABLE_WHERE_PUSHDOWN_DICTIONARY =
+            Configuration.getInstance().getBooleanWithDefault("QueryTable.disableWherePushdownDictionary",
+                    false);
+
+    /**
+     * Before using a dictionary for a where filter, ensure that the dictionary holds fewer entries than this fraction
+     * of the size of the rows remaining to be filtered. If the dictionary is at least that large, then the engine will
+     * ignore the dictionary and filter the rows directly. A dictionary sitting exactly on the fraction is therefore not
+     * used: at the default of 0.25, a 25-entry dictionary over 100 remaining rows is skipped, while a 24-entry one is
+     * read.
+     */
+    public static double DICTIONARY_FOR_WHERE_THRESHOLD =
+            Configuration.getInstance().getDoubleWithDefault("QueryTable.dictionaryForWhereThreshold", 0.25);
+
+    /**
+     * Disable the usage of sorted column regions during push-down filtering.
+     */
+    public static boolean DISABLE_WHERE_PUSHDOWN_SORTED_COLUMN_LOCATION =
+            Configuration.getInstance().getBooleanWithDefault("QueryTable.disableWherePushdownSortedColumn",
+                    false);
+
+    /**
+     * Disable probing an aggregation's hash table during push-down filtering of its single key column.
+     */
+    public static boolean DISABLE_WHERE_PUSHDOWN_AGGREGATION_KEY =
+            Configuration.getInstance().getBooleanWithDefault("QueryTable.disableWherePushdownAggregationKey",
+                    false);
+
+    /**
      * You can choose to enable or disable the column parallel select and update.
      */
     static boolean ENABLE_PARALLEL_SELECT_AND_UPDATE =
@@ -267,6 +346,22 @@ public class QueryTable extends BaseTable<QueryTable> {
      */
     public static long MINIMUM_PARALLEL_SELECT_ROWS =
             Configuration.getInstance().getLongWithDefault("QueryTable.minimumParallelSelectRows", 1L << 22);
+
+    /**
+     * Whether the engine may parallelize sorts at all; when false every sort is processed entirely on the calling
+     * thread, regardless of {@link #MINIMUM_PARALLEL_SORT_ROWS}.
+     */
+    public static boolean PARALLEL_SORT =
+            Configuration.getInstance().getBooleanWithDefault("QueryTable.parallelSort", true);
+
+    /**
+     * The minimum number of rows in a sort for which the engine may parallelize work: filling the values chunks that
+     * feed the sort kernels, sorting segments of the positions with pairwise merges, and gathering the permuted row
+     * keys. Below this, dividing the work into segments costs more than the work itself, so sorts of fewer rows — and
+     * all sorts when the value is zero or negative — are processed entirely on the calling thread.
+     */
+    public static long MINIMUM_PARALLEL_SORT_ROWS =
+            Configuration.getInstance().getLongWithDefault("QueryTable.minimumParallelSortRows", 1L << 20);
 
     /**
      * For unit tests, we do want to force the column parallel select and update at times.
@@ -286,9 +381,36 @@ public class QueryTable extends BaseTable<QueryTable> {
     public static long MINIMUM_PARALLEL_SNAPSHOT_ROWS =
             Configuration.getInstance().getLongWithDefault("QueryTable.minimumParallelSnapshotRows", 1L << 20);
 
-    @VisibleForTesting
-    public static boolean USE_CHUNKED_CROSS_JOIN =
-            Configuration.getInstance().getBooleanWithDefault("QueryTable.chunkedJoin", true);
+    /**
+     * If set to true, then the default behavior of condition filters is to be stateless. Stateless filters are allowed
+     * to be processed in parallel by the engine. Also, enabling this setting allows the engine to push down filters to
+     * the data source when possible, like in case of parquet files.
+     */
+    public static boolean STATELESS_FILTERS_BY_DEFAULT =
+            Configuration.getInstance().getBooleanWithDefault("QueryTable.statelessFiltersByDefault", true);
+
+    /**
+     * If set to true, then the default behavior of formulas is to be stateless. Stateless formulas are allowed to be
+     * processed in parallel by the engine. If set to false, then formulas may not be parallelized within a column. To
+     * make a specific SelectColumn stateful, use {@link SelectColumn#withSerial()}. To make a specific SelectColumn
+     * stateless, use {@link SelectColumn#ofStateless(Selectable)}.
+     */
+    public static boolean STATELESS_SELECT_BY_DEFAULT =
+            Configuration.getInstance().getBooleanWithDefault("QueryTable.statelessSelectByDefault", true);
+
+    /**
+     * If set to true, then stateful SelectColumns form implicit barriers. If set to false, then StatefulSelectColumns
+     * do not form implicit barriers.
+     *
+     * <p>
+     * When stateless selectables are on by default ({@code QueryTable.statelessSelectByDefault=true}), no implicit
+     * barriers are added (i.e., this defaults to false). When stateless columns are off by default
+     * ({@code QueryTable.statelessSelectByDefault=false}), implicit barriers are added (i.e., this defaults to true).
+     * </p>
+     */
+    public static boolean SERIAL_SELECT_IMPLICIT_BARRIERS =
+            Configuration.getInstance().getBooleanWithDefault("QueryTable.serialSelectImplicitBarriers",
+                    !STATELESS_SELECT_BY_DEFAULT);
 
     private static final AtomicReferenceFieldUpdater<QueryTable, ModifiedColumnSet> MODIFIED_COLUMN_SET_UPDATER =
             AtomicReferenceFieldUpdater.newUpdater(QueryTable.class, ModifiedColumnSet.class, "modifiedColumnSet");
@@ -595,14 +717,18 @@ public class QueryTable extends BaseTable<QueryTable> {
                 final Table partitioned = aggBy(Partition.of(CONSTITUENT, !dropKeys), columns);
                 final Set<String> keyColumnNamesSet =
                         Arrays.stream(keyColumnNames).collect(Collectors.toCollection(LinkedHashSet::new));
+                final Set<String> consistentKeyColumns;
                 final TableDefinition constituentDefinition;
                 if (dropKeys) {
                     constituentDefinition = TableDefinition.of(definition.getColumnStream()
                             .filter(cd -> !keyColumnNamesSet.contains(cd.getName())).toArray(ColumnDefinition[]::new));
+                    consistentKeyColumns = Collections.emptySet();
                 } else {
                     constituentDefinition = definition;
+                    consistentKeyColumns = keyColumnNamesSet;
                 }
-                return new PartitionedTableImpl(partitioned, keyColumnNamesSet, true, CONSTITUENT.name(),
+                return new PartitionedTableImpl(partitioned, keyColumnNamesSet, consistentKeyColumns, true,
+                        CONSTITUENT.name(),
                         constituentDefinition, isRefreshing(), false);
             });
         }
@@ -629,13 +755,17 @@ public class QueryTable extends BaseTable<QueryTable> {
             final Set<String> keyColumnNamesSet =
                     Arrays.stream(keyColumnNames).collect(Collectors.toCollection(LinkedHashSet::new));
             final TableDefinition constituentDefinition;
+            final Collection<String> consistentKeyColumns;
             if (partition.includeGroupByColumns()) {
                 constituentDefinition = definition;
+                consistentKeyColumns = keyColumnNamesSet;
             } else {
                 constituentDefinition = TableDefinition.of(definition.getColumnStream()
                         .filter(cd -> !keyColumnNamesSet.contains(cd.getName())).toArray(ColumnDefinition[]::new));
+                consistentKeyColumns = Collections.emptySet();
             }
-            return new PartitionedTableImpl(aggregated, keyColumnNamesSet, true, partition.column().name(),
+            return new PartitionedTableImpl(aggregated, keyColumnNamesSet, consistentKeyColumns, true,
+                    partition.column().name(),
                     constituentDefinition, isRefreshing(), false);
         }
     }
@@ -993,6 +1123,10 @@ public class QueryTable extends BaseTable<QueryTable> {
 
     public static class FilteredTable extends QueryTable implements WhereFilter.RecomputeListener {
         private final QueryTable source;
+        // The where listener is written by the thread that instantiates this table, which may hold no update graph
+        // lock, and read by the update graph thread when a filter requests a recompute. The request methods and
+        // setWhereListener() synchronize on this table so that the update graph thread observes the write. The request
+        // flags are set and consumed (in doRefilter()) on the update graph thread alone, and so need no monitor.
         private boolean refilterMatchedRequested = false;
         private boolean refilterUnmatchedRequested = false;
         private WritableRowSet refilterRequestedRowset = null;
@@ -1007,15 +1141,20 @@ public class QueryTable extends BaseTable<QueryTable> {
         }
 
         @Override
-        public void requestRecompute() {
-            refilterMatchedRequested = refilterUnmatchedRequested = true;
-            Require.neqNull(whereListener, "whereListener").notifyChanges();
+        public String toString() {
+            return "FilteredTable(" + whereListener + ")";
         }
 
         @Override
-        public void requestRecomputeUnmatched() {
+        public synchronized void requestRecompute() {
+            refilterMatchedRequested = refilterUnmatchedRequested = true;
+            notifyWhereListener();
+        }
+
+        @Override
+        public synchronized void requestRecomputeUnmatched() {
             refilterUnmatchedRequested = true;
-            Require.neqNull(whereListener, "whereListener").notifyChanges();
+            notifyWhereListener();
         }
 
         /**
@@ -1023,19 +1162,32 @@ public class QueryTable extends BaseTable<QueryTable> {
          * re-evaluated.
          */
         @Override
-        public void requestRecomputeMatched() {
+        public synchronized void requestRecomputeMatched() {
             refilterMatchedRequested = true;
-            Require.neqNull(whereListener, "whereListener").notifyChanges();
+            notifyWhereListener();
         }
 
         @Override
-        public void requestRecompute(RowSet rowSet) {
+        public synchronized void requestRecompute(RowSet rowSet) {
             if (refilterRequestedRowset == null) {
                 refilterRequestedRowset = rowSet.copy();
             } else {
                 refilterRequestedRowset.insert(rowSet);
             }
-            Require.neqNull(whereListener, "whereListener").notifyChanges();
+            notifyWhereListener();
+        }
+
+        @Override
+        public synchronized void requestFailure(
+                @NotNull final Throwable error,
+                @Nullable final TableListener.Entry sourceEntry) {
+            if (whereListener == null) {
+                // No listener yet, so there is no result to fail; see notifyWhereListener for why dropping is safe.
+                return;
+            }
+            // The listener fails this table exactly once, inside its own notification, where the failure cannot
+            // collide with an update it might otherwise deliver for this step.
+            whereListener.notifyOnUpstreamError(error, sourceEntry);
         }
 
         /**
@@ -1126,7 +1278,7 @@ public class QueryTable extends BaseTable<QueryTable> {
                             previouslyMatched.remove(upstream.added());
                             previouslyMatched.remove(upstream.modified());
                         }
-                        newMapping.insert(previouslyMatched);
+                        newMapping.subsume(previouslyMatched);
                     }
                     completeRefilterUpdate(listener, upstream, update, adds);
                 }, exception -> errorRefilterUpdate(listener, exception, upstream));
@@ -1166,7 +1318,7 @@ public class QueryTable extends BaseTable<QueryTable> {
                     // add back what we previously matched, except for modifications and removals
                     try (final WritableRowSet previouslyMatched = getRowSet().copy()) {
                         previouslyMatched.remove(rowsToFilter);
-                        newMapping.insert(previouslyMatched);
+                        newMapping.subsume(previouslyMatched);
                     }
                     completeRefilterUpdate(listener, upstream, update, adds);
                 }, exception -> errorRefilterUpdate(listener, exception, upstream));
@@ -1193,7 +1345,7 @@ public class QueryTable extends BaseTable<QueryTable> {
                 if (upstream != null) {
                     upstream.shifted().unapply(postShiftRemovals);
                 }
-                update.removed.writableCast().insert(postShiftRemovals);
+                update.removed.writableCast().subsume(postShiftRemovals);
             }
 
             if (upstream == null || upstream.modified().isEmpty()) {
@@ -1226,7 +1378,23 @@ public class QueryTable extends BaseTable<QueryTable> {
             listener.finalizeUpdate(upstream);
         }
 
-        private void setWhereListener(MergedListener whereListener) {
+        /**
+         * Notify the {@link WhereListener} that a refilter has been requested, if there is one yet.
+         * <p>
+         * The where listener is installed only after the initial filter completes, so a filter that requests before
+         * then is dropped. A {@link NotificationAwareDependency} cannot request before then, because it does not begin
+         * following its inputs until this operation's snapshot attempt commits, which is after the listener is
+         * installed. A filter that follows something else, such as a clock, can, and dropping such a request is the
+         * behavior it has always had. Callers hold this table's monitor, which is what makes the listener written by
+         * {@link #setWhereListener} visible here.
+         */
+        private void notifyWhereListener() {
+            if (whereListener != null) {
+                whereListener.notifyChanges();
+            }
+        }
+
+        private synchronized void setWhereListener(MergedListener whereListener) {
             this.whereListener = whereListener;
         }
     }
@@ -1239,56 +1407,48 @@ public class QueryTable extends BaseTable<QueryTable> {
         }
     }
 
-    private void initializeAndPrioritizeFilters(@NotNull final WhereFilter... filters) {
-        final DataIndexer dataIndexer = USE_DATA_INDEX_FOR_WHERE ? DataIndexer.existingOf(rowSet) : null;
-        final int numFilters = filters.length;
-        final BitSet priorityFilterIndexes = new BitSet(numFilters);
-
+    private void initializeFilters(@NotNull final WhereFilter[] filters) {
         final QueryCompilerRequestProcessor.BatchProcessor compilationProcessor = QueryCompilerRequestProcessor.batch();
 
         // Initialize our filters immediately so we can examine the columns they use. Note that filter
         // initialization is safe to invoke repeatedly.
+        final Set<Object> knownBarriers = new HashSet<>();
         for (final WhereFilter filter : filters) {
             filter.init(getDefinition(), compilationProcessor);
-        }
-        compilationProcessor.compile();
 
-        for (int fi = 0; fi < numFilters; ++fi) {
-            final WhereFilter filter = filters[fi];
+            // Add barriers declared by this filter; filters may appear to depend on themselves when examined in
+            // aggregate.
+            final Collection<Object> newBarriers = ExtractBarriers.of(filter);
+            final Optional<Object> dupBarrier = newBarriers.stream().filter(knownBarriers::contains).findFirst();
+            if (dupBarrier.isPresent()) {
+                throw new IllegalArgumentException("Filter Barriers must be unique! Found duplicate: " +
+                        dupBarrier.get());
+            }
+            knownBarriers.addAll(newBarriers);
 
-            // Simple filters against indexed columns get priority
-            if (dataIndexer != null
-                    && !(filter instanceof ReindexingFilter)
-                    && filter.isSimpleFilter()
-                    && DataIndexer.hasDataIndex(this, filter.getColumns().toArray(String[]::new))) {
-                priorityFilterIndexes.set(fi);
+            for (final Object respectedBarrier : ExtractRespectedBarriers.of(filter)) {
+                if (!knownBarriers.contains(respectedBarrier)) {
+                    throw new IllegalArgumentException("Filter " + filter + " respects barrier " + respectedBarrier +
+                            " that is not declared by any filter so far.");
+                }
             }
         }
+        compilationProcessor.compile();
+    }
 
-        if (priorityFilterIndexes.isEmpty()) {
-            return;
+    /**
+     * Create a copy of the array of filters, introducing the declared barriers into the first filter if any are
+     * provided.
+     */
+    private WhereFilter[] cloneFiltersForReindexing(final WhereFilter[] filters,
+            final Collection<Object> declaredBarriers) {
+        if (filters.length == 0 || declaredBarriers.isEmpty()) {
+            return filters;
         }
-
-        // Copy the priority filters to a temporary array
-        final int numPriorityFilters = priorityFilterIndexes.cardinality();
-        final WhereFilter[] priorityFilters = new WhereFilter[numPriorityFilters];
-        // @formatter:off
-        for (int pfi = 0, fi = priorityFilterIndexes.nextSetBit(0);
-             fi >= 0;
-             fi = priorityFilterIndexes.nextSetBit(fi + 1)) {
-            // @formatter:on
-            priorityFilters[pfi++] = filters[fi];
-        }
-        // Move the regular (non-priority) filters to the back of the array
-        // @formatter:off
-        for (int rfi = numFilters - 1, fi = priorityFilterIndexes.previousClearBit(numFilters - 1);
-             fi >= 0;
-             fi = priorityFilterIndexes.previousClearBit(fi - 1)) {
-            // @formatter:on
-            filters[rfi--] = filters[fi];
-        }
-        // Re-add the priority filters at the front of the array
-        System.arraycopy(priorityFilters, 0, filters, 0, numPriorityFilters);
+        final WhereFilter[] toUse = filters.clone();
+        // Force the first filter to declare all the barriers we have already processed.
+        toUse[0] = toUse[0].withDeclaredBarriers(declaredBarriers.toArray());
+        return toUse;
     }
 
     private QueryTable whereInternal(final WhereFilter... filters) {
@@ -1296,97 +1456,163 @@ public class QueryTable extends BaseTable<QueryTable> {
             return (QueryTable) prepareReturnThis();
         }
 
-        final String whereDescription = "where(" + Arrays.toString(filters) + ")";
+        final WhereFilter[] extractedFilters = Arrays.stream(filters)
+                .flatMap(filter -> ExtractInnerConjunctiveFilters.of(filter).stream())
+                .toArray(WhereFilter[]::new);
+
+        final String whereDescription = "where(" + Arrays.toString(extractedFilters) + ")";
         return QueryPerformanceRecorder.withNugget(whereDescription, sizeForInstrumentation(),
                 () -> {
-                    initializeAndPrioritizeFilters(filters);
+                    initializeFilters(extractedFilters);
 
-                    for (int fi = 0; fi < filters.length; ++fi) {
-                        if (!(filters[fi] instanceof ReindexingFilter)) {
-                            continue;
+                    final boolean hasReindexingFilter = Arrays.stream(extractedFilters)
+                            .anyMatch(filter -> !ExtractReindexingFilters.of(filter).isEmpty());
+                    if (hasReindexingFilter) {
+                        // Filters will be processed in subsets of the provided list. Need to track all the
+                        // declared barriers that we have encountered.
+                        final Set<Object> declaredBarriers = new HashSet<>();
+
+                        for (int fi = 0; fi < extractedFilters.length; ++fi) {
+                            final WhereFilter filter = extractedFilters[fi];
+                            final Collection<ReindexingFilter> reindexingFilters = ExtractReindexingFilters.of(filter);
+                            if (reindexingFilters.isEmpty()) {
+                                continue;
+                            }
+                            if (reindexingFilters.size() > 1) {
+                                throw new IllegalStateException(
+                                        "Expected at most one reindexing filter per component filter: " + filter);
+                            }
+                            final ReindexingFilter reindexingFilter = reindexingFilters.iterator().next();
+                            final boolean first = fi == 0;
+                            final boolean last = fi == extractedFilters.length - 1;
+                            if (last && !reindexingFilter.requiresSorting()) {
+                                // If this is the last (or only) filter, we can just run it as normal unless it requires
+                                // sorting.
+                                break;
+                            }
+                            QueryTable result = this;
+                            if (!first) {
+                                final WhereFilter[] subset = Arrays.copyOf(extractedFilters, fi);
+                                final WhereFilter[] toUse = cloneFiltersForReindexing(subset, declaredBarriers);
+                                result = result.whereInternal(toUse);
+                                // collect all the newly declared barriers
+                                for (final WhereFilter priorFilter : subset) {
+                                    declaredBarriers.addAll(ExtractBarriers.of(priorFilter));
+                                }
+                            }
+                            if (reindexingFilter.requiresSorting()) {
+                                result = (QueryTable) result.sort(reindexingFilter.getSortColumns());
+                                if (!result.isFlat()) {
+                                    // The only reindexing filters are ClockFilters; and the SortedClockFilter is the
+                                    // only one that requires sorting. It makes the assumption that sort flattens the
+                                    // table, which is generally true for a historical sort - but if the input was
+                                    // already sorted, we don't create a new table but rather just return a copy of the
+                                    // table with the sorted columns set.
+                                    result = (QueryTable) result.flatten();
+                                }
+                                reindexingFilter.sortingDone();
+                            }
+                            // Execute the current filter (which is or wraps a reindexing filter)
+                            // adding all previous encountered barriers as declared barriers.
+                            if (!declaredBarriers.isEmpty()) {
+                                result = result.whereInternal(filter.withDeclaredBarriers(declaredBarriers.toArray()));
+                            } else {
+                                result = result.whereInternal(filter);
+                            }
+                            // Add the barriers from the current filter.
+                            declaredBarriers.addAll(ExtractBarriers.of(filter));
+                            if (!last) {
+                                final WhereFilter[] subset =
+                                        Arrays.copyOfRange(extractedFilters, fi + 1, extractedFilters.length);
+                                final WhereFilter[] toUse = cloneFiltersForReindexing(subset, declaredBarriers);
+                                result = result.whereInternal(toUse);
+                                // collect all the new barriers that may have been processed
+                                for (final WhereFilter priorFilter : subset) {
+                                    declaredBarriers.addAll(ExtractBarriers.of(priorFilter));
+                                }
+                            }
+                            return result;
                         }
-                        final ReindexingFilter reindexingFilter = (ReindexingFilter) filters[fi];
-                        final boolean first = fi == 0;
-                        final boolean last = fi == filters.length - 1;
-                        if (last && !reindexingFilter.requiresSorting()) {
-                            // If this is the last (or only) filter, we can just run it as normal unless it requires
-                            // sorting.
+                    }
+
+                    boolean hasConstArrayOffsetFilter = false;
+                    for (final WhereFilter filter : extractedFilters) {
+                        if (ExtractShiftedColumnDefinitions.hasAny(filter)) {
+                            hasConstArrayOffsetFilter = true;
                             break;
                         }
-                        QueryTable result = this;
-                        if (!first) {
-                            result = result.whereInternal(Arrays.copyOf(filters, fi));
-                        }
-                        if (reindexingFilter.requiresSorting()) {
-                            result = (QueryTable) result.sort(reindexingFilter.getSortColumns());
-                            reindexingFilter.sortingDone();
-                        }
-                        result = result.whereInternal(reindexingFilter);
-                        if (!last) {
-                            result = result.whereInternal(Arrays.copyOfRange(filters, fi + 1, filters.length));
-                        }
-                        return result;
+                    }
+                    if (hasConstArrayOffsetFilter) {
+                        return (QueryTable) ShiftedColumnsFactory.where(this, Arrays.asList(extractedFilters));
                     }
 
-                    final List<WhereFilter> whereFilters = new LinkedList<>();
-                    final List<io.deephaven.base.Pair<String, Map<Long, List<MatchPair>>>> shiftColPairs =
-                            new LinkedList<>();
-                    for (final WhereFilter filter : filters) {
-                        if (filter instanceof AbstractConditionFilter
-                                && ((AbstractConditionFilter) filter).hasConstantArrayAccess()) {
-                            shiftColPairs.add(((AbstractConditionFilter) filter).getFormulaShiftColPair());
-                        } else {
-                            whereFilters.add(filter);
-                        }
-                    }
-                    if (!shiftColPairs.isEmpty()) {
-                        return (QueryTable) ShiftedColumnsFactory.where(this, shiftColPairs, whereFilters);
-                    }
+                    return memoizeResult(MemoizedOperationKey.filter(extractedFilters), () -> {
+                        try (final SafeCloseable ignored = WhereFilter.beginOperations(this, extractedFilters)) {
+                            // Identify which data indexes we might use during this operation and create a map
+                            // from filter to data index.
+                            final Map<WhereFilter, DataIndex> filterDataIndexMap = USE_DATA_INDEX_FOR_WHERE
+                                    ? WhereListener.extractFilterDataIndexMap(this, extractedFilters)
+                                    : Collections.emptyMap();
+                            // Need to add the data index tables to the dependency list of the snapshot control.
+                            final Collection<NotificationQueue.Dependency> dataIndexDependencies =
+                                    USE_DATA_INDEX_FOR_WHERE
+                                            ? filterDataIndexMap.values().stream()
+                                                    .distinct()
+                                                    .map(di -> (NotificationQueue.Dependency) di.table())
+                                                    .collect(Collectors.toList())
+                                            : List.of();
+                            final NotificationQueue.Dependency[] filterDependencies = Stream.concat(
+                                    dataIndexDependencies.stream(),
+                                    WhereListener.extractDependencies(extractedFilters).stream())
+                                    .toArray(NotificationQueue.Dependency[]::new);
+                            getUpdateGraph(filterDependencies);
 
-                    return memoizeResult(MemoizedOperationKey.filter(filters), () -> {
-                        try (final SafeCloseable ignored = Arrays.stream(filters)
-                                .map(filter -> filter.beginOperation(this)).collect(SafeCloseableList.COLLECTOR)) {
-                            final OperationSnapshotControl snapshotControl = createSnapshotControlIfRefreshing(
-                                    (final BaseTable<?> parent) -> {
-                                        /*
-                                         * Note that the dependencies for instantiation may be different from the
-                                         * dependencies for the WhereListener. Do not refactor to share this array with
-                                         * the WhereListener unless you ensure that this no longer holds, i.e. if
-                                         * MatchFilter starts applying data indexes during update processing.
-                                         */
-                                        final NotificationQueue.Dependency[] filterDependencies =
-                                                WhereListener.extractDependencies(filters)
-                                                        .toArray(NotificationQueue.Dependency[]::new);
-                                        getUpdateGraph(filterDependencies);
-                                        return filterDependencies.length > 0
-                                                ? new OperationSnapshotControlEx(parent, filterDependencies)
-                                                : new OperationSnapshotControl(parent);
-                                    });
+                            // Note that a static source may still need snapshot control, because a filter may have
+                            // refreshing dependencies (e.g. a DynamicWhereFilter with a refreshing set table).
+                            final OperationSnapshotControl snapshotControl =
+                                    isRefreshing() || filterDependencies.length > 0
+                                            ? filterDependencies.length > 0
+                                                    ? new OperationSnapshotControlEx(this, filterDependencies)
+                                                    : new OperationSnapshotControl(this)
+                                            : null;
 
                             final Mutable<QueryTable> result = new MutableObject<>();
                             initializeWithSnapshot("where", snapshotControl,
-                                    (prevRequested, beforeClock) -> {
-                                        final boolean usePrev = prevRequested && isRefreshing();
+                                    (usePrev, beforeClock) -> {
                                         final RowSet rowSetToUse = usePrev ? rowSet.prev() : rowSet;
 
                                         final CompletableFuture<TrackingWritableRowSet> currentMappingFuture =
                                                 new CompletableFuture<>();
                                         final InitialFilterExecution initialFilterExecution =
-                                                new InitialFilterExecution(this, filters, rowSetToUse.copy(), usePrev);
+                                                new InitialFilterExecution(this, extractedFilters, filterDataIndexMap,
+                                                        rowSetToUse.copy(),
+                                                        usePrev);
                                         final TrackingWritableRowSet currentMapping;
                                         initialFilterExecution.scheduleCompletion((adds, mods) -> {
-                                            currentMappingFuture.complete(adds.writableCast().toTracking());
+                                            final TrackingWritableRowSet mapping = adds.writableCast().toTracking();
+                                            if (!currentMappingFuture.complete(mapping)) {
+                                                // an interrupt cancelled the filter, and nothing will use the mapping
+                                                mapping.close();
+                                            }
                                         }, currentMappingFuture::completeExceptionally);
 
                                         try {
-                                            currentMapping = currentMappingFuture.get();
+                                            currentMapping = initialFilterExecution.jobScheduler()
+                                                    .awaitCompletion(currentMappingFuture);
                                         } catch (ExecutionException | InterruptedException e) {
-                                            if (e instanceof InterruptedException) {
-                                                throw new CancellationException("interrupted while filtering");
+                                            if (e instanceof InterruptedException
+                                                    && !currentMappingFuture.cancel(false)
+                                                    && !currentMappingFuture.isCompletedExceptionally()) {
+                                                // the filter finished before the interrupt, which abandons its mapping;
+                                                // a filter still running finds the future cancelled, and closes its own
+                                                currentMappingFuture.join().close();
                                             }
+                                            final Throwable cause = (e instanceof InterruptedException)
+                                                    ? new CancellationException("interrupted while filtering")
+                                                    : e.getCause();
                                             throw new TableInitializationException(whereDescription,
                                                     "an exception occurred while performing the initial filter",
-                                                    e.getCause());
+                                                    cause);
                                         } finally {
                                             // account for work done in alternative threads
                                             final BasePerformanceEntry basePerformanceEntry =
@@ -1400,11 +1626,11 @@ public class QueryTable extends BaseTable<QueryTable> {
 
                                         final FilteredTable filteredTable = new FilteredTable(currentMapping, this);
 
-                                        for (final WhereFilter filter : filters) {
+                                        for (final WhereFilter filter : extractedFilters) {
                                             filter.setRecomputeListener(filteredTable);
                                         }
                                         final boolean refreshingFilters =
-                                                Arrays.stream(filters).anyMatch(WhereFilter::isRefreshing);
+                                                Arrays.stream(extractedFilters).anyMatch(WhereFilter::isRefreshing);
                                         copyAttributes(filteredTable, CopyAttributeOperation.Filter);
                                         // as long as filters do not change, we can propagate add-only/append-only attrs
                                         if (!refreshingFilters) {
@@ -1417,18 +1643,30 @@ public class QueryTable extends BaseTable<QueryTable> {
                                         }
 
                                         if (snapshotControl != null) {
-                                            final ListenerRecorder recorder = new ListenerRecorder(
-                                                    whereDescription, QueryTable.this,
-                                                    filteredTable);
-                                            final WhereListener whereListener = new WhereListener(
-                                                    log, this, recorder, filteredTable, filters);
-                                            filteredTable.setWhereListener(whereListener);
-                                            recorder.setMergedListener(whereListener);
-                                            snapshotControl.setListenerAndResult(recorder, filteredTable);
-                                            filteredTable.addParentReference(whereListener);
+                                            if (!isRefreshing()) {
+                                                // Static source, but had dependencies requiring snapshot control.
+                                                if (refreshingFilters) {
+                                                    final WhereListener whereListener = new WhereListener(
+                                                            log, this, null, filteredTable, extractedFilters);
+                                                    filteredTable.setWhereListener(whereListener);
+                                                    filteredTable.addParentReference(whereListener);
+                                                }
+                                                snapshotControl.setListenerAndResult(null, filteredTable);
+                                            } else {
+                                                // Refreshing source, possibly refreshing filters with dependencies.
+                                                final ListenerRecorder recorder = new ListenerRecorder(whereDescription,
+                                                        QueryTable.this, filteredTable);
+                                                final WhereListener whereListener = new WhereListener(
+                                                        log, this, recorder, filteredTable, extractedFilters);
+                                                filteredTable.setWhereListener(whereListener);
+                                                recorder.setMergedListener(whereListener);
+                                                snapshotControl.setListenerAndResult(recorder, filteredTable);
+                                                filteredTable.addParentReference(whereListener);
+                                            }
                                         } else if (refreshingFilters) {
+                                            // Refreshing filters, but a static table.
                                             final WhereListener whereListener = new WhereListener(
-                                                    log, this, null, filteredTable, filters);
+                                                    log, this, null, filteredTable, extractedFilters);
                                             filteredTable.setWhereListener(whereListener);
                                             filteredTable.addParentReference(whereListener);
                                         }
@@ -1462,32 +1700,17 @@ public class QueryTable extends BaseTable<QueryTable> {
         return QueryPerformanceRecorder.withNugget(
                 "whereIn(rightTable, " + inclusion + ", " + matchString(columnsToMatch) + ")",
                 sizeForInstrumentation(), () -> {
-                    checkInitiateOperation(rightTable);
-
-                    final Table distinctValues;
-                    final boolean setRefreshing = rightTable.isRefreshing();
-
-                    final String[] columnNames = MatchPair.getRightColumns(columnsToMatch);
-                    final DataIndex rightIndex = DataIndexer.getDataIndex(rightTable, columnNames);
-                    if (rightIndex != null) {
-                        // We have a distinct index table, let's use it.
-                        distinctValues = rightIndex.table();
-                    } else if (setRefreshing) {
-                        distinctValues = rightTable.selectDistinct(MatchPair.getRightColumns(columnsToMatch));
-                    } else {
-                        distinctValues = rightTable;
-                    }
-
-                    final DynamicWhereFilter dynamicWhereFilter =
-                            new DynamicWhereFilter((QueryTable) distinctValues, inclusion, columnsToMatch);
-                    final Table where = whereInternal(dynamicWhereFilter);
-                    if (distinctValues.isRefreshing()) {
-                        where.addParentReference(distinctValues);
-                    }
-                    if (dynamicWhereFilter.isRefreshing()) {
-                        where.addParentReference(dynamicWhereFilter);
-                    }
-                    return where;
+                    // The filter derives its own set table from rightTable, and manages it. Reachability, liveness
+                    // and dependent-satisfaction of the actual set table are therefore imposed by the filter, which
+                    // the result reaches through its WhereListener, so no parent reference is needed here. Note that
+                    // a reference to rightTable would in any case be the wrong table to retain, since the set table
+                    // actually used may be a data index table or a selectDistinct of it.
+                    // The filter listens to its set table before the where begins; an enclosed scope releases the
+                    // filter, and that listener, when the where fails.
+                    return LivenessScopeStack.computeEnclosed(
+                            () -> whereInternal(new DynamicWhereFilter(rightTable, inclusion, columnsToMatch)),
+                            rightTable.isRefreshing(),
+                            Table::isRefreshing);
                 });
     }
 
@@ -1508,15 +1731,36 @@ public class QueryTable extends BaseTable<QueryTable> {
         }
     }
 
+    /**
+     * Equivalent to {@code setFlat(false)}, for callers that are working with current values.
+     */
     public void setFlat() {
+        setFlat(false);
+    }
+
+    /**
+     * Mark this table as flat, meaning that its {@link #getRowSet() row set} is contiguous from zero now, and will
+     * remain so after every update it propagates.
+     *
+     * @param usePrev Whether to verify flatness against the {@link TrackingRowSet#prev() previous} row set rather than
+     *        the current one. Callers running inside a snapshot attempt that has not been validated must pass the
+     *        {@code usePrev} they were given, since the current row set may be under concurrent mutation.
+     * @see ConstructSnapshot#failIfConcurrentAttemptInconsistent()
+     */
+    public void setFlat(final boolean usePrev) {
+        final RowSet rowSetToCheck = usePrev ? rowSet.prev() : rowSet;
+        // RowSet.isFlat() makes several independent reads of a backing structure that mutations swap wholesale, so a
+        // refresh interleaved with those reads can produce a spurious false. Sample it first, then fail the enclosing
+        // concurrent snapshot attempt if the clock moved: that is the only way such an interleaving can occur, and
+        // checking it in the other order would leave the same window open.
+        final boolean rowSetIsFlat = rowSetToCheck.isFlat();
+        ConstructSnapshot.failIfConcurrentAttemptInconsistent();
+        Assert.assertion(rowSetIsFlat, "rowSet.isFlat()", rowSetToCheck, "rowSet");
         flat = true;
     }
 
     @Override
     public boolean isFlat() {
-        if (flat) {
-            Assert.assertion(rowSet.isFlat(), "rowSet.isFlat()", rowSet, "rowSet");
-        }
         return flat;
     }
 
@@ -1577,7 +1821,10 @@ public class QueryTable extends BaseTable<QueryTable> {
                     checkInitiateOperation();
                     final SelectAndViewAnalyzer.Mode mode;
                     if (isRefreshing()) {
-                        if (!isFlat() && ((flavor == Flavor.Update && USE_REDIRECTED_COLUMNS_FOR_UPDATE)
+                        if (!isFlat() && isAppendOnly()) {
+                            // rows of an append-only table never change position, so the result is stored densely
+                            mode = SelectAndViewAnalyzer.Mode.SELECT_REDIRECTED_POSITIONAL;
+                        } else if (!isFlat() && ((flavor == Flavor.Update && USE_REDIRECTED_COLUMNS_FOR_UPDATE)
                                 || (flavor == Flavor.Select && USE_REDIRECTED_COLUMNS_FOR_SELECT))) {
                             mode = SelectAndViewAnalyzer.Mode.SELECT_REDIRECTED_REFRESHING;
                         } else {
@@ -1585,7 +1832,7 @@ public class QueryTable extends BaseTable<QueryTable> {
                         }
                     } else {
                         if (flavor == Flavor.Update && exceedsMaximumStaticSelectOverhead()) {
-                            mode = SelectAndViewAnalyzer.Mode.SELECT_REDIRECTED_STATIC;
+                            mode = SelectAndViewAnalyzer.Mode.SELECT_REDIRECTED_POSITIONAL;
                         } else {
                             mode = SelectAndViewAnalyzer.Mode.SELECT_STATIC;
                         }
@@ -1607,7 +1854,7 @@ public class QueryTable extends BaseTable<QueryTable> {
                     final JobScheduler jobScheduler;
                     if ((QueryTable.FORCE_PARALLEL_SELECT_AND_UPDATE || QueryTable.ENABLE_PARALLEL_SELECT_AND_UPDATE)
                             && ExecutionContext.getContext().getOperationInitializer().canParallelize()
-                            && analyzer.allowCrossColumnParallelization()) {
+                            && analyzer.anyParallelColumns()) {
                         jobScheduler = new OperationInitializerJobScheduler();
                     } else {
                         jobScheduler = new ImmediateJobScheduler();
@@ -1618,26 +1865,37 @@ public class QueryTable extends BaseTable<QueryTable> {
                     try (final SafeCloseable ignored1 = liveResultCapture != null ? liveResultCapture::release : null) {
                         try (final RowSet emptyRowSet = RowSetFactory.empty();
                                 final SelectAndViewAnalyzer.UpdateHelper updateHelper =
-                                        new SelectAndViewAnalyzer.UpdateHelper(emptyRowSet, fakeUpdate)) {
+                                        new SelectAndViewAnalyzer.UpdateHelper(rowSet, fakeUpdate)) {
 
+                            // rethrown once the wait below has finished the jobs the analyzer submitted before it
+                            // threw
+                            Error applyError = null;
                             try {
-                                analyzer.applyUpdate(
-                                        fakeUpdate, emptyRowSet, updateHelper, jobScheduler, liveResultCapture,
-                                        () -> waitForResult.complete(null),
-                                        waitForResult::completeExceptionally);
-                            } catch (Exception e) {
-                                waitForResult.completeExceptionally(e);
-                            }
+                                try {
+                                    analyzer.applyUpdate(
+                                            fakeUpdate, emptyRowSet, updateHelper, jobScheduler, liveResultCapture,
+                                            () -> waitForResult.complete(null),
+                                            waitForResult::completeExceptionally);
+                                } catch (Exception e) {
+                                    waitForResult.completeExceptionally(e);
+                                } catch (Error e) {
+                                    applyError = e;
+                                    waitForResult.completeExceptionally(e);
+                                }
 
-                            try {
-                                waitForResult.get();
+                                jobScheduler.awaitCompletion(waitForResult);
                             } catch (InterruptedException e) {
                                 throw new CancellationException("interrupted while computing select or update");
                             } catch (ExecutionException e) {
+                                if (applyError != null) {
+                                    throw applyError;
+                                }
                                 throw new TableInitializationException(updateDescription,
                                         "an exception occurred while performing the initial select or update",
                                         e.getCause());
                             } finally {
+                                // On an operation initializer this waits for every job the analyzer submitted, so none
+                                // still uses updateHelper or emptyRowSet when they close, even if applyUpdate threw.
                                 final BasePerformanceEntry baseEntry = jobScheduler.getAccumulatedPerformance();
                                 if (baseEntry != null) {
                                     QueryPerformanceRecorder.getInstance().getEnclosingNugget().accumulate(baseEntry);
@@ -1645,11 +1903,18 @@ public class QueryTable extends BaseTable<QueryTable> {
                             }
                         }
 
-                        final TrackingRowSet resultRowSet = analyzer.flatResult() && !rowSet.isFlat()
-                                ? RowSetFactory.flat(rowSet.size()).toTracking()
-                                : rowSet;
-                        resultTable = new QueryTable(resultRowSet, analyzerContext.getPublishedColumnSources());
+                        // a refreshing flat result grows its own row set, as the parent's may not stay contiguous
+                        final TrackingRowSet resultRowSet =
+                                analyzer.flatResult() && (isRefreshing() || !rowSet.isFlat())
+                                        ? analyzerContext.getFlatResultRowSet()
+                                        : rowSet;
+                        final Map<String, ColumnSource<?>> newMap = analyzerContext.getPublishedColumnSources();
+                        final TableDefinition resultDef = TableDefinition.inferFrom(this, newMap);
+                        resultTable = new QueryTable(resultDef, resultRowSet, newMap);
                         if (liveResultCapture != null) {
+                            if (analyzer.flatResult()) {
+                                resultTable.setFlat();
+                            }
                             analyzer.startTrackingPrev();
                             final Map<String, String[]> effects = analyzerContext.calcEffects();
                             final SelectOrUpdateListener soul = new SelectOrUpdateListener(
@@ -1664,7 +1929,7 @@ public class QueryTable extends BaseTable<QueryTable> {
                             propagateDataIndexes(processedColumns, resultTable);
                         }
                     }
-                    propagateFlatness(resultTable);
+                    propagateFlatness(resultTable, false);
                     copySortableColumns(resultTable, processedColumns);
                     if (publishTheseSources) {
                         maybeCopyColumnDescriptions(resultTable, processedColumns);
@@ -1705,11 +1970,10 @@ public class QueryTable extends BaseTable<QueryTable> {
 
         final Set<ColumnSource<?>> usedOutputColumns = new HashSet<>();
 
-        // Maintain a list of unique old to new mappings.
-        // NOTE: this is complex because select() may return multiple aliases for the same source column. Until/unless
-        // we have a guarantee that only a single alias is created, we must create a new data index for each alias and
-        // this requires generating all unique mappings for these columns.
-        final List<Map<ColumnSource<?>, ColumnSource<?>>> oldToNewMaps = new ArrayList<>();
+        // Map each indexed source to every result source that copies the indexed source.
+        // NOTE: select() may return multiple aliases for the same source column. Until/unless select() guarantees that
+        // only a single alias is created, each alias needs a new data index.
+        final Map<ColumnSource<?>, List<ColumnSource<?>>> oldToNewSources = new IdentityHashMap<>();
 
         for (SelectColumn selectColumn : selectColumns) {
             if (selectColumn instanceof SwitchColumn) {
@@ -1738,49 +2002,44 @@ public class QueryTable extends BaseTable<QueryTable> {
                 continue;
             }
 
-            if (oldToNewMaps.isEmpty()) {
-                oldToNewMaps.add(new HashMap<>());
-            }
-
-            // Map original source to the new source.
-            final Map<ColumnSource<?>, ColumnSource<?>> firstMap = oldToNewMaps.get(0);
-            if (firstMap.containsKey(originalSource)) {
-                // We have a collision, which means our mapping won't be unique. We need to clone
-                // conflicting mappings with a new map containing our updated target.
-                final ColumnSource<?> previousResultSource = firstMap.get(originalSource);
-                final List<Map<ColumnSource<?>, ColumnSource<?>>> newMaps = new ArrayList<>();
-                oldToNewMaps.stream()
-                        .filter(map -> map.get(originalSource) == previousResultSource)
-                        .forEach(map -> {
-                            final Map<ColumnSource<?>, ColumnSource<?>> newMap = new HashMap<>(map);
-                            newMap.put(originalSource, resultSource);
-                            newMaps.add(newMap);
-                        });
-                oldToNewMaps.addAll(newMaps);
-            } else {
-                oldToNewMaps.forEach(map -> map.put(originalSource, resultSource));
-            }
+            oldToNewSources.computeIfAbsent(originalSource, k -> new ArrayList<>()).add(resultSource);
         }
 
-        if (oldToNewMaps.isEmpty()) {
+        if (oldToNewSources.isEmpty()) {
             return;
         }
 
         // Add new DataIndex entries to the DataIndexer with the remapped column sources.
         for (final DataIndex dataIndex : dataIndexes) {
-            // Create a new data index for each unique mapping.
-            oldToNewMaps.forEach(map -> {
-                if (Collections.disjoint(dataIndex.keyColumnNamesByIndexedColumn().keySet(), map.keySet())) {
-                    // The index contains no remapped original sources, no work needed.
-                    return;
+            // Make one old to new mapping per combination of result sources for this index's own key columns. A
+            // mapping that also covered other columns would make the same remapped index more than once whenever those
+            // columns have several aliases, since a remapped index ignores the mappings for every other column.
+            List<Map<ColumnSource<?>, ColumnSource<?>>> oldToNewMaps = List.of(Map.of());
+            for (final ColumnSource<?> keySource : dataIndex.keyColumnNamesByIndexedColumn().keySet()) {
+                final List<ColumnSource<?>> newSources = oldToNewSources.get(keySource);
+                if (newSources == null) {
+                    // This key column was not remapped, so the remapped index keeps the original source.
+                    continue;
                 }
+                final List<Map<ColumnSource<?>, ColumnSource<?>>> expandedMaps =
+                        new ArrayList<>(oldToNewMaps.size() * newSources.size());
+                for (final Map<ColumnSource<?>, ColumnSource<?>> map : oldToNewMaps) {
+                    for (final ColumnSource<?> newSource : newSources) {
+                        final Map<ColumnSource<?>, ColumnSource<?>> expandedMap = new IdentityHashMap<>(map);
+                        expandedMap.put(keySource, newSource);
+                        expandedMaps.add(expandedMap);
+                    }
+                }
+                oldToNewMaps = expandedMaps;
+            }
 
-                // Create a new DataIndex using the new column sources as keys.
-                final DataIndex remappedIndex = dataIndex.remapKeyColumns(map);
+            if (oldToNewMaps.get(0).isEmpty()) {
+                // The index contains no remapped original sources, no work needed.
+                continue;
+            }
 
-                // Add the new index to the DataIndexer.
-                dataIndexer.addDataIndex(remappedIndex);
-            });
+            // Create a new data index for each unique mapping, using the new column sources as keys.
+            oldToNewMaps.forEach(map -> dataIndexer.addDataIndex(dataIndex.remapKeyColumns(map)));
         }
     }
 
@@ -1813,6 +2072,10 @@ public class QueryTable extends BaseTable<QueryTable> {
         // Assuming that the description is human-readable, we make it once here and use it twice.
         final String updateDescription = humanReadablePrefix + '(' + selectColumnString(viewColumns) + ')';
 
+        if (Arrays.stream(viewColumns).anyMatch(vc -> vc.respectedBarriers() != null)) {
+            throw new IllegalArgumentException("view and updateView cannot respect barriers");
+        }
+
         return memoizeResult(MemoizedOperationKey.selectUpdateViewOrUpdateView(viewColumns, flavor),
                 () -> QueryPerformanceRecorder.withNugget(
                         updateDescription, sizeForInstrumentation(), () -> {
@@ -1828,8 +2091,23 @@ public class QueryTable extends BaseTable<QueryTable> {
                                                 publishTheseSources, true, viewColumns);
                                 final SelectColumn[] processedViewColumns = analyzerContext.getProcessedColumns()
                                         .toArray(SelectColumn[]::new);
-                                QueryTable queryTable = new QueryTable(
-                                        rowSet, analyzerContext.getPublishedColumnSources());
+
+                                if (STATELESS_SELECT_BY_DEFAULT) {
+                                    // An updateView can fetch things in any order; therefore we cannot allow it to be
+                                    // stateful. That said, we cannot check this if stateful is the default, because
+                                    // it will break too much user code.
+                                    if (Arrays.stream(processedViewColumns)
+                                            .anyMatch(Predicate.not(SelectColumn::isStateless))) {
+                                        throw new IllegalArgumentException(
+                                                "A stateful column cannot safely be used in a view or updateView.");
+                                    }
+                                }
+
+                                final Map<String, ColumnSource<?>> resultMap =
+                                        analyzerContext.getPublishedColumnSources();
+                                final TableDefinition tableDef = TableDefinition.inferFrom(this,
+                                        analyzerContext.getPublishedColumnSources());
+                                QueryTable queryTable = new QueryTable(tableDef, rowSet, resultMap);
                                 if (sc != null) {
                                     final Map<String, String[]> effects = analyzerContext.calcEffects();
                                     final TableUpdateListener listener =
@@ -1837,7 +2115,7 @@ public class QueryTable extends BaseTable<QueryTable> {
                                     sc.setListenerAndResult(listener, queryTable);
                                 }
 
-                                propagateFlatness(queryTable);
+                                propagateFlatness(queryTable, usePrev);
 
                                 copyAttributes(queryTable,
                                         flavor == Flavor.UpdateView ? CopyAttributeOperation.UpdateView
@@ -1852,6 +2130,12 @@ public class QueryTable extends BaseTable<QueryTable> {
                                         flavor == Flavor.UpdateView
                                                 ? SelectAndViewAnalyzer.UpdateFlavor.UpdateView
                                                 : SelectAndViewAnalyzer.UpdateFlavor.View;
+                                // We set the notification step to our (i.e. the parent of queryTable) step; because
+                                // the applyShiftsAndRemainingColumns does downstream operations on queryTable. The
+                                // snapshot completion normally does this, but if we don't set it, then those operations
+                                // initialize with an incorrect step. If the step ends up being wrong, we're going to
+                                // be inconsistent and throw the result away anyway.
+                                queryTable.setLastNotificationStep(getLastNotificationStep());
                                 queryTable = analyzerContext.applyShiftsAndRemainingColumns(
                                         this, queryTable, updateFlavor);
 
@@ -1918,13 +2202,15 @@ public class QueryTable extends BaseTable<QueryTable> {
                                         this, SelectAndViewAnalyzer.Mode.VIEW_LAZY, true, true, selectColumns);
                         final SelectColumn[] processedColumns = analyzerContext.getProcessedColumns()
                                 .toArray(SelectColumn[]::new);
-                        final QueryTable result = new QueryTable(
-                                rowSet, analyzerContext.getPublishedColumnSources());
+
+                        final Map<String, ColumnSource<?>> newMap = analyzerContext.getPublishedColumnSources();
+                        final TableDefinition resultDef = TableDefinition.inferFrom(this, newMap);
+                        final QueryTable result = new QueryTable(resultDef, rowSet, newMap);
                         if (isRefreshing()) {
                             addUpdateListener(new ListenerImpl(
                                     "lazyUpdate(" + Arrays.deepToString(processedColumns) + ')', this, result));
                         }
-                        propagateFlatness(result);
+                        propagateFlatness(result, false);
                         copyAttributes(result, CopyAttributeOperation.UpdateView);
                         copySortableColumns(result, processedColumns);
                         maybeCopyColumnDescriptions(result, processedColumns);
@@ -1955,8 +2241,9 @@ public class QueryTable extends BaseTable<QueryTable> {
                                 createSnapshotControlIfRefreshing(OperationSnapshotControl::new);
 
                         initializeWithSnapshot("dropColumns", snapshotControl, (usePrev, beforeClockValue) -> {
-                            final QueryTable resultTable = new QueryTable(rowSet, newColumns);
-                            propagateFlatness(resultTable);
+                            final TableDefinition resultDef = TableDefinition.inferFrom(this, newColumns);
+                            final QueryTable resultTable = new QueryTable(resultDef, rowSet, newColumns);
+                            propagateFlatness(resultTable, usePrev);
 
                             copyAttributes(resultTable, CopyAttributeOperation.DropColumns);
                             copySortableColumns(resultTable,
@@ -2020,57 +2307,34 @@ public class QueryTable extends BaseTable<QueryTable> {
                         return prepareReturnThis();
                     }
 
-                    Set<String> notFound = null;
-                    Set<String> duplicateSource = null;
-                    Set<String> duplicateDest = null;
+                    // Ensure we have no conflicts during the rename.
+                    final Map<String, String> pairLookup =
+                            RenameColumnHelper.createLookupAndValidate(definition, pairs);
+                    final Set<String> newNames = RenameColumnHelper.getNewColumns(pairs);
+                    final Set<String> maskedNames = RenameColumnHelper.getMaskedColumns(definition, pairs);
 
-                    final Set<ColumnName> newNames = new HashSet<>();
-                    final Map<ColumnName, ColumnName> pairLookup = new LinkedHashMap<>();
-                    for (final Pair pair : pairs) {
-                        if (!columns.containsKey(pair.input().name())) {
-                            (notFound == null ? notFound = new LinkedHashSet<>() : notFound)
-                                    .add(pair.input().name());
-                        }
-                        if (pairLookup.put(pair.input(), pair.output()) != null) {
-                            (duplicateSource == null ? duplicateSource = new LinkedHashSet<>(1) : duplicateSource)
-                                    .add(pair.input().name());
-                        }
-                        if (!newNames.add(pair.output())) {
-                            (duplicateDest == null ? duplicateDest = new LinkedHashSet<>() : duplicateDest)
-                                    .add(pair.output().name());
-                        }
-                    }
-
-                    // if we accumulated any errors, build one mega error message and throw it
-                    if (notFound != null || duplicateSource != null || duplicateDest != null) {
-                        throw new IllegalArgumentException(Stream.of(
-                                notFound == null ? null : "Column(s) not found: " + String.join(", ", notFound),
-                                duplicateSource == null ? null
-                                        : "Duplicate source column(s): " + String.join(", ", duplicateSource),
-                                duplicateDest == null ? null
-                                        : "Duplicate destination column(s): " + String.join(", ", duplicateDest))
-                                .filter(Objects::nonNull).collect(Collectors.joining("\n")));
-                    }
+                    // How many columns are removed (masked and not replaced) from the table?
+                    final int removedCount = (int) maskedNames.stream().filter(n -> !pairLookup.containsKey(n)).count();
 
                     final MutableInt mcsPairIdx = new MutableInt();
-                    final Pair[] modifiedColumnSetPairs = new Pair[columns.size()];
+                    final Pair[] modifiedColumnSetPairs = new Pair[columns.size() - removedCount];
                     final Map<String, ColumnSource<?>> newColumns = new LinkedHashMap<>();
 
                     final Runnable moveColumns = () -> {
-                        for (final Map.Entry<ColumnName, ColumnName> rename : pairLookup.entrySet()) {
-                            final ColumnName oldName = rename.getKey();
-                            final ColumnName newName = rename.getValue();
-                            final ColumnSource<?> columnSource = columns.get(oldName.name());
-                            newColumns.put(newName.name(), columnSource);
+                        for (final Map.Entry<String, String> rename : pairLookup.entrySet()) {
+                            final String oldName = rename.getKey();
+                            final String newName = rename.getValue();
+                            final ColumnSource<?> columnSource = columns.get(oldName);
+                            newColumns.put(newName, columnSource);
                             modifiedColumnSetPairs[mcsPairIdx.getAndIncrement()] =
-                                    Pair.of(newName, oldName);
+                                    Pair.of(ColumnName.of(newName), ColumnName.of(oldName));
                         }
                     };
 
                     for (final Map.Entry<String, ? extends ColumnSource<?>> entry : columns.entrySet()) {
-                        final ColumnName oldName = ColumnName.of(entry.getKey());
+                        final String oldName = entry.getKey();
                         final ColumnSource<?> columnSource = entry.getValue();
-                        ColumnName newName = pairLookup.get(oldName);
+                        String newName = pairLookup.get(oldName);
                         if (newName == null) {
                             if (newNames.contains(oldName)) {
                                 // this column is being replaced by a rename
@@ -2087,8 +2351,8 @@ public class QueryTable extends BaseTable<QueryTable> {
                         }
 
                         modifiedColumnSetPairs[mcsPairIdx.getAndIncrement()] =
-                                Pair.of(newName, oldName);
-                        newColumns.put(newName.name(), columnSource);
+                                Pair.of(ColumnName.of(newName), ColumnName.of(oldName));
+                        newColumns.put(newName, columnSource);
                     }
 
                     if (mcsPairIdx.get() <= movePosition) {
@@ -2100,8 +2364,9 @@ public class QueryTable extends BaseTable<QueryTable> {
                     final OperationSnapshotControl snapshotControl =
                             createSnapshotControlIfRefreshing(OperationSnapshotControl::new);
                     initializeWithSnapshot("renameColumns", snapshotControl, (usePrev, beforeClockValue) -> {
-                        final QueryTable resultTable = new QueryTable(rowSet, newColumns);
-                        propagateFlatness(resultTable);
+                        final TableDefinition resultDef = TableDefinition.inferFrom(this, newColumns);
+                        final QueryTable resultTable = new QueryTable(resultDef, rowSet, newColumns);
+                        propagateFlatness(resultTable, usePrev);
 
                         copyAttributes(resultTable, CopyAttributeOperation.RenameColumns);
                         copySortableColumns(resultTable, pairs);
@@ -2190,9 +2455,12 @@ public class QueryTable extends BaseTable<QueryTable> {
             return QueryPerformanceRecorder.withNugget(
                     "raj(" + "rightTable, " + matchString(columnsToMatch) + ", " + joinRule + ", "
                             + matchString(columnsToAdd) + ")",
-                    () -> ajInternal(rightTableCoalesced.reverse(), columnsToMatch, columnsToAdd,
-                            SortingOrder.Descending,
-                            joinRule));
+                    // an enclosed scope releases the reversed right table, and its listener, when the join fails
+                    () -> LivenessScopeStack.computeEnclosed(
+                            () -> ajInternal(rightTableCoalesced.reverse(), columnsToMatch, columnsToAdd,
+                                    SortingOrder.Descending, joinRule),
+                            rightTableCoalesced.isRefreshing(),
+                            Table::isRefreshing));
         }
     }
 
@@ -2211,15 +2479,37 @@ public class QueryTable extends BaseTable<QueryTable> {
                 revisedAdded.add(new MatchPair(matchPair.rightColumn, matchPair.rightColumn));
             }
         }
+        // Naming a match column under its own name in columnsToAdd is an explicit request for that output, so the
+        // automatically added entry belongs to it and an alias cannot take it over. Collected up front so that the
+        // result does not depend on the order the two appear in.
+        final Set<String> explicitOriginals = new HashSet<>();
+        for (MatchPair matchPair : columnsToAdd) {
+            if (matchPair.leftColumn.equals(matchPair.rightColumn)) {
+                explicitOriginals.add(matchPair.rightColumn);
+            }
+        }
         for (MatchPair matchPair : columnsToAdd) {
             if (!addedColumns.contains(matchPair.rightColumn)) {
                 revisedAdded.add(matchPair);
             } else if (!matchPair.leftColumn.equals(matchPair.rightColumn)) {
-                for (int ii = 0; ii < revisedAdded.size(); ii++) {
-                    final MatchPair pair = revisedAdded.get(ii);
-                    if (pair.rightColumn.equals(matchPair.rightColumn)) {
-                        revisedAdded.set(ii, matchPair);
+                // A match column is added to the result under its own name. The first alias renames that
+                // automatically added entry unless the caller also asked for the column under its own name; each
+                // further alias of the same right column is an additional output column.
+                int automaticIndex = -1;
+                if (!explicitOriginals.contains(matchPair.rightColumn)) {
+                    for (int ii = 0; ii < revisedAdded.size(); ii++) {
+                        final MatchPair pair = revisedAdded.get(ii);
+                        if (pair.rightColumn.equals(matchPair.rightColumn)
+                                && pair.leftColumn.equals(pair.rightColumn)) {
+                            automaticIndex = ii;
+                            break;
+                        }
                     }
+                }
+                if (automaticIndex >= 0) {
+                    revisedAdded.set(automaticIndex, matchPair);
+                } else {
+                    revisedAdded.add(matchPair);
                 }
             }
         }
@@ -2272,7 +2562,8 @@ public class QueryTable extends BaseTable<QueryTable> {
                 joinType);
     }
 
-    private Table naturalJoinImpl(
+    @VisibleForTesting
+    Table naturalJoinImpl(
             final Table rightTable,
             final MatchPair[] columnsToMatch,
             final MatchPair[] columnsToAdd,
@@ -2297,7 +2588,8 @@ public class QueryTable extends BaseTable<QueryTable> {
         return NaturalJoinHelper.naturalJoin(this, rightTableCoalesced, columnsToMatch, columnsToAdd, joinType);
     }
 
-    private MatchPair[] createColumnsToAddIfMissing(Table rightTable, MatchPair[] columnsToMatch,
+    @VisibleForTesting
+    static MatchPair[] createColumnsToAddIfMissing(Table rightTable, MatchPair[] columnsToMatch,
             MatchPair[] columnsToAdd) {
         if (columnsToAdd.length == 0) {
             final Set<String> matchColumns = Arrays.stream(columnsToMatch).map(matchPair -> matchPair.leftColumn)
@@ -2355,62 +2647,12 @@ public class QueryTable extends BaseTable<QueryTable> {
         final MatchPair[] realColumnsToAdd =
                 createColumnsToAddIfMissing(rightTableCandidate, columnsToMatch, columnsToAdd);
 
-        if (USE_CHUNKED_CROSS_JOIN) {
-            final QueryTable coalescedRightTable = (QueryTable) rightTableCandidate.coalesce();
-            return QueryPerformanceRecorder.withNugget(
-                    "join(" + matchString(columnsToMatch) + ", " + matchString(realColumnsToAdd) + ", "
-                            + numRightBitsToReserve + ")",
-                    () -> CrossJoinHelper.join(this, coalescedRightTable, columnsToMatch, realColumnsToAdd,
-                            numRightBitsToReserve));
-        }
-
-        final Set<String> columnsToMatchSet =
-                Arrays.stream(columnsToMatch).map(MatchPair::rightColumn)
-                        .collect(Collectors.toCollection(HashSet::new));
-
-        final Map<String, Selectable> columnsToAddSelectColumns = new LinkedHashMap<>();
-        final List<String> columnsToUngroupBy = new ArrayList<>();
-        final String[] rightColumnsToMatch = new String[columnsToMatch.length];
-        for (int i = 0; i < rightColumnsToMatch.length; i++) {
-            rightColumnsToMatch[i] = columnsToMatch[i].rightColumn;
-            columnsToAddSelectColumns.put(columnsToMatch[i].rightColumn, ColumnName.of(columnsToMatch[i].rightColumn));
-        }
-        final ArrayList<MatchPair> columnsToAddAfterRename = new ArrayList<>(realColumnsToAdd.length);
-        for (MatchPair matchPair : realColumnsToAdd) {
-            columnsToAddAfterRename.add(new MatchPair(matchPair.leftColumn, matchPair.leftColumn));
-            if (!columnsToMatchSet.contains(matchPair.leftColumn)) {
-                columnsToUngroupBy.add(matchPair.leftColumn);
-            }
-            columnsToAddSelectColumns.put(matchPair.leftColumn,
-                    Selectable.of(ColumnName.of(matchPair.leftColumn), ColumnName.of(matchPair.rightColumn)));
-        }
-
-        return QueryPerformanceRecorder
-                .withNugget("join(" + matchString(columnsToMatch) + ", " + matchString(realColumnsToAdd) + ")", () -> {
-                    boolean sentinelAdded = false;
-                    final Table rightTable;
-                    if (columnsToUngroupBy.isEmpty()) {
-                        rightTable = rightTableCandidate.updateView("__sentinel__=null");
-                        columnsToUngroupBy.add("__sentinel__");
-                        columnsToAddSelectColumns.put("__sentinel__", ColumnName.of("__sentinel__"));
-                        columnsToAddAfterRename.add(new MatchPair("__sentinel__", "__sentinel__"));
-                        sentinelAdded = true;
-                    } else {
-                        rightTable = rightTableCandidate;
-                    }
-
-                    final Table rightGrouped = rightTable.groupBy(rightColumnsToMatch)
-                            .view(columnsToAddSelectColumns.values());
-                    final Table naturalJoinResult = naturalJoinImpl(rightGrouped, columnsToMatch,
-                            columnsToAddAfterRename.toArray(MatchPair.ZERO_LENGTH_MATCH_PAIR_ARRAY),
-                            NaturalJoinType.ERROR_ON_DUPLICATE);
-                    final QueryTable ungroupedResult = (QueryTable) naturalJoinResult
-                            .ungroup(columnsToUngroupBy.toArray(String[]::new));
-
-                    maybeCopyColumnDescriptions(ungroupedResult, rightTable, columnsToMatch, realColumnsToAdd);
-
-                    return sentinelAdded ? ungroupedResult.dropColumns("__sentinel__") : ungroupedResult;
-                });
+        final QueryTable coalescedRightTable = (QueryTable) rightTableCandidate.coalesce();
+        return QueryPerformanceRecorder.withNugget(
+                "join(" + matchString(columnsToMatch) + ", " + matchString(realColumnsToAdd) + ", "
+                        + numRightBitsToReserve + ")",
+                () -> CrossJoinHelper.join(this, coalescedRightTable, columnsToMatch, realColumnsToAdd,
+                        numRightBitsToReserve));
     }
 
     @Override
@@ -2455,24 +2697,15 @@ public class QueryTable extends BaseTable<QueryTable> {
             ws.ensureCapacity(newCapacity);
         }
 
-        final int baseSize = baseRowSet.intSize();
-        long[] destOffsetHolder = new long[] {destOffset};
-        // For each key on the snapshotting side
-        triggerRowSet.forAllRowKeys(snapshotKey -> {
-            final long doff = destOffsetHolder[0];
-            destOffsetHolder[0] += baseSize;
-            try (final RowSet destRowSet = RowSetFactory.fromRange(doff, doff + baseSize - 1)) {
-                SnapshotUtils.copyStampColumns(triggerColumns, snapshotKey, dest, destRowSet);
-                SnapshotUtils.copyDataColumns(baseColumns, baseRowSet, dest, destRowSet, false);
-            }
-        });
+        SnapshotUtils.copyStampColumnsRepeated(triggerColumns, triggerRowSet, dest, destOffset, baseRowSet.size());
+        SnapshotUtils.copyDataColumnsRepeated(baseColumns, baseRowSet, dest, destOffset, triggerRowSet.size());
         return newCapacity;
     }
 
     private Table snapshotHistory(final String nuggetName, final Table baseTable,
             Collection<? extends JoinAddition> stampColumns) {
         return QueryPerformanceRecorder.withNugget(nuggetName, baseTable.sizeForInstrumentation(),
-                () -> ((QueryTable) withAttributes(Map.of(APPEND_ONLY_TABLE_ATTRIBUTE, TRUE)))
+                () -> ((QueryTable) assertAppendOnly())
                         .maybeViewForSnapshot(stampColumns)
                         .snapshotHistoryInternal(baseTable));
     }
@@ -2480,12 +2713,16 @@ public class QueryTable extends BaseTable<QueryTable> {
     private Table snapshotHistoryInternal(final Table baseTable) {
         checkInitiateBinaryOperation(this, baseTable);
 
-        // resultColumns initially contains the trigger columns, then we insert the base columns into it
-        final Map<String, WritableColumnSource<?>> resultColumns = SnapshotUtils
+        // the result holds the trigger columns, followed by the base columns
+        final Map<String, WritableColumnSource<?>> triggerColumns = SnapshotUtils
                 .createColumnSourceMap(this.getColumnSourceMap(), ArrayBackedColumnSource::getMemoryColumnSource);
         final Map<String, WritableColumnSource<?>> baseColumns = SnapshotUtils.createColumnSourceMap(
                 baseTable.getColumnSourceMap(), ArrayBackedColumnSource::getMemoryColumnSource);
+        final Map<String, WritableColumnSource<?>> resultColumns = new LinkedHashMap<>(triggerColumns);
         resultColumns.putAll(baseColumns);
+        if (resultColumns.size() != triggerColumns.size() + baseColumns.size()) {
+            throwColumnConflictMessage(triggerColumns.keySet(), baseColumns.keySet());
+        }
 
         // BTW, we don't track prev because these items are never modified or removed.
         final Table triggerTable = this; // For readability.
@@ -2498,40 +2735,46 @@ public class QueryTable extends BaseTable<QueryTable> {
         final TrackingWritableRowSet resultRowSet = RowSetFactory.flat(initialSize).toTracking();
         final QueryTable result = new QueryTable(resultRowSet, resultColumns);
         if (isRefreshing()) {
-            addUpdateListener(
-                    new ShiftObliviousListenerImpl("snapshotHistory" + resultColumns.keySet(), this, result) {
-                        private long lastKey = rowSet.lastRowKey();
-
-                        @Override
-                        public void onUpdate(final RowSet added, final RowSet removed, final RowSet modified) {
-                            Assert.assertion(removed.size() == 0, "removed.size() == 0", removed, "removed");
-                            Assert.assertion(modified.size() == 0, "modified.size() == 0", modified, "modified");
-                            if (added.size() == 0 || baseTable.size() == 0) {
-                                return;
-                            }
-                            Assert.assertion(added.firstRowKey() > lastKey, "added.firstRowKey() > lastRowKey", lastKey,
-                                    "lastRowKey", added, "added");
-                            final long oldSize = resultRowSet.size();
-                            final long newSize = snapshotHistoryInternal(triggerStampColumns, added,
-                                    snapshotDataColumns, baseTable.getRowSet(), resultColumns, oldSize);
-                            final RowSet addedSnapshots = RowSetFactory.fromRange(oldSize, newSize - 1);
-                            resultRowSet.insert(addedSnapshots);
-                            lastKey = rowSet.lastRowKey();
-                            result.notifyListeners(addedSnapshots, RowSetFactory.empty(), RowSetFactory.empty());
-                        }
-
-                        @Override
-                        public boolean canExecute(final long step) {
-                            return baseTable.satisfied(step) && super.canExecute(step);
-                        }
-                    });
+            final ListenerRecorder triggerRecorder =
+                    new ListenerRecorder("snapshotHistory (triggerTable)", this, result);
+            final ListenerRecorder baseRecorder = baseTable.isRefreshing()
+                    ? new ListenerRecorder("snapshotHistory (baseTable)", baseTable, result)
+                    : null;
+            final MergedListener listener = new MergedListener(
+                    baseRecorder == null ? List.of(triggerRecorder) : List.of(triggerRecorder, baseRecorder),
+                    Collections.emptyList(), "snapshotHistory" + resultColumns.keySet(), result) {
+                @Override
+                protected void process() {
+                    if (!triggerRecorder.recordedVariablesAreValid()) {
+                        return;
+                    }
+                    // the trigger is asserted append-only, so its updates hold only rows added after its last row
+                    final RowSet added = triggerRecorder.getAdded();
+                    if (added.isEmpty() || baseTable.isEmpty()) {
+                        return;
+                    }
+                    final long oldSize = resultRowSet.size();
+                    final long newSize = snapshotHistoryInternal(triggerStampColumns, added,
+                            snapshotDataColumns, baseTable.getRowSet(), resultColumns, oldSize);
+                    final RowSet addedSnapshots = RowSetFactory.fromRange(oldSize, newSize - 1);
+                    resultRowSet.insert(addedSnapshots);
+                    result.notifyListeners(addedSnapshots, RowSetFactory.empty(), RowSetFactory.empty());
+                }
+            };
+            triggerRecorder.setMergedListener(listener);
+            if (baseRecorder != null) {
+                baseRecorder.setMergedListener(listener);
+            }
+            listener.addRecordersToParents();
+            result.addParentReference(listener);
+            result.setAttribute(APPEND_ONLY_TABLE_ATTRIBUTE, TRUE);
         }
         result.setFlat();
         return result;
     }
 
     public Table silent() {
-        return new QueryTable(getRowSet(), getColumnSourceMap());
+        return new QueryTable(getDefinition(), getRowSet(), getColumnSourceMap());
     }
 
     private Table snapshot(String nuggetName, Table baseTable, boolean doInitialSnapshot,
@@ -2579,8 +2822,9 @@ public class QueryTable extends BaseTable<QueryTable> {
         // use a SingleValueColumnSource for these columns.
         final Map<String, SingleValueColumnSource<?>> triggerColumns = new LinkedHashMap<>();
         for (String stampColumn : stampColumns) {
-            final Class<?> stampColumnType = getColumnSource(stampColumn).getType();
-            triggerColumns.put(stampColumn, SingleValueColumnSource.getSingleValueColumnSource(stampColumnType));
+            final ColumnSource<?> stampSource = getColumnSource(stampColumn);
+            triggerColumns.put(stampColumn, SingleValueColumnSource.getSingleValueColumnSource(
+                    stampSource.getType(), stampSource.getComponentType()));
         }
 
         // make our result table
@@ -2592,8 +2836,19 @@ public class QueryTable extends BaseTable<QueryTable> {
 
         final QueryTable result =
                 new QueryTable(RowSetFactory.empty().toTracking(), allColumns);
+        final ListenerRecorder triggerRecorder;
+        final ListenerRecorder baseRecorder;
+        if (isRefreshing()) {
+            triggerRecorder = new ListenerRecorder("snapshot (triggerTable)", this, result);
+            baseRecorder = !lazySnapshot && baseTable.isRefreshing()
+                    ? new ListenerRecorder("snapshot (baseTable)", baseTable, result)
+                    : null;
+        } else {
+            triggerRecorder = null;
+            baseRecorder = null;
+        }
         final SnapshotInternalListener listener = new SnapshotInternalListener(this, lazySnapshot, baseTable,
-                result, triggerColumns, baseColumns, result.getRowSet().writableCast());
+                result, triggerColumns, baseColumns, result.getRowSet().writableCast(), triggerRecorder, baseRecorder);
 
         if (doInitialSnapshot) {
             if (!isRefreshing() && baseTable.isRefreshing() && !lazySnapshot) {
@@ -2614,7 +2869,12 @@ public class QueryTable extends BaseTable<QueryTable> {
 
         if (isRefreshing()) {
             startTrackingPrev(allColumns.values());
-            addUpdateListener(listener);
+            triggerRecorder.setMergedListener(listener);
+            if (baseRecorder != null) {
+                baseRecorder.setMergedListener(listener);
+            }
+            listener.addRecordersToParents();
+            result.addParentReference(listener);
         }
 
         result.setFlat();
@@ -2706,25 +2966,28 @@ public class QueryTable extends BaseTable<QueryTable> {
             resultTable.getRowSet().writableCast().initializePreviousValue();
         } else if (doInitialSnapshot) {
             SnapshotIncrementalListener.copyRowsToResult(baseTable.getRowSet(), this,
-                    SnapshotUtils.generateSnapshotDataColumns(baseTable),
+                    SnapshotUtils.dataColumnCopy(SnapshotUtils.generateSnapshotDataColumns(baseTable), resultColumns),
                     triggerColumns, resultColumns);
             resultTable.getRowSet().writableCast().insert(baseTable.getRowSet());
             resultTable.getRowSet().writableCast().initializePreviousValue();
         } else if (isRefreshing()) {
             // we are not doing an initial snapshot, but are refreshing so need to take a snapshot of our (static)
             // base table on the very first tick of the triggerTable
+            final SnapshotUtils.DataColumnCopy dataCopy =
+                    SnapshotUtils.dataColumnCopy(SnapshotUtils.generateSnapshotDataColumns(baseTable), resultColumns);
             addUpdateListener(
                     new ListenerImpl("snapshotIncremental (triggerTable)", this, resultTable) {
                         @Override
                         public void onUpdate(TableUpdate upstream) {
                             SnapshotIncrementalListener.copyRowsToResult(baseTable.getRowSet(),
-                                    QueryTable.this, SnapshotUtils.generateSnapshotDataColumns(baseTable),
-                                    triggerColumns, resultColumns);
+                                    QueryTable.this, dataCopy, triggerColumns, resultColumns);
                             resultTable.getRowSet().writableCast().insert(baseTable.getRowSet());
                             resultTable.notifyListeners(resultTable.getRowSet().copy(),
                                     RowSetFactory.empty(),
                                     RowSetFactory.empty());
+                            // the result can never change again, so it no longer depends on the trigger
                             removeUpdateListener(this);
+                            resultTable.unmanage(this);
                         }
                     });
         }
@@ -2750,6 +3013,7 @@ public class QueryTable extends BaseTable<QueryTable> {
             final boolean incremental = options.has(Flag.INCREMENTAL);
             final boolean history = options.has(Flag.HISTORY);
             final String description = options.description();
+            final QueryTable triggerQueryTable = (QueryTable) trigger.coalesce();
             if (history) {
                 if (initial || incremental) {
                     // noinspection ThrowableNotThrown
@@ -2757,12 +3021,13 @@ public class QueryTable extends BaseTable<QueryTable> {
                             "SnapshotWhenOptions should disallow history with initial or incremental");
                     return null;
                 }
-                return ((QueryTable) trigger).snapshotHistory(description, this, options.stampColumns());
+                return triggerQueryTable.snapshotHistory(description, this, options.stampColumns());
             }
             if (incremental) {
-                return ((QueryTable) trigger).snapshotIncremental(description, this, initial, options.stampColumns());
+                return triggerQueryTable.snapshotIncremental(description, this, initial,
+                        options.stampColumns());
             }
-            return ((QueryTable) trigger).snapshot(description, this, initial, options.stampColumns());
+            return triggerQueryTable.snapshot(description, this, initial, options.stampColumns());
         }
     }
 
@@ -2779,20 +3044,32 @@ public class QueryTable extends BaseTable<QueryTable> {
 
     @Override
     public Table sort(Collection<SortColumn> columnsToSortBy) {
+        return sort(columnsToSortBy.toArray(SortSpec[]::new));
+    }
+
+    /**
+     * Sort this Table using the provided specifications.
+     *
+     * @param columnsToSortBy the sort specifications
+     * @return this table sorted according to the provided specifications
+     */
+    public Table sort(final SortSpec... columnsToSortBy) {
         final UpdateGraph updateGraph = getUpdateGraph();
         try (final SafeCloseable ignored = ExecutionContext.getContext().withUpdateGraph(updateGraph).open()) {
-            final SortPair[] sortPairs = SortPair.from(columnsToSortBy);
-            if (sortPairs.length == 0) {
+            if (columnsToSortBy.length == 0) {
                 return prepareReturnThis();
-            } else if (sortPairs.length == 1) {
-                final String columnName = sortPairs[0].getColumn();
-                final SortingOrder order = sortPairs[0].getOrder();
+            }
+
+            if (columnsToSortBy.length == 1 && !ComparatorSortColumn.hasComparator(columnsToSortBy[0])) {
+                final String columnName = columnsToSortBy[0].column().name();
+                final SortingOrder order = SortingOrder.from(columnsToSortBy[0]);
+                assertSortable(columnName);
                 if (SortedColumnsAttribute.isSortedBy(this, columnName, order)) {
                     return prepareReturnThis();
                 }
             }
 
-            return getResult(new SortOperation(this, sortPairs));
+            return getResult(new SortOperation(this, columnsToSortBy));
         }
     }
 
@@ -2801,7 +3078,8 @@ public class QueryTable extends BaseTable<QueryTable> {
      * 2^minimumUngroupBase rows in the output table at startup. If rows are added to the table, this base may need to
      * grow. If a single row in the input has more than 2^base rows, then the base must change for all of the rows.
      */
-    private static int minimumUngroupBase = 10;
+    static int minimumUngroupBase =
+            Configuration.getInstance().getIntegerWithDefault("QueryTable.minimumUngroupBase", 10);
 
     /**
      * For unit testing, it can be useful to reduce the minimum ungroup base.
@@ -2831,7 +3109,7 @@ public class QueryTable extends BaseTable<QueryTable> {
 
 
     @Override
-    public Table ungroup(boolean nullFill, Collection<? extends ColumnName> columnsToUngroup) {
+    public Table ungroup(final boolean nullFill, final Collection<? extends ColumnName> columnsToUngroup) {
         final UpdateGraph updateGraph = getUpdateGraph();
         try (final SafeCloseable ignored = ExecutionContext.getContext().withUpdateGraph(updateGraph).open()) {
             final String[] columnsToUngroupBy;
@@ -2844,609 +3122,13 @@ public class QueryTable extends BaseTable<QueryTable> {
             } else {
                 columnsToUngroupBy = columnsToUngroup.stream().map(ColumnName::name).toArray(String[]::new);
             }
-            return QueryPerformanceRecorder.withNugget("ungroup(" + Arrays.toString(columnsToUngroupBy) + ")",
-                    sizeForInstrumentation(), () -> {
-                        if (columnsToUngroupBy.length == 0) {
-                            return prepareReturnThis();
-                        }
 
-                        checkInitiateOperation();
-
-                        final Map<String, ColumnSource<?>> arrayColumns = new HashMap<>();
-                        final Map<String, ColumnSource<?>> vectorColumns = new HashMap<>();
-                        for (String name : columnsToUngroupBy) {
-                            ColumnSource<?> column = getColumnSource(name);
-                            if (column.getType().isArray()) {
-                                arrayColumns.put(name, column);
-                            } else if (Vector.class.isAssignableFrom(column.getType())) {
-                                vectorColumns.put(name, column);
-                            } else {
-                                throw new RuntimeException("Column " + name + " is not an array");
-                            }
-                        }
-                        final long[] sizes = new long[intSize("ungroup")];
-                        long maxSize = computeMaxSize(rowSet, arrayColumns, vectorColumns, null, sizes, nullFill);
-                        final int initialBase = Math.max(64 - Long.numberOfLeadingZeros(maxSize), minimumUngroupBase);
-
-                        final CrossJoinShiftState shiftState = new CrossJoinShiftState(initialBase, true);
-
-                        final Map<String, ColumnSource<?>> resultMap = new LinkedHashMap<>();
-                        for (Map.Entry<String, ColumnSource<?>> es : getColumnSourceMap().entrySet()) {
-                            final ColumnSource<?> column = es.getValue();
-                            final String name = es.getKey();
-                            final ColumnSource<?> result;
-                            if (vectorColumns.containsKey(name) || arrayColumns.containsKey(name)) {
-                                final UngroupedColumnSource<?> ungroupedSource =
-                                        UngroupedColumnSource.getColumnSource(column);
-                                ungroupedSource.initializeBase(initialBase);
-                                result = ungroupedSource;
-                            } else {
-                                result = BitShiftingColumnSource.maybeWrap(shiftState, column);
-                            }
-                            resultMap.put(name, result);
-                        }
-                        final QueryTable result = new QueryTable(
-                                getUngroupIndex(sizes, RowSetFactory.builderRandom(), initialBase, rowSet)
-                                        .build().toTracking(),
-                                resultMap);
-                        if (isRefreshing()) {
-                            startTrackingPrev(resultMap.values());
-
-                            addUpdateListener(new ShiftObliviousListenerImpl(
-                                    "ungroup(" + Arrays.deepToString(columnsToUngroupBy) + ')',
-                                    this, result) {
-
-                                @Override
-                                public void onUpdate(final RowSet added, final RowSet removed, final RowSet modified) {
-                                    intSize("ungroup");
-
-                                    int newBase = shiftState.getNumShiftBits();
-                                    RowSetBuilderRandom ungroupAdded = RowSetFactory.builderRandom();
-                                    RowSetBuilderRandom ungroupModified = RowSetFactory.builderRandom();
-                                    RowSetBuilderRandom ungroupRemoved = RowSetFactory.builderRandom();
-                                    newBase = evaluateIndex(added, ungroupAdded, newBase);
-                                    newBase = evaluateModified(modified, ungroupModified, ungroupAdded, ungroupRemoved,
-                                            newBase);
-                                    if (newBase > shiftState.getNumShiftBits()) {
-                                        rebase(newBase + 1);
-                                    } else {
-                                        evaluateRemovedIndex(removed, ungroupRemoved);
-                                        final RowSet removedRowSet = ungroupRemoved.build();
-                                        final RowSet addedRowSet = ungroupAdded.build();
-                                        result.getRowSet().writableCast().update(addedRowSet, removedRowSet);
-                                        final RowSet modifiedRowSet = ungroupModified.build();
-
-                                        if (!modifiedRowSet.subsetOf(result.getRowSet())) {
-                                            final RowSet missingModifications =
-                                                    modifiedRowSet.minus(result.getRowSet());
-                                            log.error().append("Result TrackingWritableRowSet: ")
-                                                    .append(result.getRowSet().toString())
-                                                    .endl();
-                                            log.error().append("Missing modifications: ")
-                                                    .append(missingModifications.toString()).endl();
-                                            log.error().append("Added: ").append(addedRowSet.toString()).endl();
-                                            log.error().append("Modified: ").append(modifiedRowSet.toString()).endl();
-                                            log.error().append("Removed: ").append(removedRowSet.toString()).endl();
-
-                                            for (Map.Entry<String, ColumnSource<?>> es : arrayColumns.entrySet()) {
-                                                ColumnSource<?> arrayColumn = es.getValue();
-                                                String name = es.getKey();
-
-                                                RowSet.Iterator iterator = rowSet.iterator();
-                                                for (int i = 0; i < rowSet.size(); i++) {
-                                                    final long next = iterator.nextLong();
-                                                    int size = (arrayColumn.get(next) == null ? 0
-                                                            : Array.getLength(arrayColumn.get(next)));
-                                                    int prevSize = (arrayColumn.getPrev(next) == null ? 0
-                                                            : Array.getLength(arrayColumn.getPrev(next)));
-                                                    log.error().append(name).append("[").append(i).append("] ")
-                                                            .append(size)
-                                                            .append(" -> ").append(prevSize).endl();
-                                                }
-                                            }
-
-                                            for (Map.Entry<String, ColumnSource<?>> es : vectorColumns.entrySet()) {
-                                                ColumnSource<?> arrayColumn = es.getValue();
-                                                String name = es.getKey();
-                                                RowSet.Iterator iterator = rowSet.iterator();
-
-                                                for (int i = 0; i < rowSet.size(); i++) {
-                                                    final long next = iterator.nextLong();
-                                                    long size = (arrayColumn.get(next) == null ? 0
-                                                            : ((Vector<?>) arrayColumn.get(next)).size());
-                                                    long prevSize = (arrayColumn.getPrev(next) == null ? 0
-                                                            : ((Vector<?>) arrayColumn.getPrev(next)).size());
-                                                    log.error().append(name).append("[").append(i).append("] ")
-                                                            .append(size)
-                                                            .append(" -> ").append(prevSize).endl();
-                                                }
-                                            }
-
-                                            Assert.assertion(false, "modifiedRowSet.subsetOf(result.build())",
-                                                    modifiedRowSet, "modifiedRowSet", result.getRowSet(),
-                                                    "result.build()",
-                                                    shiftState.getNumShiftBits(), "shiftState.getNumShiftBits()",
-                                                    newBase,
-                                                    "newBase");
-                                        }
-
-                                        for (ColumnSource<?> source : resultMap.values()) {
-                                            if (source instanceof UngroupedColumnSource) {
-                                                ((UngroupedColumnSource<?>) source).setBase(newBase);
-                                            }
-                                        }
-
-                                        result.notifyListeners(addedRowSet, removedRowSet, modifiedRowSet);
-                                    }
-                                }
-
-                                private void rebase(final int newBase) {
-                                    final WritableRowSet newRowSet = getUngroupIndex(
-                                            computeSize(getRowSet(), arrayColumns, vectorColumns, nullFill),
-                                            RowSetFactory.builderRandom(), newBase, getRowSet())
-                                            .build();
-                                    final TrackingWritableRowSet rowSet = result.getRowSet().writableCast();
-                                    final RowSet added = newRowSet.minus(rowSet);
-                                    final RowSet removed = rowSet.minus(newRowSet);
-                                    final WritableRowSet modified = newRowSet;
-                                    modified.retain(rowSet);
-                                    rowSet.update(added, removed);
-                                    for (ColumnSource<?> source : resultMap.values()) {
-                                        if (source instanceof UngroupedColumnSource) {
-                                            ((UngroupedColumnSource<?>) source).setBase(newBase);
-                                        }
-                                    }
-                                    shiftState.setNumShiftBitsAndUpdatePrev(newBase);
-                                    result.notifyListeners(added, removed, modified);
-                                }
-
-                                private int evaluateIndex(final RowSet rowSet, final RowSetBuilderRandom ungroupBuilder,
-                                        final int newBase) {
-                                    if (rowSet.size() > 0) {
-                                        final long[] modifiedSizes = new long[rowSet.intSize("ungroup")];
-                                        final long maxSize = computeMaxSize(rowSet, arrayColumns, vectorColumns, null,
-                                                modifiedSizes, nullFill);
-                                        final int minBase = 64 - Long.numberOfLeadingZeros(maxSize);
-                                        getUngroupIndex(modifiedSizes, ungroupBuilder, shiftState.getNumShiftBits(),
-                                                rowSet);
-                                        return Math.max(newBase, minBase);
-                                    }
-                                    return newBase;
-                                }
-
-                                private void evaluateRemovedIndex(final RowSet rowSet,
-                                        final RowSetBuilderRandom ungroupBuilder) {
-                                    if (rowSet.size() > 0) {
-                                        final long[] modifiedSizes = new long[rowSet.intSize("ungroup")];
-                                        computePrevSize(rowSet, arrayColumns, vectorColumns, modifiedSizes, nullFill);
-                                        getUngroupIndex(modifiedSizes, ungroupBuilder, shiftState.getNumShiftBits(),
-                                                rowSet);
-                                    }
-                                }
-
-                                private int evaluateModified(final RowSet rowSet,
-                                        final RowSetBuilderRandom modifyBuilder,
-                                        final RowSetBuilderRandom addedBuilded,
-                                        final RowSetBuilderRandom removedBuilder,
-                                        final int newBase) {
-                                    if (rowSet.size() > 0) {
-                                        final long maxSize = computeModifiedIndicesAndMaxSize(rowSet, arrayColumns,
-                                                vectorColumns, null, modifyBuilder, addedBuilded, removedBuilder,
-                                                shiftState.getNumShiftBits(), nullFill);
-                                        final int minBase = 64 - Long.numberOfLeadingZeros(maxSize);
-                                        return Math.max(newBase, minBase);
-                                    }
-                                    return newBase;
-                                }
-                            });
-                        }
-                        return result;
-                    });
-        }
-    }
-
-    private long computeModifiedIndicesAndMaxSize(RowSet rowSet, Map<String, ColumnSource<?>> arrayColumns,
-            Map<String, ColumnSource<?>> vectorColumns, String referenceColumn, RowSetBuilderRandom modifyBuilder,
-            RowSetBuilderRandom addedBuilded, RowSetBuilderRandom removedBuilder, long base, boolean nullFill) {
-        if (nullFill) {
-            return computeModifiedIndicesAndMaxSizeNullFill(rowSet, arrayColumns, vectorColumns, referenceColumn,
-                    modifyBuilder, addedBuilded, removedBuilder, base);
-        }
-        return computeModifiedIndicesAndMaxSizeNormal(rowSet, arrayColumns, vectorColumns, referenceColumn,
-                modifyBuilder, addedBuilded, removedBuilder, base);
-    }
-
-    private long computeModifiedIndicesAndMaxSizeNullFill(RowSet rowSet, Map<String, ColumnSource<?>> arrayColumns,
-            Map<String, ColumnSource<?>> vectorColumns, String referenceColumn, RowSetBuilderRandom modifyBuilder,
-            RowSetBuilderRandom addedBuilded, RowSetBuilderRandom removedBuilder, long base) {
-        long maxSize = 0;
-        final RowSet.Iterator iterator = rowSet.iterator();
-        for (int i = 0; i < rowSet.size(); i++) {
-            long maxCur = 0;
-            long maxPrev = 0;
-            final long next = iterator.nextLong();
-            for (Map.Entry<String, ColumnSource<?>> es : arrayColumns.entrySet()) {
-                final ColumnSource<?> arrayColumn = es.getValue();
-                Object array = arrayColumn.get(next);
-                final int size = (array == null ? 0 : Array.getLength(array));
-                maxCur = Math.max(maxCur, size);
-                Object prevArray = arrayColumn.getPrev(next);
-                final int prevSize = (prevArray == null ? 0 : Array.getLength(prevArray));
-                maxPrev = Math.max(maxPrev, prevSize);
+            if (columnsToUngroupBy.length == 0) {
+                return prepareReturnThis();
             }
-            for (Map.Entry<String, ColumnSource<?>> es : vectorColumns.entrySet()) {
-                final ColumnSource<?> arrayColumn = es.getValue();
-                Vector<?> array = (Vector<?>) arrayColumn.get(next);
-                final long size = (array == null ? 0 : array.size());
-                maxCur = Math.max(maxCur, size);
-                Vector<?> prevArray = (Vector<?>) arrayColumn.getPrev(next);
-                final long prevSize = (prevArray == null ? 0 : prevArray.size());
-                maxPrev = Math.max(maxPrev, prevSize);
-            }
-            maxSize = maxAndIndexUpdateForRow(modifyBuilder, addedBuilded, removedBuilder, maxSize, maxCur, next,
-                    maxPrev, base);
+
+            return getResult(new UngroupOperation(this, nullFill, columnsToUngroupBy));
         }
-        return maxSize;
-    }
-
-    private long computeModifiedIndicesAndMaxSizeNormal(RowSet rowSet, Map<String, ColumnSource<?>> arrayColumns,
-            Map<String, ColumnSource<?>> vectorColumns, String referenceColumn, RowSetBuilderRandom modifyBuilder,
-            RowSetBuilderRandom addedBuilded, RowSetBuilderRandom removedBuilder, long base) {
-        long maxSize = 0;
-        boolean sizeIsInitialized = false;
-        long[] sizes = new long[rowSet.intSize("ungroup")];
-        for (Map.Entry<String, ColumnSource<?>> es : arrayColumns.entrySet()) {
-            ColumnSource<?> arrayColumn = es.getValue();
-            String name = es.getKey();
-            if (!sizeIsInitialized) {
-                sizeIsInitialized = true;
-                referenceColumn = name;
-                RowSet.Iterator iterator = rowSet.iterator();
-                for (int i = 0; i < rowSet.size(); i++) {
-                    final long next = iterator.nextLong();
-                    Object array = arrayColumn.get(next);
-                    sizes[i] = (array == null ? 0 : Array.getLength(array));
-                    Object prevArray = arrayColumn.getPrev(next);
-                    int prevSize = (prevArray == null ? 0 : Array.getLength(prevArray));
-                    maxSize = maxAndIndexUpdateForRow(modifyBuilder, addedBuilded, removedBuilder, maxSize, sizes[i],
-                            next, prevSize, base);
-                }
-            } else {
-                RowSet.Iterator iterator = rowSet.iterator();
-                for (int i = 0; i < rowSet.size(); i++) {
-                    long k = iterator.nextLong();
-                    final Object array = arrayColumn.get(k);
-                    final int size = array == null ? 0 : Array.getLength(array);
-                    Assert.assertion(sizes[i] == size,
-                            "sizes[i] == Array.getLength(arrayColumn.get(k))",
-                            referenceColumn, "referenceColumn", name, "name", k, "row");
-                }
-
-            }
-        }
-        for (Map.Entry<String, ColumnSource<?>> es : vectorColumns.entrySet()) {
-            ColumnSource<?> arrayColumn = es.getValue();
-            String name = es.getKey();
-            if (!sizeIsInitialized) {
-                sizeIsInitialized = true;
-                referenceColumn = name;
-                RowSet.Iterator iterator = rowSet.iterator();
-                for (int i = 0; i < rowSet.size(); i++) {
-                    final long next = iterator.nextLong();
-                    Vector<?> array = (Vector<?>) arrayColumn.get(next);
-                    sizes[i] = (array == null ? 0 : array.size());
-                    Vector<?> prevArray = (Vector<?>) arrayColumn.getPrev(next);
-                    long prevSize = (prevArray == null ? 0 : prevArray.size());
-                    maxSize = maxAndIndexUpdateForRow(modifyBuilder, addedBuilded, removedBuilder, maxSize, sizes[i],
-                            next, prevSize, base);
-                }
-            } else {
-                RowSet.Iterator iterator = rowSet.iterator();
-                for (int i = 0; i < rowSet.size(); i++) {
-                    final long next = iterator.nextLong();
-                    Assert.assertion(sizes[i] == 0 && arrayColumn.get(next) == null ||
-                            sizes[i] == ((Vector<?>) arrayColumn.get(next)).size(),
-                            "sizes[i] == ((Vector)arrayColumn.get(i)).size()",
-                            referenceColumn, "referenceColumn", name, "arrayColumn.getName()", i, "row");
-                }
-            }
-        }
-        return maxSize;
-    }
-
-    private long maxAndIndexUpdateForRow(RowSetBuilderRandom modifyBuilder, RowSetBuilderRandom addedBuilded,
-            RowSetBuilderRandom removedBuilder, long maxSize, long size, long rowKey, long prevSize, long base) {
-        rowKey = rowKey << base;
-        Require.requirement(rowKey >= 0 && (size == 0 || (rowKey + size - 1 >= 0)),
-                "rowKey >= 0 && (size == 0 || (rowKey + size - 1 >= 0))");
-        if (size == prevSize) {
-            if (size > 0) {
-                modifyBuilder.addRange(rowKey, rowKey + size - 1);
-            }
-        } else if (size < prevSize) {
-            if (size > 0) {
-                modifyBuilder.addRange(rowKey, rowKey + size - 1);
-            }
-            removedBuilder.addRange(rowKey + size, rowKey + prevSize - 1);
-        } else {
-            if (prevSize > 0) {
-                modifyBuilder.addRange(rowKey, rowKey + prevSize - 1);
-            }
-            addedBuilded.addRange(rowKey + prevSize, rowKey + size - 1);
-        }
-        maxSize = Math.max(maxSize, size);
-        return maxSize;
-    }
-
-    @SuppressWarnings("SameParameterValue")
-    private static long computeMaxSize(RowSet rowSet, Map<String, ColumnSource<?>> arrayColumns,
-            Map<String, ColumnSource<?>> vectorColumns, String referenceColumn, long[] sizes, boolean nullFill) {
-        if (nullFill) {
-            return computeMaxSizeNullFill(rowSet, arrayColumns, vectorColumns, sizes);
-        }
-
-        return computeMaxSizeNormal(rowSet, arrayColumns, vectorColumns, referenceColumn, sizes);
-    }
-
-    private static long computeMaxSizeNullFill(RowSet rowSet, Map<String, ColumnSource<?>> arrayColumns,
-            Map<String, ColumnSource<?>> vectorColumns, long[] sizes) {
-        long maxSize = 0;
-        final RowSet.Iterator iterator = rowSet.iterator();
-        for (int i = 0; i < rowSet.size(); i++) {
-            long localMax = 0;
-            final long nextIndex = iterator.nextLong();
-            for (Map.Entry<String, ColumnSource<?>> es : arrayColumns.entrySet()) {
-                final ColumnSource<?> arrayColumn = es.getValue();
-                final Object array = arrayColumn.get(nextIndex);
-                final long size = (array == null ? 0 : Array.getLength(array));
-                maxSize = Math.max(maxSize, size);
-                localMax = Math.max(localMax, size);
-
-            }
-            for (Map.Entry<String, ColumnSource<?>> es : vectorColumns.entrySet()) {
-                final ColumnSource<?> arrayColumn = es.getValue();
-                final boolean isUngroupable = arrayColumn instanceof UngroupableColumnSource
-                        && ((UngroupableColumnSource) arrayColumn).isUngroupable();
-                final long size;
-                if (isUngroupable) {
-                    size = ((UngroupableColumnSource) arrayColumn).getUngroupedSize(nextIndex);
-                } else {
-                    final Vector<?> vector = (Vector<?>) arrayColumn.get(nextIndex);
-                    size = vector != null ? vector.size() : 0;
-                }
-                maxSize = Math.max(maxSize, size);
-                localMax = Math.max(localMax, size);
-            }
-            sizes[i] = localMax;
-        }
-        return maxSize;
-    }
-
-
-    private static long computeMaxSizeNormal(RowSet rowSet, Map<String, ColumnSource<?>> arrayColumns,
-            Map<String, ColumnSource<?>> vectorColumns, String referenceColumn, long[] sizes) {
-        long maxSize = 0;
-        boolean sizeIsInitialized = false;
-        for (Map.Entry<String, ColumnSource<?>> es : arrayColumns.entrySet()) {
-            ColumnSource<?> arrayColumn = es.getValue();
-            String name = es.getKey();
-            if (!sizeIsInitialized) {
-                sizeIsInitialized = true;
-                referenceColumn = name;
-                RowSet.Iterator iterator = rowSet.iterator();
-                for (int i = 0; i < rowSet.size(); i++) {
-                    Object array = arrayColumn.get(iterator.nextLong());
-                    sizes[i] = (array == null ? 0 : Array.getLength(array));
-                    maxSize = Math.max(maxSize, sizes[i]);
-                }
-            } else {
-                RowSet.Iterator iterator = rowSet.iterator();
-                for (int i = 0; i < rowSet.size(); i++) {
-                    final Object array = arrayColumn.get(iterator.nextLong());
-                    final int size = array == null ? 0 : Array.getLength(array);
-                    Assert.assertion(sizes[i] == size,
-                            "sizes[i] == Array.getLength(arrayColumn.get(i))",
-                            referenceColumn, "referenceColumn", name, "name", i, "row");
-                }
-
-            }
-        }
-        for (Map.Entry<String, ColumnSource<?>> es : vectorColumns.entrySet()) {
-            final ColumnSource<?> arrayColumn = es.getValue();
-            final String name = es.getKey();
-            final boolean isUngroupable = arrayColumn instanceof UngroupableColumnSource
-                    && ((UngroupableColumnSource) arrayColumn).isUngroupable();
-
-            if (!sizeIsInitialized) {
-                sizeIsInitialized = true;
-                referenceColumn = name;
-                RowSet.Iterator iterator = rowSet.iterator();
-                for (int ii = 0; ii < rowSet.size(); ii++) {
-                    if (isUngroupable) {
-                        sizes[ii] = ((UngroupableColumnSource) arrayColumn).getUngroupedSize(iterator.nextLong());
-                    } else {
-                        final Vector<?> vector = (Vector<?>) arrayColumn.get(iterator.nextLong());
-                        sizes[ii] = vector != null ? vector.size() : 0;
-                    }
-                    maxSize = Math.max(maxSize, sizes[ii]);
-                }
-            } else {
-                RowSet.Iterator iterator = rowSet.iterator();
-                for (int i = 0; i < rowSet.size(); i++) {
-                    final long expectedSize;
-                    if (isUngroupable) {
-                        expectedSize = ((UngroupableColumnSource) arrayColumn).getUngroupedSize(iterator.nextLong());
-                    } else {
-                        final Vector<?> vector = (Vector<?>) arrayColumn.get(iterator.nextLong());
-                        expectedSize = vector != null ? vector.size() : 0;
-                    }
-                    Assert.assertion(sizes[i] == expectedSize, "sizes[i] == ((Vector)arrayColumn.get(i)).size()",
-                            referenceColumn, "referenceColumn", name, "arrayColumn.getName()", i, "row");
-                }
-            }
-        }
-        return maxSize;
-    }
-
-    private static void computePrevSize(RowSet rowSet, Map<String, ColumnSource<?>> arrayColumns,
-            Map<String, ColumnSource<?>> vectorColumns, long[] sizes, boolean nullFill) {
-        if (nullFill) {
-            computePrevSizeNullFill(rowSet, arrayColumns, vectorColumns, sizes);
-        } else {
-            computePrevSizeNormal(rowSet, arrayColumns, vectorColumns, sizes);
-        }
-    }
-
-    private static void computePrevSizeNullFill(RowSet rowSet, Map<String, ColumnSource<?>> arrayColumns,
-            Map<String, ColumnSource<?>> vectorColumns, long[] sizes) {
-        final RowSet.Iterator iterator = rowSet.iterator();
-        for (int i = 0; i < rowSet.size(); i++) {
-            long localMax = 0;
-            final long nextIndex = iterator.nextLong();
-            for (Map.Entry<String, ColumnSource<?>> es : arrayColumns.entrySet()) {
-                final ColumnSource<?> arrayColumn = es.getValue();
-                final Object array = arrayColumn.getPrev(nextIndex);
-                final long size = (array == null ? 0 : Array.getLength(array));
-                localMax = Math.max(localMax, size);
-
-            }
-            for (Map.Entry<String, ColumnSource<?>> es : vectorColumns.entrySet()) {
-                final ColumnSource<?> arrayColumn = es.getValue();
-                final boolean isUngroupable = arrayColumn instanceof UngroupableColumnSource
-                        && ((UngroupableColumnSource) arrayColumn).isUngroupable();
-                final long size;
-                if (isUngroupable) {
-                    size = ((UngroupableColumnSource) arrayColumn).getUngroupedPrevSize(nextIndex);
-                } else {
-                    final Vector<?> vector = (Vector<?>) arrayColumn.getPrev(nextIndex);
-                    size = vector != null ? vector.size() : 0;
-                }
-                localMax = Math.max(localMax, size);
-            }
-            sizes[i] = localMax;
-        }
-    }
-
-    private static void computePrevSizeNormal(RowSet rowSet, Map<String, ColumnSource<?>> arrayColumns,
-            Map<String, ColumnSource<?>> vectorColumns, long[] sizes) {
-        for (ColumnSource<?> arrayColumn : arrayColumns.values()) {
-            RowSet.Iterator iterator = rowSet.iterator();
-            for (int i = 0; i < rowSet.size(); i++) {
-                Object array = arrayColumn.getPrev(iterator.nextLong());
-                sizes[i] = (array == null ? 0 : Array.getLength(array));
-            }
-            return; // TODO: WTF??
-        }
-        for (ColumnSource<?> arrayColumn : vectorColumns.values()) {
-            final boolean isUngroupable = arrayColumn instanceof UngroupableColumnSource
-                    && ((UngroupableColumnSource) arrayColumn).isUngroupable();
-
-            RowSet.Iterator iterator = rowSet.iterator();
-            for (int i = 0; i < rowSet.size(); i++) {
-                if (isUngroupable) {
-                    sizes[i] = ((UngroupableColumnSource) arrayColumn).getUngroupedPrevSize(iterator.nextLong());
-                } else {
-                    Vector<?> array = (Vector<?>) arrayColumn.getPrev(iterator.nextLong());
-                    sizes[i] = array == null ? 0 : array.size();
-                }
-            }
-            return; // TODO: WTF??
-        }
-    }
-
-    private static long[] computeSize(RowSet rowSet, Map<String, ColumnSource<?>> arrayColumns,
-            Map<String, ColumnSource<?>> vectorColumns, boolean nullFill) {
-        if (nullFill) {
-            return computeSizeNullFill(rowSet, arrayColumns, vectorColumns);
-        }
-
-        return computeSizeNormal(rowSet, arrayColumns, vectorColumns);
-    }
-
-    private static long[] computeSizeNullFill(RowSet rowSet, Map<String, ColumnSource<?>> arrayColumns,
-            Map<String, ColumnSource<?>> vectorColumns) {
-        final long[] sizes = new long[rowSet.intSize("ungroup")];
-        final RowSet.Iterator iterator = rowSet.iterator();
-        for (int i = 0; i < rowSet.size(); i++) {
-            long localMax = 0;
-            final long nextIndex = iterator.nextLong();
-            for (Map.Entry<String, ColumnSource<?>> es : arrayColumns.entrySet()) {
-                final ColumnSource<?> arrayColumn = es.getValue();
-                final Object array = arrayColumn.get(nextIndex);
-                final long size = (array == null ? 0 : Array.getLength(array));
-                localMax = Math.max(localMax, size);
-
-            }
-            for (Map.Entry<String, ColumnSource<?>> es : vectorColumns.entrySet()) {
-                final ColumnSource<?> arrayColumn = es.getValue();
-                final boolean isUngroupable = arrayColumn instanceof UngroupableColumnSource
-                        && ((UngroupableColumnSource) arrayColumn).isUngroupable();
-                final long size;
-                if (isUngroupable) {
-                    size = ((UngroupableColumnSource) arrayColumn).getUngroupedSize(nextIndex);
-                } else {
-                    final Vector<?> vector = (Vector<?>) arrayColumn.get(nextIndex);
-                    size = vector != null ? vector.size() : 0;
-                }
-                localMax = Math.max(localMax, size);
-            }
-            sizes[i] = localMax;
-        }
-        return sizes;
-    }
-
-    private static long[] computeSizeNormal(RowSet rowSet, Map<String, ColumnSource<?>> arrayColumns,
-            Map<String, ColumnSource<?>> vectorColumns) {
-        final long[] sizes = new long[rowSet.intSize("ungroup")];
-        for (ColumnSource<?> arrayColumn : arrayColumns.values()) {
-            RowSet.Iterator iterator = rowSet.iterator();
-            for (int i = 0; i < rowSet.size(); i++) {
-                Object array = arrayColumn.get(iterator.nextLong());
-                sizes[i] = (array == null ? 0 : Array.getLength(array));
-            }
-            return sizes; // TODO: WTF??
-        }
-        for (ColumnSource<?> arrayColumn : vectorColumns.values()) {
-            final boolean isUngroupable = arrayColumn instanceof UngroupableColumnSource
-                    && ((UngroupableColumnSource) arrayColumn).isUngroupable();
-
-            RowSet.Iterator iterator = rowSet.iterator();
-            for (int i = 0; i < rowSet.size(); i++) {
-                if (isUngroupable) {
-                    sizes[i] = ((UngroupableColumnSource) arrayColumn).getUngroupedSize(iterator.nextLong());
-                } else {
-                    Vector<?> array = (Vector<?>) arrayColumn.get(iterator.nextLong());
-                    sizes[i] = array == null ? 0 : array.size();
-                }
-            }
-            return sizes; // TODO: WTF??
-        }
-        return null;
-    }
-
-    private RowSetBuilderRandom getUngroupIndex(
-            final long[] sizes, final RowSetBuilderRandom indexBuilder, final long base, final RowSet rowSet) {
-        Assert.assertion(base >= 0 && base <= 63, "base >= 0 && base <= 63", base, "base");
-        long mask = ((1L << base) - 1) << (64 - base);
-        long lastKey = rowSet.lastRowKey();
-        if ((lastKey > 0) && ((lastKey & mask) != 0)) {
-            throw new IllegalStateException(
-                    "Key overflow detected, perhaps you should flatten your table before calling ungroup.  "
-                            + ",lastRowKey=" + lastKey + ", base=" + base);
-        }
-
-        int pos = 0;
-        for (RowSet.Iterator iterator = rowSet.iterator(); iterator.hasNext();) {
-            long next = iterator.nextLong();
-            long nextShift = next << base;
-            if (sizes[pos] != 0) {
-                Assert.assertion(nextShift >= 0, "nextShift >= 0", nextShift, "nextShift", base, "base", next, "next");
-                indexBuilder.addRange(nextShift, nextShift + sizes[pos++] - 1);
-            } else {
-                pos++;
-            }
-        }
-        return indexBuilder;
     }
 
     @Override
@@ -3488,10 +3170,12 @@ public class QueryTable extends BaseTable<QueryTable> {
      * </p>
      *
      * @param result the table derived from this table
+     * @param usePrev whether to verify flatness against the {@link TrackingRowSet#prev() previous} row set rather than
+     *        the current one; see {@link #setFlat(boolean)}
      */
-    public void propagateFlatness(QueryTable result) {
+    public void propagateFlatness(QueryTable result, final boolean usePrev) {
         if (isFlat()) {
-            result.setFlat();
+            result.setFlat(usePrev);
         }
     }
 
@@ -3534,7 +3218,7 @@ public class QueryTable extends BaseTable<QueryTable> {
         try (final SafeCloseable ignored = ExecutionContext.getContext().withUpdateGraph(updateGraph).open()) {
             final LinkedHashMap<String, ColumnSource<?>> columns = new LinkedHashMap<>(this.columns);
             columns.putAll(additionalSources);
-            final TableDefinition definition = TableDefinition.inferFrom(columns);
+            final TableDefinition definition = TableDefinition.inferFrom(this, columns);
             return new QueryTable(definition, rowSet, columns, null, null);
         }
     }
@@ -3583,7 +3267,6 @@ public class QueryTable extends BaseTable<QueryTable> {
      *
      * @return an identical table; but with a new set of attributes
      */
-    @Override
     public QueryTable copy() {
         return copy(StandardOptions.COPY_ALL);
     }
@@ -3592,6 +3275,14 @@ public class QueryTable extends BaseTable<QueryTable> {
         final UpdateGraph updateGraph = getUpdateGraph();
         try (final SafeCloseable ignored = ExecutionContext.getContext().withUpdateGraph(updateGraph).open()) {
             return copy(definition, shouldCopy);
+        }
+    }
+
+    @Override
+    protected QueryTable copy(@NotNull final Map<String, Object> attributes) {
+        final UpdateGraph updateGraph = getUpdateGraph();
+        try (final SafeCloseable ignored = ExecutionContext.getContext().withUpdateGraph(updateGraph).open()) {
+            return copyInternal(definition, attributes);
         }
     }
 
@@ -3611,6 +3302,20 @@ public class QueryTable extends BaseTable<QueryTable> {
     }
 
     public QueryTable copy(TableDefinition definition, Predicate<String> shouldCopy) {
+        final Map<String, Object> attributes;
+        if (shouldCopy == StandardOptions.COPY_ALL) {
+            attributes = getAttributes();
+        } else if (shouldCopy == StandardOptions.COPY_NONE) {
+            attributes = null;
+        } else {
+            attributes = getAttributes(shouldCopy);
+        }
+        return copyInternal(definition, attributes);
+    }
+
+    private QueryTable copyInternal(
+            @NotNull final TableDefinition definition,
+            @Nullable final Map<String, Object> attributes) {
         final UpdateGraph updateGraph = getUpdateGraph();
         try (final SafeCloseable ignored = ExecutionContext.getContext().withUpdateGraph(updateGraph).open()) {
             return QueryPerformanceRecorder.withNugget("copy()", sizeForInstrumentation(), () -> {
@@ -3619,11 +3324,8 @@ public class QueryTable extends BaseTable<QueryTable> {
                 final OperationSnapshotControl snapshotControl =
                         createSnapshotControlIfRefreshing(OperationSnapshotControl::new);
                 initializeWithSnapshot("copy", snapshotControl, (usePrev, beforeClockValue) -> {
-                    final QueryTable resultTable = new CopiedTable(definition, this);
-                    propagateFlatness(resultTable);
-                    if (shouldCopy != StandardOptions.COPY_NONE) {
-                        copyAttributes(resultTable, shouldCopy);
-                    }
+                    final QueryTable resultTable = new CopiedTable(definition, this, attributes);
+                    propagateFlatness(resultTable, usePrev);
                     if (snapshotControl != null) {
                         final ListenerImpl listener = new ListenerImpl("copy()", this, resultTable);
                         snapshotControl.setListenerAndResult(listener, resultTable);
@@ -3643,8 +3345,11 @@ public class QueryTable extends BaseTable<QueryTable> {
     static class CopiedTable extends QueryTable {
         private final QueryTable parent;
 
-        private CopiedTable(TableDefinition definition, QueryTable parent) {
-            super(definition, parent.rowSet, parent.columns, null, null);
+        private CopiedTable(
+                TableDefinition definition,
+                QueryTable parent,
+                @Nullable Map<String, Object> attributes) {
+            super(definition, parent.rowSet, parent.columns, null, attributes);
             this.parent = parent;
         }
 
@@ -3661,11 +3366,18 @@ public class QueryTable extends BaseTable<QueryTable> {
 
             final boolean attributesCompatible = memoKey.attributesCompatible(parent.getAttributes(), getAttributes());
             final Supplier<R> computeCachedOperation = attributesCompatible ? () -> {
-                final R parentResult = parent.memoizeResult(memoKey, operation);
+                final Supplier<R> parentOperation = memoKey.parentCopyTypeIsResultAttributes()
+                        ? withParentAttributes(operation, memoKey)
+                        : operation;
+                final R parentResult = parent.memoizeResult(memoKey, parentOperation);
                 if (parentResult instanceof QueryTable) {
                     final QueryTable myResult = ((QueryTable) parentResult).copy(StandardOptions.COPY_NONE);
-                    copyAttributes((QueryTable) parentResult, myResult, memoKey.getParentCopyType());
                     copyAttributes(myResult, memoKey.copyType());
+                    final boolean parentResultAttributesPrevail = memoKey.parentCopyTypeIsResultAttributes();
+                    copyAttributes((QueryTable) parentResult, myResult,
+                            attributeName -> shouldCopyAttribute(attributeName, memoKey.getParentCopyType())
+                                    && (parentResultAttributesPrevail
+                                            || !shouldCopyAttribute(attributeName, memoKey.copyType())));
                     // noinspection unchecked
                     return (R) myResult;
                 }
@@ -3673,6 +3385,34 @@ public class QueryTable extends BaseTable<QueryTable> {
             } : operation;
 
             return super.memoizeResult(memoKey, computeCachedOperation);
+        }
+
+        /**
+         * Wrap {@code operation}, which computes a result on this table, so that the result has the parent's attributes
+         * and can be memoized as the parent's result.
+         *
+         * @param operation the operation on this table
+         * @param memoKey the key of the operation
+         * @return a supplier of the operation's result with the parent's attributes
+         */
+        private <R> Supplier<R> withParentAttributes(final Supplier<R> operation, final MemoizedOperationKey memoKey) {
+            return () -> {
+                final R result = operation.get();
+                if (!(result instanceof QueryTable)) {
+                    return result;
+                }
+                final QueryTable resultTable = (QueryTable) result;
+                final Predicate<String> copiedFromSource = attributeName -> shouldCopyAttribute(attributeName,
+                        memoKey.copyType()) && !shouldCopyAttribute(attributeName, memoKey.getParentCopyType());
+                final Map<String, Object> parentResultAttributes =
+                        new HashMap<>(resultTable.getAttributes(copiedFromSource.negate()));
+                parentResultAttributes.putAll(parent.getAttributes(copiedFromSource));
+                if (parentResultAttributes.equals(resultTable.getAttributes())) {
+                    return result;
+                }
+                // noinspection unchecked
+                return (R) resultTable.copy(parentResultAttributes);
+            };
         }
     }
 
@@ -3721,7 +3461,7 @@ public class QueryTable extends BaseTable<QueryTable> {
         }
 
         final MemoizedResult<R> cachedResult = getMemoizedResult(memoKey, ensureCachedOperations());
-        return cachedResult.getOrCompute(operation);
+        return cachedResult.getOrCompute(operation, !currentThreadMustNotWaitForOtherThreads());
     }
 
     private Map<MemoizedOperationKey, MemoizedResult<?>> ensureCachedOperations() {
@@ -3734,59 +3474,6 @@ public class QueryTable extends BaseTable<QueryTable> {
             Map<MemoizedOperationKey, MemoizedResult<?>> cachedOperations) {
         // noinspection unchecked
         return (MemoizedResult<R>) cachedOperations.computeIfAbsent(memoKey, k -> new MemoizedResult<>());
-    }
-
-    private static class MemoizedResult<R> {
-        private volatile WeakReference<R> reference;
-
-        R getOrCompute(Supplier<R> operation) {
-            final R cachedResult = getIfValid();
-            if (cachedResult != null) {
-                return maybeMarkSystemic(cachedResult);
-            }
-
-            synchronized (this) {
-                final R cachedResultLocked = getIfValid();
-                if (cachedResultLocked != null) {
-                    return maybeMarkSystemic(cachedResultLocked);
-                }
-
-                final R result;
-                result = operation.get();
-
-                reference = new WeakReference<>(result);
-
-                return result;
-            }
-        }
-
-        private R maybeMarkSystemic(R cachedResult) {
-            if (cachedResult instanceof SystemicObject && SystemicObjectTracker.isSystemicThread()) {
-                // noinspection unchecked
-                return (R) ((SystemicObject) cachedResult).markSystemic();
-            }
-            return cachedResult;
-        }
-
-        R getIfValid() {
-            if (reference != null) {
-                final R cachedResult = reference.get();
-                if (!isFailed(cachedResult) && Liveness.verifyCachedObjectForReuse(cachedResult)) {
-                    return cachedResult;
-                }
-            }
-            return null;
-        }
-
-        private boolean isFailed(R cachedResult) {
-            if (cachedResult instanceof Table) {
-                return ((Table) cachedResult).isFailed();
-            }
-            if (cachedResult instanceof PartitionedTable) {
-                return ((PartitionedTable) cachedResult).table().isFailed();
-            }
-            return false;
-        }
     }
 
     public <T extends DynamicNode & NotificationStepReceiver> T getResult(final Operation<T> operation) {
@@ -3802,12 +3489,8 @@ public class QueryTable extends BaseTable<QueryTable> {
             final Mutable<T> resultTable = new MutableObject<>();
 
             try (final SafeCloseable ignored = operation.beginOperation(this)) {
-                final OperationSnapshotControl snapshotControl;
-                if (isRefreshing() && operation.snapshotNeeded()) {
-                    snapshotControl = operation.newSnapshotControl(this);
-                } else {
-                    snapshotControl = null;
-                }
+                final OperationSnapshotControl snapshotControl =
+                        operation.snapshotNeeded(this) ? operation.newSnapshotControl(this) : null;
 
                 initializeWithSnapshot(operation.getLogPrefix(), snapshotControl, (usePrev, beforeClockValue) -> {
                     final Operation.Result<T> result = operation.initialize(usePrev, beforeClockValue);
@@ -3841,6 +3524,23 @@ public class QueryTable extends BaseTable<QueryTable> {
     public static void checkInitiateBinaryOperation(@NotNull final Table first, @NotNull final Table second) {
         if (first.isRefreshing() || second.isRefreshing()) {
             first.getUpdateGraph(second).checkInitiateSerialTableOperation();
+        }
+    }
+
+    /**
+     * Refuse a join of a failed input, as a failed table refuses a listener, even when the other input would make the
+     * result static.
+     *
+     * @param leftTable the left input of the join
+     * @param rightTable the right input of the join
+     * @throws TableAlreadyFailedException if either input has failed
+     */
+    public static void checkJoinInputsNotFailed(@NotNull final Table leftTable, @NotNull final Table rightTable) {
+        if (leftTable.isFailed()) {
+            throw new TableAlreadyFailedException("Can not join failed left table " + leftTable.getDescription());
+        }
+        if (rightTable.isFailed()) {
+            throw new TableAlreadyFailedException("Can not join failed right table " + rightTable.getDescription());
         }
     }
 

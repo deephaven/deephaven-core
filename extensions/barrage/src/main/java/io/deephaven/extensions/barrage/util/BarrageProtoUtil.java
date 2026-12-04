@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.extensions.barrage.util;
 
@@ -48,6 +48,13 @@ public class BarrageProtoUtil {
         } catch (final IOException e) {
             throw new UncheckedDeephavenException("Unexpected exception during serialization: ", e);
         }
+    }
+
+    public static byte[] toByteArray(final RowSet rowSet) {
+        final ByteBuffer bb = toByteBuffer(rowSet);
+        final byte[] array = new byte[bb.remaining()];
+        bb.get(array);
+        return array;
     }
 
     public static RowSet toRowSet(final ByteBuffer string) {

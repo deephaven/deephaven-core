@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.sources.regioned.decoder;
 
@@ -33,7 +33,7 @@ public class EncodedStringDecoder<STRING_LIKE_TYPE extends CharSequence> impleme
         if (length == 0) {
             return null;
         }
-        if (length == 1 && data[0] == 0) {
+        if (length == 1 && data[offset] == 0) {
             return cache.getEmptyString();
         }
         return cache.getCachedString(new String(data, offset, length, encodingInfo.getCharset()));

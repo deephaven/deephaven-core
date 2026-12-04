@@ -1,11 +1,11 @@
 #
-# Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+# Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 #
 """The table_publisher module supports publishing Deephaven Tables into blink Tables."""
 
-import jpy
+from collections.abc import Callable
 
-from typing import Callable, Dict, Optional, Tuple, Union, List
+import jpy
 
 from deephaven._wrapper import JObjectWrapper
 from deephaven.execution_context import get_exec_ctx
@@ -65,6 +65,9 @@ class TablePublisher(JObjectWrapper):
         on-shutdown callback will be invoked if it hasn't already been, this publisher will no longer be alive, and
         future calls to add will silently return without publishing. These effects may resolve asynchronously.
 
+        The failure is converted to a Java RuntimeException whose message is str(failure). If more than one failure is
+        pending when the update cycle delivers them, listeners receive a MultiException that wraps them instead.
+
         Args:
             failure (Exception): the failure
         """
@@ -74,24 +77,24 @@ class TablePublisher(JObjectWrapper):
 def table_publisher(
     name: str,
     col_defs: TableDefinitionLike,
-    on_flush_callback: Optional[Callable[[TablePublisher], None]] = None,
-    on_shutdown_callback: Optional[Callable[[], None]] = None,
-    update_graph: Optional[UpdateGraph] = None,
+    on_flush_callback: Callable[[TablePublisher], None] | None = None,
+    on_shutdown_callback: Callable[[], None] | None = None,
+    update_graph: UpdateGraph | None = None,
     chunk_size: int = 2048,
-) -> Tuple[Table, TablePublisher]:
+) -> tuple[Table, TablePublisher]:
     """Constructs a blink Table and TablePublisher to populate it.
 
     Args:
         name (str): the name, used for logging
         col_defs (TableDefinitionLike): the table definition for the resulting blink table
-        on_flush_callback (Optional[Callable[[TablePublisher], None]]): the on-flush callback, if present, is called
+        on_flush_callback (Callable[[TablePublisher], None] | None): the on-flush callback, if present, is called
             once at the beginning of each update graph cycle. This is a pattern that allows publishers to add any data
             they may have been batching. Do note though, this blocks the update cycle from proceeding, so
             implementations should take care to not do extraneous work.
-        on_shutdown_callback (Optional[Callable[[], None]]): the on-shutdown callback, if present, is called one time
+        on_shutdown_callback (Callable[[], None] | None): the on-shutdown callback, if present, is called one time
             when the caller should stop adding new data and release any related resources as soon as practicable since
             adding data won't have any downstream effects
-        update_graph (Optional[UpdateGraph]): the update graph the resulting table will belong to. If unset, the update
+        update_graph (UpdateGraph | None): the update graph the resulting table will belong to. If unset, the update
             graph of the current execution context will be used.
         chunk_size (int): the chunk size, the size at which chunks will be filled from the source table during an add,
             defaults to 2048
@@ -101,7 +104,7 @@ def table_publisher(
     """
 
     def adapt_callback(_table_publisher: jpy.JType):
-        on_flush_callback(TablePublisher(j_table_publisher=_table_publisher))
+        on_flush_callback(TablePublisher(j_table_publisher=_table_publisher))  # type: ignore[misc]
 
     j_table_publisher = _JTablePublisher.of(
         name,

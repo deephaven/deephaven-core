@@ -1,9 +1,10 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.sources;
 
-import gnu.trove.list.array.TIntArrayList;
+import io.deephaven.util.SoftRecyclerWindow;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.engine.table.ChunkSource;
 import io.deephaven.engine.table.ColumnSource;
@@ -25,8 +26,10 @@ import java.util.Arrays;
 public class ObjectArraySource<T> extends ArraySourceHelper<T, T[]>
         implements MutableColumnSourceGetDefaults.ForObject<T> {
     @SuppressWarnings("rawtypes")
-    private static final SoftRecycler recycler = new SoftRecycler<>(DEFAULT_RECYCLER_CAPACITY,
-            () -> new Object[BLOCK_SIZE], (item) -> Arrays.fill(item, null));
+    private static final SoftRecycler recycler =
+            SoftRecyclerWindow.register(new SoftRecycler<>(ArrayColumnSourceConfiguration.OBJECT_RECYCLER_CAPACITY,
+                    ArrayColumnSourceConfiguration.OBJECT_RECYCLER_MAXIMUM_CAPACITY,
+                    () -> new Object[BLOCK_SIZE], (item) -> Arrays.fill(item, null)));
     transient private T[][] prevBlocks;
     private T[][] blocks;
     private final boolean isArrayType;
@@ -95,13 +98,18 @@ public class ObjectArraySource<T> extends ArraySourceHelper<T, T[]>
                 final long firstKey = it.peekNextKey();
 
                 final int block = (int) (firstKey >> LOG_BLOCK_SIZE);
+                if (isFreshBlock(block)) {
+                    // the block's previous values are the ones it was allocated with, and are shared
+                    final RowSequence ignored = it.getNextRowSequenceThrough(firstKey | INDEX_MASK);
+                    continue;
+                }
 
                 final long[] inUse;
                 if (prevBlocks[block] == null) {
                     prevBlocks[block] = (T[]) recycler.borrowItem();
                     prevInUse[block] = inUse = inUseRecycler.borrowItem();
                     if (prevAllocated == null) {
-                        prevAllocated = new TIntArrayList();
+                        prevAllocated = new IntArrayList();
                     }
                     prevAllocated.add(block);
                 } else {
@@ -181,15 +189,22 @@ public class ObjectArraySource<T> extends ArraySourceHelper<T, T[]>
     }
 
     @Override
-    final T[] allocateNullFilledBlock(int size) {
+    final T[] allocateBlock(final int size, final boolean nullFilled) {
+        // an object block is null-filled either way
         // noinspection unchecked
         return (T[]) new Object[size];
     }
 
+    /** The previous values of blocks allocated during the current update cycle, all null; never written. */
+    private static final Object[] FRESH_PREV_BLOCK = new Object[BLOCK_SIZE];
+
     @Override
-    final T[] allocateBlock(int size) {
+    final T[] sharedFreshPrevBlock(final int size, final boolean nullFilled) {
+        if (size != BLOCK_SIZE) {
+            throw new IllegalArgumentException("Expected size=" + BLOCK_SIZE + ", got " + size);
+        }
         // noinspection unchecked
-        return (T[]) new Object[size];
+        return (T[]) FRESH_PREV_BLOCK;
     }
 
     @Override
@@ -445,10 +460,10 @@ public class ObjectArraySource<T> extends ArraySourceHelper<T, T[]>
                 dest.set(ii, null);
                 continue;
             }
-            final int blockNo = getBlockNo(fromIndex);
-            if (blockNo >= blocks.length) {
+            if (fromIndex > maxIndex) {
                 dest.set(ii, null);
             } else {
+                final int blockNo = getBlockNo(fromIndex);
                 final T[] currentBlock = blocks[blockNo];
                 dest.set(ii, currentBlock[(int) (fromIndex & INDEX_MASK)]);
             }
@@ -468,12 +483,12 @@ public class ObjectArraySource<T> extends ArraySourceHelper<T, T[]>
                 continue;
             }
 
-            final int blockNo = getBlockNo(fromIndex);
-            if (blockNo >= blocks.length) {
+            if (fromIndex > maxIndex) {
                 dest.set(ii, null);
                 continue;
             }
 
+            final int blockNo = getBlockNo(fromIndex);
             final T[] currentBlock = shouldUsePrevious(fromIndex) ? prevBlocks[blockNo] : blocks[blockNo];
             dest.set(ii, currentBlock[(int) (fromIndex & INDEX_MASK)]);
         }

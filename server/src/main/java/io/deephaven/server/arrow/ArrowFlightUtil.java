@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.server.arrow;
 
@@ -7,24 +7,20 @@ import com.google.rpc.Code;
 import dagger.assisted.Assisted;
 import dagger.assisted.AssistedFactory;
 import dagger.assisted.AssistedInject;
+import it.unimi.dsi.fastutil.bytes.Byte2ObjectMap;
+import it.unimi.dsi.fastutil.bytes.Byte2ObjectOpenHashMap;
 import io.deephaven.UncheckedDeephavenException;
 import io.deephaven.barrage.flatbuf.BarrageMessageType;
-import io.deephaven.barrage.flatbuf.BarrageSnapshotRequest;
 import io.deephaven.barrage.flatbuf.BarrageSubscriptionRequest;
 import io.deephaven.base.verify.Assert;
-import io.deephaven.configuration.Configuration;
-import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.liveness.SingletonLivenessManager;
 import io.deephaven.engine.rowset.*;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.impl.BaseTable;
-import io.deephaven.engine.table.impl.QueryTable;
 import io.deephaven.engine.table.impl.perf.QueryPerformanceNugget;
 import io.deephaven.engine.table.impl.perf.QueryPerformanceRecorder;
 import io.deephaven.engine.table.impl.util.BarrageMessage;
-import io.deephaven.engine.updategraph.UpdateGraph;
 import io.deephaven.extensions.barrage.BarragePerformanceLog;
-import io.deephaven.extensions.barrage.BarrageSnapshotOptions;
 import io.deephaven.extensions.barrage.BarrageMessageWriter;
 import io.deephaven.extensions.barrage.BarrageSubscriptionOptions;
 import io.deephaven.extensions.barrage.table.BarrageTable;
@@ -36,14 +32,13 @@ import io.deephaven.extensions.barrage.util.GrpcUtil;
 import io.deephaven.internal.log.LoggerFactory;
 import io.deephaven.io.logger.Logger;
 import io.deephaven.proto.util.Exceptions;
-import io.deephaven.proto.util.ExportTicketHelper;
-import io.deephaven.server.barrage.BarrageMessageProducer;
-import io.deephaven.server.hierarchicaltable.HierarchicalTableView;
-import io.deephaven.server.hierarchicaltable.HierarchicalTableViewSubscription;
 import io.deephaven.server.session.SessionService;
 import io.deephaven.server.session.SessionState;
 import io.deephaven.server.session.TicketRouter;
 import io.deephaven.util.SafeCloseable;
+import io.deephaven.util.annotations.TestUseOnly;
+import io.grpc.Context;
+import io.grpc.StatusRuntimeException;
 import io.grpc.stub.ServerCallStreamObserver;
 import io.grpc.stub.StreamObserver;
 import org.apache.arrow.flatbuf.MessageHeader;
@@ -55,19 +50,25 @@ import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.*;
-import java.util.concurrent.atomic.AtomicReference;
 
 public class ArrowFlightUtil {
     private static final Logger log = LoggerFactory.getLogger(ArrowFlightUtil.class);
 
+    /**
+     * Writes each message's streams to the call. Every method locks this adapter and then the delegate. That is the
+     * order {@link GrpcUtil}'s methods take them in, since they lock the observer they are given before calling it, so
+     * a thread that writes directly and a thread that writes through {@link GrpcUtil} cannot each hold one lock while
+     * waiting for the other. A failed write can run the call's cancel handler on the writing thread, and that handler
+     * reports the error through {@link GrpcUtil}.
+     */
     private static class MessageViewAdapter implements StreamObserver<BarrageMessageWriter.MessageView> {
         private final StreamObserver<InputStream> delegate;
 
-        private MessageViewAdapter(StreamObserver<InputStream> delegate) {
+        private MessageViewAdapter(final StreamObserver<InputStream> delegate) {
             this.delegate = delegate;
         }
 
-        public void onNext(BarrageMessageWriter.MessageView value) {
+        public synchronized void onNext(final BarrageMessageWriter.MessageView value) {
             synchronized (delegate) {
                 try {
                     value.forEachStream(delegate::onNext);
@@ -78,22 +79,19 @@ public class ArrowFlightUtil {
         }
 
         @Override
-        public void onError(Throwable t) {
+        public synchronized void onError(final Throwable t) {
             synchronized (delegate) {
                 delegate.onError(t);
             }
         }
 
         @Override
-        public void onCompleted() {
+        public synchronized void onCompleted() {
             synchronized (delegate) {
                 delegate.onCompleted();
             }
         }
     }
-
-    public static final int DEFAULT_MIN_UPDATE_INTERVAL_MS =
-            Configuration.getInstance().getIntegerWithDefault("barrage.minUpdateInterval", 1000);
 
     public static void DoGetCustom(
             final BarrageMessageWriter.Factory streamGeneratorFactory,
@@ -104,6 +102,9 @@ public class ArrowFlightUtil {
 
         final String ticketLogName = ticketRouter.getLogNameFor(request, "table");
         final String description = "FlightService#DoGet(table=" + ticketLogName + ")";
+        // holds the compression types the client accepts; the snapshot itself runs on the session executor, which does
+        // not attach it
+        final Context grpcContext = Context.current();
         final QueryPerformanceRecorder queryPerformanceRecorder = QueryPerformanceRecorder.newQuery(
                 description, session.getSessionId(), QueryPerformanceNugget.DEFAULT_FACTORY);
 
@@ -134,18 +135,21 @@ public class ArrowFlightUtil {
                         metrics.tableId = Integer.toHexString(System.identityHashCode(table));
                         metrics.tableKey = BarragePerformanceLog.getKeyFor(table);
 
+                        grpcContext.run(() -> TransportCompression.apply(observer,
+                                ClientAcceptCompressionInterceptor.acceptedCompression(), table, ticketLogName));
+
                         // create an adapter for the response observer
                         final StreamObserver<BarrageMessageWriter.MessageView> listener =
                                 new MessageViewAdapter(observer);
 
-                        // push the schema to the listener
-                        listener.onNext(streamGeneratorFactory.getSchemaView(
-                                fbb -> BarrageUtil.makeTableSchemaPayload(fbb, BarrageUtil.DEFAULT_SNAPSHOT_OPTIONS,
-                                        table.getDefinition(), table.getAttributes(), table.isFlat())));
+                        // push the schema to the listener; the snapshot is written with this same schema
+                        final org.apache.arrow.vector.types.pojo.Schema schema =
+                                BarrageUtil.schemaFromTable(BarrageUtil.DEFAULT_SNAPSHOT_OPTIONS, table);
+                        listener.onNext(streamGeneratorFactory.getSchemaView(schema::getSchema));
 
                         // shared code between `DoGet` and `BarrageSnapshotRequest`
                         BarrageUtil.createAndSendSnapshot(streamGeneratorFactory, table, null, null, false,
-                                BarrageUtil.DEFAULT_SNAPSHOT_OPTIONS, listener, metrics);
+                                BarrageUtil.DEFAULT_SNAPSHOT_OPTIONS, schema, listener, metrics);
                     });
         }
     }
@@ -163,6 +167,11 @@ public class ArrowFlightUtil {
         private SessionState.ExportBuilder<Table> resultExportBuilder;
         private Flight.FlightDescriptor flightDescriptor;
         private Schema schema;
+        /**
+         * Set when the stream is abandoned: its session expired, or a message failed. The decoded dictionaries have
+         * been released then, and later messages are ignored.
+         */
+        private boolean abandoned;
 
         public DoPutObserver(
                 final SessionState session,
@@ -180,9 +189,31 @@ public class ArrowFlightUtil {
             }
         }
 
-        // this is the entry point for client-streams
+        // this is the entry point for client-streams; synchronized against close(), which session expiration calls from
+        // another thread
         @Override
-        public void onNext(final InputStream request) {
+        public synchronized void onNext(final InputStream request) {
+            if (abandoned) {
+                return;
+            }
+            try {
+                processMessage(request);
+            } catch (final RuntimeException err) {
+                // gRPC closes the call when onNext throws, and calls neither onError nor onCompleted afterwards, so
+                // clean up as onError does before the error propagates, and ignore any later message
+                abandoned = true;
+                failStream(err);
+                throw err;
+            }
+        }
+
+        /** Releases the decoded dictionaries and ignores any later message. Callers hold this observer's monitor. */
+        private void abandon() {
+            abandoned = true;
+            releaseDictionaries();
+        }
+
+        private void processMessage(final InputStream request) {
             final MessageInfo mi;
             try {
                 mi = BarrageProtoUtil.parseProtoMessage(request);
@@ -227,15 +258,22 @@ public class ArrowFlightUtil {
                         "Schema must be processed before record-batch messages");
             }
 
+            if (mi.header.headerType() == MessageHeader.DictionaryBatch) {
+                addDictionaryBatch(mi);
+                return;
+            }
+
             if (mi.header.headerType() != MessageHeader.RecordBatch) {
                 throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
-                        "Only schema/record-batch messages supported, instead got "
+                        "Only schema/record-batch/dictionary-batch messages supported, instead got "
                                 + MessageHeader.name(mi.header.headerType()));
             }
 
             final int numColumns = resultTable.getColumnSources().size();
             final BarrageMessage msg = createBarrageMessage(mi, numColumns);
-            msg.rowsAdded = RowSetFactory.fromRange(totalRowsRead, totalRowsRead + msg.length - 1);
+            msg.rowsAdded = msg.length == 0
+                    ? RowSetFactory.empty()
+                    : RowSetFactory.fromRange(totalRowsRead, totalRowsRead + msg.length - 1);
             msg.rowsIncluded = msg.rowsAdded.copy();
             msg.modColumnData = BarrageMessage.ZERO_MOD_COLUMNS;
             totalRowsRead += msg.length;
@@ -246,6 +284,7 @@ public class ArrowFlightUtil {
         }
 
         private void onCancel() {
+            releaseDictionaries();
             if (resultTable != null) {
                 resultTable.dropReference();
                 resultTable = null;
@@ -262,8 +301,20 @@ public class ArrowFlightUtil {
         }
 
         @Override
-        public void onError(Throwable t) {
+        public void onError(final Throwable t) {
             // ok; we're done then
+            failStream(t);
+        }
+
+        /**
+         * Releases what this stream holds, and fails its export with {@code t}, which propagates to the observer.
+         * <p>
+         * A {@link StatusRuntimeException} fails the export as is, so the observer reports its status and description;
+         * wrapped, the export would report only an error id. When {@link #onNext} fails, the error it rethrows closes
+         * the call as well, racing this export failure, so both must report the same status.
+         */
+        private void failStream(final Throwable t) {
+            releaseDictionaries();
             if (resultTable != null) {
                 resultTable.dropReference();
                 resultTable = null;
@@ -271,6 +322,9 @@ public class ArrowFlightUtil {
             if (resultExportBuilder != null) {
                 // this thrown error propagates to observer
                 resultExportBuilder.submit(() -> {
+                    if (t instanceof StatusRuntimeException) {
+                        throw (StatusRuntimeException) t;
+                    }
                     throw new UncheckedDeephavenException(t);
                 });
                 resultExportBuilder = null;
@@ -281,6 +335,8 @@ public class ArrowFlightUtil {
 
         @Override
         public void onCompleted() {
+            // the client sends no more batches, so no more dictionary-encoded columns are decoded
+            releaseDictionaries();
             if (resultExportBuilder == null) {
                 throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
                         "Result flight descriptor never provided");
@@ -322,6 +378,12 @@ public class ArrowFlightUtil {
         public void close() {
             // close() is intended to be invoked only though session expiration
             GrpcUtil.safelyError(observer, Code.UNAUTHENTICATED, "Session expired");
+            // Once the call is closed, gRPC calls none of onError, onCancel or onCompleted, so release the decoded
+            // dictionaries here. Holding the monitor waits out a message being decoded, and abandoning the stream stops
+            // a later message from decoding more.
+            synchronized (this) {
+                abandon();
+            }
         }
     }
 
@@ -369,35 +431,59 @@ public class ArrowFlightUtil {
 
         private final StreamObserver<BarrageMessageWriter.MessageView> listener;
 
-        private boolean isClosed = false;
+        /** the unwrapped response observer, needed to choose the response compression */
+        private final StreamObserver<InputStream> responseObserver;
+        /**
+         * the call's gRPC context, which holds the compression types the client accepts; captured at construction, on
+         * the gRPC thread
+         */
+        private final Context grpcContext;
+
+        private volatile boolean isClosed = false;
 
         private boolean isFirstMsg = true;
 
         private final TicketRouter ticketRouter;
         private final BarrageMessageWriter.Factory streamGeneratorFactory;
-        private final BarrageMessageProducer.Operation.Factory bmpOperationFactory;
-        private final HierarchicalTableViewSubscription.Factory htvsFactory;
-        private final BarrageMessageProducer.Adapter<BarrageSubscriptionRequest, BarrageSubscriptionOptions> subscriptionOptAdapter;
-        private final BarrageMessageProducer.Adapter<BarrageSnapshotRequest, BarrageSnapshotOptions> snapshotOptAdapter;
         private final SessionService.ErrorTransformer errorTransformer;
+
+
+        /**
+         * A map from the wire request type to the handler factory for a DoExchange request.
+         */
+        private final Byte2ObjectMap<ExchangeRequestHandlerFactory> requestHandlerFactories;
+
+
+        /**
+         * This is the set of marshallers that are consulted for each exported object when handling a DoExchange. The
+         * marshallers are processed in order, with the first marshaller to claim an object the one responsible.
+         */
+        private final List<ExchangeMarshaller> marshallers;
 
         /**
          * Interface for the individual handlers for the DoExchange.
          */
-        interface Handler extends Closeable {
+        public interface Handler extends Closeable {
             void handleMessage(@NotNull MessageInfo message);
         }
 
         private Handler requestHandler = null;
 
+        /**
+         * This is only used for testing; never call this method outside of a unit test.
+         */
+        @TestUseOnly
+        synchronized void setRequestHandler(final Handler handler) {
+            Assert.eqNull(requestHandler, "requestHandler");
+            requestHandler = handler;
+        }
+
         @AssistedInject
         public DoExchangeMarshaller(
                 final TicketRouter ticketRouter,
                 final BarrageMessageWriter.Factory streamGeneratorFactory,
-                final BarrageMessageProducer.Operation.Factory bmpOperationFactory,
-                final HierarchicalTableViewSubscription.Factory htvsFactory,
-                final BarrageMessageProducer.Adapter<BarrageSubscriptionRequest, BarrageSubscriptionOptions> subscriptionOptAdapter,
-                final BarrageMessageProducer.Adapter<BarrageSnapshotRequest, BarrageSnapshotOptions> snapshotOptAdapter,
+                final List<ExchangeMarshaller> exchangeMarshallers,
+                final Set<ExchangeRequestHandlerFactory> requestHandlerFactories,
                 final SessionService.ErrorTransformer errorTransformer,
                 @Assisted final SessionState session,
                 @Assisted final StreamObserver<InputStream> responseObserver) {
@@ -405,13 +491,21 @@ public class ArrowFlightUtil {
             this.myPrefix = "DoExchangeMarshaller{" + Integer.toHexString(System.identityHashCode(this)) + "}: ";
             this.ticketRouter = ticketRouter;
             this.streamGeneratorFactory = streamGeneratorFactory;
-            this.bmpOperationFactory = bmpOperationFactory;
-            this.htvsFactory = htvsFactory;
-            this.subscriptionOptAdapter = subscriptionOptAdapter;
-            this.snapshotOptAdapter = snapshotOptAdapter;
             this.session = session;
             this.listener = new MessageViewAdapter(responseObserver);
+            this.responseObserver = responseObserver;
+            this.grpcContext = Context.current();
             this.errorTransformer = errorTransformer;
+            this.marshallers = exchangeMarshallers;
+
+            this.requestHandlerFactories = new Byte2ObjectOpenHashMap<>(requestHandlerFactories.size());
+            for (final ExchangeRequestHandlerFactory factory : requestHandlerFactories) {
+                final ExchangeRequestHandlerFactory old = this.requestHandlerFactories.put(factory.type(), factory);
+                if (old != null) {
+                    throw new IllegalStateException("Cannot have multiple registered factories for type "
+                            + factory.type() + ", existing=" + old + ", new=" + factory);
+                }
+            }
 
             this.session.addOnCloseCallback(this);
             if (responseObserver instanceof ServerCallStreamObserver) {
@@ -422,12 +516,14 @@ public class ArrowFlightUtil {
         // this entry is used for client-streaming requests
         @Override
         public void onNext(final InputStream request) {
-            MessageInfo message;
+            final MessageInfo message;
             try {
                 message = BarrageProtoUtil.parseProtoMessage(request);
             } catch (final IOException err) {
                 throw errorTransformer.transform(err);
             }
+
+            final Handler handler;
             synchronized (this) {
 
                 // `FlightData` messages from Barrage clients will provide app_metadata describing the request but
@@ -437,36 +533,73 @@ public class ArrowFlightUtil {
 
                 if (requestHandler != null) {
                     // rely on the handler to verify message type
-                    requestHandler.handleMessage(message);
-                    return;
-                }
-
-                if (message.app_metadata != null) {
+                    handler = requestHandler;
+                } else if (message.app_metadata != null) {
                     // handle the different message types that can come over DoExchange
-                    switch (message.app_metadata.msgType()) {
-                        case BarrageMessageType.BarrageSubscriptionRequest:
-                            requestHandler = new SubscriptionRequestHandler();
-                            break;
-                        case BarrageMessageType.BarrageSnapshotRequest:
-                            requestHandler = new SnapshotRequestHandler();
-                            break;
-                        default:
-                            throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
-                                    myPrefix + "received a message with unhandled BarrageMessageType");
+                    final byte type = message.app_metadata.msgType();
+                    final ExchangeRequestHandlerFactory factory = requestHandlerFactories.get(type);
+                    if (factory == null) {
+                        throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
+                                myPrefix + "received a message with unhandled BarrageMessageType: " + type);
                     }
-                    requestHandler.handleMessage(message);
+                    requestHandler = factory.create(this, listener);
+                    if (requestHandler == null) {
+                        throw new IllegalStateException(
+                                "ExchangeRequestHandlerFactory returned null for message of type " + type);
+                    }
+                    handler = requestHandler;
+                } else {
+                    // handle the possible error cases
+                    if (!isFirstMsg) {
+                        // only the first messages is allowed to have null metadata
+                        throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
+                                myPrefix + "failed to receive Barrage request metadata");
+                    }
+
+                    isFirstMsg = false;
                     return;
                 }
-
-                // handle the possible error cases
-                if (!isFirstMsg) {
-                    // only the first messages is allowed to have null metadata
-                    throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
-                            myPrefix + "failed to receive Barrage request metadata");
-                }
-
-                isFirstMsg = false;
             }
+
+            handler.handleMessage(message);
+        }
+
+        /**
+         * Chooses the response compression for {@code export} from its allowed-compression attribute and the
+         * compression types the client accepts. Must be called before the first response message is sent.
+         *
+         * @param marshallerForExport the marshaller that will send {@code export}
+         * @param export the object being sent
+         * @param logName a description of {@code export}, for log messages
+         */
+        public void applyCompression(
+                final ExchangeMarshaller marshallerForExport,
+                final Object export,
+                final String logName) {
+            // handlers call this on the session executor, which does not attach the call's context
+            grpcContext.run(() -> TransportCompression.apply(responseObserver,
+                    ClientAcceptCompressionInterceptor.acceptedCompression(),
+                    marshallerForExport.attributesFor(export), logName));
+        }
+
+        public List<ExchangeMarshaller> getMarshallers() {
+            return marshallers;
+        }
+
+        public boolean isClosed() {
+            return isClosed;
+        }
+
+        public BarrageMessageWriter.Factory getStreamGeneratorFactory() {
+            return streamGeneratorFactory;
+        }
+
+        public TicketRouter getTicketRouter() {
+            return ticketRouter;
+        }
+
+        public SessionState getSession() {
+            return session;
         }
 
         public void onCancel() {
@@ -513,351 +646,5 @@ public class ArrowFlightUtil {
             }
         }
 
-        /**
-         * Handler for DoGetRequest over DoExchange.
-         */
-        private class SnapshotRequestHandler
-                implements Handler {
-            private final AtomicReference<HalfClosedState> halfClosedState =
-                    new AtomicReference<>(HalfClosedState.DONT_CLOSE);
-
-            public SnapshotRequestHandler() {}
-
-            @Override
-            public void handleMessage(@NotNull final BarrageProtoUtil.MessageInfo message) {
-                // verify this is the correct type of message for this handler
-                if (message.app_metadata.msgType() != BarrageMessageType.BarrageSnapshotRequest) {
-                    throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
-                            "Request type cannot be changed after initialization, expected BarrageSnapshotRequest metadata");
-                }
-
-                // ensure synchronization with parent class functions
-                synchronized (DoExchangeMarshaller.this) {
-                    final BarrageSnapshotRequest snapshotRequest = BarrageSnapshotRequest
-                            .getRootAsBarrageSnapshotRequest(message.app_metadata.msgPayloadAsByteBuffer());
-
-                    final String ticketLogName =
-                            ticketRouter.getLogNameFor(snapshotRequest.ticketAsByteBuffer(), "table");
-                    final String description = "FlightService#DoExchange(snapshot, table=" + ticketLogName + ")";
-                    final QueryPerformanceRecorder queryPerformanceRecorder = QueryPerformanceRecorder.newQuery(
-                            description, session.getSessionId(), QueryPerformanceNugget.DEFAULT_FACTORY);
-
-                    try (final SafeCloseable ignored = queryPerformanceRecorder.startQuery()) {
-                        final SessionState.ExportObject<?> tableExport =
-                                ticketRouter.resolve(session, snapshotRequest.ticketAsByteBuffer(), "table");
-
-                        final BarragePerformanceLog.SnapshotMetricsHelper metrics =
-                                new BarragePerformanceLog.SnapshotMetricsHelper();
-
-                        final long queueStartTm = System.nanoTime();
-                        session.nonExport()
-                                .queryPerformanceRecorder(queryPerformanceRecorder)
-                                .require(tableExport)
-                                .onError(listener)
-                                .onSuccess(() -> {
-                                    final HalfClosedState newState = halfClosedState.updateAndGet(current -> {
-                                        switch (current) {
-                                            case DONT_CLOSE:
-                                                // record that we have finished sending
-                                                return HalfClosedState.FINISHED_SENDING;
-                                            case CLIENT_HALF_CLOSED:
-                                                // since streaming has now finished, and client already half-closed,
-                                                // time to half close from server
-                                                return HalfClosedState.CLOSED;
-                                            case FINISHED_SENDING:
-                                            case CLOSED:
-                                                throw new IllegalStateException("Can't finish streaming twice");
-                                            default:
-                                                throw new IllegalStateException("Unknown state " + current);
-                                        }
-                                    });
-                                    if (newState == HalfClosedState.CLOSED) {
-                                        GrpcUtil.safelyComplete(listener);
-                                    }
-                                })
-                                .submit(() -> {
-                                    metrics.queueNanos = System.nanoTime() - queueStartTm;
-                                    Object export = tableExport.get();
-                                    if (export instanceof Table) {
-                                        export = ((Table) export).coalesce();
-                                    }
-                                    if (!(export instanceof BaseTable)) {
-                                        throw Exceptions.statusRuntimeException(Code.FAILED_PRECONDITION, "Ticket ("
-                                                + ticketLogName + ") is not a subscribable table.");
-                                    }
-                                    final BaseTable<?> table = (BaseTable<?>) export;
-                                    metrics.tableId = Integer.toHexString(System.identityHashCode(table));
-                                    metrics.tableKey = BarragePerformanceLog.getKeyFor(table);
-
-                                    if (table.isFailed()) {
-                                        throw Exceptions.statusRuntimeException(Code.FAILED_PRECONDITION,
-                                                "Table is already failed");
-                                    }
-
-                                    // push the schema to the listener
-                                    listener.onNext(streamGeneratorFactory.getSchemaView(
-                                            fbb -> BarrageUtil.makeTableSchemaPayload(fbb,
-                                                    snapshotOptAdapter.adapt(snapshotRequest),
-                                                    table.getDefinition(), table.getAttributes(), table.isFlat())));
-
-                                    // collect the viewport and columnsets (if provided)
-                                    final boolean hasColumns = snapshotRequest.columnsVector() != null;
-                                    final BitSet columns =
-                                            hasColumns ? BitSet.valueOf(snapshotRequest.columnsAsByteBuffer()) : null;
-
-                                    final boolean hasViewport = snapshotRequest.viewportVector() != null;
-                                    RowSet viewport =
-                                            hasViewport
-                                                    ? BarrageProtoUtil.toRowSet(snapshotRequest.viewportAsByteBuffer())
-                                                    : null;
-
-                                    final boolean reverseViewport = snapshotRequest.reverseViewport();
-
-                                    // leverage common code for `DoGet` and `BarrageSnapshotOptions`
-                                    BarrageUtil.createAndSendSnapshot(streamGeneratorFactory, table, columns, viewport,
-                                            reverseViewport, snapshotOptAdapter.adapt(snapshotRequest), listener,
-                                            metrics);
-                                });
-                    }
-                }
-            }
-
-            @Override
-            public void close() {
-                // no work to do for DoGetRequest close
-                // possibly safely complete if finished sending data
-                final HalfClosedState newState = halfClosedState.updateAndGet(current -> {
-                    switch (current) {
-                        case DONT_CLOSE:
-                            // record that we have half closed
-                            return HalfClosedState.CLIENT_HALF_CLOSED;
-                        case FINISHED_SENDING:
-                            // since client has now half closed, and we're done sending, time to half-close from server
-                            return HalfClosedState.CLOSED;
-                        case CLIENT_HALF_CLOSED:
-                        case CLOSED:
-                            throw new IllegalStateException("Can't close twice");
-                        default:
-                            throw new IllegalStateException("Unknown state " + current);
-                    }
-                });
-                if (newState == HalfClosedState.CLOSED) {
-                    GrpcUtil.safelyComplete(listener);
-                }
-            }
-        }
-
-        /**
-         * Handler for BarrageSubscriptionRequest over DoExchange.
-         */
-        private class SubscriptionRequestHandler
-                implements Handler {
-
-            private BarrageMessageProducer bmp;
-            private HierarchicalTableViewSubscription htvs;
-
-            private Queue<BarrageSubscriptionRequest> preExportSubscriptions;
-            private SessionState.ExportObject<?> onExportResolvedContinuation;
-
-            public SubscriptionRequestHandler() {}
-
-            @Override
-            public void handleMessage(@NotNull final MessageInfo message) {
-                // verify this is the correct type of message for this handler
-                if (message.app_metadata.msgType() != BarrageMessageType.BarrageSubscriptionRequest) {
-                    throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
-                            "Request type cannot be changed after initialization, expected BarrageSubscriptionRequest metadata");
-                }
-
-                if (message.app_metadata.msgPayloadVector() == null) {
-                    throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, "Subscription request not supplied");
-                }
-
-                // ensure synchronization with parent class functions
-                synchronized (DoExchangeMarshaller.this) {
-
-                    final BarrageSubscriptionRequest subscriptionRequest = BarrageSubscriptionRequest
-                            .getRootAsBarrageSubscriptionRequest(message.app_metadata.msgPayloadAsByteBuffer());
-
-                    if (bmp != null || htvs != null) {
-                        apply(subscriptionRequest);
-                        return;
-                    }
-
-                    if (isClosed) {
-                        return;
-                    }
-
-                    // have we already created the queue?
-                    if (preExportSubscriptions != null) {
-                        preExportSubscriptions.add(subscriptionRequest);
-                        return;
-                    }
-
-                    if (subscriptionRequest.ticketVector() == null) {
-                        GrpcUtil.safelyError(listener, Code.INVALID_ARGUMENT, "Ticket not specified.");
-                        return;
-                    }
-
-                    preExportSubscriptions = new ArrayDeque<>();
-                    preExportSubscriptions.add(subscriptionRequest);
-
-                    final String description = "FlightService#DoExchange(subscription, table="
-                            + ticketRouter.getLogNameFor(subscriptionRequest.ticketAsByteBuffer(), "table") + ")";
-                    final QueryPerformanceRecorder queryPerformanceRecorder = QueryPerformanceRecorder.newQuery(
-                            description, session.getSessionId(), QueryPerformanceNugget.DEFAULT_FACTORY);
-
-                    try (final SafeCloseable ignored = queryPerformanceRecorder.startQuery()) {
-                        final SessionState.ExportObject<Object> table =
-                                ticketRouter.resolve(session, subscriptionRequest.ticketAsByteBuffer(), "table");
-
-                        synchronized (this) {
-                            onExportResolvedContinuation = session.nonExport()
-                                    .queryPerformanceRecorder(queryPerformanceRecorder)
-                                    .require(table)
-                                    .onErrorHandler(DoExchangeMarshaller.this::onError)
-                                    .submit(() -> onExportResolved(table));
-                        }
-                    }
-                }
-            }
-
-            private synchronized void onExportResolved(final SessionState.ExportObject<Object> parent) {
-                onExportResolvedContinuation = null;
-
-                if (isClosed) {
-                    preExportSubscriptions = null;
-                    return;
-                }
-
-                // we know there is at least one request; it was put there when we knew which parent to wait on
-                final BarrageSubscriptionRequest subscriptionRequest = preExportSubscriptions.remove();
-
-                final io.deephaven.barrage.flatbuf.BarrageSubscriptionOptions options =
-                        subscriptionRequest.subscriptionOptions();
-                final long minUpdateIntervalMs;
-                if (options == null || options.minUpdateIntervalMs() == 0) {
-                    minUpdateIntervalMs = DEFAULT_MIN_UPDATE_INTERVAL_MS;
-                } else {
-                    minUpdateIntervalMs = options.minUpdateIntervalMs();
-                }
-
-                Object export = parent.get();
-                if (export instanceof Table) {
-                    final QueryTable table = (QueryTable) ((Table) export).coalesce();
-
-                    if (table.isFailed()) {
-                        throw Exceptions.statusRuntimeException(Code.FAILED_PRECONDITION,
-                                "Table is already failed");
-                    }
-
-                    final UpdateGraph ug = table.getUpdateGraph();
-                    try (final SafeCloseable ignored = ExecutionContext.getContext().withUpdateGraph(ug).open()) {
-                        bmp = table.getResult(bmpOperationFactory.create(table, minUpdateIntervalMs));
-                        if (bmp.isRefreshing()) {
-                            manage(bmp);
-                        }
-                    }
-                } else if (export instanceof HierarchicalTableView) {
-                    final HierarchicalTableView hierarchicalTableView = (HierarchicalTableView) export;
-                    final UpdateGraph ug = hierarchicalTableView.getHierarchicalTable().getSource().getUpdateGraph();
-                    try (final SafeCloseable ignored = ExecutionContext.getContext().withUpdateGraph(ug).open()) {
-                        htvs = htvsFactory.create(hierarchicalTableView, listener,
-                                subscriptionOptAdapter.adapt(subscriptionRequest), minUpdateIntervalMs);
-                        if (hierarchicalTableView.getHierarchicalTable().getSource().isRefreshing()) {
-                            manage(htvs);
-                        }
-                    }
-                } else {
-                    GrpcUtil.safelyError(listener, Code.FAILED_PRECONDITION, "Ticket ("
-                            + ExportTicketHelper.toReadableString(subscriptionRequest.ticketAsByteBuffer(), "ticket")
-                            + ") is not a subscribable table.");
-                    return;
-                }
-
-                log.debug().append(myPrefix).append("processing initial subscription").endl();
-
-                final boolean hasColumns = subscriptionRequest.columnsVector() != null;
-                final BitSet columns =
-                        hasColumns ? BitSet.valueOf(subscriptionRequest.columnsAsByteBuffer()) : null;
-
-                final boolean hasViewport = subscriptionRequest.viewportVector() != null;
-                final RowSet viewport =
-                        hasViewport ? BarrageProtoUtil.toRowSet(subscriptionRequest.viewportAsByteBuffer()) : null;
-
-                final boolean reverseViewport = subscriptionRequest.reverseViewport();
-
-                if (bmp != null) {
-                    bmp.addSubscription(listener, subscriptionOptAdapter.adapt(subscriptionRequest), columns, viewport,
-                            reverseViewport);
-                } else if (htvs != null) {
-                    htvs.setViewport(columns, viewport, reverseViewport);
-                } else {
-                    // noinspection ThrowableNotThrown
-                    Assert.statementNeverExecuted();
-                }
-
-                for (final BarrageSubscriptionRequest request : preExportSubscriptions) {
-                    apply(request);
-                }
-
-                // we will now process requests as they are received
-                preExportSubscriptions = null;
-            }
-
-            /**
-             * Update the existing subscription to match the new request.
-             *
-             * @param subscriptionRequest the requested view change
-             */
-            private void apply(final BarrageSubscriptionRequest subscriptionRequest) {
-                final boolean hasColumns = subscriptionRequest.columnsVector() != null;
-                final BitSet columns =
-                        hasColumns ? BitSet.valueOf(subscriptionRequest.columnsAsByteBuffer()) : null;
-
-                final boolean hasViewport = subscriptionRequest.viewportVector() != null;
-                final RowSet viewport =
-                        hasViewport ? BarrageProtoUtil.toRowSet(subscriptionRequest.viewportAsByteBuffer()) : null;
-
-                final boolean reverseViewport = subscriptionRequest.reverseViewport();
-
-                final boolean subscriptionFound;
-                if (bmp != null) {
-                    subscriptionFound = bmp.updateSubscription(listener, viewport, columns, reverseViewport);
-                } else if (htvs != null) {
-                    subscriptionFound = true;
-                    htvs.setViewport(columns, viewport, reverseViewport);
-                } else {
-                    subscriptionFound = false;
-                }
-
-                if (!subscriptionFound) {
-                    throw Exceptions.statusRuntimeException(Code.NOT_FOUND, "Subscription was not found.");
-                }
-            }
-
-            @Override
-            public synchronized void close() {
-                if (bmp != null) {
-                    bmp.removeSubscription(listener);
-                    bmp = null;
-                } else if (htvs != null) {
-                    htvs.completed();
-                    htvs = null;
-                } else {
-                    GrpcUtil.safelyComplete(listener);
-                }
-
-                // After we've signaled that the stream should close, cancel the export
-                if (onExportResolvedContinuation != null) {
-                    onExportResolvedContinuation.cancel();
-                    onExportResolvedContinuation = null;
-                }
-
-                if (preExportSubscriptions != null) {
-                    preExportSubscriptions = null;
-                }
-            }
-        }
     }
 }

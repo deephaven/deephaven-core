@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.util;
 
@@ -7,11 +7,15 @@ import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.table.Table;
+import io.deephaven.engine.table.impl.CrossJoinHelper;
 import io.deephaven.engine.table.impl.QueryTable;
 import io.deephaven.engine.table.vectors.ColumnVectors;
 import io.deephaven.engine.testutil.ControlledUpdateGraph;
 import io.deephaven.engine.testutil.TstUtils;
 import io.deephaven.engine.testutil.junit4.EngineCleanup;
+import io.deephaven.engine.updategraph.UpdateGraph;
+import io.deephaven.engine.updategraph.impl.EventDrivenUpdateGraph;
+import io.deephaven.util.SafeCloseable;
 import org.junit.Rule;
 import org.junit.Test;
 
@@ -472,5 +476,95 @@ public class TestOuterJoinTools {
         assertArrayEquals(new int[] {0, 1}, ColumnVectors.ofInt(result, "I").toArray());
         assertArrayEquals(new int[] {NULL_INT, NULL_INT}, ColumnVectors.ofInt(result, "J").toArray());
         assertArrayEquals(new String[] {null, null}, ColumnVectors.ofObject(result, "K", String.class).toArray());
+    }
+
+    @Test
+    public void testLeftOuterJoinReserveBits() {
+        final Table lTable = testRefreshingTable(col("X", "a", "b", "c"));
+        final Table rTable = testRefreshingTable(col("Y", "a", "b", "b"), intCol("Z", 1, 2, 3));
+
+        final int reserveBits = 2;
+        final Table expected = OuterJoinTools.leftOuterJoin(lTable, rTable, "X=Y");
+        final Table result = OuterJoinTools.leftOuterJoin(lTable, rTable, "X=Y", "", reserveBits);
+        assertTableEquals(expected, result);
+
+        // Reserving fewer right bits shrinks the key space: each left row key is shifted left by reserveBits rather
+        // than the default, so the result's last key is smaller by a factor of 2^(default - reserveBits).
+        final int shift = CrossJoinHelper.DEFAULT_NUM_RIGHT_BITS_TO_RESERVE - reserveBits;
+        assertEquals(expected.getRowSet().lastRowKey() >> shift, result.getRowSet().lastRowKey());
+    }
+
+    @Test
+    public void testFullOuterJoinReserveBits() {
+        final Table lTable = testRefreshingTable(col("X", "a", "b", "c"));
+        final Table rTable = testRefreshingTable(col("Y", "a", "b", "b"), intCol("Z", 1, 2, 3));
+
+        final int reserveBits = 2;
+        final Table expected = OuterJoinTools.fullOuterJoin(lTable, rTable, "X=Y");
+        final Table result = OuterJoinTools.fullOuterJoin(lTable, rTable, "X=Y", "", reserveBits);
+        assertTableEquals(expected, result);
+
+        // Reserving fewer right bits shrinks the key space: each left row key is shifted left by reserveBits rather
+        // than the default, so the result's last key is smaller by a factor of 2^(default - reserveBits).
+        final int shift = CrossJoinHelper.DEFAULT_NUM_RIGHT_BITS_TO_RESERVE - reserveBits;
+        assertEquals(expected.getRowSet().lastRowKey() >> shift, result.getRowSet().lastRowKey());
+    }
+
+    @Test
+    public void testOuterJoinsUseInputUpdateGraph() {
+        final QueryTable left = TstUtils.testRefreshingTable(i(0, 1).toTracking(), intCol("K", 1, 2),
+                intCol("L", 10, 20));
+        final QueryTable right = TstUtils.testRefreshingTable(i(0).toTracking(), intCol("K", 1), intCol("R", 100));
+
+        final UpdateGraph otherGraph =
+                EventDrivenUpdateGraph.newBuilder("TestOuterJoinToolsOtherGraph").existingOrBuild();
+        final Table leftOuterJoined;
+        final Table fullOuterJoined;
+        try (final SafeCloseable ignored = ExecutionContext.getContext().withUpdateGraph(otherGraph).open()) {
+            leftOuterJoined = OuterJoinTools.leftOuterJoin(left, right, "K", "R");
+            fullOuterJoined = OuterJoinTools.fullOuterJoin(left, right, "K", "R");
+        }
+        assertEquals(left.getUpdateGraph(), leftOuterJoined.getUpdateGraph());
+        assertEquals(left.getUpdateGraph(), fullOuterJoined.getUpdateGraph());
+        TstUtils.assertTableEquals(newTable(intCol("K", 1, 2), intCol("L", 10, 20), intCol("R", 100, NULL_INT)),
+                leftOuterJoined);
+        TstUtils.assertTableEquals(newTable(intCol("K", 1, 2), intCol("L", 10, 20), intCol("R", 100, NULL_INT)),
+                fullOuterJoined);
+    }
+
+    @Test
+    public void testFullOuterJoinTable2ColumnNamedLikeSentinel() {
+        final Table table1 = newTable(intCol("K", 1, 2), intCol("A", 10, 20));
+        final Table table2 = newTable(intCol("K", 2, 3), intCol("B", 200, 300), intCol("__sentinel_0__", 0, 0));
+
+        final Table result = OuterJoinTools.fullOuterJoin(table1, table2, "K", "B");
+
+        TstUtils.assertTableEquals(newTable(intCol("K", 1, 2, 3), intCol("A", 10, 20, NULL_INT),
+                intCol("B", NULL_INT, 200, 300)), result);
+    }
+
+    @Test
+    public void testFullOuterJoinBlinkTable1() {
+        for (final boolean keyed : new boolean[] {true, false}) {
+            final QueryTable table1 = TstUtils.testRefreshingTable(i(0).toTracking(), intCol("K", 1),
+                    intCol("A", 10));
+            table1.setAttribute(Table.BLINK_TABLE_ATTRIBUTE, true);
+            final Table table2 = newTable(intCol("K", 1, 2), intCol("B", 100, 200));
+            final String columnsToMatch = keyed ? "K" : "";
+            final String columnsToAdd = keyed ? "B" : "K2=K,B";
+            final Table result = OuterJoinTools.fullOuterJoin(table1, table2, columnsToMatch, columnsToAdd);
+
+            final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+            updateGraph.runWithinUnitTestCycle(() -> {
+                // the blink table removes the previous cycle's row and adds none
+                removeRows(table1, i(0));
+                table1.notifyListeners(i(), i(0), i());
+            });
+
+            // table1 holds no rows this cycle, so every table2 row is unmatched
+            final Table expected = OuterJoinTools.fullOuterJoin(TstUtils.testTable(intCol("K"), intCol("A")), table2,
+                    columnsToMatch, columnsToAdd);
+            TstUtils.assertTableEquals("keyed=" + keyed, expected, result);
+        }
     }
 }

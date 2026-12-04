@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.updateby;
 
@@ -23,6 +23,7 @@ import io.deephaven.util.mutable.MutableLong;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.BiConsumer;
 
@@ -65,6 +66,7 @@ class UpdateByBucketHelper extends IntrusiveDoublyLinkedNode.Impl<UpdateByBucket
      *
      * @param description describes this bucket helper
      * @param source the source table
+     * @param resultDef the definition of the result table
      * @param resultSources the result sources
      * @param timestampColumnName the timestamp column used for time-based operations
      * @param control the control object.
@@ -75,7 +77,8 @@ class UpdateByBucketHelper extends IntrusiveDoublyLinkedNode.Impl<UpdateByBucket
             @NotNull final String description,
             @NotNull final QueryTable source,
             @NotNull final UpdateByWindow[] windows,
-            @NotNull final Map<String, ? extends ColumnSource<?>> resultSources,
+            @NotNull final TableDefinition resultDef,
+            @NotNull final LinkedHashMap<String, ColumnSource<?>> resultSources,
             @Nullable final String timestampColumnName,
             @NotNull final UpdateByControl control,
             @NotNull final BiConsumer<Throwable, TableListener.Entry> failureNotifier,
@@ -88,7 +91,7 @@ class UpdateByBucketHelper extends IntrusiveDoublyLinkedNode.Impl<UpdateByBucket
         this.failureNotifier = failureNotifier;
         this.bucketKeyValues = bucketKeyValues;
 
-        result = new QueryTable(source.getRowSet(), resultSources);
+        result = new QueryTable(resultDef, source.getRowSet(), resultSources, null, null);
 
         // do we need a timestamp SSA?
         this.timestampColumnName = timestampColumnName;
@@ -189,10 +192,6 @@ class UpdateByBucketHelper extends IntrusiveDoublyLinkedNode.Impl<UpdateByBucket
 
             // shifts
             if (upstream.shifted().nonempty()) {
-                if (!resetToSource) {
-                    upstream.shifted().apply(timestampValidRowSet);
-                }
-
                 final int size = Math.max(
                         upstream.modified().intSize() + Math.max(upstream.added().intSize(),
                                 upstream.removed().intSize()),
@@ -200,6 +199,13 @@ class UpdateByBucketHelper extends IntrusiveDoublyLinkedNode.Impl<UpdateByBucket
 
                 try (final WritableRowSet previousToShift = source.getRowSet().prev().minus(restampRemovals);
                         final ColumnSource.GetContext getContext = timestampColumnSource.makeGetContext(size)) {
+
+                    if (!resetToSource) {
+                        // Rows with a null timestamp are not in the SSA. Before the shift is applied,
+                        // timestampValidRowSet holds exactly the remaining rows that are, so only those are shifted.
+                        previousToShift.retain(timestampValidRowSet);
+                        upstream.shifted().apply(timestampValidRowSet);
+                    }
 
                     final RowSetShiftData.Iterator sit = upstream.shifted().applyIterator();
                     while (sit.hasNext()) {

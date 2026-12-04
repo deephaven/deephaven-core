@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.select;
 
@@ -18,6 +18,7 @@ import org.jetbrains.annotations.NotNull;
 public class ComparableRangeFilter extends AbstractRangeFilter {
     private final Comparable<?> upper;
     private final Comparable<?> lower;
+    private Class<?> columnType;
 
     ComparableRangeFilter(String columnName, Comparable<?> val1, Comparable<?> val2, boolean lowerInclusive,
             boolean upperInclusive) {
@@ -30,6 +31,18 @@ public class ComparableRangeFilter extends AbstractRangeFilter {
             upper = val2;
             lower = val1;
         }
+    }
+
+    public final Comparable<?> getUpper() {
+        return upper;
+    }
+
+    public final Comparable<?> getLower() {
+        return lower;
+    }
+
+    public Class<?> getColumnType() {
+        return columnType;
     }
 
     @TestUseOnly
@@ -49,9 +62,10 @@ public class ComparableRangeFilter extends AbstractRangeFilter {
             throw new RuntimeException("Column \"" + columnName + "\" doesn't exist in this table, available columns: "
                     + tableDefinition.getColumnNames());
         }
+        columnType = def.getDataType();
 
-        Assert.assertion(Comparable.class.isAssignableFrom(def.getDataType()),
-                "Comparable.class.isAssignableFrom(def.getDataType())", def.getDataType(), "def.getDataType()");
+        Assert.assertion(Comparable.class.isAssignableFrom(columnType), "Comparable.class.isAssignableFrom(columnType)",
+                columnType, "columnType");
 
         chunkFilter = makeComparableChunkFilter(lower, upper, lowerInclusive, upperInclusive);
     }
@@ -79,6 +93,7 @@ public class ComparableRangeFilter extends AbstractRangeFilter {
                 new ComparableRangeFilter(columnName, lower, upper, lowerInclusive, upperInclusive);
         copy.chunkFilter = chunkFilter;
         copy.longFilter = longFilter;
+        copy.columnType = columnType;
         return copy;
     }
 

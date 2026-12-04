@@ -6,7 +6,7 @@ plugins {
 description 'Engine Tuples: Value sequences for use in aggregations, joins, and indexing'
 
 dependencies {
-    api libs.trove
+    api libs.dsi.fastutil
     api project(':Util')
     api project(':engine-time')
     implementation project(':DataStructures')
@@ -15,8 +15,8 @@ dependencies {
     testImplementation libs.junit4
 
     testRuntimeOnly project(':log-to-slf4j'),
-            project(path: ':configs'),
-            project(path: ':test-configs')
+            project(':configs'),
+            project(':test-configs')
     testRuntimeOnly libs.slf4j.simple
 }
 

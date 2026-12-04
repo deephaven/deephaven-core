@@ -1,16 +1,14 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.server.hierarchicaltable;
 
 import com.google.rpc.Code;
-import dagger.assisted.Assisted;
-import dagger.assisted.AssistedFactory;
-import dagger.assisted.AssistedInject;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.chunk.Chunk;
 import io.deephaven.chunk.WritableChunk;
 import io.deephaven.chunk.attributes.Values;
+import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.liveness.LivenessArtifact;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.rowset.RowSetFactory;
@@ -23,6 +21,7 @@ import io.deephaven.engine.table.impl.InstrumentedTableUpdateListener;
 import io.deephaven.engine.table.impl.sources.ReinterpretUtils;
 import io.deephaven.engine.table.impl.util.BarrageMessage;
 import io.deephaven.extensions.barrage.*;
+import io.deephaven.extensions.barrage.BarrageSubscriptionPerformanceLogger.StatType;
 import io.deephaven.extensions.barrage.chunk.ChunkWriter;
 import io.deephaven.extensions.barrage.chunk.DefaultChunkWriterFactory;
 import io.deephaven.extensions.barrage.util.BarrageUtil;
@@ -55,7 +54,6 @@ import static java.util.concurrent.TimeUnit.NANOSECONDS;
  */
 public class HierarchicalTableViewSubscription extends LivenessArtifact {
 
-    @AssistedFactory
     public interface Factory {
         HierarchicalTableViewSubscription create(
                 HierarchicalTableView view,
@@ -72,6 +70,12 @@ public class HierarchicalTableViewSubscription extends LivenessArtifact {
     private final StreamObserver<BarrageMessageWriter.MessageView> listener;
     private final BarrageSubscriptionOptions subscriptionOptions;
     private final long intervalDurationNanos;
+
+    /**
+     * We must capture the ExecutionContext when the subscription is created, because during processing we initiate
+     * operations and should include the correct context for those subsequent operations as part of the propagation job.
+     */
+    private final ExecutionContext executionContext;
 
     private final Stats stats;
 
@@ -104,15 +108,14 @@ public class HierarchicalTableViewSubscription extends LivenessArtifact {
 
     private volatile State state = State.Active;
 
-    @AssistedInject
     public HierarchicalTableViewSubscription(
             @NotNull final Scheduler scheduler,
             @NotNull final SessionService.ErrorTransformer errorTransformer,
             @NotNull final BarrageMessageWriter.Factory streamGeneratorFactory,
-            @Assisted @NotNull final HierarchicalTableView view,
-            @Assisted @NotNull final StreamObserver<BarrageMessageWriter.MessageView> listener,
-            @Assisted @NotNull final BarrageSubscriptionOptions subscriptionOptions,
-            @Assisted final long intervalDurationMillis) {
+            @NotNull final HierarchicalTableView view,
+            @NotNull final StreamObserver<BarrageMessageWriter.MessageView> listener,
+            @NotNull final BarrageSubscriptionOptions subscriptionOptions,
+            final long intervalDurationMillis) {
         this.scheduler = scheduler;
         this.errorTransformer = errorTransformer;
         this.streamGeneratorFactory = streamGeneratorFactory;
@@ -120,6 +123,7 @@ public class HierarchicalTableViewSubscription extends LivenessArtifact {
         this.listener = listener;
         this.subscriptionOptions = subscriptionOptions;
         this.intervalDurationNanos = NANOSECONDS.convert(intervalDurationMillis, MILLISECONDS);
+        this.executionContext = ExecutionContext.newBuilder().build();
 
         final String statsKey = BarragePerformanceLog.getKeyFor(
                 view.getHierarchicalTable(), view.getHierarchicalTable()::getDescription);
@@ -181,9 +185,9 @@ public class HierarchicalTableViewSubscription extends LivenessArtifact {
         recordMetric(stats -> stats.snapshotNanos, snapshotNanos);
     }
 
-    private void recordWriteMetrics(final long bytes, final long cpuNanos) {
-        recordMetric(stats -> stats.writeBits, bytes * 8);
-        recordMetric(stats -> stats.writeNanos, cpuNanos);
+    private void recordWriteMetrics(final long bytes, final long writeNanos) {
+        recordMetric(stats -> stats.writeBytes, bytes);
+        recordMetric(stats -> stats.writeNanos, writeNanos);
     }
 
     private void recordMetric(@NotNull final Function<Stats, Histogram> histogramGetter, final long value) {
@@ -287,7 +291,7 @@ public class HierarchicalTableViewSubscription extends LivenessArtifact {
                 GrpcUtil.safelyError(listener, errorTransformer.transform(upstreamFailure));
                 return;
             }
-            try {
+            try (final SafeCloseable ignored = executionContext == null ? null : executionContext.open()) {
                 buildAndSendSnapshot(streamGeneratorFactory, listener, subscriptionOptions, view,
                         this::recordSnapshotNanos, this::recordWriteMetrics, columns, rows, prevKeyspaceViewportRows);
             } catch (Exception e) {
@@ -303,7 +307,7 @@ public class HierarchicalTableViewSubscription extends LivenessArtifact {
             @NotNull final BarrageSubscriptionOptions subscriptionOptions,
             @NotNull final HierarchicalTableView view,
             @NotNull final LongConsumer snapshotNanosConsumer,
-            @NotNull final BarragePerformanceLog.WriteMetricsConsumer writeMetricsConsumer,
+            @NotNull final BarrageMessageWriter.WriteMetricsConsumer writeMetricsConsumer,
             @NotNull final BitSet columns,
             @NotNull final RowSet rows,
             @NotNull final WritableRowSet prevKeyspaceViewportRows) {
@@ -470,7 +474,7 @@ public class HierarchicalTableViewSubscription extends LivenessArtifact {
         private final String statsId;
         private final Histogram snapshotNanos = new Histogram(NUM_SIG_FIGS);
         private final Histogram writeNanos = new Histogram(NUM_SIG_FIGS);
-        private final Histogram writeBits = new Histogram(NUM_SIG_FIGS);
+        private final Histogram writeBytes = new Histogram(NUM_SIG_FIGS);
 
         private volatile boolean running = true;
 
@@ -486,19 +490,18 @@ public class HierarchicalTableViewSubscription extends LivenessArtifact {
 
         @Override
         public synchronized void run() {
-            if (!running) {
-                return;
+            final Instant now = scheduler.instantMillis();
+            if (running) {
+                scheduler.runAfterDelay(BarragePerformanceLog.CYCLE_DURATION_MILLIS, this);
             }
 
-            final Instant now = scheduler.instantMillis();
-            scheduler.runAfterDelay(BarragePerformanceLog.CYCLE_DURATION_MILLIS, this);
-
+            // note: if we were stopped, run one last time to flush any non-zero state
             final BarrageSubscriptionPerformanceLogger logger =
                     BarragePerformanceLog.getInstance().getSubscriptionLogger();
             synchronized (logger) {
-                flush(now, logger, snapshotNanos, "SnapshotMillis");
-                flush(now, logger, writeNanos, "WriteMillis");
-                flush(now, logger, writeBits, "WriteMegabits");
+                flush(now, logger, snapshotNanos, StatType.SNAPSHOT_NANOS);
+                flush(now, logger, writeNanos, StatType.WRITE_NANOS);
+                flush(now, logger, writeBytes, StatType.WRITE_BYTES);
             }
         }
 

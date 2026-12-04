@@ -1,7 +1,8 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.replicators;
+
 
 import org.apache.commons.io.FileUtils;
 
@@ -15,11 +16,13 @@ import static io.deephaven.replication.ReplicatePrimitiveCode.charToObject;
 import static io.deephaven.replication.ReplicationUtils.globalReplacements;
 
 public class ReplicateCopyKernelTests {
+    private static final String TASK = "replicateCopyKernelTests";
+
     public static void main(String[] args) throws IOException {
         ReplicateCopyKernel.main(args);
-        charToAll("replicateCopyKernelTests",
+        charToAll(TASK,
                 "engine/table/src/test/java/io/deephaven/engine/table/impl/util/copy/TestCharCopyKernel.java");
-        fixupObjectCopyKernelTest(charToObject("replicateCopyKernelTests",
+        fixupObjectCopyKernelTest(charToObject(TASK,
                 "engine/table/src/test/java/io/deephaven/engine/table/impl/util/copy/TestCharCopyKernel.java"));
     }
 

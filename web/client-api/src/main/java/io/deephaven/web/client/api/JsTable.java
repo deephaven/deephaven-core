@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.web.client.api;
 
@@ -8,34 +8,34 @@ import com.vertispan.tsdefs.annotations.TsTypeRef;
 import com.vertispan.tsdefs.annotations.TsUnion;
 import com.vertispan.tsdefs.annotations.TsUnionMember;
 import elemental2.core.JsArray;
-import elemental2.promise.IThenable.ThenOnFulfilledCallbackFn;
+import elemental2.core.ReadonlyArray;
 import elemental2.promise.Promise;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.hierarchicaltable_pb.RollupRequest;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.hierarchicaltable_pb.TreeRequest;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.partitionedtable_pb.PartitionByRequest;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.partitionedtable_pb.PartitionByResponse;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.AggregateRequest;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.AsOfJoinTablesRequest;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.BatchTableRequest;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.ColumnStatisticsRequest;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.CrossJoinTablesRequest;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.DropColumnsRequest;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.ExactJoinTablesRequest;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.ExportedTableCreationResponse;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.Literal;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.NaturalJoinTablesRequest;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.RunChartDownsampleRequest;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.SeekRowRequest;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.SeekRowResponse;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.SelectDistinctRequest;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.SelectOrUpdateRequest;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.SnapshotTableRequest;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.SnapshotWhenTableRequest;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.TableReference;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.batchtablerequest.Operation;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.runchartdownsamplerequest.ZoomRange;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.ticket_pb.Ticket;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.ticket_pb.TypedTicket;
+import io.deephaven.proto.backplane.grpc.AggregateRequest;
+import io.deephaven.proto.backplane.grpc.AsOfJoinTablesRequest;
+import io.deephaven.proto.backplane.grpc.BatchTableRequest;
+import io.deephaven.proto.backplane.grpc.ColumnStatisticsRequest;
+import io.deephaven.proto.backplane.grpc.CrossJoinTablesRequest;
+import io.deephaven.proto.backplane.grpc.DropColumnsRequest;
+import io.deephaven.proto.backplane.grpc.ExactJoinTablesRequest;
+import io.deephaven.proto.backplane.grpc.ExportedTableCreationResponse;
+import io.deephaven.proto.backplane.grpc.Literal;
+import io.deephaven.proto.backplane.grpc.NaturalJoinTablesRequest;
+import io.deephaven.proto.backplane.grpc.PartitionByRequest;
+import io.deephaven.proto.backplane.grpc.PartitionByResponse;
+import io.deephaven.proto.backplane.grpc.RollupRequest;
+import io.deephaven.proto.backplane.grpc.RollupResponse;
+import io.deephaven.proto.backplane.grpc.RunChartDownsampleRequest;
+import io.deephaven.proto.backplane.grpc.SeekRowRequest;
+import io.deephaven.proto.backplane.grpc.SeekRowResponse;
+import io.deephaven.proto.backplane.grpc.SelectDistinctRequest;
+import io.deephaven.proto.backplane.grpc.SelectOrUpdateRequest;
+import io.deephaven.proto.backplane.grpc.SnapshotTableRequest;
+import io.deephaven.proto.backplane.grpc.SnapshotWhenTableRequest;
+import io.deephaven.proto.backplane.grpc.TableReference;
+import io.deephaven.proto.backplane.grpc.Ticket;
+import io.deephaven.proto.backplane.grpc.TreeRequest;
+import io.deephaven.proto.backplane.grpc.TreeResponse;
+import io.deephaven.proto.backplane.grpc.TypedTicket;
 import io.deephaven.web.client.api.barrage.def.TableAttributesDefinition;
 import io.deephaven.web.client.api.barrage.stream.ResponseStreamWrapper;
 import io.deephaven.web.client.api.batch.RequestBatcher;
@@ -45,6 +45,7 @@ import io.deephaven.web.client.api.input.JsInputTable;
 import io.deephaven.web.client.api.lifecycle.HasLifecycle;
 import io.deephaven.web.client.api.state.StateCache;
 import io.deephaven.web.client.api.subscription.AbstractTableSubscription;
+import io.deephaven.web.client.api.subscription.DataOptions;
 import io.deephaven.web.client.api.subscription.TableSubscription;
 import io.deephaven.web.client.api.subscription.TableViewportSubscription;
 import io.deephaven.web.client.api.subscription.ViewportData;
@@ -58,7 +59,9 @@ import io.deephaven.web.client.fu.LazyPromise;
 import io.deephaven.web.client.state.ActiveTableBinding;
 import io.deephaven.web.client.state.ClientTableState;
 import io.deephaven.web.client.state.HasTableBinding;
-import io.deephaven.web.shared.data.*;
+import io.deephaven.web.client.state.Revivable;
+import io.deephaven.web.shared.data.CustomColumnDescriptor;
+import io.deephaven.web.shared.data.RangeSet;
 import io.deephaven.web.shared.fu.JsConsumer;
 import io.deephaven.web.shared.fu.JsProvider;
 import io.deephaven.web.shared.fu.JsRunnable;
@@ -74,66 +77,123 @@ import jsinterop.annotations.JsType;
 import jsinterop.base.Any;
 import jsinterop.base.Js;
 import jsinterop.base.JsPropertyMap;
+import org.jspecify.annotations.Nullable;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static io.deephaven.web.client.fu.LazyPromise.logError;
 
 /**
  * Provides access to data in a table. Note that several methods present their response through Promises. This allows
- * the client to both avoid actually connecting to the server until necessary, and also will permit some changes not to
- * inform the UI right away that they have taken place.
+ * the client to:
+ *
+ * <ol>
+ * <li>Avoid actually connecting to the server until necessary.</li>
+ * <li>Permit some changes not to inform the UI right away that they have taken place.</li>
+ * </ol>
  */
 @TsName(namespace = "dh", name = "Table")
-public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTable, ServerObject {
+public class JsTable extends HasLifecycle
+        implements HasTableBinding, JoinableTable, ServerObject, JsITable, Revivable {
     /**
      * The table size has updated, so live scrollbars and the like can be updated accordingly.
      */
     @JsProperty(namespace = "dh.Table")
-    public static final String EVENT_SIZECHANGED = "sizechanged",
-            /**
-             * event.detail is the currently visible window, the same as if getViewportData() was called and resolved.
-             * Listening to this event removes the need to listen to the finer grained events below for data changes. In
-             * contrast, using the finer grained events may enable only updating the specific rows which saw a change.
-             */
-            EVENT_UPDATED = "updated",
-            /**
-             * Finer grained visibility into data being added, rather than just seeing the currently visible viewport.
-             * Provides the row being added, and the offset it will exist at.
-             */
-            EVENT_ROWADDED = "rowadded",
-            /**
-             * Finer grained visibility into data being removed, rather than just seeing the currently visible viewport.
-             * Provides the row being removed, and the offset it used to exist at.
-             */
-            EVENT_ROWREMOVED = "rowremoved",
-            /**
-             * Finer grained visibility into data being updated, rather than just seeing the currently visible viewport.
-             * Provides the row being updated and the offset it exists at.
-             */
-            EVENT_ROWUPDATED = "rowupdated",
-            /**
-             * Indicates that a sort has occurred, and that the UI should be replaced with the current viewport.
-             */
-            EVENT_SORTCHANGED = "sortchanged",
-            /**
-             * Indicates that a filter has occurred, and that the UI should be replaced with the current viewport.
-             */
-            EVENT_FILTERCHANGED = "filterchanged",
-            /**
-             * Indicates that columns for this table have changed, and column headers should be updated.
-             */
-            EVENT_CUSTOMCOLUMNSCHANGED = "customcolumnschanged",
-            EVENT_DISCONNECT = "disconnect",
-            EVENT_RECONNECT = "reconnect",
-            EVENT_RECONNECTFAILED = "reconnectfailed",
-            /**
-             * Indicates that an error occurred on this table on the server or while communicating with it. The message
-             * will provide more insight, but recent operations were likely unsuccessful and may need to be reapplied.
-             */
-            EVENT_REQUEST_FAILED = "requestfailed",
-            EVENT_REQUEST_SUCCEEDED = "requestsucceeded";
+    public static final String EVENT_SIZECHANGED = "sizechanged";
+
+    /**
+     * {@code event.detail} is the currently visible window, the same as if {@code getViewportData} was called and
+     * resolved. Listening to this event removes the need to listen to the finer grained events below for data changes.
+     * In contrast, using the finer grained events may enable only updating the specific rows which saw a change.
+     */
+    @JsProperty(namespace = "dh.Table")
+    public static final String EVENT_UPDATED = "updated";
+
+    /**
+     * Finer grained visibility into data being added, rather than just seeing the currently visible viewport. Provides
+     * the row being added, and the offset it will exist at.
+     */
+    @JsProperty(namespace = "dh.Table")
+    public static final String EVENT_ROWADDED = "rowadded";
+
+    /**
+     * Finer grained visibility into data being removed, rather than just seeing the currently visible viewport.
+     * Provides the row being removed, and the offset it used to exist at.
+     */
+    @JsProperty(namespace = "dh.Table")
+    public static final String EVENT_ROWREMOVED = "rowremoved";
+
+    /**
+     * Finer grained visibility into data being updated, rather than just seeing the currently visible viewport.
+     * Provides the row being updated and the offset it exists at.
+     */
+    @JsProperty(namespace = "dh.Table")
+    public static final String EVENT_ROWUPDATED = "rowupdated";
+
+    /**
+     * Indicates that a sort has occurred, and that the UI should be replaced with the current viewport.
+     */
+    @JsProperty(namespace = "dh.Table")
+    public static final String EVENT_SORTCHANGED = "sortchanged";
+
+    /**
+     * Indicates that a filter has occurred, and that the UI should be replaced with the current viewport.
+     */
+    @JsProperty(namespace = "dh.Table")
+    public static final String EVENT_FILTERCHANGED = "filterchanged";
+
+    /**
+     * Indicates that columns for this table have changed, and column headers should be updated.
+     */
+    @JsProperty(namespace = "dh.Table")
+    public static final String EVENT_CUSTOMCOLUMNSCHANGED = "customcolumnschanged";
+
+    /**
+     * This table has lost its connection to the server. Events will not fire and data will not update until the
+     * connection is reestablished, at which point {@link #EVENT_RECONNECT} will fire, or {@link #EVENT_RECONNECTFAILED}
+     * if this table cannot be re-established. A reconnect will be attempted automatically. Subscriptions made from this
+     * table report their own lifecycle with the same event names.
+     */
+    @JsProperty(namespace = "dh.Table")
+    public static final String EVENT_DISCONNECT = "disconnect";
+
+    /**
+     * This table has reconnected to the server, and data will update again. Any viewport or subscription that was
+     * active before the disconnect has been re-requested; its data follows in {@code updated} events on the object it
+     * was subscribed through, this table or the subscription.
+     */
+    @JsProperty(namespace = "dh.Table")
+    public static final String EVENT_RECONNECT = "reconnect";
+
+    /**
+     * This table could not be re-established after a reconnect and cannot be used again; fetch a new one. The
+     * {@code event.detail} value describes the failure. This says nothing about the connection as a whole: other tables
+     * may have reconnected.
+     */
+    @JsProperty(namespace = "dh.Table")
+    public static final String EVENT_RECONNECTFAILED = "reconnectfailed";
+
+    /**
+     * Indicates that an error occurred on this table on the server or while communicating with it. The message will
+     * provide more insight, but recent operations were likely unsuccessful and may need to be reapplied.
+     */
+    @JsProperty(namespace = "dh.Table")
+    public static final String EVENT_REQUEST_FAILED = "requestfailed";
+
+    /**
+     * Indicates that a pending change to this table, such as a new sort or filter, was applied on the server. Any
+     * {@link #EVENT_SORTCHANGED}, {@link #EVENT_FILTERCHANGED}, or {@link #EVENT_CUSTOMCOLUMNSCHANGED} resulting from
+     * that change fires after this event.
+     */
+    @JsProperty(namespace = "dh.Table")
+    public static final String EVENT_REQUEST_SUCCEEDED = "requestsucceeded";
 
     /**
      * The size the table will have if it is uncoalesced.
@@ -151,6 +211,7 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
 
     private final WorkerConnection workerConnection;
 
+    @Deprecated
     private final Map<TableTicket, TableViewportSubscription> subscriptions = new HashMap<>();
 
     private ClientTableState lastVisibleState;
@@ -171,8 +232,8 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
     private static int nextSubscriptionId;
 
     /**
-     * Creates a new Table directly from an existing ClientTableState. The CTS manages all fetch operations, so this is
-     * just a simple constructor to get a table that points to the given state.
+     * Creates a new {@code Table} directly from an existing {@code ClientTableState} (CTS). The CTS manages all fetch
+     * operations, so this is just a simple constructor to get a table that points to the given state.
      */
     public JsTable(
             WorkerConnection workerConnection,
@@ -203,8 +264,8 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
     }
 
     /**
-     * a Sort than can be used to reverse a table. This can be passed into n array in applySort. Note that Tree Tables
-     * do not support reverse.
+     * A {@link Sort} that can be used to reverse a table. This can be passed into an array in applySort. Note that Tree
+     * Tables do not support {@code reverse}.
      * 
      * @return {@link Sort}
      */
@@ -221,10 +282,25 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
 
     @Override
     public TypedTicket typedTicket() {
-        TypedTicket typedTicket = new TypedTicket();
-        typedTicket.setTicket(state().getHandle().makeTicket());
-        typedTicket.setType(JsVariableType.TABLE);
-        return typedTicket;
+        return TypedTicket.newBuilder()
+                .setTicket(state().getHandle().makeTicket())
+                .setType(JsVariableType.TABLE)
+                .build();
+    }
+
+    /**
+     * This table's server-side state as it is now, as a pending table to chain operations on. Like every
+     * {@code TableOperations}, it stands for one fixed table: a later {@link #applyFilter}, {@link #applySort} or other
+     * change to this table does not move it; call {@code operations()} again to build on the changed table. Like any
+     * pending table, it can only be used in the task that created it; await or {@code resolve()} it to keep the table
+     * longer, as a {@link JsResolvedTable} to close when done. This table is unaffected by anything done with it.
+     *
+     * @return a pending table over this table's current state
+     * @throws IllegalStateException if this table is closed
+     */
+    @JsMethod
+    public JsPendingTable<JsResolvedTable> operations() {
+        return MicrotaskBatchImpl.operationsOf(workerConnection, state());
     }
 
     @JsMethod
@@ -245,8 +321,8 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
     }
 
     /**
-     * Retrieve a column by the given name. You should prefer to always retrieve a new Column instance instead of
-     * caching a returned value.
+     * Retrieve a column by the given name. You should prefer to always retrieve a new {@code Column} instance instead
+     * of caching a returned value.
      *
      * @param key
      * @return {@link Column}
@@ -306,26 +382,28 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
     }
 
     /**
-     * True if this table represents a user Input Table (created by InputTable.newInputTable). When true, you may call
-     * .inputTable() to add or remove data from the underlying table.
-     * 
-     * @return boolean
+     * {@code true} if this table represents a user Input Table (see {@link JsInputTable dh.InputTable}). When
+     * {@code true}, you may call {@link #inputTable()} to add or remove data from the underlying table.
      */
     @JsProperty(name = "hasInputTable")
     public boolean hasInputTable() {
         return hasInputTable;
     }
 
+    /**
+     * Checks whether this table is a blink table.
+     *
+     * @return {@code true} if this table is a blink table; {@code false} otherwise.
+     */
     @JsMethod
     public boolean isBlinkTable() {
         return isBlinkTable;
     }
 
     /**
-     * If .hasInputTable is true, you may call this method to gain access to an InputTable object which can be used to
-     * mutate the data within the table. If the table is not an Input Table, the promise will be immediately rejected.
-     *
-     * @return Promise of dh.InputTable
+     * If {@link #hasInputTable()} is {@code true}, you may call this method to gain access to an {@link JsInputTable}
+     * object which can be used to mutate the data within the table. If the table is not an Input Table, the promise
+     * will be immediately rejected.
      */
     @JsMethod
     public Promise<JsInputTable> inputTable() {
@@ -335,18 +413,17 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
         String[] keyCols = new String[0];
         String[] valueCols = new String[0];
         for (int i = 0; i < getColumns().length; i++) {
-            if (getColumns().getAt(i).isInputTableKeyColumn()) {
-                keyCols[keyCols.length] = getColumns().getAt(i).getName();
-            } else {
-                valueCols[valueCols.length] = getColumns().getAt(i).getName();
+            final Column column = getColumns().getAt(i);
+            if (column.isInputTableKeyColumn()) {
+                keyCols[keyCols.length] = column.getName();
+            } else if (column.isInputTableValueColumn()) {
+                valueCols[valueCols.length] = column.getName();
             }
         }
         return Promise.resolve(new JsInputTable(this, keyCols, valueCols));
     }
 
-    /**
-     * Indicates that this Table instance will no longer be used, and its connection to the server can be cleaned up.
-     */
+    @Override
     @JsMethod
     public void close() {
         if (currentState == null) {
@@ -369,21 +446,16 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
         subscriptions.clear();
     }
 
+    @Override
     @JsMethod
-    public String[] getAttributes() {
+    public JsArray<String> getAttributes() {
         TableAttributesDefinition attrs = lastVisibleState().getTableDef().getAttributes();
-        return Stream.concat(
+        return Js.uncheckedCast(Stream.concat(
                 Arrays.stream(attrs.getKeys()),
-                attrs.getRemainingAttributeKeys().stream()).toArray(String[]::new);
+                attrs.getRemainingAttributeKeys().stream()).toArray(String[]::new));
     }
 
-    /**
-     * null if no property exists, a string if it is an easily serializable property, or a {@code Promise
-     * &lt;Table&gt;} that will either resolve with a table or error out if the object can't be passed to JS.
-     * 
-     * @param attributeName
-     * @return Object
-     */
+    @Override
     @JsMethod
     @JsNullable
     public Object getAttribute(String attributeName) {
@@ -402,7 +474,7 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
 
         // Finally, assume that this is a table value, since we won't have any other way to serialze
         // some other type. If this isn't correct, the server will fail and we'll fail the promise.
-        return workerConnection.newState((c, cts, metadata) -> {
+        return workerConnection.newState((c, cts) -> {
             // workerConnection.getServer().fetchTableAttributeAsTable(
             // state().getHandle(),
             // cts.getHandle(),
@@ -412,27 +484,25 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
             throw new UnsupportedOperationException("getAttribute");
         },
                 "reading table from attribute with name " + attributeName)
-                .refetch(this, workerConnection.metadata())
+                .refetch()
                 .then(cts -> Promise.resolve(new JsTable(workerConnection, cts)));
     }
 
-    // TODO: make these use Promise, so that if the tables list is only partially resolved,
-    // we can force the calling client to wait appropriately (that or we throw errors / log warnings
-    // when attempting to read columns / size / etc before the tables list is fully resolved)
-
     /**
      * The columns that are present on this table. This is always all possible columns. If you specify fewer columns in
-     * .setViewport(), you will get only those columns in your ViewportData. <b>Number size</b> The total count of rows
-     * in the table. The size can and will change; see the <b>sizechanged</b> event for details. Size will be negative
-     * in exceptional cases (eg. the table is uncoalesced, see the <b>isUncoalesced</b> property for details).
+     * {@link #setViewport(double, double, JsArray)}, you will get only those columns in your
+     * {@link io.deephaven.web.client.api.subscription.ViewportData ViewportData}.
      * 
-     * @return {@link Column} array
+     * @return the columns in this table
      */
     @JsProperty
     public JsArray<Column> getColumns() {
         return Js.uncheckedCast(lastVisibleState().getColumns());
     }
 
+    /**
+     * Layout hints for displaying this table.
+     */
     @JsProperty
     @JsNullable
     public JsLayoutHints getLayoutHints() {
@@ -445,9 +515,6 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
      * {@link #SIZE_UNCOALESCED}. Otherwise, the size will be updated when the server's update graph processes changes.
      * <p>
      * When the size changes, the {@link #EVENT_SIZECHANGED} event will be fired.
-     *
-     * @return the size of the table, or {@link #SIZE_UNCOALESCED} if there is no subscription and the table is
-     *         uncoalesced.
      */
     @JsProperty
     public double getSize() {
@@ -463,6 +530,11 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
         return size;
     }
 
+    /**
+     * The table description attribute.
+     *
+     * @return The description, or {@code null}.
+     */
     @JsProperty
     @JsNullable
     public String getDescription() {
@@ -473,8 +545,6 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
      * The total count of the rows in the table, excluding any filters. Unlike {@link #getSize()}, changes to this value
      * will not result in any event. If the table is unfiltered, this will return the same size as {@link #getSize()}.
      * If this table was uncoalesced before it was filtered, this will return {@link #SIZE_UNCOALESCED}.
-     * 
-     * @return the size of the table before filters, or {@link #SIZE_UNCOALESCED}
      */
     @JsProperty
     public double getTotalSize() {
@@ -486,11 +556,9 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
     }
 
     /**
-     * An ordered list of Sorts to apply to the table. To update, call <b>applySort()</b>. Note that this getter will
-     * return the new value immediately, even though it may take a little time to update on the server. You may listen
-     * for the <b>sortchanged</b> event to know when to update the UI.
-     * 
-     * @return {@link Sort} array
+     * An ordered list of {@link Sort}s to apply to the table. To update, call {@link #applySort(Sort[])}. Note that
+     * this getter will return the new value immediately, even though it may take a little time to update on the server.
+     * You may listen for the {@link #EVENT_SORTCHANGED} event to know when to update the UI.
      */
     @JsProperty
     public JsArray<Sort> getSort() {
@@ -498,11 +566,10 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
     }
 
     /**
-     * An ordered list of Filters to apply to the table. To update, call applyFilter(). Note that this getter will
-     * return the new value immediately, even though it may take a little time to update on the server. You may listen
-     * for the <b>filterchanged</b> event to know when to update the UI.
-     * 
-     * @return {@link FilterCondition} array
+     * An ordered list of filter conditions to apply to the table. To update, call
+     * {@link #applyFilter(FilterCondition[])}. Note that this getter will return the new value immediately, even though
+     * it may take a little time to update on the server. You may listen for the {@link #EVENT_FILTERCHANGED} event to
+     * know when to update the UI.
      */
     @JsProperty
     public JsArray<FilterCondition> getFilter() {
@@ -512,12 +579,11 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
     /**
      * Replace the currently set sort on this table. Returns the previously set value. Note that the sort property will
      * immediately return the new value, but you may receive update events using the old sort before the new sort is
-     * applied, and the <b>sortchanged</b> event fires. Reusing existing, applied sorts may enable this to perform
-     * better on the server. The <b>updated</b> event will also fire, but <b>rowadded</b> and <b>rowremoved</b> will
-     * not.
+     * applied, and the {@link #EVENT_SORTCHANGED} event fires. Reusing existing, applied sorts may enable this to
+     * perform better on the server. The {@link #EVENT_UPDATED} event will also fire, but {@link #EVENT_ROWADDED} and
+     * {@link #EVENT_ROWREMOVED} will not.
      *
      * @param sort
-     * @return {@link Sort} array
      */
     @JsMethod
     @SuppressWarnings("unusable-by-js")
@@ -551,12 +617,11 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
     /**
      * Replace the currently set filters on the table. Returns the previously set value. Note that the filter property
      * will immediately return the new value, but you may receive update events using the old filter before the new one
-     * is applied, and the <b>filterchanged</b> event fires. Reusing existing, applied filters may enable this to
-     * perform better on the server. The <b>updated</b> event will also fire, but <b>rowadded</b> and <b>rowremoved</b>
-     * will not.
+     * is applied, and the {@link #EVENT_FILTERCHANGED} event fires. Reusing existing, applied filters may enable this
+     * to perform better on the server. The {@link #EVENT_UPDATED} event will also fire, but {@link #EVENT_ROWADDED} and
+     * {@link #EVENT_ROWREMOVED} will not.
      *
      * @param filter
-     * @return {@link FilterCondition} array
      */
     @JsMethod
     @SuppressWarnings("unusable-by-js")
@@ -583,6 +648,49 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
         }
 
         return JsItr.slice(currentFilter);
+    }
+
+    @TsUnion
+    @JsType(name = "?", namespace = JsPackage.GLOBAL, isNative = true)
+    public interface MatchPairUnion {
+        @JsOverlay
+        static Column.ColumnOrName of(@DoNotAutobox Object value) {
+            return Js.cast(value);
+        }
+
+        @JsOverlay
+        static List<String> toStringArray(ReadonlyArray<MatchPairUnion> arr) {
+            return arr.asList().stream()
+                    .map(o -> ((MatchPairUnion) Js.cast(o)).columnName())
+                    .collect(Collectors.toList());
+        }
+
+        @JsOverlay
+        default String columnName() {
+            return isString() ? asString() : asColumn().getName();
+        }
+
+        @JsOverlay
+        default boolean isString() {
+            return (Object) this instanceof String;
+        }
+
+        @JsOverlay
+        default boolean isColumn() {
+            return (Object) this instanceof Column;
+        }
+
+        @JsOverlay
+        @TsUnionMember
+        default String asString() {
+            return Js.asString(this);
+        }
+
+        @JsOverlay
+        @TsUnionMember
+        default Column asColumn() {
+            return Js.cast(this);
+        }
     }
 
     @TsUnion
@@ -614,16 +722,24 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
         default CustomColumn asCustomColumn() {
             return Js.cast(this);
         }
+
+        @JsOverlay
+        default String makeColumnSpec() {
+            if (isString()) {
+                return asString();
+            } else if (isCustomColumn()) {
+                return asCustomColumn().toString();
+            }
+            throw new IllegalStateException("Unexpected type for CustomColumnArgUnionType");
+        }
     }
 
     /**
-     * used when adding new filter and sort operations to the table, as long as they are present.
+     * Used when adding new filter and sort operations to the table, as long as they are present.
      *
      * @param customColumns
-     * @return {@link CustomColumn} array
      */
     @JsMethod
-    @SuppressWarnings("unusable-by-js")
     public JsArray<CustomColumn> applyCustomColumns(JsArray<CustomColumnArgUnionType> customColumns) {
         String[] customColumnStrings = customColumns.map((item, index) -> {
             if (item.isString() || item.isCustomColumn()) {
@@ -660,10 +776,7 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
 
     /**
      * An ordered list of custom column formulas to add to the table, either adding new columns or replacing existing
-     * ones. To update, call <b>applyCustomColumns()</b>.
-     * 
-     * @return {@link CustomColumn} array
-     *
+     * ones. To update, call {@link #applyCustomColumns(JsArray)}.
      */
     @JsProperty
     public JsArray<CustomColumn> getCustomColumns() {
@@ -671,43 +784,45 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
     }
 
     /**
-     * Overload for Java (since JS just omits the optional params)
+     * Overload for Java (since JS just omits the optional params).
      */
     public TableViewportSubscription setViewport(double firstRow, double lastRow) {
         return setViewport(firstRow, lastRow, null, null, null);
     }
 
     /**
-     * Overload for Java (since JS just omits the optional param)
+     * Overload for Java (since JS just omits the optional param).
      */
     public TableViewportSubscription setViewport(double firstRow, double lastRow, JsArray<Column> columns) {
         return setViewport(firstRow, lastRow, columns, null, null);
     }
 
     /**
-     * If the columns parameter is not provided, all columns will be used. If the updateIntervalMs parameter is not
-     * provided, a default of one second will be used. Until this is called, no data will be available. Invoking this
-     * will result in events to be fired once data becomes available, starting with an `updated` event and a
-     * <b>rowadded</b> event per row in that range. The returned object allows the viewport to be closed when no longer
+     * If the columns parameter is not provided, all columns will be used. If the {@code updateIntervalMs} parameter is
+     * not provided, a default of one second will be used. Until this is called, no data will be available. Invoking
+     * this will result in events to be fired once data becomes available, starting with an {@code updated} event and a
+     * {@code rowadded} event per row in that range. The returned object allows the viewport to be closed when no longer
      * needed.
      *
      * @param firstRow
      * @param lastRow
      * @param columns
      * @param updateIntervalMs
-     * @return {@link TableViewportSubscription}
+     * @deprecated Use {@link #createViewportSubscription(Object)} instead.
      */
     @JsMethod
+    @Deprecated
     public TableViewportSubscription setViewport(double firstRow, double lastRow,
             @JsOptional @JsNullable JsArray<Column> columns,
             @JsOptional @JsNullable Double updateIntervalMs,
             @JsOptional @JsNullable Boolean isReverseViewport) {
-        Column[] columnsCopy = columns != null ? Js.uncheckedCast(columns.slice()) : state().getColumns();
         ClientTableState currentState = state();
+        Column[] columnsCopy = columns != null ? Js.uncheckedCast(columns.slice()) : currentState.getColumns();
         TableViewportSubscription activeSubscription = subscriptions.get(getHandle());
         if (activeSubscription != null && !activeSubscription.isClosed()) {
             // hasn't finished, lets reuse it
-            activeSubscription.setInternalViewport(firstRow, lastRow, columnsCopy, updateIntervalMs, isReverseViewport);
+            activeSubscription.setInternalViewport(RangeSet.ofRange((long) firstRow, (long) lastRow), columnsCopy,
+                    updateIntervalMs, isReverseViewport);
             return activeSubscription;
         } else {
             // In the past, we left the old sub going until the new one was ready, then started the new one. But now,
@@ -718,8 +833,14 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
             // is running.
 
             // rewrap current state in a new one, when ready the viewport will be applied
-            TableViewportSubscription replacement =
-                    TableViewportSubscription.make(firstRow, lastRow, columnsCopy, updateIntervalMs, this);
+            DataOptions.ViewportSubscriptionOptions options = new DataOptions.ViewportSubscriptionOptions();
+            options.previewOptions = new DataOptions.PreviewOptions();
+            options.previewOptions.convertArrayToString = true;
+            options.rows = Js.uncheckedCast(new JsRangeSet(RangeSet.ofRange((long) firstRow, (long) lastRow)));
+            options.columns = Js.uncheckedCast(columnsCopy);
+            options.updateIntervalMs = updateIntervalMs;
+            options.isReverseViewport = isReverseViewport;
+            TableViewportSubscription replacement = TableViewportSubscription.make(options, this);
 
             subscriptions.put(currentState.getHandle(), replacement);
             return replacement;
@@ -733,8 +854,11 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
      * {@link TableViewportSubscription#getViewportData()} on the result from {@link #setViewport(double, double)}.
      *
      * @return Promise of {@link TableData}
+     * @deprecated use {@link TableViewportSubscription#getViewportData()} on the result from
+     *             {@link #createViewportSubscription(Object)} instead.
      */
     @JsMethod
+    @Deprecated
     public Promise<AbstractTableSubscription.@TsTypeRef(ViewportData.class) UpdateEventData> getViewportData() {
         TableViewportSubscription subscription = subscriptions.get(getHandle());
         if (subscription == null) {
@@ -752,50 +876,94 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
 
     /**
      * Creates a subscription to the specified columns, across all rows in the table. The optional parameter
-     * updateIntervalMs may be specified to indicate how often the server should send updates, defaulting to one second
-     * if omitted. Useful for charts or taking a snapshot of the table atomically. The initial snapshot will arrive in a
-     * single event, but later changes will be sent as updates. However, this may still be very expensive to run from a
-     * browser for very large tables. Each call to subscribe creates a new subscription, which must have <b>close()</b>
-     * called on it to stop it, and all events are fired from the TableSubscription instance.
+     * {@code updateIntervalMs} may be specified to indicate how often the server should send updates, defaulting to one
+     * second if omitted. Useful for charts or taking a snapshot of the table atomically. The initial snapshot will
+     * arrive in a single event, but later changes will be sent as updates. However, this may still be very expensive to
+     * run from a browser for very large tables. Each call to subscribe creates a new subscription, which must have
+     * {@link TableSubscription#close()} called on it to stop it, and all events are fired from the
+     * {@link TableSubscription} instance.
      *
      * @param columns
      * @param updateIntervalMs
-     * @return {@link TableSubscription}
+     * @deprecated Use {@link #createSubscription(Object)} with a {@link DataOptions.SubscriptionOptions} instead.
      */
     @JsMethod
-    public TableSubscription subscribe(JsArray<Column> columns, @JsOptional Double updateIntervalMs) {
-        return new TableSubscription(columns, this, updateIntervalMs);
+    @Deprecated
+    public TableSubscription subscribe(JsArray<Column> columns, @JsOptional @JsNullable Double updateIntervalMs) {
+        DataOptions.SubscriptionOptions options = new DataOptions.SubscriptionOptions();
+        options.previewOptions = new DataOptions.PreviewOptions();
+        options.previewOptions.convertArrayToString = true;
+        options.columns = Js.cast(columns);
+        options.updateIntervalMs = updateIntervalMs;
+        return TableSubscription.createTableSubscription(options, this);
+    }
+
+    @Override
+    @JsMethod
+    public TableSubscription createSubscription(@TsTypeRef(DataOptions.SubscriptionOptions.class) Object options) {
+        return TableSubscription.createTableSubscription(DataOptions.SubscriptionOptions.of(options), this);
+    }
+
+    @Override
+    @JsMethod
+    public TableViewportSubscription createViewportSubscription(
+            @TsTypeRef(DataOptions.ViewportSubscriptionOptions.class) Object options) {
+        DataOptions.ViewportSubscriptionOptions copy = DataOptions.ViewportSubscriptionOptions.of(options);
+        if (copy.columns == null) {
+            throw new IllegalArgumentException("Missing 'columns' property in viewport subscription options");
+        }
+        TableViewportSubscription subscription = TableViewportSubscription.make(copy, this);
+
+        // Sever any connection between this table and the subscription
+        subscription.retainForExternalUse();
+        subscription.internalClose();
+
+        return subscription;
+    }
+
+
+    @Override
+    @JsMethod
+    public Promise<TableData> createSnapshot(@TsTypeRef(DataOptions.SnapshotOptions.class) Object options) {
+        return AbstractTableSubscription.createSnapshot(workerConnection, state(), options);
     }
 
     /**
-     * a new table containing the distinct tuples of values from the given columns that are present in the original
+     * A new table containing the distinct tuples of values from the given columns that are present in the original
      * table. This table can be manipulated as any other table. Sorting is often desired as the default sort is the
      * order of appearance of values from the original table.
      * 
      * @param columns
-     * @return Promise of dh.Table
+     * @return a promise of the distinct table
      */
     @JsMethod
     public Promise<JsTable> selectDistinct(Column[] columns) {
+        return selectDistinct(columns, workerConnection.getTickets().newTableTicket()).asPromise();
+    }
+
+    /**
+     * As {@link #selectDistinct(Column[])}, into a ticket the caller allocated earlier.
+     */
+    public JsPendingTable<JsTable> selectDistinct(Column[] columns, TableTicket handle) {
         final ClientTableState state = state();
         // We are going to forget all configuration for the current state
         // by just creating a new, fresh state. This should be an optional flatten()/copy() step instead.
-        String[] columnNames = Arrays.stream(columns).map(Column::getName).toArray(String[]::new);
-        final ClientTableState distinct = workerConnection.newState((c, cts, metadata) -> {
-            SelectDistinctRequest request = new SelectDistinctRequest();
-            request.setSourceId(state.getHandle().makeTableReference());
-            request.setResultId(cts.getHandle().makeTicket());
-            request.setColumnNamesList(columnNames);
-            workerConnection.tableServiceClient().selectDistinct(request, metadata, c::apply);
-        },
-                "selectDistinct " + Arrays.toString(columnNames));
-        return distinct.refetch(this, workerConnection.metadata())
-                .then(cts -> Promise.resolve(new JsTable(workerConnection, cts)));
+        List<String> columnNames = Arrays.stream(columns).map(Column::getName).collect(Collectors.toList());
+        return workerConnection.pendingTable(workerConnection.newState((c, cts) -> {
+            SelectDistinctRequest request = SelectDistinctRequest.newBuilder()
+                    .setSourceId(state.getHandle().makeTableReference())
+                    .setResultId(cts.getHandle().makeTicket())
+                    .addAllColumnNames(columnNames)
+                    .build();
+            workerConnection.tableServiceClient().selectDistinct(request, c);
+        }, "selectDistinct " + columnNames, handle));
     }
 
     /**
      * Creates a new copy of this table, so it can be sorted and filtered separately, and maintain a different viewport.
-     * 
+     * The copy is of this table as it is now, and must be closed when no longer needed. To chain operations on this
+     * table instead, use {@link #operations()}.
+     *
      * @return Promise of dh.Table
      *
      */
@@ -817,10 +985,10 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
     }
 
     /**
-     * a promise that will resolve to a Totals Table of this table. This table will obey the configurations provided as
+     * A promise that will resolve to a Totals Table of this table. This table will obey the configurations provided as
      * a parameter, or will use the table's default if no parameter is provided, and be updated once per second as
-     * necessary. Note that multiple calls to this method will each produce a new TotalsTable which must have close()
-     * called on it when not in use.
+     * necessary. Note that multiple calls to this method will each produce a new {@link JsTotalsTable dh.TotalsTable}
+     * which must have {@link JsTotalsTable#close() close()} called on it when not in use.
      * 
      * @param config
      * @return Promise of dh.TotalsTable
@@ -835,9 +1003,9 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
     }
 
     /**
-     * The default configuration to be used when building a <b>TotalsTable</b> for this table.
+     * The default configuration to be used when building a {@link JsTotalsTable dh.TotalsTable} for this table.
      * 
-     * @return dh.TotalsTableConfig
+     * @return {@link JsTotalsTableConfig dh.TotalsTableConfig}
      */
     @JsProperty
     public JsTotalsTableConfig getTotalsTableConfig() {
@@ -849,9 +1017,27 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
     }
 
     private Promise<JsTotalsTable> fetchTotals(Object config, JsProvider<ClientTableState> state) {
+        if (isClosed()) {
+            // nothing to total, and nothing to build before finding that out
+            return Promise.reject("Table already closed, cannot be used again");
+        }
         JsTotalsTableConfig directive = getTotalsDirectiveFromOptionalConfig(config);
+        // Retains the source state the totals are built from. One token per totals table, never the config object:
+        // a caller may pass the same config to several requests, and each must hold the source on its own.
+        final Object sourceRetainer = new Object() {
+            @Override
+            public String toString() {
+                return "totals source retainer for " + directive;
+            }
+        };
         ClientTableState[] lastGood = {null};
-        final JsTableFetch totalsFactory = (callback, newState, metadata) -> {
+
+        // A rebase that fails before the caller holds the totals table fails the request instead: nobody can listen
+        // for the event yet, and the totals would be behind the source.
+        String[] pendingFailure = {null};
+        boolean[] resolved = {false};
+
+        final JsTableFetch totalsFactory = (callback, newState) -> {
             final ClientTableState target;
             // we know this will get called at least once, immediately, so lastGood will never be null
             if (isClosed()) {
@@ -861,9 +1047,9 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
                 target = state.valueOf();
                 // make sure we are only retained by one state at a time
                 // TODO: refactor subscription system to handle non-JsTable subscriptions w/ same one:one semantics,
-                target.retain(directive);
+                target.retain(sourceRetainer);
                 if (lastGood[0] != null && lastGood[0] != target) {
-                    lastGood[0].unretain(directive);
+                    lastGood[0].unretain(sourceRetainer);
                 }
                 lastGood[0] = target;
             }
@@ -871,123 +1057,174 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
                     "(", LazyString.of(target::getHandle), "), into ", LazyString.of(newState::getHandle), "(",
                     newState, ")");
 
-            AggregateRequest requestMessage = directive.buildRequest(getColumns());
-            JsArray<String> updateViewExprs = directive.getCustomColumns();
-            JsArray<String> dropColumns = directive.getDropColumns();
+            AggregateRequest.Builder requestMessage = directive.buildRequest(getColumns()).toBuilder();
+            List<String> updateViewExprs = directive.getCustomColumns().asList();
+            List<String> dropColumns = directive.getDropColumns().asList();
             requestMessage.setSourceId(target.getHandle().makeTableReference());
-            requestMessage.setResultId(newState.getHandle().makeTicket());
-            if (updateViewExprs.length != 0) {
-                SelectOrUpdateRequest columnExpr = new SelectOrUpdateRequest();
-                columnExpr.setResultId(requestMessage.getResultId());
-                requestMessage.setResultId();
-                columnExpr.setColumnSpecsList(updateViewExprs);
-                columnExpr.setSourceId(new TableReference());
-                columnExpr.getSourceId().setBatchOffset(0);
-                BatchTableRequest batch = new BatchTableRequest();
-                Operation aggOp = new Operation();
-                aggOp.setAggregate(requestMessage);
-                Operation colsOp = new Operation();
-                colsOp.setUpdateView(columnExpr);
-                batch.addOps(aggOp);
-                batch.addOps(colsOp);
-                if (dropColumns.length != 0) {
-                    DropColumnsRequest drop = new DropColumnsRequest();
-                    drop.setColumnNamesList(dropColumns);
-                    drop.setResultId(columnExpr.getResultId());
-                    columnExpr.setResultId();
-                    drop.setSourceId(new TableReference());
-                    drop.getSourceId().setBatchOffset(1);
+            Ticket resultTicket = newState.getHandle().makeTicket();
+            if (!updateViewExprs.isEmpty()) {
+                BatchTableRequest.Builder batch = BatchTableRequest.newBuilder();
 
-                    Operation dropOp = new Operation();
-                    dropOp.setDropColumns(drop);
-                    batch.addOps(dropOp);
+                batch.addOps(BatchTableRequest.Operation.newBuilder()
+                        .setAggregate(requestMessage));
+
+                SelectOrUpdateRequest.Builder columnExpr = SelectOrUpdateRequest.newBuilder()
+                        .addAllColumnSpecs(updateViewExprs)
+                        .setSourceId(TableReference.newBuilder().setBatchOffset(0));
+
+                if (!dropColumns.isEmpty()) {
+                    batch.addOps(BatchTableRequest.Operation.newBuilder()
+                            .setUpdateView(columnExpr));
+                    batch.addOps(BatchTableRequest.Operation.newBuilder()
+                            .setDropColumns(DropColumnsRequest.newBuilder()
+                                    .addAllColumnNames(dropColumns)
+                                    .setResultId(resultTicket)
+                                    .setSourceId(TableReference.newBuilder().setBatchOffset(1))));
+                } else {
+                    batch.addOps(BatchTableRequest.Operation.newBuilder()
+                            .setUpdateView(columnExpr
+                                    .setResultId(resultTicket)));
                 }
                 ResponseStreamWrapper<ExportedTableCreationResponse> stream = ResponseStreamWrapper
-                        .of(workerConnection.tableServiceClient().batch(batch, workerConnection.metadata()));
+                        .of(observer -> workerConnection.tableServiceClient().batch(batch.build(), observer));
                 stream.onData(creationResponse -> {
                     if (creationResponse.getResultId().hasTicket()) {
                         // represents the final output
-                        callback.apply(null, creationResponse);
+                        callback.onNext(creationResponse);
+                        callback.onCompleted();
                     }
                 });
                 stream.onEnd(status -> {
                     if (!status.isOk()) {
-                        callback.apply(status, null);
+                        callback.onError(status.asRuntimeException());
                     }
                 });
             } else {
-                workerConnection.tableServiceClient().aggregate(requestMessage, workerConnection.metadata(),
-                        callback::apply);
+                requestMessage.setResultId(resultTicket);
+                workerConnection.tableServiceClient().aggregate(requestMessage.build(), callback);
             }
         };
-        String summary = "totals table " + directive + ", " + directive.groupBy.join(",");
+        final String summary = "totals table " + directive;
         final ClientTableState totals = workerConnection.newState(totalsFactory, summary);
-        final LazyPromise<JsTotalsTable> result = new LazyPromise<>();
-        boolean[] downsample = {true};
-        return totals.refetch(this, workerConnection.metadata()) // lastGood will always be non-null after this
-                .then(ready -> {
-                    JsTable wrapped = new JsTable(workerConnection, ready);
-                    // technically this is overkill, but it is more future-proofed than only listening for column
-                    // changes
-                    final RemoverFn remover = addEventListener(
-                            INTERNAL_EVENT_STATECHANGED,
-                            e -> {
-                                // eat superfluous changes (wait until event loop settles before firing requests).
-                                // IDS-2684 If you disable downsampling, you can lock up the entire websocket with some
-                                // rapid
-                                // table-state-changes that trigger downstream totals table changes.
-                                // It probably makes more sense to move this downsampling to the internal event,
-                                // or expose a public event that is already downsampled by a more sophisticated latch.
-                                // (for example, a batch that can outlive a single event loop by using an internal table
-                                // copy()
-                                // which simply accrues state until the user decides to commit the modification).
-                                if (downsample[0]) {
-                                    downsample[0] = false;
-                                    LazyPromise.runLater(() -> {
-                                        if (wrapped.isClosed()) {
-                                            return;
-                                        }
-                                        downsample[0] = true;
-                                        // IDS-2684 - comment out the four lines above to reproduce
-                                        // when ever the main table changes its state, reload the totals table from the
-                                        // new state
-                                        final ClientTableState existing = wrapped.state();
-                                        final ClientTableState nextState =
-                                                workerConnection.newState(totalsFactory, summary);
-                                        JsLog.debug("Rebasing totals table", existing, " -> ", nextState, " for ",
-                                                wrapped);
-                                        wrapped.setState(nextState);
-                                        // If the wrapped table's state has changed (any filter / sort / columns
-                                        // applied),
-                                        // then we'll want to re-apply these conditions on top of the newly set state.
-                                        final boolean needsMutation = !existing.isEqual(ready);
+        final JsTable wrapped = new JsTable(workerConnection, totals);
+        final JsTotalsTable totalsTable = new JsTotalsTable(wrapped, directive.serialize(), directive.groupBy);
 
-                                        final ThenOnFulfilledCallbackFn restoreVp = running -> {
-                                            // now that we've (possibly) updated selection conditions, put back in any
-                                            // viewport.
-                                            result.onSuccess(JsTotalsTable::refreshViewport);
-                                            return null;
-                                        };
-                                        final Promise<ClientTableState> promise =
-                                                nextState.refetch(this, workerConnection.metadata());
-                                        if (needsMutation) { // nextState will be empty, so we might want to test for
-                                                             // isEmpty() instead
-                                            wrapped.batch(b -> b.setConfig(existing)).then(restoreVp);
-                                        } else {
-                                            promise.then(restoreVp);
-                                        }
-                                        // IDS-2684 - Comment out the two lines below to reproduce
-                                    });
-                                }
-                            });
-                    wrapped.onClosed.add(remover::remove);
-                    wrapped.onClosed.add(() -> lastGood[0].unretain(directive));
-                    onClosed.add(remover::remove);
-                    final JsTotalsTable totalsTable =
-                            new JsTotalsTable(wrapped, directive.serialize(), directive.groupBy);
-                    result.succeed(totalsTable);
-                    return result.asPromise();
+        // The state change fires before the server has produced the new state, and the
+        // totals factory reads lastVisibleState(), which would still resolve to the old
+        // state's rollback. Wait until the new state is running before rebasing. A state
+        // that is no longer current by then is skipped, as is a source the totals are
+        // already built from, so a burst of state changes rebases at most once.
+        final JsConsumer<ClientTableState> rebaseWhenRunning = source -> {
+            source.onRunning(running -> {
+                if (wrapped.isClosed() || isClosed() || source != state()) {
+                    return;
+                }
+                if (lastGood[0] == state.valueOf()) {
+                    // e.g. grand totals, whose source ignores a filter change
+                    return;
+                }
+                // Whenever the main table changes its state, reload the totals table from the new state. Create
+                // the rebased totals first; the wrapped table only moves once the state is running, so any filter or
+                // sort on the totals table is re-applied from a running state, the way any table is mutated.
+                final ClientTableState nextState = workerConnection.newState(totalsFactory, summary);
+                JsLog.debug("Rebasing totals table", wrapped.state(), " -> ", nextState, " for ", wrapped);
+                // own the state while it is fetched; a state nobody owns can be swept by any release check
+                nextState.retain(totalsTable);
+                nextState.refetch().then(ready -> {
+                    if (wrapped.isClosed() || isClosed() || source != state()) {
+                        // superseded by a newer source change, or no longer wanted; nothing else holds it
+                        nextState.unretain(totalsTable);
+                        return null;
+                    }
+                    final ClientTableState existing = wrapped.state();
+                    wrapped.setState(nextState);
+                    // the binding owns it now
+                    nextState.unretain(totalsTable);
+                    // the totals match the source again, whatever an earlier rebase did
+                    pendingFailure[0] = null;
+                    // The states the totals table was on are no longer reachable from it; let each one go once the
+                    // table's current state settles, the way the batcher disposes of the states it walks past.
+                    for (ClientTableState orphan : existing.reversed()) {
+                        orphan.cleanup();
+                    }
+                    if (existing.isEqual(totals)) {
+                        totalsTable.refreshViewport();
+                        return null;
+                    }
+                    // The totals table has its own filter, sort or columns; re-apply them on top of the new state.
+                    // If that fails, the batcher has already rolled the table back to the rebased totals and fired
+                    // EVENT_REQUEST_FAILED; either way, put the viewport back on whichever state the table is on.
+                    return wrapped.batch(b -> b.setConfig(existing)).then(ignored -> {
+                        totalsTable.refreshViewport();
+                        return null;
+                    }, failure -> {
+                        totalsTable.refreshViewport();
+                        return null;
+                    });
+                }, error -> {
+                    nextState.unretain(totalsTable);
+                    if (wrapped.isClosed() || isClosed() || source != state()) {
+                        // superseded by a newer source change, whose rebase decides; or no longer wanted
+                        return null;
+                    }
+                    if (!resolved[0]) {
+                        pendingFailure[0] = String.valueOf(error);
+                        return null;
+                    }
+                    // The totals can no longer follow the source. Report it the way a table that fails on the server
+                    // is reported; the totals keep their last good values until the source changes again.
+                    wrapped.failureHandled(String.valueOf(error));
+                    return null;
                 });
+            }, JsRunnable.doNothing());
+        };
+        final RemoverFn remover = addEventListener(INTERNAL_EVENT_STATECHANGED, e -> rebaseWhenRunning.apply(state()));
+        if (!state().isRunning()) {
+            // A change already in flight fired its state change before this listener existed. The first fetch builds
+            // from the running state behind it; rebase onto the pending one once it runs, as any later change would.
+            rebaseWhenRunning.apply(state());
+        }
+        wrapped.onClosed.add(remover::remove);
+        wrapped.onClosed.add(() -> lastGood[0].unretain(sourceRetainer));
+        onClosed.add(remover::remove);
+
+        // Hands the totals table over, unless a rebase failed while the request was pending: those totals do not
+        // match the source, and the request fails with that rebase's reason instead.
+        final JsProvider<Promise<JsTotalsTable>> settle = () -> {
+            resolved[0] = true;
+            if (pendingFailure[0] != null) {
+                wrapped.close();
+                return Promise.reject(pendingFailure[0]);
+            }
+            return Promise.resolve(totalsTable);
+        };
+        // The first fetch's rejection is only a failure if the wrapped table still holds this state. If a rebase
+        // replaced it, that export was cancelled on purpose; the result is whichever state the table ends up on.
+        return totals.refetch().then(
+                ignore -> settle.valueOf(),
+                error -> {
+                    if (wrapped.state() == totals) {
+                        wrapped.close();
+                        return Promise.reject(error);
+                    }
+                    return wrapped.whenRunning().then(ignore -> settle.valueOf());
+                });
+    }
+
+    /**
+     * Resolves once this table is on a running state, following it through any states that are replaced before they
+     * run, and rejects if the state it holds fails.
+     * <p>
+     * Written for the wrapped table of a totals table, whose state is only ever replaced by an already-running one, and
+     * only before the totals promise resolves. It has not been exercised beyond that: for a state that stops running
+     * between the check and the callback it neither resolves nor rejects, and it assumes the table is open.
+     */
+    private Promise<Void> whenRunning() {
+        return new Promise<>((resolve, reject) -> state().onRunning(
+                ignore -> resolve.onInvoke((Void) null),
+                reject::onInvoke,
+                // released before running: superseded by a newer state, so adopt the wait on that one
+                () -> resolve.onInvoke(whenRunning())));
     }
 
     private JsTotalsTableConfig getTotalsDirectiveFromOptionalConfig(Object config) {
@@ -1005,11 +1242,11 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
     }
 
     /**
-     * a promise that will resolve to a Totals Table of this table, ignoring any filters. See <b>getTotalsTable()</b>
-     * above for more specifics.
+     * A promise that will resolve to a Totals Table of this table, ignoring any filters. See
+     * {@link #getTotalsTable(Object)} for more specifics.
      * 
      * @param config
-     * @return promise of dh.TotalsTable
+     * @return promise of {@link JsTotalsTable dh.TotalsTable}
      */
     @JsMethod
     public Promise<JsTotalsTable> getGrandTotalsTable(
@@ -1028,11 +1265,12 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
     }
 
     /**
-     * a promise that will resolve to a new roll-up <b>TreeTable</b> of this table. Multiple calls to this method will
-     * each produce a new <b>TreeTable</b> which must have close() called on it when not in use.
+     * a promise that will resolve to a new roll-up {@link JsTreeTable dh.TreeTable} of this table. Multiple calls to
+     * this method will each produce a new {@link JsTreeTable dh.TreeTable} which must have {@link JsTreeTable#close()
+     * close()} called on it when not in use.
      * 
-     * @param configObject
-     * @return Promise of dh.TreeTable
+     * @param configObject specifies which columns to aggregate and which to group by, and other rollup behavior
+     * @return Promise of {@link JsTreeTable dh.TreeTable}
      */
     @JsMethod
     public Promise<JsTreeTable> rollup(@TsTypeRef(JsRollupConfig.class) Object configObject) {
@@ -1046,16 +1284,17 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
 
         Ticket rollupTicket = workerConnection.getTickets().newExportTicket();
 
-        Promise<Object> rollupPromise = Callbacks.grpcUnaryPromise(c -> {
-            RollupRequest request = config.buildRequest(getColumns());
+        Promise<RollupResponse> rollupPromise = Callbacks.grpcUnaryPromise(c -> {
+            RollupRequest.Builder request = config.buildRequest(getColumns()).toBuilder();
             request.setSourceTableId(state().getHandle().makeTicket());
             request.setResultRollupTableId(rollupTicket);
-            workerConnection.hierarchicalTableServiceClient().rollup(request, workerConnection.metadata(), c::apply);
+            workerConnection.hierarchicalTableServiceClient().rollup(request.build(), c);
         });
 
-        TypedTicket typedTicket = new TypedTicket();
-        typedTicket.setType(JsVariableType.HIERARCHICALTABLE);
-        typedTicket.setTicket(rollupTicket);
+        TypedTicket typedTicket = TypedTicket.newBuilder()
+                .setType(JsVariableType.HIERARCHICALTABLE)
+                .setTicket(rollupTicket)
+                .build();
 
         JsWidget widget = new JsWidget(workerConnection, typedTicket);
 
@@ -1064,11 +1303,13 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
     }
 
     /**
-     * a promise that will resolve to a new `TreeTable` of this table. Multiple calls to this method will each produce a
-     * new `TreeTable` which must have close() called on it when not in use.
+     * A promise that will resolve to a new {@link JsTreeTable dh.TreeTable} of this table. Multiple calls to this
+     * method will each produce a new {@link JsTreeTable dh.TreeTable} which must have {@link JsTreeTable#close()
+     * close()} called on it when not in use.
      * 
-     * @param configObject
-     * @return Promise dh.TreeTable
+     * @param configObject specifies which column to use as the row ID, and which for parent ID, and how to handle rows
+     *        with no parent
+     * @return Promise of {@link JsTreeTable dh.TreeTable}
      */
     @JsMethod
     public Promise<JsTreeTable> treeTable(@TsTypeRef(JsTreeTableConfig.class) Object configObject) {
@@ -1082,21 +1323,22 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
 
         Ticket treeTicket = workerConnection.getTickets().newExportTicket();
 
-        Promise<Object> treePromise = Callbacks.grpcUnaryPromise(c -> {
-            TreeRequest requestMessage = new TreeRequest();
-            requestMessage.setSourceTableId(state().getHandle().makeTicket());
-            requestMessage.setResultTreeTableId(treeTicket);
-            requestMessage.setIdentifierColumn(config.idColumn);
-            requestMessage.setParentIdentifierColumn(config.parentColumn);
-            requestMessage.setPromoteOrphans(config.promoteOrphansToRoot);
+        Promise<TreeResponse> treePromise = Callbacks.grpcUnaryPromise(c -> {
+            TreeRequest requestMessage = TreeRequest.newBuilder()
+                    .setSourceTableId(state().getHandle().makeTicket())
+                    .setResultTreeTableId(treeTicket)
+                    .setIdentifierColumn(config.idColumn)
+                    .setParentIdentifierColumn(config.parentColumn)
+                    .setPromoteOrphans(config.promoteOrphansToRoot)
+                    .build();
 
-            workerConnection.hierarchicalTableServiceClient().tree(requestMessage, workerConnection.metadata(),
-                    c::apply);
+            workerConnection.hierarchicalTableServiceClient().tree(requestMessage, c);
         });
 
-        TypedTicket typedTicket = new TypedTicket();
-        typedTicket.setType(JsVariableType.HIERARCHICALTABLE);
-        typedTicket.setTicket(treeTicket);
+        TypedTicket typedTicket = TypedTicket.newBuilder()
+                .setType(JsVariableType.HIERARCHICALTABLE)
+                .setTicket(treeTicket)
+                .build();
 
         JsWidget widget = new JsWidget(workerConnection, typedTicket);
 
@@ -1105,27 +1347,28 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
     }
 
     /**
-     * a "frozen" version of this table (a server-side snapshot of the entire source table). Viewports on the frozen
+     * A "frozen" version of this table (a server-side snapshot of the entire source table). Viewports on the frozen
      * table will not update. This does not change the original table, and the new table will not have any of the client
      * side sorts/filters/columns. New client side sorts/filters/columns can be added to the frozen copy.
      *
-     * @return Promise of dh.Table
+     * @return a promise of the frozen table
      */
     @JsMethod
     public Promise<JsTable> freeze() {
-        return workerConnection.newState((c, state, metadata) -> {
-            SnapshotTableRequest request = new SnapshotTableRequest();
-            request.setSourceId(state().getHandle().makeTableReference());
-            request.setResultId(state.getHandle().makeTicket());
-            workerConnection.tableServiceClient().snapshot(request, metadata, c::apply);
-        }, "freeze").refetch(this, workerConnection.metadata())
-                .then(state -> Promise.resolve(new JsTable(workerConnection, state)));
+        return workerConnection.pendingTable((c, state) -> {
+            SnapshotTableRequest request = SnapshotTableRequest.newBuilder()
+                    .setSourceId(state().getHandle().makeTableReference())
+                    .setResultId(state.getHandle().makeTicket())
+                    .build();
+            workerConnection.tableServiceClient().snapshot(request, c);
+        }, "freeze").asPromise();
     }
 
     @Override
     @JsMethod
-    public Promise<JsTable> snapshot(JsTable baseTable, @JsOptional Boolean doInitialSnapshot,
-            @JsOptional String[] stampColumns) {
+    public Promise<JsTable> snapshot(JsTableReference baseTable,
+            @JsOptional @JsNullable Boolean doInitialSnapshot,
+            @JsOptional @JsNullable ReadonlyArray<MatchPairUnion> stampColumns) {
         Objects.requireNonNull(baseTable, "Snapshot base table");
         final boolean realDoInitialSnapshot;
         if (doInitialSnapshot != null) {
@@ -1133,26 +1376,21 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
         } else {
             realDoInitialSnapshot = true;
         }
-        final String[] realStampColumns;
-        if (stampColumns == null) {
-            realStampColumns = new String[0]; // server doesn't like null
-        } else {
-            // make sure we pass an actual string array
-            realStampColumns = Arrays.stream(stampColumns).toArray(String[]::new);
-        }
         final String fetchSummary =
-                "snapshot(" + baseTable + ", " + doInitialSnapshot + ", " + Arrays.toString(stampColumns) + ")";
-        return workerConnection.newState((c, state, metadata) -> {
-            SnapshotWhenTableRequest request = new SnapshotWhenTableRequest();
-            request.setBaseId(baseTable.state().getHandle().makeTableReference());
-            request.setTriggerId(state().getHandle().makeTableReference());
-            request.setResultId(state.getHandle().makeTicket());
-            request.setInitial(realDoInitialSnapshot);
-            request.setStampColumnsList(realStampColumns);
+                "snapshot(" + baseTable + ", " + doInitialSnapshot + ", " + stampColumns + ")";
+        return workerConnection.pendingTable((c, state) -> {
+            SnapshotWhenTableRequest.Builder request = SnapshotWhenTableRequest.newBuilder()
+                    .setBaseId(TableReference.newBuilder().setTicket(baseTable.typedTicket().getTicket()))
+                    .setTriggerId(state().getHandle().makeTableReference())
+                    .setResultId(state.getHandle().makeTicket())
+                    .setInitial(realDoInitialSnapshot);
 
-            workerConnection.tableServiceClient().snapshotWhen(request, metadata, c::apply);
-        }, fetchSummary).refetch(this, workerConnection.metadata())
-                .then(state -> Promise.resolve(new JsTable(workerConnection, state)));
+            if (stampColumns != null) {
+                request.addAllStampColumns(MatchPairUnion.toStringArray(stampColumns));
+            }
+
+            workerConnection.tableServiceClient().snapshotWhen(request.build(), c);
+        }, fetchSummary, baseTable).asPromise();
     }
 
     // inheritDoc lets us implement the inherited method, but still keep docs for TS
@@ -1162,8 +1400,10 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
     @Override
     @JsMethod
     @Deprecated
-    public Promise<JsTable> join(String joinType, JoinableTable rightTable, JsArray<String> columnsToMatch,
-            @JsOptional @JsNullable JsArray<String> columnsToAdd, @JsOptional @JsNullable String asOfMatchRule) {
+    public Promise<JsTable> join(String joinType, JsTableReference rightTable,
+            ReadonlyArray<MatchPairUnion> columnsToMatch,
+            @JsOptional @JsNullable ReadonlyArray<MatchPairUnion> columnsToAdd,
+            @JsOptional @JsNullable String asOfMatchRule) {
         if (joinType.equals("AJ") || joinType.equals("RAJ") || joinType.equals("ReverseAJ")) {
             return asOfJoin(rightTable, columnsToMatch, columnsToAdd, asOfMatchRule);
         } else if (joinType.equals("CROSS_JOIN") || joinType.equals("Join")) {
@@ -1179,140 +1419,155 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
 
     @Override
     @JsMethod
-    public Promise<JsTable> asOfJoin(JoinableTable rightTable, JsArray<String> columnsToMatch,
-            @JsOptional @JsNullable JsArray<String> columnsToAdd, @JsOptional @JsNullable String asOfMatchRule) {
-        if (rightTable.state().getConnection() != workerConnection) {
+    public Promise<JsTable> asOfJoin(JsTableReference rightTable,
+            ReadonlyArray<MatchPairUnion> columnsToMatch,
+            @JsOptional @JsNullable ReadonlyArray<MatchPairUnion> columnsToAdd,
+            @JsOptional @JsNullable String asOfMatchRule) {
+        if (rightTable.getConnection() != workerConnection) {
             throw new IllegalStateException(
                     "Table argument passed to join is not from the same worker as current table");
         }
-        return workerConnection.newState((c, state, metadata) -> {
-            AsOfJoinTablesRequest request = new AsOfJoinTablesRequest();
+        return workerConnection.pendingTable((c, state) -> {
+            AsOfJoinTablesRequest.Builder request = AsOfJoinTablesRequest.newBuilder();
             request.setLeftId(state().getHandle().makeTableReference());
-            request.setRightId(rightTable.state().getHandle().makeTableReference());
+            request.setRightId(TableReference.newBuilder().setTicket(rightTable.typedTicket().getTicket()));
             request.setResultId(state.getHandle().makeTicket());
-            request.setColumnsToMatchList(columnsToMatch);
-            request.setColumnsToAddList(columnsToAdd);
+            request.addAllColumnsToMatch(MatchPairUnion.toStringArray(columnsToMatch));
+            if (columnsToAdd != null) {
+                request.addAllColumnsToAdd(MatchPairUnion.toStringArray(columnsToAdd));
+            }
             if (asOfMatchRule != null) {
-                request.setAsOfMatchRule(
-                        Js.asPropertyMap(AsOfJoinTablesRequest.MatchRule).getAsAny(asOfMatchRule).asDouble());
+                request.setAsOfMatchRule(AsOfJoinTablesRequest.MatchRule.valueOf(asOfMatchRule));
             }
-            workerConnection.tableServiceClient().asOfJoinTables(request, metadata, c::apply);
-        }, "asOfJoin(" + rightTable + ", " + columnsToMatch + ", " + columnsToAdd + "," + asOfMatchRule + ")")
-                .refetch(this, workerConnection.metadata())
-                .then(state -> Promise.resolve(new JsTable(workerConnection, state)));
+            workerConnection.tableServiceClient().asOfJoinTables(request.build(), c);
+        }, "asOfJoin(" + rightTable + ", " + columnsToMatch + ", " + columnsToAdd + "," + asOfMatchRule + ")",
+                rightTable).asPromise();
     }
 
     @Override
     @JsMethod
-    public Promise<JsTable> crossJoin(JoinableTable rightTable, JsArray<String> columnsToMatch,
-            @JsOptional @JsNullable JsArray<String> columnsToAdd, @JsOptional @JsNullable Double reserveBits) {
-        if (rightTable.state().getConnection() != workerConnection) {
+    public Promise<JsTable> crossJoin(JsTableReference rightTable,
+            ReadonlyArray<MatchPairUnion> columnsToMatch,
+            @JsOptional @JsNullable ReadonlyArray<MatchPairUnion> columnsToAdd,
+            @JsOptional @JsNullable Double reserveBits) {
+        if (rightTable.getConnection() != workerConnection) {
             throw new IllegalStateException(
                     "Table argument passed to join is not from the same worker as current table");
         }
-        return workerConnection.newState((c, state, metadata) -> {
-            CrossJoinTablesRequest request = new CrossJoinTablesRequest();
+        return workerConnection.pendingTable((c, state) -> {
+            CrossJoinTablesRequest.Builder request = CrossJoinTablesRequest.newBuilder();
             request.setLeftId(state().getHandle().makeTableReference());
-            request.setRightId(rightTable.state().getHandle().makeTableReference());
+            request.setRightId(TableReference.newBuilder().setTicket(rightTable.typedTicket().getTicket()));
             request.setResultId(state.getHandle().makeTicket());
-            request.setColumnsToMatchList(columnsToMatch);
-            request.setColumnsToAddList(columnsToAdd);
+            request.addAllColumnsToMatch(MatchPairUnion.toStringArray(columnsToMatch));
+            if (columnsToAdd != null) {
+                request.addAllColumnsToAdd(MatchPairUnion.toStringArray(columnsToAdd));
+            }
             if (reserveBits != null) {
-                request.setReserveBits(reserveBits);
+                request.setReserveBits((int) (double) reserveBits);
             }
-            workerConnection.tableServiceClient().crossJoinTables(request, metadata, c::apply);
-        }, "join(" + rightTable + ", " + columnsToMatch + ", " + columnsToAdd + "," + reserveBits + ")")
-                .refetch(this, workerConnection.metadata())
-                .then(state -> Promise.resolve(new JsTable(workerConnection, state)));
+            workerConnection.tableServiceClient().crossJoinTables(request.build(), c);
+        }, "join(" + rightTable + ", " + columnsToMatch + ", " + columnsToAdd + "," + reserveBits + ")", rightTable)
+                .asPromise();
     }
 
     @Override
     @JsMethod
-    public Promise<JsTable> exactJoin(JoinableTable rightTable, JsArray<String> columnsToMatch,
-            @JsOptional JsArray<String> columnsToAdd) {
-        if (rightTable.state().getConnection() != workerConnection) {
+    public Promise<JsTable> exactJoin(JsTableReference rightTable,
+            ReadonlyArray<MatchPairUnion> columnsToMatch,
+            @JsOptional @JsNullable ReadonlyArray<MatchPairUnion> columnsToAdd) {
+        if (rightTable.getConnection() != workerConnection) {
             throw new IllegalStateException(
                     "Table argument passed to join is not from the same worker as current table");
         }
-        return workerConnection.newState((c, state, metadata) -> {
-            ExactJoinTablesRequest request = new ExactJoinTablesRequest();
-            request.setLeftId(state().getHandle().makeTableReference());
-            request.setRightId(rightTable.state().getHandle().makeTableReference());
-            request.setResultId(state.getHandle().makeTicket());
-            request.setColumnsToMatchList(columnsToMatch);
-            request.setColumnsToAddList(columnsToAdd);
-            workerConnection.tableServiceClient().exactJoinTables(request, metadata, c::apply);
-        }, "exactJoin(" + rightTable + ", " + columnsToMatch + ", " + columnsToAdd + ")")
-                .refetch(this, workerConnection.metadata())
-                .then(state -> Promise.resolve(new JsTable(workerConnection, state)));
+        return workerConnection.pendingTable((c, state) -> {
+            ExactJoinTablesRequest.Builder request = ExactJoinTablesRequest.newBuilder()
+                    .setLeftId(state().getHandle().makeTableReference())
+                    .setRightId(TableReference.newBuilder().setTicket(rightTable.typedTicket().getTicket()))
+                    .setResultId(state.getHandle().makeTicket())
+                    .addAllColumnsToMatch(MatchPairUnion.toStringArray(columnsToMatch));
+            if (columnsToAdd != null) {
+                request.addAllColumnsToAdd(MatchPairUnion.toStringArray(columnsToAdd));
+            }
+            workerConnection.tableServiceClient().exactJoinTables(request.build(), c);
+        }, "exactJoin(" + rightTable + ", " + columnsToMatch + ", " + columnsToAdd + ")", rightTable).asPromise();
     }
 
     @Override
     @JsMethod
-    public Promise<JsTable> naturalJoin(JoinableTable rightTable, JsArray<String> columnsToMatch,
-            @JsOptional JsArray<String> columnsToAdd) {
-        if (rightTable.state().getConnection() != workerConnection) {
+    public Promise<JsTable> naturalJoin(JsTableReference rightTable,
+            ReadonlyArray<MatchPairUnion> columnsToMatch,
+            @JsOptional @JsNullable ReadonlyArray<MatchPairUnion> columnsToAdd) {
+        if (rightTable.getConnection() != workerConnection) {
             throw new IllegalStateException(
                     "Table argument passed to join is not from the same worker as current table");
         }
-        return workerConnection.newState((c, state, metadata) -> {
-            NaturalJoinTablesRequest request = new NaturalJoinTablesRequest();
-            request.setLeftId(state().getHandle().makeTableReference());
-            request.setRightId(rightTable.state().getHandle().makeTableReference());
-            request.setResultId(state.getHandle().makeTicket());
-            request.setColumnsToMatchList(columnsToMatch);
-            request.setColumnsToAddList(columnsToAdd);
-            workerConnection.tableServiceClient().naturalJoinTables(request, metadata, c::apply);
-        }, "naturalJoin(" + rightTable + ", " + columnsToMatch + ", " + columnsToAdd + ")")
-                .refetch(this, workerConnection.metadata())
-                .then(state -> Promise.resolve(new JsTable(workerConnection, state)));
+        return workerConnection.pendingTable((c, state) -> {
+            NaturalJoinTablesRequest.Builder request = NaturalJoinTablesRequest.newBuilder()
+                    .setLeftId(state().getHandle().makeTableReference())
+                    .setRightId(TableReference.newBuilder().setTicket(rightTable.typedTicket().getTicket()))
+                    .setResultId(state.getHandle().makeTicket())
+                    .addAllColumnsToMatch(MatchPairUnion.toStringArray(columnsToMatch));
+            if (columnsToAdd != null) {
+                request.addAllColumnsToAdd(MatchPairUnion.toStringArray(columnsToAdd));
+            }
+            workerConnection.tableServiceClient().naturalJoinTables(request.build(), c);
+        }, "naturalJoin(" + rightTable + ", " + columnsToMatch + ", " + columnsToAdd + ")", rightTable).asPromise();
     }
 
+    /**
+     * Alias for {@link #partitionBy(Object, Boolean)}.
+     *
+     * @param keys The partition key column name or names.
+     * @param dropKeys Whether to drop the key columns from the partitioned constituent tables.
+     * @return Promise of {@link JsPartitionedTable}.
+     */
     @JsMethod
-    public Promise<JsPartitionedTable> byExternal(Object keys, @JsOptional Boolean dropKeys) {
+    public Promise<JsPartitionedTable> byExternal(Object keys, @JsOptional @JsNullable Boolean dropKeys) {
         return partitionBy(keys, dropKeys);
     }
 
     /**
-     * Creates a new PartitionedTable from the contents of the current table, partitioning data based on the specified
-     * keys.
+     * Creates a new {@link JsPartitionedTable dh.PartitionedTable} from the contents of the current table, partitioning
+     * data based on the specified keys.
      *
      * @param keys
      * @param dropKeys
      *
-     * @return Promise dh.PartitionedTable
+     * @return Promise of {@link JsPartitionedTable dh.PartitionedTable}
      */
     @JsMethod
-    public Promise<JsPartitionedTable> partitionBy(Object keys, @JsOptional Boolean dropKeys) {
-        final String[] actualKeys;
+    public Promise<JsPartitionedTable> partitionBy(Object keys, @JsOptional @JsNullable Boolean dropKeys) {
+        final List<String> actualKeys;
         if (keys instanceof String) {
-            actualKeys = new String[] {(String) keys};
+            actualKeys = List.of((String) keys);
         } else if (JsArray.isArray(keys)) {
-            actualKeys = Js.asArrayLike(keys).asList().toArray(new String[0]);
+            // noinspection unchecked,rawtypes
+            actualKeys = ((JsArray) Js.asArrayLike(keys)).asList();
         } else {
             throw new IllegalArgumentException("Can't use keys argument as either a string or array of strings");
         }
         // We don't validate that the keys are non-empty, since that is allowed, but ensure they are all columns
-        findColumns(actualKeys);
+        findColumns(actualKeys.toArray(new String[0]));
 
         // Start the partitionBy on the server - we want to get the error from here, but we'll race the fetch against
         // this to avoid an extra round-trip
         Ticket partitionedTableTicket = workerConnection.getTickets().newExportTicket();
-        Promise<PartitionByResponse> partitionByPromise = Callbacks.<PartitionByResponse, Object>grpcUnaryPromise(c -> {
-            PartitionByRequest partitionBy = new PartitionByRequest();
-            partitionBy.setTableId(state().getHandle().makeTicket());
-            partitionBy.setResultId(partitionedTableTicket);
-            partitionBy.setKeyColumnNamesList(actualKeys);
+        Promise<PartitionByResponse> partitionByPromise = Callbacks.grpcUnaryPromise(c -> {
+            PartitionByRequest.Builder partitionBy = PartitionByRequest.newBuilder()
+                    .setTableId(state().getHandle().makeTicket())
+                    .setResultId(partitionedTableTicket)
+                    .addAllKeyColumnNames(actualKeys);
             if (dropKeys != null) {
                 partitionBy.setDropKeys(dropKeys);
             }
-            workerConnection.partitionedTableServiceClient().partitionBy(partitionBy, workerConnection.metadata(),
-                    c::apply);
+            workerConnection.partitionedTableServiceClient().partitionBy(partitionBy.build(), c);
         });
         // construct the partitioned table around the ticket created above
-        TypedTicket typedTicket = new TypedTicket();
-        typedTicket.setType(JsVariableType.PARTITIONEDTABLE);
-        typedTicket.setTicket(partitionedTableTicket);
+        TypedTicket typedTicket = TypedTicket.newBuilder()
+                .setType(JsVariableType.PARTITIONEDTABLE)
+                .setTicket(partitionedTableTicket)
+                .build();
         Promise<JsPartitionedTable> fetchPromise = new JsWidget(workerConnection, typedTicket).refetch().then(
                 widget -> Promise.resolve(new JsPartitionedTable(workerConnection, widget)));
 
@@ -1321,43 +1576,39 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
         return partitionByPromise.then(ignore -> fetchPromise);
     }
 
-    /**
-     * a promise that will resolve to ColumnStatistics for the column of this table.
-     *
-     * @param column
-     * @return Promise of dh.ColumnStatistics
-     */
+    @Override
     @JsMethod
-    public Promise<JsColumnStatistics> getColumnStatistics(Column column) {
-        if (column.getDescription() != null && column.getDescription().startsWith("Preview of type")) {
-            // TODO (deephaven-core#188) Remove this workaround when we don't preview columns until just before
-            // subscription
-            return Promise.reject("Can't produce column statistics for preview column");
-        }
+    public Promise<JsColumnStatistics> getColumnStatistics(Column.ColumnOrName column) {
         List<Runnable> toRelease = new ArrayList<>();
-        return workerConnection.newState((c, state, metadata) -> {
-            ColumnStatisticsRequest req = new ColumnStatisticsRequest();
-            req.setColumnName(column.getName());
-            req.setSourceId(state().getHandle().makeTableReference());
-            req.setResultId(state.getHandle().makeTicket());
-            workerConnection.tableServiceClient().computeColumnStatistics(req, metadata, c::apply);
+        return workerConnection.newState((c, state) -> {
+            ColumnStatisticsRequest req = ColumnStatisticsRequest.newBuilder()
+                    .setColumnName(column.columnName())
+                    .setSourceId(state().getHandle().makeTableReference())
+                    .setResultId(state.getHandle().makeTicket())
+                    .build();
+            workerConnection.tableServiceClient().computeColumnStatistics(req, c);
         }, "get column statistics")
-                .refetch(this, workerConnection.metadata())
+                .refetch()
                 .then(state -> {
                     JsTable table = new JsTable(workerConnection, state);
                     toRelease.add(table::close);
-                    table.setViewport(0, 0);
-                    return table.getViewportData();
+                    DataOptions.SnapshotOptions options = new DataOptions.SnapshotOptions();
+                    options.rows = Js.uncheckedCast(JsRangeSet.ofRange(0, 0));
+                    options.columns = Js.cast(table.getColumns());
+                    return table.createSnapshot(options);
                 })
-                .then(tableData -> Promise.resolve(new JsColumnStatistics(tableData)));
+                .then(tableData -> Promise.resolve(new JsColumnStatistics(tableData)))
+                .finally_(() -> {
+                    toRelease.forEach(Runnable::run);
+                });
     }
 
-    private Literal objectToLiteral(String valueType, Object value) {
-        Literal literal = new Literal();
+    private static Literal objectToLiteral(String valueType, Object value) {
+        Literal.Builder literal = Literal.newBuilder();
         if (value instanceof DateWrapper) {
-            literal.setNanoTimeValue(((DateWrapper) value).valueOf());
+            literal.setNanoTimeValue(((DateWrapper) value).getWrapped());
         } else if (value instanceof LongWrapper) {
-            literal.setLongValue(((LongWrapper) value).valueOf());
+            literal.setLongValue(((LongWrapper) value).getWrapped());
         } else if (Js.typeof(value).equals("number")) {
             literal.setDoubleValue(Js.asDouble(value));
         } else if (Js.typeof(value).equals("boolean")) {
@@ -1371,10 +1622,10 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
                     literal.setDoubleValue(Double.parseDouble(value.toString()));
                     break;
                 case ValueType.LONG:
-                    literal.setLongValue(value.toString());
+                    literal.setLongValue(Long.parseLong(value.toString()));
                     break;
                 case ValueType.DATETIME:
-                    literal.setNanoTimeValue(value.toString());
+                    literal.setNanoTimeValue(Long.parseLong(value.toString()));
                     break;
                 case ValueType.BOOLEAN:
                     literal.setBoolValue(Boolean.parseBoolean(value.toString()));
@@ -1383,35 +1634,47 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
                     throw new UnsupportedOperationException("Invalid value type for seekRow: " + valueType);
             }
         }
-        return literal;
+        return literal.build();
     }
 
     /**
-     * Seek the row matching the data provided
+     * Finds the next row, after {@code startingRow} and wrapping around, whose value in {@code column} matches
+     * {@code seekValue}.
      *
-     * @param startingRow Row to start the seek from
-     * @param column Column to seek for value on
-     * @param valueType Type of value provided
-     * @param seekValue Value to seek
-     * @param insensitive Optional value to flag a search as case-insensitive. Defaults to `false`.
-     * @param contains Optional value to have the seek value do a contains search instead of exact equality. Defaults to
-     *        `false`.
-     * @param isBackwards Optional value to seek backwards through the table instead of forwards. Defaults to `false`.
-     * @return A promise that resolves to the row value found.
+     * @param startingRow the position of the row to search after
+     * @param column the column, or the name of the column, to search
+     * @param valueType the type to compare {@code seekValue} as
+     * @param seekValue the value to find
+     * @param insensitive optionally, {@code true} to ignore case. Defaults to {@code false}.
+     * @param contains optionally, {@code true} to match values that contain {@code seekValue} rather than equal it.
+     *        Defaults to {@code false}.
+     * @param isBackwards optionally, {@code true} to search backward. Defaults to {@code false}.
+     * @return a promise of the position of the matching row, or -1 if no row matches
      */
     @JsMethod
     public Promise<Double> seekRow(
             double startingRow,
-            Column column,
+            Column.ColumnOrName column,
             @TsTypeRef(ValueType.class) String valueType,
             Any seekValue,
             @JsOptional @JsNullable Boolean insensitive,
             @JsOptional @JsNullable Boolean contains,
             @JsOptional @JsNullable Boolean isBackwards) {
-        SeekRowRequest seekRowRequest = new SeekRowRequest();
-        seekRowRequest.setSourceId(state().getHandle().makeTicket());
-        seekRowRequest.setStartingRow(String.valueOf(startingRow));
-        seekRowRequest.setColumnName(column.getName());
+        return seekRow(workerConnection, state().getHandle().makeTicket(), (long) startingRow, column, valueType,
+                seekValue, insensitive, contains, isBackwards);
+    }
+
+    /**
+     * Sends a seek-row request for the table on {@code source}, shared by this class and resolved tables; the arguments
+     * are as for the instance method.
+     */
+    static Promise<Double> seekRow(WorkerConnection connection, Ticket source, long startingRow,
+            Column.ColumnOrName column, String valueType, Any seekValue, @Nullable Boolean insensitive,
+            @Nullable Boolean contains, @Nullable Boolean isBackwards) {
+        SeekRowRequest.Builder seekRowRequest = SeekRowRequest.newBuilder();
+        seekRowRequest.setSourceId(source);
+        seekRowRequest.setStartingRow(startingRow);
+        seekRowRequest.setColumnName(column.columnName());
         seekRowRequest.setSeekValue(objectToLiteral(valueType, seekValue));
         if (insensitive != null) {
             seekRowRequest.setInsensitive(insensitive);
@@ -1424,9 +1687,9 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
         }
 
         return Callbacks
-                .<SeekRowResponse, Object>grpcUnaryPromise(c -> workerConnection.tableServiceClient()
-                        .seekRow(seekRowRequest, workerConnection.metadata(), c::apply))
-                .then(seekRowResponse -> Promise.resolve((double) Long.parseLong(seekRowResponse.getResultRow())));
+                .<SeekRowResponse>grpcUnaryPromise(c -> connection.tableServiceClient()
+                        .seekRow(seekRowRequest.build(), c))
+                .then(seekRowResponse -> Promise.resolve((double) seekRowResponse.getResultRow()));
     }
 
     public void maybeRevive(ClientTableState state) {
@@ -1446,11 +1709,12 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
     }
 
     /**
-     * Get a downsampled version of the table. Currently only supports downsampling with an Instant or long `xCol`.
+     * Get a downsampled version of the table. Currently only supports downsampling with an Instant or long
+     * {@code xCol}.
      *
-     * @param zoomRange The visible range as `[start, end]` or null to always use all data.
+     * @param zoomRange The visible range as {@code [start, end]} or {@code null} to always use all data.
      * @param pixelCount The width of the visible area in pixels.
-     * @param xCol The name of the X column to downsample. Must be an Instant or long.
+     * @param xCol The name of the X column to downsample. Must be an {@code Instant} or {@code long}.
      * @param yCols The names of the Y columns to downsample.
      * @return A promise that resolves to the downsampled table.
      */
@@ -1459,27 +1723,25 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
         JsLog.info("downsample", zoomRange, pixelCount, xCol, yCols);
         final String fetchSummary = "downsample(" + Arrays.toString(zoomRange) + ", " + pixelCount + ", " + xCol + ", "
                 + Arrays.toString(yCols) + ")";
-        return workerConnection.newState((c, state, metadata) -> {
-            RunChartDownsampleRequest downsampleRequest = new RunChartDownsampleRequest();
+        return workerConnection.newState((c, state) -> {
+            RunChartDownsampleRequest.Builder downsampleRequest = RunChartDownsampleRequest.newBuilder();
             downsampleRequest.setPixelCount(pixelCount);
             if (zoomRange != null) {
-                ZoomRange zoom = new ZoomRange();
-                zoom.setMinDateNanos(Long.toString(zoomRange[0].getWrapped()));
-                zoom.setMaxDateNanos(Long.toString(zoomRange[1].getWrapped()));
-                downsampleRequest.setZoomRange(zoom);
+                downsampleRequest.setZoomRange(RunChartDownsampleRequest.ZoomRange.newBuilder()
+                        .setMinDateNanos(zoomRange[0].getWrapped())
+                        .setMaxDateNanos(zoomRange[1].getWrapped()));
             }
             downsampleRequest.setXColumnName(xCol);
-            downsampleRequest.setYColumnNamesList(yCols);
+            downsampleRequest.addAllYColumnNames(Arrays.asList(yCols));
             downsampleRequest.setSourceId(state().getHandle().makeTableReference());
             downsampleRequest.setResultId(state.getHandle().makeTicket());
-            workerConnection.tableServiceClient().runChartDownsample(downsampleRequest, workerConnection.metadata(),
-                    c::apply);
-        }, fetchSummary).refetch(this, workerConnection.metadata())
+            workerConnection.tableServiceClient().runChartDownsample(downsampleRequest.build(), c);
+        }, fetchSummary).refetch()
                 .then(state -> Promise.resolve(new JsTable(workerConnection, state)));
     }
 
     /**
-     * True if this table has been closed.
+     * {@code true} if this table has been closed.
      * 
      * @return boolean
      */
@@ -1489,8 +1751,8 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
     }
 
     /**
-     * True if this table may receive updates from the server, including size changed events, updated events after
-     * initial snapshot.
+     * {@code true} if this table may receive updates from the server, including size changed events, updated events
+     * after initial snapshot.
      *
      * @return boolean
      */
@@ -1500,7 +1762,8 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
     }
 
     /**
-     * Read-only. True if this table is uncoalesced, indicating that work must be done before the table can be used.
+     * Read-only. {@code true} if this table is uncoalesced, indicating that work must be done before the table can be
+     * used.
      * <p>
      * Uncoalesced tables are expensive to operate on - filter to a single partition or range of partitions before
      * subscribing to access only the desired data efficiently. A subscription can be specified without a filter, but
@@ -1508,13 +1771,19 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
      * have {@link Column#getIsPartitionColumn()} as {@code true}, and filter those columns. To read the possible values
      * for those columns, use {@link #selectDistinct(Column[])}.
      *
-     * @return True if the table is uncoaleced and should be filtered before operating on it, otherwise false.
+     * @return {@code true} if the table is uncoaleced and should be filtered before operating on it, otherwise
+     *         {@code false}.
      */
     @JsProperty(name = "isUncoalesced")
     public boolean isUncoalesced() {
         return size == Long.MIN_VALUE;
     }
 
+    /**
+     * The plugin name attribute for this table.
+     *
+     * @return The plugin name, or {@code null}.
+     */
     @JsProperty
     @JsNullable
     public String getPluginName() {
@@ -1541,6 +1810,11 @@ public class JsTable extends HasLifecycle implements HasTableBinding, JoinableTa
         return head;
     }
 
+    /**
+     * Gets a string representation of this table instance.
+     *
+     * @return A string representation of this table.
+     */
     @JsMethod
     @Override
     public String toString() {

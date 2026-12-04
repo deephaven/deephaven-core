@@ -1,0 +1,10 @@
+services:
+  # Build the server image with Numba installed so the Numba examples can
+  # import and run on server images that don't include it.
+  server:
+    image: deephaven-server-numba
+    build:
+      context: .
+      dockerfile: ./numba.Dockerfile
+      args:
+        - DEEPHAVEN_SERVER_IMAGE=${DEEPHAVEN_SERVER_IMAGE}

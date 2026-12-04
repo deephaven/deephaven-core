@@ -3,36 +3,48 @@ plugins {
     id 'groovy-gradle-plugin'
 }
 
+// This is a simplification of how our normal projects uses io.deephaven.java-toolchain-conventions.
+// We choose to use Java 21 as the buildSrc toolchain / compiler (same as the normal projects); and set a target language
+// level of Java 17. The target language level here does not effect the target language level of the normal projects.
+
+final int buildSrcCompilerVersion = 21
+final int buildSrcLanguageLevel = 17
+
 java {
     toolchain {
-        languageVersion = JavaLanguageVersion.of(11)
+        languageVersion = JavaLanguageVersion.of(buildSrcCompilerVersion)
     }
 }
 
-repositories {
-    mavenCentral()
-    maven {
-        url "https://plugins.gradle.org/m2/"
-    }
+tasks.withType(JavaCompile).configureEach {
+    options.release = buildSrcLanguageLevel
+}
+
+tasks.withType(GroovyCompile).configureEach {
+    options.release = buildSrcLanguageLevel
 }
 
 dependencies {
-    implementation('de.esoco.gwt:gwt-gradle-plugin:1.2.0') {
+    implementation('de.esoco.gwt:gwt-gradle-plugin:1.3.1') {
         exclude group: 'org.codehaus.groovy'
         because('needed for GwtTools')
     }
 
-    implementation('com.bmuschko:gradle-docker-plugin:9.3.1') {
+    implementation('com.bmuschko:gradle-docker-plugin:10.0.0') {
         because('needed by plugin com.bmuschko.docker-remote-api')
     }
 
-    implementation('com.avast.gradle:gradle-docker-compose-plugin:0.17.12') {
+    implementation('com.avast.gradle:gradle-docker-compose-plugin:0.17.21') {
         because('needed by plugin com.avast.gradle.docker-compose')
     }
 
-    implementation('com.diffplug.spotless:spotless-plugin-gradle:7.0.2') {
+    implementation('com.diffplug.spotless:spotless-plugin-gradle:8.11.0') {
         because('needed by plugin java-coding-conventions')
     }
 
-    implementation "com.github.johnrengelman:shadow:8.1.1"
+    implementation "com.gradleup.shadow:shadow-gradle-plugin:9.6.1"
+
+    implementation('com.vanniktech.maven.publish:com.vanniktech.maven.publish.gradle.plugin:0.37.0') {
+        because('needed by plugin java-publishing-conventions')
+    }
 }

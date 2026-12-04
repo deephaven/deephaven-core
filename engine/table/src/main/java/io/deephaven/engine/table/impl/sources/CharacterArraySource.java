@@ -1,10 +1,10 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 // @formatter:off
 package io.deephaven.engine.table.impl.sources;
 
-import gnu.trove.list.array.TIntArrayList;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.chunk.*;
 import io.deephaven.chunk.attributes.Values;
@@ -16,6 +16,7 @@ import io.deephaven.engine.table.ChunkSource;
 import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.table.impl.MutableColumnSourceGetDefaults;
 import io.deephaven.util.SoftRecycler;
+import io.deephaven.util.SoftRecyclerWindow;
 import io.deephaven.util.compare.CharComparisons;
 import io.deephaven.util.datastructures.LongSizedDataStructure;
 import io.deephaven.util.mutable.MutableInt;
@@ -38,8 +39,8 @@ import static io.deephaven.util.type.TypeUtils.unbox;
  */
 public class CharacterArraySource extends ArraySourceHelper<Character, char[]>
         implements MutableColumnSourceGetDefaults.ForChar /* MIXIN_IMPLS */ {
-    private static final SoftRecycler<char[]> recycler = new SoftRecycler<>(DEFAULT_RECYCLER_CAPACITY,
-            () -> new char[BLOCK_SIZE], null);
+    private static final SoftRecycler<char[]> recycler = SoftRecyclerWindow.register(new SoftRecycler<>(ArrayColumnSourceConfiguration.CHAR_RECYCLER_CAPACITY,
+            ArrayColumnSourceConfiguration.CHAR_RECYCLER_MAXIMUM_CAPACITY, () -> new char[BLOCK_SIZE], null));
 
     private char[][] blocks;
     private transient char[][] prevBlocks;
@@ -95,13 +96,18 @@ public class CharacterArraySource extends ArraySourceHelper<Character, char[]>
                 final long firstKey = it.peekNextKey();
 
                 final int block = (int) (firstKey >> LOG_BLOCK_SIZE);
+                if (isFreshBlock(block)) {
+                    // the block's previous values are the ones it was allocated with, and are shared
+                    final RowSequence ignored = it.getNextRowSequenceThrough(firstKey | INDEX_MASK);
+                    continue;
+                }
 
                 final long[] inUse;
                 if (prevBlocks[block] == null) {
                     prevBlocks[block] = recycler.borrowItem();
                     prevInUse[block] = inUse = inUseRecycler.borrowItem();
                     if (prevAllocated == null) {
-                        prevAllocated = new TIntArrayList();
+                        prevAllocated = new IntArrayList();
                     }
                     prevAllocated.add(block);
                 } else {
@@ -236,15 +242,31 @@ public class CharacterArraySource extends ArraySourceHelper<Character, char[]>
     }
 
     @Override
-    final char[] allocateNullFilledBlock(int size) {
+    final char[] allocateBlock(final int size, final boolean nullFilled) {
         final char[] newBlock = new char[size];
-        Arrays.fill(newBlock, NULL_CHAR);
+        if (nullFilled) {
+            Arrays.fill(newBlock, NULL_CHAR);
+        }
         return newBlock;
     }
 
+    /** The previous values of blocks allocated null-filled during the current update cycle; never written. */
+    private static final char[] FRESH_NULL_PREV_BLOCK = makeFreshNullPrevBlock();
+    /** The previous values of blocks allocated during the current update cycle without null-filling; never written. */
+    private static final char[] FRESH_DEFAULT_PREV_BLOCK = new char[BLOCK_SIZE];
+
+    private static char[] makeFreshNullPrevBlock() {
+        final char[] block = new char[BLOCK_SIZE];
+        Arrays.fill(block, NULL_CHAR);
+        return block;
+    }
+
     @Override
-    final char[] allocateBlock(int size) {
-        return new char[size];
+    final char[] sharedFreshPrevBlock(final int size, final boolean nullFilled) {
+        if (size != BLOCK_SIZE) {
+            throw new IllegalArgumentException("Expected size=" + BLOCK_SIZE + ", got " + size);
+        }
+        return nullFilled ? FRESH_NULL_PREV_BLOCK : FRESH_DEFAULT_PREV_BLOCK;
     }
 
     @Override
@@ -557,10 +579,10 @@ public class CharacterArraySource extends ArraySourceHelper<Character, char[]>
                 chunk.set(ii, NULL_CHAR);
                 continue;
             }
-            final int blockNo = getBlockNo(fromIndex);
-            if (blockNo >= blocks.length) {
+            if (fromIndex > maxIndex) {
                 chunk.set(ii, NULL_CHAR);
             } else {
+                final int blockNo = getBlockNo(fromIndex);
                 final char[] currentBlock = blocks[blockNo];
                 // region conversion
                 chunk.set(ii, currentBlock[(int) (fromIndex & INDEX_MASK)]);
@@ -587,11 +609,11 @@ public class CharacterArraySource extends ArraySourceHelper<Character, char[]>
                 chunk.set(ii, NULL_CHAR);
                 continue;
             }
-            final int blockNo = getBlockNo(fromIndex);
-            if (blockNo >= blocks.length) {
+            if (fromIndex > maxIndex) {
                 chunk.set(ii, NULL_CHAR);
                 continue;
             }
+            final int blockNo = getBlockNo(fromIndex);
             final char[] currentBlock = shouldUsePrevious(fromIndex) ? prevBlocks[blockNo] : blocks[blockNo];
             // region conversion
             chunk.set(ii, currentBlock[(int) (fromIndex & INDEX_MASK)]);

@@ -1,10 +1,11 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl;
 
 import com.google.common.collect.BiMap;
 import com.google.common.collect.HashBiMap;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import io.deephaven.api.Pair;
 import io.deephaven.base.Base64;
 import io.deephaven.base.log.LogOutput;
@@ -16,6 +17,7 @@ import io.deephaven.configuration.Configuration;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.exceptions.TableAlreadyFailedException;
 import io.deephaven.engine.exceptions.UpdateGraphConflictException;
+import io.deephaven.engine.table.impl.perf.PerformanceEntry;
 import io.deephaven.engine.table.impl.util.StepUpdater;
 import io.deephaven.engine.updategraph.NotificationQueue;
 import io.deephaven.engine.updategraph.UpdateGraph;
@@ -54,13 +56,14 @@ import java.util.concurrent.locks.Condition;
 import java.util.function.BiConsumer;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.LongStream;
 import java.util.stream.Stream;
 
 /**
  * Base abstract class all standard table implementations.
  */
 public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends BaseGridAttributes<Table, IMPL_TYPE>
-        implements TableDefaults, NotificationStepReceiver, NotificationStepSource {
+        implements TableDefaults, NotificationStepReceiver, NotificationStepSource, HasParentPerformanceIds {
 
     private static final long serialVersionUID = 1L;
 
@@ -80,9 +83,9 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
             AtomicReferenceFieldUpdater.newUpdater(BaseTable.class, Collection.class, "parents");
     private static final Collection<Object> EMPTY_PARENTS = Collections.emptyList();
 
-    private static final AtomicReferenceFieldUpdater<BaseTable, SimpleReferenceManager> CHILD_LISTENER_REFERENCES_UPDATER =
+    private static final AtomicReferenceFieldUpdater<BaseTable, Object> CHILD_LISTENER_REFERENCES_UPDATER =
             AtomicReferenceFieldUpdater.newUpdater(
-                    BaseTable.class, SimpleReferenceManager.class, "childListenerReferences");
+                    BaseTable.class, Object.class, "childListenerReferences");
     private static final SimpleReferenceManager<TableUpdateListener, ? extends SimpleReference<TableUpdateListener>> EMPTY_CHILD_LISTENER_REFERENCES =
             new SimpleReferenceManager<>((final TableUpdateListener listener) -> {
                 throw new UnsupportedOperationException("EMPTY_CHILDREN does not support adds");
@@ -100,7 +103,7 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
     /**
      * This table's description.
      */
-    protected final String description;
+    private final String description;
 
     /**
      * This table's update graph.
@@ -118,12 +121,30 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
     private volatile Condition updateGraphCondition;
     @SuppressWarnings("FieldMayBeFinal") // Set via ensureField with PARENTS_UPDATER
     private volatile Collection<Object> parents = EMPTY_PARENTS;
+
+    /**
+     * The childListenerReferences is either a SimpleReferenceManager&lt;TableUpdateListener, ? extends
+     * SimpleReference&lt;TableUpdateListener&gt;&gt; or a SimpleReference&lt;TableUpdateListener&gt;.
+     *
+     * <p>
+     * A table starts off with the singleton {@link #EMPTY_CHILD_LISTENER_REFERENCES}, and when the first listener is
+     * added the empty reference is CASed with a reference to new listener. When the second reference is added, we
+     * create a new SimpleReferenceManager that contains our original reference and the new reference. The new manager
+     * is CASed in place of the existing reference.
+     * </p>
+     */
     @SuppressWarnings("FieldMayBeFinal") // Set via ensureField with CHILD_LISTENER_REFERENCES_UPDATER
-    private volatile SimpleReferenceManager<TableUpdateListener, ? extends SimpleReference<TableUpdateListener>> childListenerReferences =
-            EMPTY_CHILD_LISTENER_REFERENCES;
+    private volatile Object childListenerReferences = EMPTY_CHILD_LISTENER_REFERENCES;
+
     @SuppressWarnings("FieldMayBeFinal")
     private volatile long lastSatisfiedStep = NotificationStepReceiver.NULL_NOTIFICATION_STEP;
     private volatile boolean isFailed;
+
+    /**
+     * The initial attributes for a table created on a systemic thread without any other attributes.
+     */
+    private static final Map<String, Object> SYSTEMIC_ONLY_ATTRIBUTES =
+            Map.of(Table.SYSTEMIC_TABLE_ATTRIBUTE, Boolean.TRUE);
 
     /**
      * @param definition The definition for this table
@@ -134,19 +155,48 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
             @NotNull final TableDefinition definition,
             @NotNull final String description,
             @Nullable final Map<String, Object> attributes) {
-        super(attributes);
+        super(adjustSystemicAttribute(attributes), true);
         this.definition = definition;
         this.description = description;
         updateGraph = Require.neqNull(ExecutionContext.getContext().getUpdateGraph(), "UpdateGraph");
         lastNotificationStep = updateGraph.clock().currentStep();
+    }
 
-        // Properly flag this table as systemic or not. Note that we use the initial attributes map, rather than
-        // getAttribute, in order to avoid triggering the "immutable after first access" restrictions of
-        // LiveAttributeMap.
-        if (SystemicObjectTracker.isSystemicThread()
-                && (attributes == null || !Boolean.TRUE.equals(attributes.get(Table.SYSTEMIC_TABLE_ATTRIBUTE)))) {
-            setAttribute(Table.SYSTEMIC_TABLE_ATTRIBUTE, Boolean.TRUE);
+    /**
+     * Flag a new table as systemic or not according to the thread that creates it. When systemic object marking is
+     * enabled, the result has {@link Table#SYSTEMIC_TABLE_ATTRIBUTE} set to {@code true} on a systemic thread and
+     * absent otherwise, regardless of its value in {@code attributes}. Operations that are asked for a specific value
+     * apply it after construction.
+     *
+     * @param attributes The attributes supplied to the constructor, or {@code null}
+     * @return The initial attributes for the new table, or {@code null} to allocate a new map
+     */
+    @Nullable
+    private static Map<String, Object> adjustSystemicAttribute(@Nullable final Map<String, Object> attributes) {
+        if (!SystemicObjectTracker.isSystemicObjectMarkingEnabled()) {
+            return attributes;
         }
+        final Object systemicValue = attributes == null ? null : attributes.get(Table.SYSTEMIC_TABLE_ATTRIBUTE);
+        if (SystemicObjectTracker.isSystemicThread()) {
+            if (Boolean.TRUE.equals(systemicValue)) {
+                return attributes;
+            }
+            if (attributes == null || attributes.size() == (systemicValue == null ? 0 : 1)) {
+                return SYSTEMIC_ONLY_ATTRIBUTES;
+            }
+            final Map<String, Object> result = new HashMap<>(attributes);
+            result.put(Table.SYSTEMIC_TABLE_ATTRIBUTE, Boolean.TRUE);
+            return result;
+        }
+        if (systemicValue == null) {
+            return attributes;
+        }
+        if (attributes.size() == 1) {
+            return null;
+        }
+        final Map<String, Object> result = new HashMap<>(attributes);
+        result.remove(Table.SYSTEMIC_TABLE_ATTRIBUTE);
+        return result;
     }
 
     // ------------------------------------------------------------------------------------------------------------------
@@ -168,14 +218,27 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
         return updateGraph;
     }
 
+    /**
+     * Whether the current thread {@link UpdateGraphWaitGuard#currentThreadMustNotWaitForOtherThreads(UpdateGraph) must
+     * not wait for other threads} on account of this table's update graph or the update graph of the current
+     * {@link ExecutionContext}, which is the graph an operation that combines this table with others runs on.
+     *
+     * @return Whether the current thread must not wait for work in progress on another thread
+     */
+    protected final boolean currentThreadMustNotWaitForOtherThreads() {
+        return UpdateGraphWaitGuard.currentThreadMustNotWaitForOtherThreads(updateGraph)
+                || UpdateGraphWaitGuard.currentThreadMustNotWaitForOtherThreads(
+                        ExecutionContext.getContext().getUpdateGraph());
+    }
+
     @Override
     public String toString() {
-        return description;
+        return getDescription();
     }
 
     @Override
     public LogOutput append(@NotNull final LogOutput logOutput) {
-        return logOutput.append(description);
+        return logOutput.append(getDescription());
     }
 
     // ------------------------------------------------------------------------------------------------------------------
@@ -199,7 +262,9 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
         Rollup, Tree,
 
         // Copy attributes
-        RollupCopy, TreeCopy,
+        RollupCopy, TreeCopy, CrossJoinCopy,
+        // Attributes carried over on a copy of a sort.
+        SortCopy,
 
         Preview
     }
@@ -235,7 +300,8 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
 
         tempMap.put(INITIALLY_EMPTY_COALESCED_SOURCE_TABLE_ATTRIBUTE, EnumSet.complementOf(EnumSet.of(
                 CopyAttributeOperation.Rollup,
-                CopyAttributeOperation.Tree)));
+                CopyAttributeOperation.Tree,
+                CopyAttributeOperation.SortCopy)));
         tempMap.put(SORTABLE_COLUMNS_ATTRIBUTE, EnumSet.of(
                 CopyAttributeOperation.Flatten,
                 CopyAttributeOperation.Sort,
@@ -258,7 +324,7 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
                 CopyAttributeOperation.WouldMatch,
                 CopyAttributeOperation.Preview));
 
-        tempMap.put(LAYOUT_HINTS_ATTRIBUTE, EnumSet.allOf(CopyAttributeOperation.class));
+        tempMap.put(LAYOUT_HINTS_ATTRIBUTE, EnumSet.complementOf(EnumSet.of(CopyAttributeOperation.SortCopy)));
 
         tempMap.put(TOTALS_TABLE_ATTRIBUTE, EnumSet.of(
                 CopyAttributeOperation.Flatten,
@@ -286,6 +352,7 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
                 CopyAttributeOperation.LastBy,
                 CopyAttributeOperation.Tree,
                 CopyAttributeOperation.TreeCopy,
+                CopyAttributeOperation.CrossJoinCopy,
                 CopyAttributeOperation.Preview));
 
         tempMap.put(DESCRIPTION_ATTRIBUTE, EnumSet.of(
@@ -299,14 +366,15 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
                 CopyAttributeOperation.TreeCopy,
                 CopyAttributeOperation.Preview));
 
-        tempMap.put(SNAPSHOT_VIEWPORT_TYPE, EnumSet.allOf(CopyAttributeOperation.class));
+        tempMap.put(SNAPSHOT_VIEWPORT_TYPE, EnumSet.complementOf(EnumSet.of(CopyAttributeOperation.SortCopy)));
 
         // Note: The logic applying this attribute for select/update/view/updateView is in SelectAndViewAnalyzerWrapper.
         tempMap.put(ADD_ONLY_TABLE_ATTRIBUTE, EnumSet.of(
                 CopyAttributeOperation.DropColumns,
                 CopyAttributeOperation.RenameColumns,
                 CopyAttributeOperation.PartitionBy,
-                CopyAttributeOperation.Coalesce));
+                CopyAttributeOperation.Coalesce,
+                CopyAttributeOperation.CrossJoinCopy));
 
         // Note: The logic applying this attribute for select/update/view/updateView is in SelectAndViewAnalyzerWrapper.
         tempMap.put(APPEND_ONLY_TABLE_ATTRIBUTE, EnumSet.of(
@@ -315,7 +383,8 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
                 CopyAttributeOperation.FirstBy,
                 CopyAttributeOperation.Flatten,
                 CopyAttributeOperation.PartitionBy,
-                CopyAttributeOperation.Coalesce));
+                CopyAttributeOperation.Coalesce,
+                CopyAttributeOperation.CrossJoinCopy));
 
         tempMap.put(PREVIEW_PARENT_TABLE, EnumSet.of(CopyAttributeOperation.Flatten));
 
@@ -338,9 +407,16 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
                 CopyAttributeOperation.Preview));
 
         tempMap.put(SORTED_COLUMNS_ATTRIBUTE, EnumSet.of(
+                CopyAttributeOperation.Coalesce,
                 CopyAttributeOperation.Flatten,
                 CopyAttributeOperation.Filter,
-                CopyAttributeOperation.PartitionBy));
+                CopyAttributeOperation.PartitionBy,
+                CopyAttributeOperation.SortCopy));
+
+        final EnumSet<CopyAttributeOperation> sortResultCopyAttributes = EnumSet.copyOf(LEGACY_COPY_ATTRIBUTES);
+        sortResultCopyAttributes.add(CopyAttributeOperation.SortCopy);
+        tempMap.put(SORT_ROW_REDIRECTION_ATTRIBUTE, sortResultCopyAttributes);
+        tempMap.put(SORT_REVERSE_LOOKUP_ATTRIBUTE, sortResultCopyAttributes);
 
         // Note: The logic applying this attribute for select/update/view/updateView is in SelectAndViewAnalyzerWrapper.
         tempMap.put(BLINK_TABLE_ATTRIBUTE, EnumSet.of(
@@ -354,7 +430,8 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
                 CopyAttributeOperation.DropColumns,
                 CopyAttributeOperation.RenameColumns,
                 CopyAttributeOperation.Join,
-                CopyAttributeOperation.WouldMatch));
+                CopyAttributeOperation.WouldMatch,
+                CopyAttributeOperation.CrossJoinCopy));
 
         tempMap.put(BARRAGE_PERFORMANCE_KEY_ATTRIBUTE, EnumSet.of(
                 CopyAttributeOperation.Flatten, // add flatten for now because web flattens all views
@@ -366,6 +443,21 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
                 CopyAttributeOperation.Flatten,
                 CopyAttributeOperation.LastBy,
                 CopyAttributeOperation.PartitionBy,
+                CopyAttributeOperation.Reverse,
+                CopyAttributeOperation.Sort));
+
+        // kept when the result holds only the opted-in table's values; dropped when an operation computes new values or
+        // brings in another table's data
+        tempMap.put(TRANSPORT_COMPRESSION_ATTRIBUTE, EnumSet.of(
+                CopyAttributeOperation.Coalesce,
+                CopyAttributeOperation.DropColumns,
+                CopyAttributeOperation.Filter,
+                CopyAttributeOperation.FirstBy,
+                CopyAttributeOperation.Flatten,
+                CopyAttributeOperation.LastBy,
+                CopyAttributeOperation.PartitionBy,
+                CopyAttributeOperation.Preview,
+                CopyAttributeOperation.RenameColumns,
                 CopyAttributeOperation.Reverse,
                 CopyAttributeOperation.Sort));
 
@@ -452,6 +544,25 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
         return withoutAttributes(Set.of(BLINK_TABLE_ATTRIBUTE));
     }
 
+    @Override
+    public Table assertBlink() {
+        if (!isRefreshing()) {
+            throw new IllegalArgumentException(
+                    "assertBlink requires a refreshing table; a static table never removes its rows");
+        }
+        return withAttributes(Map.of(BLINK_TABLE_ATTRIBUTE, true));
+    }
+
+    @Override
+    public Table assertAddOnly() {
+        return withAttributes(Map.of(ADD_ONLY_TABLE_ATTRIBUTE, true));
+    }
+
+    @Override
+    public Table assertAppendOnly() {
+        return withAttributes(Map.of(APPEND_ONLY_TABLE_ATTRIBUTE, true));
+    }
+
     // ------------------------------------------------------------------------------------------------------------------
     // Implementation for update propagation support
     // ------------------------------------------------------------------------------------------------------------------
@@ -464,9 +575,10 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
         }
         if (DynamicNode.notDynamicOrIsRefreshing(parent)) {
             setRefreshing(true);
-            ensureParents().add(parent);
             if (parent instanceof LivenessReferent) {
                 manage((LivenessReferent) parent);
+            } else {
+                ensureParents().add(parent);
             }
         }
     }
@@ -474,7 +586,7 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
     private Collection<Object> ensureParents() {
         // noinspection unchecked
         return FieldUtils.ensureField(this, PARENTS_UPDATER, EMPTY_PARENTS,
-                () -> new KeyedObjectHashSet<>(IdentityKeyedObjectKey.getInstance()));
+                () -> new KeyedObjectHashSet<>(1, 0.5f, IdentityKeyedObjectKey.getInstance()));
     }
 
     @Override
@@ -489,9 +601,11 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
         // If we have no parents whatsoever then we are a source, and have no dependency chain other than the UGP
         // itself
         final Collection<Object> localParents = parents;
+        final boolean emptyParents = localParents.isEmpty();
+        final boolean hasManagedParents = findAnyManagedReferent(x -> true).isPresent();
 
         if (!updateGraph.satisfied(step)) {
-            if (localParents.isEmpty()) {
+            if (emptyParents && !hasManagedParents) {
                 updateGraph.logDependencies().append("Root node not satisfied ").append(this).endl();
             } else {
                 updateGraph.logDependencies().append("Update graph not satisfied for ").append(this).endl();
@@ -499,16 +613,18 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
             return false;
         }
 
-        if (localParents.isEmpty()) {
+        if (emptyParents && !hasManagedParents) {
             updateGraph.logDependencies().append("Root node satisfied ").append(this).endl();
             StepUpdater.tryUpdateRecordedStep(LAST_SATISFIED_STEP_UPDATER, this, step);
             return true;
         }
 
-        synchronized (localParents) {
-            for (Object parent : localParents) {
-                if (parent instanceof NotificationQueue.Dependency) {
-                    if (!((NotificationQueue.Dependency) parent).satisfied(step)) {
+        if (!emptyParents) {
+            // we check for empty before we synchronize on the localParents so that we do not need to have false
+            // contention on the shared empty sentinel
+            synchronized (localParents) {
+                for (Object parent : localParents) {
+                    if (!NotificationQueue.Dependency.satisfied(parent, step)) {
                         updateGraph.logDependencies()
                                 .append("Parent dependencies not satisfied for ").append(this)
                                 .append(", parent=").append((NotificationQueue.Dependency) parent)
@@ -517,6 +633,15 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
                     }
                 }
             }
+        }
+        final Optional<? extends LivenessReferent> unsatisfiedParent =
+                findAnyManagedReferent(managed -> !NotificationQueue.Dependency.satisfied(managed, step));
+        if (unsatisfiedParent.isPresent()) {
+            updateGraph.logDependencies()
+                    .append("Managed parent dependencies not satisfied for ").append(this)
+                    .append(", parent=").append((NotificationQueue.Dependency) unsatisfiedParent.get())
+                    .endl();
+            return false;
         }
 
         updateGraph.logDependencies()
@@ -571,14 +696,14 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
     @Override
     public void addUpdateListener(@NotNull final TableUpdateListener listener) {
         if (isFailed) {
-            throw new TableAlreadyFailedException("Can not listen to failed table " + description);
+            throw new TableAlreadyFailedException("Can not listen to failed table " + getDescription());
         }
         if (isRefreshing()) {
             // ensure that listener is in the same update graph if applicable
             if (listener instanceof NotificationQueue.Dependency) {
                 getUpdateGraph((NotificationQueue.Dependency) listener);
             }
-            ensureChildListenerReferences().add(listener);
+            addChildListenerReference(listener);
         }
     }
 
@@ -586,7 +711,7 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
     public boolean addUpdateListener(
             @NotNull final TableUpdateListener listener, final long requiredLastNotificationStep) {
         if (isFailed) {
-            throw new TableAlreadyFailedException("Can not listen to failed table " + description);
+            throw new TableAlreadyFailedException("Can not listen to failed table " + getDescription());
         }
 
         if (!isRefreshing()) {
@@ -602,34 +727,139 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
             if (listener instanceof NotificationQueue.Dependency) {
                 getUpdateGraph((NotificationQueue.Dependency) listener);
             }
-            ensureChildListenerReferences().add(listener);
+            addChildListenerReference(listener);
 
             return true;
         }
     }
 
-    private SimpleReferenceManager<TableUpdateListener, ? extends SimpleReference<TableUpdateListener>> ensureChildListenerReferences() {
-        // noinspection unchecked
-        return FieldUtils.ensureField(this, CHILD_LISTENER_REFERENCES_UPDATER, EMPTY_CHILD_LISTENER_REFERENCES,
-                () -> new SimpleReferenceManager<>((final TableUpdateListener tableUpdateListener) -> {
-                    if (tableUpdateListener instanceof LegacyListenerAdapter) {
-                        return (LegacyListenerAdapter) tableUpdateListener;
-                    } else {
-                        return new WeakSimpleReference<>(tableUpdateListener);
-                    }
-                }, true));
+    private void addChildListenerReference(final TableUpdateListener listenerToAdd) {
+        while (true) {
+            final Object localChildListenerReferences = childListenerReferences;
+            if (localChildListenerReferences == EMPTY_CHILD_LISTENER_REFERENCES) {
+                final SimpleReference<TableUpdateListener> reference = makeChildListenerReference(listenerToAdd);
+                if (CHILD_LISTENER_REFERENCES_UPDATER.compareAndSet(this, EMPTY_CHILD_LISTENER_REFERENCES,
+                        reference)) {
+                    return;
+                }
+            } else if (localChildListenerReferences instanceof SimpleReferenceManager) {
+                // noinspection unchecked
+                final SimpleReferenceManager<TableUpdateListener, ? extends SimpleReference<TableUpdateListener>> listenerReferences =
+                        (SimpleReferenceManager<TableUpdateListener, ? extends SimpleReference<TableUpdateListener>>) localChildListenerReferences;
+                listenerReferences.add(listenerToAdd);
+                return;
+            } else if (localChildListenerReferences instanceof SimpleReference) {
+                final SimpleReference<TableUpdateListener> asSimpleReference =
+                        (SimpleReference<TableUpdateListener>) localChildListenerReferences;
+                final Object newReference;
+                final TableUpdateListener existingListener = asSimpleReference.get();
+                if (existingListener == null) {
+                    // swap the cleared reference with a new reference
+                    newReference = makeChildListenerReference(listenerToAdd);
+                } else {
+                    // swap the existing reference with a new SimpleReferenceManager
+                    final SimpleReferenceManager<TableUpdateListener, ? extends SimpleReference<TableUpdateListener>> newListenerReferences =
+                            new SimpleReferenceManager<>(BaseTable::makeChildListenerReference, true);
+                    newListenerReferences.add(existingListener);
+                    newListenerReferences.add(listenerToAdd);
+                    newReference = newListenerReferences;
+                }
+                if (CHILD_LISTENER_REFERENCES_UPDATER.compareAndSet(this, localChildListenerReferences, newReference)) {
+                    return;
+                }
+            } else {
+                throw new IllegalStateException(
+                        "Unexpected childListenerReferences type: " + localChildListenerReferences);
+            }
+        }
+    }
+
+    private static @NotNull SimpleReference<TableUpdateListener> makeChildListenerReference(
+            TableUpdateListener listenerToAdd) {
+        return listenerToAdd instanceof LegacyListenerAdapter
+                ? (LegacyListenerAdapter) listenerToAdd
+                : new WeakSimpleReference<>(listenerToAdd);
+    }
+
+    private void forEachChildListenerReference(
+            @NotNull BiConsumer<SimpleReference<TableUpdateListener>, TableUpdateListener> consumer) {
+        final Object localChildListenerReferences = childListenerReferences;
+        if (localChildListenerReferences instanceof SimpleReferenceManager) {
+            final SimpleReferenceManager<TableUpdateListener, SimpleReference<TableUpdateListener>> asSimpleReferenceManager =
+                    (SimpleReferenceManager<TableUpdateListener, SimpleReference<TableUpdateListener>>) localChildListenerReferences;
+            asSimpleReferenceManager.forEach(consumer);
+        } else if (localChildListenerReferences instanceof SimpleReference) {
+            final SimpleReference<TableUpdateListener> asSimpleReference =
+                    (SimpleReference<TableUpdateListener>) localChildListenerReferences;
+            final TableUpdateListener listener = asSimpleReference.get();
+            if (listener != null) {
+                consumer.accept(asSimpleReference, listener);
+            }
+        } else {
+            throw new IllegalStateException(
+                    "Unexpected childListenerReferences type: " + localChildListenerReferences.getClass());
+        }
     }
 
     @Override
     public void removeUpdateListener(final ShiftObliviousListener listenerToRemove) {
-        childListenerReferences
-                .removeIf((final TableUpdateListener listener) -> listener instanceof LegacyListenerAdapter
-                        && ((LegacyListenerAdapter) listener).matches(listenerToRemove));
+        while (true) {
+            final Object localChildListenerReferences = childListenerReferences;
+            if (localChildListenerReferences instanceof SimpleReferenceManager) {
+                final SimpleReferenceManager<TableUpdateListener, SimpleReference<TableUpdateListener>> asSimpleReferenceManager =
+                        (SimpleReferenceManager<TableUpdateListener, SimpleReference<TableUpdateListener>>) localChildListenerReferences;
+                asSimpleReferenceManager
+                        .removeIf((final TableUpdateListener listener) -> listener instanceof LegacyListenerAdapter
+                                && ((LegacyListenerAdapter) listener).matches(listenerToRemove));
+                return;
+            } else if (localChildListenerReferences instanceof SimpleReference) {
+                if (localChildListenerReferences instanceof LegacyListenerAdapter) {
+                    final LegacyListenerAdapter asLegacyListenerAdapter =
+                            (LegacyListenerAdapter) localChildListenerReferences;
+                    if (asLegacyListenerAdapter.matches(listenerToRemove)) {
+                        if (CHILD_LISTENER_REFERENCES_UPDATER.compareAndSet(this, localChildListenerReferences,
+                                EMPTY_CHILD_LISTENER_REFERENCES)) {
+                            asLegacyListenerAdapter.clear();
+                            return;
+                        }
+                        continue;
+                    }
+                }
+                return;
+            } else {
+                throw new IllegalStateException(
+                        "Unexpected childListenerReferences type: " + localChildListenerReferences.getClass());
+            }
+        }
     }
 
     @Override
     public void removeUpdateListener(final TableUpdateListener listenerToRemove) {
-        childListenerReferences.remove(listenerToRemove);
+        while (true) {
+            final Object localChildListenerReferences = childListenerReferences;
+            if (localChildListenerReferences instanceof SimpleReferenceManager) {
+                final SimpleReferenceManager<TableUpdateListener, SimpleReference<TableUpdateListener>> asSimpleReferenceManager =
+                        (SimpleReferenceManager<TableUpdateListener, SimpleReference<TableUpdateListener>>) localChildListenerReferences;
+                asSimpleReferenceManager.remove(listenerToRemove);
+                return;
+            } else if (localChildListenerReferences instanceof SimpleReference) {
+                final SimpleReference<TableUpdateListener> asSimpleReference =
+                        (SimpleReference<TableUpdateListener>) localChildListenerReferences;
+                final TableUpdateListener listener = asSimpleReference.get();
+                if (listener == listenerToRemove) {
+                    if (CHILD_LISTENER_REFERENCES_UPDATER.compareAndSet(this, localChildListenerReferences,
+                            EMPTY_CHILD_LISTENER_REFERENCES)) {
+                        asSimpleReference.clear();
+                        return;
+                    }
+                    continue;
+                }
+                return;
+            } else {
+                throw new IllegalStateException(
+                        "Unexpected childListenerReferences type: " + localChildListenerReferences.getClass());
+            }
+        }
     }
 
     @Override
@@ -651,8 +881,32 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
         return isFailed;
     }
 
+    /**
+     * Does this table have any listeners?
+     *
+     * <p>
+     * Note, that this function may return true in cases where there are no active listeners. This may happen either if
+     * a listener was garbage collected, but the table still has a WeakReference to the listener. Additionally, listener
+     * removal in {@link SimpleReferenceManager} is subject to race conditions which may leave a cleared WeakReference
+     * in the list. The listener will not fire; but this function will return true until the list is next traversed
+     * </p>
+     *
+     * <p>
+     * If the function returns false, then no listeners exist.
+     * </p>
+     *
+     * @return true if this table may have any listeners, false otherwise
+     */
     public boolean hasListeners() {
-        return !childListenerReferences.isEmpty();
+        final Object localChildListenerReferences = childListenerReferences;
+        if (localChildListenerReferences instanceof SimpleReferenceManager) {
+            return !((SimpleReferenceManager<?, ?>) localChildListenerReferences).isEmpty();
+        }
+        if (localChildListenerReferences instanceof SimpleReference) {
+            return ((SimpleReference<?>) localChildListenerReferences).get() != null;
+        }
+        throw new IllegalStateException(
+                "ChildListenerReferences was neither a SimpleReferenceManager or a SimpleReference!");
     }
 
     /**
@@ -684,57 +938,60 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
         // tables may only be updated once per cycle
         Assert.lt(lastNotificationStep, "lastNotificationStep", currentStep, "updateGraph.clock().currentStep()");
 
-        Assert.eqTrue(update.valid(), "update.valid()");
-        if (update.empty()) {
+        update.validate();
+
+        final TableUpdate updateToSend;
+        if (update.modified().isEmpty() && update.modifiedColumnSet().nonempty()
+                || (update.modifiedColumnSet().empty() && update.modified().isNonempty())) {
+            updateToSend = new TableUpdateImpl(update.added().copy(), update.removed().copy(),
+                    RowSetFactory.empty(), update.shifted(), ModifiedColumnSet.EMPTY);
             update.release();
+        } else {
+            updateToSend = update;
+        }
+
+        if (updateToSend.empty()) {
+            updateToSend.release();
             return;
         }
 
         maybeSignal();
 
-        final boolean hasNoListeners = !hasListeners();
-        if (hasNoListeners) {
-            lastNotificationStep = currentStep;
-            update.release();
-            return;
-        }
-
-        Assert.neqNull(update.added(), "added");
-        Assert.neqNull(update.removed(), "removed");
-        Assert.neqNull(update.modified(), "modified");
-        Assert.neqNull(update.shifted(), "shifted");
+        Assert.neqNull(updateToSend.added(), "added");
+        Assert.neqNull(updateToSend.removed(), "removed");
+        Assert.neqNull(updateToSend.modified(), "modified");
+        Assert.neqNull(updateToSend.shifted(), "shifted");
 
         if (isFlat()) {
             Assert.assertion(getRowSet().isFlat(), "getRowSet().isFlat()", getRowSet(), "getRowSet()");
         }
         if (isAppendOnly() || isAddOnly()) {
-            Assert.assertion(update.removed().isEmpty(), "update.removed.empty()");
-            Assert.assertion(update.modified().isEmpty(), "update.modified.empty()");
-            Assert.assertion(update.shifted().empty(), "update.shifted.empty()");
+            Assert.assertion(updateToSend.removed().isEmpty(), "updateToSend.removed.empty()");
+            Assert.assertion(updateToSend.modified().isEmpty(), "updateToSend.modified.empty()");
+            Assert.assertion(updateToSend.shifted().empty(), "updateToSend.shifted.empty()");
         }
         if (isAppendOnly()) {
-            Assert.assertion(getRowSet().sizePrev() == 0 || getRowSet().lastRowKeyPrev() < update.added().firstRowKey(),
-                    "getRowSet().lastRowKeyPrev() < update.added().firstRowKey()");
+            Assert.assertion(
+                    getRowSet().sizePrev() == 0 || getRowSet().lastRowKeyPrev() < updateToSend.added().firstRowKey(),
+                    "getRowSet().lastRowKeyPrev() < updateToSend.added().firstRowKey()");
         }
         if (isBlink()) {
-            Assert.eq(update.added().size(), "added size", getRowSet().size(), "current table size");
-            Assert.eq(update.removed().size(), "removed size", getRowSet().sizePrev(), "previous table size");
-            Assert.assertion(update.modified().isEmpty(), "update.modified.isEmpty()");
-            Assert.assertion(update.shifted().empty(), "update.shifted.empty()");
+            Assert.eq(updateToSend.added().size(), "added size", getRowSet().size(), "current table size");
+            Assert.eq(updateToSend.removed().size(), "removed size", getRowSet().sizePrev(), "previous table size");
+            Assert.assertion(updateToSend.modified().isEmpty(), "updateToSend.modified.isEmpty()");
+            Assert.assertion(updateToSend.shifted().empty(), "updateToSend.shifted.empty()");
         }
 
         // First validate that each rowSet is in a sane state.
         if (VALIDATE_UPDATE_INDICES) {
-            update.added().validate();
-            update.removed().validate();
-            update.modified().validate();
-            update.shifted().validate();
-            Assert.eq(update.modified().isEmpty(), "update.modified.empty()", update.modifiedColumnSet().empty(),
-                    "update.modifiedColumnSet.empty()");
+            updateToSend.added().validate();
+            updateToSend.removed().validate();
+            updateToSend.modified().validate();
+            updateToSend.shifted().validate();
         }
 
         if (VALIDATE_UPDATE_OVERLAPS) {
-            validateUpdateOverlaps(update);
+            validateUpdateOverlaps(updateToSend);
         }
 
         // notify children
@@ -742,27 +999,32 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
             lastNotificationStep = currentStep;
 
             final NotificationQueue notificationQueue = getNotificationQueue();
-            childListenerReferences.forEach(
-                    (listenerRef, listener) -> notificationQueue.addNotification(listener.getNotification(update)));
+            forEachChildListenerReference((listenerRef, listener) -> notificationQueue
+                    .addNotification(listener.getNotification(updateToSend)));
         }
 
-        update.release();
+        updateToSend.release();
     }
 
     private void validateUpdateOverlaps(final TableUpdate update) {
         final boolean currentMissingAdds = !update.added().subsetOf(getRowSet());
         final boolean currentMissingModifications = !update.modified().subsetOf(getRowSet());
-        final boolean previousMissingRemovals;
-        try (final RowSet prevIndex = getRowSet().copyPrev()) {
-            previousMissingRemovals = !update.removed().subsetOf(prevIndex);
-        }
+        final boolean previousMissingRemovals = !update.removed().subsetOf(getRowSet().prev());
+        // an added row did not exist on the previous cycle, so it cannot also be modified
+        final boolean addedOverlapsModified = update.added().overlaps(update.modified());
         final boolean currentContainsRemovals;
-        try (final RowSet removedMinusAdded = update.removed().minus(update.added())) {
-            currentContainsRemovals = removedMinusAdded.overlaps(getRowSet());
+
+        if (!update.shifted().empty()) {
+            // we cannot perform a cheap rm/add overlapping check when shifts are present, so we'll skip it
+            currentContainsRemovals = false;
+        } else {
+            try (final RowSet removedMinusAdded = update.removed().minus(update.added())) {
+                currentContainsRemovals = removedMinusAdded.overlaps(getRowSet());
+            }
         }
 
         if (!previousMissingRemovals && !currentMissingAdds && !currentMissingModifications &&
-                (!currentContainsRemovals || !update.shifted().empty())) {
+                !addedOverlapsModified && !currentContainsRemovals) {
             return;
         }
 
@@ -789,8 +1051,8 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
                     }
                 };
 
-                append.accept("build().copyPrev=", getRowSet().copyPrev());
-                append.accept("build()=", getRowSet().copyPrev());
+                append.accept("build().prev=", getRowSet().prev());
+                append.accept("build()=", getRowSet());
                 append.accept("added=", update.added());
                 append.accept("removed=", update.removed());
                 append.accept("modified=", update.modified());
@@ -802,15 +1064,16 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
         }
 
         // If we're still here, we know that things are off the rails, and we want to fire the assertion
-        final RowSet removalsMinusPrevious = update.removed().minus(getRowSet().copyPrev());
+        final RowSet removalsMinusPrevious = update.removed().minus(getRowSet().prev());
         final RowSet addedMinusCurrent = update.added().minus(getRowSet());
         final RowSet removedIntersectCurrent = update.removed().intersect(getRowSet());
         final RowSet modifiedMinusCurrent = update.modified().minus(getRowSet());
+        final RowSet addedIntersectModified = update.added().intersect(update.modified());
 
-        // Everything is messed up for this table, print out the indices in an easy to understand way
+        // Everything is messed up for this table, print out the indices in an easy-to-understand way
         final LogOutput logOutput = new LogOutputStringImpl()
                 .append("RowSet update error detected: ")
-                .append(LogOutput::nl).append("\t          previousIndex=").append(getRowSet().copyPrev())
+                .append(LogOutput::nl).append("\t          previousIndex=").append(getRowSet().prev())
                 .append(LogOutput::nl).append("\t           currentIndex=").append(getRowSet())
                 .append(LogOutput::nl).append("\t                  added=").append(update.added())
                 .append(LogOutput::nl).append("\t                removed=").append(update.removed())
@@ -818,7 +1081,8 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
                 .append(LogOutput::nl).append("\t                shifted=").append(update.shifted().toString())
                 .append(LogOutput::nl).append("\t  removalsMinusPrevious=").append(removalsMinusPrevious)
                 .append(LogOutput::nl).append("\t      addedMinusCurrent=").append(addedMinusCurrent)
-                .append(LogOutput::nl).append("\t   modifiedMinusCurrent=").append(modifiedMinusCurrent);
+                .append(LogOutput::nl).append("\t   modifiedMinusCurrent=").append(modifiedMinusCurrent)
+                .append(LogOutput::nl).append("\t addedIntersectModified=").append(addedIntersectModified);
 
         if (update.shifted().empty()) {
             logOutput.append(LogOutput::nl).append("\tremovedIntersectCurrent=").append(removedIntersectCurrent);
@@ -833,7 +1097,8 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
         }
 
         Assert.assertion(false, "!(previousMissingRemovals || currentMissingAdds || " +
-                "currentMissingModifications || (currentContainsRemovals && shifted.empty()))",
+                "currentMissingModifications || addedOverlapsModified || " +
+                "(currentContainsRemovals && shifted.empty()))",
                 indexUpdateErrorMessage);
     }
 
@@ -856,7 +1121,8 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
             lastNotificationStep = currentStep;
 
             final NotificationQueue notificationQueue = getNotificationQueue();
-            childListenerReferences.forEach((listenerRef, listener) -> notificationQueue
+
+            forEachChildListenerReference((listenerRef, listener) -> notificationQueue
                     .addNotification(listener.getErrorNotification(e, sourceEntry)));
         }
     }
@@ -954,7 +1220,7 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
         private final boolean canReuseModifiedColumnSet;
 
         public ListenerImpl(String description, Table parent, BaseTable<?> dependent) {
-            super(description);
+            super(description, false, () -> ((BaseTable<?>) parent).parentPerformanceEntryIdsArray());
             this.parent = parent;
             this.dependent = dependent;
             if (parent.isRefreshing()) {
@@ -1009,19 +1275,19 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
 
     @Override
     public Table withKeys(String... columns) {
-        return withAttributes(Map.of(Table.KEY_COLUMNS_ATTRIBUTE, formatKeyColumns(columns)));
+        return withAttributes(Map.of(Table.KEY_COLUMNS_ATTRIBUTE, formatKeyColumns("withKeys", columns)));
     }
 
     @Override
     public Table withUniqueKeys(String... columns) {
         return withAttributes(Map.of(
-                Table.KEY_COLUMNS_ATTRIBUTE, formatKeyColumns(columns),
+                Table.KEY_COLUMNS_ATTRIBUTE, formatKeyColumns("withUniqueKeys", columns),
                 Table.UNIQUE_KEYS_ATTRIBUTE, true));
     }
 
-    private String formatKeyColumns(String... columns) {
+    private String formatKeyColumns(final String methodName, String... columns) {
         if (columns == null || columns.length == 0) {
-            throw new IllegalArgumentException("withKeys() must be called with at least one key column");
+            throw new IllegalArgumentException(methodName + "() must be called with at least one key column");
         }
         checkAvailableColumns(Arrays.asList(columns));
         return String.join(",", columns);
@@ -1339,7 +1605,71 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
         super.destroy();
         // NB: We should not assert things about empty listener lists, here, given that listener cleanup might never
         // happen or happen out of order if the listeners were GC'd and not explicitly left unmanaged.
-        childListenerReferences.clear();
+        final Object localChildListenerReferences = childListenerReferences;
+        if (localChildListenerReferences instanceof SimpleReferenceManager) {
+            ((SimpleReferenceManager<?, ?>) localChildListenerReferences).clear();
+        } else if (localChildListenerReferences instanceof SimpleReference) {
+            ((SimpleReference<?>) localChildListenerReferences).clear();
+        } else {
+            throw new IllegalStateException(
+                    "ChildListenerReferences was neither a SimpleReferenceManager or a SimpleReference!");
+        }
         parents.clear();
+    }
+
+    /**
+     * Get a LongStream of {@link PerformanceEntry} {@link PerformanceEntry#getId() identifiers} for this table.
+     * 
+     * @return a stream of performance entry ids
+     */
+    @Override
+    public LongStream parentPerformanceEntryIds() {
+        return LongStream.of(parentPerformanceEntryIdsArray());
+    }
+
+    private long[] parentPerformanceEntryIdsArray() {
+        // parents is often empty (because we manage things instead), so this might not have anything.
+        // We attempt to account for at least one listener, in the common case.
+        final LongArrayList ids = new LongArrayList(parents.size() + 1);
+        forEachManagedReference(ref -> BaseTable.getParentPerformanceEntryIds(ref).forEach(ids::add));
+
+        BaseTable.getParentPerformanceEntryIds(this).forEach(ids::add);
+        parents.stream().flatMapToLong(BaseTable::getParentPerformanceEntryIds).forEach(ids::add);
+
+        return ids.toLongArray();
+    }
+
+    /**
+     * For a given parent, determine if a performance entry is available.
+     *
+     * <p>
+     * Only refreshing sources have performance entry IDs and are included in the stream. ListenerRecorders are ignored,
+     * as the MergedListener provides an appropriate description and parent information.
+     * </p>
+     *
+     * @param p the parent to interrogate
+     * @return a stream of performance entry identifiers
+     */
+    @NotNull
+    private static LongStream getParentPerformanceEntryIds(Object p) {
+        if (p instanceof ListenerRecorder) {
+            // the merged listener takes care of us
+            return LongStream.empty();
+        }
+
+        if (p instanceof InstrumentedTableListenerBase) {
+            final PerformanceEntry entry = ((InstrumentedTableListenerBase) p).getEntry();
+            if (entry != null) {
+                return LongStream.of(entry.getId());
+            }
+        } else if (p instanceof HasRefreshingSource) {
+            return ((HasRefreshingSource) p).sourceEntries().mapToLong(PerformanceEntry::getId);
+        } else if (p instanceof MergedListener) {
+            final PerformanceEntry entry = ((MergedListener) p).getEntry();
+            if (entry != null) {
+                return LongStream.of(entry.getId());
+            }
+        }
+        return LongStream.empty();
     }
 }

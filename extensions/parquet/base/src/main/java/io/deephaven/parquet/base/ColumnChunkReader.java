@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.parquet.base;
 
@@ -96,6 +96,14 @@ public interface ColumnChunkReader {
      * @return Whether this column chunk uses a dictionary-based encoding on every page.
      */
     boolean usesDictionaryOnEveryPage();
+
+    /**
+     * Whether this column chunk might have a dictionary page, judged from its metadata alone, without reading the
+     * chunk. {@code false} means it has none; {@code true} means reading the dictionary is needed to know.
+     *
+     * @return Whether this column chunk might have a dictionary page
+     */
+    boolean mayHaveDictionaryPage();
 
     /**
      * @return Supplier for a Parquet dictionary for this column chunk

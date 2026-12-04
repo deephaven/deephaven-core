@@ -1,0 +1,42 @@
+name: Docs Sync Check
+
+on:
+  pull_request:
+    types: [ opened, synchronize, reopened, labeled, unlabeled ]
+    branches: [ 'main', 'rc/v*' ]
+    paths:
+      - 'docs/python/**'
+      - 'docs/groovy/**'
+      - '!docs/python/snapshots/**'
+      - '!docs/groovy/snapshots/**'
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  docs-sync:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Get changed files
+        id: changed-files
+        uses: tj-actions/changed-files@9426d40962ed5378910ee2e21d5f8c6fcbf2dd96 # v47.0.6
+        with:
+          files: |
+            docs/python/**
+            docs/groovy/**
+          files_ignore: |
+            docs/python/snapshots/**
+            docs/groovy/snapshots/**
+
+      - name: Check Python/Groovy Docs Sync
+        env:
+          HAS_NoPythonDocsChangesNeeded: ${{ contains(github.event.pull_request.labels.*.name, 'NoPythonDocsChangesNeeded') }}
+          HAS_NoGroovyDocsChangesNeeded: ${{ contains(github.event.pull_request.labels.*.name, 'NoGroovyDocsChangesNeeded') }}
+          CHANGED_FILES: ${{ steps.changed-files.outputs.all_changed_files }}
+        run: .github/scripts/check-docs-sync.sh

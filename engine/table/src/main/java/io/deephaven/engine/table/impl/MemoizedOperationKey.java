@@ -1,11 +1,9 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl;
 
-import io.deephaven.api.ColumnName;
-import io.deephaven.api.JoinMatch;
-import io.deephaven.api.RangeJoinMatch;
+import io.deephaven.api.*;
 import io.deephaven.api.agg.Aggregation;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.impl.select.*;
@@ -49,6 +47,17 @@ public abstract class MemoizedOperationKey {
         return BaseTable.CopyAttributeOperation.None;
     }
 
+    /**
+     * Whether {@link #getParentCopyType()} is exactly the attributes the operation sets on its result. If so, a copy's
+     * memoized result takes those attributes from its parent's result, in place of the copy's own values, and a result
+     * a copy computes for its parent takes the parent's values of the other attributes that {@link #copyType()} copies.
+     *
+     * @return true if the parent copy type is exactly the attributes the operation sets on its result
+     */
+    boolean parentCopyTypeIsResultAttributes() {
+        return false;
+    }
+
     abstract static class AttributeAgnosticMemoizedOperationKey extends MemoizedOperationKey {
         @Override
         boolean attributesCompatible(Map<String, Object> oldAttributes, Map<String, Object> newAttributes) {
@@ -86,8 +95,12 @@ public abstract class MemoizedOperationKey {
         return Flatten.FLATTEN_INSTANCE;
     }
 
-    static MemoizedOperationKey sort(SortPair[] sortPairs) {
-        return new Sort(sortPairs);
+    static MemoizedOperationKey sort(SortSpec[] sortColumns) {
+        return new Sort(sortColumns);
+    }
+
+    static MemoizedOperationKey ungroup(final boolean nullFill, String[] columns) {
+        return new Ungroup(nullFill, columns);
     }
 
     static MemoizedOperationKey dropColumns(String[] columns) {
@@ -240,10 +253,10 @@ public abstract class MemoizedOperationKey {
     }
 
     private static class Sort extends MemoizedOperationKey {
-        private final SortPair[] sortPairs;
+        private final SortSpec[] sortColumns;
 
-        private Sort(SortPair[] sortPairs) {
-            this.sortPairs = sortPairs;
+        private Sort(SortSpec[] sortColumns) {
+            this.sortColumns = sortColumns;
         }
 
         @Override
@@ -257,26 +270,41 @@ public abstract class MemoizedOperationKey {
 
             final Sort sort = (Sort) other;
 
-            return Arrays.equals(sortPairs, sort.sortPairs);
+            return Arrays.equals(sortColumns, sort.sortColumns);
         }
 
         @Override
         public int hashCode() {
-            return Arrays.hashCode(sortPairs);
+            return Arrays.hashCode(sortColumns);
         }
 
+        /**
+         * The sort depends on two attributes of its source: blink, which selects the blink sort, and the sortable
+         * columns, which the sort is checked against. Tables that agree on both share a memoized sort.
+         */
         @Override
         boolean attributesCompatible(Map<String, Object> oldAttributes, Map<String, Object> newAttributes) {
             final String parentRestrictions = (String) oldAttributes.get(Table.SORTABLE_COLUMNS_ATTRIBUTE);
             final String newRestrictions = (String) newAttributes.get(Table.SORTABLE_COLUMNS_ATTRIBUTE);
 
-            return Objects.equals(parentRestrictions, newRestrictions);
+            return BlinkTableTools.hasBlink(oldAttributes) == BlinkTableTools.hasBlink(newAttributes)
+                    && Objects.equals(parentRestrictions, newRestrictions);
         }
 
 
         @Override
         BaseTable.CopyAttributeOperation copyType() {
             return BaseTable.CopyAttributeOperation.Sort;
+        }
+
+        @Override
+        BaseTable.CopyAttributeOperation getParentCopyType() {
+            return BaseTable.CopyAttributeOperation.SortCopy;
+        }
+
+        @Override
+        boolean parentCopyTypeIsResultAttributes() {
+            return true;
         }
     }
 
@@ -562,11 +590,29 @@ public abstract class MemoizedOperationKey {
         return null;
     }
 
-    private static class CrossJoin extends AttributeAgnosticMemoizedOperationKey {
+    private static class CrossJoin extends MemoizedOperationKey {
+        /**
+         * The left table attributes that determine the attributes of any cross join result. A cross join result carries
+         * only these attributes and {@link #STATIC_RIGHT_RESULT_ATTRIBUTE_SOURCES}, and
+         * {@link BaseTable.CopyAttributeOperation#CrossJoinCopy} copies each of them.
+         */
+        private static final List<String> RESULT_ATTRIBUTE_SOURCES = List.of(
+                Table.BLINK_TABLE_ATTRIBUTE,
+                Table.COLUMN_DESCRIPTIONS_ATTRIBUTE);
+
+        /**
+         * The left table attributes that determine the attributes of a cross join result only when the right table is
+         * static; a refreshing right table can add rows anywhere in the result.
+         */
+        private static final List<String> STATIC_RIGHT_RESULT_ATTRIBUTE_SOURCES = List.of(
+                Table.ADD_ONLY_TABLE_ATTRIBUTE,
+                Table.APPEND_ONLY_TABLE_ATTRIBUTE);
+
         private final WeakReference<Table> rightTableReference;
         private final MatchPair[] columnsToMatch;
         private final MatchPair[] columnsToAdd;
         private final int numRightBitsToReserve;
+        private final boolean rightRefreshing;
         private final int cachedHashCode;
 
         CrossJoin(final Table rightTable, final MatchPair[] columnsToMatch,
@@ -575,6 +621,7 @@ public abstract class MemoizedOperationKey {
             this.columnsToMatch = columnsToMatch;
             this.columnsToAdd = columnsToAdd;
             this.numRightBitsToReserve = numRightBitsToReserve;
+            this.rightRefreshing = rightTable.isRefreshing();
 
             // precompute hash as right table may disappear
             int hash = Integer.hashCode(numRightBitsToReserve);
@@ -602,6 +649,20 @@ public abstract class MemoizedOperationKey {
         @Override
         public int hashCode() {
             return cachedHashCode;
+        }
+
+        @Override
+        boolean attributesCompatible(Map<String, Object> oldAttributes, Map<String, Object> newAttributes) {
+            return RESULT_ATTRIBUTE_SOURCES.stream()
+                    .allMatch(attrName -> Objects.equals(oldAttributes.get(attrName), newAttributes.get(attrName)))
+                    && (rightRefreshing || STATIC_RIGHT_RESULT_ATTRIBUTE_SOURCES.stream()
+                            .allMatch(attrName -> Objects.equals(oldAttributes.get(attrName),
+                                    newAttributes.get(attrName))));
+        }
+
+        @Override
+        BaseTable.CopyAttributeOperation getParentCopyType() {
+            return BaseTable.CopyAttributeOperation.CrossJoinCopy;
         }
 
         @Override
@@ -717,6 +778,40 @@ public abstract class MemoizedOperationKey {
         @Override
         public int hashCode() {
             return 31 * key.hashCode() + Long.hashCode(sizeLimit);
+        }
+
+        @Override
+        BaseTable.CopyAttributeOperation copyType() {
+            return BaseTable.CopyAttributeOperation.None;
+        }
+    }
+
+    private static class Ungroup extends AttributeAgnosticMemoizedOperationKey {
+        private final boolean nullFill;
+        private final HashSet<String> columns;
+
+        private Ungroup(boolean nullFill, String[] columns) {
+            this.nullFill = nullFill;
+            this.columns = new HashSet<>(Arrays.asList(columns));
+        }
+
+        @Override
+        public boolean equals(final Object other) {
+            if (this == other) {
+                return true;
+            }
+            if (other == null || getClass() != other.getClass()) {
+                return false;
+            }
+
+            final Ungroup ungroup = (Ungroup) other;
+
+            return nullFill == ungroup.nullFill && columns.equals(ungroup.columns);
+        }
+
+        @Override
+        public int hashCode() {
+            return Boolean.hashCode(nullFill) ^ columns.hashCode();
         }
 
         @Override

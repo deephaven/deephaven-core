@@ -1,34 +1,41 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.web.client.api.input;
 
 import elemental2.core.JsObject;
+import elemental2.core.ReadonlyArray;
 import elemental2.promise.Promise;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.inputtable_pb.AddTableRequest;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.inputtable_pb.DeleteTableRequest;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.BatchTableRequest;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.ExportedTableCreationResponse;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.MergeTablesRequest;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.SelectOrUpdateRequest;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.TableReference;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.batchtablerequest.Operation;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.ticket_pb.Ticket;
+import io.deephaven.proto.backplane.grpc.AddTableRequest;
+import io.deephaven.proto.backplane.grpc.AddTableResponse;
+import io.deephaven.proto.backplane.grpc.BatchTableRequest;
+import io.deephaven.proto.backplane.grpc.DeleteTableRequest;
+import io.deephaven.proto.backplane.grpc.DeleteTableResponse;
+import io.deephaven.proto.backplane.grpc.ExportedTableCreationResponse;
+import io.deephaven.proto.backplane.grpc.MergeTablesRequest;
+import io.deephaven.proto.backplane.grpc.SelectOrUpdateRequest;
+import io.deephaven.proto.backplane.grpc.TableReference;
+import io.deephaven.proto.backplane.grpc.Ticket;
 import io.deephaven.web.client.api.Callbacks;
 import io.deephaven.web.client.api.Column;
 import io.deephaven.web.client.api.JsLazy;
 import io.deephaven.web.client.api.JsTable;
+import io.deephaven.web.client.api.JsTableReference;
+import io.deephaven.web.client.api.MicrotaskBatchImpl;
 import io.deephaven.web.client.api.barrage.stream.ResponseStreamWrapper;
 import io.deephaven.web.shared.fu.JsRunnable;
 import jsinterop.annotations.JsIgnore;
 import jsinterop.annotations.JsOptional;
+import jsinterop.annotations.JsNullable;
 import jsinterop.annotations.JsProperty;
 import jsinterop.annotations.JsType;
+import jsinterop.base.Js;
 import jsinterop.base.JsPropertyMap;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 /**
@@ -43,8 +50,8 @@ import java.util.stream.IntStream;
  *
  * Each table has one or more key columns, where each unique combination of keys will appear at most once in the table.
  *
- * To view the results of the Input Table, you should use standard table operations on the InputTable's source Table
- * object.
+ * To view the results of the Input Table, you should use standard table operations on the {@link JsInputTable}'s source
+ * {@link JsTable} object.
  */
 @JsType(namespace = "dh", name = "InputTable")
 public class JsInputTable {
@@ -65,7 +72,7 @@ public class JsInputTable {
     }
 
     /**
-     * A list of the key columns, by name
+     * A list of the key columns by name.
      * 
      * @return String array.
      */
@@ -86,7 +93,7 @@ public class JsInputTable {
 
 
     /**
-     * A list of the value columns, by name
+     * A list of the value columns by name.
      * 
      * @return String array.
      */
@@ -96,7 +103,7 @@ public class JsInputTable {
     }
 
     /**
-     * A list of the value Column objects
+     * A list of the value {@link Column} objects.
      * 
      * @return {@link Column} array.
      */
@@ -113,7 +120,7 @@ public class JsInputTable {
      * @param userTimeZone
      * @return Promise of dh.InputTable
      */
-    public Promise<JsInputTable> addRow(JsPropertyMap<?> row, @JsOptional String userTimeZone) {
+    public Promise<JsInputTable> addRow(JsPropertyMap<?> row, @JsOptional @JsNullable String userTimeZone) {
         return addRows(new JsPropertyMap[] {row}, userTimeZone);
     }
 
@@ -124,11 +131,19 @@ public class JsInputTable {
      * @param userTimeZone
      * @return Promise of dh.InputTable
      */
-    public Promise<JsInputTable> addRows(JsPropertyMap<?>[] rows, @JsOptional String userTimeZone) {
-        String[] names =
-                Arrays.stream(table.lastVisibleState().getColumns()).map(Column::getName).toArray(String[]::new);
-        String[] types =
-                Arrays.stream(table.lastVisibleState().getColumns()).map(Column::getType).toArray(String[]::new);
+    public Promise<JsInputTable> addRows(JsPropertyMap<?>[] rows, @JsOptional @JsNullable String userTimeZone) {
+        // Filter out columns that are not keys or values of the input table
+        Column[] filteredColumns = Arrays.stream(table.lastVisibleState().getColumns())
+                .filter(column -> column.isInputTableKeyColumn() || column.isInputTableValueColumn())
+                .toArray(Column[]::new);
+
+        String[] names = Arrays.stream(filteredColumns)
+                .map(Column::getName)
+                .toArray(String[]::new);
+
+        String[] types = Arrays.stream(filteredColumns)
+                .map(Column::getType)
+                .toArray(String[]::new);
 
         Object[][] data = new Object[names.length][];
         for (int i = 0; i < names.length; i++) {
@@ -141,140 +156,171 @@ public class JsInputTable {
         }
 
         // TODO deephaven-core#2529 parallelize this
-        return table.getConnection().newTable(names, types, data, userTimeZone, null)
-                .then(this::addTable);
+        return table.getConnection().newTable(names, types, data, userTimeZone).asPromise()
+                .then(created -> addTable(JsTableReference.of(created)));
     }
 
     /**
      * Add an entire table to this Input Table. Only column names that match the definition of the input table will be
      * copied, and all key columns must have values filled in. This only copies the current state of the source table;
      * future updates to the source table will not be reflected in the Input Table. The returned promise will be
-     * resolved to the same InputTable instance this method was called upon once the server returns.
+     * resolved to the same {@link JsInputTable} instance this method was called upon once the server returns.
      *
-     * @param tableToAdd
-     * @return Promise of dh.InputTable
+     * @param tableToAdd the table whose rows to add; only columns matching this input table are used
+     * @return a promise of this input table, resolved once the rows have been added
      */
-    public Promise<JsInputTable> addTable(JsTable tableToAdd) {
-        return addTables(new JsTable[] {tableToAdd});
+    public Promise<JsInputTable> addTable(JsTableReference tableToAdd) {
+        return addAll(new JsTableReference[] {tableToAdd});
+    }
+
+    /**
+     * The ticket an input-table operation should act on for a given reference. A {@link JsTable} contributes its head
+     * state, as it always has here; anything else contributes the table it refers to.
+     */
+    private static Ticket ticketOf(JsTableReference reference) {
+        if ((Object) reference instanceof JsTable) {
+            return reference.asTable().getHeadHandle().makeTicket();
+        }
+        return reference.typedTicket().getTicket();
     }
 
     /**
      * Add multiple tables to this Input Table.
-     * 
-     * @param tablesToAdd
-     * @return Promise of dh.InputTable
+     *
+     * @param tablesToAdd the tables whose rows to add, merged into one add
+     * @return a promise of this input table, resolved once the rows have been added
      */
-    public Promise<JsInputTable> addTables(JsTable[] tablesToAdd) {
+    public Promise<JsInputTable> addTables(ReadonlyArray<JsTableReference> tablesToAdd) {
+        return addAll(Js.uncheckedCast(tablesToAdd));
+    }
+
+    private Promise<JsInputTable> addAll(JsTableReference[] tablesToAdd) {
         if (tablesToAdd.length == 0) {
             // noinspection unchecked,rawtypes
             return (Promise) Promise.reject("Must provide at least one table");
         }
-        final boolean closeIntermediateTable;
-        final Promise<JsTable> mergePromise;
-        if (tablesToAdd.length == 1) {
-            mergePromise = Promise.resolve(tablesToAdd[0]);
-            closeIntermediateTable = false;
-        } else {
-            mergePromise = table.getConnection().mergeTables(tablesToAdd, this.table);
-            closeIntermediateTable = true;
+        String failure = MicrotaskBatchImpl.foreignOperand(table.getConnection(), tablesToAdd);
+        if (failure == null) {
+            failure = MicrotaskBatchImpl.operandFailure(tablesToAdd);
         }
+        if (failure != null) {
+            return Promise.reject(failure);
+        }
+        if (tablesToAdd.length == 1) {
+            return addTicket(ticketOf(tablesToAdd[0]));
+        }
+        // The merge holds its tables until it exists, and fails if one does; the add holds the merge, and the server
+        // waits for it, so both requests go out at once
+        return addTicket(table.getConnection().mergeTables(tablesToAdd, this.table).typedTicket().getTicket());
+    }
 
-        return mergePromise
-                .then(merged -> {
-                    // noinspection CodeBlock2Expr - easier readability for chained then()
-                    return Callbacks.grpcUnaryPromise(c -> {
-                        AddTableRequest addTableRequest = new AddTableRequest();
-                        addTableRequest.setInputTable(table.getHeadHandle().makeTicket());
-                        addTableRequest.setTableToAdd(merged.getHeadHandle().makeTicket());
-                        table.getConnection().inputTableServiceClient().addTableToInputTable(addTableRequest,
-                                table.getConnection().metadata(), c::apply);
-                    }).then(success -> {
-                        if (closeIntermediateTable) {
-                            // this is an intermediate table for the merge, close it
-                            merged.close();
-                        }
-                        return Promise.resolve(success);
-                    }, failure -> {
-                        if (closeIntermediateTable) {
-                            // this is an intermediate table for the merge, close it
-                            merged.close();
-                        }
-                        return Promise.reject(failure);
-                    });
-                })
-                .then(response -> Promise.resolve(this));
+    private Promise<JsInputTable> addTicket(Ticket tableToAdd) {
+        return MicrotaskBatchImpl.holdUntil(table.getConnection(), new Ticket[] {tableToAdd},
+                () -> Callbacks.<AddTableResponse>grpcUnaryPromise(c -> {
+                    AddTableRequest addTableRequest = AddTableRequest.newBuilder()
+                            .setInputTable(table.getHeadHandle().makeTicket())
+                            .setTableToAdd(tableToAdd)
+                            .build();
+                    table.getConnection().inputTableServiceClient().addTableToInputTable(addTableRequest, c);
+                })).then(success -> Promise.resolve(this));
     }
 
     /**
      * Deletes an entire table from this Input Table. Key columns must match the Input Table.
      * 
-     * @param tableToDelete
-     * @return Promise of dh.InputTable
+     * @param tableToDelete the table whose rows to delete, matched on this input table's key columns
+     * @return a promise of this input table, resolved once the rows have been deleted
      */
-    public Promise<JsInputTable> deleteTable(JsTable tableToDelete) {
-        return deleteTables(new JsTable[] {tableToDelete});
+    public Promise<JsInputTable> deleteTable(JsTableReference tableToDelete) {
+        return deleteAll(new JsTableReference[] {tableToDelete});
     }
 
     /**
      * Delete multiple tables from this Input Table.
      * 
-     * @param tablesToDelete
-     * @return
+     * @param tablesToDelete the tables whose rows to delete, matched on the key columns
+     * @return a promise of this input table, resolved once the rows have been deleted
      */
-    public Promise<JsInputTable> deleteTables(JsTable[] tablesToDelete) {
+    public Promise<JsInputTable> deleteTables(ReadonlyArray<JsTableReference> tablesToDelete) {
+        return deleteAll(Js.uncheckedCast(tablesToDelete));
+    }
+
+    private Promise<JsInputTable> deleteAll(JsTableReference[] tablesToDelete) {
         if (tablesToDelete.length == 0) {
             return Promise.resolve(this);
         }
+        String failure = MicrotaskBatchImpl.foreignOperand(table.getConnection(), tablesToDelete);
+        if (failure == null) {
+            failure = MicrotaskBatchImpl.operandFailure(tablesToDelete);
+        }
+        if (failure != null) {
+            return Promise.reject(failure);
+        }
+        Ticket[] tickets = Arrays.stream(tablesToDelete).map(t -> t.typedTicket().getTicket()).toArray(Ticket[]::new);
+        return MicrotaskBatchImpl.holdUntil(table.getConnection(), tickets, () -> deleteHeld(tablesToDelete));
+    }
 
+    private Promise<JsInputTable> deleteHeld(JsTableReference[] tablesToDelete) {
         // for each table, make a view on that table of only key columns, then union the tables and drop together
         final List<JsRunnable> cleanups = new ArrayList<>();
         final Ticket ticketToDelete;
         final Promise<?> failureToReport;
         if (tablesToDelete.length == 1) {
-            JsTable onlyTable = tablesToDelete[0];
-            // don't try too hard to find matching columns, if it looks like we have a match go for it
-            if (onlyTable.getColumns().length == keys.length && onlyTable.findColumns(keys).length == keys.length) {
-                ticketToDelete = onlyTable.getHandle().makeTicket();
+            JsTableReference onlyTable = tablesToDelete[0];
+            // A Table has columns to inspect: if it looks like it is already just the key columns, use it as-is. Any
+            // other reference has no columns yet, so it always takes the view.
+            if ((Object) onlyTable instanceof JsTable
+                    && onlyTable.asTable().getColumns().length == keys.length
+                    && onlyTable.asTable().findColumns(keys).length == keys.length) {
+                ticketToDelete = onlyTable.asTable().getHandle().makeTicket();
                 failureToReport = Promise.resolve((Object) null);
             } else {
                 // view the only table
                 ticketToDelete = table.getConnection().getTickets().newExportTicket();
                 cleanups.add(() -> table.getConnection().releaseTicket(ticketToDelete));
 
-                SelectOrUpdateRequest view = new SelectOrUpdateRequest();
-                view.setSourceId(onlyTable.state().getHandle().makeTableReference());
-                view.setResultId(ticketToDelete);
-                view.setColumnSpecsList(keys);
-                failureToReport = Callbacks.grpcUnaryPromise(c -> table.getConnection().tableServiceClient()
-                        .view(view, table.getConnection().metadata(), c::apply));
+                SelectOrUpdateRequest view = SelectOrUpdateRequest.newBuilder()
+                        .setSourceId(TableReference.newBuilder().setTicket(onlyTable.typedTicket().getTicket()))
+                        .setResultId(ticketToDelete)
+                        .addAllColumnSpecs(Arrays.asList(keys))
+                        .build();
+                failureToReport = Callbacks
+                        .<ExportedTableCreationResponse>grpcUnaryPromise(c -> table.getConnection().tableServiceClient()
+                                .view(view, c));
             }
         } else {
             // there is more than one table here, construct a merge after making a view of each table
             ticketToDelete = table.getConnection().getTickets().newExportTicket();
             cleanups.add(() -> table.getConnection().releaseTicket(ticketToDelete));
 
-            BatchTableRequest batch = new BatchTableRequest();
+            BatchTableRequest.Builder batch = BatchTableRequest.newBuilder();
             for (int i = 0; i < tablesToDelete.length; i++) {
-                JsTable toDelete = tablesToDelete[i];
+                JsTableReference toDelete = tablesToDelete[i];
 
-                SelectOrUpdateRequest view = new SelectOrUpdateRequest();
-                view.setSourceId(toDelete.state().getHandle().makeTableReference());
-                view.setColumnSpecsList(keys);
-                batch.addOps(new Operation()).setView(view);
+                SelectOrUpdateRequest view = SelectOrUpdateRequest.newBuilder()
+                        .setSourceId(TableReference.newBuilder().setTicket(toDelete.typedTicket().getTicket()))
+                        .addAllColumnSpecs(Arrays.asList(keys))
+                        .build();
+                BatchTableRequest.Operation.Builder op = BatchTableRequest.Operation.newBuilder()
+                        .setView(view);
+                batch.addOps(op);
             }
 
-            MergeTablesRequest mergeRequest = new MergeTablesRequest();
-            mergeRequest.setSourceIdsList(IntStream.range(0, tablesToDelete.length).mapToObj(i -> {
-                TableReference ref = new TableReference();
-                ref.setBatchOffset(i);
-                return ref;
-            }).toArray(TableReference[]::new));
-            mergeRequest.setResultId(ticketToDelete);
-            batch.addOps(new Operation()).setMerge(mergeRequest);
+            MergeTablesRequest mergeRequest = MergeTablesRequest.newBuilder()
+                    .addAllSourceIds(IntStream.range(0, tablesToDelete.length).mapToObj(i -> {
+                        return TableReference.newBuilder()
+                                .setBatchOffset(i)
+                                .build();
+                    }).collect(Collectors.toList()))
+                    .setResultId(ticketToDelete)
+                    .build();
+            BatchTableRequest.Operation.Builder op = BatchTableRequest.Operation.newBuilder();
+            op.setMerge(mergeRequest);
+            batch.addOps(op);
 
             failureToReport = new Promise<>((resolve, reject) -> {
-                ResponseStreamWrapper<ExportedTableCreationResponse> wrapper = ResponseStreamWrapper.of(
-                        table.getConnection().tableServiceClient().batch(batch, table.getConnection().metadata()));
+                ResponseStreamWrapper<ExportedTableCreationResponse> wrapper = ResponseStreamWrapper
+                        .of(observer -> table.getConnection().tableServiceClient().batch(batch.build(), observer));
                 wrapper.onData(response -> {
                     // kill the promise on the first failure we see
                     if (!response.getSuccess()) {
@@ -286,12 +332,12 @@ public class JsInputTable {
         }
 
         // perform the delete on the current input table
-        DeleteTableRequest deleteRequest = new DeleteTableRequest();
-        deleteRequest.setInputTable(table.getHeadHandle().makeTicket());
-        deleteRequest.setTableToRemove(ticketToDelete);
-        return Callbacks.grpcUnaryPromise(c -> {
-            table.getConnection().inputTableServiceClient().deleteTableFromInputTable(deleteRequest,
-                    table.getConnection().metadata(), c::apply);
+        DeleteTableRequest deleteRequest = DeleteTableRequest.newBuilder()
+                .setInputTable(table.getHeadHandle().makeTicket())
+                .setTableToRemove(ticketToDelete)
+                .build();
+        return Callbacks.<DeleteTableResponse>grpcUnaryPromise(c -> {
+            table.getConnection().inputTableServiceClient().deleteTableFromInputTable(deleteRequest, c);
         }).then(success -> {
             cleanups.forEach(JsRunnable::run);
             return Promise.resolve(this);
@@ -304,7 +350,7 @@ public class JsInputTable {
     }
 
     /**
-     * The source table for this Input Table
+     * The source table for this Input Table.
      * 
      * @return dh.table
      */

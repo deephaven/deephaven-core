@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.client.examples;
 
@@ -10,7 +10,7 @@ import picocli.CommandLine.TypeConversionException;
 
 import java.nio.charset.StandardCharsets;
 
-class TypedTicketConverter implements ITypeConverter<TypedTicket> {
+public class TypedTicketConverter implements ITypeConverter<TypedTicket> {
 
     @Override
     public TypedTicket convert(String value) {

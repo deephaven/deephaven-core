@@ -1,12 +1,11 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.sources;
 
 import io.deephaven.chunk.WritableCharChunk;
 import io.deephaven.chunk.WritableChunk;
 import io.deephaven.chunk.attributes.Values;
-import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.table.impl.MutableColumnSourceGetDefaults;
 import io.deephaven.engine.rowset.chunkattributes.RowKeys;
 import io.deephaven.chunk.CharChunk;
@@ -23,7 +22,7 @@ import static io.deephaven.util.type.TypeUtils.unbox;
  * <p>
  * The C-haracterSingleValueSource is replicated to all other types with
  * io.deephaven.engine.table.impl.sources.Replicate.
- *
+ * <p>
  * (C-haracter is deliberately spelled that way in order to prevent Replicate from altering this very comment).
  */
 public class CharacterSingleValueSource extends SingleValueColumnSource<Character>
@@ -98,7 +97,7 @@ public class CharacterSingleValueSource extends SingleValueColumnSource<Characte
     @Override
     public final void fillFromChunk(@NotNull FillFromContext context, @NotNull Chunk<? extends Values> src,
             @NotNull RowSequence rowSequence) {
-        if (rowSequence.size() == 0) {
+        if (rowSequence.isEmpty()) {
             return;
         }
         // We can only hold one value anyway, so arbitrarily take the first value in the chunk and ignore the rest.
@@ -156,5 +155,16 @@ public class CharacterSingleValueSource extends SingleValueColumnSource<Characte
     @Override
     public boolean providesFillUnordered() {
         return true;
+    }
+
+    @Override
+    public Chunk<Values> getValueChunk() {
+        return SingleValuePushdownHelper.makeChunk(getChar(0));
+    }
+
+    @Override
+    public Chunk<Values> getPrevValueChunk() {
+        // avoid duplicating the current vs prev logic in getPrevChar
+        return SingleValuePushdownHelper.makeChunk(getPrevChar(0));
     }
 }

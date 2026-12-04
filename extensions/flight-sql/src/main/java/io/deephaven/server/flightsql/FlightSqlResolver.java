@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.server.flightsql;
 
@@ -1716,6 +1716,11 @@ public final class FlightSqlResolver implements ActionResolver, CommandResolver 
         static final SecureRandom SECURE_RANDOM = new SecureRandom();
     }
 
+    @VisibleForTesting
+    int numPreparedStatements() {
+        return preparedStatements.size();
+    }
+
     private static ByteString randomHandleId() {
         // While we don't _rely_ on security through obscurity, we don't want to have a simple incrementing counter
         // since it would be trivial to deduce other users' handleIds.
@@ -1745,8 +1750,13 @@ public final class FlightSqlResolver implements ActionResolver, CommandResolver 
             this.parameterizedQuery = Objects.requireNonNull(parameterizedQuery);
             this.handleId = randomHandleId();
             this.queries = new HashSet<>();
-            preparedStatements.put(handleId, this);
-            this.session.addOnCloseCallback(onSessionClosedCallback = this::onSessionClosed);
+            // Register before publishing: if the session has expired this throws, and nothing published before it
+            // would ever be cleaned up. Under our monitor, so that an expiry landing in between waits in closeImpl()
+            // for the publication rather than finding nothing to remove.
+            synchronized (this) {
+                this.session.addOnCloseCallback(onSessionClosedCallback = this::onSessionClosed);
+                preparedStatements.put(handleId, this);
+            }
         }
 
         public ByteString handleId() {

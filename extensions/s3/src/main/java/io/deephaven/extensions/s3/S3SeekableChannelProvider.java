@@ -1,11 +1,15 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.extensions.s3;
 
 import io.deephaven.UncheckedDeephavenException;
+import io.deephaven.base.stats.Counter;
+import io.deephaven.base.stats.Stats;
+import io.deephaven.base.stats.Value;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.base.verify.Require;
+import io.deephaven.engine.readtracker.impl.QueryPerformanceReadTracker;
 import io.deephaven.hash.KeyedObjectHashMap;
 import io.deephaven.hash.KeyedObjectKey;
 import io.deephaven.internal.log.LoggerFactory;
@@ -32,12 +36,15 @@ import java.nio.channels.SeekableByteChannel;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.Objects;
 import java.util.Spliterator;
 import java.util.Spliterators;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.time.Duration;
+import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
@@ -45,8 +52,8 @@ import java.util.stream.StreamSupport;
 import static io.deephaven.base.FileUtils.REPEATED_URI_SEPARATOR;
 import static io.deephaven.base.FileUtils.REPEATED_URI_SEPARATOR_PATTERN;
 import static io.deephaven.base.FileUtils.URI_SEPARATOR;
-import static io.deephaven.extensions.s3.S3ChannelContext.handleS3Exception;
-import static io.deephaven.extensions.s3.S3SeekableChannelProviderPlugin.S3_URI_SCHEME;
+import static io.deephaven.extensions.s3.S3ReadContext.handleS3Exception;
+import static io.deephaven.extensions.s3.S3Utils.addTimeout;
 
 /**
  * {@link SeekableChannelsProvider} implementation that is used to fetch objects from an S3-compatible API.
@@ -58,37 +65,51 @@ class S3SeekableChannelProvider implements SeekableChannelsProvider {
 
     private static final Logger log = LoggerFactory.getLogger(S3SeekableChannelProvider.class);
 
+    private final boolean ownsClient;
     private final S3AsyncClient s3AsyncClient;
     private final S3Instructions s3Instructions;
 
     /**
-     * A shared cache for S3 requests. This cache is shared across all S3 channels created by this provider.
+     * A shared cache for S3 read requests. This cache is shared across all S3 channels created by this provider.
      */
-    private final S3RequestCache sharedCache;
+    private final S3ReadRequestCache sharedReadCache;
 
     @SuppressWarnings("rawtypes")
     private static final AtomicReferenceFieldUpdater<S3SeekableChannelProvider, SoftReference> FILE_SIZE_CACHE_REF_UPDATER =
             AtomicReferenceFieldUpdater.newUpdater(S3SeekableChannelProvider.class, SoftReference.class,
                     "fileSizeCacheRef");
 
+    private static final Value FETCH_FILE_SIZE_DURATION_NANOS =
+            Stats.makeItem("S3SeekableChannelProvider", "fetchFileSize", Counter.FACTORY).getValue();
+
     private volatile SoftReference<Map<URI, FileSizeInfo>> fileSizeCacheRef;
 
     /**
-     * The scheme to apply to the children URIs in the returned stream.
+     * Create a new S3SeekableChannelProvider with the given S3Instructions. A new S3AsyncClient will be created
+     * internally and closed when this provider is closed.
      */
-    private final String childScheme;
-
-
     S3SeekableChannelProvider(@NotNull final S3Instructions s3Instructions) {
-        this(s3Instructions, S3_URI_SCHEME);
+        this(s3Instructions, S3ClientFactory.getAsyncClient(Objects.requireNonNull(s3Instructions)), true);
     }
 
-    S3SeekableChannelProvider(@NotNull final S3Instructions s3Instructions, @NotNull final String childScheme) {
-        this.s3AsyncClient = S3ClientFactory.getAsyncClient(s3Instructions);
+    /**
+     * Create a new S3SeekableChannelProvider with the given S3AsyncClient and S3Instructions.
+     */
+    S3SeekableChannelProvider(
+            @NotNull final S3Instructions s3Instructions,
+            @NotNull final S3AsyncClient s3AsyncClient) {
+        this(s3Instructions, s3AsyncClient, false);
+    }
+
+    private S3SeekableChannelProvider(
+            @NotNull final S3Instructions s3Instructions,
+            @NotNull final S3AsyncClient s3AsyncClient,
+            final boolean ownsClient) {
         this.s3Instructions = s3Instructions;
-        this.sharedCache = new S3RequestCache(s3Instructions.fragmentSize());
+        this.sharedReadCache = new S3ReadRequestCache(s3Instructions.fragmentSize());
         this.fileSizeCacheRef = new SoftReference<>(new KeyedObjectHashMap<>(FileSizeInfo.URI_MATCH_KEY));
-        this.childScheme = childScheme;
+        this.s3AsyncClient = s3AsyncClient;
+        this.ownsClient = ownsClient;
     }
 
     @Override
@@ -121,30 +142,46 @@ class S3SeekableChannelProvider implements SeekableChannelsProvider {
     }
 
     @Override
+    public SeekableByteChannel getReadChannel(@NotNull SeekableChannelContext channelContext, @NotNull URI uri,
+            long fileSize) {
+        final S3Uri s3Uri = s3AsyncClient.utilities().parseUri(uri);
+        updateFileSizeCache(uri, fileSize);
+        return new S3SeekableByteChannel(s3Uri, fileSize);
+    }
+
+    @Override
     public InputStream getInputStream(final SeekableByteChannel channel, final int sizeHint) {
         // S3SeekableByteChannel is internally buffered, no need to re-buffer
         return Channels.newInputStreamNoClose(channel);
     }
 
     @Override
-    public SeekableChannelContext makeContext() {
-        return new S3ChannelContext(this, s3AsyncClient, s3Instructions, sharedCache);
+    public SeekableChannelContext makeReadContext() {
+        return new S3ReadContext(this, s3AsyncClient, s3Instructions, sharedReadCache);
     }
 
     @Override
-    public SeekableChannelContext makeSingleUseContext() {
-        return new S3ChannelContext(this, s3AsyncClient, s3Instructions.singleUse(), sharedCache);
+    public SeekableChannelContext makeSingleUseReadContext() {
+        return new S3ReadContext(this, s3AsyncClient, s3Instructions.singleUse(), sharedReadCache);
+    }
+
+    @Override
+    public WriteContext makeWriteContext() {
+        return new S3WriteContext(s3Instructions);
     }
 
     @Override
     public boolean isCompatibleWith(@NotNull final SeekableChannelContext channelContext) {
-        return channelContext instanceof S3ChannelContext;
+        return channelContext instanceof S3ReadContext;
     }
 
     @Override
-    public CompletableOutputStream getOutputStream(@NotNull final URI uri, final int bufferSizeHint) {
+    public CompletableOutputStream getOutputStream(
+            @NotNull final WriteContext channelContext,
+            @NotNull final URI uri,
+            final int bufferSizeHint) {
         // bufferSizeHint is unused because s3 output stream is buffered internally into parts
-        return new S3CompletableOutputStream(uri, s3AsyncClient, s3Instructions);
+        return new S3CompletableOutputStream(uri, s3AsyncClient, s3Instructions, channelContext);
     }
 
     @Override
@@ -152,7 +189,7 @@ class S3SeekableChannelProvider implements SeekableChannelsProvider {
         if (log.isDebugEnabled()) {
             log.debug().append("Fetching child URIs for directory: ").append(directory.toString()).endl();
         }
-        return createStream(directory, false);
+        return createStream(S3Constants.S3_URI_SCHEME, directory, false);
     }
 
     @Override
@@ -160,16 +197,18 @@ class S3SeekableChannelProvider implements SeekableChannelsProvider {
         if (log.isDebugEnabled()) {
             log.debug().append("Performing recursive traversal from directory: ").append(directory.toString()).endl();
         }
-        return createStream(directory, true);
+        return createStream(S3Constants.S3_URI_SCHEME, directory, true);
     }
 
     /**
      * Create a stream of URIs, the elements of which are the entries in the directory.
      *
+     * @param resultScheme The scheme to use for URI results
      * @param directory The parent directory to list.
      * @param isRecursive Whether to list the entries recursively.
      */
     Stream<URI> createStream(
+            @NotNull final String resultScheme,
             @NotNull final URI directory,
             final boolean isRecursive) {
         // The following iterator fetches URIs from S3 in batches and creates a stream
@@ -226,12 +265,17 @@ class S3SeekableChannelProvider implements SeekableChannelsProvider {
                     // Add a delimiter to the request if we don't want to fetch all files recursively
                     requestBuilder.delimiter("/");
                 }
-                final long readTimeoutNanos = s3Instructions.readTimeout().toNanos();
+                final Duration readTimeout = s3Instructions.readTimeout();
+                final long readTimeoutNanos = readTimeout.toNanos();
+                requestBuilder.overrideConfiguration(b -> addTimeout(b, readTimeout));
+
                 final ListObjectsV2Request request = requestBuilder.continuationToken(continuationToken).build();
+                final CompletableFuture<ListObjectsV2Response> responseFuture = s3AsyncClient.listObjectsV2(request);
                 final ListObjectsV2Response response;
                 try {
-                    response = s3AsyncClient.listObjectsV2(request).get(readTimeoutNanos, TimeUnit.NANOSECONDS);
+                    response = responseFuture.get(readTimeoutNanos, TimeUnit.NANOSECONDS);
                 } catch (final InterruptedException | ExecutionException | TimeoutException | CancellationException e) {
+                    responseFuture.cancel(true);
                     throw handleS3Exception(e, String.format("fetching list of files in directory %s", directory),
                             s3Instructions);
                 }
@@ -244,7 +288,7 @@ class S3SeekableChannelProvider implements SeekableChannelsProvider {
                             }
                             final URI uri;
                             try {
-                                uri = new URI(childScheme, directory.getUserInfo(), directory.getHost(),
+                                uri = new URI(resultScheme, directory.getUserInfo(), directory.getHost(),
                                         directory.getPort(), path, null, null);
                             } catch (final URISyntaxException e) {
                                 throw new UncheckedDeephavenException("Failed to create URI for S3 object with key: "
@@ -293,15 +337,22 @@ class S3SeekableChannelProvider implements SeekableChannelsProvider {
             log.debug().append("Head: ").append(s3Uri.toString()).endl();
         }
         final HeadObjectResponse headObjectResponse;
+        final HeadObjectRequest.Builder requestBuilder = HeadObjectRequest.builder()
+                .bucket(s3Uri.bucket().orElseThrow())
+                .key(s3Uri.key().orElseThrow());
+        final Duration readTimeout = s3Instructions.readTimeout();
+        requestBuilder.overrideConfiguration(b -> addTimeout(b, readTimeout));
+        final long start = System.nanoTime();
+        final CompletableFuture<HeadObjectResponse> responseFuture = s3AsyncClient.headObject(requestBuilder.build());
         try {
-            headObjectResponse = s3AsyncClient
-                    .headObject(HeadObjectRequest.builder()
-                            .bucket(s3Uri.bucket().orElseThrow())
-                            .key(s3Uri.key().orElseThrow())
-                            .build())
-                    .get(s3Instructions.readTimeout().toNanos(), TimeUnit.NANOSECONDS);
+            headObjectResponse = responseFuture.get(readTimeout.toNanos(), TimeUnit.NANOSECONDS);
         } catch (final InterruptedException | ExecutionException | TimeoutException | CancellationException e) {
+            responseFuture.cancel(true);
             throw handleS3Exception(e, String.format("fetching HEAD for file %s", s3Uri), s3Instructions);
+        } finally {
+            final long duration = System.nanoTime() - start;
+            QueryPerformanceReadTracker.recordMetadataOperation(duration);
+            FETCH_FILE_SIZE_DURATION_NANOS.sample(duration);
         }
         final long fileSize = headObjectResponse.contentLength();
         updateFileSizeCache(s3Uri.uri(), fileSize);
@@ -360,7 +411,9 @@ class S3SeekableChannelProvider implements SeekableChannelsProvider {
 
     @Override
     public void close() {
-        s3AsyncClient.close();
-        sharedCache.clear();
+        if (ownsClient) {
+            s3AsyncClient.close();
+        }
+        sharedReadCache.clear();
     }
 }

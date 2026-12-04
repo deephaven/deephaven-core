@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl;
 
@@ -8,6 +8,10 @@ import io.deephaven.api.filter.Filter;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.engine.liveness.LiveSupplier;
 import io.deephaven.engine.table.*;
+import io.deephaven.engine.table.impl.filter.ExtractAllFilters;
+import io.deephaven.engine.table.impl.filter.ExtractBarriers;
+import io.deephaven.engine.table.impl.filter.ExtractInnerConjunctiveFilters;
+import io.deephaven.engine.table.impl.filter.ExtractRespectedBarriers;
 import io.deephaven.engine.table.impl.select.analyzers.SelectAndViewAnalyzer;
 import io.deephaven.engine.updategraph.UpdateSourceRegistrar;
 import io.deephaven.engine.table.impl.perf.QueryPerformanceRecorder;
@@ -57,6 +61,11 @@ public class PartitionAwareSourceTable extends SourceTable<PartitionAwareSourceT
                 extractPartitioningColumnDefinitions(tableDefinition));
     }
 
+    /**
+     * @param partitioningColumnFilters Filters to apply to the partitioning columns before coalescing. The new table
+     *        takes ownership of these: a {@link WhereFilter} may accumulate per-operation state, so callers must pass
+     *        filters that no other table will use, {@link #copyFilters(WhereFilter[]) copying} them if necessary.
+     */
     PartitionAwareSourceTable(@NotNull final TableDefinition tableDefinition,
             @NotNull final String description,
             @NotNull final SourceTableComponentFactory componentFactory,
@@ -64,7 +73,25 @@ public class PartitionAwareSourceTable extends SourceTable<PartitionAwareSourceT
             @Nullable final UpdateSourceRegistrar updateSourceRegistrar,
             @NotNull final Map<String, ColumnDefinition<?>> partitioningColumnDefinitions,
             @Nullable final WhereFilter... partitioningColumnFilters) {
-        super(tableDefinition, description, componentFactory, locationProvider, updateSourceRegistrar);
+        this(tableDefinition, description, componentFactory, locationProvider, updateSourceRegistrar, null,
+                partitioningColumnDefinitions, partitioningColumnFilters);
+    }
+
+    /**
+     * @param attributes The attributes map to use, or else {@code null} to allocate a new one
+     * @param partitioningColumnFilters Filters to apply to the partitioning columns before coalescing. The new table
+     *        takes ownership of these: a {@link WhereFilter} may accumulate per-operation state, so callers must pass
+     *        filters that no other table will use, {@link #copyFilters(WhereFilter[]) copying} them if necessary.
+     */
+    PartitionAwareSourceTable(@NotNull final TableDefinition tableDefinition,
+            @NotNull final String description,
+            @NotNull final SourceTableComponentFactory componentFactory,
+            @NotNull final TableLocationProvider locationProvider,
+            @Nullable final UpdateSourceRegistrar updateSourceRegistrar,
+            @Nullable final Map<String, Object> attributes,
+            @NotNull final Map<String, ColumnDefinition<?>> partitioningColumnDefinitions,
+            @Nullable final WhereFilter... partitioningColumnFilters) {
+        super(tableDefinition, description, componentFactory, locationProvider, updateSourceRegistrar, attributes);
         this.partitioningColumnDefinitions = partitioningColumnDefinitions;
         this.partitioningColumnFilters = partitioningColumnFilters;
     }
@@ -74,24 +101,36 @@ public class PartitionAwareSourceTable extends SourceTable<PartitionAwareSourceT
             @NotNull final SourceTableComponentFactory componentFactory,
             @NotNull final TableLocationProvider locationProvider,
             @Nullable final UpdateSourceRegistrar updateSourceRegistrar,
+            @Nullable final Map<String, Object> attributes,
             @NotNull final Map<String, ColumnDefinition<?>> partitioningColumnDefinitions,
             @Nullable final WhereFilter... partitioningColumnFilters) {
         return new PartitionAwareSourceTable(tableDefinition, description, componentFactory, locationProvider,
-                updateSourceRegistrar, partitioningColumnDefinitions, partitioningColumnFilters);
+                updateSourceRegistrar, attributes, partitioningColumnDefinitions, partitioningColumnFilters);
     }
 
     private PartitionAwareSourceTable getFilteredTable(
             @NotNull final List<WhereFilter> additionalPartitioningColumnFilters) {
+        // The result takes ownership of its filters, so it must not share ours, nor the caller's.
         final WhereFilter[] resultPartitioningColumnFilters = Stream.concat(
                 Arrays.stream(partitioningColumnFilters),
                 additionalPartitioningColumnFilters.stream())
+                .map(WhereFilter::copy)
                 .toArray(WhereFilter[]::new);
-        final PartitionAwareSourceTable filtered = newInstance(definition,
-                description + ".where(" + additionalPartitioningColumnFilters + ')',
-                componentFactory, locationProvider, updateSourceRegistrar, partitioningColumnDefinitions,
-                resultPartitioningColumnFilters);
-        copyAttributes(filtered, CopyAttributeOperation.Filter);
-        return filtered;
+        return newInstance(definition,
+                getDescription() + ".where(" + additionalPartitioningColumnFilters + ')',
+                componentFactory, locationProvider, updateSourceRegistrar,
+                getAttributesToCopy(ak -> shouldCopyAttribute(ak, CopyAttributeOperation.Filter)),
+                partitioningColumnDefinitions, resultPartitioningColumnFilters);
+    }
+
+    /**
+     * Deeply copy {@code filters}, so that the result may be owned by another table.
+     *
+     * @param filters The filters to copy, possibly {@code null}
+     * @return The copied filters, or {@code null} if {@code filters} was {@code null}
+     */
+    private static WhereFilter[] copyFilters(@Nullable final WhereFilter[] filters) {
+        return filters == null ? null : WhereFilter.copyFrom(filters);
     }
 
     private static Map<String, ColumnDefinition<?>> extractPartitioningColumnDefinitions(
@@ -109,14 +148,36 @@ public class PartitionAwareSourceTable extends SourceTable<PartitionAwareSourceT
         }
 
         @Override
+        protected boolean shouldCoalesce(WhereFilter... whereFilters) {
+            return Arrays.stream(whereFilters)
+                    .anyMatch(whereFilter -> ((PartitionAwareSourceTable) table)
+                            .isPrioritizablePartitioningFilter(whereFilter));
+        }
+
+        @Override
         protected TableAndRemainingFilters getWithWhere(WhereFilter... whereFilters) {
             final List<WhereFilter> partitionFilters = new ArrayList<>();
             final List<WhereFilter> otherFilters = new ArrayList<>();
+
+            boolean serialFilterFound = false;
+            final Set<Object> partitionBarriers = new HashSet<>();
             for (WhereFilter whereFilter : whereFilters) {
-                if (!(whereFilter instanceof ReindexingFilter)
-                        && ((PartitionAwareSourceTable) table).isValidAgainstColumnPartitionTable(
-                                whereFilter.getColumns(), whereFilter.getColumnArrays())) {
+                if (whereFilter.isSerial()) {
+                    serialFilterFound = true;
+                }
+
+                final boolean isPartitioningFilter =
+                        ((PartitionAwareSourceTable) table).isPrioritizablePartitioningFilter(whereFilter);
+
+                final boolean missingBarrier = !partitionBarriers.containsAll(ExtractRespectedBarriers.of(whereFilter));
+                if (serialFilterFound || missingBarrier) {
+                    otherFilters.add(whereFilter);
+                    continue;
+                }
+
+                if (isPartitioningFilter) {
                     partitionFilters.add(whereFilter);
+                    partitionBarriers.addAll(ExtractBarriers.of(whereFilter));
                 } else {
                     otherFilters.add(whereFilter);
                 }
@@ -125,6 +186,11 @@ public class PartitionAwareSourceTable extends SourceTable<PartitionAwareSourceT
             final Table result = partitionFilters.isEmpty()
                     ? table
                     : table.where(Filter.and(partitionFilters));
+
+            if (!partitionBarriers.isEmpty()) {
+                otherFilters.add(0,
+                        WhereAllFilter.INSTANCE.withDeclaredBarriers(partitionBarriers.toArray(Object[]::new)));
+            }
 
             return new TableAndRemainingFilters(result.coalesce(),
                     otherFilters.toArray(WhereFilter.ZERO_LENGTH_WHERE_FILTER_ARRAY));
@@ -142,8 +208,11 @@ public class PartitionAwareSourceTable extends SourceTable<PartitionAwareSourceT
 
             final Set<String> partitioningDerivedColumnNames = new HashSet<>();
             for (final SelectColumn selectColumn : selectColumns) {
-                if (!((PartitionAwareSourceTable) table).isValidAgainstColumnPartitionTable(
-                        selectColumn.getColumns(), selectColumn.getColumnArrays(), partitioningDerivedColumnNames)) {
+                // the location table has one row per location, so a column with cross-row dependencies would read
+                // locations rather than rows
+                if (selectColumn.hasCrossRowDependencies()
+                        || !((PartitionAwareSourceTable) table).isValidAgainstColumnPartitionTable(
+                                selectColumn.getColumns(), partitioningDerivedColumnNames)) {
                     return null;
                 }
                 partitioningDerivedColumnNames.add(selectColumn.getName());
@@ -153,27 +222,21 @@ public class PartitionAwareSourceTable extends SourceTable<PartitionAwareSourceT
     }
 
     @Override
-    protected PartitionAwareSourceTable copy() {
-        final PartitionAwareSourceTable result =
-                newInstance(definition, description, componentFactory, locationProvider,
-                        updateSourceRegistrar, partitioningColumnDefinitions, partitioningColumnFilters);
-        LiveAttributeMap.copyAttributes(this, result, ak -> true);
-        return result;
+    protected PartitionAwareSourceTable copy(@NotNull final Map<String, Object> attributes) {
+        return newInstance(definition, getDescription(), componentFactory, locationProvider,
+                updateSourceRegistrar, attributes, partitioningColumnDefinitions,
+                copyFilters(partitioningColumnFilters));
     }
 
     @Override
-    protected final BaseTable<?> redefine(@NotNull final TableDefinition newDefinition) {
-        if (newDefinition.getColumnNames().equals(definition.getColumnNames())) {
-            // Nothing changed - we have the same columns in the same order.
-            return this;
-        }
+    protected final BaseTable<?> redefineImpl(@NotNull final TableDefinition newDefinition) {
         if (newDefinition.numColumns() == definition.numColumns()
                 || newDefinition.getPartitioningColumns().size() == partitioningColumnDefinitions.size()) {
             // Nothing changed except ordering, *or* some columns were dropped but the partitioning column was retained.
             return newInstance(newDefinition,
-                    description + "-retainColumns",
-                    componentFactory, locationProvider, updateSourceRegistrar, partitioningColumnDefinitions,
-                    partitioningColumnFilters);
+                    getDescription() + "-retainColumns",
+                    componentFactory, locationProvider, updateSourceRegistrar, null, partitioningColumnDefinitions,
+                    copyFilters(partitioningColumnFilters));
         }
         // Some partitioning columns are gone - defer dropping them.
         final List<ColumnDefinition<?>> newColumnDefinitions = new ArrayList<>(newDefinition.getColumns());
@@ -185,13 +248,12 @@ public class PartitionAwareSourceTable extends SourceTable<PartitionAwareSourceT
                         .collect(Collectors.toList());
         newColumnDefinitions.addAll(droppedPartitioningColumnDefinitions);
         final PartitionAwareSourceTable redefined = newInstance(TableDefinition.of(newColumnDefinitions),
-                description + "-retainColumns",
-                componentFactory, locationProvider, updateSourceRegistrar, partitioningColumnDefinitions,
-                partitioningColumnFilters);
-        return new DeferredViewTable(newDefinition, description + "-retainColumns",
+                getDescription() + "-retainColumns",
+                componentFactory, locationProvider, updateSourceRegistrar, null, partitioningColumnDefinitions,
+                copyFilters(partitioningColumnFilters));
+        return DeferredViewTable.withDropColumns(newDefinition, getDescription() + "-retainColumns",
                 new PartitionAwareTableReference(redefined),
-                droppedPartitioningColumnDefinitions.stream().map(ColumnDefinition::getName).toArray(String[]::new),
-                null, null);
+                droppedPartitioningColumnDefinitions.stream().map(ColumnDefinition::getName).toArray(String[]::new));
     }
 
     @Override
@@ -201,8 +263,14 @@ public class PartitionAwareSourceTable extends SourceTable<PartitionAwareSourceT
         DeferredViewTable.TableReference reference = redefined instanceof PartitionAwareSourceTable
                 ? new PartitionAwareTableReference((PartitionAwareSourceTable) redefined)
                 : new DeferredViewTable.TableReference(redefined);
-        return new DeferredViewTable(newDefinitionExternal, description + "-redefined",
-                reference, null, viewColumns, null);
+        return DeferredViewTable.withView(newDefinitionExternal, getDescription() + "-redefined", reference,
+                viewColumns);
+    }
+
+    @Override
+    protected final Table redefineWithRename(TableDefinition newDefinitionExternal, SourceColumn[] renameColumns) {
+        return DeferredViewTable.withRename(newDefinitionExternal, getDescription() + "-redefined",
+                new PartitionAwareTableReference(this), renameColumns);
     }
 
     private static final String KEY_SUPPLIER_COLUMN_NAME = "__PartitionAwareSourceTable_KeySupplier__";
@@ -248,9 +316,11 @@ public class PartitionAwareSourceTable extends SourceTable<PartitionAwareSourceT
                 LiveSupplier.class,
                 null));
 
+        // Copy again here: this method runs once per location discovery, and a filter cannot be applied twice.
+        final WhereFilter[] copiedPartitioningColumnFilters = WhereFilter.copyFrom(partitioningColumnFilters);
         final Table filteredColumnPartitionTable = TableTools
                 .newTable(foundLocationKeys.size(), partitionTableColumnNames, partitionTableColumnSources)
-                .where(Filter.and(partitioningColumnFilters));
+                .where(Filter.and(copiedPartitioningColumnFilters));
         if (filteredColumnPartitionTable.size() == foundLocationKeys.size()) {
             return foundLocationKeys;
         }
@@ -263,32 +333,70 @@ public class PartitionAwareSourceTable extends SourceTable<PartitionAwareSourceT
 
     @Override
     public Table where(Filter filter) {
-        return whereImpl(WhereFilter.fromInternal(filter));
+        return whereImpl(ExtractInnerConjunctiveFilters.of(ConjunctiveFilter.of(WhereFilter.fromInternal(filter))));
     }
 
-    private Table whereImpl(final WhereFilter[] whereFilters) {
-        if (whereFilters.length == 0) {
+    private Table whereImpl(final List<WhereFilter> whereFilters) {
+        if (whereFilters.isEmpty()) {
             return prepareReturnThis();
         }
 
         final QueryCompilerRequestProcessor.BatchProcessor compilationProcessor = QueryCompilerRequestProcessor.batch();
         final List<WhereFilter> partitionFilters = new ArrayList<>();
         final List<WhereFilter> otherFilters = new ArrayList<>();
+
+        boolean serialFilterFound = false;
+        boolean partitioningFilterFound = false;
+        final Set<Object> partitionBarriers = new HashSet<>();
         for (WhereFilter whereFilter : whereFilters) {
             whereFilter.init(definition, compilationProcessor);
-            if (!(whereFilter instanceof ReindexingFilter)
-                    && isValidAgainstColumnPartitionTable(whereFilter.getColumns(), whereFilter.getColumnArrays())) {
+
+            // Test for user-mandated serial filters (e.g. FilterSerial.of() or Filter.serial())
+            if (whereFilter.isSerial()) {
+                serialFilterFound = true;
+            }
+
+            final boolean isPartitioningFilter = isPrioritizablePartitioningFilter(whereFilter);
+            partitioningFilterFound |= isPartitioningFilter;
+
+            final boolean missingBarrier = !partitionBarriers.containsAll(ExtractRespectedBarriers.of(whereFilter));
+            // once we've found a serial filter, then we cannot prioritize any filter and we put every filter (including
+            // the partitioning filters) into the post coalescing filter set.
+
+            // similarly, anytime we prioritize a partitioning filter, we record the barriers that it declares. A filter
+            // that respects no barriers, or only those prioritized barriers may also be prioritized. A filter that
+            // respects any barrier which was not in partition filters (meaning it must be in otherFilters - because
+            // otherwise you would be respecting an undeclared barrier); cannot be prioritized because that would jump
+            // the barrier.
+            if (serialFilterFound || missingBarrier) {
+                otherFilters.add(whereFilter);
+                continue;
+            }
+
+            if (isPartitioningFilter) {
                 partitionFilters.add(whereFilter);
+                partitionBarriers.addAll(ExtractBarriers.of(whereFilter));
             } else {
                 otherFilters.add(whereFilter);
             }
         }
         compilationProcessor.compile();
 
-        // If we have no partition filters, we defer all filters.
+        // In order to match the equivalent memory table, run the full where on the coalesced table when any filter
+        // has cross-row dependencies (see WhereFilter#hasCrossRowDependencies).
+        if (whereFilters.stream().anyMatch(WhereFilter::hasCrossRowDependencies)) {
+            return coalesce().where(Filter.and(whereFilters));
+        }
+
         if (partitionFilters.isEmpty()) {
-            return new DeferredViewTable(definition, getDescription() + "-withDeferredFilters",
-                    new PartitionAwareTableReference(this), null, null,
+            if (partitioningFilterFound) {
+                // unfortunately we found a partitioning filter but could not re-prioritize it
+                return coalesce().where(Filter.and(otherFilters));
+            }
+
+            // If we have no partition filters, we defer all filters.
+            return DeferredViewTable.withFilters(definition, getDescription() + "-withDeferredFilters",
+                    new PartitionAwareTableReference(this),
                     otherFilters.toArray(WhereFilter.ZERO_LENGTH_WHERE_FILTER_ARRAY));
         }
 
@@ -297,6 +405,11 @@ public class PartitionAwareSourceTable extends SourceTable<PartitionAwareSourceT
         final Table withPartitionsFiltered = QueryPerformanceRecorder.withNugget(
                 "getFilteredTable(" + partitionFilters + ")", () -> getFilteredTable(partitionFilters));
         final Table coalesced = withPartitionsFiltered.coalesce();
+
+        if (!partitionBarriers.isEmpty()) {
+            otherFilters.add(0, WhereAllFilter.INSTANCE.withDeclaredBarriers(partitionBarriers.toArray(Object[]::new)));
+        }
+
         return otherFilters.isEmpty()
                 ? coalesced
                 : coalesced.where(Filter.and(otherFilters));
@@ -310,8 +423,10 @@ public class PartitionAwareSourceTable extends SourceTable<PartitionAwareSourceT
 
         final Set<String> partitioningDerivedColumnNames = new HashSet<>();
         for (final SelectColumn selectColumn : selectColumns) {
-            if (!isValidAgainstColumnPartitionTable(
-                    selectColumn.getColumns(), selectColumn.getColumnArrays(), partitioningDerivedColumnNames)) {
+            // the location table has one row per location, so a column with cross-row dependencies would read
+            // locations rather than rows
+            if (selectColumn.hasCrossRowDependencies()
+                    || !isValidAgainstColumnPartitionTable(selectColumn.getColumns(), partitioningDerivedColumnNames)) {
                 // Be sure to invoke the super-class version of this method, rather than the array-based one that
                 // delegates to this method.
                 return super.selectDistinct(selectColumns);
@@ -326,19 +441,36 @@ public class PartitionAwareSourceTable extends SourceTable<PartitionAwareSourceT
         return columnSourceManager.locationTable().selectDistinct(selectColumns);
     }
 
-    private boolean isValidAgainstColumnPartitionTable(
-            @NotNull final Collection<String> columnNames,
-            @NotNull final Collection<String> columnArrayNames) {
-        return isValidAgainstColumnPartitionTable(columnNames, columnArrayNames, Collections.emptySet());
+    /**
+     * Whether {@code whereFilter} may be applied to the location keys before coalescing, rather than to the rows after.
+     * Location discovery applies such filters once per discovered key, with no listener, so a refreshing filter cannot
+     * be one: it is deferred like any other row filter. Nor can a filter that
+     * {@link WhereFilter#hasCrossRowDependencies() depends on other rows}, such as a filter that uses virtual row
+     * variables, which would be evaluated against positions in the location table rather than in the coalesced table.
+     *
+     * @param whereFilter The filter to test, already {@link WhereFilter#init(TableDefinition) initialized}
+     * @return Whether {@code whereFilter} may be applied before coalescing
+     */
+    private boolean isPrioritizablePartitioningFilter(@NotNull final WhereFilter whereFilter) {
+        return ExtractAllFilters.stream(whereFilter)
+                .noneMatch(f -> f instanceof ReindexingFilter || f.hasCrossRowDependencies())
+                && !whereFilter.isRefreshing()
+                && isValidAgainstColumnPartitionTable(whereFilter.getColumns(), Collections.emptySet());
     }
 
+    /**
+     * Whether every column in {@code columnNames} is a partitioning column or a column derived from the partitioning
+     * columns, so that the location table can answer for the columns. Each caller first rules out cross-row
+     * dependencies, such as column arrays, which the location table cannot answer for.
+     *
+     * @param columnNames the columns read
+     * @param partitioningDerivedColumnNames the columns that earlier select columns derive from the partitioning
+     *        columns
+     * @return whether the location table can answer for {@code columnNames}
+     */
     private boolean isValidAgainstColumnPartitionTable(
             @NotNull final Collection<String> columnNames,
-            @NotNull final Collection<String> columnArrayNames,
             @NotNull final Collection<String> partitioningDerivedColumnNames) {
-        if (!columnArrayNames.isEmpty()) {
-            return false;
-        }
         return columnNames.stream().allMatch(
                 columnName -> partitioningColumnDefinitions.containsKey(columnName)
                         || partitioningDerivedColumnNames.contains(columnName));

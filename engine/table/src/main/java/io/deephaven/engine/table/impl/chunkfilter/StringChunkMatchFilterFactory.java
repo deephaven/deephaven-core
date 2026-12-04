@@ -1,8 +1,10 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.chunkfilter;
 
+import io.deephaven.base.verify.Assert;
+import io.deephaven.engine.table.MatchOptions;
 import io.deephaven.hash.KeyedObjectHashSet;
 import io.deephaven.hash.KeyedObjectKey;
 import io.deephaven.base.string.cache.CharSequenceUtils;
@@ -27,11 +29,24 @@ class StringChunkMatchFilterFactory {
 
     private final static CIStringKey CASE_INSENSITIVE_KEY_INSTANCE = new CIStringKey();
 
+    /**
+     * Case-insensitive equality that, like the case-sensitive match filters, holds {@code null} equal to {@code null}
+     * and to nothing else.
+     */
+    private static boolean equalsIgnoreCase(final String a, final String b) {
+        return CASE_INSENSITIVE_KEY_INSTANCE.equalKey(a, b);
+    }
+
     private StringChunkMatchFilterFactory() {} // static use only
 
+    /**
+     * Create a case-insensitive filter for the provided values. Assumes that matchOptions.caseInsensitive() is true and
+     * all provided values are {@link String}.
+     */
     @SuppressWarnings("rawtypes")
-    static ObjectChunkFilter makeCaseInsensitiveFilter(boolean invert, Object... values) {
-        if (invert) {
+    static ObjectChunkFilter makeCaseInsensitiveFilter(final MatchOptions matchOptions, final Object... values) {
+        Assert.eqTrue(matchOptions.caseInsensitive(), "matchOptions.caseInsensitive()");
+        if (matchOptions.inverted()) {
             if (values.length == 1) {
                 return new InverseSingleValueStringChunkFilter((String) values[0]);
             }
@@ -66,7 +81,7 @@ class StringChunkMatchFilterFactory {
 
         @Override
         public boolean matches(String value) {
-            return this.value.equalsIgnoreCase(value);
+            return equalsIgnoreCase(this.value, value);
         }
     }
 
@@ -79,7 +94,7 @@ class StringChunkMatchFilterFactory {
 
         @Override
         public boolean matches(String value) {
-            return !this.value.equalsIgnoreCase(value);
+            return !equalsIgnoreCase(this.value, value);
         }
     }
 
@@ -94,7 +109,7 @@ class StringChunkMatchFilterFactory {
 
         @Override
         public boolean matches(String value) {
-            return value1.equalsIgnoreCase(value) || value2.equalsIgnoreCase(value);
+            return equalsIgnoreCase(value1, value) || equalsIgnoreCase(value2, value);
         }
     }
 
@@ -109,7 +124,7 @@ class StringChunkMatchFilterFactory {
 
         @Override
         public boolean matches(String value) {
-            return !value1.equalsIgnoreCase(value) && !value2.equalsIgnoreCase(value);
+            return !equalsIgnoreCase(value1, value) && !equalsIgnoreCase(value2, value);
         }
     }
 
@@ -126,7 +141,8 @@ class StringChunkMatchFilterFactory {
 
         @Override
         public boolean matches(String value) {
-            return value1.equalsIgnoreCase(value) || value2.equalsIgnoreCase(value) || value3.equalsIgnoreCase(value);
+            return equalsIgnoreCase(value1, value) || equalsIgnoreCase(value2, value)
+                    || equalsIgnoreCase(value3, value);
         }
     }
 
@@ -143,40 +159,56 @@ class StringChunkMatchFilterFactory {
 
         @Override
         public boolean matches(String value) {
-            return !value1.equalsIgnoreCase(value) && !value2.equalsIgnoreCase(value)
-                    && !value3.equalsIgnoreCase(value);
+            return !equalsIgnoreCase(value1, value) && !equalsIgnoreCase(value2, value)
+                    && !equalsIgnoreCase(value3, value);
         }
     }
 
     private static class MultiValueStringChunkFilter extends ObjectChunkFilter<String> {
         private final KeyedObjectHashSet<String, String> values;
+        private final boolean containsNull;
 
         private MultiValueStringChunkFilter(Object... values) {
             this.values = new KeyedObjectHashSet<>(CASE_INSENSITIVE_KEY_INSTANCE);
+            boolean containsNull = false;
             for (Object value : values) {
-                this.values.add((String) value);
+                if (value == null) {
+                    // KeyedObjectHashSet does not hold null
+                    containsNull = true;
+                } else {
+                    this.values.add((String) value);
+                }
             }
+            this.containsNull = containsNull;
         }
 
         @Override
         public boolean matches(String value) {
-            return this.values.containsKey(value);
+            return value == null ? containsNull : this.values.containsKey(value);
         }
     }
 
     private static class InverseMultiValueStringChunkFilter extends ObjectChunkFilter<String> {
         private final KeyedObjectHashSet<String, String> values;
+        private final boolean containsNull;
 
         private InverseMultiValueStringChunkFilter(Object... values) {
             this.values = new KeyedObjectHashSet<>(CASE_INSENSITIVE_KEY_INSTANCE);
+            boolean containsNull = false;
             for (Object value : values) {
-                this.values.add((String) value);
+                if (value == null) {
+                    // KeyedObjectHashSet does not hold null
+                    containsNull = true;
+                } else {
+                    this.values.add((String) value);
+                }
             }
+            this.containsNull = containsNull;
         }
 
         @Override
         public boolean matches(String value) {
-            return !this.values.containsKey(value);
+            return value == null ? !containsNull : !this.values.containsKey(value);
         }
     }
 }

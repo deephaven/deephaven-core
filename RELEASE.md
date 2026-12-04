@@ -92,57 +92,46 @@ git@github.com:deephaven/deephaven-core.git
 
 ### 2. Create a local release branch
 
-Ensure you are up-to-date with `upstream/main`, or at the commit that you want to start a new release from.
+Replace `X.Y` below with the version being released (for example, `42.7`).
+Major releases (`X.0`) are cut from `upstream/main`; minor releases (`X.Y`, Y > 0) are cut from the tip of `upstream/rc/vX.x`.
 If you are unsure what commit to start from, please ask.
-Please double-check you are on the version you expect to be releasing.
-The releases have so far proceeded with `release/vX.Y.Z`, where `X.Y.Z` is the version number (this isn't a technical requirement), please replace `X.Y.Z` with the appropriate version.
-We also separate out the release branch from `upstream/main` with an empty commit (this isn't a technical requirement).
+
+In both cases, `printVersion` must print exactly the version being released.
+If it does not, stop: the version bump from the previous release (see step 15) is missing.
+
+#### Major release (X.0)
 
 ```shell
 $ git fetch upstream
 $ git checkout upstream/main
-$ ./gradlew printVersion -PdeephavenBaseQualifier= -q
-$ git checkout -b release/vX.Y.Z
-$ git commit --allow-empty -m "Cut for X.Y.Z"
+$ ./gradlew printVersion -PdeephavenBaseQualifier= -q   # expect X.0
+$ git checkout -b release/vX.0
+$ ./gradlew quick
+$ git commit --allow-empty -m "chore: Cut for X.0"
 ```
 
-#### Procedure for patch releases
+The empty commit marks the cut point on the release branch (not a technical requirement).
 
-For patch releases, typically the branch will be based off of the previous release tag, and not `upstream/main`, and the necessary patch fixes can be cherry-picked from the `upstream/main` branch.
-The patch release manager is also responsible for bumping the patch version numbers as appropriate (note comment block on the list of commands
-below).
-
-Here is an example going from `X.Y.0` to `X.Y.1`:
+#### Minor release (X.Y)
 
 ```shell
 $ git fetch upstream
-$ git checkout vX.Y.0
-$ git checkout -b release/vX.Y.1
-$ git cherry-pick <...>
-#
-# Edit files, updating from X.Y.0 to X.Y.1, and git add them.
-#
-# Look in the last section "Version bump in preparation of next release" for a list of
-# files to update to the right version you are producing.
-#
-# See https://github.com/deephaven/deephaven-core/issues/3466 for future improvements to this process.
-$ ...
-$ git commit -m "Bump to X.Y.1"
-$ git --no-pager log --oneline vX.Y.0..release/vX.Y.1
-#
-# Compare output to expected PR list for missing or extraneous PRs
+$ git checkout upstream/rc/vX.x
+$ ./gradlew printVersion -PdeephavenBaseQualifier= -q   # expect X.Y
+$ git checkout -b release/vX.Y
+$ ./gradlew quick
+$ git --no-pager log --oneline vX.(Y-1)..release/vX.Y
 ```
 
-It's also best practice to ensure that the cherry-picks compile, as there can sometimes be changes that cherry-pick cleanly, but don't compile.
-`./gradlew quick` is recommended as a quick validation that things look ok.
+Compare the log against the expected PR list for missing or extraneous PRs.
 
 ### 3. Push to upstream
 
 Triple-check things look correct, the release is a "GO", and then start the release process by pushing the release branch to upstream:
 
 ```shell
-$ git show release/vX.Y.Z
-$ git push -u upstream release/vX.Y.Z
+$ git show release/vX.Y
+$ git push -u upstream release/vX.Y
 ```
 
 Note: release branches are _not_ typically merged back into `main`.
@@ -150,9 +139,9 @@ Note: release branches are _not_ typically merged back into `main`.
 ### 4. Monitor release
 
 The release will proceed with [GitHub Actions](https://github.com/deephaven/deephaven-core/actions/workflows/publish-ci.yml).
-The specific action can be found based off of the name of the release branch: [?query=branch%3Arelease%2FvX.Y.Z](https://github.com/deephaven/deephaven-core/actions/workflows/publish-ci.yml?query=branch%3Arelease%2FvX.Y.Z).
+The specific action can be found based off of the name of the release branch: [?query=branch%3Arelease%2FvX.Y](https://github.com/deephaven/deephaven-core/actions/workflows/publish-ci.yml?query=branch%3Arelease%2FvX.Y).
 
-The "Publish" step creates the artifacts and publishes the jars to a [Maven Central staging repository](https://s01.oss.sonatype.org).
+The "Publish" step creates the artifacts and publishes the jars to a [Maven Central Portal staging repository](https://central.sonatype.com/).
 
 The "Upload Artifacts" step uploads the Deephaven server application, the deephaven-core wheel, and the deephaven-server wheel as *temporary* GitHub action artifacts.
 
@@ -189,21 +178,21 @@ If you are unable to use these tools, it is possible for somebody else to do thi
 The following tools are used: [syft](https://github.com/anchore/syft), [cyclonedx](https://github.com/CycloneDX/cyclonedx-cli).
 
 ```shell
-syft server-jetty-X.Y.Z.tar -o json > server-jetty-X.Y.Z.tar.syft.json
+syft server-jetty-X.Y.tar -o json > server-jetty-X.Y.tar.syft.json
 ```
 
 Compare differences:
 ```shell
-syft convert server-jetty-A.B.C.tar.syft.json -o cyclonedx-json=/tmp/A.B.C.cyclonedx.json
-syft convert server-jetty-X.Y.Z.tar.syft.json -o cyclonedx-json=/tmp/X.Y.Z.cyclonedx.json
-cyclonedx diff /tmp/A.B.C.cyclonedx.json /tmp/X.Y.Z.cyclonedx.json --component-versions
+syft convert server-jetty-A.B.tar.syft.json -o cyclonedx-json=/tmp/A.B.cyclonedx.json
+syft convert server-jetty-X.Y.tar.syft.json -o cyclonedx-json=/tmp/X.Y.cyclonedx.json
+cyclonedx diff /tmp/A.B.cyclonedx.json /tmp/X.Y.cyclonedx.json --component-versions
 ```
 
 Please post the difference to the Deephaven team to ensure there are no unexpected new dependencies, removed dependencies, or updated dependencies.
 
 ### 7. Maven Central jars
 
-The jars are put into a [Maven Central Repository Manager](https://s01.oss.sonatype.org) staging repository.
+The jars are put into a [Maven Central Portal](https://central.sonatype.com/) staging repository.
 You'll need your own username and password to sign in (to ensure auditability).
 
 Arguably, the Maven Central jars are the most important artifacts - once they are officially released from the staging repository, they are released "forever".
@@ -219,21 +208,25 @@ Sometimes it takes a little bit of time for the jars to appear.
 
 ### 8. Tag upstream
 
-The `vX.Y.Z` tag is primarily meant for an immutable reference point in the future.
+The `vX.Y` tag is primarily meant for an immutable reference point in the future.
 It does not kick off any additional jobs.
 The release should only be tagged _after_ the Maven Central staging repository has been "Released".
 
 ```shell
-$ git tag -a -m "[Release] X.Y.Z" vX.Y.Z release/vX.Y.Z
-$ git show vX.Y.Z
-$ git push upstream vX.Y.Z
+$ git tag -a -m "[Release] X.Y" vX.Y release/vX.Y
+$ git show vX.Y
+$ git push upstream vX.Y
 ```
 
 ### 9. GitHub release
 
-Create a new [GitHub release](https://github.com/deephaven/deephaven-core/releases/new) and use the `vX.Y.Z` tag as reference.
+Create a new [GitHub release](https://github.com/deephaven/deephaven-core/releases/new) and use the `vX.Y` tag as reference.
 
-The convention is to have the Release title of the form `vX.Y.Z` and to autogenerate the release notes in comparison to the previous release tag. Question: should we always generate release notes based off of the previous minor release, instead of patch? Our git release workflow suggests we may want to do it always minor to minor.
+The convention is to have the Release title of the form `vX.Y`, autogenerate the release notes with Cocogitto, and copy the result into the text box.
+
+```shell
+cog changelog vX.(Y-1)..vX.Y
+```
 
 Upload the Deephaven server application, deephaven-core wheel, pydeephaven wheel, pydeephaven-ticking wheels, @deephaven/jsapi-types tarball, and SBOM artifacts. Also, upload the C++, Java, Python, R and TypeScript docs artifacts.
 (These are the artifacts downloaded in Step #5)
@@ -245,16 +238,18 @@ Hit the GitHub "Publish release" button.
 The go client release consists of simply tagging and pushing to upstream:
 
 ```shell
-$ git tag -a -m "[Release] Deephaven Go Client X.Y.Z" go/vX.Y.Z release/vX.Y.Z 
-$ git show go/vX.Y.Z
-$ git push upstream go/vX.Y.Z
+$ git tag -a -m "[Release] Deephaven Go Client X.Y.0" go/vX.Y.0 release/vX.Y
+$ git show go/vX.Y.0
+$ git push upstream go/vX.Y.0
 ```
+
+Note that [go requires](https://go.dev/blog/publishing-go-modules#semantic-versions-and-modules) the version part of the tag to adhere to semantic versioning.
 
 ### 11. Deephaven.io release
 
 Verify that [Reference API Docs](https://deephaven.io/core/docs/#reference-guides) point to the latest version and that
-version X.Y.Z is present. _(In the case of a patch on an old release, this may not be the version just built.)_
-- ex. https://deephaven.io/core/release/vX.Y.Z/javadoc
+version X.Y is present. _(In the case of a patch on an old release, this may not be the version just built.)_
+- ex. https://deephaven.io/core/release/vX.Y/javadoc
 - ex. https://deephaven.io/core/javadoc
 
 The (non-public) [deephaven.io](https://github.com/deephaven/deephaven.io) `next` branch needs to be merged into `main`.  Ping Margaret.
@@ -269,18 +264,22 @@ Ping team, ping community, ping friends - the latest Deephaven has been released
 
 ### 14. Clean-up
 
-The release branches serve a purpose for kicking off CI jobs, but aren't special in other ways.
-Sometime after a release, old release branches can be safely deleted.
+The release branches serve a purpose for kicking off CI jobs, but aren't special in other ways. Sometime after a release, old release branches can be safely deleted. The `rc/vX.x` branches must be preserved.
 
 ### 15. Version bump in preparation of the next release.
 
-Say we just did release `0.31.0`. The next expected release is `0.32.0`  We update the repository with a bump to all files that
-mention the version explicitly. These files are listed below:
+We update the repository with a bump to all files that mention the version explicitly.
 
+- After a minor release
+  - Bump `rc/vX.x` to `X.(Y+1)` by PR
+  - For example, you just released `42.1`. Bump the version on `rc/v42.x` to `42.2`
+- After a major release
+  - Bump `main` to `(X+1).0` by PR
+  - Create branch `rc/vX.x` from the `vX.0` tag, and bump version to `X.1`. (Ask a maintainer if you lack permission)
+  - For example, you just released `43.0`. Bump `main` version to `44.0`, create `rc/v43.x` with version `43.1`.
+
+The files to change version in are below:
 ```
-#
-# Edit files for version change
-#
 gradle.properties
 R/rdeephaven/DESCRIPTION
 cpp-client/deephaven/CMakeLists.txt
@@ -288,8 +287,6 @@ cpp-client/deephaven/CMakeLists.txt
 
 This leaves the files "ready" for the next regular release, and also ensures any build done from
 a developer for testing of latest is not confused with the code just released.
-
-In the case of a patch release these would need to be updated to a different version, like from `0.31.0` to `0.31.1`.
 
 ## External dependencies
 

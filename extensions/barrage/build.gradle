@@ -1,6 +1,7 @@
 plugins {
     id 'java-library'
     id 'io.deephaven.project.register'
+    id 'io.deephaven.java-gwt-dependency'
 }
 
 description = 'An extension integrating Barrage with Deephaven\'s Table Model'
@@ -11,23 +12,27 @@ dependencies {
     implementation project(':Configuration')
     implementation project(':util-function')
     implementation libs.commons.lang3
+    implementation libs.dsi.fastutil
 
     api project(':engine-table')
     implementation project(':proto:proto-backplane-grpc-flight')
+    implementation project(':extensions-grpc-compression')
     implementation project(':log-factory')
     api libs.deephaven.barrage.format
-    implementation libs.hdrhistogram
+    api libs.hdrhistogram
 
     implementation libs.flatbuffers.java
 
     implementation libs.arrow.vector
     implementation libs.arrow.format
-    implementation project(path: ':extensions-source-support')
+    implementation project(':extensions-source-support')
 
     compileOnly project(':util-immutables')
     annotationProcessor libs.immutables.value
 
     testImplementation project(':engine-test-utils')
+    // BarrageUtilTest needs parquet for symbol table testing.
+    testImplementation project(':extensions-parquet-table')
 
     implementation libs.slf4j.api
     testRuntimeOnly libs.slf4j.simple

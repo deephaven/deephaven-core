@@ -10,58 +10,86 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      non-docs: ${{ steps.filter.outputs.non-docs }}
+    steps:
+      # Must checkout for push, but not pull_request according to the action
+      - name: Checkout
+        if: github.event_name != 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check for non-docs changes
+        id: filter
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          # Ignored by the action if it is a pull_request event
+          base: ${{ github.ref }}
+          filters: |
+            non-docs:
+              - '!docs/**'
+
   checks:
     runs-on: ubuntu-24.04
+    needs: changes
+    if: ${{ needs.changes.outputs.non-docs == 'true' || startsWith(github.ref, 'refs/heads/release/v') }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           lfs: true
 
-      - name: Setup JDK 11
-        id: setup-java-11
-        uses: actions/setup-java@v4
+      - uses: ./.github/actions/gradle-suite
         with:
-          distribution: 'temurin'
-          java-version: '11'
+          gradle-task: check
 
-      - name: Setup JDK 17
-        id: setup-java-17
-        uses: actions/setup-java@v4
+  # The categorized suites that Nightly Check CI runs on a push. Running them here as well lets
+  # auto-merge on an engine/ or coverage/ pull request be gated on them. github.head_ref is empty for
+  # push events, so they are skipped everywhere else -- a skipped job still reports a check run,
+  # which is what makes these safe to mark as required.
+  test-serial:
+    runs-on: ubuntu-24.04
+    needs: changes
+    if: ${{ needs.changes.outputs.non-docs == 'true' && (startsWith(github.head_ref, 'engine/') || startsWith(github.head_ref, 'coverage/')) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          distribution: 'temurin'
-          java-version: '17'
+          lfs: true
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Set JAVA_HOME
-        run: echo "JAVA_HOME=${{ steps.setup-java-11.outputs.path }}" >> $GITHUB_ENV
-
-      - name: Setup gradle properties
-        run: |
-          .github/scripts/gradle-properties.sh >> gradle.properties
-          cat gradle.properties
-
-      - name: Check
-        run: ./gradlew --scan --continue check
-
-      - name: Upload Test Results
-        uses: actions/upload-artifact@v4
-        if: always()
+      - uses: ./.github/actions/gradle-suite
         with:
-          name: check-ci-results
-          path: |
-            **/build/test-results/**
-            **/build/reports/tests/**
+          gradle-task: testSerial
 
-      - name: Upload JVM Error Logs
-        uses: actions/upload-artifact@v4
-        if: failure()
+  test-parallel:
+    runs-on: ubuntu-24.04
+    needs: changes
+    if: ${{ needs.changes.outputs.non-docs == 'true' && (startsWith(github.head_ref, 'engine/') || startsWith(github.head_ref, 'coverage/')) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: check-ci-jvm-err
-          path: |
-            **/*_pid*.log
-            **/core.*
-          if-no-files-found: ignore
+          lfs: true
+
+      - uses: ./.github/actions/gradle-suite
+        with:
+          gradle-task: testParallel
+
+  test-out-of-band:
+    runs-on: ubuntu-24.04
+    needs: changes
+    if: ${{ needs.changes.outputs.non-docs == 'true' && (startsWith(github.head_ref, 'engine/') || startsWith(github.head_ref, 'coverage/')) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+
+      - uses: ./.github/actions/gradle-suite
+        with:
+          gradle-task: testOutOfBand

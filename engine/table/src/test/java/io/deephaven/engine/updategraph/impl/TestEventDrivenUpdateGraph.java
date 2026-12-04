@@ -1,13 +1,13 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.updategraph.impl;
 
 import io.deephaven.api.agg.Aggregation;
-import io.deephaven.configuration.DataDir;
+import io.deephaven.auth.AuthContext;
 import io.deephaven.engine.context.ExecutionContext;
-import io.deephaven.engine.context.QueryCompiler;
 import io.deephaven.engine.context.QueryCompilerImpl;
+import io.deephaven.engine.context.QueryCompiler;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.rowset.TrackingRowSet;
@@ -17,16 +17,19 @@ import io.deephaven.engine.table.impl.QueryTable;
 import io.deephaven.engine.table.impl.perf.UpdatePerformanceTracker;
 import io.deephaven.engine.table.impl.sources.LongSingleValueSource;
 import io.deephaven.engine.testutil.TstUtils;
+import io.deephaven.engine.updategraph.AbstractNotification;
 import io.deephaven.engine.updategraph.TerminalNotification;
 import io.deephaven.engine.updategraph.UpdateGraph;
 import io.deephaven.engine.util.TableTools;
 import io.deephaven.util.SafeCloseable;
+import io.deephaven.util.QueryConstants;
 import io.deephaven.util.annotations.ReflexiveUse;
-import junit.framework.TestCase;
 import org.apache.commons.lang3.mutable.MutableInt;
+import org.apache.commons.lang3.mutable.MutableLong;
+import org.apache.commons.lang3.mutable.MutableObject;
 import org.junit.*;
 
-import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -34,7 +37,7 @@ import java.util.concurrent.*;
 
 import static io.deephaven.engine.context.TestExecutionContext.OPERATION_INITIALIZATION;
 import static io.deephaven.engine.util.TableTools.*;
-import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.*;
 
 public class TestEventDrivenUpdateGraph {
     EventDrivenUpdateGraph defaultUpdateGraph;
@@ -58,6 +61,7 @@ public class TestEventDrivenUpdateGraph {
         BaseUpdateGraph.removeInstance("TestEDUG");
         BaseUpdateGraph.removeInstance("TestEDUG1");
         BaseUpdateGraph.removeInstance("TestEDUG2");
+        BaseUpdateGraph.removeInstance("TestCycleStartTime");
     }
 
     /**
@@ -105,23 +109,14 @@ public class TestEventDrivenUpdateGraph {
     }
 
     private QueryCompiler compilerForUnitTests() {
-        final Path queryCompilerDir = DataDir.get()
-                .resolve("io.deephaven.engine.updategraph.impl.TestEventDrivenUpdateGraph.compilerForUnitTests");
-
-        return QueryCompilerImpl.create(queryCompilerDir.toFile(), getClass().getClassLoader());
+        return QueryCompilerImpl.create();
     }
 
     @Test
     public void testSimpleAdd() {
         final EventDrivenUpdateGraph eventDrivenUpdateGraph = EventDrivenUpdateGraph.newBuilder("TestEDUG").build();
 
-        final ExecutionContext context = ExecutionContext.newBuilder()
-                .setUpdateGraph(eventDrivenUpdateGraph)
-                .emptyQueryScope()
-                .newQueryLibrary()
-                .setOperationInitializer(OPERATION_INITIALIZATION)
-                .setQueryCompiler(compilerForUnitTests())
-                .build();
+        final ExecutionContext context = makeContext(eventDrivenUpdateGraph);
         try (final SafeCloseable ignored = context.open()) {
             final SourceThatRefreshes sourceThatRefreshes = new SourceThatRefreshes(eventDrivenUpdateGraph);
             final Table updated =
@@ -129,10 +124,10 @@ public class TestEventDrivenUpdateGraph {
 
             int steps = 0;
             do {
-                TestCase.assertEquals(steps, updated.size());
+                assertEquals(steps, updated.size());
                 eventDrivenUpdateGraph.requestRefresh();
             } while (steps++ < 100);
-            TestCase.assertEquals(steps, updated.size());
+            assertEquals(steps, updated.size());
         }
     }
 
@@ -140,13 +135,7 @@ public class TestEventDrivenUpdateGraph {
     public void testSimpleModify() {
         final EventDrivenUpdateGraph eventDrivenUpdateGraph = new EventDrivenUpdateGraph.Builder("TestEDUG").build();
 
-        final ExecutionContext context = ExecutionContext.newBuilder()
-                .setUpdateGraph(eventDrivenUpdateGraph)
-                .emptyQueryScope()
-                .newQueryLibrary()
-                .setOperationInitializer(OPERATION_INITIALIZATION)
-                .setQueryCompiler(compilerForUnitTests())
-                .build();
+        final ExecutionContext context = makeContext(eventDrivenUpdateGraph);
         try (final SafeCloseable ignored = context.open()) {
             final SourceThatModifiesItself modifySource = new SourceThatModifiesItself(eventDrivenUpdateGraph);
             final Table updated =
@@ -156,7 +145,7 @@ public class TestEventDrivenUpdateGraph {
 
             int steps = 0;
             do {
-                TestCase.assertEquals(1, updated.size());
+                assertEquals(1, updated.size());
                 eventDrivenUpdateGraph.requestRefresh();
 
                 TableTools.showWithRowSet(modifySource);
@@ -164,10 +153,21 @@ public class TestEventDrivenUpdateGraph {
                 final TrackingRowSet rowSet = updated.getRowSet();
                 System.out.println("Step = " + steps);
                 final long xv = xcs.getLong(rowSet.firstRowKey());
-                TestCase.assertEquals(2L * (steps + 1), xv);
+                assertEquals(2L * (steps + 1), xv);
             } while (steps++ < 100);
-            TestCase.assertEquals(1, updated.size());
+            assertEquals(1, updated.size());
         }
+    }
+
+    private ExecutionContext makeContext(final EventDrivenUpdateGraph eventDrivenUpdateGraph) {
+        return ExecutionContext.newBuilder()
+                .setUpdateGraph(eventDrivenUpdateGraph)
+                .emptyQueryScope()
+                .newQueryLibrary()
+                .setOperationInitializer(OPERATION_INITIALIZATION)
+                .setQueryCompiler(compilerForUnitTests())
+                .build()
+                .withAuthContext(new AuthContext.Anonymous());
     }
 
     @Test
@@ -223,7 +223,11 @@ public class TestEventDrivenUpdateGraph {
 
     @Test
     public void testUpdatePerformanceTracker() {
-        final Table upt = UpdatePerformanceTracker.getQueryTable();
+        final Table upt;
+        try (final SafeCloseable ignored =
+                ExecutionContext.getContext().withAuthContext(new AuthContext.Anonymous()).open()) {
+            upt = UpdatePerformanceTracker.getQueryTable();
+        }
 
         final EventDrivenUpdateGraph eventDrivenUpdateGraph1 = EventDrivenUpdateGraph.newBuilder("TestEDUG1").build();
         final EventDrivenUpdateGraph eventDrivenUpdateGraph2 = EventDrivenUpdateGraph.newBuilder("TestEDUG2").build();
@@ -256,7 +260,8 @@ public class TestEventDrivenUpdateGraph {
                 .newQueryLibrary()
                 .setQueryCompiler(compilerForUnitTests())
                 .setOperationInitializer(OPERATION_INITIALIZATION)
-                .build();
+                .build()
+                .withAuthContext(new AuthContext.Anonymous());
         try (final SafeCloseable ignored = context.open()) {
             final Table uptAgged = upt.where("!isNull(EntryId)").aggBy(
                     Aggregation.AggSum("UsageNanos", "InvocationCount", "RowsModified"),
@@ -269,14 +274,90 @@ public class TestEventDrivenUpdateGraph {
         }
         TableTools.show(inRange);
 
-        final Table compare =
-                inRange.dropColumns("EntryId", "UsageNanos", "EIUExpectedMillis", "TotalExpectedTime");
+        final Table compare;
+        try (final SafeCloseable ignored2 = context.open()) {
+            compare = inRange.dropColumns("EntryId", "UsageNanos", "EIUExpectedMillis", "TotalExpectedTime");
+        }
         TableTools.show(compare);
 
         final Table expect = TableTools.newTable(stringCol("UpdateGraph", "TestEDUG1", "TestEDUG2"),
                 longCol("InvocationCount", count1, count2),
                 longCol("RowsModified", count1, count2), booleanCol("InRange", true, true));
         TstUtils.assertTableEquals(expect, compare);
+    }
+
+    @Test
+    public void testCycleStartTime() throws InterruptedException {
+        final EventDrivenUpdateGraph eventDrivenUpdateGraph =
+                EventDrivenUpdateGraph.newBuilder("TestCycleStartTime").build();
+
+        // Before any cycle has been executed, the sentinel values should be returned
+        assertEquals(QueryConstants.NULL_LONG, eventDrivenUpdateGraph.cycleStartNanoTime());
+        assertNull(eventDrivenUpdateGraph.cycleStartTime());
+
+        // We will capture the cycle start times observed from a regular notification, a terminal notification,
+        // and the main thread after the cycle completes.
+        final MutableLong normalNotificationNanos = new MutableLong();
+        final MutableObject<Instant> normalNotificationInstant = new MutableObject<>();
+        final MutableLong terminalNotificationNanos = new MutableLong();
+        final MutableObject<Instant> terminalNotificationInstant = new MutableObject<>();
+
+        // Add an update source that enqueues a regular (non-terminal) notification
+        final Runnable source = () -> eventDrivenUpdateGraph.addNotification(new AbstractNotification(false) {
+            @Override
+            public boolean canExecute(final long step) {
+                return true;
+            }
+
+            @Override
+            public void run() {
+                normalNotificationNanos.setValue(eventDrivenUpdateGraph.cycleStartNanoTime());
+                normalNotificationInstant.setValue(eventDrivenUpdateGraph.cycleStartTime());
+            }
+        });
+        eventDrivenUpdateGraph.addSource(source);
+
+        // Add a terminal notification that captures the cycle start times
+        eventDrivenUpdateGraph.addNotification(new TerminalNotification() {
+            @Override
+            public void run() {
+                terminalNotificationNanos.setValue(eventDrivenUpdateGraph.cycleStartNanoTime());
+                terminalNotificationInstant.setValue(eventDrivenUpdateGraph.cycleStartTime());
+            }
+        });
+
+        // Capture bounds around the cycle
+        final long beforeNanos = System.nanoTime();
+        final Instant beforeInstant = Instant.now();
+
+        // Sleep briefly so that the cycle start times are distinguishable from the bounds
+        Thread.sleep(1);
+
+        eventDrivenUpdateGraph.requestRefresh();
+
+        Thread.sleep(1);
+
+        final long afterNanos = System.nanoTime();
+        final Instant afterInstant = Instant.now();
+
+        // Verify from the main thread after the cycle that values are within bounds
+        final long mainThreadNanos = eventDrivenUpdateGraph.cycleStartNanoTime();
+        final Instant mainThreadInstant = eventDrivenUpdateGraph.cycleStartTime();
+
+        assertTrue("main thread nanoTime should be >= beforeNanos",
+                mainThreadNanos >= beforeNanos);
+        assertTrue("main thread nanoTime should be <= afterNanos",
+                mainThreadNanos <= afterNanos);
+        assertTrue("main thread instant should not be before beforeInstant",
+                !mainThreadInstant.isBefore(beforeInstant));
+        assertTrue("main thread instant should not be after afterInstant",
+                !mainThreadInstant.isAfter(afterInstant));
+
+        // All three observers should see the same values (set once per cycle)
+        assertEquals(mainThreadNanos, normalNotificationNanos.longValue());
+        assertEquals(mainThreadNanos, terminalNotificationNanos.longValue());
+        assertEquals(mainThreadInstant, normalNotificationInstant.get());
+        assertEquals(mainThreadInstant, terminalNotificationInstant.get());
     }
 
     @ReflexiveUse(referrers = "TestEventDrivenUpdateGraph")
@@ -296,13 +377,7 @@ public class TestEventDrivenUpdateGraph {
 
     private Object doWork(final EventDrivenUpdateGraph eventDrivenUpdateGraph, final int durationMillis,
             final int steps) {
-        final ExecutionContext context = ExecutionContext.newBuilder()
-                .setUpdateGraph(eventDrivenUpdateGraph)
-                .emptyQueryScope()
-                .newQueryLibrary()
-                .setQueryCompiler(compilerForUnitTests())
-                .setOperationInitializer(OPERATION_INITIALIZATION)
-                .build();
+        final ExecutionContext context = makeContext(eventDrivenUpdateGraph);
         try (final SafeCloseable ignored = context.open()) {
             final SourceThatModifiesItself modifySource = new SourceThatModifiesItself(eventDrivenUpdateGraph);
             final Table updated =
@@ -311,10 +386,10 @@ public class TestEventDrivenUpdateGraph {
 
             int step = 0;
             do {
-                TestCase.assertEquals(1, updated.size());
+                assertEquals(1, updated.size());
                 eventDrivenUpdateGraph.requestRefresh();
             } while (++step < steps);
-            TestCase.assertEquals(1, updated.size());
+            assertEquals(1, updated.size());
 
             // so that we do not lose the reference
             return updated;

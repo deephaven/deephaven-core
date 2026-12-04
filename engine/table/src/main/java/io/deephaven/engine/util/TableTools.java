@@ -1,8 +1,9 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.util;
 
+import io.deephaven.api.util.NameValidator;
 import io.deephaven.base.ClassUtil;
 import io.deephaven.base.Pair;
 import io.deephaven.base.clock.Clock;
@@ -671,6 +672,11 @@ public class TableTools {
             {
                 setFlat();
             }
+
+            @Override
+            public String getDescription() {
+                return "emptyTable(" + size + ")";
+            }
         };
     }
 
@@ -693,7 +699,8 @@ public class TableTools {
     /**
      * Creates a new Table.
      *
-     * @param size the number of rows to allocate
+     * @param size the number of rows in the new table; the table reads each column source at row keys 0 through
+     *        {@code size - 1} without copying
      * @param names a List of column names
      * @param columnSources a List of the ColumnSource(s)
      * @return a Deephaven Table
@@ -706,13 +713,15 @@ public class TableTools {
     /**
      * Creates a new Table.
      *
-     * @param size the number of rows to allocate
+     * @param size the number of rows in the new table; the table reads each column source at row keys 0 through
+     *        {@code size - 1} without copying
      * @param columns a Map of column names and ColumnSources
      * @return a Deephaven Table
      */
     public static Table newTable(long size, Map<String, ColumnSource<?>> columns) {
         for (final Map.Entry<String, ColumnSource<?>> entry : columns.entrySet()) {
             final String columnName = entry.getKey();
+            NameValidator.validateColumnName(columnName);
             if (entry.getValue() == null) {
                 throw new ArgumentException("Column source for " + columnName + " is null");
             }
@@ -731,12 +740,8 @@ public class TableTools {
      * @return an empty Deephaven Table
      */
     public static Table newTable(TableDefinition definition) {
-        Map<String, ColumnSource<?>> columns = new LinkedHashMap<>();
-        for (ColumnDefinition<?> columnDefinition : definition.getColumns()) {
-            columns.put(columnDefinition.getName(), NullValueColumnSource.getInstance(
-                    columnDefinition.getDataType(), columnDefinition.getComponentType()));
-        }
-        return new QueryTable(definition, RowSetFactory.empty().toTracking(), columns) {
+        return new QueryTable(definition, RowSetFactory.empty().toTracking(),
+                NullValueColumnSource.createColumnSourceMap(definition)) {
             {
                 setFlat();
             }
@@ -758,10 +763,29 @@ public class TableTools {
         return queryTable;
     }
 
+    /**
+     * Creates a new in-memory table from {@code columnHolders} with the given definition. The definition must have the
+     * same column names, types, and order as the holders; it is not validated.
+     *
+     * @param definition the TableDefinition (column names and properties) to use for the new table
+     * @param columnHolders a list of ColumnHolders from which to create the table; all must have the same number of
+     *        rows
+     * @return a Deephaven Table
+     */
     public static Table newTable(TableDefinition definition, ColumnHolder<?>... columnHolders) {
         return newTable(definition, null, columnHolders);
     }
 
+    /**
+     * Creates a new in-memory table from {@code columnHolders} with the given definition and initial attributes. The
+     * definition must have the same column names, types, and order as the holders; it is not validated.
+     *
+     * @param definition the TableDefinition (column names and properties) to use for the new table
+     * @param attributes initial table attributes, or {@code null}
+     * @param columnHolders a list of ColumnHolders from which to create the table; all must have the same number of
+     *        rows
+     * @return a Deephaven Table
+     */
     public static Table newTable(TableDefinition definition, @Nullable Map<String, Object> attributes,
             ColumnHolder<?>... columnHolders) {
         checkSizes(columnHolders);
@@ -1071,6 +1095,10 @@ public class TableTools {
                     .getTablesToMerge(Arrays.stream(tables), tables.length);
             if (tablesToMerge == null || tablesToMerge.isEmpty()) {
                 throw new IllegalArgumentException("No non-null tables provided to merge");
+            }
+            if (tablesToMerge.size() == 1) {
+                // A single table is its own merge; coalesce manages it with the enclosing scope when refreshing.
+                return tablesToMerge.get(0).coalesce();
             }
             return PartitionedTableFactory.ofTables(tablesToMerge.toArray(ZERO_LENGTH_TABLE_ARRAY)).merge();
         });

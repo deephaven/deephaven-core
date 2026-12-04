@@ -1,9 +1,11 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl;
 
 import io.deephaven.base.Pair;
+import io.deephaven.base.testing.JMockRule.Expectations;
+import io.deephaven.base.testing.JMockRule;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.liveness.LiveSupplier;
@@ -11,10 +13,12 @@ import io.deephaven.engine.liveness.ReferenceCountedLivenessNode;
 import io.deephaven.engine.rowset.*;
 import io.deephaven.engine.table.*;
 import io.deephaven.engine.table.impl.perf.PerformanceEntry;
+import io.deephaven.engine.table.impl.sources.regioned.RegionedTableComponentFactoryImpl;
 import io.deephaven.engine.table.vectors.ColumnVectors;
 import io.deephaven.engine.testutil.ControlledUpdateGraph;
 import io.deephaven.engine.testutil.TestErrorNotification;
 import io.deephaven.engine.testutil.TestNotification;
+import io.deephaven.engine.testutil.locations.TableBackedTableLocationProvider;
 import io.deephaven.engine.testutil.testcase.RefreshingTableTestCase;
 import io.deephaven.engine.table.impl.locations.*;
 import io.deephaven.engine.table.impl.locations.impl.SimpleTableLocationKey;
@@ -24,6 +28,7 @@ import io.deephaven.chunk.attributes.Values;
 import io.deephaven.chunk.ChunkType;
 import io.deephaven.chunk.WritableChunk;
 import io.deephaven.chunk.WritableIntChunk;
+import io.deephaven.engine.util.TableTools;
 import io.deephaven.qst.column.Column;
 import io.deephaven.util.type.ArrayTypeUtils;
 import io.deephaven.vector.ObjectVector;
@@ -32,6 +37,7 @@ import org.jmock.api.Invocation;
 import org.jmock.lib.action.CustomAction;
 import org.junit.After;
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
 
 import javax.annotation.OverridingMethodsMustInvokeSuper;
@@ -41,13 +47,18 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 import static io.deephaven.engine.testutil.TstUtils.assertRowSetEquals;
-import static org.junit.Assert.assertArrayEquals;
+import static io.deephaven.engine.testutil.TstUtils.assertTableEquals;
+import static io.deephaven.engine.util.TableTools.intCol;
+import static org.junit.Assert.*;
 
 /**
  * Tests for {@link PartitionAwareSourceTable}.
  */
-@SuppressWarnings({"AutoBoxing", "JUnit4AnnotatedMethodInJUnit3TestCase", "AnonymousInnerClassMayBeStatic"})
+@SuppressWarnings({"AutoBoxing", "AnonymousInnerClassMayBeStatic"})
 public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
+
+    @Rule
+    public final JMockRule jmock = new JMockRule();
 
     private static class TestKeySupplier extends ReferenceCountedLivenessNode
             implements LiveSupplier<ImmutableTableLocationKey> {
@@ -125,11 +136,11 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
     @Override
     public void setUp() throws Exception {
         super.setUp();
-        componentFactory = mock(SourceTableComponentFactory.class);
-        columnSourceManager = mock(ColumnSourceManager.class);
+        componentFactory = jmock.mock(SourceTableComponentFactory.class);
+        columnSourceManager = jmock.mock(ColumnSourceManager.class);
         columnSources = TABLE_DEFINITION.getColumnStream().map(cd -> {
-            final ColumnSource<?> mocked = mock(ColumnSource.class, cd.getName());
-            checking(new Expectations() {
+            final ColumnSource<?> mocked = jmock.mock(ColumnSource.class, cd.getName());
+            jmock.checking(new Expectations() {
                 {
                     allowing(mocked).getType();
                     will(returnValue(cd.getDataType()));
@@ -137,12 +148,14 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
                     will(returnValue(cd.getComponentType()));
                     allowing(mocked).getChunkType();
                     will(returnValue(ChunkType.fromElementType(cd.getDataType())));
+                    allowing(mocked).isStateless();
+                    will(returnValue(true));
                 }
             });
             return mocked;
         }).toArray(ColumnSource[]::new);
-        locationProvider = mock(TableLocationProvider.class);
-        checking(new Expectations() {
+        locationProvider = jmock.mock(TableLocationProvider.class);
+        jmock.checking(new Expectations() {
             {
                 allowing(locationProvider).getUpdateMode();
                 will(returnValue(TableUpdateMode.ADD_REMOVE));
@@ -158,14 +171,14 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
             return new SimpleTableLocationKey(partitions);
         }).toArray(ImmutableTableLocationKey[]::new);
         tableLocations = new TableLocation[] {
-                mock(TableLocation.class, "TL0"),
-                mock(TableLocation.class, "TL1"),
-                mock(TableLocation.class, "TL2"),
-                mock(TableLocation.class, "TL3"),
-                mock(TableLocation.class, "TL4"),
-                mock(TableLocation.class, "TL5")
+                jmock.mock(TableLocation.class, "TL0"),
+                jmock.mock(TableLocation.class, "TL1"),
+                jmock.mock(TableLocation.class, "TL2"),
+                jmock.mock(TableLocation.class, "TL3"),
+                jmock.mock(TableLocation.class, "TL4"),
+                jmock.mock(TableLocation.class, "TL5")
         };
-        checking(new Expectations() {
+        jmock.checking(new Expectations() {
             {
                 allowing(locationProvider).supportsSubscriptions();
                 will(returnValue(true));
@@ -180,12 +193,13 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
                 }
             }
         });
-        listener = mock(TableUpdateListener.class);
+        listener = jmock.mock(TableUpdateListener.class);
 
-        checking(new Expectations() {
+        jmock.checking(new Expectations() {
             {
-                oneOf(componentFactory).createColumnSourceManager(with(true), with(ColumnToCodecMappings.EMPTY),
-                        with(equal(TABLE_DEFINITION.getColumns())));
+                oneOf(componentFactory).createColumnSourceManager(with(true), with(true),
+                        with(ColumnToCodecMappings.EMPTY),
+                        with(equal(TABLE_DEFINITION)));
                 will(returnValue(columnSourceManager));
                 allowing(columnSourceManager).tryRetainReference();
                 will(returnValue(true));
@@ -203,7 +217,7 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
 
         SUT = new PartitionAwareSourceTable(TABLE_DEFINITION, "", componentFactory, locationProvider,
                 ExecutionContext.getContext().getUpdateGraph());
-        assertIsSatisfied();
+        jmock.assertIsSatisfied();
     }
 
     @After
@@ -221,7 +235,7 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
     }
 
     private void allowLivenessRelease() {
-        checking(new Expectations() {
+        jmock.checking(new Expectations() {
             {
                 allowing(locationProvider).supportsSubscriptions();
                 allowing(locationProvider).unsubscribe(with(any(TableLocationProvider.Listener.class)));
@@ -304,7 +318,7 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
                 RowSetFactory.fromRange(expectedRowSet.lastRowKey() + 1,
                         expectedRowSet.lastRowKey() + INDEX_INCREMENT).toTracking();
 
-        checking(new Expectations() {
+        jmock.checking(new Expectations() {
             {
                 oneOf(locationProvider).subscribe(with(any(TableLocationProvider.Listener.class)));
                 will(new CustomAction("Supply locations") {
@@ -326,7 +340,7 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
                 }
             }
         });
-        expectPassFilters.forEach(tl -> checking(new Expectations() {
+        expectPassFilters.forEach(tl -> jmock.checking(new Expectations() {
             {
                 oneOf(columnSourceManager).addLocation(tl);
             }
@@ -352,7 +366,7 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
                     throw exception;
                 }
             }
-            assertIsSatisfied();
+            jmock.assertIsSatisfied();
             assertRowSetEquals(expectedRowSet, SUT.getRowSet());
             if (ciType == ConcurrentInstantiationType.UpdatingClosed) {
                 ExecutionContext.getContext().getUpdateGraph().<ControlledUpdateGraph>cast()
@@ -379,12 +393,12 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
         final RowSet toAdd =
                 RowSetFactory.fromRange(expectedRowSet.lastRowKey() + 1,
                         expectedRowSet.lastRowKey() + INDEX_INCREMENT);
-        checking(new Expectations() {
+        jmock.checking(new Expectations() {
             {
                 oneOf(columnSourceManager).refresh();
                 will(returnValue(new TableUpdateImpl(toAdd.copy(), RowSetFactory.empty(), RowSetFactory.empty(),
                         RowSetShiftData.EMPTY, ModifiedColumnSet.ALL)));
-                checking(new Expectations() {
+                jmock.checking(new Expectations() {
                     {
                         oneOf(listener).getNotification(with(any(TableUpdateImpl.class)));
                         will(new CustomAction("check added") {
@@ -413,14 +427,14 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
         } finally {
             ExecutionContext.getContext().getUpdateGraph().<ControlledUpdateGraph>cast().completeCycleForUnitTests();
         }
-        assertIsSatisfied();
+        jmock.assertIsSatisfied();
         notification.assertInvoked();
         expectedRowSet.insert(toAdd);
         assertRowSetEquals(expectedRowSet, SUT.getRowSet());
     }
 
     private void doRefreshUnchangedCheck() {
-        checking(new Expectations() {
+        jmock.checking(new Expectations() {
             {
                 oneOf(columnSourceManager).refresh();
                 will(returnValue(
@@ -432,7 +446,7 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
         notification.reset();
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         updateGraph.runWithinUnitTestCycle(SUT::refresh);
-        assertIsSatisfied();
+        jmock.assertIsSatisfied();
         notification.assertNotInvoked();
 
         assertRowSetEquals(expectedRowSet, SUT.getRowSet());
@@ -440,7 +454,7 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
 
     private void doRefreshExceptionCheck() {
         final TableDataException exception = new TableDataException("test");
-        checking(new Expectations() {
+        jmock.checking(new Expectations() {
             {
                 oneOf(columnSourceManager).refresh();
                 will(throwException(exception));
@@ -465,7 +479,7 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
             SUT.refresh();
             updateGraph.markSourcesRefreshedForUnitTests();
         }, false);
-        assertIsSatisfied();
+        jmock.assertIsSatisfied();
         errorNotification.assertInvoked();
 
         assertRowSetEquals(expectedRowSet, SUT.getRowSet());
@@ -476,7 +490,7 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
         Arrays.stream(tableLocationKeys).map(TestKeySupplier::new)
                 .forEach(subscriptionBuffer::handleTableLocationKeyAdded);
 
-        expectPassFilters.forEach(tl -> checking(new Expectations() {
+        expectPassFilters.forEach(tl -> jmock.checking(new Expectations() {
             {
                 oneOf(columnSourceManager).addLocation(tl);
             }
@@ -498,13 +512,18 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
                 CHARACTER_COLUMN_DEFINITION,
                 INTEGER_COLUMN_DEFINITION,
                 DOUBLE_COLUMN_DEFINITION);
+        final TableDefinition includedTableDefinition1 = TableDefinition.of(includedColumns1);
 
         final Map<Class, ColumnSource> dataTypeToColumnSource = new HashMap<>();
         includedColumns1.forEach((final ColumnDefinition columnDefinition) -> {
             final ColumnSource columnSource =
-                    mock(ColumnSource.class, "_CS_" + columnDefinition.getDataType().getSimpleName());
+                    jmock.mock(ColumnSource.class, "_CS_" + columnDefinition.getDataType().getSimpleName());
             dataTypeToColumnSource.put(columnDefinition.getDataType(), columnSource);
-            checking(new Expectations() {
+            final ChunkSource.FillContext mockFillContext =
+                    jmock.mock(ChunkSource.FillContext.class, "_FC_" + columnDefinition.getDataType().getSimpleName());
+            final ChunkSource.GetContext mockGetContext =
+                    jmock.mock(ChunkSource.GetContext.class, "_GC_" + columnDefinition.getDataType().getSimpleName());
+            jmock.checking(new Expectations() {
                 {
                     allowing(columnSource).getType();
                     will(returnValue(columnDefinition.getDataType()));
@@ -512,24 +531,31 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
                     will(returnValue(columnDefinition.getComponentType()));
                     allowing(columnSource).isStateless();
                     will(returnValue(true));
+                    allowing(columnSource).makeFillContext(0);
+                    will(returnValue(mockFillContext));
+                    allowing(columnSource).makeGetContext(0);
+                    will(returnValue(mockGetContext));
+                    allowing(mockFillContext).close();
+                    allowing(mockGetContext).close();
                 }
             });
         });
 
         // Test 1: Drop a column
         // Setup the table
-        checking(new Expectations() {
+        jmock.checking(new Expectations() {
             {
-                oneOf(componentFactory).createColumnSourceManager(with(true), with(ColumnToCodecMappings.EMPTY),
-                        with(equal(includedColumns1)));
+                oneOf(componentFactory).createColumnSourceManager(with(true), with(true),
+                        with(ColumnToCodecMappings.EMPTY),
+                        with(equal(includedTableDefinition1)));
                 will(returnValue(columnSourceManager));
             }
         });
         final Table dropColumnsResult1 = SUT.dropColumns(BOOLEAN_COLUMN_DEFINITION.getName());
-        assertIsSatisfied();
+        jmock.assertIsSatisfied();
         assertTrue(dropColumnsResult1 instanceof PartitionAwareSourceTable);
         // Force a coalesce and make sure it has the right columns
-        checking(new Expectations() {
+        jmock.checking(new Expectations() {
             {
                 oneOf(locationProvider).subscribe(with(any(TableLocationProvider.Listener.class)));
                 will(new CustomAction("Supply no locations") {
@@ -548,7 +574,7 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
             }
         });
         assertEquals(NUM_COLUMNS - 1, dropColumnsResult1.getColumnSources().size());
-        assertIsSatisfied();
+        jmock.assertIsSatisfied();
         assertNotNull(dropColumnsResult1.getColumnSource(CHARACTER_COLUMN_DEFINITION.getName()));
         assertNotNull(dropColumnsResult1.getColumnSource(INTEGER_COLUMN_DEFINITION.getName()));
         assertNotNull(dropColumnsResult1.getColumnSource(DOUBLE_COLUMN_DEFINITION.getName()));
@@ -559,18 +585,20 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
                 PARTITIONING_COLUMN_DEFINITION,
                 INTEGER_COLUMN_DEFINITION,
                 DOUBLE_COLUMN_DEFINITION);
-        checking(new Expectations() {
+        final TableDefinition includedTableDefinition2 = TableDefinition.of(includedColumns2);
+        jmock.checking(new Expectations() {
             {
-                oneOf(componentFactory).createColumnSourceManager(with(true), with(ColumnToCodecMappings.EMPTY),
-                        with(equal(includedColumns2)));
+                oneOf(componentFactory).createColumnSourceManager(with(true), with(true),
+                        with(ColumnToCodecMappings.EMPTY),
+                        with(equal(includedTableDefinition2)));
                 will(returnValue(columnSourceManager));
             }
         });
         final Table dropColumnsResult2 = dropColumnsResult1.dropColumns(CHARACTER_COLUMN_DEFINITION.getName());
-        assertIsSatisfied();
+        jmock.assertIsSatisfied();
         assertTrue(dropColumnsResult2 instanceof PartitionAwareSourceTable);
         // Force a coalesce and make sure it has the right columns
-        checking(new Expectations() {
+        jmock.checking(new Expectations() {
             {
                 oneOf(locationProvider).subscribe(with(any(TableLocationProvider.Listener.class)));
                 will(new CustomAction("Supply no locations") {
@@ -589,18 +617,18 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
             }
         });
         assertEquals(NUM_COLUMNS - 2, dropColumnsResult2.getColumnSources().size());
-        assertIsSatisfied();
+        jmock.assertIsSatisfied();
         assertNotNull(dropColumnsResult2.getColumnSource(INTEGER_COLUMN_DEFINITION.getName()));
         assertNotNull(dropColumnsResult2.getColumnSource(DOUBLE_COLUMN_DEFINITION.getName()));
 
         // Test 3: Rename a column
         // Nothing to setup for the table - the rename is deferred
         final Table renameColumnsResult1 = dropColumnsResult2.renameColumns("A=" + INTEGER_COLUMN_DEFINITION.getName());
-        assertIsSatisfied();
+        jmock.assertIsSatisfied();
         assertTrue(renameColumnsResult1 instanceof DeferredViewTable);
         // This will not force a coalesce, as dropColumnsResult2 is already coalesced.
         assertEquals(NUM_COLUMNS - 2, renameColumnsResult1.getColumnSources().size());
-        assertIsSatisfied();
+        jmock.assertIsSatisfied();
         assertNotNull(renameColumnsResult1.getColumnSource("A"));
         assertNotNull(renameColumnsResult1.getColumnSource(DOUBLE_COLUMN_DEFINITION.getName()));
 
@@ -609,18 +637,20 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
         final List<ColumnDefinition<?>> includedColumns3 = List.of(
                 INTEGER_COLUMN_DEFINITION,
                 PARTITIONING_COLUMN_DEFINITION);
-        checking(new Expectations() {
+        final TableDefinition includedTableDefinition3 = TableDefinition.of(includedColumns3);
+        jmock.checking(new Expectations() {
             {
-                oneOf(componentFactory).createColumnSourceManager(with(true), with(ColumnToCodecMappings.EMPTY),
-                        with(equal(includedColumns3)));
+                oneOf(componentFactory).createColumnSourceManager(with(true), with(true),
+                        with(ColumnToCodecMappings.EMPTY),
+                        with(equal(includedTableDefinition3)));
                 will(returnValue(columnSourceManager));
             }
         });
         final Table viewResult1 = dropColumnsResult2.view(INTEGER_COLUMN_DEFINITION.getName());
-        assertIsSatisfied();
+        jmock.assertIsSatisfied();
         assertTrue(viewResult1 instanceof DeferredViewTable);
         // Force a coalesce and make sure it has the right columns
-        checking(new Expectations() {
+        jmock.checking(new Expectations() {
             {
                 oneOf(locationProvider).subscribe(with(any(TableLocationProvider.Listener.class)));
                 will(new CustomAction("Supply no locations") {
@@ -639,7 +669,7 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
             }
         });
         assertEquals(NUM_COLUMNS - 4, viewResult1.getColumnSources().size());
-        assertIsSatisfied();
+        jmock.assertIsSatisfied();
         assertNotNull(viewResult1.getColumnSource(INTEGER_COLUMN_DEFINITION.getName()));
 
         // Test 5: Add a new derived column on
@@ -650,19 +680,19 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
         assertEquals(NUM_COLUMNS - 3, viewResult2.getColumnSources().size());
         assertNotNull(viewResult2.getColumnSource(INTEGER_COLUMN_DEFINITION.getName()));
         assertNotNull(viewResult2.getColumnSource("SizeSquared"));
-        assertIsSatisfied();
+        jmock.assertIsSatisfied();
 
         final Table viewResult3 = viewResult2.view("Result=SizeSquared");
         assertTrue(viewResult3 instanceof DeferredViewTable);
         assertEquals(NUM_COLUMNS - 4, viewResult3.getColumnSources().size());
         assertNotNull(viewResult3.getColumnSource("Result"));
-        assertIsSatisfied();
+        jmock.assertIsSatisfied();
 
         final Table viewResult4 = viewResult2.view("SizeSquared");
         assertTrue(viewResult4 instanceof DeferredViewTable);
         assertEquals(NUM_COLUMNS - 4, viewResult4.getColumnSources().size());
         assertNotNull(viewResult4.getColumnSource("SizeSquared"));
-        assertIsSatisfied();
+        jmock.assertIsSatisfied();
     }
 
     @Test
@@ -671,7 +701,7 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
         final String[] expectedDistinctDates =
                 IntStream.of(1, 3, 5).mapToObj(li -> COLUMN_PARTITIONS[li]).distinct().toArray(String[]::new);
         doInitializeCheck(locationKeysSlice(1, 3, 5), passedLocations, false, true);
-        checking(new Expectations() {
+        jmock.checking(new Expectations() {
             {
                 oneOf(columnSourceManager).locationTable();
                 will(returnValue(TableFactory.newTable(
@@ -680,7 +710,7 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
             }
         });
         final Table result = SUT.selectDistinct(PARTITIONING_COLUMN_DEFINITION.getName());
-        assertIsSatisfied();
+        jmock.assertIsSatisfied();
         final String columnName = PARTITIONING_COLUMN_DEFINITION.getName();
         final ObjectVector<String> distinctDatesVector = ColumnVectors.ofObject(result, columnName, String.class);
         assertEquals(expectedDistinctDates.length, distinctDatesVector.size());
@@ -691,8 +721,44 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
     }
 
     @Test
+    public void testSelectDistinctRefreshLocations() {
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        final TableBackedTableLocationProvider tlp = new TableBackedTableLocationProvider(
+                updateGraph,
+                true,
+                TableUpdateMode.APPEND_ONLY,
+                TableUpdateMode.APPEND_ONLY);
+        final Table singleLocationTable = TableTools.emptyTable(1000).update("AA=ii");
+        final PartitionAwareSourceTable past = new PartitionAwareSourceTable(
+                TableDefinition.of(
+                        ColumnDefinition.ofInt("PI").withPartitioning(),
+                        ColumnDefinition.ofLong("AA")),
+                "TestTable",
+                RegionedTableComponentFactoryImpl.INSTANCE,
+                tlp,
+                updateGraph);
+        tlp.add(singleLocationTable, Map.of("PI", 0));
+        final Table sd = past.selectDistinct("PI");
+        assertTableEquals(TableTools.newTable(intCol("PI", 0)), sd);
+
+        tlp.add(singleLocationTable, Map.of("PI", 1));
+
+        updateGraph.startCycleForUnitTests(false);
+        try {
+            updateGraph.refreshUpdateSourceForUnitTests(past::refresh);
+            updateGraph.markSourcesRefreshedForUnitTests();
+        } finally {
+            updateGraph.completeCycleForUnitTests();
+        }
+
+        assertFalse(past.isFailed());
+
+        assertTableEquals(TableTools.newTable(intCol("PI", 0, 1)), sd);
+    }
+
+    @Test
     public void testSelectDistinctOther() {
-        checking(new org.jmock.Expectations() {
+        jmock.checking(new org.jmock.Expectations() {
             {
                 oneOf(locationProvider).subscribe(with(any(TableLocationSubscriptionBuffer.class)));
                 // noinspection resource
@@ -710,15 +776,15 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
     @Test
     public void testWhereDate() {
         doInitializeCheck(locationKeysSlice(0, 2, 5), makePassingLocations(0, 2, 5), false, false);
-        checking(new Expectations() {
+        jmock.checking(new Expectations() {
             {
-                oneOf(componentFactory).createColumnSourceManager(true, ColumnToCodecMappings.EMPTY,
-                        TABLE_DEFINITION.getColumns());
+                oneOf(componentFactory).createColumnSourceManager(true, true, ColumnToCodecMappings.EMPTY,
+                        TABLE_DEFINITION);
                 will(returnValue(columnSourceManager));
             }
         });
         assertRowSetEquals(expectedRowSet, SUT.where(PARTITIONING_COLUMN_DEFINITION.getName() + "=`D0`").getRowSet());
-        assertIsSatisfied();
+        jmock.assertIsSatisfied();
     }
 
     private static class DummyContext implements ColumnSource.GetContext, ColumnSource.FillContext {
@@ -738,7 +804,7 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
     @Test
     public void testWhereSize() {
         doInitializeCheck(locationKeysSlice(1, 3), makePassingLocations(1, 3), false, true);
-        checking(new Expectations() {
+        jmock.checking(new Expectations() {
             {
                 allowing(columnSources[3]).getInt(with(any(long.class)));
                 will(returnValue(1));
@@ -765,16 +831,16 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
         });
         assertRowSetEquals(expectedRowSet, SUT.where(INTEGER_COLUMN_DEFINITION.getName() + ">0")
                 .where(ArrayTypeUtils.EMPTY_STRING_ARRAY).getRowSet());
-        assertIsSatisfied();
+        jmock.assertIsSatisfied();
     }
 
     @Test
     public void testWhereDateSize() {
         doInitializeCheck(tableLocationKeys, makePassingLocations(0, 2, 5), false, false);
-        checking(new Expectations() {
+        jmock.checking(new Expectations() {
             {
-                oneOf(componentFactory).createColumnSourceManager(true, ColumnToCodecMappings.EMPTY,
-                        TABLE_DEFINITION.getColumns());
+                oneOf(componentFactory).createColumnSourceManager(true, true, ColumnToCodecMappings.EMPTY,
+                        TABLE_DEFINITION);
                 will(returnValue(columnSourceManager));
                 allowing(columnSources[3]).getInt(with(any(long.class)));
                 will(returnValue(1));
@@ -802,6 +868,6 @@ public class TestPartitionAwareSourceTable extends RefreshingTableTestCase {
         assertRowSetEquals(expectedRowSet, SUT
                 .where(PARTITIONING_COLUMN_DEFINITION.getName() + "=`D0`", INTEGER_COLUMN_DEFINITION.getName() + ">0")
                 .getRowSet());
-        assertIsSatisfied();
+        jmock.assertIsSatisfied();
     }
 }

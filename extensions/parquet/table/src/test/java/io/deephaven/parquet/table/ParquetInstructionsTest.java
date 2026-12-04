@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.parquet.table;
 
@@ -8,12 +8,53 @@ import io.deephaven.engine.table.TableDefinition;
 import io.deephaven.engine.table.impl.locations.TableKey;
 import io.deephaven.parquet.table.location.ParquetColumnResolver;
 import io.deephaven.parquet.table.location.ParquetTableLocationKey;
+import io.deephaven.parquet.table.metadata.RowGroupInfo;
 import org.junit.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.failBecauseExceptionWasNotThrown;
 
 public class ParquetInstructionsTest {
+
+    /** A builder copied from instructions owns its column instructions: changing them leaves the source unchanged. */
+    @Test
+    public void builderCopyLeavesSourceUnchanged() {
+        final ParquetInstructions source = ParquetInstructions.builder()
+                .addColumnNameMapping("pc", "C")
+                .addColumnCodec("C", "io.deephaven.util.codec.BigDecimalCodec", "20,1")
+                .build();
+        final ParquetInstructions copy = new ParquetInstructions.Builder(source)
+                .addColumnCodec("C", null)
+                .build();
+        assertThat(source.getCodecName("C")).isEqualTo("io.deephaven.util.codec.BigDecimalCodec");
+        assertThat(source.getCodecArgs("C")).isEqualTo("20,1");
+        assertThat(copy.getCodecName("C")).isNull();
+        assertThat(copy.getCodecArgs("C")).isNull();
+        // The copy keeps the column's mapping in both directions
+        assertThat(copy.getParquetColumnNameFromColumnNameOrDefault("C")).isEqualTo("pc");
+        assertThat(copy.getColumnNameFromParquetColumnName("pc")).isEqualTo("C");
+    }
+
+    @Test
+    public void removeColumnInstructions() {
+        final ParquetInstructions source = ParquetInstructions.builder()
+                .addColumnNameMapping("pc", "C")
+                .addColumnCodec("C", "io.deephaven.util.codec.BigDecimalCodec", "20,1")
+                .setUnsignedLongTarget("C", ParquetInstructions.UnsignedLongTarget.LONG)
+                .addColumnCodec("D", "io.deephaven.util.codec.BigDecimalCodec", "20,4")
+                .build();
+        final ParquetInstructions removed = new ParquetInstructions.Builder(source)
+                .removeColumnInstructions("C")
+                .build();
+        assertThat(removed.getParquetColumnNameFromColumnNameOrDefault("C")).isEqualTo("C");
+        assertThat(removed.getColumnNameFromParquetColumnName("pc")).isNull();
+        assertThat(removed.getCodecName("C")).isNull();
+        assertThat(removed.getUnsignedLongTarget("C")).isEmpty();
+        assertThat(removed.getCodecArgs("D")).isEqualTo("20,4");
+        assertThat(source.getParquetColumnNameFromColumnNameOrDefault("C")).isEqualTo("pc");
+        assertThat(source.getColumnNameFromParquetColumnName("pc")).isEqualTo("C");
+        assertThat(source.getCodecName("C")).isEqualTo("io.deephaven.util.codec.BigDecimalCodec");
+    }
 
     @Test
     public void empty() {
@@ -32,6 +73,7 @@ public class ParquetInstructionsTest {
         assertThat(ParquetInstructions.EMPTY.getFileLayout()).isEmpty();
         assertThat(ParquetInstructions.EMPTY.getTableDefinition()).isEmpty();
         assertThat(ParquetInstructions.EMPTY.getIndexColumns()).isEmpty();
+        assertThat(ParquetInstructions.EMPTY.getRowGroupInfo().equals(RowGroupInfo.singleGroup())).isTrue();
         assertThat(ParquetInstructions.EMPTY.getColumnResolverFactory()).isEmpty();
         assertThat(ParquetInstructions.EMPTY.baseNameForPartitionedParquetData()).isEqualTo("{uuid}");
     }

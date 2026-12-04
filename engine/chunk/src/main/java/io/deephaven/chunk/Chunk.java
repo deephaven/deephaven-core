@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.chunk;
 
@@ -113,6 +113,13 @@ public interface Chunk<ATTR extends Any> {
      * @return The underlying chunk type
      */
     ChunkType getChunkType();
+
+    /**
+     * @return the width in bytes of one slot of this chunk's backing array; see {@link ChunkType#elementBytes()}
+     */
+    default int elementBytes() {
+        return getChunkType().elementBytes();
+    }
 
     default void checkChunkType(ChunkType expected) {
         final ChunkType actual = getChunkType();

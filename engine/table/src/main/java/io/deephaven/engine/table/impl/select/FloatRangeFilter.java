@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.select;
 
@@ -12,6 +12,7 @@ import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.gui.table.filters.Condition;
 import io.deephaven.util.QueryConstants;
+import io.deephaven.util.type.TypeUtils;
 import org.jetbrains.annotations.NotNull;
 
 public class FloatRangeFilter extends AbstractRangeFilter {
@@ -25,11 +26,13 @@ public class FloatRangeFilter extends AbstractRangeFilter {
     }
 
     public static FloatRangeFilter gt(String columnName, float x) {
-        return new FloatRangeFilter(columnName, x, Float.NaN, false, true);
+        // NaN used as upper bound, but explicitly excluded from the results (matching IEEE 754 comparison rules)
+        return new FloatRangeFilter(columnName, x, Float.NaN, false, false);
     }
 
     public static FloatRangeFilter geq(String columnName, float x) {
-        return new FloatRangeFilter(columnName, x, Float.NaN, true, true);
+        // NaN used as upper bound, but explicitly excluded from the results (matching IEEE 754 comparison rules)
+        return new FloatRangeFilter(columnName, x, Float.NaN, true, false);
     }
 
     private final float upper;
@@ -50,6 +53,14 @@ public class FloatRangeFilter extends AbstractRangeFilter {
         }
     }
 
+    public final float getUpper() {
+        return upper;
+    }
+
+    public final float getLower() {
+        return lower;
+    }
+
     public static WhereFilter makeRange(String columnName, String val) {
         final int precision = findPrecision(val);
         final double parsed = Double.parseDouble(val);
@@ -60,6 +71,12 @@ public class FloatRangeFilter extends AbstractRangeFilter {
     }
 
     static WhereFilter makeFloatRangeFilter(String columnName, Condition condition, float value) {
+        if (Float.isNaN(value)) {
+            // Under IEEE 754 every ordered comparison against NaN is false, NaN itself included, so no row matches.
+            // Deephaven ordering would instead sort NaN above every other value, which is not what these operators
+            // ask for.
+            return WhereNoneFilter.INSTANCE;
+        }
         switch (condition) {
             case LESS_THAN:
                 return lt(columnName, value);
@@ -80,11 +97,17 @@ public class FloatRangeFilter extends AbstractRangeFilter {
             return;
         }
 
-        final ColumnDefinition def = tableDefinition.getColumn(columnName);
+        final ColumnDefinition<?> def = tableDefinition.getColumn(columnName);
         if (def == null) {
             throw new RuntimeException("Column \"" + columnName + "\" doesn't exist in this table, available columns: "
                     + tableDefinition.getColumnNames());
         }
+
+        final Class<?> colClass = TypeUtils.getUnboxedTypeIfBoxed(def.getDataType());
+        if (colClass != float.class) {
+            throw new RuntimeException("Column \"" + columnName + "\" expected to be float: " + colClass);
+        }
+
         chunkFilter = FloatRangeComparator.makeFloatFilter(lower, upper, lowerInclusive, upperInclusive);
     }
 

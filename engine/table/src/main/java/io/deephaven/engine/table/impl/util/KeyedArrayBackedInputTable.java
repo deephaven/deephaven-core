@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.util;
 
@@ -13,9 +13,8 @@ import io.deephaven.engine.table.impl.QueryTable;
 import io.deephaven.engine.table.impl.sources.*;
 import io.deephaven.chunk.*;
 import io.deephaven.engine.table.impl.TupleSourceFactory;
-import gnu.trove.impl.Constants;
-import gnu.trove.map.TObjectLongMap;
-import gnu.trove.map.hash.TObjectLongHashMap;
+import it.unimi.dsi.fastutil.objects.Object2LongMap;
+import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import io.deephaven.engine.rowset.chunkattributes.RowKeys;
 import org.jetbrains.annotations.NotNull;
 
@@ -35,16 +34,21 @@ public class KeyedArrayBackedInputTable extends BaseArrayBackedInputTable {
 
     protected final ObjectArraySource<?>[] arrayValueSources;
 
-    private final TObjectLongMap<Object> keyToRowMap =
-            new TObjectLongHashMap<>(Constants.DEFAULT_CAPACITY, Constants.DEFAULT_LOAD_FACTOR, Long.MIN_VALUE);
+    private final Object2LongMap<Object> keyToRowMap = makeKeyToRowMap();
+
+    private static Object2LongMap<Object> makeKeyToRowMap() {
+        final Object2LongOpenHashMap<Object> map = new Object2LongOpenHashMap<>();
+        map.defaultReturnValue(Long.MIN_VALUE);
+        return map;
+    }
 
     /**
-     * Create an empty KeyedArrayBackedMutableTable.
+     * Create an empty KeyedArrayBackedInputTable.
      *
      * @param definition the definition of the table to create
      * @param keyColumnNames the name of the key columns
      *
-     * @return an empty KeyedArrayBackedMutableTable with the given definition and key columns
+     * @return an empty KeyedArrayBackedInputTable with the given definition and key columns
      */
     public static KeyedArrayBackedInputTable make(@NotNull TableDefinition definition,
             final String... keyColumnNames) {
@@ -54,15 +58,16 @@ public class KeyedArrayBackedInputTable extends BaseArrayBackedInputTable {
     }
 
     /**
-     * Create an empty KeyedArrayBackedMutableTable.
+     * Create a KeyedArrayBackedInputTable with the given initial data.
      * <p>
      * The initialTable is processed in order, so if there are duplicate keys only the last row is reflected in the
      * output.
      *
-     * @param initialTable the initial values to copy into the KeyedArrayBackedMutableTable
+     * @param initialTable the initial values to copy into the KeyedArrayBackedInputTable
      * @param keyColumnNames the name of the key columns
      *
-     * @return an empty KeyedArrayBackedMutableTable with the given definition and key columns
+     * @return a KeyedArrayBackedInputTable with the definition of {@code initialTable} and the given key columns,
+     *         containing a copy of its rows
      */
     public static KeyedArrayBackedInputTable make(final Table initialTable, final String... keyColumnNames) {
         final KeyedArrayBackedInputTable result = new KeyedArrayBackedInputTable(initialTable.getDefinition(),
@@ -114,10 +119,11 @@ public class KeyedArrayBackedInputTable extends BaseArrayBackedInputTable {
                     final ChunkBoxer.BoxerKernel boxer = ChunkBoxer.getBoxer(keySource.getChunkType(), chunkCapacity)) {
                 final Chunk<? extends Values> keys = keySource.getChunk(getContext, addRowSet);
                 final ObjectChunk<?, ? extends Values> boxed = boxer.box(keys);
+                final long defaultReturnValue = keyToRowMap.defaultReturnValue();
                 for (int ii = 0; ii < boxed.size(); ++ii) {
                     final Object key = boxed.get(ii);
                     long rowNumber = keyToRowMap.putIfAbsent(key, rowToInsert);
-                    if (rowNumber == keyToRowMap.getNoEntryValue()) {
+                    if (rowNumber == defaultReturnValue) {
                         rowNumber = rowToInsert++;
                         destinations.set(ii, rowNumber);
                     } else if (isDeletedRowNumber(rowNumber)) {
@@ -126,7 +132,11 @@ public class KeyedArrayBackedInputTable extends BaseArrayBackedInputTable {
                         rowSetChangeRecorder.addRowKey(rowNumber);
                         destinations.set(ii, rowNumber);
                     } else {
-                        rowSetChangeRecorder.modifyRowKey(rowNumber);
+                        // A row allocated earlier in this table (a repeated new key) is recorded as an addition
+                        // after this loop; marking it modified too would report it as both added and modified.
+                        if (rowNumber < nextRow) {
+                            rowSetChangeRecorder.modifyRowKey(rowNumber);
+                        }
                         destinations.set(ii, rowNumber);
                     }
                 }
@@ -169,8 +179,8 @@ public class KeyedArrayBackedInputTable extends BaseArrayBackedInputTable {
                 destinations.setSize(0);
                 for (int ii = 0; ii < boxed.size(); ++ii) {
                     final Object key = boxed.get(ii);
-                    long rowNumber = keyToRowMap.get(key);
-                    if (rowNumber != keyToRowMap.getNoEntryValue() && !isDeletedRowNumber(rowNumber)) {
+                    long rowNumber = keyToRowMap.getLong(key);
+                    if (rowNumber != keyToRowMap.defaultReturnValue() && !isDeletedRowNumber(rowNumber)) {
                         rowSetChangeRecorder.removeRowKey(rowNumber);
                         destinations.add(rowNumber);
                         keyToRowMap.put(key, rowNumberToDeletedRowNumber(rowNumber));

@@ -1,9 +1,10 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.ssms;
 
 import io.deephaven.configuration.Configuration;
+import io.deephaven.engine.table.impl.sources.regioned.kernel.BinarySearchKernelHelper;
 import io.deephaven.chunk.ChunkType;
 import io.deephaven.chunk.WritableChunk;
 import io.deephaven.chunk.WritableIntChunk;
@@ -26,11 +27,41 @@ public interface SegmentedSortedMultiSet<T> extends LongSizedDataStructure {
     boolean SEGMENTED_SORTED_MULTISET_VALIDATION =
             Configuration.getInstance().getBooleanWithDefault("SegmentedSortedMultiSet.validation", false);
 
-    static SegmentedSortedMultiSet make(ChunkType chunkType, int nodeSize, Class<?> objectType) {
-        return makeFactory(chunkType, nodeSize, objectType).get();
+    /**
+     * Make a SegmentedSortedMultiSet for values of the given type.
+     *
+     * @param chunkType the chunk type of the values
+     * @param nodeSize the leaf size of the set
+     * @param objectType the component type of Object values; other chunk types ignore it
+     * @param equalsConsistent true when values of the data type compare equal exactly when they are equal (see
+     *        {@link BinarySearchKernelHelper#compareConsistentWithEquality(Class)}), which selects the
+     *        EqualsConsistentObject set that tests Object equality with {@code equals}; when false, Object equality is
+     *        tested with {@link io.deephaven.util.compare.ObjectComparisons#compareEquals(Object, Object)}. Other chunk
+     *        types ignore it. An operation reads the registry once and passes the same decision to every kernel it
+     *        creates, so its kernels come from one family.
+     * @return a new, empty set
+     */
+    static SegmentedSortedMultiSet make(ChunkType chunkType, int nodeSize, Class<?> objectType,
+            boolean equalsConsistent) {
+        return makeFactory(chunkType, nodeSize, objectType, equalsConsistent).get();
     }
 
-    static Supplier<SegmentedSortedMultiSet> makeFactory(ChunkType chunkType, int nodeSize, Class<?> objectType) {
+    /**
+     * Make a factory for SegmentedSortedMultiSets of values of the given type, choosing the implementation once.
+     *
+     * @param chunkType the chunk type of the values
+     * @param nodeSize the leaf size of the sets
+     * @param objectType the component type of Object values; other chunk types ignore it
+     * @param equalsConsistent true when values of the data type compare equal exactly when they are equal (see
+     *        {@link BinarySearchKernelHelper#compareConsistentWithEquality(Class)}), which selects the
+     *        EqualsConsistentObject set that tests Object equality with {@code equals}; when false, Object equality is
+     *        tested with {@link io.deephaven.util.compare.ObjectComparisons#compareEquals(Object, Object)}. Other chunk
+     *        types ignore it. An operation reads the registry once and passes the same decision to every kernel it
+     *        creates, so its kernels come from one family.
+     * @return a factory for new, empty sets
+     */
+    static Supplier<SegmentedSortedMultiSet> makeFactory(ChunkType chunkType, int nodeSize, Class<?> objectType,
+            boolean equalsConsistent) {
         switch (chunkType) {
             case Char:
                 return () -> new CharSegmentedSortedMultiset(nodeSize);
@@ -47,6 +78,9 @@ public interface SegmentedSortedMultiSet<T> extends LongSizedDataStructure {
             case Double:
                 return () -> new DoubleSegmentedSortedMultiset(nodeSize);
             case Object:
+                if (equalsConsistent) {
+                    return () -> new EqualsConsistentObjectSegmentedSortedMultiset(nodeSize, objectType);
+                }
                 return () -> new ObjectSegmentedSortedMultiset(nodeSize, objectType);
             default:
             case Boolean:
@@ -74,6 +108,22 @@ public interface SegmentedSortedMultiSet<T> extends LongSizedDataStructure {
     boolean insert(WritableChunk<? extends Values> valuesToInsert, WritableIntChunk<ChunkLengths> counts);
 
     /**
+     * Insert the {@code length} new valuesToInsert beginning at {@code offset} into this SSMS. The valuesToInsert to
+     * insert must be sorted, without duplicates, within the specified range.
+     *
+     * The valuesToInsert and counts chunks will be modified within the specified range during this call, and the
+     * resulting values within the range are undefined.
+     *
+     * @param valuesToInsert the valuesToInsert to insert
+     * @param counts the number of times each value occurs
+     * @param offset the first position in valuesToInsert and counts to insert
+     * @param length the number of positions in valuesToInsert and counts to insert
+     * @return true if any new values were inserted
+     */
+    boolean insert(WritableChunk<? extends Values> valuesToInsert, WritableIntChunk<ChunkLengths> counts, int offset,
+            int length);
+
+    /**
      * Remove valuesToRemove from this SSMS. The valuesToRemove to remove must be sorted.
      *
      * @param removeContext removalContext
@@ -82,6 +132,19 @@ public interface SegmentedSortedMultiSet<T> extends LongSizedDataStructure {
      */
     boolean remove(RemoveContext removeContext, WritableChunk<? extends Values> valuesToRemove,
             WritableIntChunk<ChunkLengths> lengths);
+
+    /**
+     * Remove the {@code length} valuesToRemove beginning at {@code offset} from this SSMS. The valuesToRemove to remove
+     * must be sorted within the specified range.
+     *
+     * @param removeContext removalContext
+     * @param valuesToRemove the valuesToRemove to remove
+     * @param offset the first position in valuesToRemove and lengths to remove
+     * @param length the number of positions in valuesToRemove and lengths to remove
+     * @return true if any values were removed.
+     */
+    boolean remove(RemoveContext removeContext, WritableChunk<? extends Values> valuesToRemove,
+            WritableIntChunk<ChunkLengths> lengths, int offset, int length);
 
     @NotNull
     @VisibleForTesting
@@ -162,7 +225,6 @@ public interface SegmentedSortedMultiSet<T> extends LongSizedDataStructure {
     T getMin();
 
     T getMax();
-
 
     void setTrackDeltas(boolean shouldTrackDeltas);
 

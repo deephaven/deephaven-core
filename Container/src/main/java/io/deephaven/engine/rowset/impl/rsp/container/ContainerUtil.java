@@ -156,7 +156,7 @@ public final class ContainerUtil {
      *         comp.directionFrom(array[pos]) == 0, return any of them.
      */
     public static int search(final short[] array, final int begin, final int end, final TargetComparator comp) {
-        if (end < 1) {
+        if (end <= begin) {
             return -1;
         }
         int high = end - 1;
@@ -242,6 +242,99 @@ public final class ContainerUtil {
             return mid;
         }
         return low - 1;
+    }
+
+    /**
+     * Same contract as {@link #search(short[], int, int, TargetComparator)}, galloping forward from {@code begin}: it
+     * probes begin + 1, begin + 3, begin + 7, ... until a probe compares below the target, then bisects the last step.
+     */
+    public static int gallopSearch(final short[] array, final int begin, final int end, final TargetComparator comp) {
+        if (end <= begin) {
+            return -1;
+        }
+        int high = end - 1;
+        int c = comp.directionFrom(toIntUnsigned(array[high]));
+        if (c >= 0) {
+            return high;
+        }
+        int low = begin;
+        c = comp.directionFrom(toIntUnsigned(array[low]));
+        if (c <= 0) {
+            return c == 0 ? low : -1;
+        }
+        // comp.directionFrom(array[low]) > 0 and comp.directionFrom(array[high]) < 0.
+        int step = 1;
+        while (step < high - low) {
+            final int probe = low + step;
+            c = comp.directionFrom(toIntUnsigned(array[probe]));
+            if (c < 0) {
+                high = probe;
+                break;
+            }
+            if (c == 0) {
+                return probe;
+            }
+            low = probe;
+            step *= 2;
+        }
+        while (high - low > 1) {
+            final int mid = (low + high) >>> 1;
+            c = comp.directionFrom(toIntUnsigned(array[mid]));
+            if (c < 0) {
+                high = mid;
+            } else if (c > 0) {
+                low = mid;
+            } else {
+                return mid;
+            }
+        }
+        return low;
+    }
+
+    /**
+     * Same contract as {@link #rangeSearch(int, int, TargetComparator)}, galloping forward from {@code begin}.
+     */
+    public static int gallopRangeSearch(final int begin, final int end, final TargetComparator comp) {
+        if (begin >= end) {
+            return -1;
+        }
+        int low = begin;
+        int c = comp.directionFrom(low);
+        if (c <= 0) {
+            return c == 0 ? low : -1;
+        }
+        // A target at or past the range's last value takes two comparisons, as with rangeSearch.
+        int high = end - 1;
+        if (high == low || comp.directionFrom(high) >= 0) {
+            return high;
+        }
+        // Values at or above high compare below the target.
+        int step = 1;
+        while (step < high - low) {
+            final int probe = low + step;
+            c = comp.directionFrom(probe);
+            if (c < 0) {
+                high = probe;
+                break;
+            }
+            if (c == 0) {
+                return probe;
+            }
+            low = probe;
+            step *= 2;
+        }
+        while (high - low > 1) {
+            final int mid = (low + high) >>> 1;
+            c = comp.directionFrom(mid);
+            if (c < 0) {
+                high = mid;
+            } else if (c > 0) {
+                low = mid;
+            } else {
+                return mid;
+            }
+        }
+        return low;
     }
 
     /**
@@ -798,9 +891,9 @@ public final class ContainerUtil {
     public static int unsignedIntersect2by2(final short[] set1, final int length1, final short[] set2,
             final int length2, final short[] buffer) {
         final int THRESHOLD = 25;
-        if (set1.length * THRESHOLD < set2.length) {
+        if (length1 * THRESHOLD < length2) {
             return unsignedOneSidedGallopingIntersect2by2(set1, length1, set2, length2, buffer);
-        } else if (set2.length * THRESHOLD < set1.length) {
+        } else if (length2 * THRESHOLD < length1) {
             return unsignedOneSidedGallopingIntersect2by2(set2, length2, set1, length1, buffer);
         } else {
             return unsignedLocalIntersect2by2(set1, length1, set2, length2, buffer);
@@ -968,7 +1061,7 @@ public final class ContainerUtil {
 
     protected static int unsignedOneSidedGallopingIntersect2by2(final short[] smallSet,
             final int smallLength, final short[] largeSet, final int largeLength, final short[] buffer) {
-        if (0 == smallLength) {
+        if ((0 == smallLength) || (0 == largeLength)) {
             return 0;
         }
         int k1 = 0;

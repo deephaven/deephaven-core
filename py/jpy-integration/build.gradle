@@ -9,9 +9,6 @@ evaluationDependsOn ':docker-runtime-base'
 sourceSets {
   // All sourcesets here are used for testing; we'll inform the idea{} plugin, below
   test {
-    java {
-      srcDirs = ['src/test/java']
-    }
     resources {
       srcDirs = ['src/test/python']
     }
@@ -79,10 +76,10 @@ idea {
   module {
     sourceDirs = []
     resourceDirs = []
-    testSourceDirs += project.sourceSets.javaToPython.java.srcDirs
-    testSourceDirs += project.sourceSets.pythonToJava.java.srcDirs
-    testResourceDirs += project.sourceSets.javaToPython.resources.srcDirs
-    testResourceDirs += project.sourceSets.pythonToJava.resources.srcDirs
+    testSources.from(project.sourceSets.javaToPython.java.srcDirs)
+    testSources.from(project.sourceSets.pythonToJava.java.srcDirs)
+    testResources.from(project.sourceSets.javaToPython.resources.srcDirs)
+    testResources.from(project.sourceSets.pythonToJava.resources.srcDirs)
   }
 }
 
@@ -119,13 +116,15 @@ Closure<TaskProvider<Task>> gradleTestInDocker = { String taskName, SourceSet so
     def templateProject = layout.buildDirectory.dir('template-project').get()
     wrapper.scriptFile "${templateProject}/gradlew"
     wrapper.jarFile "${templateProject}/gradle/wrapper/gradle-wrapper.jar"
-    wrapper.gradleVersion '8.4'
+    // The container runs this on the runtime-base JDK; use the build's own Gradle so it keeps up with
+    // the JDK in that image (Gradle 8.4 can't read Java 25 class files).
+    wrapper.gradleVersion = project.gradle.gradleVersion
     wrapper.validateDistributionUrl.set false
   }
   return Docker.registerDockerTask(project, taskName) {
     copyIn {
       dependsOn gradleWrapper
-      from ("${buildDir}/template-project") {
+      from (layout.buildDirectory.dir('template-project')) {
         into 'project'
       }
       from(project.file('src/javaToPython/build.gradle.template')) {
@@ -155,7 +154,7 @@ Closure<TaskProvider<Task>> gradleTestInDocker = { String taskName, SourceSet so
     entrypoint = ['/project/gradlew', 'test', '--info']
     containerOutPath = '/project/build/test-results/test/'
     copyOut {
-      into "${buildDir}/test-results/${taskName}"
+      into layout.buildDirectory.dir("test-results/${taskName}")
     }
   }
 }
@@ -179,9 +178,9 @@ Closure<TaskProvider<Task>> javaMainInDocker = { String taskName, String javaMai
       copyFile 'classpath', '/classpath'
     }
     entrypoint = ['java', '-cp', '/classpath:/classpath/*',
-                  '-Djpy.jpyLib=/opt/deephaven/venv/lib/python3.10/site-packages/jpy.cpython-310-x86_64-linux-gnu.so',
-                  '-Djpy.jdlLib=/opt/deephaven/venv/lib/python3.10/site-packages/jdl.cpython-310-x86_64-linux-gnu.so',
-                  '-Djpy.pythonLib=/usr/lib/python3.10/config-3.10-x86_64-linux-gnu/libpython3.10.so'
+                  '-Djpy.jpyLib=/opt/deephaven/venv/lib/python3.14/site-packages/jpy.cpython-314-x86_64-linux-gnu.so',
+                  '-Djpy.jdlLib=/opt/deephaven/venv/lib/python3.14/site-packages/jdl.cpython-314-x86_64-linux-gnu.so',
+                  '-Djpy.pythonLib=/usr/lib/python3.14/config-3.14-x86_64-linux-gnu/libpython3.14.so'
     ] + jvmArgs + javaMain
 
     showLogsOnSuccess = true
@@ -197,7 +196,7 @@ Sync jpyConfigTask = tasks.create 'createPythonToJavaConfig', Sync, {
   // if the classpath changes, we need to rebuild this
   inputs.files sourceSets.pythonToJava.runtimeClasspath
   from('src/pythonToJava/jpyconfig.py.template')
-  into "${buildDir}/jpyConfig"
+  into layout.buildDirectory.dir('jpyConfig')
   rename { file -> 'jpyconfig.py' }
   doFirst {
     expand(
@@ -208,7 +207,7 @@ Sync jpyConfigTask = tasks.create 'createPythonToJavaConfig', Sync, {
 }
 
 Closure<TaskProvider<Task>> pyExec = { String taskName, List<String> command, boolean showLogs = false ->
-  File reportDir = project.file("${buildDir}/test-results/${taskName}")
+  File reportDir = layout.buildDirectory.dir("test-results/${taskName}").get().asFile
   return Docker.registerDockerTask(project, taskName) {
     copyIn {
       from ('src/pythonToJava/python') {
@@ -227,7 +226,7 @@ Closure<TaskProvider<Task>> pyExec = { String taskName, List<String> command, bo
       // set up the container, env vars - things that aren't likely to change
       from Docker.localImageName('runtime-base')
       runCommand '''set -eux; \\
-                      pip3 install unittest-xml-reporting==3.0.4;\\
+                      pip3 install unittest-xml-reporting==3.2.0;\\
                       mkdir /out;'''
       environmentVariable 'JAVA_VERSION', '1.8'
       environmentVariable 'JPY_PY_CONFIG', '/python/jpyconfig.py'

@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl;
 
@@ -12,9 +12,9 @@ import io.deephaven.engine.testutil.junit4.EngineCleanup;
 import io.deephaven.parquet.table.ParquetTools;
 import io.deephaven.engine.util.TableTools;
 import io.deephaven.parquet.table.ParquetInstructions;
+import io.deephaven.qst.type.Type;
 import io.deephaven.tuple.ArrayTuple;
 import io.deephaven.util.codec.*;
-import junit.framework.TestCase;
 import org.apache.commons.lang3.mutable.MutableObject;
 import org.junit.Before;
 import org.junit.Rule;
@@ -25,6 +25,8 @@ import java.io.IOException;
 import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+
+import static org.junit.Assert.*;
 
 /**
  * Unit tests for ObjectCodec ColumnSource and AppendableColumn implementations.
@@ -51,13 +53,13 @@ public class TestCodecColumns {
         final ParquetInstructions.Builder readBuilder = new ParquetInstructions.Builder();
         final ParquetInstructions.Builder writeBuilder = new ParquetInstructions.Builder();
         VARIABLE_WIDTH_BYTE_ARRAY_COLUMN_DEFINITION =
-                ColumnDefinition.fromGenericType("VWBA", byte[].class, byte.class);
+                ColumnDefinition.of("VWBA", Type.byteType().arrayType());
         writeBuilder.addColumnCodec("VWBA", SimpleByteArrayCodec.class.getName());
         readBuilder.addColumnCodec("VWBA", SimpleByteArrayCodec.class.getName());
 
         VARIABLE_WIDTH_COLUMN_DEFINITION_2 = ColumnDefinition.fromGenericType("VWCD", ArrayTuple.class);
         readBuilder.addColumnCodec("VWCD", ExternalizableCodec.class.getName(), ArrayTuple.class.getName());
-        FIXED_WIDTH_BYTE_ARRAY_COLUMN_DEFINITION = ColumnDefinition.fromGenericType("FWBA", byte[].class, byte.class);
+        FIXED_WIDTH_BYTE_ARRAY_COLUMN_DEFINITION = ColumnDefinition.of("FWBA", Type.byteType().arrayType());
         writeBuilder.addColumnCodec("FWBA", SimpleByteArrayCodec.class.getName(), "9");
         readBuilder.addColumnCodec("FWBA", SimpleByteArrayCodec.class.getName(), "9");
 
@@ -121,9 +123,9 @@ public class TestCodecColumns {
         final Table result =
                 ParquetTools.readParquetSchemaAndTable(dest, ParquetInstructions.EMPTY, instructionsOut);
         TableTools.show(result);
-        TestCase.assertEquals(TABLE_DEFINITION, result.getDefinition());
+        assertEquals(TABLE_DEFINITION, result.getDefinition());
         final ParquetInstructions readInstructions = instructionsOut.getValue();
-        TestCase.assertTrue(
+        assertTrue(
                 ParquetInstructions.sameColumnNamesAndCodecMappings(expectedReadInstructions, readInstructions));
         TstUtils.assertTableEquals(table, result);
     }
@@ -132,9 +134,9 @@ public class TestCodecColumns {
     public void doCacheTest() {
         try {
             CodecCache.DEFAULT.getCodec("java.lang.String", "param");
-            TestCase.fail("Expected exception");
+            fail("Expected exception");
         } catch (CodecCacheException e) {
-            TestCase.assertEquals(e.getCause().getClass(), ClassCastException.class);
+            assertEquals(e.getCause().getClass(), ClassCastException.class);
         }
     }
 }

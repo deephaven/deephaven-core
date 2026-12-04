@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.replay;
 
@@ -72,6 +72,7 @@ public interface ReplayerInterface {
      *
      * @param dataSource historical table to replay
      * @param timeColumn column in the table containing timestamps
+     * @param byColumn column whose values define the groups; rows within each group are replayed in order
      * @return dynamic, replayed version of the table.
      */
     Table replayGrouped(Table dataSource, String timeColumn, String byColumn) throws IOException;

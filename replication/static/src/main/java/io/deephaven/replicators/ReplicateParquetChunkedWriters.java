@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.replicators;
 
@@ -15,11 +15,11 @@ import static io.deephaven.replication.ReplicationUtils.addImport;
 import static java.nio.file.Files.readAllLines;
 
 public class ReplicateParquetChunkedWriters {
+    private static final String TASK = "replicateParquetChunkedWriters";
 
     public static void main(String[] args) throws IOException {
-
         ReplicatePrimitiveCode.intToLongAndFloatingPoints(
-                "replicateParquetChunkedWriters",
+                TASK,
                 "extensions/parquet/base/src/main/java/io/deephaven/parquet/base/PlainIntChunkedWriter.java",
                 "int pageSize",
                 "IntBuffer.allocate\\(4\\)",

@@ -1,12 +1,9 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.select;
 
-import io.deephaven.api.ColumnName;
-import io.deephaven.api.RawString;
-import io.deephaven.api.Selectable;
-import io.deephaven.api.Strings;
+import io.deephaven.api.*;
 import io.deephaven.api.expression.Expression;
 import io.deephaven.api.expression.Function;
 import io.deephaven.api.expression.Method;
@@ -21,24 +18,39 @@ import io.deephaven.engine.table.impl.MatchPair;
 import io.deephaven.engine.table.WritableColumnSource;
 import io.deephaven.engine.table.impl.BaseTable;
 import io.deephaven.engine.table.impl.QueryCompilerRequestProcessor;
+import io.deephaven.util.annotations.FinalDefault;
 import org.jetbrains.annotations.NotNull;
 
-import java.util.Arrays;
-import java.util.Collection;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
+import java.util.*;
 import java.util.stream.Collectors;
 
 /**
  * The interface for a query table to perform retrieve values from a column for select like operations.
  */
-public interface SelectColumn extends Selectable {
+public interface SelectColumn extends Selectable, ConcurrencyControl<Selectable> {
 
     static SelectColumn of(Selectable selectable) {
-        return (selectable instanceof SelectColumn)
-                ? (SelectColumn) selectable
-                : selectable.expression().walk(new ExpressionAdapter(selectable.newColumn()));
+        if (selectable instanceof SelectColumn) {
+            return (SelectColumn) selectable;
+        }
+        SelectColumn result = selectable.expression().walk(new ExpressionAdapter(selectable.newColumn()));
+        Boolean serial = selectable.isSerial();
+        if (serial == null) {
+            // we don't care
+        } else if (serial) {
+            result = new StatefulSelectColumn(result);
+        } else {
+            result = new StatelessSelectColumn(result);
+        }
+        Object[] declaredBarriers = selectable.declaredBarriers();
+        if (declaredBarriers != null && declaredBarriers.length > 0) {
+            result = SelectColumnWithDeclaredBarriers.addDeclaredBarriers(result, declaredBarriers);
+        }
+        Object[] respectedBarriers = selectable.respectedBarriers();
+        if (respectedBarriers != null && respectedBarriers.length > 0) {
+            result = SelectColumnWithRespectedBarriers.addRespectedBarriers(result, respectedBarriers);
+        }
+        return result;
     }
 
     static SelectColumn[] from(Selectable... selectables) {
@@ -68,7 +80,18 @@ public interface SelectColumn extends Selectable {
     }
 
     /**
-     * Produce a SelectColumn that {@link #recomputeOnModifiedRow()} recomputes values on any modified row} from
+     * Produce a {@link #isStateless() stateless} SelectColumn[] from {@code selectables}.
+     *
+     * @param selectables The {@link Selectable selectables} to adapt and mark as stateless
+     * @return The resulting SelectColumn[] array
+     */
+    static SelectColumn[] ofStateless(@NotNull final Selectable... selectables) {
+        return Arrays.stream(selectables).map(selectable -> new StatelessSelectColumn(of(selectable)))
+                .toArray(SelectColumn[]::new);
+    }
+
+    /**
+     * Produce a SelectColumn that {@link #recomputeOnModifiedRow() recomputes values on any modified row} from
      * {@code selectable}.
      *
      * @param selectable The {@link Selectable} to adapt and mark as requiring row-level recomputation
@@ -209,8 +232,7 @@ public interface SelectColumn extends Selectable {
     WritableColumnSource<?> newFlatDestInstance(long size);
 
     /**
-     *
-     * @return
+     * @return true if this SelectColumn is retaining an existing column unchanged
      */
     boolean isRetain();
 
@@ -230,10 +252,50 @@ public interface SelectColumn extends Selectable {
     boolean isStateless();
 
     /**
+     * Returns true if this column may be parallelized.
+     *
+     * <p>
+     * Even if this method returns true, if the column is not {@link #isStateless() stateless}, the engine does not
+     * parallelize evaluation. This situation can occur, for example if a Python formula is werapped by a
+     * {@link StatelessSelectColumn}. Therefore, this method should report true if the column can be parallelized
+     * independent of statelessness.
+     * </p>
+     *
+     * <p>
+     * Even if a column is not parallelizable, the engine may choose to evaluate it out-of-order and may not evaluate
+     * all rows individually.
+     * </p>
+     *
+     * @return true if this column may be parallelized
+     */
+    default boolean isParallelizable() {
+        return true;
+    }
+
+    /**
      * Returns true if this column uses row virtual offset columns of {@code i}, {@code ii} or {@code k}.
      */
     default boolean hasVirtualRowVariables() {
         return false;
+    }
+
+    /**
+     * Whether this column has cross-row dependencies: whether the column's value for a row depends on rows other than
+     * that row, as for the row variables {@code i}, {@code ii} and {@code k}, or a column array such as {@code A_}. An
+     * operation that evaluates the column against other rows, such as the rows of a partitioned table's location table,
+     * the rows of one bucket, or the rows that a later filter keeps, must not evaluate a column that has cross-row
+     * dependencies there.
+     * <p>
+     * A column reports cross-row dependencies only through {@link #hasVirtualRowVariables()} and
+     * {@link #getColumnArrays()}, which a wrapper answers for the column inside.
+     * <p>
+     * This column must already be initialized.
+     *
+     * @return whether this column has cross-row dependencies
+     */
+    @FinalDefault
+    default boolean hasCrossRowDependencies() {
+        return hasVirtualRowVariables() || !getColumnArrays().isEmpty();
     }
 
     /**
@@ -315,4 +377,35 @@ public interface SelectColumn extends Selectable {
     }
 
     // endregion Selectable impl
+
+    default boolean hasConstantArrayAccess() {
+        return false;
+    }
+
+    default boolean hasConstantValue() {
+        return false;
+    }
+
+    default Optional<SourceColumn> maybeGetSourceColumn() {
+        return Optional.empty();
+    }
+
+    default Optional<FormulaColumn> maybeGetFormulaColumn() {
+        return Optional.empty();
+    }
+
+    @Override
+    default SelectColumn withSerial() {
+        return new StatefulSelectColumn(this);
+    }
+
+    @Override
+    default SelectColumn withDeclaredBarriers(Object... declaredBarriers) {
+        return SelectColumnWithDeclaredBarriers.addDeclaredBarriers(this, declaredBarriers);
+    }
+
+    @Override
+    default SelectColumn withRespectedBarriers(Object... respectedBarriers) {
+        return SelectColumnWithRespectedBarriers.addRespectedBarriers(this, respectedBarriers);
+    }
 }

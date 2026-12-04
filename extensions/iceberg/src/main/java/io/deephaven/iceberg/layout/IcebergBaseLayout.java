@@ -1,53 +1,45 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.iceberg.layout;
 
 import io.deephaven.engine.table.TableDefinition;
 import io.deephaven.engine.table.impl.locations.TableDataException;
 import io.deephaven.engine.table.impl.locations.impl.TableLocationKeyFinder;
-import io.deephaven.iceberg.base.IcebergUtils;
+import io.deephaven.iceberg.internal.DataInstructionsProviderLoader;
 import io.deephaven.iceberg.location.IcebergTableLocationKey;
 import io.deephaven.iceberg.location.IcebergTableParquetLocationKey;
 import io.deephaven.iceberg.util.IcebergReadInstructions;
 import io.deephaven.iceberg.util.IcebergTableAdapter;
 import io.deephaven.parquet.table.ParquetInstructions;
-import io.deephaven.iceberg.internal.DataInstructionsProviderLoader;
+import io.deephaven.util.annotations.InternalUseOnly;
 import io.deephaven.util.channel.SeekableChannelsProvider;
 import io.deephaven.util.channel.SeekableChannelsProviderLoader;
 import org.apache.iceberg.*;
 import org.apache.iceberg.catalog.Catalog;
 import org.apache.iceberg.catalog.TableIdentifier;
+import org.apache.iceberg.io.FileIO;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.io.IOException;
 import java.net.URI;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
-import java.util.stream.Stream;
 
-import static io.deephaven.iceberg.base.IcebergUtils.allManifestFiles;
 import static io.deephaven.iceberg.base.IcebergUtils.dataFileUri;
-import static io.deephaven.iceberg.base.IcebergUtils.locationUri;
 
+@InternalUseOnly
 public abstract class IcebergBaseLayout implements TableLocationKeyFinder<IcebergTableLocationKey> {
+
     /**
      * The {@link IcebergTableAdapter} that will be used to access the table.
      */
-    final IcebergTableAdapter tableAdapter;
-
-    /**
-     * The instructions for customizations while reading.
-     */
-    final IcebergReadInstructions instructions;
-
-    /**
-     * The instructions for customizations while reading.
-     */
-    final DataInstructionsProviderLoader dataInstructionsProvider;
+    protected final IcebergTableAdapter tableAdapter;
 
     /**
      * The UUID of the table, if available.
@@ -65,16 +57,13 @@ public abstract class IcebergBaseLayout implements TableLocationKeyFinder<Iceber
      * The table identifier used to access this table.
      */
     private final TableIdentifier tableIdentifier;
+
     /**
      * The {@link TableDefinition} that will be used for life of this table. Although Iceberg table schema may change,
      * schema changes are not supported in Deephaven.
      */
+    @Deprecated(forRemoval = true)
     final TableDefinition tableDef;
-
-    /**
-     * The URI scheme from the Table {@link Table#location() location}.
-     */
-    private final String uriScheme;
 
     /**
      * The {@link Snapshot} from which to discover data files.
@@ -90,13 +79,14 @@ public abstract class IcebergBaseLayout implements TableLocationKeyFinder<Iceber
      * The {@link SeekableChannelsProvider} object that will be used for {@link IcebergTableParquetLocationKey}
      * creation.
      */
-    private final Map<String, SeekableChannelsProvider> uriSchemeTochannelsProviders;
-
+    private final SeekableChannelsProvider seekableChannelsProvider;
 
     /**
      * Create a new {@link IcebergTableLocationKey} for the given {@link ManifestFile}, {@link DataFile} and
      * {@link URI}.
      *
+     * @param manifestPartitionSpec The {@link PartitionSpec} that applies to the manifest file from which the data file
+     *        was discovered
      * @param manifestFile The manifest file from which the data file was discovered
      * @param dataFile The data file that backs the keyed location
      * @param fileUri The {@link URI} for the file that backs the keyed location
@@ -106,6 +96,7 @@ public abstract class IcebergBaseLayout implements TableLocationKeyFinder<Iceber
      * @return A new {@link IcebergTableLocationKey}
      */
     protected IcebergTableLocationKey locationKey(
+            @NotNull final PartitionSpec manifestPartitionSpec,
             @NotNull final ManifestFile manifestFile,
             @NotNull final DataFile dataFile,
             @NotNull final URI fileUri,
@@ -113,7 +104,8 @@ public abstract class IcebergBaseLayout implements TableLocationKeyFinder<Iceber
             @NotNull final SeekableChannelsProvider channelsProvider) {
         final org.apache.iceberg.FileFormat format = dataFile.format();
         if (format == org.apache.iceberg.FileFormat.PARQUET) {
-            return new IcebergTableParquetLocationKey(catalogName, tableUuid, tableIdentifier, manifestFile, dataFile,
+            return new IcebergTableParquetLocationKey(catalogName, tableUuid, tableIdentifier, manifestPartitionSpec,
+                    manifestFile, dataFile,
                     fileUri, 0, partitions, parquetInstructions, channelsProvider);
         }
         throw new UnsupportedOperationException(String.format("%s:%d - an unsupported file format %s for URI '%s'",
@@ -123,14 +115,15 @@ public abstract class IcebergBaseLayout implements TableLocationKeyFinder<Iceber
     /**
      * @param tableAdapter The {@link IcebergTableAdapter} that will be used to access the table.
      * @param instructions The instructions for customizations while reading.
+     * @param dataInstructionsProvider The provider for special instructions, to be used if special instructions not
+     *        provided in the {@code instructions}.
      */
+    @Deprecated
     public IcebergBaseLayout(
             @NotNull final IcebergTableAdapter tableAdapter,
             @NotNull final IcebergReadInstructions instructions,
             @NotNull final DataInstructionsProviderLoader dataInstructionsProvider) {
         this.tableAdapter = tableAdapter;
-        this.instructions = instructions;
-        this.dataInstructionsProvider = dataInstructionsProvider;
         {
             UUID uuid;
             try {
@@ -147,7 +140,8 @@ public abstract class IcebergBaseLayout implements TableLocationKeyFinder<Iceber
 
         this.snapshot = tableAdapter.getSnapshot(instructions);
         this.tableDef = tableAdapter.definition(instructions);
-        this.uriScheme = locationUri(tableAdapter.icebergTable()).getScheme();
+
+        final String uriScheme = tableAdapter.locationUri().getScheme();
         // Add the data instructions if provided as part of the IcebergReadInstructions, or else attempt to create
         // data instructions from the properties collection and URI scheme.
         final Object specialInstructions = instructions.dataInstructions()
@@ -171,25 +165,66 @@ public abstract class IcebergBaseLayout implements TableLocationKeyFinder<Iceber
             this.parquetInstructions = builder.build();
         }
 
-        uriSchemeTochannelsProviders = new HashMap<>();
-        uriSchemeTochannelsProviders.put(uriScheme,
-                SeekableChannelsProviderLoader.getInstance().load(uriScheme, specialInstructions));
+        if ("s3".equals(uriScheme) || "s3a".equals(uriScheme) || "s3n".equals(uriScheme)) {
+            seekableChannelsProvider =
+                    SeekableChannelsProviderLoader.getInstance().load(Set.of("s3", "s3a", "s3n"), specialInstructions);
+        } else {
+            seekableChannelsProvider =
+                    SeekableChannelsProviderLoader.getInstance().load(uriScheme, specialInstructions);
+        }
     }
 
-    private SeekableChannelsProvider getChannelsProvider(final String scheme) {
-        return uriSchemeTochannelsProviders.computeIfAbsent(scheme,
-                scheme2 -> {
-                    final Object specialInstructions = instructions.dataInstructions()
-                            .orElseGet(() -> dataInstructionsProvider.load(scheme2));
-                    return SeekableChannelsProviderLoader.getInstance().load(scheme2, specialInstructions);
-                });
+    protected IcebergBaseLayout(
+            @NotNull final IcebergTableAdapter tableAdapter,
+            @NotNull final ParquetInstructions parquetInstructions,
+            @NotNull final SeekableChannelsProvider seekableChannelsProvider,
+            @Nullable final Snapshot snapshot) {
+        this.tableAdapter = Objects.requireNonNull(tableAdapter);
+        {
+            UUID uuid;
+            try {
+                uuid = tableAdapter.icebergTable().uuid();
+            } catch (final RuntimeException e) {
+                // The UUID method is unsupported for v1 Iceberg tables since uuid is optional for v1 tables.
+                uuid = null;
+            }
+            this.tableUuid = uuid;
+        }
+        this.catalogName = tableAdapter.catalog().name();
+        this.tableIdentifier = tableAdapter.tableIdentifier();
+        this.parquetInstructions = Objects.requireNonNull(parquetInstructions);
+        this.seekableChannelsProvider = Objects.requireNonNull(seekableChannelsProvider);
+        this.snapshot = snapshot;
+        // not used in the updated constructors' path
+        this.tableDef = null;
     }
 
-    abstract IcebergTableLocationKey keyFromDataFile(
+    protected abstract IcebergTableLocationKey keyFromDataFile(
+            PartitionSpec manifestPartitionSpec,
             ManifestFile manifestFile,
             DataFile dataFile,
             URI fileUri,
             SeekableChannelsProvider channelsProvider);
+
+    private IcebergTableLocationKey key(
+            final Table table,
+            final PartitionSpec manifestPartitionSpec,
+            final ManifestFile manifestFile,
+            final ManifestReader<?> ignoredManifestReader,
+            final DataFile dataFile) {
+        // Note: ManifestReader explicitly modelled in this path, as it can contain relevant information.
+        // ie, ManifestReader.spec(), ManifestReader.spec().schema()
+        // See https://lists.apache.org/thread/88md2fdk17k26cl4gj3sz6sdbtwcgbk5
+        final URI fileUri = dataFileUri(table, dataFile);
+        return keyFromDataFile(manifestPartitionSpec, manifestFile, dataFile, fileUri, seekableChannelsProvider);
+    }
+
+    private static void checkIsDataManifest(ManifestFile manifestFile) {
+        if (manifestFile.content() != ManifestContent.DATA) {
+            throw new UnsupportedOperationException(String.format(
+                    "only DATA manifest files are currently supported, encountered %s", manifestFile.content()));
+        }
+    }
 
     @Override
     public synchronized void findKeys(@NotNull final Consumer<IcebergTableLocationKey> locationKeyObserver) {
@@ -197,18 +232,25 @@ public abstract class IcebergBaseLayout implements TableLocationKeyFinder<Iceber
             return;
         }
         final Table table = tableAdapter.icebergTable();
-        try (final Stream<ManifestFile> manifestFiles = allManifestFiles(table, snapshot)) {
-            manifestFiles.forEach(manifestFile -> {
-                final ManifestReader<DataFile> reader = ManifestFiles.read(manifestFile, table.io());
-                IcebergUtils.toStream(reader)
-                        .map(dataFile -> {
-                            final URI fileUri = dataFileUri(table, dataFile);
-                            return keyFromDataFile(manifestFile, dataFile, fileUri,
-                                    getChannelsProvider(fileUri.getScheme()));
-                        })
-                        .forEach(locationKeyObserver);
-            });
-        } catch (final RuntimeException e) {
+        try {
+            final FileIO io = table.io();
+            final List<ManifestFile> manifestFiles = snapshot.allManifests(io);
+            for (final ManifestFile manifestFile : manifestFiles) {
+                checkIsDataManifest(manifestFile);
+            }
+            for (final ManifestFile manifestFile : manifestFiles) {
+                // Intentionally passing null specsById so the partition spec (and its schema) is read from the
+                // manifest metadata, instead of being bound to the current table schema via table.specs(). The
+                // manifest's schema is what tells ResolverFactory whether a column may be present in a data file.
+                try (final ManifestReader<DataFile> manifestReader = ManifestFiles.read(manifestFile, io, null)) {
+                    final PartitionSpec manifestPartitionSpec = manifestReader.spec();
+                    for (final DataFile dataFile : manifestReader) {
+                        locationKeyObserver
+                                .accept(key(table, manifestPartitionSpec, manifestFile, manifestReader, dataFile));
+                    }
+                }
+            }
+        } catch (RuntimeException | IOException e) {
             throw new TableDataException(
                     String.format("%s:%d - error finding Iceberg locations", tableAdapter, snapshot.snapshotId()), e);
         }

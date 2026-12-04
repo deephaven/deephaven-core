@@ -1,10 +1,12 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.perf;
 
 import io.deephaven.auth.AuthContext;
 import io.deephaven.base.log.LogOutput;
+import io.deephaven.base.verify.Require;
+import io.deephaven.configuration.Configuration;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.rowset.RowSetShiftData;
@@ -19,6 +21,14 @@ import org.jetbrains.annotations.NotNull;
  * Entry class for tracking the performance characteristics of a single recurring update event.
  */
 public class PerformanceEntry extends BasePerformanceEntry implements TableListener.Entry {
+    /**
+     * If your system requires authentication contexts for performance logging, then set this property to true.
+     * Otherwise, errors can be delayed until the entry is logged; which makes them much harder to track down. The
+     * Community Core product does not require authentication contexts, so this defaults to false.
+     */
+    private final static boolean REQUIRE_AUTH_CONTEXT =
+            Configuration.getInstance().getBooleanWithDefault("PerformanceEntry.requireAuthContext", false);
+
     private final long id;
     private final long evaluationNumber;
     private final int operationNumber;
@@ -40,8 +50,8 @@ public class PerformanceEntry extends BasePerformanceEntry implements TableListe
     private long collections;
     private long collectionTimeMs;
 
-    private final RuntimeMemory.Sample startSample;
-    private final RuntimeMemory.Sample endSample;
+    private boolean loggedOnce;
+    private RuntimeMemory.PooledSample startSample;
 
     PerformanceEntry(final long id, final long evaluationNumber, final int operationNumber,
             final String description, final String callerLine, final String updateGraphName) {
@@ -50,18 +60,22 @@ public class PerformanceEntry extends BasePerformanceEntry implements TableListe
         this.operationNumber = operationNumber;
         this.description = description;
         this.callerLine = callerLine;
-        authContext = id == QueryConstants.NULL_INT ? null : ExecutionContext.getContext().getAuthContext();
+        authContext = id == QueryConstants.NULL_LONG ? null : getContext();
         this.updateGraphName = updateGraphName;
-        startSample = new RuntimeMemory.Sample();
-        endSample = new RuntimeMemory.Sample();
         maxTotalMemory = 0;
         minFreeMemory = Long.MAX_VALUE;
         collections = 0;
         collectionTimeMs = 0;
+        loggedOnce = false;
+    }
+
+    private static AuthContext getContext() {
+        final AuthContext currentAuthContext = ExecutionContext.getContext().getAuthContext();
+        return REQUIRE_AUTH_CONTEXT ? Require.neqNull(currentAuthContext, "authContext") : currentAuthContext;
     }
 
     public final void onUpdateStart() {
-        RuntimeMemory.getInstance().read(startSample);
+        startSample = RuntimeMemory.getInstance().readPooledSample();
         super.onBaseEntryStart();
     }
 
@@ -86,12 +100,14 @@ public class PerformanceEntry extends BasePerformanceEntry implements TableListe
 
     public final void onUpdateEnd() {
         onBaseEntryEnd();
-        RuntimeMemory.getInstance().read(endSample);
+        final RuntimeMemory.PooledSample endSample = RuntimeMemory.getInstance().readPooledSample();
         maxTotalMemory = Math.max(maxTotalMemory, Math.max(startSample.totalMemory, endSample.totalMemory));
         minFreeMemory = Math.min(minFreeMemory, Math.min(startSample.freeMemory, endSample.freeMemory));
         collections += endSample.totalCollections - startSample.totalCollections;
         collectionTimeMs += endSample.totalCollectionTimeMs - startSample.totalCollectionTimeMs;
         ++invocationCount;
+        RuntimeMemory.getInstance().returnPooledSample(startSample);
+        RuntimeMemory.getInstance().returnPooledSample(endSample);
     }
 
     void reset() {
@@ -217,7 +233,13 @@ public class PerformanceEntry extends BasePerformanceEntry implements TableListe
      * @return if this nugget is significant enough to be logged, otherwise it is aggregated into the small update entry
      */
     boolean shouldLogEntryInterval() {
-        return invocationCount > 0 && UpdatePerformanceTracker.LOG_THRESHOLD.shouldLog(getUsageNanos());
+        if (UpdatePerformanceTracker.LOG_ALL_ENTRIES_ONCE && !loggedOnce) {
+            loggedOnce = true;
+            return true;
+        }
+        return invocationCount > 0
+                && UpdatePerformanceTracker.LOG_THRESHOLD.shouldLog(getUsageNanos(), getDataReadCount(),
+                        getMetadataOperationCount());
     }
 
     public void accumulate(PerformanceEntry entry) {

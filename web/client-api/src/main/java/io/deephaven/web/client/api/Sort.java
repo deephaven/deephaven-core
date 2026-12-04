@@ -1,17 +1,26 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.web.client.api;
 
+import com.vertispan.tsdefs.annotations.TsInterface;
+import com.vertispan.tsdefs.annotations.TsLiteral;
 import com.vertispan.tsdefs.annotations.TsName;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.SortDescriptor;
+import com.vertispan.tsdefs.annotations.TsUnion;
+import com.vertispan.tsdefs.annotations.TsUnionMember;
+import io.deephaven.proto.backplane.grpc.SortDescriptor;
 import jsinterop.annotations.JsMethod;
+import jsinterop.annotations.JsNullable;
+import jsinterop.annotations.JsOverlay;
+import jsinterop.annotations.JsPackage;
 import jsinterop.annotations.JsProperty;
+import jsinterop.annotations.JsType;
+import jsinterop.base.Js;
 
 /**
- * Describes a Sort present on the table. No visible constructor, created through the use of Column.sort(), will be tied
- * to that particular column data. Sort instances are immutable, and use a builder pattern to make modifications. All
- * methods return a new Sort instance.
+ * Describes a {@link Sort} present on the table. No visible constructor, created through the use of
+ * {@link Column#sort()}, will be tied to that particular column data. {@link Sort} instances are immutable, and use a
+ * builder pattern to make modifications. All methods return a new {@link Sort} instance.
  */
 @TsName(namespace = "dh")
 public class Sort {
@@ -20,8 +29,104 @@ public class Sort {
             DESCENDING = "DESC",
             REVERSE = "REVERSE";
 
+    /**
+     * Simple structure to describe a sort.
+     */
+    @JsType(namespace = "dh", name = "SimpleSort")
+    @TsInterface
+    public static class SimpleSort {
+        /**
+         * The column or column name to sort.
+         */
+        public Column.ColumnOrName column;
+        /**
+         * The direction to sort this column. If absent or {@code null}, sort is ascending.
+         */
+        @JsNullable
+        public SortDirection direction;
+
+        /**
+         * {@code true} to take the absolute value before sorting. Defaults to {@code false} if absent or {@code null}.
+         */
+        @JsNullable
+        public Boolean isAbs;
+    }
+
+    /**
+     * The direction of a {@code dh.SimpleSort}. To reverse a table's order, use {@code reverse()} instead: the server
+     * applies a reverse to the whole sort, not to a column.
+     */
+    @TsUnion(anonymous = false, name = "SortDirection", namespace = "dh")
+    @JsType(namespace = JsPackage.GLOBAL, name = "String", isNative = true)
+    public interface SortDirection {
+        @TsLiteral
+        @TsUnionMember
+        @JsOverlay
+        String ASC = ASCENDING;
+        @TsLiteral
+        @TsUnionMember
+        @JsOverlay
+        String DESC = DESCENDING;
+    }
+
+    @JsType(name = "?", namespace = JsPackage.GLOBAL, isNative = true)
+    @TsUnion
+    public interface SortUnion {
+        @JsOverlay
+        @TsUnionMember
+        default Sort asSort() {
+            return Js.uncheckedCast(this);
+        }
+
+        @JsOverlay
+        @TsUnionMember
+        default SimpleSort asSimpleSort() {
+            return Js.uncheckedCast(this);
+        }
+
+        @JsOverlay
+        @TsUnionMember
+        default String asString() {
+            return Js.uncheckedCast(this);
+        }
+
+        @JsOverlay
+        @TsUnionMember
+        default Column asColumn() {
+            return Js.uncheckedCast(this);
+        }
+
+        /**
+         * Internal helper to build a proto sort descriptor from the variety of JS types.
+         */
+        @JsOverlay
+        default SortDescriptor makeDescriptor() {
+            if (this instanceof Sort s) {
+                return s.makeDescriptor();
+            } else if (Js.typeof(this).equals("string")) {
+                // A bare name sorts ascending; the proto default direction is UNKNOWN, which the server rejects
+                return SortDescriptor.newBuilder()
+                        .setColumnName(this.toString())
+                        .setDirection(SortDescriptor.SortDirection.ASCENDING)
+                        .build();
+            } else if (this instanceof Column c) {
+                return SortDescriptor.newBuilder()
+                        .setColumnName(c.getName())
+                        .setDirection(SortDescriptor.SortDirection.ASCENDING)
+                        .build();
+            } else {
+                SimpleSort s = asSimpleSort();
+                return SortDescriptor.newBuilder()
+                        .setColumnName(s.column.columnName())
+                        .setDirection(directionFromString(Js.uncheckedCast(s.direction)))
+                        .setIsAbsolute(s.isAbs != null && s.isAbs)
+                        .build();
+            }
+        }
+    }
+
     private static final Column REVERSE_COLUMN =
-            new Column(-1, -1, null, null, "", "__REVERSE_COLUMN", false, null, null, false, false);
+            new Column(-1, -1, null, "", "__REVERSE_COLUMN", false, null, null, false, false, false, null);
 
     private final Column column;
     private String direction;
@@ -48,7 +153,7 @@ public class Sort {
     }
 
     /**
-     * The direction of this sort, either <b>ASC</b>, <b>DESC</b>, or <b>REVERSE</b>.
+     * The direction of this sort, either {@code ASC}, {@code DESC}, or {@code REVERSE}.
      * 
      * @return String
      */
@@ -58,7 +163,7 @@ public class Sort {
     }
 
     /**
-     * True if the absolute value of the column should be used when sorting; defaults to false.
+     * Set to {@code true} if the absolute value of the column should be used when sorting; defaults to {@code false}.
      * 
      * @return boolean
      */
@@ -68,7 +173,7 @@ public class Sort {
     }
 
     /**
-     * Builds a Sort instance to sort values in ascending order.
+     * Builds a {@link Sort} instance to sort values in ascending order.
      * 
      * @return {@link Sort}
      */
@@ -81,7 +186,7 @@ public class Sort {
     }
 
     /**
-     * Builds a Sort instance to sort values in descending order.
+     * Builds a {@link Sort} instance to sort values in descending order.
      * 
      * @return {@link Sort}
      */
@@ -94,7 +199,7 @@ public class Sort {
     }
 
     /**
-     * Builds a Sort instance which takes the absolute value before applying order.
+     * Builds a {@link Sort} instance which takes the absolute value before applying order.
      * 
      * @return {@link Sort}
      */
@@ -106,25 +211,31 @@ public class Sort {
         return sort;
     }
 
+    static SortDescriptor.SortDirection directionFromString(String direction) {
+        if (direction == null) {
+            return SortDescriptor.SortDirection.ASCENDING;
+        }
+        switch (direction) {
+            case ASCENDING:
+                return SortDescriptor.SortDirection.ASCENDING;
+            case DESCENDING:
+                return SortDescriptor.SortDirection.DESCENDING;
+            case REVERSE:
+                return SortDescriptor.SortDirection.REVERSE;
+            default:
+                throw new IllegalArgumentException("Unknown sort direction: " + direction);
+        }
+    }
+
     public SortDescriptor makeDescriptor() {
         if (direction == null) {
             throw new IllegalStateException("Cannot perform a sort without a direction, please call desc() or asc()");
         }
-        SortDescriptor descriptor = new SortDescriptor();
+        SortDescriptor.Builder descriptor = SortDescriptor.newBuilder();
         descriptor.setIsAbsolute(isAbs());
         descriptor.setColumnName(getColumn().getName());
-        switch (direction) {
-            case ASCENDING:
-                descriptor.setDirection(SortDescriptor.SortDirection.getASCENDING());
-                break;
-            case DESCENDING:
-                descriptor.setDirection(SortDescriptor.SortDirection.getDESCENDING());
-                break;
-            case REVERSE:
-                descriptor.setDirection(SortDescriptor.SortDirection.getREVERSE());
-                break;
-        }
-        return descriptor;
+        descriptor.setDirection(directionFromString(direction));
+        return descriptor.build();
     }
 
     @JsMethod

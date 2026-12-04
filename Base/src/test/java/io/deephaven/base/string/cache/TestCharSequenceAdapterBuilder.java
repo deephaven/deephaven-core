@@ -1,13 +1,16 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.base.string.cache;
 
-import junit.framework.TestCase;
+import org.junit.Test;
+
+import static org.junit.Assert.*;
 
 @SuppressWarnings("AssertEqualsBetweenInconvertibleTypes")
-public class TestCharSequenceAdapterBuilder extends TestCase {
+public class TestCharSequenceAdapterBuilder {
 
+    @Test
     public void testBuilder() {
         final CharSequenceAdapterBuilder builder = new CharSequenceAdapterBuilder();
 

@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.updategraph.impl;
 
@@ -471,7 +471,11 @@ public class PeriodicUpdateGraph extends BaseUpdateGraph {
 
         resetForUnitTests(after, errors);
 
-        if (randomizedNotifications) {
+        if (after) {
+            // The graph is done being used; leave it in the same unstarted state as a freshly-constructed graph rather
+            // than installing a processor whose threads nothing will ever shut down.
+            notificationProcessor = PoisonedNotificationProcessor.INSTANCE;
+        } else if (randomizedNotifications) {
             notificationProcessor = makeRandomizedNotificationProcessor(notificationRandomizer,
                     maxRandomizedThreadCount, notificationStartDelay);
         } else {
@@ -1013,6 +1017,7 @@ public class PeriodicUpdateGraph extends BaseUpdateGraph {
     @Override
     void refreshTablesAndFlushNotifications() {
         final long startTimeNanos = System.nanoTime();
+        reportCycleStartToRecyclers(startTimeNanos);
 
         ScheduledFuture<?> watchdogFuture = null;
         final long localWatchdogMillis = watchDogMillis;

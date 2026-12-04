@@ -1,11 +1,13 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.server.console;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Throwables;
 import com.google.rpc.Code;
 import io.deephaven.base.LockFreeArrayQueue;
+import io.deephaven.base.clock.Clock;
 import io.deephaven.configuration.Configuration;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.context.QueryScope;
@@ -86,6 +88,7 @@ public class ConsoleServiceGrpcImpl extends ConsoleServiceGrpc.ConsoleServiceImp
     private final Scheduler scheduler;
     private final LogBuffer logBuffer;
     private final Set<CustomCompletion.Factory> customCompletionFactory;
+    private final boolean remoteConsoleDisabled;
 
     @Inject
     public ConsoleServiceGrpcImpl(final TicketRouter ticketRouter,
@@ -93,12 +96,38 @@ public class ConsoleServiceGrpcImpl extends ConsoleServiceGrpc.ConsoleServiceImp
             final Provider<ScriptSession> scriptSessionProvider,
             final Scheduler scheduler,
             final LogBuffer logBuffer, Set<CustomCompletion.Factory> customCompletionFactory) {
+        this(ticketRouter, sessionService, scriptSessionProvider, scheduler, logBuffer, customCompletionFactory,
+                REMOTE_CONSOLE_DISABLED);
+    }
+
+    @VisibleForTesting
+    ConsoleServiceGrpcImpl(final TicketRouter ticketRouter,
+            final SessionService sessionService,
+            final Provider<ScriptSession> scriptSessionProvider,
+            final Scheduler scheduler,
+            final LogBuffer logBuffer,
+            final Set<CustomCompletion.Factory> customCompletionFactory,
+            final boolean remoteConsoleDisabled) {
         this.ticketRouter = ticketRouter;
         this.sessionService = sessionService;
         this.scriptSessionProvider = scriptSessionProvider;
         this.scheduler = Objects.requireNonNull(scheduler);
         this.logBuffer = Objects.requireNonNull(logBuffer);
         this.customCompletionFactory = customCompletionFactory;
+        this.remoteConsoleDisabled = remoteConsoleDisabled;
+    }
+
+    private void checkRemoteConsoleEnabled() {
+        if (remoteConsoleDisabled) {
+            throw Exceptions.statusRuntimeException(Code.FAILED_PRECONDITION, "Remote console disabled");
+        }
+    }
+
+    private static ScriptSession checkConsole(final Object console) {
+        if (!(console instanceof ScriptSession)) {
+            throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, "consoleId does not refer to a console");
+        }
+        return (ScriptSession) console;
     }
 
     @Override
@@ -106,7 +135,7 @@ public class ConsoleServiceGrpcImpl extends ConsoleServiceGrpc.ConsoleServiceImp
             @NotNull final GetConsoleTypesRequest request,
             @NotNull final StreamObserver<GetConsoleTypesResponse> responseObserver) {
         // TODO (deephaven-core#3147): for legacy reasons, this method is used prior to authentication
-        if (!REMOTE_CONSOLE_DISABLED) {
+        if (!remoteConsoleDisabled) {
             responseObserver.onNext(GetConsoleTypesResponse.newBuilder()
                     .addConsoleTypes(scriptSessionProvider.get().scriptType().toLowerCase())
                     .build());
@@ -121,7 +150,7 @@ public class ConsoleServiceGrpcImpl extends ConsoleServiceGrpc.ConsoleServiceImp
             @NotNull final StartConsoleRequest request,
             @NotNull final StreamObserver<StartConsoleResponse> responseObserver) {
         SessionState session = sessionService.getCurrentSession();
-        if (REMOTE_CONSOLE_DISABLED) {
+        if (remoteConsoleDisabled) {
             responseObserver
                     .onError(Exceptions.statusRuntimeException(Code.FAILED_PRECONDITION, "Remote console disabled"));
             return;
@@ -151,7 +180,7 @@ public class ConsoleServiceGrpcImpl extends ConsoleServiceGrpc.ConsoleServiceImp
             @NotNull final LogSubscriptionRequest request,
             @NotNull final StreamObserver<LogSubscriptionData> responseObserver) {
         sessionService.getCurrentSession();
-        if (REMOTE_CONSOLE_DISABLED) {
+        if (remoteConsoleDisabled) {
             safelyError(responseObserver, Code.FAILED_PRECONDITION, "Remote console disabled");
             return;
         }
@@ -167,6 +196,7 @@ public class ConsoleServiceGrpcImpl extends ConsoleServiceGrpc.ConsoleServiceImp
             @NotNull final ExecuteCommandRequest request,
             @NotNull final StreamObserver<ExecuteCommandResponse> responseObserver) {
         final SessionState session = sessionService.getCurrentSession();
+        checkRemoteConsoleEnabled();
         final Ticket consoleId = request.getConsoleId();
         if (consoleId.getTicket().isEmpty()) {
             throw Exceptions.statusRuntimeException(Code.FAILED_PRECONDITION, "No consoleId supplied");
@@ -178,7 +208,7 @@ public class ConsoleServiceGrpcImpl extends ConsoleServiceGrpc.ConsoleServiceImp
                 description, session.getSessionId(), QueryPerformanceNugget.DEFAULT_FACTORY);
 
         try (final SafeCloseable ignored = queryPerformanceRecorder.startQuery()) {
-            final SessionState.ExportObject<ScriptSession> exportedConsole =
+            final SessionState.ExportObject<Object> exportedConsole =
                     ticketRouter.resolve(session, consoleId, "consoleId");
 
             session.<ExecuteCommandResponse>nonExport()
@@ -189,7 +219,7 @@ public class ConsoleServiceGrpcImpl extends ConsoleServiceGrpc.ConsoleServiceImp
                     .onSuccess((final ExecuteCommandResponse response) -> safelyOnNextAndComplete(responseObserver,
                             response))
                     .submit(() -> {
-                        final ScriptSession scriptSession = exportedConsole.get();
+                        final ScriptSession scriptSession = checkConsole(exportedConsole.get());
                         final ExecuteCommandRequest.SystemicType systemicOption =
                                 request.hasSystemic()
                                         ? request.getSystemic()
@@ -197,6 +227,7 @@ public class ConsoleServiceGrpcImpl extends ConsoleServiceGrpc.ConsoleServiceImp
 
                         // If not set, we'll use defaults, otherwise we will explicitly set the systemicness.
                         final ScriptSession.Changes changes;
+                        long startTimestamp = Clock.system().currentTimeNanos();
                         switch (systemicOption) {
                             case NOT_SET_SYSTEMIC:
                                 changes = scriptSession.evaluateScript(request.getCode());
@@ -213,6 +244,7 @@ public class ConsoleServiceGrpcImpl extends ConsoleServiceGrpc.ConsoleServiceImp
                                 throw new UnsupportedOperationException(
                                         "Unrecognized systemic option: " + systemicOption);
                         }
+                        long endTimestamp = Clock.system().currentTimeNanos();
 
                         final ExecuteCommandResponse.Builder diff = ExecuteCommandResponse.newBuilder();
                         final FieldsChangeUpdate.Builder fieldChanges = FieldsChangeUpdate.newBuilder();
@@ -226,7 +258,11 @@ public class ConsoleServiceGrpcImpl extends ConsoleServiceGrpc.ConsoleServiceImp
                             diff.setErrorMessage(Throwables.getStackTraceAsString(changes.error));
                             log.error().append("Error running script: ").append(changes.error).endl();
                         }
-                        return diff.setChanges(fieldChanges).build();
+
+                        return diff.setChanges(fieldChanges)
+                                .setStartTimestamp(startTimestamp)
+                                .setEndTimestamp(endTimestamp)
+                                .build();
                     });
         }
     }
@@ -294,7 +330,7 @@ public class ConsoleServiceGrpcImpl extends ConsoleServiceGrpc.ConsoleServiceImp
             final SessionState.ExportObject<Table> exportedTable =
                     ticketRouter.resolve(session, tableId, "tableId");
 
-            final SessionState.ExportObject<ScriptSession> exportedConsole;
+            final SessionState.ExportObject<Object> exportedConsole;
 
             ExportBuilder<?> exportBuilder = session.nonExport()
                     .queryPerformanceRecorder(queryPerformanceRecorder)
@@ -312,7 +348,8 @@ public class ConsoleServiceGrpcImpl extends ConsoleServiceGrpc.ConsoleServiceImp
             }
 
             exportBuilder.submit(() -> {
-                QueryScope queryScope = exportedConsole != null ? exportedConsole.get().getQueryScope()
+                QueryScope queryScope = exportedConsole != null
+                        ? checkConsole(exportedConsole.get()).getQueryScope()
                         : ExecutionContext.getContext().getQueryScope();
 
                 Table table = exportedTable.get();
@@ -325,6 +362,7 @@ public class ConsoleServiceGrpcImpl extends ConsoleServiceGrpc.ConsoleServiceImp
     public StreamObserver<AutoCompleteRequest> autoCompleteStream(
             @NotNull final StreamObserver<AutoCompleteResponse> responseObserver) {
         final SessionState session = sessionService.getCurrentSession();
+        checkRemoteConsoleEnabled();
         if (AUTOCOMPLETE_DISABLED || ALREADY_WARNED_ABOUT_NO_AUTOCOMPLETE.get()) {
             return new NoopAutoCompleteObserver(session, responseObserver);
         }

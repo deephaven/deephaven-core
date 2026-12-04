@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl;
 
@@ -12,21 +12,22 @@ import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.table.*;
 import io.deephaven.internal.log.LoggerFactory;
 import io.deephaven.io.logger.Logger;
-import io.deephaven.util.datastructures.hash.HashMapK4V4;
+import io.deephaven.engine.table.impl.util.hash.NullableLongLongMap;
 import io.deephaven.engine.table.impl.sort.LongSortKernel;
 import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeys;
+import io.deephaven.engine.rowset.chunkattributes.RowKeys;
 import io.deephaven.chunk.ChunkType;
 import io.deephaven.chunk.LongChunk;
 import io.deephaven.chunk.WritableLongChunk;
 import io.deephaven.engine.table.impl.util.*;
 import io.deephaven.util.SafeCloseable;
 import io.deephaven.util.SafeCloseableList;
-import io.deephaven.util.mutable.MutableInt;
-import gnu.trove.list.array.TLongArrayList;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import io.deephaven.util.type.ArrayTypeUtils;
 
 import java.util.*;
-import java.util.function.LongUnaryOperator;
+
+import static io.deephaven.engine.table.impl.SortHelpers.AllowSymbolTable.DISALLOW_SYMBOL_TABLE;
 
 public class SortListener extends BaseTable.ListenerImpl {
     // Do I get my own logger?
@@ -44,13 +45,15 @@ public class SortListener extends BaseTable.ListenerImpl {
 
     private final Table parent;
     private final QueryTable result;
-    private final HashMapK4V4 reverseLookup;
+    private final NullableLongLongMap reverseLookup;
     private final ColumnSource<Comparable<?>>[] originalColumnsToSortBy;
     private final ColumnSource<Comparable<?>>[] columnsToSortBy;
     private final WritableRowSet resultRowSet;
     private final SortingOrder[] order;
+    // optioanl comparators for Objects
+    private final Comparator[] comparators;
+    private final boolean[] comparatorsRespectEquality;
     private final WritableRowRedirection sortMapping;
-    private final ColumnSource<Comparable<?>>[] sortedColumnsToSortBy;
     private final EffortTracker effortTracker;
 
     private final TargetComparator targetComparator;
@@ -61,12 +64,13 @@ public class SortListener extends BaseTable.ListenerImpl {
     public SortListener(
             final Table parent,
             final QueryTable result,
-            final HashMapK4V4 reverseLookup,
+            final NullableLongLongMap reverseLookup,
             final ColumnSource<Comparable<?>>[] originalColumnsToSortBy,
             final ColumnSource<Comparable<?>>[] columnsToSortBy,
             final SortingOrder[] order,
+            final Comparator[] comparators,
+            final boolean[] comparatorsRespectEquality,
             final WritableRowRedirection sortMapping,
-            final ColumnSource<Comparable<?>>[] sortedColumnsToSortBy,
             final ModifiedColumnSet.Transformer mcsTransformer,
             final ModifiedColumnSet sortColumnSet) {
         super("sortInternal", parent, result);
@@ -77,11 +81,12 @@ public class SortListener extends BaseTable.ListenerImpl {
         this.columnsToSortBy = columnsToSortBy;
         this.resultRowSet = result.getRowSet().writableCast();
         this.order = order;
+        this.comparators = comparators;
+        this.comparatorsRespectEquality = comparatorsRespectEquality;
         this.sortMapping = sortMapping;
-        this.sortedColumnsToSortBy = sortedColumnsToSortBy;
         this.effortTracker = REBALANCE_EFFORT_TRACKER_ENABLED ? new EffortTracker(100) : null;
 
-        // We create these comparators here so as to avoid building new ones on every call to doUpdate().
+        // We create these comparators here to avoid building new ones on every call to doUpdate().
         this.targetComparator = new TargetComparator();
 
         this.mcsTransformer = mcsTransformer;
@@ -181,7 +186,8 @@ public class SortListener extends BaseTable.ListenerImpl {
             final TableUpdateImpl downstream = new TableUpdateImpl();
             final boolean modifiedNeedsSorting =
                     upstream.modifiedColumnSet().containsAny(sortColumnSet) && upstream.modified().isNonempty();
-            final long REVERSE_LOOKUP_NO_ENTRY_VALUE = reverseLookup.getNoEntryValue();
+            final long REVERSE_LOOKUP_NO_ENTRY_VALUE = reverseLookup.defaultReturnValue();
+            SortHelpers.checkTickingSortSize(parent.getRowSet().size());
 
             // We use these in enough places that we might as well just grab them (and check their sizes) here.
             upstream.added().intSize("validating added elements");
@@ -192,18 +198,27 @@ public class SortListener extends BaseTable.ListenerImpl {
             Assert.assertion((long) removedSize + (long) modifiedSize <= Integer.MAX_VALUE,
                     "(long)removedSize + (long)modifiedSize <= Integer.MAX_VALUE");
             int numRemovedKeys = removedSize;
-            final long[] removedOutputKeys = new long[removedSize + modifiedSize];
+            // The output-space keys this update removes: the removed rows' slots first, then the slots the reordered
+            // modifications vacate, appended by the loop below. Like the other per-cycle key buffers, a chunk from the
+            // thread's pool, given back when the update is done. Ordered once sorted; every read of it as row keys
+            // follows a sort.
+            final WritableLongChunk<OrderedRowKeys> removedOutputKeys =
+                    closer.add(WritableLongChunk.<OrderedRowKeys>makeWritableChunk(removedSize + modifiedSize));
 
             // handle upstream removes immediately (lest state gets trashed by upstream shifts)
             if (numRemovedKeys > 0) {
-                fillArray(removedOutputKeys, upstream.removed(), 0, reverseLookup::remove);
-                Arrays.sort(removedOutputKeys, 0, numRemovedKeys);
-                final LongChunk<OrderedRowKeys> keyChunk =
-                        LongChunk.chunkWrap(removedOutputKeys, 0, numRemovedKeys);
-                try (final RowSequence wrappedKeyChunk = RowSequenceFactory.wrapRowKeysChunkAsRowSequence(keyChunk)) {
+                try (final WritableLongChunk<OrderedRowKeys> removedInputKeys =
+                        WritableLongChunk.makeWritableChunk(removedSize)) {
+                    upstream.removed().fillRowKeyChunk(removedInputKeys);
+                    // Into the first removedSize slots; the slice leaves the buffer's own size alone for the appends.
+                    reverseLookup.remove(removedInputKeys, removedOutputKeys.slice(0, removedSize));
+                }
+                removedOutputKeys.sort(0, numRemovedKeys);
+                try (final RowSequence wrappedKeyChunk = RowSequenceFactory
+                        .wrapRowKeysChunkAsRowSequence(removedOutputKeys.slice(0, numRemovedKeys))) {
                     sortMapping.removeAll(wrappedKeyChunk);
                 }
-                try (final RowSet rmKeyRowSet = sortedArrayToIndex(removedOutputKeys, 0, numRemovedKeys)) {
+                try (final RowSet rmKeyRowSet = sortedKeysToRowSet(removedOutputKeys, 0, numRemovedKeys)) {
                     resultRowSet.remove(rmKeyRowSet);
                 }
             }
@@ -211,8 +226,10 @@ public class SortListener extends BaseTable.ListenerImpl {
             // handle upstream shifts; note these never effect the sorted output keyspace
             final SortMappingAggregator mappingChanges = closer.add(new SortMappingAggregator());
             try (final RowSet prevRowSet = parent.getRowSet().copyPrev()) {
+                final NullableLongLongMap.ScalarAccess reverseLookupAccess =
+                        new NullableLongLongMap.ScalarAccess(reverseLookup);
                 upstream.shifted().forAllInRowSet(prevRowSet, (key, delta) -> {
-                    final long dst = reverseLookup.remove(key);
+                    final long dst = reverseLookupAccess.remove(key);
                     if (dst != REVERSE_LOOKUP_NO_ENTRY_VALUE) {
                         mappingChanges.append(dst, key + delta);
                     }
@@ -233,33 +250,45 @@ public class SortListener extends BaseTable.ListenerImpl {
             final RowSet addedAndModified =
                     modifiedNeedsSorting ? closer.add(upstream.added().union(upstream.modified())) : upstream.added();
             final long[] addedInputKeys = SortHelpers.getSortedKeys(order, originalColumnsToSortBy, columnsToSortBy,
-                    null, addedAndModified, false, false).getArrayMapping();
+                    comparators, comparatorsRespectEquality, null, addedAndModified, false, DISALLOW_SYMBOL_TABLE)
+                    .getArrayMapping();
             final long[] addedOutputKeys = new long[addedInputKeys.length];
+            // Batch the reverse lookups for the loop below up front. This is value-identical to looking each key up
+            // at its own iteration: the in-place compaction only writes addedInputKeys[j] for j <= ii, and only after
+            // addedInputKeys[ii] has been read; and reverseLookup is not mutated anywhere in the loop.
+            final WritableLongChunk<RowKeys> currentOutputKeys;
+            if (modifiedNeedsSorting) {
+                currentOutputKeys = closer.add(WritableLongChunk.<RowKeys>makeWritableChunk(addedInputKeys.length));
+                reverseLookup.get(LongChunk.chunkWrap(addedInputKeys), currentOutputKeys);
+            } else {
+                currentOutputKeys = null;
+            }
             final long[] propagatedModOutputKeys = modifiedNeedsSorting ? new long[upstream.modified().intSize()]
                     : ArrayTypeUtils.EMPTY_LONG_ARRAY;
 
-            final RowSet.SearchIterator ait = resultRowSet.searchIterator();
-            for (int ii = 0; ii < addedInputKeys.length; ++ii) {
-                targetComparator.setTarget(addedInputKeys[ii]);
-                final long after = ait.binarySearchValue(targetComparator, SortingOrder.Ascending.direction);
-                final long outputKey = after == -1 ? indexKeyForLeftmostInsert : after;
-                final long curr =
-                        modifiedNeedsSorting ? reverseLookup.get(addedInputKeys[ii]) : REVERSE_LOOKUP_NO_ENTRY_VALUE;
+            try (final RowSet.SearchIterator ait = resultRowSet.searchIterator()) {
+                for (int ii = 0; ii < addedInputKeys.length; ++ii) {
+                    targetComparator.setTarget(addedInputKeys[ii]);
+                    final long after = ait.binarySearchValue(targetComparator, SortingOrder.Ascending.direction);
+                    final long outputKey = after == -1 ? indexKeyForLeftmostInsert : after;
+                    final long curr =
+                            modifiedNeedsSorting ? currentOutputKeys.get(ii) : REVERSE_LOOKUP_NO_ENTRY_VALUE;
 
-                // check if new location differs from current location or if the previous row needs to slot here
-                if (curr != outputKey || (numAddedKeys > 0 && addedOutputKeys[numAddedKeys - 1] == curr)) {
-                    // true for all adds and reordered mods
-                    addedInputKeys[numAddedKeys] = addedInputKeys[ii];
-                    addedOutputKeys[numAddedKeys] = outputKey;
-                    ++numAddedKeys;
+                    // check if new location differs from current location or if the previous row needs to slot here
+                    if (curr != outputKey || (numAddedKeys > 0 && addedOutputKeys[numAddedKeys - 1] == curr)) {
+                        // true for all adds and reordered mods
+                        addedInputKeys[numAddedKeys] = addedInputKeys[ii];
+                        addedOutputKeys[numAddedKeys] = outputKey;
+                        ++numAddedKeys;
 
-                    // check if we need to remove an existing mapping
-                    if (curr != REVERSE_LOOKUP_NO_ENTRY_VALUE) {
-                        removedOutputKeys[numRemovedKeys++] = curr;
+                        // check if we need to remove an existing mapping
+                        if (curr != REVERSE_LOOKUP_NO_ENTRY_VALUE) {
+                            removedOutputKeys.set(numRemovedKeys++, curr);
+                        }
+                    } else {
+                        // thus this is a non-reordering mod
+                        propagatedModOutputKeys[numPropagatedModdedKeys++] = outputKey;
                     }
-                } else {
-                    // thus this is a non-reordering mod
-                    propagatedModOutputKeys[numPropagatedModdedKeys++] = outputKey;
                 }
             }
 
@@ -267,19 +296,18 @@ public class SortListener extends BaseTable.ListenerImpl {
             // completes
             // otherwise the algorithm will not be able to break ties by upstream keyspace.
             if (numRemovedKeys > removedSize) {
-                Arrays.sort(removedOutputKeys, removedSize, numRemovedKeys);
-                final LongChunk<OrderedRowKeys> keyChunk =
-                        LongChunk.chunkWrap(removedOutputKeys, removedSize, numRemovedKeys - removedSize);
-                try (final RowSequence wrappedKeyChunk = RowSequenceFactory.wrapRowKeysChunkAsRowSequence(keyChunk)) {
+                final int numReorderedKeys = numRemovedKeys - removedSize;
+                removedOutputKeys.sort(removedSize, numReorderedKeys);
+                try (final RowSequence wrappedKeyChunk = RowSequenceFactory
+                        .wrapRowKeysChunkAsRowSequence(removedOutputKeys.slice(removedSize, numReorderedKeys))) {
                     sortMapping.removeAll(wrappedKeyChunk);
                 }
-                try (final RowSet rmKeyRowSet =
-                        sortedArrayToIndex(removedOutputKeys, removedSize, numRemovedKeys - removedSize)) {
+                try (final RowSet rmKeyRowSet = sortedKeysToRowSet(removedOutputKeys, removedSize, numReorderedKeys)) {
                     resultRowSet.remove(rmKeyRowSet);
                 }
-                Arrays.sort(removedOutputKeys, 0, numRemovedKeys);
+                removedOutputKeys.sort(0, numRemovedKeys);
             }
-            downstream.removed = sortedArrayToIndex(removedOutputKeys, 0, numRemovedKeys);
+            downstream.removed = sortedKeysToRowSet(removedOutputKeys, 0, numRemovedKeys);
 
             final long medianOutputKey =
                     resultRowSet.isEmpty() ? REBALANCE_MIDPOINT : resultRowSet.get(resultRowSet.size() / 2);
@@ -338,10 +366,16 @@ public class SortListener extends BaseTable.ListenerImpl {
 
                 downstream.modified = modifiedBuilder.build();
             } else {
-                final long[] modifiedOutputKeys = new long[upstream.modified().intSize()];
-                fillArray(modifiedOutputKeys, upstream.modified(), 0, reverseLookup::get);
-                Arrays.sort(modifiedOutputKeys);
-                downstream.modified = sortedArrayToIndex(modifiedOutputKeys, 0, modifiedOutputKeys.length);
+                final int numModifiedKeys = upstream.modified().intSize();
+                try (final WritableLongChunk<OrderedRowKeys> modifiedInputKeys =
+                        WritableLongChunk.makeWritableChunk(numModifiedKeys);
+                        final WritableLongChunk<OrderedRowKeys> modifiedOutputKeys =
+                                WritableLongChunk.makeWritableChunk(numModifiedKeys)) {
+                    upstream.modified().fillRowKeyChunk(modifiedInputKeys);
+                    reverseLookup.get(modifiedInputKeys, modifiedOutputKeys);
+                    modifiedOutputKeys.sort();
+                    downstream.modified = sortedKeysToRowSet(modifiedOutputKeys, 0, modifiedOutputKeys.size());
+                }
             }
 
             // Calculate downstream MCS.
@@ -355,13 +389,16 @@ public class SortListener extends BaseTable.ListenerImpl {
             // Update the final result RowSet.
             resultRowSet.insert(downstream.added());
 
+            sortMapping.releaseVacatedStorage(downstream.removed(), downstream.shifted(), result.getRowSet());
+
             result.notifyListeners(downstream);
         }
     }
 
-    private RowSet sortedArrayToIndex(long[] arr, int offset, int length) {
+    private static RowSet sortedKeysToRowSet(final LongChunk<OrderedRowKeys> keys, final int offset,
+            final int length) {
         final RowSetBuilderSequential builder = RowSetFactory.builderSequential();
-        builder.appendOrderedRowKeysChunk(LongChunk.chunkWrap(arr, offset, length));
+        builder.appendOrderedRowKeysChunk(keys, offset, length);
         return builder.build();
     }
 
@@ -400,127 +437,131 @@ public class SortListener extends BaseTable.ListenerImpl {
         final int minimumRunLength = REBALANCE_RANGE_SIZE + REBALANCE_GAP_SIZE;
         final int maximumRunLength = Math.max(minimumRunLength, (int) Math.sqrt(resultRowSet.size()));
 
-        final RowSet.SearchIterator gapEvictionIter =
+        try (final RowSet.SearchIterator gapEvictionIter =
                 (qs.direction == -1) ? resultRowSet.reverseIterator() : resultRowSet.searchIterator();
-        final RowSet.SearchIterator backlogIter =
-                (qs.direction == -1) ? resultRowSet.reverseIterator() : resultRowSet.searchIterator();
+                final RowSet.SearchIterator backlogIter =
+                        (qs.direction == -1) ? resultRowSet.reverseIterator() : resultRowSet.searchIterator()) {
 
-        long destKey = qs.addedOutputKeys[qs.addedCurrent];
-        while (qs.hasMoreToAdd()) {
-            // precondition: backlog starts empty
-            long desiredOutputKey = qs.addedOutputKeys[qs.addedCurrent];
-            boolean tableEmpty = !backlogIter.advance(desiredOutputKey);
+            long destKey = qs.addedOutputKeys[qs.addedCurrent];
+            while (qs.hasMoreToAdd()) {
+                // precondition: backlog starts empty
+                long desiredOutputKey = qs.addedOutputKeys[qs.addedCurrent];
+                boolean tableEmpty = !backlogIter.advance(desiredOutputKey);
 
-            if (qs.isBefore(destKey, desiredOutputKey)) {
-                destKey = desiredOutputKey;
-            }
-
-            if (tableEmpty) {
-                // finish this update; backlog will forever be empty
-                long writesUntilGap = Math.max(1, REBALANCE_RANGE_SIZE / 2);
-
-                do {
-                    // insert extra space at the end of the table; because it's the right thing to do
-                    if (--writesUntilGap == 0) {
-                        destKey = insertAGap(destKey, qs, modRemoved, mappingChanges, null);
-                        writesUntilGap = REBALANCE_RANGE_SIZE;
-                    }
-
-                    resultAdded.appendKey(destKey);
-                    mappingChanges.append(destKey, qs.addedInputKeys[qs.addedCurrent]);
-                    destKey += qs.direction;
-                    qs.addedCurrent += qs.direction;
-                } while (qs.hasMoreToAdd());
-
-                break;
-            }
-
-            // determine if we must be in spreading mode
-            final long maxRunKey = desiredOutputKey + maximumRunLength * (long) qs.direction;
-
-            // note: this is an (over) approximation of cardinality since binarySearch will give any index if exists
-            long addedMaxIdx;
-            if (qs.direction == -1) {
-                addedMaxIdx = qs.twiddleIfNegative(
-                        Arrays.binarySearch(qs.addedOutputKeys, 0, qs.addedCurrent, maxRunKey));
-            } else {
-                addedMaxIdx = qs.twiddleIfNegative(
-                        Arrays.binarySearch(qs.addedOutputKeys, qs.addedCurrent, qs.addedEnd, maxRunKey));
-            }
-
-            // note: if RowSet.SearchIterator had an O(1) method to get pos we should prefer that over RowSet#find, turn
-            // maxRunKey into an advancing iterator (similar to gapEvictionIter), and also use that method to compute
-            // sizeToShift
-            final long backMaxIdx = qs.twiddleIfNegative(resultRowSet.find(maxRunKey));
-
-            long sizeToAdd = qs.direction * (addedMaxIdx - qs.addedCurrent);
-            long sizeToShift = qs.direction * (backMaxIdx - resultRowSet.find(backlogIter.currentValue()));
-
-            final boolean spreadMode = sizeToAdd + sizeToShift >= maximumRunLength;
-
-            long writesUntilGap = REBALANCE_RANGE_SIZE;
-            boolean backlogged = false;
-
-            // stay in this loop until we might need to enable spreading; don't leave this loop while backlog is
-            // non-empty
-            while (!tableEmpty && (backlogged || sizeToAdd > 0
-                    && (spreadMode || (sizeToAdd + sizeToShift) <= qs.direction * (maxRunKey - destKey)))) {
-                // Add anything prior to the next possible backlog item.
-                while (qs.hasMoreToAdd() && qs.isBefore(desiredOutputKey, backlogIter.currentValue() + qs.direction)) {
-                    if (spreadMode && --writesUntilGap == 0) {
-                        destKey = insertAGap(destKey, qs, modRemoved, mappingChanges, gapEvictionIter);
-                        writesUntilGap = REBALANCE_RANGE_SIZE;
-                    }
-
-                    checkDestinationSlotOk(destKey);
-                    mappingChanges.append(destKey, qs.addedInputKeys[qs.addedCurrent]);
-                    resultAdded.appendKey(destKey);
-
-                    ++numWrites;
-                    --sizeToAdd;
-                    destKey += qs.direction;
-                    qs.addedCurrent += qs.direction;
-
-                    if (qs.hasMoreToAdd()) {
-                        desiredOutputKey = qs.addedOutputKeys[qs.addedCurrent];
-                    }
+                if (qs.isBefore(destKey, desiredOutputKey)) {
+                    destKey = desiredOutputKey;
                 }
 
-                // Either, all items have been added, or next item comes after the backlog item(s) is(are) processed.
-                long backlogKey = backlogIter.currentValue();
-                final boolean writesPending = qs.hasMoreToAdd();
-                while (((!writesPending || qs.isBefore(backlogKey, desiredOutputKey))
-                        && qs.isBefore(backlogKey, destKey))) {
-                    if (spreadMode && --writesUntilGap == 0) {
-                        destKey = insertAGap(destKey, qs, modRemoved, mappingChanges, gapEvictionIter);
-                        writesUntilGap = REBALANCE_RANGE_SIZE;
-                    }
+                if (tableEmpty) {
+                    // finish this update; backlog will forever be empty
+                    long writesUntilGap = Math.max(1, REBALANCE_RANGE_SIZE / 2);
 
-                    // insert this item
-                    checkDestinationSlotOk(destKey);
-                    modAdded.appendKey(destKey);
-                    mappingChanges.append(destKey, sortMapping.get(backlogKey));
-                    resultShifted.noteRequiredShift(backlogKey, destKey - backlogKey);
+                    do {
+                        // insert extra space at the end of the table; because it's the right thing to do
+                        if (--writesUntilGap == 0) {
+                            destKey = insertAGap(destKey, qs, modRemoved, mappingChanges, null);
+                            writesUntilGap = REBALANCE_RANGE_SIZE;
+                        }
 
-                    ++numWrites;
-                    --sizeToShift;
-                    destKey += qs.direction;
+                        checkDestinationSlotOk(destKey);
+                        resultAdded.appendKey(destKey);
+                        mappingChanges.append(destKey, qs.addedInputKeys[qs.addedCurrent]);
+                        destKey += qs.direction;
+                        qs.addedCurrent += qs.direction;
+                    } while (qs.hasMoreToAdd());
 
-                    if (tableEmpty = !backlogIter.hasNext()) {
-                        break; // done inserting from backlog
-                    }
-                    backlogKey = backlogIter.nextLong();
+                    break;
                 }
 
-                // must disable shift coalescing if any keys between last shift and next shift are not shifted
-                backlogged = (writesPending && qs.isBefore(desiredOutputKey, destKey)) ||
-                        (!tableEmpty && qs.isBefore(backlogIter.currentValue(), destKey));
-                if (!backlogged) {
-                    // note that we don't bother counting the number of shifted rows we're skipping
-                    resultShifted.noteBacklogNowEmpty();
-                    tableEmpty = !writesPending || !backlogIter.advance(desiredOutputKey);
-                    if (qs.isBefore(destKey, desiredOutputKey)) {
-                        destKey = desiredOutputKey;
+                // determine if we must be in spreading mode
+                final long maxRunKey = desiredOutputKey + maximumRunLength * (long) qs.direction;
+
+                // note: this is an (over) approximation of cardinality since binarySearch will give any index if exists
+                long addedMaxIdx;
+                if (qs.direction == -1) {
+                    addedMaxIdx = qs.twiddleIfNegative(
+                            Arrays.binarySearch(qs.addedOutputKeys, 0, qs.addedCurrent, maxRunKey));
+                } else {
+                    addedMaxIdx = qs.twiddleIfNegative(
+                            Arrays.binarySearch(qs.addedOutputKeys, qs.addedCurrent, qs.addedEnd, maxRunKey));
+                }
+
+                // note: if RowSet.SearchIterator had an O(1) method to get pos we should prefer that over RowSet#find,
+                // turn maxRunKey into an advancing iterator (similar to gapEvictionIter), and also use that method to
+                // compute sizeToShift
+                final long backMaxIdx = qs.twiddleIfNegative(resultRowSet.find(maxRunKey));
+
+                long sizeToAdd = qs.direction * (addedMaxIdx - qs.addedCurrent);
+                long sizeToShift = qs.direction * (backMaxIdx - resultRowSet.find(backlogIter.currentValue()));
+
+                final boolean spreadMode = sizeToAdd + sizeToShift >= maximumRunLength;
+
+                long writesUntilGap = REBALANCE_RANGE_SIZE;
+                boolean backlogged = false;
+
+                // stay in this loop until we might need to enable spreading; don't leave this loop while backlog is
+                // non-empty
+                while (!tableEmpty && (backlogged || sizeToAdd > 0
+                        && (spreadMode || (sizeToAdd + sizeToShift) <= qs.direction * (maxRunKey - destKey)))) {
+                    // Add anything prior to the next possible backlog item.
+                    while (qs.hasMoreToAdd()
+                            && qs.isBefore(desiredOutputKey, backlogIter.currentValue() + qs.direction)) {
+                        if (spreadMode && --writesUntilGap == 0) {
+                            destKey = insertAGap(destKey, qs, modRemoved, mappingChanges, gapEvictionIter);
+                            writesUntilGap = REBALANCE_RANGE_SIZE;
+                        }
+
+                        checkDestinationSlotOk(destKey);
+                        mappingChanges.append(destKey, qs.addedInputKeys[qs.addedCurrent]);
+                        resultAdded.appendKey(destKey);
+
+                        ++numWrites;
+                        --sizeToAdd;
+                        destKey += qs.direction;
+                        qs.addedCurrent += qs.direction;
+
+                        if (qs.hasMoreToAdd()) {
+                            desiredOutputKey = qs.addedOutputKeys[qs.addedCurrent];
+                        }
+                    }
+
+                    // Either, all items have been added, or next item comes after the backlog item(s) is(are)
+                    // processed.
+                    long backlogKey = backlogIter.currentValue();
+                    final boolean writesPending = qs.hasMoreToAdd();
+                    while (((!writesPending || qs.isBefore(backlogKey, desiredOutputKey))
+                            && qs.isBefore(backlogKey, destKey))) {
+                        if (spreadMode && --writesUntilGap == 0) {
+                            destKey = insertAGap(destKey, qs, modRemoved, mappingChanges, gapEvictionIter);
+                            writesUntilGap = REBALANCE_RANGE_SIZE;
+                        }
+
+                        // insert this item
+                        checkDestinationSlotOk(destKey);
+                        modAdded.appendKey(destKey);
+                        mappingChanges.append(destKey, sortMapping.get(backlogKey));
+                        resultShifted.noteRequiredShift(backlogKey, destKey - backlogKey);
+
+                        ++numWrites;
+                        --sizeToShift;
+                        destKey += qs.direction;
+
+                        if (tableEmpty = !backlogIter.hasNext()) {
+                            break; // done inserting from backlog
+                        }
+                        backlogKey = backlogIter.nextLong();
+                    }
+
+                    // must disable shift coalescing if any keys between last shift and next shift are not shifted
+                    backlogged = (writesPending && qs.isBefore(desiredOutputKey, destKey)) ||
+                            (!tableEmpty && qs.isBefore(backlogIter.currentValue(), destKey));
+                    if (!backlogged) {
+                        // note that we don't bother counting the number of shifted rows we're skipping
+                        resultShifted.noteBacklogNowEmpty();
+                        tableEmpty = !writesPending || !backlogIter.advance(desiredOutputKey);
+                        if (qs.isBefore(destKey, desiredOutputKey)) {
+                            destKey = desiredOutputKey;
+                        }
                     }
                 }
             }
@@ -565,31 +606,40 @@ public class SortListener extends BaseTable.ListenerImpl {
 
     /**
      * The following may clarify what we are doing: lKey (the "target") is in input coordinates rKey (the "probe") is in
-     * output coordinates
+     * output coordinates. Each probe looks up the previous input key of rKey once, and then compares the previous
+     * values of the input columns at that key, which are the previous values of the sorted columns at rKey. Each
+     * column's comparator holds the target's current value, read by the first probe that compares that column, so one
+     * placement reads each of the target's values at most once.
      */
     private class TargetComparator implements RowSet.TargetComparator {
         private long lKey;
-        private final ColumnComparatorFactory.IComparator[] comparators;
+        // The comparators of columns [0, numTargetColumnsHeld) hold lKey's current values.
+        private int numTargetColumnsHeld;
+        private final ColumnComparatorFactory.HeldTargetComparator[] comparators;
 
         TargetComparator() {
-            Assert.eq(columnsToSortBy.length, "columnsToSortBy.length",
-                    sortedColumnsToSortBy.length, "sortedColumnsToSortBy.length");
-            this.comparators = new ColumnComparatorFactory.IComparator[columnsToSortBy.length];
+            this.comparators = new ColumnComparatorFactory.HeldTargetComparator[columnsToSortBy.length];
             for (int ii = 0; ii < columnsToSortBy.length; ii++) {
-                comparators[ii] = ColumnComparatorFactory.createComparatorLeftCurrRightPrev(columnsToSortBy[ii],
-                        sortedColumnsToSortBy[ii]);
+                comparators[ii] = ColumnComparatorFactory.createHeldTargetComparatorCurrToPrev(columnsToSortBy[ii],
+                        SortListener.this.comparators[ii]);
             }
             setTarget(-1);
         }
 
         public void setTarget(final long lKey) {
             this.lKey = lKey;
+            numTargetColumnsHeld = 0;
         }
 
         @Override
         public int compareTargetTo(final long rKey, final int dir) {
-            for (int ii = 0; ii < columnsToSortBy.length; ++ii) {
-                final int difference = comparators[ii].compare(lKey, rKey);
+            final long rInputKey = sortMapping.getPrev(rKey);
+            for (int ii = 0; ii < comparators.length; ++ii) {
+                if (ii == numTargetColumnsHeld) {
+                    comparators[ii].setTarget(lKey);
+                    ++numTargetColumnsHeld;
+                }
+                final int difference = comparators[ii].compareTargetToPrev(rInputKey);
                 if (difference != 0) {
                     return difference * order[ii].direction * dir;
                 }
@@ -599,18 +649,10 @@ public class SortListener extends BaseTable.ListenerImpl {
         }
     }
 
-    private static class ExposedTLongArrayList extends TLongArrayList {
-        public ExposedTLongArrayList() {}
-
-        public long[] peekDataArray() {
-            return _data;
-        }
-    }
-
     private class SortMappingAggregator implements SafeCloseable {
         private final int chunkSize;
-        private final ExposedTLongArrayList keys;
-        private final ExposedTLongArrayList values;
+        private final LongArrayList keys;
+        private final LongArrayList values;
         @SuppressWarnings("rawtypes")
         private final WritableLongChunk valuesChunk;
         private final WritableLongChunk<OrderedRowKeys> keysChunk;
@@ -619,8 +661,8 @@ public class SortListener extends BaseTable.ListenerImpl {
         private final LongSortKernel sortKernel;
 
         SortMappingAggregator() {
-            keys = new ExposedTLongArrayList();
-            values = new ExposedTLongArrayList();
+            keys = new LongArrayList();
+            values = new LongArrayList();
             chunkSize = 4096;
             keysChunk = WritableLongChunk.makeWritableChunk(chunkSize);
             valuesChunk = WritableLongChunk.makeWritableChunk(chunkSize);
@@ -644,8 +686,8 @@ public class SortListener extends BaseTable.ListenerImpl {
             final int size = keys.size();
             for (int ii = 0; ii < size; ii += chunkSize) {
                 final int thisSize = Math.min(chunkSize, size - ii);
-                keysChunk.copyFromArray(keys.peekDataArray(), ii, 0, thisSize);
-                valuesChunk.copyFromArray(values.peekDataArray(), ii, 0, thisSize);
+                keysChunk.copyFromArray(keys.elements(), ii, 0, thisSize);
+                valuesChunk.copyFromArray(values.elements(), ii, 0, thisSize);
                 keysChunk.setSize(thisSize);
                 valuesChunk.setSize(thisSize);
 
@@ -657,13 +699,24 @@ public class SortListener extends BaseTable.ListenerImpl {
                     sortMapping.fillFromChunk(fillFromContext, valuesChunk, rowSequence);
                 }
 
+                // The sort ordered the chunk by slot, so the vacated slots, those whose inner key is NULL_ROW_KEY, sit
+                // wherever their slots fall among the kept ones. They have nothing to do in the reverse lookup, whose
+                // keys are inner row keys (a removed row's entry went in onUpdate, a moved row's is overwritten by its
+                // new slot here): compact the kept pairs to the front, in place, and put them in one call, previous
+                // values unreported.
+                int kept = 0;
                 for (int jj = 0; jj < thisSize; ++jj) {
                     final long index = valuesChunk.get(jj);
                     if (index != RowSequence.NULL_ROW_KEY) {
-                        reverseLookup.put(index, keysChunk.get(jj));
-                    } else {
-                        reverseLookup.remove(index);
+                        valuesChunk.set(kept, index);
+                        keysChunk.set(kept, keysChunk.get(jj));
+                        ++kept;
                     }
+                }
+                if (kept > 0) {
+                    valuesChunk.setSize(kept);
+                    keysChunk.setSize(kept);
+                    reverseLookup.put(valuesChunk, keysChunk);
                 }
             }
 
@@ -733,8 +786,8 @@ public class SortListener extends BaseTable.ListenerImpl {
 
     private static class DirectionalResettableBuilderSequential implements RowSetBuilderSequential {
         private final int direction;
-        private final TLongArrayList firsts;
-        private final TLongArrayList lasts;
+        private final LongArrayList firsts;
+        private final LongArrayList lasts;
 
         private DirectionalResettableBuilderSequential(int direction, long[] initialItems) {
             this(direction, initialItems, direction > 0 ? 0 : initialItems.length - 1,
@@ -752,8 +805,8 @@ public class SortListener extends BaseTable.ListenerImpl {
         private DirectionalResettableBuilderSequential(int direction) {
             Assert.assertion(direction == -1 || direction == 1, "invalid direction");
             this.direction = direction;
-            this.firsts = new TLongArrayList();
-            this.lasts = new TLongArrayList();
+            this.firsts = new LongArrayList();
+            this.lasts = new LongArrayList();
         }
 
         @Override
@@ -779,7 +832,7 @@ public class SortListener extends BaseTable.ListenerImpl {
 
             final int lSize = lasts.size();
             if (lSize > 0) {
-                final long lastLast = lasts.get(lSize - 1);
+                final long lastLast = lasts.getLong(lSize - 1);
 
                 Assert.assertion(Long.compare(rangeLastRowKey, lastLast) * direction > 0,
                         "Long.compare(lastRowKey, lastLast) * direction > 0",
@@ -804,11 +857,11 @@ public class SortListener extends BaseTable.ListenerImpl {
             int nr = firsts.size();
             if (direction == -1) {
                 for (int ii = nr - 1; ii >= 0; --ii) {
-                    builder.appendRange(lasts.get(ii), firsts.get(ii));
+                    builder.appendRange(lasts.getLong(ii), firsts.getLong(ii));
                 }
             } else {
                 for (int ii = 0; ii < nr; ++ii) {
-                    builder.appendRange(firsts.get(ii), lasts.get(ii));
+                    builder.appendRange(firsts.getLong(ii), lasts.getLong(ii));
                 }
             }
         }
@@ -818,16 +871,16 @@ public class SortListener extends BaseTable.ListenerImpl {
         private final int direction;
 
         private boolean allowedToCoalesce = false;
-        private final TLongArrayList firsts;
-        private final TLongArrayList lasts;
-        private final TLongArrayList deltas;
+        private final LongArrayList firsts;
+        private final LongArrayList lasts;
+        private final LongArrayList deltas;
 
         private DirectionalResettableIndexShiftDataBuilder(int direction) {
             Assert.assertion(direction == -1 || direction == 1, "invalid direction");
             this.direction = direction;
-            this.firsts = new TLongArrayList();
-            this.lasts = new TLongArrayList();
-            this.deltas = new TLongArrayList();
+            this.firsts = new LongArrayList();
+            this.lasts = new LongArrayList();
+            this.deltas = new LongArrayList();
         }
 
         private void noteRequiredShift(final long key, final long delta) {
@@ -838,7 +891,7 @@ public class SortListener extends BaseTable.ListenerImpl {
 
             final int lSize = lasts.size();
             if (lSize > 0 && allowedToCoalesce) {
-                final long lastDelta = deltas.get(lSize - 1);
+                final long lastDelta = deltas.getLong(lSize - 1);
                 if (lastDelta == delta) { // we can coalesce this shift
                     lasts.set(lSize - 1, key);
                     return;
@@ -861,11 +914,11 @@ public class SortListener extends BaseTable.ListenerImpl {
             int nr = firsts.size();
             if (direction < 0) {
                 for (int ii = nr - 1; ii >= 0; --ii) {
-                    builder.shiftRange(lasts.get(ii), firsts.get(ii), deltas.get(ii));
+                    builder.shiftRange(lasts.getLong(ii), firsts.getLong(ii), deltas.getLong(ii));
                 }
             } else {
                 for (int ii = 0; ii < nr; ++ii) {
-                    builder.shiftRange(firsts.get(ii), lasts.get(ii), deltas.get(ii));
+                    builder.shiftRange(firsts.getLong(ii), lasts.getLong(ii), deltas.getLong(ii));
                 }
             }
         }
@@ -918,30 +971,24 @@ public class SortListener extends BaseTable.ListenerImpl {
         }
     }
 
-    private static void fillArray(final long[] dest, final RowSet src, final int destIndex,
-            final LongUnaryOperator transformer) {
-        final MutableInt pos = new MutableInt(destIndex);
-        src.forAllRowKeys((final long v) -> {
-            dest[pos.get()] = transformer.applyAsLong(v);
-            pos.increment();
-        });
-    }
-
     private static void showGaps(RowSet rowSet) {
         long freeStart = 0;
-        for (RowSet.RangeIterator i = rowSet.rangeIterator(); i.hasNext();) {
-            i.next();
-            long freeEnd = i.currentRangeStart() - 1;
-            long freeSize = freeEnd - freeStart + 1;
+        try (final RowSet.RangeIterator rit = rowSet.rangeIterator()) {
+            while (rit.hasNext()) {
+                rit.next();
+                long freeEnd = rit.currentRangeStart() - 1;
+                long freeSize = freeEnd - freeStart + 1;
 
-            long usedStart = i.currentRangeStart();
-            long usedEnd = i.currentRangeEnd();
+                long usedStart = rit.currentRangeStart();
+                long usedEnd = rit.currentRangeEnd();
 
-            long usedSize = usedEnd - usedStart + 1;
-            System.out.printf("free %14d [%14d..%14d] [0x%10x..0x%10x]  used %14d [%14d..%14d] [0x%10x..0x%10x]%n",
-                    freeSize, freeStart, freeEnd, freeStart, freeEnd,
-                    usedSize, usedStart, usedEnd, usedStart, usedEnd);
-            freeStart = usedEnd + 1;
+                long usedSize = usedEnd - usedStart + 1;
+                System.out.printf(
+                        "free %14d [%14d..%14d] [0x%10x..0x%10x]  used %14d [%14d..%14d] [0x%10x..0x%10x]%n",
+                        freeSize, freeStart, freeEnd, freeStart, freeEnd,
+                        usedSize, usedStart, usedEnd, usedStart, usedEnd);
+                freeStart = usedEnd + 1;
+            }
         }
     }
 }

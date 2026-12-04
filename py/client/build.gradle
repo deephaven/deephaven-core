@@ -50,7 +50,8 @@ tasks.register('updateProtobuf', Sync) {
 String randomSuffix = UUID.randomUUID().toString();
 deephavenDocker {
     envVars.set([
-        'START_OPTS':'-Xmx512m -DAuthHandlers=io.deephaven.auth.AnonymousAuthenticationHandler -DSystemicObjectTracker.enabled=true'
+        'START_OPTS':'-Xmx512m -DAuthHandlers=io.deephaven.auth.AnonymousAuthenticationHandler,io.deephaven.authentication.psk.PskAuthenticationHandler '
+        + '-Dauthentication.psk=deephaven -DSystemicObjectTracker.enabled=true'
     ])
     containerName.set "pydeephaven-test-container-${randomSuffix}"
     networkName.set "pydeephaven-network-${randomSuffix}"
@@ -76,6 +77,9 @@ def testPyClient = Docker.registerDockerTask(project, 'testPyClient') {
         from ('README.md') {
             into 'project/'
         }
+        from ('run-tests-docker.sh') {
+            into 'project/'
+        }
     }
     containerDependencies.dependsOn = [deephavenDocker.healthyTask]
     containerDependencies.finalizedBy = deephavenDocker.endTask
@@ -91,11 +95,12 @@ def testPyClient = Docker.registerDockerTask(project, 'testPyClient') {
 
         environmentVariable 'DEEPHAVEN_VERSION', project.version
         runCommand 'pip install .'
+        runCommand 'pip install coverage'
         environmentVariable 'DH_HOST', deephavenDocker.containerName.get()
         environmentVariable 'DH_PORT', '10000'
     }
     parentContainers = [ Docker.registryTask(project, 'python') ]
-    entrypoint = ['python', '-m', 'xmlrunner', 'discover', 'tests', '-v', '-o', '/out/report']
+    entrypoint = ['./run-tests-docker.sh', project.hasProperty("coverage.enabled")?project.property("coverage.enabled"):'false']
     copyOut {
         into layout.buildDirectory.dir('test-results')
     }

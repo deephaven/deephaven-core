@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.parquet.table.location;
 
@@ -60,7 +60,6 @@ final class ParquetColumnLocation<ATTR extends Values> extends AbstractColumnLoc
             .getIntegerForClassWithDefault(ParquetColumnLocation.class, "maxPageCacheSize", 8192);
 
     private final String columnName;
-    private final String parquetColumnName;
 
     private volatile boolean readersInitialized;
     private final Object readersLock;
@@ -68,8 +67,15 @@ final class ParquetColumnLocation<ATTR extends Values> extends AbstractColumnLoc
     // Access to following variables must be guarded by initializeReaders()
     // -----------------------------------------------------------------------
     /**
+     * The name of the top-level parquet column this column reads, from the path the location's column resolver finds,
+     * or {@code null} if this column reads no parquet column.
+     */
+    private String parquetColumnName;
+
+    /**
      * Factory object needed for deferred initialization of the remaining fields. We delay initializing this field
-     * itself till we need to read the column data.
+     * itself till we need to read the column data. The number of entries in this array will match the number of row
+     * groups for non-empty table.
      */
     private ColumnChunkReader[] columnChunkReaders;
 
@@ -83,6 +89,7 @@ final class ParquetColumnLocation<ATTR extends Values> extends AbstractColumnLoc
     private final Object pagesLock;
 
     // Access to following variables must be guarded by initializePages()
+    // The number of entries in this array will match the number of row groups for non-empty table.
     // -----------------------------------------------------------------------
     private ColumnChunkPageStore<ATTR>[] pageStores;
     private Supplier<Chunk<ATTR>>[] dictionaryChunkSuppliers;
@@ -93,15 +100,13 @@ final class ParquetColumnLocation<ATTR extends Values> extends AbstractColumnLoc
      * Construct a new {@link ParquetColumnLocation} for the specified {@link ParquetTableLocation} and column name.
      *
      * @param tableLocation The table location enclosing this column location
-     * @param parquetColumnName The Parquet file column name
+     * @param columnName The Deephaven column name
      */
     ParquetColumnLocation(
             @NotNull final ParquetTableLocation tableLocation,
-            @NotNull final String columnName,
-            @NotNull final String parquetColumnName) {
+            @NotNull final String columnName) {
         super(tableLocation, columnName);
         this.columnName = columnName;
-        this.parquetColumnName = parquetColumnName;
         this.readersInitialized = false;
         this.readersLock = new Object();
         this.pagesInitialized = false;
@@ -116,7 +121,17 @@ final class ParquetColumnLocation<ATTR extends Values> extends AbstractColumnLoc
             if (readersInitialized) {
                 return;
             }
-            final List<String> columnPath = tl().getColumnPath(columnName, parquetColumnName);
+            final List<String> columnPath = tl().getColumnPath(columnName);
+            if (columnPath.isEmpty()) {
+                // Short circuit when we know the column won't be found, saves us from needing to prematurely initialize
+                // row group readers.
+                exists = false;
+                columnChunkReaders = null;
+                readersInitialized = true;
+                return;
+            }
+            // The footer's type information, such as a codec, is recorded under this name
+            parquetColumnName = columnPath.get(0);
             final ColumnChunkReader[] columnChunkReaders = Arrays.stream(tl().getRowGroupReaders())
                     .map(rgr -> rgr.getColumnChunk(columnName, columnPath))
                     .toArray(ColumnChunkReader[]::new);
@@ -170,9 +185,9 @@ final class ParquetColumnLocation<ATTR extends Values> extends AbstractColumnLoc
             @NotNull final ColumnDefinition<?> columnDefinition) {
         // noinspection unchecked
         return (ColumnRegionChar<Values>) makeColumnRegion(this::getPageStores, columnDefinition,
-                ColumnRegionChar::createNull, ParquetColumnRegionChar::new,
+                ColumnRegionChar::createNull, cs -> new ParquetColumnRegionChar<>(cs, this),
                 rs -> new ColumnRegionChar.StaticPageStore<>(tl().getRegionParameters(),
-                        rs.toArray(ColumnRegionChar[]::new)));
+                        rs.toArray(ColumnRegionChar[]::new), this));
     }
 
     @Override
@@ -180,9 +195,9 @@ final class ParquetColumnLocation<ATTR extends Values> extends AbstractColumnLoc
             @NotNull final ColumnDefinition<?> columnDefinition) {
         // noinspection unchecked
         return (ColumnRegionByte<Values>) makeColumnRegion(this::getPageStores, columnDefinition,
-                ColumnRegionByte::createNull, ParquetColumnRegionByte::new,
+                ColumnRegionByte::createNull, cs -> new ParquetColumnRegionByte<>(cs, this),
                 rs -> new ColumnRegionByte.StaticPageStore<>(tl().getRegionParameters(),
-                        rs.toArray(ColumnRegionByte[]::new)));
+                        rs.toArray(ColumnRegionByte[]::new), this));
     }
 
     @Override
@@ -190,9 +205,9 @@ final class ParquetColumnLocation<ATTR extends Values> extends AbstractColumnLoc
             @NotNull final ColumnDefinition<?> columnDefinition) {
         // noinspection unchecked
         return (ColumnRegionShort<Values>) makeColumnRegion(this::getPageStores, columnDefinition,
-                ColumnRegionShort::createNull, ParquetColumnRegionShort::new,
+                ColumnRegionShort::createNull, cs -> new ParquetColumnRegionShort<>(cs, this),
                 rs -> new ColumnRegionShort.StaticPageStore<>(tl().getRegionParameters(),
-                        rs.toArray(ColumnRegionShort[]::new)));
+                        rs.toArray(ColumnRegionShort[]::new), this));
     }
 
     @Override
@@ -200,9 +215,9 @@ final class ParquetColumnLocation<ATTR extends Values> extends AbstractColumnLoc
             @NotNull final ColumnDefinition<?> columnDefinition) {
         // noinspection unchecked
         return (ColumnRegionInt<Values>) makeColumnRegion(this::getPageStores, columnDefinition,
-                ColumnRegionInt::createNull, ParquetColumnRegionInt::new,
+                ColumnRegionInt::createNull, cs -> new ParquetColumnRegionInt<>(cs, this),
                 rs -> new ColumnRegionInt.StaticPageStore<>(tl().getRegionParameters(),
-                        rs.toArray(ColumnRegionInt[]::new)));
+                        rs.toArray(ColumnRegionInt[]::new), this));
     }
 
     @Override
@@ -210,9 +225,9 @@ final class ParquetColumnLocation<ATTR extends Values> extends AbstractColumnLoc
             @NotNull final ColumnDefinition<?> columnDefinition) {
         // noinspection unchecked
         return (ColumnRegionLong<Values>) makeColumnRegion(this::getPageStores, columnDefinition,
-                ColumnRegionLong::createNull, ParquetColumnRegionLong::new,
+                ColumnRegionLong::createNull, cs -> new ParquetColumnRegionLong<>(cs, this),
                 rs -> new ColumnRegionLong.StaticPageStore<>(tl().getRegionParameters(),
-                        rs.toArray(ColumnRegionLong[]::new)));
+                        rs.toArray(ColumnRegionLong[]::new), this));
     }
 
     @Override
@@ -220,9 +235,9 @@ final class ParquetColumnLocation<ATTR extends Values> extends AbstractColumnLoc
             @NotNull final ColumnDefinition<?> columnDefinition) {
         // noinspection unchecked
         return (ColumnRegionFloat<Values>) makeColumnRegion(this::getPageStores, columnDefinition,
-                ColumnRegionFloat::createNull, ParquetColumnRegionFloat::new,
+                ColumnRegionFloat::createNull, cs -> new ParquetColumnRegionFloat<>(cs, this),
                 rs -> new ColumnRegionFloat.StaticPageStore<>(tl().getRegionParameters(),
-                        rs.toArray(ColumnRegionFloat[]::new)));
+                        rs.toArray(ColumnRegionFloat[]::new), this));
     }
 
     @Override
@@ -230,9 +245,9 @@ final class ParquetColumnLocation<ATTR extends Values> extends AbstractColumnLoc
             @NotNull final ColumnDefinition<?> columnDefinition) {
         // noinspection unchecked
         return (ColumnRegionDouble<Values>) makeColumnRegion(this::getPageStores, columnDefinition,
-                ColumnRegionDouble::createNull, ParquetColumnRegionDouble::new,
+                ColumnRegionDouble::createNull, cs -> new ParquetColumnRegionDouble<>(cs, this),
                 rs -> new ColumnRegionDouble.StaticPageStore<>(tl().getRegionParameters(),
-                        rs.toArray(ColumnRegionDouble[]::new)));
+                        rs.toArray(ColumnRegionDouble[]::new), this));
     }
 
     @Override
@@ -255,7 +270,8 @@ final class ParquetColumnLocation<ATTR extends Values> extends AbstractColumnLoc
                 IntStream.range(0, sources.length)
                         .mapToObj(ri -> makeSingleColumnRegionObject(dataType, sources[ri],
                                 dictKeySources[ri], dictionaryChunkSuppliers[ri]))
-                        .toArray(ColumnRegionObject[]::new));
+                        .toArray(ColumnRegionObject[]::new),
+                this);
     }
 
     private <TYPE> ColumnRegionObject<TYPE, ATTR> makeSingleColumnRegionObject(
@@ -267,9 +283,10 @@ final class ParquetColumnLocation<ATTR extends Values> extends AbstractColumnLoc
             return ColumnRegionObject.createNull(tl().getRegionParameters().regionMask);
         }
         return new ParquetColumnRegionObject<>(source,
-                () -> new ParquetColumnRegionLong<>(Require.neqNull(dictKeySource, "dictKeySource")),
+                () -> new ParquetColumnRegionLong<>(Require.neqNull(dictKeySource, "dictKeySource"), this),
                 () -> ColumnRegionChunkDictionary.create(tl().getRegionParameters().regionMask,
-                        dataType, Require.neqNull(dictValuesSupplier, "dictValuesSupplier")));
+                        dataType, Require.neqNull(dictValuesSupplier, "dictValuesSupplier")),
+                this);
     }
 
     /**
@@ -279,32 +296,52 @@ final class ParquetColumnLocation<ATTR extends Values> extends AbstractColumnLoc
      * @return The page stores
      */
     @NotNull
-    private ColumnChunkPageStore<ATTR>[] getPageStores(
+    ColumnChunkPageStore<ATTR>[] getPageStores(
             @NotNull final ColumnDefinition<?> columnDefinition) {
         initializePages(columnDefinition);
         return pageStores;
     }
 
     /**
-     * Get suppliers to access the {@link Chunk dictionary chunks} backing this column location.
+     * Get suppliers to access the {@link Chunk dictionary chunks} backing this column location. The entries may be null
+     * if the corresponding row group does not have a dictionary.
      *
      * @param columnDefinition The {@link ColumnDefinition} used to lookup type information
      * @return The dictionary values chunk suppliers, or null if none exist
      */
-    private Supplier<Chunk<ATTR>>[] getDictionaryChunkSuppliers(
+    Supplier<Chunk<ATTR>>[] getDictionaryChunkSuppliers(
             @NotNull final ColumnDefinition<?> columnDefinition) {
         initializePages(columnDefinition);
         return dictionaryChunkSuppliers;
     }
 
     /**
+     * Whether any row group of this column might have a dictionary that this column's type can use. This is judged from
+     * metadata alone, so that estimating a dictionary pushdown does not read dictionaries, and it considers every row
+     * group, since a writer can fall back from dictionary encoding in some row groups but not others. {@code false}
+     * means none has one; {@code true} means reading the dictionaries is needed to know.
+     *
+     * @param columnDefinition The {@link ColumnDefinition} used to lookup type information
+     * @return Whether any row group might have a usable dictionary
+     */
+    boolean mayHaveDictionaryPages(@NotNull final ColumnDefinition<?> columnDefinition) {
+        if (!exists()) {
+            return false;
+        }
+        initializePages(columnDefinition);
+        // The dictionary keys page store is absent for types that cannot use a dictionary
+        return Arrays.stream(dictionaryKeysPageStores)
+                .anyMatch(pageStore -> pageStore != null && pageStore.mayHaveDictionaryPage());
+    }
+
+    /**
      * Get the {@link ColumnChunkPageStore page stores} backing the indices for this column location. Only usable when
-     * there are dictionaries.
+     * there are dictionaries. The entries may be null if the corresponding row group does not have a dictionary.
      *
      * @param columnDefinition The {@link ColumnDefinition} used to lookup type information
      * @return The page stores
      */
-    private ColumnChunkPageStore<DictionaryKeys>[] getDictionaryKeysPageStores(
+    ColumnChunkPageStore<DictionaryKeys>[] getDictionaryKeysPageStores(
             @NotNull final ColumnDefinition<?> columnDefinition) {
         initializePages(columnDefinition);
         return dictionaryKeysPageStores;
@@ -371,6 +408,10 @@ final class ParquetColumnLocation<ATTR extends Values> extends AbstractColumnLoc
                         : columnTypeInfo.codec().map(CodecInfo::codecName).orElse(null);
         final ColumnTypeInfo.SpecialType specialTypeName =
                 columnTypeInfo == null ? null : columnTypeInfo.specialType().orElse(null);
+        // Keyed on the Deephaven column name, as codecs are above. Null when unrequested, which selects the checked
+        // reader; the lossy SIGNED_LONG interpretation must be asked for explicitly.
+        final ParquetInstructions.UnsignedLongTarget unsignedLongTarget =
+                readInstructions.getUnsignedLongTarget(columnDefinition.getName()).orElse(null);
 
         final boolean isArray = columnChunkReader.getMaxRl() > 0;
         final boolean isCodec = CodecLookup.explicitCodecPresent(codecName);
@@ -389,8 +430,8 @@ final class ParquetColumnLocation<ATTR extends Values> extends AbstractColumnLoc
             ToPage<ATTR, ?> toPage = null;
 
             if (!isCodec && logicalTypeAnnotation != null) {
-                toPage = logicalTypeAnnotation.accept(
-                        new LogicalTypeVisitor<ATTR>(parquetColumnName, columnChunkReader, pageType))
+                toPage = logicalTypeAnnotation.accept(new LogicalTypeVisitor<ATTR>(
+                        parquetColumnName, columnChunkReader, pageType, unsignedLongTarget))
                         .orElse(null);
             }
 
@@ -510,17 +551,27 @@ final class ParquetColumnLocation<ATTR extends Values> extends AbstractColumnLoc
         private final String name;
         private final ColumnChunkReader columnChunkReader;
         private final Class<?> pageType;
+        /** Null when the caller expressed no preference. */
+        private final ParquetInstructions.UnsignedLongTarget unsignedLongTarget;
 
         LogicalTypeVisitor(@NotNull final String name, @NotNull final ColumnChunkReader columnChunkReader,
-                final Class<?> pageType) {
+                final Class<?> pageType,
+                @Nullable final ParquetInstructions.UnsignedLongTarget unsignedLongTarget) {
             this.name = name;
             this.columnChunkReader = columnChunkReader;
             this.pageType = pageType;
+            this.unsignedLongTarget = unsignedLongTarget;
         }
 
         @Override
         public Optional<ToPage<ATTR, ?>> visit(
                 final LogicalTypeAnnotation.StringLogicalTypeAnnotation stringLogicalType) {
+            return Optional.of(ToStringPage.create(pageType, columnChunkReader.getDictionarySupplier()));
+        }
+
+        @Override
+        public Optional<ToPage<ATTR, ?>> visit(
+                final LogicalTypeAnnotation.EnumLogicalTypeAnnotation enumLogicalType) {
             return Optional.of(ToStringPage.create(pageType, columnChunkReader.getDictionarySupplier()));
         }
 
@@ -614,6 +665,20 @@ final class ParquetColumnLocation<ATTR extends Values> extends AbstractColumnLoc
                                 "Cannot convert parquet unsigned short column to " + pageType);
                     case 32:
                         return Optional.of(ToLongPage.createFromUnsignedInt(pageType));
+                    case 64:
+                        // Promoted to BigInteger by default, since no Java primitive fits. A long may be requested
+                        // instead, in which case values exceeding Long.MAX_VALUE are rejected while reading.
+                        if (pageType == BigInteger.class) {
+                            return Optional.of(ToBigIntegerPage.createFromUnsignedLong(pageType));
+                        } else if (pageType == long.class) {
+                            // LONG and SIGNED_LONG share long.class, so pageType alone cannot distinguish them.
+                            return Optional.of(
+                                    unsignedLongTarget == ParquetInstructions.UnsignedLongTarget.SIGNED_LONG
+                                            ? ToLongPage.create(pageType)
+                                            : ToLongPage.createFromUnsignedLong(pageType));
+                        }
+                        throw new IllegalArgumentException(
+                                "Cannot convert parquet unsigned long column to " + pageType);
                 }
             }
             return Optional.empty();

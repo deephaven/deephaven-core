@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.extensions.barrage.chunk;
 
@@ -51,18 +51,25 @@ public class MapChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, Va
         final long offsetsBufferLength = bufferInfoIter.nextLong();
         final long structValidityBufferLength = bufferInfoIter.nextLong();
 
+        final WritableObjectChunk<T, Values> chunk = BaseChunkReader.castOrCreateChunk(
+                outChunk,
+                outOffset,
+                Math.max(totalRows, nodeInfo.numElements),
+                WritableObjectChunk::makeWritableChunk,
+                WritableChunk::asWritableObjectChunk);
+
         if (nodeInfo.numElements == 0) {
+            // must consume any advertised inner payload even though there "aren't any rows"
             is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME,
                     validityBufferLength + offsetsBufferLength + structValidityBufferLength));
             try (final WritableChunk<Values> ignored =
                     keyReader.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0);
                     final WritableChunk<Values> ignored2 =
                             valueReader.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0)) {
-                return WritableObjectChunk.makeWritableChunk(nodeInfo.numElements);
+                return chunk;
             }
         }
 
-        final WritableObjectChunk<T, Values> chunk;
         final int numValidityLongs = (nodeInfo.numElements + 63) / 64;
         final int numOffsets = nodeInfo.numElements + 1;
         try (final WritableLongChunk<Values> isValid = WritableLongChunk.makeWritableChunk(numValidityLongs);
@@ -76,9 +83,7 @@ public class MapChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, Va
                 throw new IllegalStateException(
                         "map offset buffer is too short for the expected number of elements");
             }
-            for (int ii = 0; ii < numOffsets; ++ii) {
-                offsets.set(ii, is.readInt());
-            }
+            readIntBuffer(is, offsets, numOffsets);
             if (offBufRead < offsetsBufferLength) {
                 is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, offsetsBufferLength - offBufRead));
             }
@@ -98,12 +103,6 @@ public class MapChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, Va
                             ChunkBoxer.getBoxer(valuesPrim.getChunkType(), valuesPrim.size())) {
                 final ObjectChunk<Object, ? extends Values> keys = keyBoxer.box(keysPrim).asObjectChunk();
                 final ObjectChunk<Object, ? extends Values> values = valueBoxer.box(valuesPrim).asObjectChunk();
-
-                chunk = castOrCreateChunk(
-                        outChunk,
-                        Math.max(totalRows, nodeInfo.numElements),
-                        WritableObjectChunk::makeWritableChunk,
-                        WritableChunk::asWritableObjectChunk);
 
                 long nextValid = 0;
                 for (int ii = 0; ii < nodeInfo.numElements; nextValid >>= 1, ++ii) {
@@ -126,5 +125,4 @@ public class MapChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, Va
 
         return chunk;
     }
-
 }

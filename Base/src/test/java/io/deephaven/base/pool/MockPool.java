@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.base.pool;
 
@@ -39,7 +39,7 @@ public class MockPool<T> extends RecordingMockObject implements Pool<T> {
 
     // ----------------------------------------------------------------
     public void assertIsEmpty() {
-        junit.framework.Assert.assertTrue("all items taken", m_items.isEmpty());
+        org.junit.Assert.assertTrue("all items taken", m_items.isEmpty());
     }
 
     // ----------------------------------------------------------------

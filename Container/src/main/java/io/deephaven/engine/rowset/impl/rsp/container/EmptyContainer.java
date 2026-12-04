@@ -1,5 +1,7 @@
 package io.deephaven.engine.rowset.impl.rsp.container;
 
+import java.util.NoSuchElementException;
+
 public final class EmptyContainer extends ImmutableContainer {
     private EmptyContainer() {}
 
@@ -194,6 +196,12 @@ public final class EmptyContainer extends ImmutableContainer {
         }
 
         @Override
+        public boolean gallopSearch(final ContainerUtil.TargetComparator comp) {
+            // No values: nothing to gallop over.
+            return search(comp);
+        }
+
+        @Override
         public boolean hasNext() {
             return false;
         }
@@ -292,17 +300,22 @@ public final class EmptyContainer extends ImmutableContainer {
 
     @Override
     public void selectRanges(final RangeConsumer outValues, final RangeIterator inPositions) {
-        if (inPositions.hasNext()) {
-            throw new IllegalStateException();
-        }
+        requireOnlyEmptyRanges(inPositions);
     }
 
     @Override
     public boolean findRanges(final RangeConsumer outPositions, final RangeIterator inValues, final int maxPos) {
-        if (inValues.hasNext()) {
-            throw new IllegalStateException();
-        }
+        requireOnlyEmptyRanges(inValues);
         return false;
+    }
+
+    private static void requireOnlyEmptyRanges(final RangeIterator ranges) {
+        while (ranges.hasNext()) {
+            ranges.next();
+            if (ranges.start() < ranges.end()) {
+                throw new IllegalStateException();
+            }
+        }
     }
 
     @Override
@@ -330,17 +343,18 @@ public final class EmptyContainer extends ImmutableContainer {
 
     @Override
     public int nextValue(short fromValue) {
-        throw new IllegalStateException("fromValue=" + fromValue);
+        // No value at or above any bound, which is what -1 reports; see Container.nextValue.
+        return -1;
     }
 
     @Override
     public int first() {
-        throw new IllegalStateException();
+        throw new NoSuchElementException();
     }
 
     @Override
     public int last() {
-        throw new IllegalStateException();
+        throw new NoSuchElementException();
     }
 
     @Override

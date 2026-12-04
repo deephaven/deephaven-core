@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.util.systemicmarking;
 
@@ -44,7 +44,6 @@ public class SystemicObjectTracker {
 
     /**
      * Marks the current thread as not systemically important. This can be changed with {@link #markThreadSystemic()}
-     * ()}
      */
     public static void markThreadNotSystemic() {
         if (SYSTEMIC_OBJECT_MARKING_ENABLED) {

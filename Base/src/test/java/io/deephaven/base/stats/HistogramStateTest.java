@@ -1,14 +1,15 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.base.stats;
 
-import junit.framework.TestCase;
+import org.junit.Test;
 
-public class HistogramStateTest extends TestCase {
+public class HistogramStateTest {
 
     static long NOW = 123456789L;
 
+    @Test
     public void testSample() throws Exception {
         Item testItem = Stats.makeItem("HistogramStateTest", "testData", HistogramState.FACTORY, NOW,
                 new HistogramState.Spec("HistogramStateTest", "testDate", 0, 100, 10));

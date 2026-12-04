@@ -8,7 +8,7 @@ description 'Engine RowSets: Data structures for working with row keys'
 dependencies {
     api project(':engine-chunk')
     api project(':Base')
-    implementation libs.trove
+    implementation libs.dsi.fastutil
 
     implementation project(':Container')
     implementation project(':engine-context')
@@ -25,9 +25,11 @@ dependencies {
     testImplementation project(':engine-test-utils')
     testImplementation project(':engine-rowset-test-utils')
     testRuntimeOnly project(':log-to-slf4j'),
-            project(path: ':configs'),
-            project(path: ':test-configs')
+            project(':configs'),
+            project(':test-configs')
     testRuntimeOnly libs.slf4j.simple
+
+    testImplementation libs.assertj
 }
 
 TestTools.addEngineOutOfBandTest(project)

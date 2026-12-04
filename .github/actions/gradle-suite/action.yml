@@ -1,0 +1,74 @@
+name: 'Gradle suite'
+description: 'Sets up a JDK and Gradle, then runs one gradle task and uploads its test results.'
+
+inputs:
+  gradle-task:
+    description: 'The gradle task to run (check, testSerial, testParallel, testOutOfBand, ...).'
+    required: true
+  java-version:
+    description: 'The JDK to install and register as a gradle toolchain.'
+    required: false
+    default: '21'
+
+runs:
+  using: 'composite'
+  steps:
+    # Runs after the checkout because a local action cannot be resolved before one, which is still
+    # well ahead of the build.
+    - name: Free Disk Space
+      uses: endersonmenezes/free-disk-space@8ffcdf1b35c974f0b10496711e9a22bcb0ff3790 # v4.0.2
+      with:
+        remove_haskell: true
+        remove_folders: "/usr/share/swift /usr/share/miniconda /usr/share/az* /usr/local/share/chromium /usr/local/share/powershell /usr/local/julia /usr/local/aws-cli /usr/share/gradle"
+        testing: false
+
+    - name: Starting available disk space
+      shell: bash
+      run: df -h
+
+    - name: Setup JDKs
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: 'temurin'
+        java-version: ${{ inputs.java-version }}
+
+    - name: Setup Gradle
+      uses: ./.github/actions/gradle-setup
+
+    - name: Setup gradle properties
+      shell: bash
+      run: |
+        .github/scripts/gradle-properties.sh ${{ inputs.java-version }} >> gradle.properties
+        cat gradle.properties
+
+    - name: Run gradle ${{ inputs.gradle-task }}
+      shell: bash
+      run: ./gradlew --scan --continue ${{ inputs.gradle-task }}
+
+    - name: Report downloaded dependencies
+      if: always()
+      shell: bash
+      run: .github/scripts/gradle-deps-report.sh
+
+    - name: Run df -h after build
+      shell: bash
+      run: df -h
+
+    - name: Upload Test Results
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      if: always()
+      with:
+        name: check-ci-${{ inputs.gradle-task }}-results
+        path: |
+          **/build/test-results/**
+          **/build/reports/tests/**
+
+    - name: Upload JVM Error Logs
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      if: failure()
+      with:
+        name: check-ci-${{ inputs.gradle-task }}-jvm-err
+        path: |
+          **/*_pid*.log
+          **/core.*
+        if-no-files-found: ignore

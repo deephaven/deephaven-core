@@ -1,44 +1,49 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.server.barrage;
 
 import com.google.common.annotations.VisibleForTesting;
 import com.google.rpc.Code;
-import dagger.assisted.Assisted;
-import dagger.assisted.AssistedFactory;
-import dagger.assisted.AssistedInject;
 import io.deephaven.base.formatters.FormatBitSet;
 import io.deephaven.base.verify.Assert;
+import io.deephaven.base.MathUtil;
 import io.deephaven.chunk.Chunk;
-import io.deephaven.chunk.LongChunk;
-import io.deephaven.chunk.ResettableWritableObjectChunk;
 import io.deephaven.chunk.WritableChunk;
 import io.deephaven.chunk.attributes.Values;
 import io.deephaven.chunk.util.pools.ChunkPoolConstants;
 import io.deephaven.configuration.Configuration;
+import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.liveness.LivenessArtifact;
 import io.deephaven.engine.liveness.LivenessReferent;
 import io.deephaven.engine.rowset.*;
 import io.deephaven.engine.table.*;
 import io.deephaven.engine.table.impl.*;
 import io.deephaven.engine.table.impl.remote.ConstructSnapshot;
-import io.deephaven.engine.table.impl.sources.ArrayBackedColumnSource;
-import io.deephaven.engine.table.impl.sources.FillUnordered;
-import io.deephaven.engine.table.impl.sources.ObjectArraySource;
+import io.deephaven.engine.table.impl.select.VectorChunkAdapter;
 import io.deephaven.engine.table.impl.sources.ReinterpretUtils;
 import io.deephaven.engine.table.impl.util.BarrageMessage;
+import io.deephaven.engine.table.impl.util.JobScheduler;
 import io.deephaven.engine.table.impl.util.ShiftInversionHelper;
 import io.deephaven.engine.table.impl.util.UpdateCoalescer;
 import io.deephaven.engine.updategraph.*;
-import io.deephaven.engine.updategraph.impl.PeriodicUpdateGraph;
 import io.deephaven.extensions.barrage.BarrageMessageWriter;
+import io.deephaven.extensions.barrage.BarrageMessageWriterImpl;
 import io.deephaven.extensions.barrage.BarragePerformanceLog;
 import io.deephaven.extensions.barrage.BarrageSubscriptionOptions;
 import io.deephaven.extensions.barrage.BarrageSubscriptionPerformanceLogger;
+import io.deephaven.extensions.barrage.BarrageSubscriptionPerformanceLogger.StatType;
 import io.deephaven.extensions.barrage.BarrageTypeInfo;
+import io.deephaven.extensions.barrage.chunk.BarrageCopyKernel;
 import io.deephaven.extensions.barrage.chunk.ChunkWriter;
 import io.deephaven.extensions.barrage.chunk.DefaultChunkWriterFactory;
+import io.deephaven.extensions.barrage.chunk.DictionaryChunkWriter;
+import io.deephaven.extensions.barrage.chunk.DictionaryWriterRegistry;
+import io.deephaven.extensions.barrage.chunk.DictionaryWriterRegistryImpl;
+import io.deephaven.extensions.barrage.chunk.SharedDictionaryWriterState;
+import io.deephaven.extensions.barrage.chunk.SharedWriterDictionary;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import io.deephaven.extensions.barrage.util.BarrageUtil;
 import io.deephaven.extensions.barrage.util.GrpcUtil;
 import io.deephaven.extensions.barrage.util.BarrageMessageReader;
@@ -50,9 +55,13 @@ import io.deephaven.server.util.Scheduler;
 import io.deephaven.util.SafeCloseable;
 import io.deephaven.util.SafeCloseableArray;
 import io.deephaven.util.datastructures.LongSizedDataStructure;
+import io.deephaven.vector.Vector;
 import io.grpc.StatusRuntimeException;
 import io.grpc.stub.StreamObserver;
 import org.apache.arrow.flatbuf.Schema;
+import org.apache.arrow.vector.types.pojo.ArrowType;
+import org.apache.arrow.vector.types.pojo.DictionaryEncoding;
+import org.apache.arrow.vector.types.pojo.Field;
 import org.apache.commons.lang3.mutable.MutableInt;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -63,16 +72,12 @@ import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
-import java.util.function.BiConsumer;
-import java.util.function.Consumer;
-import java.util.function.Function;
-import java.util.function.IntFunction;
+import java.util.function.*;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-import static io.deephaven.engine.table.impl.remote.ConstructSnapshot.SNAPSHOT_CHUNK_SIZE;
 import static io.deephaven.extensions.barrage.util.BarrageUtil.MAX_SNAPSHOT_CELL_COUNT;
 import static io.deephaven.extensions.barrage.util.BarrageUtil.MIN_SNAPSHOT_CELL_COUNT;
-import static io.deephaven.extensions.barrage.util.BarrageUtil.TARGET_SNAPSHOT_PERCENTAGE;
 
 /**
  * The server-side implementation of a Barrage replication source.
@@ -92,32 +97,114 @@ import static io.deephaven.extensions.barrage.util.BarrageUtil.TARGET_SNAPSHOT_P
  */
 public class BarrageMessageProducer extends LivenessArtifact
         implements DynamicNode, NotificationStepReceiver {
-    private static final int DELTA_CHUNK_SIZE = Configuration.getInstance().getIntegerForClassWithDefault(
-            BarrageMessageProducer.class, "deltaChunkSize", ChunkPoolConstants.LARGEST_POOLED_CHUNK_CAPACITY);
-
     private static final Logger log = LoggerFactory.getLogger(BarrageMessageProducer.class);
 
     public static final boolean SUBSCRIPTION_GROWTH_ENABLED =
             Configuration.getInstance().getBooleanForClassWithDefault(BarrageMessageProducer.class,
-                    "subscriptionGrowthEnabled", false);
+                    "subscriptionGrowthEnabled", true);
+
+    /**
+     * The number of rows in every chunk a delta records, except the last of a column. A configured
+     * {@code deltaChunkSize} that is not a power of two is rounded up to the next one, because that is what lets the
+     * copy kernel turn an encoded position into a chunk index and an offset within that chunk with a shift and a mask
+     * rather than a division per row; {@link io.deephaven.extensions.barrage.chunk.BarrageCopyKernel#copy} asserts it.
+     */
+    public static final int DELTA_CHUNK_SIZE = MathUtil.roundUpPowerOf2(
+            Configuration.getInstance().getIntegerForClassWithDefault(
+                    BarrageMessageProducer.class, "deltaChunkSize", ChunkPoolConstants.LARGEST_POOLED_CHUNK_CAPACITY));
+
+    /**
+     * Whether a producer compacts its queue of pending deltas before the subscribers' update interval elapses. See
+     * {@link #shouldCompact()} for the policy, and {@link #COMPACTION_MIN_FREED_FRACTION} and
+     * {@link #COMPACTION_FLOOR_BYTES} for its parameters.
+     */
+    public static final boolean COMPACTION_ENABLED = Configuration.getInstance()
+            .getBooleanForClassWithDefault(BarrageMessageProducer.class, "compactionEnabled", true);
+    /**
+     * A producer does not compact unless doing so would free at least this many bytes of chunk storage, however
+     * wasteful its queue looks as a fraction.
+     *
+     * <p>
+     * This is what stops a stream of tiny deltas from compacting on every cycle. A delta that records a single row
+     * still occupies the pool's smallest chunk in each subscribed column, so from the second such delta on the freed
+     * fraction sits above 90% forever. That waste is real -- {@link #coalescedChunkBytes()} measures allocated
+     * capacity, so the fraction is reporting chunks a compaction would genuinely release -- but what a fraction cannot
+     * say is how little it amounts to: such a queue grows by one smallest chunk per column per cycle, and the interval
+     * flushes it before it can grow far. Compacting there copies the whole queue to release one chunk per column, and
+     * the job's fixed costs -- scheduling, the run lock, the row set passes, the splice -- are the same as for a
+     * compaction that frees gigabytes. The floor makes such a producer wait until the saving is worth a job: at 4 MiB,
+     * a 20-byte row compacts about every 7,000 single-row appends and a 300-byte row about every 450.
+     */
+    public static final long COMPACTION_FLOOR_BYTES = Configuration.getInstance()
+            .getLongForClassWithDefault(BarrageMessageProducer.class, "compactionFloorBytes", 4L << 20);
+    /**
+     * A producer compacts once doing so would free this fraction of the chunk storage its pending deltas hold, *and* at
+     * least {@link #COMPACTION_FLOOR_BYTES}. A fraction from 0.0 to 1.0; at the default a compaction has to release
+     * half the queue to be worth running.
+     *
+     * <p>
+     * The setting trades processor time against heap. Total copying is at most {@code (1 - f) / f} times the data
+     * recorded, and the queue reaches about {@code 1 / (1 - f)} times the footprint it would have if it were coalesced:
+     * 0.5 copies once per byte recorded and holds twice that footprint, while 0.9 copies about a ninth as much and
+     * holds ten times it. Since reclaiming that heap is the point of compacting at all, raise it only where processor
+     * time is the scarcer resource. At 0.0 a producer compacts whenever the floor alone is met; at 1.0 it never
+     * compacts, since a queue that would coalesce to nothing still has a delta to coalesce.
+     *
+     * <p>
+     * The value is trusted as configured, not validated. Outside 0.0 to 1.0 it does what the formula in
+     * {@link #shouldCompact()} says: above one, or NaN, the threshold is unreachable and the producer never compacts;
+     * below zero the floor alone decides.
+     */
+    public static final double COMPACTION_MIN_FREED_FRACTION = Configuration.getInstance()
+            .getDoubleForClassWithDefault(BarrageMessageProducer.class, "compactionMinFreedFraction", 0.5);
+
+    /**
+     * The most threads that write one propagation phase's messages to its subscribers at once, counting the thread that
+     * runs the propagation job. Writing to a subscriber serializes the message into the gRPC transport's buffers, which
+     * accept it without waiting for the client, so each write is independent work bounded by the processor; with one
+     * thread a phase takes as long as all of its subscribers' writes put together. The threads beyond the job's own
+     * come from a pool that every producer in the process shares, and that pool never holds more than this number less
+     * one, whatever the number of producers. One or less writes to every subscriber in turn on the job's thread.
+     *
+     * @see #PROPAGATION_JOB_SCHEDULER
+     */
+    public static final int PROPAGATION_THREADS = Configuration.getInstance().getIntegerForClassWithDefault(
+            BarrageMessageProducer.class, "propagationThreads", Runtime.getRuntime().availableProcessors());
+
+    /**
+     * The name under which the server binds the {@code Supplier<JobScheduler>} that producers write to their
+     * subscribers through. Each propagation phase takes a {@link JobScheduler} from it and runs its writes as one
+     * {@link JobScheduler#invokeParallel invokeParallel} on it, so the schedulers it supplies must be usable from any
+     * thread. The server's are backed by a pool sized by {@link #PROPAGATION_THREADS}.
+     */
+    public static final String PROPAGATION_JOB_SCHEDULER = "BarrageMessageProducer.propagationJobScheduler";
+
+    /**
+     * Whether a propagation phase writes the propagated message once for each group of full subscriptions that would be
+     * sent identical bytes, handing each stream of the message to every member of the group as the stream is written,
+     * instead of writing the message once per subscription. A full subscription joins a group once the subscription has
+     * the whole table, and a group's members share their subscription options and columns. Viewport subscriptions, and
+     * full subscriptions still growing toward the whole table, are always written alone.
+     */
+    public static final boolean DEDUP_IDENTICAL_SUBSCRIBERS = Configuration.getInstance()
+            .getBooleanForClassWithDefault(BarrageMessageProducer.class, "dedupIdenticalSubscribers", true);
+
+    /**
+     * A group of subscriptions sharing one write copies each batch it captures to its members in parallel, on the
+     * propagation job scheduler, when the batch's size multiplied by one less than its members reaches this many bytes:
+     * the bytes the copies would move off the group's thread. Smaller rounds are copied one after another on the
+     * group's thread, where handing the copies out would cost more than it saves. With {@link #PROPAGATION_THREADS} of
+     * one or less, every round is copied on the group's thread.
+     */
+    public static final long PARALLEL_COPY_MIN_BYTES = Configuration.getInstance().getLongForClassWithDefault(
+            BarrageMessageProducer.class, "parallelCopyMinBytes", 4L * 1024 * 1024);
 
     private long snapshotTargetCellCount = MIN_SNAPSHOT_CELL_COUNT;
     private double snapshotNanosPerCell = 0;
 
-    /**
-     * Helper to convert from SubscriptionRequest to Options and from MessageView to InputStream.
-     *
-     * @param <T> Type to convert from.
-     * @param <V> Type to convert to.
-     */
-    public interface Adapter<T, V> {
-        V adapt(T t);
-    }
-
     public static class Operation
             implements QueryTable.MemoizableOperation<BarrageMessageProducer> {
 
-        @AssistedFactory
         public interface Factory {
             Operation create(BaseTable<?> parent, long updateIntervalMs);
         }
@@ -128,31 +215,31 @@ public class BarrageMessageProducer extends LivenessArtifact
         private final BaseTable<?> parent;
         private final long updateIntervalMs;
         private final Runnable onGetSnapshot;
+        private final Supplier<JobScheduler> propagationJobSchedulerFactory;
 
-        @AssistedInject
-        public Operation(
-                final Scheduler scheduler,
-                final SessionService.ErrorTransformer errorTransformer,
-                final BarrageMessageWriter.Factory streamGeneratorFactory,
-                @Assisted final BaseTable<?> parent,
-                @Assisted final long updateIntervalMs) {
-            this(scheduler, errorTransformer, streamGeneratorFactory, parent, updateIntervalMs, null);
-        }
-
-        @VisibleForTesting
+        /**
+         * Makes an operation whose producer writes to its subscribers on the schedulers that
+         * {@code propagationJobSchedulerFactory} supplies, which run the writes of each propagation phase in parallel
+         * when they have the threads to.
+         *
+         * @param onGetSnapshot runs around each snapshot the producer takes, for tests; {@code null} for none
+         * @param propagationJobSchedulerFactory supplies the scheduler each propagation phase writes to subscribers on
+         */
         public Operation(
                 final Scheduler scheduler,
                 final SessionService.ErrorTransformer errorTransformer,
                 final BarrageMessageWriter.Factory streamGeneratorFactory,
                 final BaseTable<?> parent,
                 final long updateIntervalMs,
-                @Nullable final Runnable onGetSnapshot) {
+                @Nullable final Runnable onGetSnapshot,
+                @NotNull final Supplier<JobScheduler> propagationJobSchedulerFactory) {
             this.scheduler = scheduler;
             this.errorTransformer = errorTransformer;
             this.streamGeneratorFactory = streamGeneratorFactory;
             this.parent = parent;
             this.updateIntervalMs = updateIntervalMs;
             this.onGetSnapshot = onGetSnapshot;
+            this.propagationJobSchedulerFactory = Objects.requireNonNull(propagationJobSchedulerFactory);
         }
 
         @Override
@@ -167,22 +254,29 @@ public class BarrageMessageProducer extends LivenessArtifact
 
         @Override
         public MemoizedOperationKey getMemoizedOperationKey() {
-            return new MyMemoKey(updateIntervalMs);
+            return new MyMemoKey(updateIntervalMs, propagationJobSchedulerFactory);
         }
 
         @Override
         public Result<BarrageMessageProducer> initialize(final boolean usePrev, final long beforeClock) {
             final BarrageMessageProducer result = new BarrageMessageProducer(scheduler, errorTransformer,
-                    streamGeneratorFactory, parent, updateIntervalMs, onGetSnapshot);
+                    streamGeneratorFactory, parent, updateIntervalMs, onGetSnapshot, propagationJobSchedulerFactory);
             return new Result<>(result, result.constructListener());
         }
     }
 
+    /**
+     * Producers of one table are shared by update interval and by how they write to their subscribers: operations that
+     * differ in their propagation job scheduler factory get producers of their own. The server passes one factory to
+     * every operation, so this splits nothing there.
+     */
     private static class MyMemoKey extends MemoizedOperationKey {
         private final long interval;
+        private final Supplier<JobScheduler> propagationJobSchedulerFactory;
 
-        private MyMemoKey(final long interval) {
+        private MyMemoKey(final long interval, @NotNull final Supplier<JobScheduler> propagationJobSchedulerFactory) {
             this.interval = interval;
+            this.propagationJobSchedulerFactory = propagationJobSchedulerFactory;
         }
 
         @Override
@@ -192,12 +286,13 @@ public class BarrageMessageProducer extends LivenessArtifact
             if (o == null || getClass() != o.getClass())
                 return false;
             final MyMemoKey that = (MyMemoKey) o;
-            return interval == that.interval;
+            return interval == that.interval
+                    && propagationJobSchedulerFactory == that.propagationJobSchedulerFactory;
         }
 
         @Override
         public int hashCode() {
-            return Long.hashCode(interval);
+            return 31 * Long.hashCode(interval) + System.identityHashCode(propagationJobSchedulerFactory);
         }
     }
 
@@ -205,6 +300,11 @@ public class BarrageMessageProducer extends LivenessArtifact
     private final Scheduler scheduler;
     private final SessionService.ErrorTransformer errorTransformer;
     private final BarrageMessageWriter.Factory streamGeneratorFactory;
+    /**
+     * Supplies the scheduler each propagation phase writes its messages to subscribers on, in parallel when it has the
+     * threads to.
+     */
+    private final Supplier<JobScheduler> propagationJobSchedulerFactory;
 
     private final BaseTable<?> parent;
     private final long updateIntervalMs;
@@ -219,12 +319,16 @@ public class BarrageMessageProducer extends LivenessArtifact
 
     private final Stats stats;
 
-    /** the possibly reinterpretted source column */
-    private final ColumnSource<?>[] sourceColumns;
+    /** the possibly reinterpretted, or vector-adapted source column */
+    private final ChunkSource.WithPrev<Values>[] chunkSources;
     /** the chunk writer per source column */
     private final ChunkWriter<Chunk<Values>>[] chunkWriters;
-    /** which source columns are object columns and thus need proactive garbage collection */
-    private final BitSet objectColumns = new BitSet();
+    /** the Arrow SDK schema used to initialize chunkWriters; sent to each new subscriber as-is */
+    private final org.apache.arrow.vector.types.pojo.Schema chunkWriterSchema;
+    /** effective maximum batch size; Short.MAX_VALUE when any column uses Int16 REE, otherwise DEFAULT_BATCH_SIZE */
+    private final int maxBatchSize;
+    /** the columns of chunkWriterSchema that are dictionary encoded, keyed by dictionary id */
+    private final Long2ObjectOpenHashMap<DictionaryColumns> dictionaryColumns;
     /** internally, booleans are reinterpretted to bytes; however we need to be packed bitsets over Arrow */
     private final Class<?>[] realColumnType;
     private final Class<?>[] realColumnComponentType;
@@ -236,55 +340,52 @@ public class BarrageMessageProducer extends LivenessArtifact
     private long parentTableSize;
 
     /**
-     * On every update we compute which subset of rows need to be recorded dependent on our active subscriptions. We
-     * compute two sets, which rows were added (or need to be scoped into viewports) and which rows were modified. For
-     * all added (and scoped) rows we store the new values in every subscribed column. For all modified rows we store
-     * only the columns that are dirty according to the update's ModifiedColumnSet. We record the upstream update along
-     * with which rows are in the added + scoped set, which rows are in the modified set, as well as which region of the
-     * deltaColumn sources belong to these sets. We allocate continuous rows via a simple watermark that is reset to
-     * zero whenever our update propagation job runs.
-     */
-    private long nextFreeDeltaKey = 0;
-    private final WritableColumnSource<?>[] deltaColumns;
-
-    /**
      * This is the last step on which the UG-synced RowSet was updated. This is used only for consistency checking
      * between our initial creation and subsequent updates.
      */
     private long lastUpdateClockStep = 0;
 
     private Throwable pendingError = null;
-    private final List<Delta> pendingDeltas = new ArrayList<>();
-
-    private static final class Delta implements SafeCloseable {
-        private final long step;
-        private final long deltaColumnOffset;
-        private final TableUpdate update;
-        private final WritableRowSet recordedAdds;
-        private final RowSet recordedMods;
-        private final BitSet subscribedColumns;
-        private final BitSet modifiedColumns;
-
-        private Delta(final long step, final long deltaColumnOffset,
-                final TableUpdate update,
-                final WritableRowSet recordedAdds, final RowSet recordedMods,
-                final BitSet subscribedColumns, final BitSet modifiedColumns) {
-            this.step = step;
-            this.deltaColumnOffset = deltaColumnOffset;
-            this.update = TableUpdateImpl.copy(update);
-            this.recordedAdds = recordedAdds;
-            this.recordedMods = recordedMods;
-            this.subscribedColumns = subscribedColumns;
-            this.modifiedColumns = modifiedColumns;
-        }
-
-        @Override
-        public void close() {
-            update.release();
-            recordedAdds.close();
-            recordedMods.close();
-        }
-    }
+    private final List<BarrageMessageDelta> pendingDeltas = new ArrayList<>();
+    /** Running total of {@link BarrageMessageDelta#chunkBytes} over {@link #pendingDeltas}. */
+    private long pendingDeltaBytes = 0;
+    /**
+     * The rows the pending deltas would add if they were coalesced now, in the current key space. With
+     * {@link #netModifiedRows} and {@link #netModifiedColumns} this is what {@link #coalescedChunkBytes} needs to
+     * compute how much of {@link #pendingDeltaBytes} a compaction would release.
+     *
+     * <p>
+     * Maintained per cycle as the coalescing itself would: rows removed upstream drop out, the cycle's shifts are
+     * applied, and the rows this cycle recorded are inserted. Because it describes the unique rows the queue holds
+     * rather than how the queue stores them, compaction leaves it alone -- the compacted queue describes the same rows
+     * -- and only a flush clears it.
+     */
+    private final WritableRowSet netAddedRows = RowSetFactory.empty();
+    /**
+     * The rows the pending deltas would modify if they were coalesced now, in the current key space, kept disjoint from
+     * {@link #netAddedRows} because a row added within the queue is sent as an add. See that field for how both are
+     * maintained.
+     */
+    private final WritableRowSet netModifiedRows = RowSetFactory.empty();
+    /**
+     * The columns some pending delta recorded modified data for. Never narrows before a flush, so a column whose
+     * modifications have all been superseded still counts toward the coalesced size; that over-estimate delays a
+     * compaction and never provokes one.
+     */
+    private final BitSet netModifiedColumns = new BitSet();
+    /**
+     * {@link io.deephaven.chunk.ChunkType#elementBytes()} per column, for estimating the coalesced size of the pending
+     * deltas.
+     */
+    private final int[] columnBytes;
+    private final CompactionJob compactionJob = new CompactionJob();
+    /**
+     * Bumped by {@link #promoteSnapshotToActive}, which is the only place {@link #activeViewport},
+     * {@link #activeReverseViewport} and {@link #activeColumns} change. Every delta is stamped with the generation it
+     * was recorded under, so that {@link #compactLeadingRun} can take a run of one generation without reasoning about
+     * when generations can mix.
+     */
+    private long subscriptionGeneration = 0;
 
     private final UpdatePropagationJob updatePropagationJob = new UpdatePropagationJob();
 
@@ -300,12 +401,30 @@ public class BarrageMessageProducer extends LivenessArtifact
 
     private final BitSet activeColumns = new BitSet();
     private final BitSet postSnapshotColumns = new BitSet();
-    private final BitSet objectColumnsToClear = new BitSet();
 
     private long numFullSubscriptions = 0;
     private long numGrowingSubscriptions = 0;
     private List<Subscription> pendingSubscriptions = new ArrayList<>();
     private final ArrayList<Subscription> activeSubscriptions = new ArrayList<>();
+    /**
+     * Subscriptions that have ended with an error their client has not yet been sent, guarded by this producer's
+     * monitor. A subscription is added when its client sends an invalid request, such as asking to change a full
+     * subscription to a viewport, or when a failure ends every subscription; it is removed once its error is sent,
+     * outside the monitor. Until then, a request from its client is ignored rather than reported as not found, so the
+     * client sees why its subscription ended.
+     * <p>
+     * Only those two events add to it, and each subscription is here only until its error is sent, so it is normally
+     * empty and is searched linearly.
+     */
+    private final List<Subscription> failingSubscriptions = new ArrayList<>();
+
+    /**
+     * Shared dictionary states for full subscriptions, keyed by Arrow dictionary id. Lives for the lifetime of this
+     * producer; all full subscribers and growing-toward-full subscribers share these states so their index assignments
+     * are consistent and new subscribers can bootstrap the full current dictionary as an isDelta=false batch.
+     */
+    private final Long2ObjectOpenHashMap<SharedWriterDictionary> sharedDictionaryStates =
+            new Long2ObjectOpenHashMap<>();
 
     private Runnable onGetSnapshot;
     private boolean onGetSnapshotIsPreSnap;
@@ -318,12 +437,14 @@ public class BarrageMessageProducer extends LivenessArtifact
             final BarrageMessageWriter.Factory streamGeneratorFactory,
             final BaseTable<?> parent,
             final long updateIntervalMs,
-            final Runnable onGetSnapshot) {
+            final Runnable onGetSnapshot,
+            @NotNull final Supplier<JobScheduler> propagationJobSchedulerFactory) {
         this.logPrefix = "BarrageMessageProducer(" + Integer.toHexString(System.identityHashCode(this)) + "): ";
 
         this.scheduler = scheduler;
         this.errorTransformer = errorTransformer;
         this.streamGeneratorFactory = streamGeneratorFactory;
+        this.propagationJobSchedulerFactory = Objects.requireNonNull(propagationJobSchedulerFactory);
         this.parent = parent;
         this.isBlinkTable = parent.isBlink();
 
@@ -348,19 +469,30 @@ public class BarrageMessageProducer extends LivenessArtifact
                     .append(updateIntervalMs).endl();
         }
 
-        sourceColumns = parent.getColumnSources().toArray(ColumnSource.ZERO_LENGTH_COLUMN_SOURCE_ARRAY);
-        deltaColumns = new WritableColumnSource[sourceColumns.length];
-        realColumnType = new Class<?>[sourceColumns.length];
-        realColumnComponentType = new Class<?>[sourceColumns.length];
+        final ColumnSource<?>[] sources =
+                parent.getColumnSources().toArray(ColumnSource.ZERO_LENGTH_COLUMN_SOURCE_ARRAY);
+        // noinspection unchecked
+        chunkSources = new ChunkSource.WithPrev[sources.length];
+        columnBytes = new int[sources.length];
+        realColumnType = new Class<?>[sources.length];
+        realColumnComponentType = new Class<?>[sources.length];
 
         // lookup ChunkWriter mappings once, as they are constant for the lifetime of this producer
         // noinspection unchecked
-        chunkWriters = (ChunkWriter<Chunk<Values>>[]) new ChunkWriter[sourceColumns.length];
+        chunkWriters = (ChunkWriter<Chunk<Values>>[]) new ChunkWriter[sources.length];
+
+        // Compute the schema once; store the SDK form for schema-message generation and REE detection,
+        // then derive the flatbuf form for chunk-writer initialization. Honour BARRAGE_SCHEMA_ATTRIBUTE
+        // when present so that subscription chunk writers agree with snapshot chunk writers.
+        chunkWriterSchema = BarrageUtil.schemaFromTable(parent);
+        maxBatchSize = chunkWriterSchema.getFields().stream().anyMatch(BarrageUtil::isReeInt16Field)
+                ? Short.MAX_VALUE
+                : BarrageMessageWriterImpl.DEFAULT_BATCH_SIZE;
+        dictionaryColumns = findDictionaryColumns(chunkWriterSchema);
+        final Schema schema = SchemaHelper.flatbufSchema(
+                BarrageUtil.schemaBytes(chunkWriterSchema::getSchema).asReadOnlyByteBuffer());
 
         final MutableInt mi = new MutableInt();
-        final Schema schema = SchemaHelper.flatbufSchema(
-                BarrageUtil.schemaBytesFromTable(parent).asReadOnlyByteBuffer());
-
         parent.getColumnSourceMap().forEach((columnName, columnSource) -> {
             int ii = mi.getAndIncrement();
             chunkWriters[ii] = DefaultChunkWriterFactory.INSTANCE.newWriter(BarrageTypeInfo.make(
@@ -369,21 +501,37 @@ public class BarrageMessageProducer extends LivenessArtifact
                     schema.fields(ii)));
         });
 
-        // we start off with initial sizes of zero, because its quite possible no one will ever look at this table
-        final int capacity = 0;
-
-        for (int ci = 0; ci < sourceColumns.length; ++ci) {
+        for (int ci = 0; ci < sources.length; ++ci) {
             // avoid silly reinterpretations during ser/deser by using primitive types when possible
-            realColumnType[ci] = sourceColumns[ci].getType();
-            realColumnComponentType[ci] = sourceColumns[ci].getComponentType();
-            sourceColumns[ci] = ReinterpretUtils.maybeConvertToPrimitive(sourceColumns[ci]);
-            deltaColumns[ci] = ArrayBackedColumnSource.getMemoryColumnSource(
-                    capacity, sourceColumns[ci].getType(), sourceColumns[ci].getComponentType());
+            realColumnType[ci] = sources[ci].getType();
+            realColumnComponentType[ci] = sources[ci].getComponentType();
 
-            if (deltaColumns[ci] instanceof ObjectArraySource) {
-                objectColumns.set(ci);
+            sources[ci] = ReinterpretUtils.maybeConvertToPrimitive(sources[ci]);
+            if (Vector.class.isAssignableFrom(sources[ci].getType())) {
+                chunkSources[ci] = new VectorChunkAdapter<>(sources[ci]);
+            } else {
+                chunkSources[ci] = sources[ci];
             }
+            columnBytes[ci] = chunkSources[ci].getChunkType().elementBytes();
         }
+    }
+
+    /**
+     * Returns subscription options whose effective batch size does not exceed {@link #maxBatchSize}. When
+     * {@code maxBatchSize} equals {@link BarrageMessageWriterImpl#DEFAULT_BATCH_SIZE} the original options are returned
+     * unchanged. Otherwise (e.g. Int16 REE columns are present) the batch size is capped to prevent run-end overflow in
+     * the chunk writer.
+     */
+    private BarrageSubscriptionOptions effectiveOptions(final BarrageSubscriptionOptions options) {
+        if (maxBatchSize == BarrageMessageWriterImpl.DEFAULT_BATCH_SIZE) {
+            return options;
+        }
+        final int requested = options.batchSize();
+        final int effective = requested <= 0 ? maxBatchSize : Math.min(requested, maxBatchSize);
+        if (effective == requested) {
+            return options;
+        }
+        return options.withBatchSize(effective);
     }
 
     @VisibleForTesting
@@ -452,6 +600,16 @@ public class BarrageMessageProducer extends LivenessArtifact
         private boolean isActive = false;
         /** is this subscription deleted as far as the client is concerned? */
         private boolean pendingDelete = false;
+        /**
+         * why the client's request was invalid, such as asking to change a full subscription to a viewport; when set,
+         * the subscription is ending and its client is to be sent this error instead of a completion
+         */
+        private String rejection;
+        /**
+         * has the client been sent an error? Read and written only while holding the propagation job's run lock, by
+         * whichever of its threads sends the error.
+         */
+        private volatile boolean errorSent = false;
         /** is this subscription in our pending list? */
         private boolean hasPendingUpdate = false;
         /** do we need to send the initial snapshot? */
@@ -486,6 +644,14 @@ public class BarrageMessageProducer extends LivenessArtifact
         private WritableRowSet growingIncrementalViewport = null;
         /** is this the first snapshot after a change to a subscriptions */
         private boolean isFirstSnapshot;
+
+        /**
+         * Persistent dictionary registry for this subscription, carried across all ticking updates. Full subscriptions
+         * and growing-toward-full subscriptions use a shared-backed registry; viewport subscriptions use a local
+         * registry. Null until the first time this subscription starts growing.
+         */
+        @Nullable
+        private DictionaryWriterRegistry dictionaryRegistry = null;
 
         private Subscription(final StreamObserver<BarrageMessageWriter.MessageView> listener,
                 final BarrageSubscriptionOptions options,
@@ -526,6 +692,11 @@ public class BarrageMessageProducer extends LivenessArtifact
             @Nullable final BitSet columnsToSubscribe,
             @Nullable final RowSet initialViewport,
             final boolean reverseViewport) {
+        if (isBlinkTable && reverseViewport) {
+            GrpcUtil.safelyError(listener, Code.INVALID_ARGUMENT,
+                    "Reverse viewport is not supported for blink tables");
+            return;
+        }
         synchronized (this) {
             final boolean hasSubscription = activeSubscriptions.stream().anyMatch(item -> item.listener == listener)
                     || pendingSubscriptions.stream().anyMatch(item -> item.listener == listener);
@@ -533,16 +704,11 @@ public class BarrageMessageProducer extends LivenessArtifact
                 throw new IllegalStateException(
                         "Asking to add a subscription for an already existing session and listener");
             }
-            if (isBlinkTable && reverseViewport) {
-                GrpcUtil.safelyError(listener, Code.INVALID_ARGUMENT,
-                        "Reverse viewport is not supported for blink tables");
-                return;
-            }
 
             final BitSet cols;
             if (columnsToSubscribe == null) {
-                cols = new BitSet(sourceColumns.length);
-                cols.set(0, sourceColumns.length);
+                cols = new BitSet(chunkSources.length);
+                cols.set(0, chunkSources.length);
             } else {
                 cols = (BitSet) columnsToSubscribe.clone();
             }
@@ -590,8 +756,18 @@ public class BarrageMessageProducer extends LivenessArtifact
         };
 
         synchronized (this) {
-            return findAndUpdate.apply(activeSubscriptions) || findAndUpdate.apply(pendingSubscriptions);
+            return findAndUpdate.apply(activeSubscriptions) || findAndUpdate.apply(pendingSubscriptions)
+                    || isFailing(listener);
         }
+    }
+
+    private boolean isFailing(final StreamObserver<BarrageMessageWriter.MessageView> listener) {
+        for (final Subscription failing : failingSubscriptions) {
+            if (failing.listener == listener) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public boolean updateSubscription(final StreamObserver<BarrageMessageWriter.MessageView> listener,
@@ -606,11 +782,17 @@ public class BarrageMessageProducer extends LivenessArtifact
             @Nullable final BitSet columnsToSubscribe,
             final boolean newReverseViewport) {
         return findAndUpdateSubscription(listener, sub -> {
+            if (sub.rejection != null) {
+                // the subscription is over; the client is about to be told why
+                return;
+            }
             if (sub.isFullSubscription()) {
                 // never allow changes to a full subscription
-                GrpcUtil.safelyError(listener, Code.INVALID_ARGUMENT,
-                        "cannot change from full subscription to viewport or vice versa");
-                removeSubscription(listener);
+                reject(sub, "cannot change from full subscription to viewport or vice versa");
+                return;
+            }
+            if (isBlinkTable && newReverseViewport) {
+                reject(sub, "Reverse viewport is not supported for blink tables");
                 return;
             }
 
@@ -619,16 +801,10 @@ public class BarrageMessageProducer extends LivenessArtifact
             }
             sub.pendingViewport = newViewport != null ? newViewport.copy() : null;
             sub.pendingReverseViewport = newReverseViewport;
-            if (isBlinkTable && newReverseViewport) {
-                GrpcUtil.safelyError(listener, Code.INVALID_ARGUMENT,
-                        "Reverse viewport is not supported for blink tables");
-                removeSubscription(listener);
-                return;
-            }
             final BitSet cols;
             if (columnsToSubscribe == null) {
-                cols = new BitSet(sourceColumns.length);
-                cols.set(0, sourceColumns.length);
+                cols = new BitSet(chunkSources.length);
+                cols.set(0, chunkSources.length);
             } else {
                 cols = (BitSet) columnsToSubscribe.clone();
             }
@@ -639,6 +815,22 @@ public class BarrageMessageProducer extends LivenessArtifact
                         .append("scheduling update immediately, for viewport and column updates.").endl();
             }
         });
+    }
+
+    /**
+     * Deletes {@code sub} because the client asked for a change it may not make. The propagation job tells the client,
+     * as it completes the streams of other deleted subscriptions. The listener is not called here: the caller holds
+     * this producer's monitor, and a write to the listener can fail and cancel the call on the writing thread, which
+     * then closes the request handler and so needs locks that the requesting thread may hold.
+     *
+     * @param sub the subscription to delete
+     * @param reason the error message for the client
+     */
+    private void reject(final Subscription sub, final String reason) {
+        Assert.assertion(Thread.holdsLock(this), "Thread.holdsLock(this)");
+        sub.rejection = reason;
+        sub.pendingDelete = true;
+        failingSubscriptions.add(sub);
     }
 
     public void removeSubscription(final StreamObserver<BarrageMessageWriter.MessageView> listener) {
@@ -724,33 +916,53 @@ public class BarrageMessageProducer extends LivenessArtifact
         }
     }
 
-    private static class FillDeltaContext implements SafeCloseable {
-        final int columnIndex;
-        final ColumnSource<?> sourceColumn;
-        final WritableColumnSource<?> deltaColumn;
-        final ColumnSource.GetContext sourceGetContext;
-        final ChunkSink.FillFromContext deltaFillContext;
+    /**
+     * Reads rows from {@code keysToRecord} (in parent table key-space) for the columns indicated by
+     * {@code columnsToRecord} and stores them as {@link WritableChunk WritableChunks} in
+     * {@code outputChunks[columnIndex]}. Each chunk holds exactly {@link #DELTA_CHUNK_SIZE} rows except the last, which
+     * asks the pool for exactly the rows that remain and receives the next power of two.
+     */
+    @SuppressWarnings("unchecked")
+    private void fillDeltaChunks(
+            final RowSet keysToRecord,
+            final BitSet columnsToRecord,
+            final WritableChunk<Values>[][] outputChunks) {
+        final long totalRows = keysToRecord.size();
+        final int numChunks =
+                LongSizedDataStructure.intSize("fillDeltaChunks",
+                        (totalRows + DELTA_CHUNK_SIZE - 1) / DELTA_CHUNK_SIZE);
+        final int numActiveCols = columnsToRecord.cardinality();
+        final int contextSize = (int) Math.min(DELTA_CHUNK_SIZE, totalRows);
 
-        public FillDeltaContext(final int columnIndex,
-                final ColumnSource<?> sourceColumn,
-                final WritableColumnSource<?> deltaColumn,
-                final SharedContext sharedContext,
-                final int chunkSize) {
-            this.columnIndex = columnIndex;
-            this.sourceColumn = sourceColumn;
-            this.deltaColumn = deltaColumn;
-            sourceGetContext = sourceColumn.makeGetContext(chunkSize, sharedContext);
-            deltaFillContext = deltaColumn.makeFillFromContext(chunkSize);
-        }
+        final int[] columnIndices = new int[numActiveCols];
+        final ChunkSource.FillContext[] fillContexts = new ChunkSource.FillContext[numActiveCols];
 
-        public void doFillChunk(final RowSequence srcKeys, final RowSequence dstKeys) {
-            deltaColumn.fillFromChunk(deltaFillContext, sourceColumn.getChunk(sourceGetContext, srcKeys), dstKeys);
-        }
+        try (final SharedContext sharedContext = SharedContext.makeSharedContext();
+                final SafeCloseableArray<?> ignored = new SafeCloseableArray<>(fillContexts)) {
+            int aci = 0;
+            for (int ci = columnsToRecord.nextSetBit(0); ci >= 0; ci = columnsToRecord.nextSetBit(ci + 1)) {
+                columnIndices[aci] = ci;
+                fillContexts[aci] = chunkSources[ci].makeFillContext(contextSize, sharedContext);
+                outputChunks[ci] = new WritableChunk[numChunks];
+                ++aci;
+            }
 
-        @Override
-        public void close() {
-            sourceGetContext.close();
-            deltaFillContext.close();
+            int chunkIdx = 0;
+            try (final RowSequence.Iterator rsIt = keysToRecord.getRowSequenceIterator()) {
+                while (rsIt.hasMore()) {
+                    final RowSequence srcKeys = rsIt.getNextRowSequenceWithLength(DELTA_CHUNK_SIZE);
+                    final int batchSize = srcKeys.intSize("fillDeltaChunks");
+                    for (int i = 0; i < numActiveCols; ++i) {
+                        final int ci = columnIndices[i];
+                        final WritableChunk<Values> chunk =
+                                chunkSources[ci].getChunkType().makeWritableChunk(batchSize);
+                        chunkSources[ci].fillChunk(fillContexts[i], chunk, srcKeys);
+                        outputChunks[ci][chunkIdx] = chunk;
+                    }
+                    sharedContext.reset();
+                    ++chunkIdx;
+                }
+            }
         }
     }
 
@@ -917,7 +1129,7 @@ public class BarrageMessageProducer extends LivenessArtifact
             try (final WritableRowSet scoped = scopedViewBuilder.build()) {
                 upstream.shifted().apply(scoped); // we built scoped rows in prev-keyspace
                 scoped.retain(rowSet); // we only record valid rows
-                addsToRecord.insert(scoped);
+                addsToRecord.subsume(scoped);
             }
         }
 
@@ -946,58 +1158,23 @@ public class BarrageMessageProducer extends LivenessArtifact
             modifiedColumns.and(activeColumns);
         }
 
-        final long deltaColumnOffset = nextFreeDeltaKey;
-        if (addsToRecord.isNonempty() || modsToRecord.isNonempty()) {
-            final FillDeltaContext[] fillDeltaContexts = new FillDeltaContext[activeColumns.cardinality()];
-            try (final SharedContext sharedContext = SharedContext.makeSharedContext();
-                    final SafeCloseableArray<?> ignored = new SafeCloseableArray<>(fillDeltaContexts)) {
-                final int totalSize = LongSizedDataStructure.intSize("BarrageMessageProducer#enqueueUpdate",
-                        addsToRecord.size() + modsToRecord.size() + nextFreeDeltaKey);
-                final int deltaChunkSize =
-                        (int) Math.min(DELTA_CHUNK_SIZE, Math.max(addsToRecord.size(), modsToRecord.size()));
-
-                for (int columnIndex = activeColumns.nextSetBit(0), aci = 0; columnIndex >= 0; columnIndex =
-                        activeColumns.nextSetBit(columnIndex + 1)) {
-                    if (addsToRecord.isEmpty() && !modifiedColumns.get(columnIndex)) {
-                        continue;
-                    }
-                    deltaColumns[columnIndex].ensureCapacity(totalSize);
-                    fillDeltaContexts[aci++] = new FillDeltaContext(columnIndex, sourceColumns[columnIndex],
-                            deltaColumns[columnIndex], sharedContext, deltaChunkSize);
-                }
-
-                final BiConsumer<RowSet, BitSet> recordRows = (keysToAdd, columnsToRecord) -> {
-                    try (final RowSequence.Iterator rsIt = keysToAdd.getRowSequenceIterator()) {
-                        while (rsIt.hasMore()) {
-                            // NB: This will never return more keys than deltaChunkSize
-                            final RowSequence srcKeys = rsIt.getNextRowSequenceWithLength(DELTA_CHUNK_SIZE);
-                            try (final RowSequence dstKeys =
-                                    RowSequenceFactory.forRange(nextFreeDeltaKey,
-                                            nextFreeDeltaKey + srcKeys.size() - 1)) {
-                                nextFreeDeltaKey += srcKeys.size();
-
-                                for (final FillDeltaContext fillDeltaContext : fillDeltaContexts) {
-                                    if (fillDeltaContext == null) {
-                                        // We've run past the used part of the contexts array
-                                        break;
-                                    }
-                                    if (columnsToRecord.get(fillDeltaContext.columnIndex)) {
-                                        fillDeltaContext.doFillChunk(srcKeys, dstKeys);
-                                    }
-                                }
-
-                                sharedContext.reset();
-                            }
-                        }
-                    }
-                };
-
-                if (addsToRecord.isNonempty()) {
-                    recordRows.accept(addsToRecord, activeColumns);
-                }
-                if (modsToRecord.isNonempty()) {
-                    recordRows.accept(modsToRecord, modifiedColumns);
-                }
+        // noinspection unchecked
+        final WritableChunk<Values>[][] addChunks = new WritableChunk[chunkSources.length][];
+        // noinspection unchecked
+        final WritableChunk<Values>[][] modChunks = new WritableChunk[chunkSources.length][];
+        boolean chunksCreatedSuccessfully = false;
+        try {
+            if (addsToRecord.isNonempty()) {
+                fillDeltaChunks(addsToRecord, activeColumns, addChunks);
+            }
+            if (modsToRecord.isNonempty()) {
+                fillDeltaChunks(modsToRecord, modifiedColumns, modChunks);
+            }
+            chunksCreatedSuccessfully = true;
+        } finally {
+            if (!chunksCreatedSuccessfully) {
+                BarrageMessageDelta.closeChunkArrays(addChunks);
+                BarrageMessageDelta.closeChunkArrays(modChunks);
             }
         }
 
@@ -1006,9 +1183,322 @@ public class BarrageMessageProducer extends LivenessArtifact
                     .append(parent.getUpdateGraph().clock().currentStep()).endl();
         }
 
-        pendingDeltas
-                .add(new Delta(parent.getUpdateGraph().clock().currentStep(), deltaColumnOffset,
-                        upstream, addsToRecord, modsToRecord, (BitSet) activeColumns.clone(), modifiedColumns));
+        final long step = parent.getUpdateGraph().clock().currentStep();
+        final BarrageMessageDelta delta = new BarrageMessageDelta(subscriptionGeneration, step, step,
+                TableUpdateImpl.copy(upstream), addsToRecord, modsToRecord, null,
+                (BitSet) activeColumns.clone(), modifiedColumns, addChunks, modChunks);
+        pendingDeltas.add(delta);
+        pendingDeltaBytes += delta.chunkBytes;
+        updateNetRowSets(upstream, addsToRecord, modsToRecord, modifiedColumns);
+
+        // Gauges, not durations: the useful value over a reporting window is the maximum.
+        recordMetric(stats -> stats.pendingDeltaCount, pendingDeltas.size());
+        recordMetric(stats -> stats.pendingDeltaBytes, pendingDeltaBytes);
+
+        if (shouldCompact()) {
+            compactionJob.maybeSchedule();
+        }
+    }
+
+    /**
+     * Fold the rows this cycle recorded into {@link #netAddedRows} and {@link #netModifiedRows}, which together
+     * describe what the pending deltas would hold if they were coalesced now.
+     */
+    private void updateNetRowSets(final TableUpdate upstream, final RowSet addsToRecord, final RowSet modsToRecord,
+            final BitSet modifiedColumns) {
+        Assert.assertion(Thread.holdsLock(this), "updateNetRowSets must hold lock!");
+        if (isBlinkTable) {
+            // Never read: a blink table's queue is not compacted, for the reasons in shouldCompact.
+            return;
+        }
+        // Removed rows are named in the pre-shift key space and recorded rows in the post-shift one, so drop what
+        // this cycle removed before moving what survives, exactly as coalescing a run of deltas does.
+        netAddedRows.remove(upstream.removed());
+        netModifiedRows.remove(upstream.removed());
+        upstream.shifted().apply(netAddedRows);
+        upstream.shifted().apply(netModifiedRows);
+        netAddedRows.insert(addsToRecord);
+        if (modsToRecord.isNonempty()) {
+            netModifiedRows.insert(modsToRecord);
+            netModifiedColumns.or(modifiedColumns);
+        }
+        // A row can reach both sets: scrolling into a viewport is recorded as an add even when upstream only
+        // modified it, because that subscriber has not seen it. Charge it once, on the add side, which is the wider
+        // of the two -- an add carries every subscribed column and a modification only the ones that changed.
+        netModifiedRows.remove(netAddedRows);
+    }
+
+    /**
+     * The compaction policy: compact when doing so would release {@link #COMPACTION_MIN_FREED_FRACTION} of the chunk
+     * storage the pending deltas hold, and at least {@link #COMPACTION_FLOOR_BYTES} of it. Compaction costs processor
+     * time and buys memory, so a producer pays for it only where there is memory to reclaim.
+     *
+     * <p>
+     * Measuring against the whole queue, rather than against the last compaction's output, is what makes the two bounds
+     * hold throughout the interval rather than only at the instant after a compaction: each compaction leaves behind
+     * the storage it estimated, within the approximation {@link #coalescedChunkBytes()} describes, so the next one
+     * cannot fire until a further {@code f} of the queue is superseded. Total copying is therefore at most
+     * {@code (1 - f) / f} times the data recorded, and the queue holds at most about {@code 1 / (1 - f)} times its
+     * coalesced footprint, plus the delta that triggered the compaction and the transient of the copy itself.
+     */
+    private boolean shouldCompact() {
+        Assert.assertion(Thread.holdsLock(this), "shouldCompact must hold lock!");
+        if (!COMPACTION_ENABLED || isBlinkTable || pendingDeltas.size() < 2) {
+            // A blink table's pending deltas are coalesced by concatenation rather than by the algorithm compaction
+            // runs, because every row that blinked during the interval has to reach the subscriber. Nothing is ever
+            // superseded, so there is nothing to reclaim, and the estimate below does not describe such a queue: each
+            // cycle removes the rows the last one added, which would read as waste.
+            return false;
+        }
+        final long freed = pendingDeltaBytes - coalescedChunkBytes();
+        return freed >= Math.max(COMPACTION_FLOOR_BYTES, COMPACTION_MIN_FREED_FRACTION * pendingDeltaBytes);
+    }
+
+    /**
+     * An estimate of the chunk storage the pending deltas would occupy if they were coalesced now, to compare against
+     * the {@link #pendingDeltaBytes} they currently occupy.
+     *
+     * <p>
+     * Both sides of that comparison measure allocated capacity rather than rows. A coalesced side of {@code N} rows is
+     * composed of {@code ceil(N / DELTA_CHUNK_SIZE)} chunks, of which all but the last are exactly
+     * {@link #DELTA_CHUNK_SIZE} in size. The last holds the rows that remain and is requested from the chunk pool at
+     * exactly that count, so we estimate it as the pool sizes it: rounded up to the next power of two, never below
+     * {@link ChunkPoolConstants#SMALLEST_POOLED_CHUNK_CAPACITY}, and left exact above
+     * {@link ChunkPoolConstants#LARGEST_POOLED_CHUNK_CAPACITY}, which the pool does not serve. That rounding is real
+     * heap rather than an artifact of the accounting -- a delta recording a single row holds a whole smallest-pooled
+     * chunk in every subscribed column -- which is why collapsing a queue of tiny deltas frees anything at all.
+     *
+     * <p>
+     * It remains an estimate. It charges one row set per side (add/mod) rather than one per column, so a column whose
+     * modifications were superseded while another column's survived is counted as if both had survived, which
+     * overstates the result and delays a compaction. And, like {@link #pendingDeltaBytes}, it counts the chunks'
+     * backing arrays alone: an object column is charged one reference per row and never its referents, so neither side
+     * of the comparison sees the strings a subscription is really holding.
+     */
+    private long coalescedChunkBytes() {
+        return columnChunkBytes(netAddedRows.size(), activeColumns)
+                + columnChunkBytes(netModifiedRows.size(), netModifiedColumns);
+    }
+
+    /**
+     * The chunk storage one side (adds or mods) of a coalesced delta would occupy: {@code rows} rows of every column in
+     * {@code columns}, chunked and rounded as the recording and coalescing paths chunk and round it.
+     */
+    private long columnChunkBytes(final long rows, final BitSet columns) {
+        if (rows == 0) {
+            return 0;
+        }
+        final long fullChunks = rows / DELTA_CHUNK_SIZE;
+        final int remainder = (int) (rows % DELTA_CHUNK_SIZE);
+        // The last chunk is requested at the rows that remain and comes back the size the pool serves it at.
+        final long lastChunk;
+        if (remainder == 0) {
+            lastChunk = 0;
+        } else if (remainder > ChunkPoolConstants.LARGEST_POOLED_CHUNK_CAPACITY) {
+            // Too large for the pool, so allocated exactly. Only reachable with deltaChunkSize configured above it.
+            lastChunk = remainder;
+        } else {
+            lastChunk = Math.max(ChunkPoolConstants.SMALLEST_POOLED_CHUNK_CAPACITY,
+                    MathUtil.roundUpPowerOf2(remainder));
+        }
+        // DELTA_CHUNK_SIZE is itself a power of two, so a full chunk costs exactly that.
+        return (fullChunks * DELTA_CHUNK_SIZE + lastChunk) * columnBytesOver(columns);
+    }
+
+    /** The width in bytes of one row of {@code columns}. */
+    private long columnBytesOver(final BitSet columns) {
+        long width = 0;
+        for (int ci = columns.nextSetBit(0); ci >= 0; ci = columns.nextSetBit(ci + 1)) {
+            width += columnBytes[ci];
+        }
+        return width;
+    }
+
+    /** Total {@link BarrageMessageDelta#chunkBytes} over {@code deltas}. */
+    private static long totalChunkBytes(final List<BarrageMessageDelta> deltas) {
+        long bytes = 0;
+        for (final BarrageMessageDelta delta : deltas) {
+            bytes += delta.chunkBytes;
+        }
+        return bytes;
+    }
+
+    /**
+     * Close and drop every pending delta, returning their chunks to the pool, and reset the queue accounting. Each
+     * delta leaves the list before it is closed, so a drain that fails part way through cannot be repeated onto deltas
+     * that were already released.
+     */
+    private void discardPendingDeltasAndFlush() {
+        Assert.assertion(Thread.holdsLock(this), "discardPendingDeltasAndFlush must hold lock!");
+        final List<BarrageMessageDelta> discarded = new ArrayList<>(pendingDeltas);
+        pendingDeltas.clear();
+        pendingDeltaBytes = 0;
+        netAddedRows.clear();
+        netModifiedRows.clear();
+        netModifiedColumns.clear();
+        SafeCloseable.closeAll(discarded);
+    }
+
+    /**
+     * Terminal failure of the producer: every subscriber is told, and no further work is done for any of them. Both
+     * scheduler jobs use this, because both run {@link BarrageMessageDelta#coalesce} under the propagation run lock and
+     * a failure there leaves the pending queue -- the subscribers' only record of what changed -- with nothing safe to
+     * send.
+     */
+    private void failAllSubscriptions(final Exception exception) {
+        final StatusRuntimeException apiError = errorTransformer.transform(exception);
+        final List<Subscription> failed;
+        synchronized (this) {
+            // a rejected subscription may already be out of both lists, waiting for the propagation job to send its
+            // error
+            failed = Stream.of(activeSubscriptions, pendingSubscriptions, failingSubscriptions)
+                    .flatMap(List::stream)
+                    .distinct()
+                    .collect(Collectors.toList());
+
+            activeSubscriptions.clear();
+            pendingSubscriptions.clear();
+            failingSubscriptions.clear();
+            failingSubscriptions.addAll(failed);
+            // The counters describe the lists that were just emptied. Left stale, a growing count would have the
+            // next propagation reschedule itself forever over no subscriptions.
+            numFullSubscriptions = 0;
+            numGrowingSubscriptions = 0;
+            // With no subscriptions left, nothing will schedule a propagation, and its flush is the only other
+            // thing that drains the queue. destroy() does not close these either, so without this they would be
+            // held until the producer is collected and their chunks would never return to the pool.
+            discardPendingDeltasAndFlush();
+        }
+
+        // Errors are sent outside the monitor: a failed write can close the stream on this thread, and closing it takes
+        // the request handler's monitor, which a thread waiting for this one in updateSubscription holds.
+        for (final Subscription subscription : failed) {
+            if (markErrorSent(subscription)) {
+                if (subscription.rejection != null) {
+                    GrpcUtil.safelyError(subscription.listener, Code.INVALID_ARGUMENT, subscription.rejection);
+                } else {
+                    GrpcUtil.safelyError(subscription.listener, apiError);
+                }
+            }
+        }
+        synchronized (this) {
+            failingSubscriptions.removeAll(failed);
+        }
+    }
+
+    /**
+     * Compacts the pending queue off the update graph thread. Holds the propagation job's run lock while it works so
+     * that the two never run together: the propagation job closes and moves the deltas this job reads. If the
+     * propagation job already holds the lock it is about to flush the queue, which makes this compaction moot, so the
+     * job gives up rather than hold a scheduler thread until the flush is done; the next enqueue re-evaluates the
+     * policy. The update graph thread is never blocked; it keeps appending to the queue under the monitor, which this
+     * job takes only to copy out the run and later to swap the result in. A propagation run that found the lock held
+     * returned without running and relies on the holder to check for it on the way out.
+     */
+    private class CompactionJob implements Runnable {
+        private final AtomicBoolean scheduled = new AtomicBoolean();
+
+        void maybeSchedule() {
+            if (scheduled.compareAndSet(false, true)) {
+                scheduler.runImmediately(this);
+            }
+        }
+
+        @Override
+        public void run() {
+            scheduled.set(false);
+            final ReentrantLock runLock = updatePropagationJob.runLock;
+            if (!runLock.tryLock()) {
+                return;
+            }
+            try {
+                compactLeadingRun();
+            } catch (final Exception exception) {
+                // Coalescing failed. Propagation would have hit the same failure on the same thread when the update
+                // interval elapsed; compaction only reached it sooner, so it gets the same treatment.
+                failAllSubscriptions(exception);
+            } finally {
+                runLock.unlock();
+            }
+            if (updatePropagationJob.needsRun.get()) {
+                scheduler.runImmediately(updatePropagationJob);
+            }
+        }
+    }
+
+    /**
+     * Replace the leading run of same-generation pending deltas with a single equivalent delta.
+     *
+     * <p>
+     * This is how a producer stops holding one delta per update graph cycle for the whole of a slow subscriber's update
+     * interval. The replacement carries the same information as the run it replaces -- a later re-aggregation of the
+     * pending list produces the same message either way -- but only the data that survived coalescing: rows modified
+     * repeatedly are stored once, and rows added and then removed are stored not at all. The surviving data is copied
+     * into fresh chunks; the replaced deltas are then closed and their chunks returned to the pool. Whether the saving
+     * is worth the copy is {@link #shouldCompact()}'s decision, taken before the job is scheduled and taken again here,
+     * since the queue may have been flushed or already compacted in between.
+     *
+     * <p>
+     * Only a prefix may be compacted, because the coalescing has to start from {@link #propagationRowSet}, which is the
+     * row set as of the last propagation. {@link #propagationRowSet} is deliberately left where it is: compaction
+     * changes how the pending updates are stored, not what subscribers have been told.
+     *
+     * <p>
+     * The run is taken from one {@link #subscriptionGeneration} for good measure rather than out of necessity. A
+     * generation is bumped inside a propagation run, which holds the run lock this job could not take and which ends by
+     * flushing the whole queue, so outside such a run every pending delta shares one generation and the loop below
+     * always takes all of them. What a compacted delta really must not straddle is a snapshot step, which the
+     * propagation job splits the queue at; the same exclusion is what guarantees it never can.
+     *
+     * <p>
+     * The work is done in two phases: copy the run and a row set snapshot out under the monitor, coalesce without it,
+     * swap the result in under it. Must hold the propagation job's run lock, which is what guarantees the run's deltas
+     * are neither closed nor split at a snapshot while they are being read.
+     */
+    private void compactLeadingRun() {
+        Assert.assertion(updatePropagationJob.runLock.isHeldByCurrentThread(),
+                "updatePropagationJob.runLock.isHeldByCurrentThread()");
+
+        final List<BarrageMessageDelta> run;
+        final RowSet baseRowSet;
+        synchronized (this) {
+            if (!shouldCompact()) {
+                // flushed, or already compacted, since this job was scheduled
+                return;
+            }
+            // Only one generation is ever pending outside a propagation run, which the run lock excludes; take the
+            // leading run of it regardless, so this holds by construction rather than by argument.
+            final long generation = pendingDeltas.get(0).generation;
+            int numDeltas = 1;
+            while (numDeltas < pendingDeltas.size() && pendingDeltas.get(numDeltas).generation == generation) {
+                ++numDeltas;
+            }
+            if (numDeltas < 2) {
+                return;
+            }
+            run = new ArrayList<>(pendingDeltas.subList(0, numDeltas));
+            baseRowSet = propagationRowSet.copy();
+        }
+
+        // The run's total is needed under the monitor, where a scan of the run would block the update graph thread
+        // for as long as the run is long; take it here instead.
+        final long runBytes = totalChunkBytes(run);
+
+        final BarrageMessageDelta compacted;
+        try (final SafeCloseable ignored = baseRowSet) {
+            final long startTm = System.nanoTime();
+            compacted = BarrageMessageDelta.coalesce(run, baseRowSet, chunkSources);
+            recordMetric(stats -> stats.aggregate, System.nanoTime() - startTm);
+        }
+
+        final List<BarrageMessageDelta> replaced;
+        // While we are holding this lock, we could block the UGP (through enqueueUpdate which also synchronizes on
+        // this). Releasing chunks isn't always free (for Object, must null out references), so do it outside the
+        // synchronized block.
+        synchronized (this) {
+            replaced = spliceCompacted(run, runBytes, compacted);
+        }
+        SafeCloseable.closeAll(replaced);
     }
 
     private void schedulePropagation() {
@@ -1027,7 +1517,7 @@ public class BarrageMessageProducer extends LivenessArtifact
                         .append(" interval=").append(updateIntervalMs).append(" already scheduled to run at ")
                         .append(lastScheduledUpdateTime).endl();
             }
-        } else if (msSinceLastUpdate < localLastUpdateTime) {
+        } else if (msSinceLastUpdate < updateIntervalMs) {
             // we have updated within the period, so wait until a sufficient gap
             final long nextRunTime = localLastUpdateTime + updateIntervalMs;
             if (log.isDebugEnabled()) {
@@ -1073,15 +1563,7 @@ public class BarrageMessageProducer extends LivenessArtifact
                         recordMetric(stats -> stats.updateJob, System.nanoTime() - startTm);
                     }
                 } catch (final Exception exception) {
-                    synchronized (BarrageMessageProducer.this) {
-                        final StatusRuntimeException apiError = errorTransformer.transform(exception);
-
-                        Stream.concat(activeSubscriptions.stream(), pendingSubscriptions.stream()).distinct()
-                                .forEach(sub -> GrpcUtil.safelyError(sub.listener, apiError));
-
-                        activeSubscriptions.clear();
-                        pendingSubscriptions.clear();
-                    }
+                    failAllSubscriptions(exception);
                 } finally {
                     runLock.unlock();
                 }
@@ -1152,6 +1634,7 @@ public class BarrageMessageProducer extends LivenessArtifact
 
         boolean firstSubscription = false;
         boolean pendingChanges = false;
+        boolean removedActiveSubscriptions = false;
 
         List<Subscription> deletedSubscriptions = null;
 
@@ -1191,6 +1674,7 @@ public class BarrageMessageProducer extends LivenessArtifact
                     --i;
 
                 }
+                removedActiveSubscriptions = deletedSubscriptions != null;
 
                 // rebuild the viewports since there are pending changes. This function excludes active subscriptions
                 // with pending changes because the snapshot process will add those to the active viewports
@@ -1198,6 +1682,18 @@ public class BarrageMessageProducer extends LivenessArtifact
 
                 for (final Subscription subscription : updatedSubscriptions) {
                     if (subscription.pendingDelete) {
+                        // its pending changes are dropped with it, so release the viewport it was given
+                        if (subscription.pendingViewport != null) {
+                            subscription.pendingViewport.close();
+                            subscription.pendingViewport = null;
+                        }
+                        if (!subscription.isActive) {
+                            // removed before it was ever activated; it still needs its stream completed
+                            if (deletedSubscriptions == null) {
+                                deletedSubscriptions = new ArrayList<>();
+                            }
+                            deletedSubscriptions.add(subscription);
+                        }
                         continue;
                     }
                     pendingChanges = true;
@@ -1227,6 +1723,16 @@ public class BarrageMessageProducer extends LivenessArtifact
 
                     subscription.targetReverseViewport = subscription.pendingReverseViewport;
 
+                    // (Re-)assign dictionary registry based on the final subscription type.
+                    // Growing-toward-full and pure full subscriptions share the producer-level states; viewports get a
+                    // private local registry. A new registry is always created on each subscription change so that the
+                    // per-subscriber flushed offset resets and the client receives a fresh isDelta=false batch.
+                    if (subscription.targetViewport == null) {
+                        subscription.dictionaryRegistry = new DictionaryWriterRegistryImpl(sharedDictionaryStates);
+                    } else {
+                        subscription.dictionaryRegistry = new DictionaryWriterRegistryImpl();
+                    }
+
                     subscription.isFirstSnapshot = true;
 
                     // get the set of remaining rows for this subscription
@@ -1239,9 +1745,29 @@ public class BarrageMessageProducer extends LivenessArtifact
                 }
             }
 
-            if (deletedSubscriptions != null && !pendingChanges) {
+            if (removedActiveSubscriptions && !pendingChanges) {
                 // we have only removed subscriptions; we can update this state immediately.
                 promoteSnapshotToActive();
+            }
+        }
+
+        // complete the subscriptions removed above now; the early return below would otherwise skip them
+        if (deletedSubscriptions != null) {
+            for (final Subscription subscription : deletedSubscriptions) {
+                if (subscription.rejection != null && markErrorSent(subscription)) {
+                    GrpcUtil.safelyError(subscription.listener, Code.INVALID_ARGUMENT, subscription.rejection);
+                } else {
+                    try {
+                        subscription.listener.onCompleted();
+                    } catch (final Exception ignored) {
+                        // ignore races on cancellation
+                    }
+                }
+                if (subscription.rejection != null) {
+                    synchronized (this) {
+                        failingSubscriptions.remove(subscription);
+                    }
+                }
             }
         }
 
@@ -1413,14 +1939,8 @@ public class BarrageMessageProducer extends LivenessArtifact
                 recordMetric(stats -> stats.snapshot, elapsed);
 
                 if (SUBSCRIPTION_GROWTH_ENABLED && !snapshot.rowsIncluded.isEmpty()) {
-                    // very simplistic logic to take the last snapshot and extrapolate max number of rows that will
-                    // not exceed the target UGP processing time percentage
-                    PeriodicUpdateGraph updateGraph = parent.getUpdateGraph().cast();
-                    long targetNanos = (long) (TARGET_SNAPSHOT_PERCENTAGE
-                            * updateGraph.getTargetCycleDurationMillis()
-                            * 1000000);
-
-                    long nanosPerCell = elapsed / (snapshot.rowsIncluded.size() * columnCount);
+                    final long targetNanos = BarrageUtil.targetSnapshotTime(parent.getUpdateGraph());
+                    final long nanosPerCell = elapsed / (snapshot.rowsIncluded.size() * columnCount);
 
                     // apply an exponential moving average to filter the data
                     if (snapshotNanosPerCell == 0) {
@@ -1443,11 +1963,17 @@ public class BarrageMessageProducer extends LivenessArtifact
             // prepare updates to propagate
             final long maxStep = snapshot != null ? snapshot.firstSeq : Long.MAX_VALUE;
 
+            // A delta may only precede the snapshot if every update it describes does. Compacted deltas span a range
+            // of steps, and the aggregation that produced one cannot have crossed a snapshot, so no delta should ever
+            // straddle this boundary; assert that rather than silently splitting one in half.
             int deltaSplitIdx = pendingDeltas.size();
             for (; deltaSplitIdx > 0; --deltaSplitIdx) {
-                if (pendingDeltas.get(deltaSplitIdx - 1).step <= maxStep) {
+                final BarrageMessageDelta delta = pendingDeltas.get(deltaSplitIdx - 1);
+                if (delta.lastStep <= maxStep) {
                     break;
                 }
+                Assert.assertion(delta.firstStep > maxStep,
+                        "delta.firstStep > maxStep", delta.firstStep, "delta.firstStep", maxStep, "maxStep");
             }
 
             // flip snapshot state so that we build the preSnapshot using previous viewports/columns
@@ -1488,20 +2014,9 @@ public class BarrageMessageProducer extends LivenessArtifact
                 recordMetric(stats -> stats.aggregate, System.nanoTime() - startTm);
             }
 
-            // cleanup for next iteration
-            clearObjectDeltaColumns(objectColumnsToClear);
-            if (deletedSubscriptions != null || pendingChanges) {
-                objectColumnsToClear.clear();
-                objectColumnsToClear.or(objectColumns);
-                objectColumnsToClear.and(activeColumns);
-            }
-
-            nextFreeDeltaKey = 0;
-            for (final Delta delta : pendingDeltas) {
-                delta.close();
-            }
+            // cleanup for next iteration, BarrageMessageDelta.close() releases any un-transferred chunks
             blinkTableUpdateSize = 0;
-            pendingDeltas.clear();
+            discardPendingDeltasAndFlush();
         }
 
         // now, propagate updates
@@ -1523,22 +2038,31 @@ public class BarrageMessageProducer extends LivenessArtifact
         }
 
         if (snapshot != null) {
+            // timed like a delta phase, from building the writer to closing it
+            final long startTm = System.nanoTime();
             try (final BarrageMessageWriter snapshotGenerator =
                     streamGeneratorFactory.newMessageWriter(snapshot, chunkWriters, this::recordWriteMetrics)) {
                 if (log.isDebugEnabled()) {
                     log.debug().append(logPrefix).append("Sending snapshot to ").append(activeSubscriptions.size())
                             .append(" subscriber(s).").endl();
                 }
+                final List<Subscription> snapshotTargets = new ArrayList<>(growingSubscriptions.size());
                 for (final Subscription subscription : growingSubscriptions) {
-                    if (subscription.pendingDelete) {
-                        continue;
+                    if (!subscription.pendingDelete) {
+                        snapshotTargets.add(subscription);
                     }
-
-                    final long startTm = System.nanoTime();
-                    propagateSnapshotForSubscription(subscription, snapshotGenerator);
-                    recordMetric(stats -> stats.propagate, System.nanoTime() - startTm);
                 }
+
+                // Growing full subscriptions add the snapshot's values to the shared dictionaries, so make room for
+                // them first. The snapshot does not cover the whole table, so do not compact by the live row count.
+                maybeResetSharedDictionaries(snapshot, Long.MAX_VALUE);
+
+                // Each subscription's snapshot is written independently of the others', so they are written in
+                // parallel; the writer is closed only once every one of them has finished.
+                forEachInParallel(snapshotTargets,
+                        subscription -> propagateSnapshotForSubscription(subscription, snapshotGenerator));
             }
+            recordMetric(stats -> stats.propagate, System.nanoTime() - startTm);
         }
 
         if (postSnapshot != null) {
@@ -1548,21 +2072,13 @@ public class BarrageMessageProducer extends LivenessArtifact
             postSnapRowSetPrev.close();
         }
 
-        if (deletedSubscriptions != null) {
-            for (final Subscription subscription : deletedSubscriptions) {
-                try {
-                    subscription.listener.onCompleted();
-                } catch (final Exception ignored) {
-                    // ignore races on cancellation
-                }
-            }
-        }
-
         // propagate any error notifying listeners there are no more updates incoming
         if (pendingError != null) {
             StatusRuntimeException ex = errorTransformer.transform(pendingError);
             for (final Subscription subscription : activeSubscriptions) {
-                GrpcUtil.safelyError(subscription.listener, ex);
+                if (markErrorSent(subscription)) {
+                    GrpcUtil.safelyError(subscription.listener, ex);
+                }
             }
         }
 
@@ -1584,60 +2100,337 @@ public class BarrageMessageProducer extends LivenessArtifact
             final BarrageMessage message,
             final RowSet propRowSetForMessagePrev,
             final RowSet propRowSetForMessage) {
+        maybeResetSharedDictionaries(message, propRowSetForMessage.size());
+
+        final List<List<Subscription>> units = groupPropagationTargets(collectPropagationTargets());
+
         // message is released via transfer to stream generator (as it must live until all views are closed)
         try (final BarrageMessageWriter bmw = streamGeneratorFactory.newMessageWriter(
                 message, chunkWriters, this::recordWriteMetrics)) {
-            for (final Subscription subscription : activeSubscriptions) {
-                if (subscription.pendingInitialSnapshot || subscription.pendingDelete) {
-                    continue;
+            // Each unit's view is written independently of the others', so they are written in parallel; the writer is
+            // closed only once every one of them has finished.
+            forEachInParallel(units, unit -> {
+                if (unit.size() == 1) {
+                    propagateSingle(bmw, unit.get(0), propRowSetForMessagePrev, propRowSetForMessage);
+                } else {
+                    propagateGroup(bmw, unit);
                 }
+            });
+        }
+    }
 
-                // There are four messages that might be sent this update:
-                // - pre-snapshot: snapshotViewport/snapshotColumn values apply during this phase
-                // - pre-snapshot flush: rm all existing rows from a blink table to make empty snapshot valid
-                // - snapshot: here we close and clear the snapshotViewport/snapshotColumn values; officially we
-                // recognize the subscription change
-                // - post-snapshot: now we use the viewport/subscribedColumn values (these are the values the UGP
-                // listener uses)
+    /**
+     * The arguments of {@link BarrageMessageWriter#getSubView} that can differ between stable full subscriptions, and
+     * so what decides the bytes one is sent for a propagated message: its effective options, the viewport direction its
+     * updates report, and its columns, since each view of a message writes only its subscription's columns.
+     * Subscriptions with equal keys are sent the same view, which is why they can share one write.
+     */
+    private static final class SubViewKey {
+        private final BarrageSubscriptionOptions options;
+        private final boolean reverseViewport;
+        private final BitSet columns;
 
-                final boolean isPreSnapshot = subscription.snapshotViewport != null;
+        /**
+         * @param options the subscription's effective options
+         * @param reverseViewport the subscription's viewport direction
+         * @param columns the subscribed columns; not copied, since a key lives only for one propagation phase, during
+         *        which no subscription's columns change
+         */
+        private SubViewKey(
+                final BarrageSubscriptionOptions options,
+                final boolean reverseViewport,
+                final BitSet columns) {
+            this.options = options;
+            this.reverseViewport = reverseViewport;
+            this.columns = columns;
+        }
 
-                final RowSet vp = isPreSnapshot ? subscription.snapshotViewport : subscription.viewport;
-                final BitSet cols = isPreSnapshot ? subscription.snapshotColumns : subscription.subscribedColumns;
-                final boolean isReversed =
-                        isPreSnapshot ? subscription.snapshotReverseViewport : subscription.reverseViewport;
+        @Override
+        public boolean equals(final Object o) {
+            if (this == o) {
+                return true;
+            }
+            if (!(o instanceof SubViewKey)) {
+                return false;
+            }
+            final SubViewKey that = (SubViewKey) o;
+            return reverseViewport == that.reverseViewport
+                    && options.equals(that.options)
+                    && columns.equals(that.columns);
+        }
 
-                try (final RowSet clientViewPrev =
-                        vp != null ? propRowSetForMessagePrev.subSetForPositions(vp, isReversed) : null;
-                        final RowSet clientView =
-                                vp != null ? propRowSetForMessage.subSetForPositions(vp, isReversed) : null) {
-                    subscription.listener.onNext(bmw.getSubView(
-                            subscription.options, false, subscription.isFullSubscription(), vp,
-                            subscription.reverseViewport, clientViewPrev, clientView, cols));
-                } catch (final Exception e) {
-                    try {
-                        subscription.listener.onError(errorTransformer.transform(e));
-                    } catch (final Exception ignored) {
-                    }
-                    removeSubscription(subscription.listener);
-                }
+        @Override
+        public int hashCode() {
+            return 31 * (31 * options.hashCode() + Boolean.hashCode(reverseViewport)) + columns.hashCode();
+        }
+    }
+
+    /**
+     * Splits {@code targets} into the units a propagation phase writes: the stable full subscriptions with one
+     * {@link SubViewKey} form one unit, written once for all of them, and every other subscription is a unit by itself.
+     * A stable full subscription has the whole table and shares the producer's dictionaries, so its view of a
+     * propagated message is decided by its key alone. Any other subscription's view also depends on its own state: a
+     * viewport subscription is sent only its viewport's rows, a growing one only the rows it has so far, and one with a
+     * snapshot viewport the deltas before this cycle's snapshot as its previous viewport, columns and direction see
+     * them. When grouping is off, every subscription is a unit by itself. Larger units come first, so that the longest
+     * writes start first.
+     */
+    private List<List<Subscription>> groupPropagationTargets(final List<Subscription> targets) {
+        final List<List<Subscription>> units = new ArrayList<>(targets.size());
+        final Map<SubViewKey, List<Subscription>> groups = new LinkedHashMap<>();
+        for (final Subscription subscription : targets) {
+            final boolean isStableFullSubscription = subscription.viewport == null
+                    && subscription.snapshotViewport == null
+                    && !subscription.isGrowingViewport
+                    && subscription.dictionaryRegistry != null;
+            if (DEDUP_IDENTICAL_SUBSCRIBERS && isStableFullSubscription) {
+                final SubViewKey key = new SubViewKey(effectiveOptions(subscription.options),
+                        subscription.reverseViewport, subscription.subscribedColumns);
+                groups.computeIfAbsent(key, k -> new ArrayList<>()).add(subscription);
+            } else {
+                units.add(List.of(subscription));
+            }
+        }
+        units.addAll(groups.values());
+        units.sort((a, b) -> Integer.compare(b.size(), a.size()));
+        return units;
+    }
+
+    /**
+     * Resets each shared dictionary that may not stay usable while {@code message} is written to the full
+     * subscriptions; see {@link #maxDictionarySizeBeforeWriting}. Call this before a propagation phase's writes begin,
+     * when no registry is adding to the shared dictionaries. {@link SharedDictionaryWriterState} instances detect the
+     * reset lazily via the {@link SharedWriterDictionary} generation counter, and emit an {@code isDelta=false}
+     * DictionaryBatch with a compacted set of values.
+     *
+     * @param message the message about to be written
+     * @param liveRowCount the number of rows in the table once {@code message} is applied
+     */
+    private void maybeResetSharedDictionaries(final BarrageMessage message, final long liveRowCount) {
+        for (final SharedWriterDictionary sharedState : sharedDictionaryStates.values()) {
+            if (sharedState.getTotalSize() > maxDictionarySizeBeforeWriting(
+                    sharedState.getDictId(), message, liveRowCount)) {
+                sharedState.reset();
             }
         }
     }
 
-    private void clearObjectDeltaColumns(@NotNull final BitSet objectColumnsToClear) {
-        try (final ResettableWritableObjectChunk<?, ?> backingChunk =
-                ResettableWritableObjectChunk.makeResettableChunk()) {
-            for (int columnIndex = objectColumnsToClear.nextSetBit(0); columnIndex >= 0; columnIndex =
-                    objectColumnsToClear.nextSetBit(columnIndex + 1)) {
-                final ObjectArraySource<?> sourceToNull = (ObjectArraySource<?>) deltaColumns[columnIndex];
-                final long targetCapacity = Math.min(nextFreeDeltaKey, sourceToNull.getCapacity());
-                for (long positionToNull = 0; positionToNull < targetCapacity; positionToNull += backingChunk.size()) {
-                    sourceToNull.resetWritableChunkToBackingStore(backingChunk, positionToNull);
-                    backingChunk.fillWithNullValue(0, backingChunk.size());
-                }
+    /**
+     * Returns the most values the dictionary {@code dictId} may hold before {@code message} is written with it. A
+     * dictionary holding more values than {@code liveRowCount} has grown larger than the data it encodes, and one that
+     * the values {@code message} may add would take past the number its index can address would overflow. Resetting
+     * such a dictionary leaves it holding only the values of {@code message}, which overflow its index only when the
+     * live data itself has more distinct values than the index can address.
+     *
+     * @param dictId the dictionary id
+     * @param message the message about to be written
+     * @param liveRowCount the number of rows visible to the subscription once {@code message} is applied
+     * @return the most values the dictionary may hold before {@code message} is written
+     */
+    private long maxDictionarySizeBeforeWriting(final long dictId, final BarrageMessage message,
+            final long liveRowCount) {
+        final DictionaryColumns columns = dictionaryColumns.get(dictId);
+        if (columns == null || columns.maxSize == Long.MAX_VALUE) {
+            return liveRowCount;
+        }
+        // Each row written to a dictionary encoded column adds at most one value to its dictionary, unless the
+        // dictionary encodes the elements of a list or map; a row may then add any number, so assume it fills the
+        // index.
+        final long maxValuesPerRow = columns.multiValued ? columns.maxSize : 1;
+        long maxAddedValues = 0;
+        for (int ii = 0; ii < columns.columnIndices.size(); ++ii) {
+            final int ci = columns.columnIndices.getInt(ii);
+            maxAddedValues += message.rowsIncluded.size() * maxValuesPerRow;
+            if (ci < message.modColumnData.length) {
+                maxAddedValues += message.modColumnData[ci].rowsModified.size() * maxValuesPerRow;
             }
         }
+        return Math.min(liveRowCount, Math.max(0, columns.maxSize - maxAddedValues));
+    }
+
+    /** The columns that share a dictionary id, and the most distinct values the narrowest of their indexes allows. */
+    private static final class DictionaryColumns {
+        private final IntArrayList columnIndices = new IntArrayList();
+        private long maxSize = Long.MAX_VALUE;
+        /** Whether one row of a column may add more than one value, as when the dictionary encodes list elements. */
+        private boolean multiValued;
+    }
+
+    /**
+     * Finds the dictionary encoded fields of {@code schema}, at any depth: a column's own field, or a field nested in
+     * it, such as the values of a run-end encoded column or the elements of a list.
+     */
+    private static Long2ObjectOpenHashMap<DictionaryColumns> findDictionaryColumns(
+            final org.apache.arrow.vector.types.pojo.Schema schema) {
+        final Long2ObjectOpenHashMap<DictionaryColumns> result = new Long2ObjectOpenHashMap<>();
+        final List<Field> fields = schema.getFields();
+        for (int ci = 0; ci < fields.size(); ++ci) {
+            findDictionaryColumns(result, ci, fields.get(ci), false);
+        }
+        return result;
+    }
+
+    /**
+     * Records the dictionary encoded fields of column {@code ci} found at or below {@code field}.
+     *
+     * @param multiValued whether a row of the column may hold more than one value of {@code field}
+     */
+    private static void findDictionaryColumns(
+            final Long2ObjectOpenHashMap<DictionaryColumns> result,
+            final int ci,
+            final Field field,
+            final boolean multiValued) {
+        final DictionaryEncoding encoding = field.getDictionary();
+        if (encoding != null) {
+            final DictionaryColumns columns = result.computeIfAbsent(encoding.getId(), id -> new DictionaryColumns());
+            final int numColumns = columns.columnIndices.size();
+            if (numColumns == 0 || columns.columnIndices.getInt(numColumns - 1) != ci) {
+                columns.columnIndices.add(ci);
+            }
+            columns.maxSize = Math.min(columns.maxSize,
+                    DictionaryChunkWriter.maxDictionarySize(encoding.getIndexType().getBitWidth()));
+            columns.multiValued |= multiValued;
+        }
+        // A run-end encoded column holds one value per run, a union one value of one of its children, and a struct one
+        // value of each child; any other parent, such as a list or map, may hold any number of child values in a row.
+        final ArrowType.ArrowTypeID typeId = field.getType().getTypeID();
+        final boolean childrenMultiValued = multiValued
+                || (typeId != ArrowType.ArrowTypeID.RunEndEncoded
+                        && typeId != ArrowType.ArrowTypeID.Union
+                        && typeId != ArrowType.ArrowTypeID.Struct);
+        for (final Field child : field.getChildren()) {
+            findDictionaryColumns(result, ci, child, childrenMultiValued);
+        }
+    }
+
+    /**
+     * Runs {@code action} once for each of {@code targets}, in parallel on as many threads as the propagation job
+     * scheduler supplies, and returns only once every run has finished, so that the caller may then release what they
+     * were reading. Runs for different targets happen at the same time, so {@code action} may change only the state of
+     * its own target's subscriptions and shared state that is thread-safe, such as the {@link SharedWriterDictionary}s
+     * that full subscriptions add to. Each run handles its own subscribers' failures; what this throws is a failure
+     * none of them handled, once the runs already started have finished.
+     */
+    private <T> void forEachInParallel(final List<T> targets, final Consumer<T> action) {
+        propagationJobSchedulerFactory.get().invokeParallel(
+                ExecutionContext.getContext(),
+                logOutput -> logOutput.append(logPrefix).append("propagation"),
+                JobScheduler.DEFAULT_CONTEXT_FACTORY,
+                0, targets.size(),
+                (context, targetIndex, nestedErrorConsumer) -> action.accept(targets.get(targetIndex)));
+    }
+
+    /**
+     * The subscriptions that a propagated update is written to: every active one except those still waiting for their
+     * initial snapshot and those being removed. Decided once per propagation phase, before any of its writes begins.
+     */
+    private List<Subscription> collectPropagationTargets() {
+        final List<Subscription> targets = new ArrayList<>(activeSubscriptions.size());
+        for (final Subscription subscription : activeSubscriptions) {
+            if (!subscription.pendingInitialSnapshot && !subscription.pendingDelete) {
+                targets.add(subscription);
+            }
+        }
+        return targets;
+    }
+
+    /**
+     * Writes one subscriber's view of {@code bmw}'s message. Writes to different subscribers run at the same time, so
+     * besides reading the writer and the row sets, this changes only {@code subscription}'s own state and, for a full
+     * subscription, the thread-safe {@link SharedWriterDictionary}s its registry adds to; a failure is reported to this
+     * subscriber alone, which is then removed.
+     */
+    private void propagateSingle(
+            final BarrageMessageWriter bmw,
+            final Subscription subscription,
+            final RowSet propRowSetForMessagePrev,
+            final RowSet propRowSetForMessage) {
+        // There are four messages that might be sent this update:
+        // - pre-snapshot: snapshotViewport/snapshotColumn values apply during this phase
+        // - pre-snapshot flush: rm all existing rows from a blink table to make empty snapshot valid
+        // - snapshot: here we close and clear the snapshotViewport/snapshotColumn values; officially we
+        // recognize the subscription change
+        // - post-snapshot: now we use the viewport/subscribedColumn values (these are the values the UGP
+        // listener uses)
+
+        final boolean isPreSnapshot = subscription.snapshotViewport != null;
+
+        final RowSet vp = isPreSnapshot ? subscription.snapshotViewport : subscription.viewport;
+        final BitSet cols = isPreSnapshot ? subscription.snapshotColumns : subscription.subscribedColumns;
+        final boolean isReversed =
+                isPreSnapshot ? subscription.snapshotReverseViewport : subscription.reverseViewport;
+
+        try (final RowSet clientViewPrev =
+                vp != null ? propRowSetForMessagePrev.subSetForPositions(vp, isReversed) : null;
+                final RowSet clientView =
+                        vp != null ? propRowSetForMessage.subSetForPositions(vp, isReversed) : null) {
+            // For viewport subscriptions, check their private local dictionary registries for overflow.
+            // Full subscriptions are handled in propagateToSubscribers via the shared dictionary reset, and their
+            // shared-backed registries ignore this call.
+            if (subscription.dictionaryRegistry != null) {
+                final long viewportRowCount = clientView != null ? clientView.size() : 0;
+                subscription.dictionaryRegistry.maybeResetEntries(
+                        dictId -> maxDictionarySizeBeforeWriting(dictId, bmw.getMessage(), viewportRowCount));
+            }
+            subscription.listener.onNext(bmw.getSubView(
+                    effectiveOptions(subscription.options), false, subscription.isFullSubscription(), vp,
+                    subscription.reverseViewport, clientViewPrev, clientView, cols,
+                    subscription.dictionaryRegistry));
+        } catch (final Exception e) {
+            failSubscription(subscription, e);
+        }
+    }
+
+    /**
+     * Writes {@code bmw}'s message once for {@code members}, which must be stable full subscriptions with one
+     * {@link SubViewKey}, so that each would be sent identical bytes, and delivers it to every one of them; see
+     * {@link SharedMessageFanOut}, which also brings the members' dictionaries level first. Writes for the phase's
+     * other units happen at the same time, so this changes only its members' state and the thread-safe
+     * {@link SharedWriterDictionary}s. A member whose delivery fails is failed alone; a failure writing the message
+     * fails all of them.
+     */
+    private void propagateGroup(final BarrageMessageWriter bmw, final List<Subscription> members) {
+        final List<StreamObserver<BarrageMessageWriter.MessageView>> listeners = new ArrayList<>(members.size());
+        final List<DictionaryWriterRegistry> registries = new ArrayList<>(members.size());
+        for (final Subscription member : members) {
+            listeners.add(member.listener);
+            registries.add(member.dictionaryRegistry);
+        }
+        // the members are identical in configuration, so the first's options, direction and columns are every member's
+        final Subscription first = members.get(0);
+        new SharedMessageFanOut(listeners, registries, sharedDictionaryStates,
+                (member, failure) -> failSubscription(members.get(member), failure), this::recordCopyBytes,
+                propagationJobSchedulerFactory.get(), PARALLEL_COPY_MIN_BYTES)
+                .propagateToSubscribers(bmw, effectiveOptions(first.options), first.reverseViewport,
+                        first.subscribedColumns);
+    }
+
+    /** Tells {@code subscription}'s listener that {@code failure} has ended it, and removes it. */
+    private void failSubscription(final Subscription subscription, final Exception failure) {
+        if (markErrorSent(subscription)) {
+            try {
+                subscription.listener.onError(errorTransformer.transform(failure));
+            } catch (final Exception ignored) {
+            }
+        }
+        removeSubscription(subscription.listener);
+    }
+
+    /**
+     * Records that {@code subscription} is about to be sent an error, so that it is sent only once: a write failure, a
+     * source failure and a rejected request can each try to send one. Callers run under the propagation job's run lock,
+     * which the compaction job also takes: either on the thread holding it or on a helper that thread waits for, so no
+     * two of them run at once for a subscription.
+     *
+     * @param subscription the subscription whose client is to be sent an error
+     * @return whether the caller should send its error, which is false if the client was already sent one
+     */
+    private static boolean markErrorSent(final Subscription subscription) {
+        if (subscription.errorSent) {
+            return false;
+        }
+        subscription.errorSent = true;
+        return true;
     }
 
     private void propagateSnapshotForSubscription(final Subscription subscription,
@@ -1678,20 +2471,38 @@ public class BarrageMessageProducer extends LivenessArtifact
                                             subscription.snapshotReverseViewport)) {
 
                 if (subscription.pendingInitialSnapshot) {
-                    // Send schema metadata to this new client.
+                    // Send the schema matches what the data writer will actually produce.
+                    // chunkWriterSchema holds the raw (non-columnsAsList) schema used by chunkWriters;
+                    // when the subscription requests columnsAsList, wrap each field in an outer List to
+                    // match the wire transformation applied by BarrageMessageWriterImpl.
+                    final org.apache.arrow.vector.types.pojo.Schema schemaToUse =
+                            subscription.options.columnsAsList()
+                                    ? BarrageUtil.schemaWithColumnsAsList(chunkWriterSchema)
+                                    : chunkWriterSchema;
                     subscription.listener.onNext(streamGeneratorFactory.getSchemaView(
-                            fbb -> BarrageUtil.makeTableSchemaPayload(fbb, subscription.options,
-                                    parent.getDefinition(), parent.getAttributes(), parent.isFlat())));
+                            schemaToUse::getSchema));
+                }
+
+                // Viewport subscriptions add the snapshot's values to their private dictionaries; make room for them.
+                // Full subscriptions share dictionaries that were made room for before the snapshot phase began, and
+                // their shared-backed registries ignore this call.
+                if (subscription.dictionaryRegistry != null) {
+                    subscription.dictionaryRegistry.maybeResetEntries(dictId -> maxDictionarySizeBeforeWriting(
+                            dictId, snapshotGenerator.getMessage(), Long.MAX_VALUE));
                 }
 
                 // some messages may be empty of rows, but we need to update the client viewport and column set
                 subscription.listener
-                        .onNext(snapshotGenerator.getSubView(subscription.options, subscription.pendingInitialSnapshot,
+                        .onNext(snapshotGenerator.getSubView(effectiveOptions(subscription.options),
+                                subscription.pendingInitialSnapshot,
                                 fullSubscription, subscription.viewport, subscription.reverseViewport,
-                                keySpaceViewportPrev, keySpaceViewport, subscription.subscribedColumns));
+                                keySpaceViewportPrev, keySpaceViewport, subscription.subscribedColumns,
+                                subscription.dictionaryRegistry));
 
             } catch (final Exception e) {
-                GrpcUtil.safelyError(subscription.listener, errorTransformer.transform(e));
+                if (markErrorSent(subscription)) {
+                    GrpcUtil.safelyError(subscription.listener, errorTransformer.transform(e));
+                }
                 removeSubscription(subscription.listener);
             }
         }
@@ -1709,23 +2520,91 @@ public class BarrageMessageProducer extends LivenessArtifact
         subscription.pendingInitialSnapshot = false;
     }
 
+    /**
+     * Replace the pending deltas that {@code run} captured with {@code compacted}, which describes the same change.
+     * Takes ownership of {@code compacted}: either the queue holds it on return, or it is closed here.
+     *
+     * <p>
+     * Only bounded work happens here, which is why the run's total arrives as an argument rather than being taken from
+     * it. Closing a delta returns its chunks to the pool, which clears their backing arrays and so costs time
+     * proportional to the data being discarded; that is left to the caller, once it has released the monitor, so the
+     * update graph thread is not blocked behind it.
+     *
+     * <p>
+     * {@link #netAddedRows} and {@link #netModifiedRows} need no adjustment: the compacted delta holds exactly the rows
+     * they name, so they describe the new queue as faithfully as they described the old one, including whatever the
+     * update graph thread appended while the coalescing ran.
+     *
+     * @param run the deltas being replaced, still at the head of the queue
+     * @param runBytes total {@link BarrageMessageDelta#chunkBytes} over {@code run}
+     * @param compacted the delta that replaces them
+     * @return the replaced deltas, which the caller must close
+     */
+    private List<BarrageMessageDelta> spliceCompacted(final List<BarrageMessageDelta> run, final long runBytes,
+            final BarrageMessageDelta compacted) {
+        Assert.assertion(Thread.holdsLock(this), "spliceCompacted must hold lock!");
+        final int numDeltas = run.size();
+        final long firstStep;
+        final long lastStep;
+        final List<BarrageMessageDelta> replaced;
+        try {
+            // The update graph thread only appends, and the propagation job is excluded, so the run is still the
+            // head; a flush that slipped in would have replaced the head with something else.
+            Assert.geq(pendingDeltas.size(), "pendingDeltas.size()", numDeltas, "run.size()");
+            Assert.eq(pendingDeltas.get(0), "pendingDeltas.get(0)", run.get(0), "run.get(0)");
+            firstStep = pendingDeltas.get(0).firstStep;
+            lastStep = pendingDeltas.get(numDeltas - 1).lastStep;
+            Assert.eq(compacted.firstStep, "compacted.firstStep", firstStep, "firstStep");
+            Assert.eq(compacted.lastStep, "compacted.lastStep", lastStep, "lastStep");
+
+            final List<BarrageMessageDelta> head = pendingDeltas.subList(0, numDeltas);
+            replaced = new ArrayList<>(head);
+            head.clear();
+            pendingDeltas.add(0, compacted);
+        } catch (final Throwable err) {
+            // The queue never took it, so nothing else will ever release it.
+            compacted.close();
+            throw err;
+        }
+
+        pendingDeltaBytes += compacted.chunkBytes - runBytes;
+
+        if (log.isDebugEnabled()) {
+            log.debug().append(logPrefix).append("compacted ").append(numDeltas)
+                    .append(" deltas spanning steps [").append(firstStep).append(", ").append(lastStep)
+                    .append("]; pendingDeltas=").append(pendingDeltas.size())
+                    .append(", pendingDeltaBytes=").append(pendingDeltaBytes).endl();
+        }
+        return replaced;
+    }
+
+    /**
+     * Coalesce {@code pendingDeltas[startDelta, endDelta)} into the message to send to subscribers, and advance
+     * {@link #propagationRowSet} past it.
+     *
+     * <p>
+     * Whatever the run looks like, the message is packaged from a single delta: the one pending delta itself when there
+     * is only one, a synthetic concatenation for a blink table, or the run {@link BarrageMessageDelta#coalesce
+     * coalesced} into one. Packaging moves the delta's chunks into the message rather than copying them, so the copy
+     * made while coalescing is the only copy on this path.
+     */
     private BarrageMessage aggregateUpdatesInRange(final int startDelta, final int endDelta) {
-        Assert.assertion(Thread.holdsLock(this), "propagateUpdatesInRange must hold lock!");
+        Assert.assertion(Thread.holdsLock(this), "aggregateUpdatesInRange must hold lock!");
 
-        final boolean singleDelta = endDelta - startDelta == 1;
         final BarrageMessage downstream = new BarrageMessage();
-        downstream.firstSeq = startDelta < 0 ? -1 : pendingDeltas.get(startDelta).step;
-        downstream.lastSeq = endDelta < 1 ? -1 : pendingDeltas.get(endDelta - 1).step;
+        downstream.firstSeq = startDelta < 0 ? -1 : pendingDeltas.get(startDelta).firstStep;
+        downstream.lastSeq = endDelta < 1 ? -1 : pendingDeltas.get(endDelta - 1).lastStep;
 
-        final BitSet addColumnSet;
-        final BitSet modColumnSet;
-        final Delta firstDelta;
+        // The delta to package, and whether it is ours to close (a synthetic or compacted delta) or one still owned
+        // by pendingDeltas (closed in the propagation job's cleanup).
+        final BarrageMessageDelta source;
+        final boolean closeSource;
 
         if (isBlinkTable) {
             long size = 0;
             final RowSetBuilderSequential recordedBuilder = RowSetFactory.builderSequential();
             for (int ii = startDelta; ii < endDelta; ++ii) {
-                final Delta delta = pendingDeltas.get(ii);
+                final BarrageMessageDelta delta = pendingDeltas.get(ii);
 
                 try (final WritableRowSet positions = delta.update.added().invert(delta.recordedAdds)) {
                     positions.shiftInPlace(size);
@@ -1743,76 +2622,97 @@ public class BarrageMessageProducer extends LivenessArtifact
                     ModifiedColumnSet.EMPTY);
 
             final boolean hasDelta = startDelta < endDelta;
-            final Delta origDelta = hasDelta ? pendingDeltas.get(startDelta) : null;
+            final BarrageMessageDelta origDelta = hasDelta ? pendingDeltas.get(startDelta) : null;
 
-            firstDelta = new Delta(
-                    -1,
-                    hasDelta ? origDelta.deltaColumnOffset : 0,
+            // Gather addChunks from all underlying deltas into a single array per column.
+            // Each delta's addChunks contain exactly its recordedAdds rows in order, so concatenation
+            // produces the correct combined add data matching the synthesized recordedAdds RowSet.
+
+            // The columns every delta recorded; a removal-only promotion mid-run narrows what the later ones hold, and
+            // the remaining subscribers need no more than that.
+            final BitSet subscribedCols = new BitSet();
+            if (hasDelta) {
+                subscribedCols.or(origDelta.subscribedColumns);
+                for (int ii = startDelta + 1; ii < endDelta; ++ii) {
+                    subscribedCols.and(pendingDeltas.get(ii).subscribedColumns);
+                }
+            }
+
+            // noinspection unchecked
+            final WritableChunk<Values>[][] blinkAddChunks = new WritableChunk[chunkSources.length][];
+            if (hasDelta) {
+                for (int ci = subscribedCols.nextSetBit(0); ci >= 0; ci = subscribedCols.nextSetBit(ci + 1)) {
+                    int totalChunks = 0;
+                    for (int ii = startDelta; ii < endDelta; ++ii) {
+                        final WritableChunk<Values>[] dc = pendingDeltas.get(ii).addChunks[ci];
+                        if (dc != null) {
+                            totalChunks += dc.length;
+                        }
+                    }
+                    if (totalChunks > 0) {
+                        // noinspection unchecked
+                        blinkAddChunks[ci] = new WritableChunk[totalChunks];
+                        int idx = 0;
+                        for (int ii = startDelta; ii < endDelta; ++ii) {
+                            final WritableChunk<Values>[] chunks = pendingDeltas.get(ii).extractAddChunks(ci);
+                            if (chunks != null) {
+                                System.arraycopy(chunks, 0, blinkAddChunks[ci], idx, chunks.length);
+                                idx += chunks.length;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // noinspection unchecked
+            source = new BarrageMessageDelta(
+                    subscriptionGeneration, -1, -1,
                     update,
                     recordedBuilder.build(),
                     RowSetFactory.empty(),
-                    hasDelta ? origDelta.subscribedColumns : new BitSet(),
-                    new BitSet());
+                    null,
+                    subscribedCols,
+                    new BitSet(),
+                    blinkAddChunks,
+                    new WritableChunk[chunkSources.length][]);
+            closeSource = true;
 
             // store our update size to remove on the next update
             lastBlinkTableUpdateSize = size;
+        } else if (endDelta - startDelta == 1) {
+            // a single delta needs no coalescing; packaged directly and still owned by pendingDeltas
+            source = pendingDeltas.get(startDelta);
+            closeSource = false;
         } else {
-            firstDelta = pendingDeltas.get(startDelta);
+            source = BarrageMessageDelta.coalesce(pendingDeltas.subList(startDelta, endDelta), propagationRowSet,
+                    chunkSources);
+            closeSource = true;
         }
 
-        if (singleDelta || isBlinkTable) {
-            // We can use this update directly with minimal effort.
-            final RowSet localAdded;
-            if (firstDelta.recordedAdds.isEmpty()) {
-                localAdded = RowSetFactory.empty();
-            } else {
-                localAdded = RowSetFactory.fromRange(
-                        firstDelta.deltaColumnOffset,
-                        firstDelta.deltaColumnOffset + firstDelta.recordedAdds.size() - 1);
-            }
-            final RowSet localModified;
-            if (firstDelta.recordedMods.isEmpty()) {
-                localModified = RowSetFactory.empty();
-            } else {
-                localModified = RowSetFactory.fromRange(
-                        firstDelta.deltaColumnOffset + firstDelta.recordedAdds.size(),
-                        firstDelta.deltaColumnOffset + firstDelta.recordedAdds.size() + firstDelta.recordedMods.size()
-                                - 1);
-            }
+        // Zero-copy: transfer chunk ownership directly from the delta to the BarrageMessage.
+        try {
+            final BitSet addColumnSet = source.recordedAdds.isEmpty() ? new BitSet() : source.subscribedColumns;
+            final BitSet modColumnSet = source.modifiedColumns;
 
-            addColumnSet = firstDelta.recordedAdds.isEmpty() ? new BitSet() : firstDelta.subscribedColumns;
-            modColumnSet = firstDelta.modifiedColumns;
+            downstream.rowsAdded = source.update.added().copy();
+            downstream.rowsRemoved = source.update.removed().copy();
+            downstream.shifted = source.update.shifted();
+            downstream.rowsIncluded = source.recordedAdds.copy();
 
-            downstream.rowsAdded = firstDelta.update.added().copy();
-
-            downstream.rowsRemoved = firstDelta.update.removed().copy();
-            downstream.shifted = firstDelta.update.shifted();
-            downstream.rowsIncluded = firstDelta.recordedAdds.copy();
-
-            downstream.addColumnData = new BarrageMessage.AddColumnData[sourceColumns.length];
-            downstream.modColumnData = new BarrageMessage.ModColumnData[sourceColumns.length];
+            downstream.addColumnData = new BarrageMessage.AddColumnData[chunkSources.length];
+            downstream.modColumnData = new BarrageMessage.ModColumnData[chunkSources.length];
 
             for (int ci = 0; ci < downstream.addColumnData.length; ++ci) {
-                final ColumnSource<?> deltaColumn = deltaColumns[ci];
                 final BarrageMessage.AddColumnData adds = new BarrageMessage.AddColumnData();
                 adds.data = new ArrayList<>();
-                adds.chunkType = deltaColumn.getChunkType();
-
+                adds.chunkType = chunkSources[ci].getChunkType();
                 downstream.addColumnData[ci] = adds;
 
                 if (addColumnSet.get(ci)) {
-                    // create data chunk(s) for the added row data
-                    try (final RowSequence.Iterator it = localAdded.getRowSequenceIterator()) {
-                        while (it.hasMore()) {
-                            final RowSequence rs =
-                                    it.getNextRowSequenceWithLength(SNAPSHOT_CHUNK_SIZE);
-                            final int chunkCapacity = rs.intSize("serializeItems");
-                            final WritableChunk<Values> chunk = adds.chunkType.makeWritableChunk(chunkCapacity);
-                            try (final ChunkSource.FillContext fc = deltaColumn.makeFillContext(chunkCapacity)) {
-                                deltaColumn.fillChunk(fc, chunk, rs);
-                            }
-                            adds.data.add(chunk);
-                        }
+                    // Detach chunks from the delta; BarrageMessage.close() returns them to the pool.
+                    final WritableChunk<Values>[] chunks = source.extractAddChunks(ci);
+                    if (chunks != null) {
+                        Collections.addAll(adds.data, chunks);
                     }
                 }
 
@@ -1821,27 +2721,17 @@ public class BarrageMessageProducer extends LivenessArtifact
             }
 
             for (int ci = 0; ci < downstream.modColumnData.length; ++ci) {
-                final ColumnSource<?> deltaColumn = deltaColumns[ci];
                 final BarrageMessage.ModColumnData mods = new BarrageMessage.ModColumnData();
                 mods.data = new ArrayList<>();
-                mods.chunkType = deltaColumn.getChunkType();
+                mods.chunkType = chunkSources[ci].getChunkType();
                 downstream.modColumnData[ci] = mods;
 
                 if (modColumnSet.get(ci)) {
-                    mods.rowsModified = firstDelta.recordedMods.copy();
-
-                    // create data chunk(s) for the added row data
-                    try (final RowSequence.Iterator it = localModified.getRowSequenceIterator()) {
-                        while (it.hasMore()) {
-                            final RowSequence rs =
-                                    it.getNextRowSequenceWithLength(SNAPSHOT_CHUNK_SIZE);
-                            final int chunkCapacity = rs.intSize("serializeItems");
-                            final WritableChunk<Values> chunk = mods.chunkType.makeWritableChunk(chunkCapacity);
-                            try (final ChunkSource.FillContext fc = deltaColumn.makeFillContext(chunkCapacity)) {
-                                deltaColumn.fillChunk(fc, chunk, rs);
-                            }
-                            mods.data.add(chunk);
-                        }
+                    mods.rowsModified = source.getRecordedMods(ci).copy();
+                    // Detach chunks from the delta; BarrageMessage.close() returns them to the pool.
+                    final WritableChunk<Values>[] chunks = source.extractModChunks(ci);
+                    if (chunks != null) {
+                        Collections.addAll(mods.data, chunks);
                     }
                 } else {
                     mods.rowsModified = RowSetFactory.empty();
@@ -1850,253 +2740,30 @@ public class BarrageMessageProducer extends LivenessArtifact
                 mods.type = realColumnType[ci];
                 mods.componentType = realColumnComponentType[ci];
             }
-        } else {
-            // We must coalesce these updates.
-            final UpdateCoalescer coalescer =
-                    new UpdateCoalescer(propagationRowSet, firstDelta.update);
-            for (int i = startDelta + 1; i < endDelta; ++i) {
-                coalescer.update(pendingDeltas.get(i).update);
+
+        } catch (final Throwable err) {
+            // Nothing else can reach either of these: the message is local, and a synthetic source is not in
+            // pendingDeltas. Chunks already detached into the message go back with it; the source then releases
+            // only what it still holds.
+            downstream.close();
+            if (closeSource) {
+                source.close();
             }
-
-            // We need to build our included additions and included modifications in addition to the coalesced update.
-            addColumnSet = new BitSet();
-            modColumnSet = new BitSet();
-
-            final WritableRowSet localAdded = RowSetFactory.empty();
-            for (int i = startDelta; i < endDelta; ++i) {
-                final Delta delta = pendingDeltas.get(i);
-                localAdded.remove(delta.update.removed());
-                delta.update.shifted().apply(localAdded);
-
-                // reset the add column set if we do not have any adds from previous updates
-                if (localAdded.isEmpty()) {
-                    addColumnSet.clear();
-                }
-
-                if (delta.recordedAdds.isNonempty()) {
-                    if (addColumnSet.isEmpty()) {
-                        addColumnSet.or(delta.subscribedColumns);
-                    } else {
-                        // It pays to be certain that all of the data we look up was written down.
-                        Assert.equals(delta.subscribedColumns, "delta.subscribedColumns", addColumnSet, "addColumnSet");
-                    }
-
-                    localAdded.insert(delta.recordedAdds);
-                }
-
-                if (delta.recordedMods.isNonempty()) {
-                    modColumnSet.or(delta.modifiedColumns);
-                }
-            }
-
-            // One drawback of the ModifiedColumnSet, is that our adds must include data for all columns. However,
-            // column specific data may be updated and we only write down that single changed column. So, the
-            // computation of mapping output rows to input data may be different per Column. We can re-use calculations
-            // where the set of deltas that modify column A are the same as column B.
-            final class ColumnInfo {
-                final WritableRowSet modified = RowSetFactory.empty();
-                final WritableRowSet recordedMods = RowSetFactory.empty();
-                long[][] addedMappings;
-                long[][] modifiedMappings;
-            }
-
-            final HashMap<BitSet, ColumnInfo> infoCache = new HashMap<>();
-            final IntFunction<ColumnInfo> getColumnInfo = (columnIndex) -> {
-                final BitSet deltasThatModifyThisColumn = new BitSet();
-                for (int i = startDelta; i < endDelta; ++i) {
-                    if (pendingDeltas.get(i).modifiedColumns.get(columnIndex)) {
-                        deltasThatModifyThisColumn.set(i);
-                    }
-                }
-
-                final ColumnInfo ci = infoCache.get(deltasThatModifyThisColumn);
-                if (ci != null) {
-                    return ci;
-                }
-
-                final ColumnInfo retval = new ColumnInfo();
-                for (int i = startDelta; i < endDelta; ++i) {
-                    final Delta delta = pendingDeltas.get(i);
-                    retval.modified.remove(delta.update.removed());
-                    retval.recordedMods.remove(delta.update.removed());
-                    delta.update.shifted().apply(retval.modified);
-                    delta.update.shifted().apply(retval.recordedMods);
-
-                    if (deltasThatModifyThisColumn.get(i)) {
-                        retval.modified.insert(delta.update.modified());
-                        retval.recordedMods.insert(delta.recordedMods);
-                    }
-                }
-                retval.modified.remove(coalescer.added);
-                retval.recordedMods.remove(coalescer.added);
-
-                retval.addedMappings = newMappingArray(localAdded.size());
-                retval.modifiedMappings = newMappingArray(retval.recordedMods.size());
-
-                final WritableRowSet unfilledAdds = localAdded.isEmpty() ? RowSetFactory.empty()
-                        : RowSetFactory.flat(localAdded.size());
-                final WritableRowSet unfilledMods = retval.recordedMods.isEmpty() ? RowSetFactory.empty()
-                        : RowSetFactory.flat(retval.recordedMods.size());
-
-                final WritableRowSet addedRemaining = localAdded.copy();
-                final WritableRowSet modifiedRemaining = retval.recordedMods.copy();
-                for (int i = endDelta - 1; i >= startDelta; --i) {
-                    if (addedRemaining.isEmpty() && modifiedRemaining.isEmpty()) {
-                        break;
-                    }
-
-                    final Delta delta = pendingDeltas.get(i);
-
-                    final BiConsumer<Boolean, Boolean> applyMapping = (addedMapping, recordedAdds) -> {
-                        final WritableRowSet remaining = addedMapping ? addedRemaining : modifiedRemaining;
-                        final RowSet deltaRecorded = recordedAdds ? delta.recordedAdds : delta.recordedMods;
-                        try (final RowSet recorded = remaining.intersect(deltaRecorded);
-                                final WritableRowSet sourceRows = deltaRecorded.invert(recorded);
-                                final RowSet destinationsInPosSpace = remaining.invert(recorded);
-                                final RowSet rowsToFill = (addedMapping ? unfilledAdds : unfilledMods)
-                                        .subSetForPositions(destinationsInPosSpace)) {
-                            sourceRows.shiftInPlace(
-                                    delta.deltaColumnOffset + (recordedAdds ? 0 : delta.recordedAdds.size()));
-
-                            remaining.remove(recorded);
-                            if (addedMapping) {
-                                unfilledAdds.remove(rowsToFill);
-                            } else {
-                                unfilledMods.remove(rowsToFill);
-                            }
-
-                            applyRedirMapping(rowsToFill, sourceRows,
-                                    addedMapping ? retval.addedMappings : retval.modifiedMappings);
-                        }
-                    };
-
-                    applyMapping.accept(true, true); // map recorded adds
-                    applyMapping.accept(false, true); // map recorded mods that might have a scoped add
-
-                    if (deltasThatModifyThisColumn.get(i)) {
-                        applyMapping.accept(true, false); // map recorded mods that propagate as adds
-                        applyMapping.accept(false, false); // map recorded mods
-                    }
-
-                    delta.update.shifted().unapply(addedRemaining);
-                    delta.update.shifted().unapply(modifiedRemaining);
-                }
-
-                if (!unfilledAdds.isEmpty()) {
-                    Assert.assertion(false, "Error: added:" + coalescer.added + " unfilled:" + unfilledAdds
-                            + " missing:" + coalescer.added.subSetForPositions(unfilledAdds));
-                }
-                Assert.eq(unfilledAdds.size(), "unfilledAdds.size()", 0);
-                Assert.eq(unfilledMods.size(), "unfilledMods.size()", 0);
-
-                infoCache.put(deltasThatModifyThisColumn, retval);
-                return retval;
-            };
-
-            if (coalescer.modifiedColumnSet == ModifiedColumnSet.ALL) {
-                modColumnSet.set(0, deltaColumns.length);
-            } else {
-                modColumnSet.or(coalescer.modifiedColumnSet.extractAsBitSet());
-            }
-
-            downstream.rowsAdded = coalescer.added;
-            downstream.rowsRemoved = coalescer.removed;
-            downstream.shifted = coalescer.shifted;
-            downstream.rowsIncluded = localAdded;
-            downstream.addColumnData = new BarrageMessage.AddColumnData[sourceColumns.length];
-            downstream.modColumnData = new BarrageMessage.ModColumnData[sourceColumns.length];
-
-            for (int ci = 0; ci < downstream.addColumnData.length; ++ci) {
-                final ColumnSource<?> deltaColumn = deltaColumns[ci];
-                final BarrageMessage.AddColumnData adds = new BarrageMessage.AddColumnData();
-                adds.data = new ArrayList<>();
-                adds.chunkType = deltaColumn.getChunkType();
-
-                downstream.addColumnData[ci] = adds;
-
-                if (addColumnSet.get(ci)) {
-                    final ColumnInfo info = getColumnInfo.apply(ci);
-                    for (long[] addedMapping : info.addedMappings) {
-                        final WritableChunk<Values> chunk = adds.chunkType.makeWritableChunk(addedMapping.length);
-                        try (final ChunkSource.FillContext fc = deltaColumn.makeFillContext(addedMapping.length)) {
-                            // noinspection unchecked
-                            ((FillUnordered<Values>) deltaColumn).fillChunkUnordered(fc, chunk,
-                                    LongChunk.chunkWrap(addedMapping));
-                        }
-                        adds.data.add(chunk);
-                    }
-                }
-
-                adds.type = realColumnType[ci];
-                adds.componentType = realColumnComponentType[ci];
-            }
-
-            int numActualModCols = 0;
-            for (int ci = 0; ci < downstream.modColumnData.length; ++ci) {
-                final ColumnSource<?> sourceColumn = deltaColumns[ci];
-                final BarrageMessage.ModColumnData mods = new BarrageMessage.ModColumnData();
-                mods.data = new ArrayList<>();
-                mods.chunkType = sourceColumn.getChunkType();
-
-                downstream.modColumnData[numActualModCols++] = mods;
-
-                if (modColumnSet.get(ci)) {
-                    final ColumnInfo info = getColumnInfo.apply(ci);
-                    mods.rowsModified = info.recordedMods.copy();
-                    for (long[] modifiedMapping : info.modifiedMappings) {
-                        final WritableChunk<Values> chunk = mods.chunkType.makeWritableChunk(modifiedMapping.length);
-                        try (final ChunkSource.FillContext fc = sourceColumn.makeFillContext(modifiedMapping.length)) {
-                            // noinspection unchecked
-                            ((FillUnordered<Values>) sourceColumn).fillChunkUnordered(fc, chunk,
-                                    LongChunk.chunkWrap(modifiedMapping));
-                        }
-                        mods.data.add(chunk);
-                    }
-                } else {
-                    mods.rowsModified = RowSetFactory.empty();
-                }
-
-                mods.type = realColumnType[ci];
-                mods.componentType = realColumnComponentType[ci];
-            }
+            throw err;
+        }
+        if (closeSource) {
+            // A synthetic delta is not in pendingDeltas; its chunks were detached above, so this releases only its
+            // row sets and update.
+            source.close();
         }
 
-        // Update our propagation RowSet.
+        // Subscribers are about to be told about this, so it becomes part of what they have seen.
         propagationRowSet.remove(downstream.rowsRemoved);
         downstream.shifted.apply(propagationRowSet);
         propagationRowSet.insert(downstream.rowsAdded);
         downstream.tableSize = propagationRowSet.size();
 
         return downstream;
-    }
-
-    private static long[][] newMappingArray(final long size) {
-        final int numAddChunks = LongSizedDataStructure.intSize("BarrageMessageProducer",
-                (size + SNAPSHOT_CHUNK_SIZE - 1) / SNAPSHOT_CHUNK_SIZE);
-        final long[][] result = new long[numAddChunks][];
-        for (int ii = 0; ii < numAddChunks; ++ii) {
-            final int chunkSize = (ii < numAddChunks - 1 || size % SNAPSHOT_CHUNK_SIZE == 0)
-                    ? SNAPSHOT_CHUNK_SIZE
-                    : (int) (size % SNAPSHOT_CHUNK_SIZE);
-            final long[] newChunk = new long[chunkSize];
-            result[ii] = newChunk;
-            Arrays.fill(newChunk, RowSequence.NULL_ROW_KEY);
-        }
-        return result;
-    }
-
-    // Updates provided mapping so that mapping[i] returns values.get(i) for all i in keys.
-    private static void applyRedirMapping(final RowSet keys, final RowSet values, final long[][] mapping) {
-        Assert.eq(keys.size(), "keys.size()", values.size(), "values.size()");
-
-        final RowSet.Iterator vit = values.iterator();
-        keys.forAllRowKeys(lkey -> {
-            final int arrIdx = (int) (lkey / SNAPSHOT_CHUNK_SIZE);
-            final int keyIdx = (int) (lkey % SNAPSHOT_CHUNK_SIZE);
-            final long[] chunk = mapping[arrIdx];
-            Assert.eq(chunk[keyIdx], "chunk[keyIdx]", RowSequence.NULL_ROW_KEY, "RowSet.NULL_ROW_KEY");
-            chunk[keyIdx] = vit.nextLong();
-        });
     }
 
     private void flipSnapshotStateForSubscriptions(
@@ -2222,14 +2889,10 @@ public class BarrageMessageProducer extends LivenessArtifact
         }
         postSnapshotReverseViewport = null;
 
-        // Pre-condition: activeObjectColumns == objectColumns & activeColumns
-        objectColumnsToClear.or(postSnapshotColumns);
-        objectColumnsToClear.and(objectColumns);
-        // Post-condition: activeObjectColumns == objectColumns & (activeColumns | postSnapshotColumns)
-
         activeColumns.clear();
         activeColumns.or(postSnapshotColumns);
         postSnapshotColumns.clear();
+        ++subscriptionGeneration;
     }
 
     private synchronized long getLastUpdateClockStep() {
@@ -2346,9 +3009,22 @@ public class BarrageMessageProducer extends LivenessArtifact
         }
     }
 
-    private void recordWriteMetrics(final long bytes, final long cpuNanos) {
-        recordMetric(stats -> stats.writeBits, bytes * 8);
-        recordMetric(stats -> stats.writeTime, cpuNanos);
+    private void recordWriteMetrics(final long bytes, final long writeNanos) {
+        recordMetric(stats -> stats.writeBytes, bytes);
+        recordMetric(stats -> stats.writeTime, writeNanos);
+    }
+
+    /**
+     * Records the copies of a shared write that the write itself did not record, as one {@code WriteBytes} sample each,
+     * so that every subscriber sent the write has a sample of the bytes it received.
+     */
+    private void recordCopyBytes(final long bytes, final int copies) {
+        if (stats == null) {
+            return;
+        }
+        synchronized (stats) {
+            stats.writeBytes.recordValueWithCount(bytes, copies);
+        }
     }
 
     private void recordMetric(final Function<Stats, Histogram> hist, final long value) {
@@ -2371,7 +3047,9 @@ public class BarrageMessageProducer extends LivenessArtifact
         public final Histogram snapshot = new Histogram(NUM_SIG_FIGS);
         public final Histogram updateJob = new Histogram(NUM_SIG_FIGS);
         public final Histogram writeTime = new Histogram(NUM_SIG_FIGS);
-        public final Histogram writeBits = new Histogram(NUM_SIG_FIGS);
+        public final Histogram writeBytes = new Histogram(NUM_SIG_FIGS);
+        public final Histogram pendingDeltaCount = new Histogram(NUM_SIG_FIGS);
+        public final Histogram pendingDeltaBytes = new Histogram(NUM_SIG_FIGS);
 
         private volatile boolean running = true;
 
@@ -2394,13 +3072,15 @@ public class BarrageMessageProducer extends LivenessArtifact
             final BarrageSubscriptionPerformanceLogger logger =
                     BarragePerformanceLog.getInstance().getSubscriptionLogger();
             synchronized (logger) {
-                flush(now, logger, enqueue, "EnqueueMillis");
-                flush(now, logger, aggregate, "AggregateMillis");
-                flush(now, logger, propagate, "PropagateMillis");
-                flush(now, logger, snapshot, "SnapshotMillis");
-                flush(now, logger, updateJob, "UpdateJobMillis");
-                flush(now, logger, writeTime, "WriteMillis");
-                flush(now, logger, writeBits, "WriteMegabits");
+                flush(now, logger, enqueue, StatType.ENQUEUE_NANOS);
+                flush(now, logger, aggregate, StatType.AGGREGATE_NANOS);
+                flush(now, logger, propagate, StatType.PROPAGATE_NANOS);
+                flush(now, logger, snapshot, StatType.SNAPSHOT_NANOS);
+                flush(now, logger, updateJob, StatType.UPDATE_JOB_NANOS);
+                flush(now, logger, writeTime, StatType.WRITE_NANOS);
+                flush(now, logger, writeBytes, StatType.WRITE_BYTES);
+                flush(now, logger, pendingDeltaCount, StatType.PENDING_DELTA_COUNT);
+                flush(now, logger, pendingDeltaBytes, StatType.PENDING_DELTA_BYTES);
             }
         }
 

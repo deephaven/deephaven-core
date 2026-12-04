@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.by.ssmpercentile;
 
@@ -37,6 +37,8 @@ public class CharPercentileTypeHelper implements SsmChunkedPercentileOperator.Pe
         if (totalSize == 0) {
             return setResult(destination, NULL_CHAR);
         } else {
+            // region maybeHandleNaN
+            // endregion maybeHandleNaN
             final long targetLo = Math.round((totalSize - 1) * percentile) + 1;
             if (loSize < targetLo) {
                 ssmHi.moveFrontToBack(ssmLo, targetLo - loSize);
@@ -68,7 +70,7 @@ public class CharPercentileTypeHelper implements SsmChunkedPercentileOperator.Pe
         final int result = upperBound(asCharChunk, startPosition, startPosition + runLength, hiValue);
 
         final long hiCount = ssmLo.getMaxCount();
-        if (result > startPosition && CharComparisons.eq(asCharChunk.get(result - 1), hiValue)
+        if (result > startPosition && eq(asCharChunk.get(result - 1), hiValue)
                 && counts.get(result - 1) > hiCount) {
             leftOvers.set((int) (counts.get(result - 1) - hiCount));
         } else {
@@ -88,6 +90,16 @@ public class CharPercentileTypeHelper implements SsmChunkedPercentileOperator.Pe
         final int result = upperBound(asCharChunk, startPosition, startPosition + runLength, hiValue);
 
         return result - startPosition;
+    }
+
+    /**
+     * Test two values for equality consistent with the ordering of the SSMs; each SSM holds one entry for each class of
+     * equal values.
+     */
+    private static boolean eq(char lhs, char rhs) {
+        // region equality function
+        return CharComparisons.eq(lhs, rhs);
+        // endregion equality function
     }
 
     /**

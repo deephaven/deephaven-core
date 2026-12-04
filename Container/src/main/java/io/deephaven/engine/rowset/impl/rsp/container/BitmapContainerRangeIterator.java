@@ -15,11 +15,27 @@ final class BitmapContainerRangeIterator implements SearchRangeIterator {
     }
 
     public BitmapContainerRangeIterator(final BitmapContainer p, int initialSkipCount) {
-        bitmap = p.bitmap;
-        x = 0;
+        this(p.bitmap, 0, initialSkipCount);
+    }
+
+    /**
+     * Position on the value {@code skipCountFromStartWord} values after the first value in word {@code startWord}
+     * (values in earlier words are not counted); past the last word the iterator is exhausted.
+     */
+    BitmapContainerRangeIterator(final long[] bitmap, final int startWord, final int skipCountFromStartWord) {
+        this.bitmap = bitmap;
+        if (startWord >= bitmap.length) {
+            x = bitmap.length;
+            w = 0;
+            offset = 0;
+            start = end = -1;
+            hasNext = false;
+            return;
+        }
+        x = startWord;
         offset = 0;
-        w = bitmap[0];
-        int remaining = initialSkipCount;
+        w = bitmap[x];
+        int remaining = skipCountFromStartWord;
         while (true) {
             final int bitCount = Long.bitCount(w);
             if (remaining < bitCount) {
@@ -181,6 +197,27 @@ final class BitmapContainerRangeIterator implements SearchRangeIterator {
 
     @Override
     public boolean search(final ContainerUtil.TargetComparator comp) {
+        return search(comp, false);
+    }
+
+    @Override
+    public boolean gallopSearch(final ContainerUtil.TargetComparator comp) {
+        return search(comp, true);
+    }
+
+    /**
+     * The first value in the bitmap at or after {@code v}; a value at or after {@code v} must be present.
+     */
+    private int nextValueAtOrAfter(final int v) {
+        int word = v >>> 6;
+        long masked = bitmap[word] & maskForAllBitsSetFromOffsetToHigher(v & 63);
+        while (masked == 0) {
+            masked = bitmap[++word];
+        }
+        return 64 * word + lowestBit(masked);
+    }
+
+    private boolean search(final ContainerUtil.TargetComparator comp, final boolean gallop) {
         if (start == -1) {
             if (!hasNext()) {
                 return false;
@@ -205,10 +242,33 @@ final class BitmapContainerRangeIterator implements SearchRangeIterator {
             hasNext = false;
             return true;
         }
-        // (i,ioffset) will be our cursor to the lower words with invariant directionToTarget >= 0.
-        int i = start >>> 6; // v / 64.
-        int ioffset = start & 63; // v % 64.
         int iv = start;
+        if (gallop) {
+            // Probe values 1, 2, 4, ... past iv, each at the next value present, until one compares below the target.
+            int step = 1;
+            while (step < jv - iv) {
+                final int probe = nextValueAtOrAfter(iv + step);
+                if (probe >= jv) {
+                    break;
+                }
+                c = comp.directionFrom(probe);
+                if (c < 0) {
+                    jv = probe;
+                    break;
+                }
+                if (c == 0) {
+                    setTo(probe >>> 6, probe & 63);
+                    return true;
+                }
+                iv = probe;
+                step *= 2;
+            }
+            j = jv >>> 6;
+            joffset = jv & 63;
+        }
+        // (i,ioffset) will be our cursor to the lower words with invariant directionToTarget >= 0.
+        int i = iv >>> 6;
+        int ioffset = iv & 63;
         while (true) {
             int mv = (iv + jv) / 2;
             int m = mv >>> 6; // mv / 64.

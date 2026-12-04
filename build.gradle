@@ -3,21 +3,7 @@ plugins {
     id 'io.deephaven.project.register'
 }
 
-import org.gradle.internal.jvm.Jvm
-
 import java.util.concurrent.TimeUnit
-
-def isCi = System.getenv().getOrDefault("CI", "false") == "true"
-def gradleJvmVersion = Jvm.current().getJavaVersion()
-if (isCi) {
-    if (gradleJvmVersion != JavaVersion.VERSION_11) {
-        throw new IllegalStateException("JDK 11 is currently required for CI builds")
-    }
-} else {
-    if (!gradleJvmVersion.isCompatibleWith(JavaVersion.VERSION_11)) {
-        throw new IllegalStateException("JDK 11+ is currently required for development builds. For help installing, see https://deephaven.io/core/docs/how-to-guides/launch-build")
-    }
-}
 
 (tasks.clean as Delete).delete(
         // Only the build rpm task outputs to the $rootDir/target directory.  Add it to the clean task.
@@ -82,14 +68,6 @@ tasks.register('smoke') {
     it.dependsOn project(':docker-server-jetty').tasks.findByName('prepareDocker')
     it.dependsOn project(':web').tasks.findByName(LifecycleBasePlugin.ASSEMBLE_TASK_NAME)
     it.dependsOn project(':Generators').tasks.findByName(LifecycleBasePlugin.CHECK_TASK_NAME)
-}
-
-tasks.wrapper {
-    Wrapper w ->
-        w.distributionType = 'ALL'
-        w.gradleVersion = '7.5'
-        // if you wish to update the gradleVersion, copy-paste the correct SHA from https://gradle.org/release-checksums
-        w.distributionSha256Sum = '97a52d145762adc241bad7fd18289bf7f6801e08ece6badf80402fe2b9f250b1'
 }
 
 if (findProperty('debugCI') == 'true') {

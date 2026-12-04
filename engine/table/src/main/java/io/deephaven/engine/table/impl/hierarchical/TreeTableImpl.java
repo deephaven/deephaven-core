@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.hierarchical;
 
@@ -163,6 +163,15 @@ public class TreeTableImpl extends HierarchicalTableImpl<TreeTable, TreeTableImp
                             && wf.getColumnArrays().isEmpty();
                 }));
         compilationProcessor.compile();
+        for (final WhereFilter whereFilter : whereFilters) {
+            // a node-level filter reads the rows of one node, and the source-level filter refilters only the rows that
+            // the source adds or modifies, so neither may depend on other rows
+            if (whereFilter.hasCrossRowDependencies()) {
+                throw new IllegalArgumentException("Invalid filter found: " + whereFilter + " cannot use cross-row "
+                        + "dependencies (virtual row variables or column arrays); filter the source table before the "
+                        + "tree instead");
+            }
+        }
 
         final List<WhereFilter> nodeFilters = nodeSuitabilityToFilters.get(true);
         final List<WhereFilter> sourceFilters = nodeSuitabilityToFilters.get(false);
@@ -178,7 +187,9 @@ public class TreeTableImpl extends HierarchicalTableImpl<TreeTable, TreeTableImp
                 new TreeTableFilter.Operator(this, sourceFilters.toArray(WhereFilter.ZERO_LENGTH_WHERE_FILTER_ARRAY)));
         final QueryTable filteredTree = computeTree(filteredSource, parentIdentifierColumn);
         return new TreeTableImpl(getAttributes(), filteredSource, filteredTree, sourceRowLookup, identifierColumn,
-                parentIdentifierColumn, nodeFilterColumns, accumulateOperations(nodeOperations, nodeFiltersRecorder),
+                parentIdentifierColumn, nodeFilterColumns,
+                TreeNodeOperationsRecorder.accumulate(nodeOperations,
+                        (TreeNodeOperationsRecorder) nodeFiltersRecorder, getNodeDefinition()),
                 availableColumnDefinitions);
     }
 
@@ -200,40 +211,22 @@ public class TreeTableImpl extends HierarchicalTableImpl<TreeTable, TreeTableImp
             return noopResult();
         }
         return new TreeTableImpl(getAttributes(), source, tree, sourceRowLookup, identifierColumn,
-                parentIdentifierColumn, nodeFilterColumns, accumulateOperations(this.nodeOperations, nodeOperations),
+                parentIdentifierColumn, nodeFilterColumns, TreeNodeOperationsRecorder.accumulate(this.nodeOperations,
+                        (TreeNodeOperationsRecorder) nodeOperations, getNodeDefinition()),
                 ((TreeNodeOperationsRecorder) nodeOperations).getRecordedFormats().isEmpty()
                         ? availableColumnDefinitions
                         : null);
     }
 
-    private static TreeNodeOperationsRecorder accumulateOperations(
-            @Nullable final TreeNodeOperationsRecorder existing,
-            @Nullable final NodeOperationsRecorder added) {
-        if (added == null) {
-            return existing;
-        }
-        final TreeNodeOperationsRecorder addedTyped = (TreeNodeOperationsRecorder) added;
-        return existing == null ? addedTyped : existing.withOperations(addedTyped);
-    }
-
     @Override
-    protected TreeTableImpl copy() {
-        return new TreeTableImpl(getAttributes(), source, tree, sourceRowLookup, identifierColumn,
+    protected TreeTableImpl copy(@NotNull final Map<String, Object> attributes) {
+        return new TreeTableImpl(attributes, source, tree, sourceRowLookup, identifierColumn,
                 parentIdentifierColumn, nodeFilterColumns, nodeOperations, availableColumnDefinitions);
     }
 
     @Override
     public TreeTable rebase(@NotNull final Table newSource) {
-        if (!newSource.getDefinition().equals(source.getDefinition())) {
-            if (newSource.getDefinition().equalsIgnoreOrder(source.getDefinition())) {
-                throw new IllegalArgumentException(
-                        "Cannot rebase a TreeTable with a new source definition, column order is not identical");
-            }
-            final String differenceDescription = newSource.getDefinition()
-                    .getDifferenceDescription(source.getDefinition(), "new source", "existing source", ",");
-            throw new IllegalArgumentException(
-                    "Cannot rebase a TreeTable with a new source definition: " + differenceDescription);
-        }
+        checkRebaseDefinition("TreeTable", source, newSource);
 
         final QueryTable newSourceQueryTable = (QueryTable) newSource.coalesce();
 
@@ -258,6 +251,22 @@ public class TreeTableImpl extends HierarchicalTableImpl<TreeTable, TreeTableImp
             final Set<ColumnName> nodeFilterColumns,
             @Nullable final TreeNodeOperationsRecorder nodeOperations,
             @Nullable final List<ColumnDefinition<?>> availableColumnDefinitions) {
+        final ColumnDefinition<?> idDef = source.getDefinition().getColumn(identifierColumn.name());
+        if (idDef == null) {
+            throw new NoSuchColumnException("tree identifier column: ", source.getDefinition().getColumnNames(),
+                    identifierColumn.name());
+        }
+        final ColumnDefinition<?> parentDef = source.getDefinition().getColumn(parentIdentifierColumn.name());
+        if (parentDef == null) {
+            throw new NoSuchColumnException("tree parent column: ", source.getDefinition().getColumnNames(),
+                    parentIdentifierColumn.name());
+        }
+        if (!idDef.hasCompatibleDataType(parentDef)) {
+            throw new InvalidColumnException(
+                    "tree parent and identifier columns must have the same data type, but parent is "
+                            + parentDef.describeForCompatibility() + " and identifier is "
+                            + idDef.describeForCompatibility());
+        }
         final QueryTable tree = computeTree(source, parentIdentifierColumn);
         final QueryTable sourceRowLookupTable = computeSourceRowLookupTable(source, identifierColumn);
         final TreeSourceRowLookup sourceRowLookup = new TreeSourceRowLookup(source, sourceRowLookupTable);
@@ -331,13 +340,11 @@ public class TreeTableImpl extends HierarchicalTableImpl<TreeTable, TreeTableImp
         if (sourceRowKey == sourceRowLookup.noEntryValue()) {
             return NULL_ROW_KEY;
         }
-        if (filtered) {
-            final long sourceRowPosition = usePrev
-                    ? getSource().getRowSet().findPrev(sourceRowKey)
-                    : getSource().getRowSet().find(sourceRowKey);
-            if (sourceRowPosition == NULL_ROW_KEY) {
-                return NULL_ROW_KEY;
-            }
+        final long sourceRowPosition = usePrev
+                ? getSource().getRowSet().findPrev(sourceRowKey)
+                : getSource().getRowSet().find(sourceRowKey);
+        if (sourceRowPosition < 0) {
+            return NULL_ROW_KEY;
         }
         return sourceRowKey;
     }
@@ -407,7 +414,7 @@ public class TreeTableImpl extends HierarchicalTableImpl<TreeTable, TreeTableImp
                 result[ci] = getDepthSource(snapshotState.getCurrentDepth());
             } else if (result[ci] == null && ci != ROW_EXPANDED_COLUMN_INDEX) {
                 final ColumnDefinition<?> cd = getNodeDefinition().getColumns().get(ci - EXTRA_COLUMN_COUNT);
-                result[ci] = maybeConvertToPrimitive(nodeSortedTable.getColumnSource(cd.getName(), cd.getDataType()));
+                result[ci] = maybeConvertToPrimitive(nodeSortedTable.getColumnSource(cd));
             }
         }
         return result;

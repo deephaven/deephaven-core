@@ -1,14 +1,14 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.web.client.api.batch;
 
 import elemental2.promise.Promise;
 import elemental2.promise.Promise.PromiseExecutorCallbackFn.RejectCallbackFn;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.ticket_pb.Ticket;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.BatchTableRequest;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.ExportedTableCreationResponse;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.TableReference;
+import io.deephaven.proto.backplane.grpc.BatchTableRequest;
+import io.deephaven.proto.backplane.grpc.ExportedTableCreationResponse;
+import io.deephaven.proto.backplane.grpc.TableReference;
+import io.deephaven.proto.backplane.grpc.Ticket;
 import io.deephaven.web.client.api.*;
 import io.deephaven.web.client.api.barrage.stream.ResponseStreamWrapper;
 import io.deephaven.web.client.api.batch.BatchBuilder.BatchOp;
@@ -19,7 +19,9 @@ import io.deephaven.web.client.state.ClientTableState;
 import io.deephaven.web.shared.data.CustomColumnDescriptor;
 import io.deephaven.web.shared.fu.JsConsumer;
 import io.deephaven.web.shared.fu.MappedIterable;
+import io.grpc.Status;
 import jsinterop.base.JsPropertyMap;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -59,9 +61,7 @@ public class RequestBatcher {
 
     public BatchTableRequest buildRequest() {
         createOps();
-        final BatchTableRequest request = new BatchTableRequest();
-        request.setOpsList(builder.serializable());
-        return request;
+        return BatchTableRequest.newBuilder().addAllOps(builder.serializable()).build();
     }
 
     public Promise<JsTable> nestedPromise(JsTable table) {
@@ -201,7 +201,7 @@ public class RequestBatcher {
             }
             onSend.clear();
             sent = true;
-            if (request.getOpsList().length == 0) {
+            if (request.getOpsList().isEmpty()) {
                 // Since this is an empty request, there are no "interested" tables as we normally would define them,
                 // so we can only operate on the root table object
                 // No server call needed - we need to examine the "before" state and fire events based on that.
@@ -239,11 +239,11 @@ public class RequestBatcher {
             final ClientTableState source = operationHead.getAppendTo();
             assert source != null : "A non-empty request must have a source state!";
 
-            JsLog.debug("Sending request", LazyString.of(request), request, " based on ", this);
+            JsLog.debug("Sending request based on ", this);
 
 
             ResponseStreamWrapper<ExportedTableCreationResponse> batchStream =
-                    ResponseStreamWrapper.of(connection.tableServiceClient().batch(request, connection.metadata()));
+                    ResponseStreamWrapper.of(observer -> connection.tableServiceClient().batch(request, observer));
             batchStream.onData(response -> {
                 TableReference resultid = response.getResultId();
                 if (!resultid.hasTicket()) {
@@ -256,7 +256,7 @@ public class RequestBatcher {
 
                     // any table which has that state active should fire a failed event
                     ClientTableState state = allStates().filter(
-                            cts -> cts.getHandle().makeTicket().getTicket_asB64().equals(ticket.getTicket_asB64()))
+                            cts -> cts.getHandle().makeTicket().equals(ticket))
                             .first();
 
                     if (state.isEmpty()) {
@@ -279,7 +279,7 @@ public class RequestBatcher {
 
                 // find the state that applies to this ticket
                 ClientTableState state = allStates()
-                        .filter(cts -> cts.getHandle().makeTicket().getTicket_asB64().equals(ticket.getTicket_asB64()))
+                        .filter(cts -> cts.getHandle().makeTicket().equals(ticket))
                         .first();
 
                 if (state.isEmpty()) {
@@ -330,7 +330,7 @@ public class RequestBatcher {
                 if (status.isOk()) {
                     resolve.onInvoke((Void) null);
                 } else {
-                    failed(reject, status.getDetails());
+                    failed(reject, describeFailure(status));
                 }
 
                 // Tell anybody who was orphaned to check if they should release their subscriptions / handles
@@ -360,7 +360,24 @@ public class RequestBatcher {
                 "configuration", best.toJs()));
     }
 
-    private void failed(RejectCallbackFn reject, String fail) {
+    /**
+     * Produces a non-empty failure message for a non-OK status. A status built from response headers that carry a
+     * {@code grpc-status} but no {@code grpc-message} (as can happen when the connection is lost) has no description.
+     */
+    @NotNull
+    private static String describeFailure(Status status) {
+        String description = status.getDescription();
+        if (description != null && !description.isEmpty()) {
+            return description;
+        }
+        Throwable cause = status.getCause();
+        if (cause != null && cause.getMessage() != null && !cause.getMessage().isEmpty()) {
+            return "Request failed with status " + status.getCode() + ": " + cause.getMessage();
+        }
+        return "Request failed with status " + status.getCode();
+    }
+
+    private void failed(RejectCallbackFn reject, @NotNull String fail) {
         failed = true;
         for (ClientTableState s : allStates().filter(cts -> !cts.isFinished())) {
             s.setResolution(ClientTableState.ResolutionState.FAILED, fail);

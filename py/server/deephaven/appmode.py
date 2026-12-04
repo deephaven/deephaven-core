@@ -1,28 +1,28 @@
 #
-# Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+# Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 #
 
-""" This module supports writing Deephaven application mode Python scripts. """
-from typing import Dict
+"""This module supports writing Deephaven application mode Python scripts."""
 
 import jpy
 
 from deephaven import DHError
-from deephaven._wrapper import JObjectWrapper, pythonify, javaify
+from deephaven._wrapper import JObjectWrapper, javaify, pythonify
 
 _JApplicationContext = jpy.get_type("io.deephaven.appmode.ApplicationContext")
 _JApplicationState = jpy.get_type("io.deephaven.appmode.ApplicationState")
 
 
 class ApplicationState(JObjectWrapper):
-    """ The ApplicationState represents the state of an application. """
+    """The ApplicationState represents the state of an application."""
+
     j_object_type = _JApplicationState
 
     @property
     def j_object(self) -> jpy.JType:
         return self.j_app_state
 
-    def __init__(self, j_app_state):
+    def __init__(self, j_app_state: jpy.JType):
         self.j_app_state = j_app_state
 
     def __repr__(self):
@@ -34,7 +34,7 @@ class ApplicationState(JObjectWrapper):
     def __getitem__(self, item):
         item = str(item)
         j_field = self.j_app_state.getField(item)
-        if not j_field:
+        if j_field is None:
             raise KeyError(item)
         return pythonify(j_field.value())
 
@@ -44,12 +44,13 @@ class ApplicationState(JObjectWrapper):
 
     def __delitem__(self, key):
         key = str(key)
-        value = self.j_app_state.removeField(key)
-        if not value:
+        # removeField returns void and ignores unknown names, so check for the field first.
+        if self.j_app_state.getField(key) is None:
             raise KeyError(key)
+        self.j_app_state.removeField(key)
 
     @property
-    def fields(self) -> Dict[str, object]:
+    def fields(self) -> dict[str, object]:
         fields = {}
         j_fields = self.j_app_state.listFields()
         for i in range(j_fields.size()):
@@ -60,7 +61,7 @@ class ApplicationState(JObjectWrapper):
 
 
 def get_app_state():
-    """ Get the current application state object.
+    """Get the current application state object.
 
     Raises:
          DHError

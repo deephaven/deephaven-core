@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.select;
 
@@ -129,7 +129,7 @@ public abstract class AbstractFormulaColumn implements FormulaColumn {
                 throw new IllegalArgumentException("Formula '" + formulaString + "' uses i, ii, k, or column array " +
                         "variables, and is not safe to refresh. Note that some usages, such as on an append-only " +
                         "table are safe. To allow unsafe refreshing formulas, set the system property " +
-                        "io.deephaven.engine.table.impl.select.AbstractFormulaColumn.allowUnsafeRefreshingFormulas.");
+                        "AbstractFormulaColumn.allowUnsafeRefreshingFormulas=true.");
             }
         }
     }
@@ -256,15 +256,20 @@ public abstract class AbstractFormulaColumn implements FormulaColumn {
     private Formula getFormula(boolean initLazyMap,
             Map<String, ? extends ColumnSource<?>> columnsToData,
             QueryScopeParam<?>... params) {
+        final FormulaFactory formulaFactory;
         try {
-            // the future must already be completed or else it is an error
-            formula = formulaFactoryFuture.get(0, TimeUnit.SECONDS).createFormula(
-                    StringEscapeUtils.escapeJava(columnName), rowSet, initLazyMap, columnsToData, params);
+            // The future's root-parent is definitely complete via the QueryCompilerRequestProcessor. However, we
+            // might need to wait for follow on thenApply mappers to complete. We expect this to be very fast, so we
+            // use a 1-minute timeout to avoid blocking indefinitely.
+            formulaFactory = formulaFactoryFuture.get(1, TimeUnit.MINUTES);
         } catch (InterruptedException | TimeoutException e) {
-            throw new IllegalStateException("Formula factory not already compiled!");
+            throw new IllegalStateException("Formula factory not already compiled!", e);
         } catch (ExecutionException e) {
-            throw new UncheckedDeephavenException("Error creating formula for " + columnName, e.getCause());
+            throw new UncheckedDeephavenException("Error creating formula factory for " + columnName, e.getCause());
         }
+        formula = formulaFactory.createFormula(StringEscapeUtils.escapeJava(columnName), rowSet, initLazyMap,
+                columnsToData, params);
+
         return formula;
     }
 
@@ -342,6 +347,9 @@ public abstract class AbstractFormulaColumn implements FormulaColumn {
 
     @Override
     public boolean hasVirtualRowVariables() {
+        if (usedColumns == null) {
+            throw new IllegalStateException("Cannot call hasVirtualRowVariables before calling initDef!");
+        }
         return usesI || usesII || usesK;
     }
 

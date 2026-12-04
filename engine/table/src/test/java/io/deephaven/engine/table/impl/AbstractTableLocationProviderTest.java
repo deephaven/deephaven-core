@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl;
 
@@ -51,7 +51,6 @@ public class AbstractTableLocationProviderTest extends RefreshingTableTestCase {
         public void removeKey(@NotNull TableLocationKey locationKey) {
             handleTableLocationKeyRemoved(locationKey, null);
         }
-
 
         public void beginTransaction(@NotNull Object token) {
             super.beginTransaction(token);
@@ -221,7 +220,6 @@ public class AbstractTableLocationProviderTest extends RefreshingTableTestCase {
                 "provider.hasTableLocationKey(initialKeys.get(4))");
         Assert.eqTrue(tableLocations.get(4).isDestroyed(), "tableLocations.get(4).isDestroyed()");
     }
-
 
     /**
      * Test the management and release of the liveness of table location keys is correct when using transactions.

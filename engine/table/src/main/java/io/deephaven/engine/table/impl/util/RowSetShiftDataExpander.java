@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.util;
 
@@ -82,15 +82,15 @@ public class RowSetShiftDataExpander implements SafeCloseable {
 
             // consider all rows that are in a shift region as modified (if they still exist)
             try (final WritableRowSet addedByShift = addedByShiftB.build();
-                    final RowSet rmByShift = removedByShiftB.build()) {
-                addedByShift.insert(rmByShift);
+                    final WritableRowSet rmByShift = removedByShiftB.build()) {
+                addedByShift.subsume(rmByShift);
                 addedByShift.retain(sourceRowSet);
-                modified.insert(addedByShift);
+                modified.subsume(addedByShift);
             }
 
             // remove all rows we define as added (i.e. modified rows that were actually shifted into a new row key)
-            try (final RowSet absoluteModified = update.removed().intersect(update.added())) {
-                modified.insert(absoluteModified);
+            try (final WritableRowSet absoluteModified = update.removed().intersect(update.added())) {
+                modified.subsume(absoluteModified);
             }
             modified.remove(added);
         } catch (Exception e) {

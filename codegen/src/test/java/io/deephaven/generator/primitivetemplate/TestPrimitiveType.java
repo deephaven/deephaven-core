@@ -1,12 +1,15 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.generator.primitivetemplate;
 
-import junit.framework.TestCase;
+import org.junit.Test;
 
-public class TestPrimitiveType extends TestCase {
+import static org.junit.Assert.*;
 
+public class TestPrimitiveType {
+
+    @Test
     public void testPrimitiveType() {
 
         final PrimitiveType pt = new PrimitiveType(

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.14)
 project(dhclient)
 
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
 
 # for CMAKE_INSTALL_{dir}
 include(GNUInstallDirs)
@@ -59,8 +59,12 @@ add_custom_command(
 )
 
 set(ALL_FILES
+    src/server/bearer_middleware.cc
     src/server/server.cc
+    src/server/server_shared_state.cc
+    include/private/deephaven/client/server/bearer_middleware.h
     include/private/deephaven/client/server/server.h
+    include/private/deephaven/client/server/server_shared_state.h
 
     src/impl/aggregate_impl.cc
     src/impl/client_impl.cc
@@ -74,11 +78,12 @@ set(ALL_FILES
     include/private/deephaven/client/impl/update_by_operation_impl.h
     include/private/deephaven/client/impl/util.h
 
+    src/arrowutil/arrow_array_converter.cc
     src/arrowutil/arrow_client_table.cc
     src/arrowutil/arrow_column_source.cc
+    include/private/deephaven/client/arrowutil/arrow_array_converter.h
     include/private/deephaven/client/arrowutil/arrow_client_table.h
     include/private/deephaven/client/arrowutil/arrow_column_source.h
-    include/private/deephaven/client/arrowutil/arrow_value_converter.h
     include/private/deephaven/client/arrowutil/arrow_visitors.h
 
     src/client_options.cc
@@ -102,14 +107,15 @@ set(ALL_FILES
     include/private/deephaven/client/subscription/subscribe_thread.h
     include/private/deephaven/client/subscription/subscription_handle.h
 
-    src/utility/executor.cc
-    include/private/deephaven/client/utility/executor.h
-
     src/utility/arrow_util.cc
+    src/utility/executor.cc
+    src/utility/logging.cc
     src/utility/table_maker.cc
 
+    include/private/deephaven/client/utility/executor.h
     include/public/deephaven/client/utility/arrow_util.h
     include/public/deephaven/client/utility/internal_types.h
+    include/public/deephaven/client/utility/logging.h
     include/public/deephaven/client/utility/misc_types.h
     include/public/deephaven/client/utility/table_maker.h
 )
@@ -124,7 +130,13 @@ add_library(deephaven::client ALIAS ${PROJECT_NAME})
 
 set_property(TARGET ${PROJECT_NAME} PROPERTY POSITION_INDEPENDENT_CODE ON)
 
+# Exported (PUBLIC) so that consumers of the installed package inherit the
+# requirement: our public headers include Arrow's, which need C++20.
+target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_20)
+
 if (LINUX)
+    set(THREADS_PREFER_PTHREAD_FLAG ON)
+    set(CMAKE_CXX_STANDARD_REQUIRED TRUE)
     target_compile_options(${PROJECT_NAME} PRIVATE -Wall -Werror -Wno-deprecated-declarations)
 endif()
 
@@ -132,7 +144,7 @@ if (WIN32)
     set_property(TARGET ${PROJECT_NAME} PROPERTY WINDOWS_EXPORT_ALL_SYMBOLS ON)
     # /Wall is a bit too chatty so we stick with /W3
     # /bigobj needed because ticking/immer_table_state.cc compiles to something too large apparently
-    target_compile_options(${PROJECT_NAME} PRIVATE /W3 /bigobj)
+    target_compile_options(${PROJECT_NAME} PRIVATE /W3 /bigobj /MP)
 endif()
 
 target_include_directories(${PROJECT_NAME} PRIVATE include/private)
@@ -147,4 +159,8 @@ target_link_libraries(${PROJECT_NAME} PUBLIC ArrowFlight::arrow_flight_shared)
 target_link_libraries(${PROJECT_NAME} PUBLIC Arrow::arrow_shared)
 target_link_libraries(${PROJECT_NAME} PRIVATE protobuf::libprotobuf)
 target_link_libraries(${PROJECT_NAME} PRIVATE gRPC::grpc++)
-target_link_libraries(${PROJECT_NAME} PRIVATE Threads::Threads)
+target_link_libraries(${PROJECT_NAME} PUBLIC Threads::Threads)
+# Required for GCC before 9.1 on some Linux platforms, harmless on the rest.
+if (LINUX)
+    target_link_libraries(${PROJECT_NAME} PRIVATE stdc++fs)
+endif()

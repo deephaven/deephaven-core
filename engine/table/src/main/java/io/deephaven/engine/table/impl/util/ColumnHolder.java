@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.util;
 
@@ -294,7 +294,7 @@ public class ColumnHolder<T> {
                 chunkData.size(), dataType, componentType);
         try (
                 final ChunkSink.FillFromContext ffc = cs.makeFillFromContext(chunkData.size());
-                final RowSequence rs = RowSequenceFactory.forRange(0, chunkData.size() - 1)) {
+                final RowSequence rs = RowSequenceFactory.flat(chunkData.size())) {
             cs.fillFromChunk(ffc, chunkData, rs);
         }
         return cs;

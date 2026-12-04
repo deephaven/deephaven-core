@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.api.updateby.spec;
 
@@ -27,6 +27,7 @@ public abstract class RollingFormulaSpec extends RollingOpSpec {
      * this case the formula should only contain the expression in terms of the token. (e.g. {@code sum(x)} where x is
      * the {@link #paramToken()}). NOTE: This form is deprecated and will be removed in a future release.
      */
+    @Value.Parameter
     public abstract String formula();
 
     /**

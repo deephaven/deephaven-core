@@ -74,9 +74,7 @@ public abstract class Container {
 
     public static Container singleton(final short v) {
         if (smallContainersDisabled()) {
-            final short[] vs = new short[shortArraySizeRounding(1)];
-            vs[0] = v;
-            return new ArrayContainer(vs, 1);
+            return new ArrayContainer(v);
         }
         return new SingletonContainer(v);
     }
@@ -129,10 +127,7 @@ public abstract class Container {
             }
         }
         if (smallContainersDisabled()) {
-            final short[] vs = new short[shortArraySizeRounding(2)];
-            vs[0] = v1;
-            vs[1] = v2;
-            return new ArrayContainer(vs, 2);
+            return new ArrayContainer(v1, v2);
         }
         if (iv2 - 1 == iv1) {
             return Container.singleRange(iv1, iv2 + 1);
@@ -198,6 +193,50 @@ public abstract class Container {
             return new ArrayContainer();
         }
         return EmptyContainer.instance;
+    }
+
+    /**
+     * The largest number of runs a {@link RunContainer} can hold before {@link #iappend(int, int) iappend} abandons it
+     * for a {@link BitmapContainer}; its capacity is measured in shorts, at two per run.
+     */
+    private static final int MAX_RUN_CONTAINER_RUNS = ArrayContainer.DEFAULT_MAX_SIZE / 2;
+
+    /**
+     * Create an empty, mutable container in whichever representation can accept {@code cardinality} values spread over
+     * {@code rangeCount} ranges through {@link #iappend(int, int) iappend} most cheaply, without having to reallocate
+     * its backing storage along the way.
+     *
+     * <p>
+     * Growing a container one range at a time reallocates and copies its backing storage each time it fills, may pass
+     * through representations it does not end in, and can leave spare capacity behind. Callers that know what a
+     * container will hold before they start filling it (for example, when converting an already-materialized ordered
+     * set into containers) should start from this instead.
+     *
+     * <p>
+     * Both arguments are only hints and neither can affect contents: too small merely reverts to growing as needed, and
+     * too large only over-allocates.
+     *
+     * @param cardinality The number of values the container is expected to hold
+     * @param rangeCount The number of distinct ranges those values are expected to form
+     * @return A new, empty, mutable container
+     */
+    public static Container emptySizedFor(final int cardinality, final int rangeCount) {
+        // Compare what each representation would cost to hold this content: an array is two bytes per value, a run
+        // container four bytes per range, and a bitmap a flat BITMAP_SIZE_IN_BYTES no matter what it holds. Only
+        // consider the first two at sizes they can actually reach without being abandoned mid-fill.
+        final int arrayBytes = cardinality <= ArrayContainer.DEFAULT_MAX_SIZE
+                ? 2 * cardinality
+                : Integer.MAX_VALUE;
+        final int runBytes = rangeCount <= MAX_RUN_CONTAINER_RUNS
+                ? 4 * rangeCount
+                : Integer.MAX_VALUE;
+        if (runBytes <= arrayBytes && runBytes < BitmapContainer.BITMAP_SIZE_IN_BYTES) {
+            return new RunContainer(Math.max(1, rangeCount));
+        }
+        if (arrayBytes < BitmapContainer.BITMAP_SIZE_IN_BYTES) {
+            return new ArrayContainer(Math.max(1, cardinality));
+        }
+        return new BitmapContainer();
     }
 
     /**
@@ -471,7 +510,8 @@ public abstract class Container {
     public abstract boolean contains(short x);
 
     /**
-     * Checks whether the container contains the entire range
+     * Checks whether the container contains the entire range. Every container contains an empty range, one where
+     * {@code rangeEnd <= rangeStart}.
      *
      * @param rangeStart the inclusive lower bound of the range
      * @param rangeEnd the exclusive upper bound of the range
@@ -620,6 +660,20 @@ public abstract class Container {
      * @return iterator
      */
     public abstract SearchRangeIterator getShortRangeIterator(int skipFromStartCount);
+
+    /**
+     * As {@link #getShortRangeIterator(int)}, locating the starting position through {@code cursor}, a
+     * {@link RankCursor} on this container. Container kinds for which the cursor saves work (see
+     * {@link RankCursor#benefits}) resume from the cursor's position instead of counting from the start of the
+     * container; the others ignore the cursor.
+     *
+     * @param skipFromStartCount number of elements to skip from the start of the container.
+     * @param cursor a cursor on this container
+     * @return iterator
+     */
+    public SearchRangeIterator getShortRangeIterator(final int skipFromStartCount, final RankCursor cursor) {
+        return getShortRangeIterator(skipFromStartCount);
+    }
 
     /**
      * Add all shorts in [begin,end) using an unsigned interpretation. May generate a new container.
@@ -1119,7 +1173,8 @@ public abstract class Container {
      *
      * @param startRank rank for the start of the range
      * @param endRank rank for the end of the range, exclusive
-     * @return a new Container with all the values between ranks [startPos, endPos)
+     * @return a new Container with all the values between ranks [startPos, endPos); empty when
+     *         {@code endRank <= startRank}
      */
     public abstract Container select(int startRank, int endRank);
 
@@ -1131,8 +1186,9 @@ public abstract class Container {
      *         cardinality - 1]. If not present, (-(insertion point) - 1) similar to Array.binarySearch.
      *         <p>
      *         For values of x that {@link io.deephaven.engine.rowset.impl.rsp.container.Container#contains} returns
-     *         true, this method returns the same value as
-     *         {@link io.deephaven.engine.rowset.impl.rsp.container.Container#rank}.
+     *         true, this method returns one less than
+     *         {@link io.deephaven.engine.rowset.impl.rsp.container.Container#rank}: rank counts the values less than
+     *         or equal to x, while this is the zero-based position of x itself.
      */
     public abstract int find(short x);
 
@@ -1140,7 +1196,7 @@ public abstract class Container {
      * As select but for all the positions in a range.
      *
      * @param outValues accept is called in this consumer for each resulting range.
-     * @param inPositions input iterator that provides the position ranges.
+     * @param inPositions input iterator that provides the position ranges; an empty range selects nothing.
      */
     public abstract void selectRanges(RangeConsumer outValues, RangeIterator inPositions);
 
@@ -1148,7 +1204,8 @@ public abstract class Container {
      * As find but for all the values in a range.
      *
      * @param outPositions accept is called in this consumer for each resulting position range.
-     * @param inValues input iterator that provides the key ranges; these must each exist in the container.
+     * @param inValues input iterator that provides the key ranges; these must each exist in the container. An empty
+     *        range finds nothing.
      * @param maxPos maximum position to add to outPositions; values of position &gt; maxPos are not added.
      * @return true if maxPos was reached, false otherwise.
      */
@@ -1383,7 +1440,8 @@ public abstract class Container {
     /**
      * @param start the beginning of the range, as an int.
      * @param end the end of the range (exclusive), as an int.
-     * @return true if there is any element in this container in the range provided.
+     * @return true if there is any element in this container in the range provided; false for an empty range, one
+     *         where {@code end <= start}.
      */
     public abstract boolean overlapsRange(int start, int end);
 

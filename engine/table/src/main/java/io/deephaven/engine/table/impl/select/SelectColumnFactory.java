@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.select;
 
@@ -74,8 +74,60 @@ public class SelectColumnFactory {
     private static final Pattern dateFormatPattern = Pattern.compile(START_PTRN + "Date\\((.*\\S+)\\)" + END_PTRN);
 
 
-    @SuppressWarnings("WeakerAccess")
-    public static SelectColumn getFormatExpression(String expression) {
+    /**
+     * A format expression, {@code <ColumnName>=<formula>} or {@code *=<formula>}, parsed into the formatting column it
+     * defines and the formula that column compiles.
+     */
+    public static final class FormatExpression {
+        private final String columnName;
+        private final String formula;
+        private final String userFormula;
+
+        private FormatExpression(final String columnName, final String formula, final String userFormula) {
+            this.columnName = columnName;
+            this.formula = formula;
+            this.userFormula = userFormula;
+        }
+
+        /**
+         * @return the name of the formatting column, as given by {@link ColumnFormatting}
+         */
+        public String columnName() {
+            return columnName;
+        }
+
+        /**
+         * @return the formula that the formatting column compiles
+         */
+        public String formula() {
+            return formula;
+        }
+
+        /**
+         * @return the part of {@link #formula()} taken from the expression: the formula, or the argument of
+         *         {@code Color()}, {@code Decimal()} or {@code Date()}. A style formula wraps it in
+         *         {@code io.deephaven.engine.util.ColorUtil.toLong(...)}.
+         */
+        public String userFormula() {
+            return userFormula;
+        }
+
+        /**
+         * @return a new, uninitialized formatting column
+         */
+        public SelectColumn toSelectColumn() {
+            return FormulaColumn.createFormulaColumn(columnName, formula, FormulaParserConfiguration.Deephaven);
+        }
+    }
+
+    /**
+     * Parse a format expression.
+     *
+     * @param expression the format expression
+     * @return the parsed format expression
+     * @throws IllegalArgumentException if {@code expression} is not a format expression
+     */
+    public static FormatExpression parseFormatExpression(String expression) {
         final Matcher topMatcher = formatPattern.matcher(expression);
 
         if (!topMatcher.matches()) {
@@ -88,18 +140,21 @@ public class SelectColumnFactory {
 
         final String columnName = topMatcher.group(1);
         if (numberMatcher.matches()) {
-            return FormulaColumn.createFormulaColumn(ColumnFormatting.getNumberFormatColumn(columnName),
-                    numberMatcher.group(1),
-                    FormulaParserConfiguration.Deephaven);
+            return new FormatExpression(ColumnFormatting.getNumberFormatColumn(columnName),
+                    numberMatcher.group(1), numberMatcher.group(1));
         } else if (dateMatcher.matches()) {
-            return FormulaColumn.createFormulaColumn(ColumnFormatting.getDateFormatColumn(columnName),
-                    dateMatcher.group(1), FormulaParserConfiguration.Deephaven);
+            return new FormatExpression(ColumnFormatting.getDateFormatColumn(columnName),
+                    dateMatcher.group(1), dateMatcher.group(1));
         } else {
-            return FormulaColumn.createFormulaColumn(ColumnFormatting.getStyleFormatColumn(columnName),
-                    "io.deephaven.engine.util.ColorUtil.toLong("
-                            + (colorMatcher.matches() ? colorMatcher.group(1) : topMatcher.group(2)) + ")",
-                    FormulaParserConfiguration.Deephaven);
+            final String userFormula = colorMatcher.matches() ? colorMatcher.group(1) : topMatcher.group(2);
+            return new FormatExpression(ColumnFormatting.getStyleFormatColumn(columnName),
+                    "io.deephaven.engine.util.ColorUtil.toLong(" + userFormula + ")", userFormula);
         }
+    }
+
+    @SuppressWarnings("WeakerAccess")
+    public static SelectColumn getFormatExpression(String expression) {
+        return parseFormatExpression(expression).toSelectColumn();
     }
 
     public static DhFormulaColumn[] getFormatExpressions(String... expressions) {

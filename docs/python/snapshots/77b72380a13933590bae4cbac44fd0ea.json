@@ -1,0 +1,1 @@
+{"file":"getting-started/quickstart.md","objects":{"instrument_avg":{"type":"Table","data":{"columns":[{"name":"Instrument","type":"java.lang.String"},{"name":"Price","type":"double"}],"rows":[[{"value":"PAXG/USD"},{"value":"1,790.9200"}],[{"value":"BTC/USD"},{"value":"55,210.5250"}],[{"value":"ETH/USD"},{"value":"3,456.9000"}]]}}}}

@@ -1,8 +1,12 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.sources.aggregate;
 
+import io.deephaven.chunk.ObjectChunk;
+import io.deephaven.chunk.WritableLongChunk;
+import io.deephaven.chunk.WritableObjectChunk;
+import io.deephaven.chunk.attributes.Values;
 import io.deephaven.engine.rowset.RowSequence;
 import io.deephaven.vector.Vector;
 import io.deephaven.engine.table.impl.AbstractColumnSource;
@@ -89,7 +93,37 @@ abstract class BaseAggregateColumnSource<VECTOR_TYPE extends Vector<VECTOR_TYPE>
                 : groupRowSetPrev.size();
     }
 
-    private long getPrevRowKey(final long groupIndexKey, final int offsetInGroup) {
+    @Override
+    public void getUngroupedSize(FillContext fillContext, RowSequence rowSequence, WritableLongChunk<Values> sizes) {
+        final AggregateFillContext afc = (AggregateFillContext) fillContext;
+        final ObjectChunk<RowSet, ? extends Values> rowsetChunk =
+                groupRowSetSource.getChunk(afc.groupRowSetGetContext, rowSequence).asObjectChunk();
+        final int size = rowsetChunk.size();
+        for (int ii = 0; ii < size; ++ii) {
+            sizes.set(ii, rowsetChunk.get(ii).size());
+        }
+        sizes.setSize(size);
+    }
+
+    @Override
+    public void getUngroupedPrevSize(FillContext fillContext, RowSequence rowSequence,
+            WritableLongChunk<Values> sizes) {
+        final AggregateFillContext afc = (AggregateFillContext) fillContext;
+        final ObjectChunk<RowSet, ? extends Values> rowsetChunk =
+                groupRowSetSource.getPrevChunk(afc.groupRowSetGetContext, rowSequence).asObjectChunk();
+        final int size = rowsetChunk.size();
+        for (int ii = 0; ii < size; ++ii) {
+            final RowSet groupRowSetPrev = rowsetChunk.get(ii);
+            if (groupRowSetPrev.isTracking()) {
+                sizes.set(ii, groupRowSetPrev.trackingCast().sizePrev());
+            } else {
+                sizes.set(ii, groupRowSetPrev.size());
+            }
+        }
+        sizes.setSize(size);
+    }
+
+    private long getPrevRowKey(final long groupIndexKey, final long offsetInGroup) {
         final RowSet groupRowSetPrev = groupRowSetSource.getPrev(groupIndexKey);
         return groupRowSetPrev.isTracking()
                 ? groupRowSetPrev.trackingCast().getPrev(offsetInGroup)
@@ -104,7 +138,7 @@ abstract class BaseAggregateColumnSource<VECTOR_TYPE extends Vector<VECTOR_TYPE>
     }
 
     @Override
-    public final Object getUngrouped(final long groupRowKey, final int offsetInGroup) {
+    public final Object getUngrouped(final long groupRowKey, final long offsetInGroup) {
         if (groupRowKey == RowSequence.NULL_ROW_KEY) {
             return null;
         }
@@ -112,7 +146,7 @@ abstract class BaseAggregateColumnSource<VECTOR_TYPE extends Vector<VECTOR_TYPE>
     }
 
     @Override
-    public final Object getUngroupedPrev(final long groupRowKey, final int offsetInGroup) {
+    public final Object getUngroupedPrev(final long groupRowKey, final long offsetInGroup) {
         if (groupRowKey == RowSequence.NULL_ROW_KEY) {
             return null;
         }
@@ -120,7 +154,7 @@ abstract class BaseAggregateColumnSource<VECTOR_TYPE extends Vector<VECTOR_TYPE>
     }
 
     @Override
-    public final Boolean getUngroupedBoolean(final long groupRowKey, final int offsetInGroup) {
+    public final Boolean getUngroupedBoolean(final long groupRowKey, final long offsetInGroup) {
         if (groupRowKey == RowSequence.NULL_ROW_KEY) {
             return NULL_BOOLEAN;
         }
@@ -128,7 +162,7 @@ abstract class BaseAggregateColumnSource<VECTOR_TYPE extends Vector<VECTOR_TYPE>
     }
 
     @Override
-    public final Boolean getUngroupedPrevBoolean(final long groupRowKey, final int offsetInGroup) {
+    public final Boolean getUngroupedPrevBoolean(final long groupRowKey, final long offsetInGroup) {
         if (groupRowKey == RowSequence.NULL_ROW_KEY) {
             return NULL_BOOLEAN;
         }
@@ -136,7 +170,7 @@ abstract class BaseAggregateColumnSource<VECTOR_TYPE extends Vector<VECTOR_TYPE>
     }
 
     @Override
-    public final double getUngroupedDouble(final long groupRowKey, final int offsetInGroup) {
+    public final double getUngroupedDouble(final long groupRowKey, final long offsetInGroup) {
         if (groupRowKey == RowSequence.NULL_ROW_KEY) {
             return NULL_DOUBLE;
         }
@@ -144,7 +178,7 @@ abstract class BaseAggregateColumnSource<VECTOR_TYPE extends Vector<VECTOR_TYPE>
     }
 
     @Override
-    public final double getUngroupedPrevDouble(final long groupRowKey, final int offsetInGroup) {
+    public final double getUngroupedPrevDouble(final long groupRowKey, final long offsetInGroup) {
         if (groupRowKey == RowSequence.NULL_ROW_KEY) {
             return NULL_DOUBLE;
         }
@@ -152,7 +186,7 @@ abstract class BaseAggregateColumnSource<VECTOR_TYPE extends Vector<VECTOR_TYPE>
     }
 
     @Override
-    public final float getUngroupedFloat(final long groupRowKey, final int offsetInGroup) {
+    public final float getUngroupedFloat(final long groupRowKey, final long offsetInGroup) {
         if (groupRowKey == RowSequence.NULL_ROW_KEY) {
             return NULL_FLOAT;
         }
@@ -160,7 +194,7 @@ abstract class BaseAggregateColumnSource<VECTOR_TYPE extends Vector<VECTOR_TYPE>
     }
 
     @Override
-    public final float getUngroupedPrevFloat(final long groupRowKey, final int offsetInGroup) {
+    public final float getUngroupedPrevFloat(final long groupRowKey, final long offsetInGroup) {
         if (groupRowKey == RowSequence.NULL_ROW_KEY) {
             return NULL_FLOAT;
         }
@@ -168,7 +202,7 @@ abstract class BaseAggregateColumnSource<VECTOR_TYPE extends Vector<VECTOR_TYPE>
     }
 
     @Override
-    public final byte getUngroupedByte(final long groupRowKey, final int offsetInGroup) {
+    public final byte getUngroupedByte(final long groupRowKey, final long offsetInGroup) {
         if (groupRowKey == RowSequence.NULL_ROW_KEY) {
             return NULL_BYTE;
         }
@@ -176,7 +210,7 @@ abstract class BaseAggregateColumnSource<VECTOR_TYPE extends Vector<VECTOR_TYPE>
     }
 
     @Override
-    public final byte getUngroupedPrevByte(final long groupRowKey, final int offsetInGroup) {
+    public final byte getUngroupedPrevByte(final long groupRowKey, final long offsetInGroup) {
         if (groupRowKey == RowSequence.NULL_ROW_KEY) {
             return NULL_BYTE;
         }
@@ -184,7 +218,7 @@ abstract class BaseAggregateColumnSource<VECTOR_TYPE extends Vector<VECTOR_TYPE>
     }
 
     @Override
-    public final char getUngroupedChar(final long groupRowKey, final int offsetInGroup) {
+    public final char getUngroupedChar(final long groupRowKey, final long offsetInGroup) {
         if (groupRowKey == RowSequence.NULL_ROW_KEY) {
             return NULL_CHAR;
         }
@@ -192,7 +226,7 @@ abstract class BaseAggregateColumnSource<VECTOR_TYPE extends Vector<VECTOR_TYPE>
     }
 
     @Override
-    public final char getUngroupedPrevChar(final long groupRowKey, final int offsetInGroup) {
+    public final char getUngroupedPrevChar(final long groupRowKey, final long offsetInGroup) {
         if (groupRowKey == RowSequence.NULL_ROW_KEY) {
             return NULL_CHAR;
         }
@@ -200,7 +234,7 @@ abstract class BaseAggregateColumnSource<VECTOR_TYPE extends Vector<VECTOR_TYPE>
     }
 
     @Override
-    public final short getUngroupedShort(final long groupRowKey, final int offsetInGroup) {
+    public final short getUngroupedShort(final long groupRowKey, final long offsetInGroup) {
         if (groupRowKey == RowSequence.NULL_ROW_KEY) {
             return NULL_SHORT;
         }
@@ -208,7 +242,7 @@ abstract class BaseAggregateColumnSource<VECTOR_TYPE extends Vector<VECTOR_TYPE>
     }
 
     @Override
-    public final short getUngroupedPrevShort(final long groupRowKey, final int offsetInGroup) {
+    public final short getUngroupedPrevShort(final long groupRowKey, final long offsetInGroup) {
         if (groupRowKey == RowSequence.NULL_ROW_KEY) {
             return NULL_SHORT;
         }
@@ -216,7 +250,7 @@ abstract class BaseAggregateColumnSource<VECTOR_TYPE extends Vector<VECTOR_TYPE>
     }
 
     @Override
-    public final int getUngroupedInt(final long groupRowKey, final int offsetInGroup) {
+    public final int getUngroupedInt(final long groupRowKey, final long offsetInGroup) {
         if (groupRowKey == RowSequence.NULL_ROW_KEY) {
             return NULL_INT;
         }
@@ -224,7 +258,7 @@ abstract class BaseAggregateColumnSource<VECTOR_TYPE extends Vector<VECTOR_TYPE>
     }
 
     @Override
-    public final int getUngroupedPrevInt(final long groupRowKey, final int offsetInGroup) {
+    public final int getUngroupedPrevInt(final long groupRowKey, final long offsetInGroup) {
         if (groupRowKey == RowSequence.NULL_ROW_KEY) {
             return NULL_INT;
         }
@@ -232,7 +266,7 @@ abstract class BaseAggregateColumnSource<VECTOR_TYPE extends Vector<VECTOR_TYPE>
     }
 
     @Override
-    public final long getUngroupedLong(final long groupRowKey, final int offsetInGroup) {
+    public final long getUngroupedLong(final long groupRowKey, final long offsetInGroup) {
         if (groupRowKey == RowSequence.NULL_ROW_KEY) {
             return NULL_LONG;
         }
@@ -240,7 +274,7 @@ abstract class BaseAggregateColumnSource<VECTOR_TYPE extends Vector<VECTOR_TYPE>
     }
 
     @Override
-    public final long getUngroupedPrevLong(final long groupRowKey, final int offsetInGroup) {
+    public final long getUngroupedPrevLong(final long groupRowKey, final long offsetInGroup) {
         if (groupRowKey == RowSequence.NULL_ROW_KEY) {
             return NULL_LONG;
         }
@@ -255,5 +289,10 @@ abstract class BaseAggregateColumnSource<VECTOR_TYPE extends Vector<VECTOR_TYPE>
     @Override
     public boolean isImmutable() {
         return aggregatedSource.isImmutable() && groupRowSetSource.isImmutable();
+    }
+
+    @Override
+    public ColumnSource<COMPONENT_TYPE> getAggregatedSource() {
+        return aggregatedSource;
     }
 }

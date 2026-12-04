@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.replicators;
 
@@ -8,9 +8,10 @@ import java.io.IOException;
 import static io.deephaven.replication.ReplicatePrimitiveCode.replaceAll;
 
 public class ReplicateCachingSupplier {
+    private static final String TASK = "replicateCachingSupplier";
+
     private static final String SOFT_CACHING_SUPPLIER_DIR = "Util/src/main/java/io/deephaven/util/datastructures/";
     private static final String SOFT_CACHING_SUPPLIER_PATH = SOFT_CACHING_SUPPLIER_DIR + "SoftCachingSupplier.java";
-    private static final String SOFT_CACHING_FUNCTION_PATH = SOFT_CACHING_SUPPLIER_DIR + "SoftCachingFunction.java";
 
     private static final String[] NO_EXCEPTIONS = new String[0];
 
@@ -22,7 +23,6 @@ public class ReplicateCachingSupplier {
                 {"Supplier", "Function"},
                 {"supplier", "function"},
         };
-        replaceAll("replicateCachingSupplier", SOFT_CACHING_SUPPLIER_PATH, SOFT_CACHING_FUNCTION_PATH, null,
-                NO_EXCEPTIONS, pairs);
+        replaceAll(TASK, SOFT_CACHING_SUPPLIER_PATH, null, NO_EXCEPTIONS, pairs);
     }
 }

@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.extensions.barrage;
 
@@ -25,7 +25,8 @@ public interface BarrageOptions {
     }
 
     /**
-     * @return the ideal number of records to send per record batch
+     * @return the ideal number of records to send per record batch, which is also the most values a dictionary batch
+     *         carries
      */
     int batchSize();
 

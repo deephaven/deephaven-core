@@ -1,11 +1,12 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.parquet.table;
 
 import io.deephaven.api.util.NameValidator;
 import io.deephaven.base.verify.Require;
 import io.deephaven.configuration.Configuration;
+import io.deephaven.engine.table.ColumnDefinition;
 import io.deephaven.engine.table.TableDefinition;
 import io.deephaven.engine.table.impl.ColumnToCodecMappings;
 import io.deephaven.hash.KeyedObjectHashMap;
@@ -13,12 +14,15 @@ import io.deephaven.hash.KeyedObjectKey;
 import io.deephaven.hash.KeyedObjectKey.Basic;
 import io.deephaven.parquet.base.ParquetUtils;
 import io.deephaven.parquet.table.location.ParquetColumnResolver;
+import io.deephaven.parquet.table.metadata.RowGroupInfo;
+import io.deephaven.util.annotations.InternalUseOnly;
 import io.deephaven.util.annotations.VisibleForTesting;
+import io.deephaven.util.channel.SeekableChannelsProvider;
 import org.apache.parquet.hadoop.metadata.CompressionCodecName;
-import org.apache.parquet.hadoop.metadata.FileMetaData;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -93,12 +97,48 @@ public abstract class ParquetInstructions implements ColumnToCodecMappings {
         METADATA_PARTITIONED
     }
 
+    /**
+     * The Deephaven type to read a {@code UINT_64} parquet column as; such values have no exact Java primitive.
+     */
+    public enum UnsignedLongTarget {
+        /**
+         * Read as {@link BigInteger}, representing every value exactly. The default.
+         */
+        BIG_INTEGER(BigInteger.class),
+
+        /**
+         * Read as a primitive {@code long}; values exceeding {@link Long#MAX_VALUE} throw when read.
+         */
+        LONG(long.class),
+
+        /**
+         * Read as a primitive {@code long}; interpreted as a signed value. Not recommended for use because of the
+         * interpretation of the value of NULL_LONG.
+         */
+        SIGNED_LONG(long.class);
+
+        private final Class<?> dataType;
+
+        UnsignedLongTarget(final Class<?> dataType) {
+            this.dataType = dataType;
+        }
+
+        /**
+         * @return The column data type, primitive where applicable ({@code long.class}, not {@code Long.class})
+         */
+        Class<?> dataType() {
+            return dataType;
+        }
+    }
+
     private static final boolean DEFAULT_GENERATE_METADATA_FILES = false;
 
     static final String UUID_TOKEN = "{uuid}";
     static final String PARTITIONS_TOKEN = "{partitions}";
     static final String FILE_INDEX_TOKEN = "{i}";
     private static final String DEFAULT_BASE_NAME_FOR_PARTITIONED_PARQUET_DATA = UUID_TOKEN;
+
+    private static boolean DEFAULT_WRITE_ROW_GROUP_STATISTICS = true;
 
     private ParquetInstructions() {}
 
@@ -130,6 +170,16 @@ public abstract class ParquetInstructions implements ColumnToCodecMappings {
      * @return the field id
      */
     public abstract OptionalInt getFieldId(final String columnName);
+
+    /**
+     * The {@link UnsignedLongTarget} requested for the given {@code columnName}. Only consulted while inferring a
+     * {@link TableDefinition}; a supplied {@link #getTableDefinition() definition} takes precedence, and one that
+     * disagrees is rejected at construction.
+     *
+     * @param columnName the Deephaven column name
+     * @return the requested target, or {@link Optional#empty()} if none was requested
+     */
+    public abstract Optional<UnsignedLongTarget> getUnsignedLongTarget(final String columnName);
 
     public abstract Object getSpecialInstructions();
 
@@ -169,7 +219,15 @@ public abstract class ParquetInstructions implements ColumnToCodecMappings {
 
     public abstract Optional<Collection<List<String>>> getIndexColumns();
 
+    public abstract RowGroupInfo getRowGroupInfo();
+
     public abstract Optional<ParquetColumnResolver.Factory> getColumnResolverFactory();
+
+    /**
+     * Whether the parquet writer should write row group statistics, enabled by default.
+     */
+    @InternalUseOnly
+    abstract boolean writeRowGroupStatistics();
 
     /**
      * Creates a new {@link ParquetInstructions} object with the same properties as the current object but definition
@@ -209,6 +267,8 @@ public abstract class ParquetInstructions implements ColumnToCodecMappings {
      *         metadata files). This callback gets invoked by the writing thread in a linear fashion.
      */
     public abstract Optional<OnWriteCompleted> onWriteCompleted();
+
+    public abstract Optional<SeekableChannelsProvider> getSeekableChannelsProviderForWriting();
 
     @VisibleForTesting
     public static boolean sameColumnNamesAndCodecMappings(final ParquetInstructions i1, final ParquetInstructions i2) {
@@ -257,6 +317,11 @@ public abstract class ParquetInstructions implements ColumnToCodecMappings {
         @Override
         public OptionalInt getFieldId(String columnName) {
             return OptionalInt.empty();
+        }
+
+        @Override
+        public Optional<UnsignedLongTarget> getUnsignedLongTarget(final String columnName) {
+            return Optional.empty();
         }
 
         @Override
@@ -321,8 +386,23 @@ public abstract class ParquetInstructions implements ColumnToCodecMappings {
         }
 
         @Override
+        public RowGroupInfo getRowGroupInfo() {
+            return RowGroupInfo.singleGroup();
+        }
+
+        @Override
         public Optional<ParquetColumnResolver.Factory> getColumnResolverFactory() {
             return Optional.empty();
+        }
+
+        @Override
+        public @NotNull Optional<SeekableChannelsProvider> getSeekableChannelsProviderForWriting() {
+            return Optional.empty();
+        }
+
+        @Override
+        boolean writeRowGroupStatistics() {
+            return DEFAULT_WRITE_ROW_GROUP_STATISTICS;
         }
 
         @Override
@@ -342,7 +422,8 @@ public abstract class ParquetInstructions implements ColumnToCodecMappings {
             return new ReadOnly(null, null, getCompressionCodecName(), getMaximumDictionaryKeys(),
                     getMaximumDictionarySize(), isLegacyParquet(), getTargetPageSize(), isRefreshing(),
                     getSpecialInstructions(), generateMetadataFiles(), baseNameForPartitionedParquetData(),
-                    useLayout, useDefinition, null, null, null);
+                    useLayout, useDefinition, null, getRowGroupInfo(), null, null, null,
+                    writeRowGroupStatistics());
         }
 
         @Override
@@ -350,7 +431,8 @@ public abstract class ParquetInstructions implements ColumnToCodecMappings {
             return new ReadOnly(null, null, getCompressionCodecName(), getMaximumDictionaryKeys(),
                     getMaximumDictionarySize(), isLegacyParquet(), getTargetPageSize(), isRefreshing(),
                     getSpecialInstructions(), generateMetadataFiles(), baseNameForPartitionedParquetData(),
-                    null, null, indexColumns, null, null);
+                    null, null, indexColumns, getRowGroupInfo(), null, null, null,
+                    writeRowGroupStatistics());
         }
 
         @Override
@@ -381,10 +463,25 @@ public abstract class ParquetInstructions implements ColumnToCodecMappings {
         private String codecArgs;
         private boolean useDictionary;
         private Integer fieldId;
+        private UnsignedLongTarget unsignedLongTarget;
 
         public ColumnInstructions(final String columnName) {
             this.columnName = Objects.requireNonNull(columnName);
             NameValidator.validateColumnName(columnName);
+        }
+
+        /**
+         * Returns an independent copy of these instructions, so that changing the copy leaves these unchanged.
+         */
+        ColumnInstructions copy() {
+            final ColumnInstructions copy = new ColumnInstructions(columnName);
+            copy.parquetColumnName = parquetColumnName;
+            copy.codecName = codecName;
+            copy.codecArgs = codecArgs;
+            copy.useDictionary = useDictionary;
+            copy.fieldId = fieldId;
+            copy.unsignedLongTarget = unsignedLongTarget;
+            return copy;
         }
 
         public String getColumnName() {
@@ -444,6 +541,19 @@ public abstract class ParquetInstructions implements ColumnToCodecMappings {
             }
             this.fieldId = fieldId;
         }
+
+        public Optional<UnsignedLongTarget> unsignedLongTarget() {
+            return Optional.ofNullable(unsignedLongTarget);
+        }
+
+        public void setUnsignedLongTarget(final UnsignedLongTarget unsignedLongTarget) {
+            if (this.unsignedLongTarget != null && this.unsignedLongTarget != unsignedLongTarget) {
+                throw new IllegalArgumentException(String.format(
+                        "Inconsistent unsignedLongTarget for columnName=%s, already set unsignedLongTarget=%s",
+                        columnName, this.unsignedLongTarget));
+            }
+            this.unsignedLongTarget = unsignedLongTarget;
+        }
     }
 
     private static final class ReadOnly extends ParquetInstructions {
@@ -466,8 +576,11 @@ public abstract class ParquetInstructions implements ColumnToCodecMappings {
         private final ParquetFileLayout fileLayout;
         private final TableDefinition tableDefinition;
         private final Collection<List<String>> indexColumns;
+        private final RowGroupInfo rowGroupInfo;
         private final OnWriteCompleted onWriteCompleted;
         private final ParquetColumnResolver.Factory columnResolver;
+        private final SeekableChannelsProvider seekableChannelsProviderForWriting;
+        private final boolean writeRowGroupStatistics;
 
         private ReadOnly(
                 final KeyedObjectHashMap<String, ColumnInstructions> columnNameToInstructions,
@@ -484,8 +597,11 @@ public abstract class ParquetInstructions implements ColumnToCodecMappings {
                 final ParquetFileLayout fileLayout,
                 final TableDefinition tableDefinition,
                 final Collection<List<String>> indexColumns,
+                final RowGroupInfo rowGroupInfo,
                 final OnWriteCompleted onWriteCompleted,
-                final ParquetColumnResolver.Factory columnResolver) {
+                final ParquetColumnResolver.Factory columnResolver,
+                final SeekableChannelsProvider seekableChannelsProviderForWriting,
+                final boolean writeRowGroupStatistics) {
             this.columnNameToInstructions = columnNameToInstructions;
             this.parquetColumnNameToInstructions = parquetColumnNameToColumnName;
             this.compressionCodecName = compressionCodecName;
@@ -503,6 +619,7 @@ public abstract class ParquetInstructions implements ColumnToCodecMappings {
                     : indexColumns.stream()
                             .map(List::copyOf)
                             .collect(Collectors.toUnmodifiableList());
+            this.rowGroupInfo = rowGroupInfo;
             this.onWriteCompleted = onWriteCompleted;
             this.columnResolver = columnResolver;
             if (columnResolver != null) {
@@ -510,6 +627,9 @@ public abstract class ParquetInstructions implements ColumnToCodecMappings {
                     throw new IllegalArgumentException("When setting columnResolver, tableDefinition must be provided");
                 }
             }
+            validateUnsignedLongTargets(columnNameToInstructions, tableDefinition);
+            this.seekableChannelsProviderForWriting = seekableChannelsProviderForWriting;
+            this.writeRowGroupStatistics = writeRowGroupStatistics;
         }
 
         private <T> T getOrDefault(final String columnName, final T defaultValue,
@@ -574,6 +694,11 @@ public abstract class ParquetInstructions implements ColumnToCodecMappings {
         }
 
         @Override
+        public Optional<UnsignedLongTarget> getUnsignedLongTarget(final String columnName) {
+            return getOrDefault(columnName, Optional.empty(), ColumnInstructions::unsignedLongTarget);
+        }
+
+        @Override
         public String getCompressionCodecName() {
             return compressionCodecName;
         }
@@ -635,8 +760,23 @@ public abstract class ParquetInstructions implements ColumnToCodecMappings {
         }
 
         @Override
+        public RowGroupInfo getRowGroupInfo() {
+            return rowGroupInfo != null ? rowGroupInfo : RowGroupInfo.singleGroup();
+        }
+
+        @Override
         public Optional<ParquetColumnResolver.Factory> getColumnResolverFactory() {
             return Optional.ofNullable(columnResolver);
+        }
+
+        @Override
+        public Optional<SeekableChannelsProvider> getSeekableChannelsProviderForWriting() {
+            return Optional.ofNullable(seekableChannelsProviderForWriting);
+        }
+
+        @Override
+        boolean writeRowGroupStatistics() {
+            return writeRowGroupStatistics;
         }
 
         @Override
@@ -657,7 +797,8 @@ public abstract class ParquetInstructions implements ColumnToCodecMappings {
                     getCompressionCodecName(), getMaximumDictionaryKeys(), getMaximumDictionarySize(),
                     isLegacyParquet(), getTargetPageSize(), isRefreshing(), getSpecialInstructions(),
                     generateMetadataFiles(), baseNameForPartitionedParquetData(), useLayout, useDefinition,
-                    indexColumns, onWriteCompleted, columnResolver);
+                    indexColumns, rowGroupInfo, onWriteCompleted, columnResolver, seekableChannelsProviderForWriting,
+                    writeRowGroupStatistics);
         }
 
         @Override
@@ -666,7 +807,9 @@ public abstract class ParquetInstructions implements ColumnToCodecMappings {
                     getCompressionCodecName(), getMaximumDictionaryKeys(), getMaximumDictionarySize(),
                     isLegacyParquet(), getTargetPageSize(), isRefreshing(), getSpecialInstructions(),
                     generateMetadataFiles(), baseNameForPartitionedParquetData(), fileLayout,
-                    tableDefinition, useIndexColumns, onWriteCompleted, columnResolver);
+                    tableDefinition, useIndexColumns, rowGroupInfo, onWriteCompleted, columnResolver,
+                    seekableChannelsProviderForWriting,
+                    writeRowGroupStatistics);
         }
 
         @Override
@@ -674,18 +817,68 @@ public abstract class ParquetInstructions implements ColumnToCodecMappings {
             return Optional.ofNullable(onWriteCompleted);
         }
 
-        KeyedObjectHashMap<String, ColumnInstructions> copyColumnNameToInstructions() {
-            // noinspection unchecked
-            return (columnNameToInstructions == null)
-                    ? null
-                    : (KeyedObjectHashMap<String, ColumnInstructions>) columnNameToInstructions.clone();
+        /**
+         * Copies these instructions' per-column instructions into {@code builder}, each column's as an independent
+         * copy, so that changing the builder leaves these instructions unchanged. A column's entry in the parquet
+         * column name map is the same object as its entry in the column name map, in the copy as here.
+         */
+        void copyColumnInstructionsInto(@NotNull final Builder builder) {
+            if (columnNameToInstructions != null) {
+                builder.columnNameToInstructions = new KeyedObjectHashMap<>(ColumnInstructions.COLUMN_NAME_KEY);
+                for (final ColumnInstructions columnInstructions : columnNameToInstructions.values()) {
+                    builder.columnNameToInstructions.put(columnInstructions.getColumnName(), columnInstructions.copy());
+                }
+            }
+            if (parquetColumnNameToInstructions != null) {
+                builder.parquetColumnNameToInstructions =
+                        new KeyedObjectHashMap<>(ColumnInstructions.PARQUET_COLUMN_NAME_KEY);
+                for (final ColumnInstructions columnInstructions : parquetColumnNameToInstructions.values()) {
+                    final ColumnInstructions copy = builder.columnNameToInstructions == null
+                            ? null
+                            : builder.columnNameToInstructions.get(columnInstructions.getColumnName());
+                    builder.parquetColumnNameToInstructions.put(columnInstructions.getParquetColumnName(),
+                            copy != null ? copy : columnInstructions.copy());
+                }
+            }
         }
 
-        KeyedObjectHashMap<String, ColumnInstructions> copyParquetColumnNameToInstructions() {
-            // noinspection unchecked
-            return (parquetColumnNameToInstructions == null)
-                    ? null
-                    : (KeyedObjectHashMap<String, ColumnInstructions>) parquetColumnNameToInstructions.clone();
+        /**
+         * A supplied definition bypasses schema inference - the hint's only consumer - so a disagreement would silently
+         * produce a type the caller did not ask for. Hints for columns absent from the definition are permitted,
+         * matching codecs, so they stay reusable across reads projecting different columns.
+         */
+        private static void validateUnsignedLongTargets(
+                @Nullable final KeyedObjectHashMap<String, ColumnInstructions> columnNameToInstructions,
+                @Nullable final TableDefinition tableDefinition) {
+            if (columnNameToInstructions == null || tableDefinition == null) {
+                return;
+            }
+            for (final ColumnInstructions ci : columnNameToInstructions.values()) {
+                final UnsignedLongTarget target = ci.unsignedLongTarget().orElse(null);
+                if (target == null) {
+                    continue;
+                }
+                final ColumnDefinition<?> columnDefinition = tableDefinition.getColumn(ci.getColumnName());
+                if (columnDefinition == null) {
+                    continue;
+                }
+                // Repeated columns carry the element type in getComponentType(), leaving the array or vector type in
+                // getDataType(); the target describes the element either way.
+                final Class<?> componentType = columnDefinition.getComponentType();
+                final Class<?> elementType =
+                        componentType != null ? componentType : columnDefinition.getDataType();
+                if (elementType != target.dataType()) {
+                    final String declared = componentType != null
+                            ? String.format("%s (elements of %s)", elementType.getCanonicalName(),
+                                    columnDefinition.getDataType().getCanonicalName())
+                            : elementType.getCanonicalName();
+                    throw new IllegalArgumentException(String.format(
+                            "Conflicting types requested for column %s: unsignedLongTarget=%s implies type %s, but the "
+                                    + "supplied TableDefinition specifies type %s. The TableDefinition takes precedence "
+                                    + "and would silently discard the hint, so specify only one of the two.",
+                            ci.getColumnName(), target, target.dataType().getCanonicalName(), declared));
+                }
+            }
         }
 
         private static boolean sameCodecMappings(final ReadOnly r1, final ReadOnly r2) {
@@ -730,8 +923,11 @@ public abstract class ParquetInstructions implements ColumnToCodecMappings {
         private ParquetFileLayout fileLayout;
         private TableDefinition tableDefinition;
         private Collection<List<String>> indexColumns;
+        private RowGroupInfo rowGroupInfo;
         private OnWriteCompleted onWriteCompleted;
         private ParquetColumnResolver.Factory columnResolverFactory;
+        private SeekableChannelsProvider seekableChannelsProviderForWriting;
+        private boolean writeRowGroupStatistics = DEFAULT_WRITE_ROW_GROUP_STATISTICS;
 
         /**
          * For each additional field added, make sure to update the copy constructor builder
@@ -745,8 +941,7 @@ public abstract class ParquetInstructions implements ColumnToCodecMappings {
                 return;
             }
             final ReadOnly readOnlyParquetInstructions = (ReadOnly) parquetInstructions;
-            columnNameToInstructions = readOnlyParquetInstructions.copyColumnNameToInstructions();
-            parquetColumnNameToInstructions = readOnlyParquetInstructions.copyParquetColumnNameToInstructions();
+            readOnlyParquetInstructions.copyColumnInstructionsInto(this);
             compressionCodecName = readOnlyParquetInstructions.getCompressionCodecName();
             maximumDictionaryKeys = readOnlyParquetInstructions.getMaximumDictionaryKeys();
             maximumDictionarySize = readOnlyParquetInstructions.getMaximumDictionarySize();
@@ -759,10 +954,23 @@ public abstract class ParquetInstructions implements ColumnToCodecMappings {
             fileLayout = readOnlyParquetInstructions.getFileLayout().orElse(null);
             tableDefinition = readOnlyParquetInstructions.getTableDefinition().orElse(null);
             indexColumns = readOnlyParquetInstructions.getIndexColumns().orElse(null);
+            rowGroupInfo = readOnlyParquetInstructions.getRowGroupInfo();
             onWriteCompleted = readOnlyParquetInstructions.onWriteCompleted().orElse(null);
             columnResolverFactory = readOnlyParquetInstructions.getColumnResolverFactory().orElse(null);
+            seekableChannelsProviderForWriting =
+                    readOnlyParquetInstructions.getSeekableChannelsProviderForWriting().orElse(null);
+            writeRowGroupStatistics = readOnlyParquetInstructions.writeRowGroupStatistics();
         }
 
+        /**
+         * Maps a parquet column name to a Deephaven column name: reads read parquet column {@code parquetColumnName} as
+         * Deephaven column {@code columnName}, and writes write Deephaven column {@code columnName} as parquet column
+         * {@code parquetColumnName}. When reading with a
+         * {@link #setColumnResolverFactory(ParquetColumnResolver.Factory) column resolver}, the mapping is ignored.
+         *
+         * @param parquetColumnName the parquet column name
+         * @param columnName the Deephaven column name
+         */
         public Builder addColumnNameMapping(final String parquetColumnName, final String columnName) {
             final ColumnInstructions ci = getOrCreateColumnInstructions(columnName);
             ci.setParquetColumnName(parquetColumnName);
@@ -782,6 +990,24 @@ public abstract class ParquetInstructions implements ColumnToCodecMappings {
             return this;
         }
 
+        /**
+         * Removes every instruction for the Deephaven column {@code columnName}: its parquet column name mapping,
+         * codec, unsigned long target, field id and dictionary hint. Used for the columns of a data index or grouping
+         * table that are not key columns, which instructions copied from the indexed table must not affect.
+         *
+         * @param columnName the Deephaven column name
+         */
+        @InternalUseOnly
+        public Builder removeColumnInstructions(final String columnName) {
+            final ColumnInstructions ci =
+                    columnNameToInstructions == null ? null : columnNameToInstructions.remove(columnName);
+            if (ci != null && parquetColumnNameToInstructions != null
+                    && parquetColumnNameToInstructions.get(ci.getParquetColumnName()) == ci) {
+                parquetColumnNameToInstructions.remove(ci.getParquetColumnName());
+            }
+            return this;
+        }
+
         public Set<String> getTakenNames() {
             return (columnNameToInstructions == null) ? Collections.emptySet() : columnNameToInstructions.keySet();
         }
@@ -794,6 +1020,24 @@ public abstract class ParquetInstructions implements ColumnToCodecMappings {
             final ColumnInstructions ci = getOrCreateColumnInstructions(columnName);
             ci.setCodecName(codecName);
             ci.setCodecArgs(codecArgs);
+            return this;
+        }
+
+        /**
+         * Set the Deephaven type to read a {@code UINT_64} parquet column as; defaults to
+         * {@link UnsignedLongTarget#BIG_INTEGER}. Only used while inferring a {@link TableDefinition}: a definition
+         * supplied via {@link #setTableDefinition(TableDefinition)} governs the type instead, and one that disagrees
+         * with this hint is rejected by {@link #build()}.
+         *
+         * <p>
+         * Setting multiple different targets for a single column name is not allowed.
+         *
+         * @param columnName The Deephaven column name
+         * @param target The type to read the column as
+         */
+        public Builder setUnsignedLongTarget(final String columnName, final UnsignedLongTarget target) {
+            final ColumnInstructions ci = getOrCreateColumnInstructions(columnName);
+            ci.setUnsignedLongTarget(Objects.requireNonNull(target, "target"));
             return this;
         }
 
@@ -965,6 +1209,8 @@ public abstract class ParquetInstructions implements ColumnToCodecMappings {
          * sidecar tables. This argument is used to narrow the set of indexes to write, or to be explicit about the
          * expected set of indexes present on all sources. Indexes that are specified but missing will be computed on
          * demand.
+         * <p>
+         * Adding an index on an individual partitioning column is not allowed.
          */
         public Builder addIndexColumns(final String... indexColumns) {
             initIndexColumns();
@@ -980,12 +1226,23 @@ public abstract class ParquetInstructions implements ColumnToCodecMappings {
          * indexes to write, or to be explicit about the expected set of indexes present on all sources. Indexes that
          * are specified but missing will be computed on demand. To prevent the generation of index files, provide an
          * empty iterable.
+         * <p>
+         * Adding an index on an individual partitioning column is not allowed.
          */
         public Builder addAllIndexColumns(final Iterable<List<String>> indexColumns) {
             initIndexColumns();
             for (final List<String> indexColumnList : indexColumns) {
                 this.indexColumns.add(List.copyOf(indexColumnList));
             }
+            return this;
+        }
+
+        /**
+         * Defines a {@link RowGroupInfo} for each written parquet file written. By default, all rows will be in a
+         * single RowGroup.
+         */
+        public Builder setRowGroupInfo(final RowGroupInfo rowGroupInfo) {
+            this.rowGroupInfo = rowGroupInfo;
             return this;
         }
 
@@ -1005,12 +1262,40 @@ public abstract class ParquetInstructions implements ColumnToCodecMappings {
          * inference purposes.
          *
          * <p>
+         * A column resolver is the alternative to {@link #addColumnNameMapping(String, String) column name mappings}:
+         * when one is set, reads find every column, and all of a file's metadata, through the resolver, and any column
+         * name mappings are ignored. Per-column instructions keyed by Deephaven column name, such as codecs, still
+         * apply.
+         *
+         * <p>
          * This is not typically set by end-users.
          *
          * @param columnResolverFactory the column resolver factory
          */
         public Builder setColumnResolverFactory(ParquetColumnResolver.Factory columnResolverFactory) {
             this.columnResolverFactory = columnResolverFactory;
+            return this;
+        }
+
+        /**
+         * Sets the {@link SeekableChannelsProvider} to use for writing parquet files. This is used internally by the
+         * Iceberg layer to provide a {@link SeekableChannelsProvider} for writing parquet data files.
+         *
+         * @param seekableChannelsProviderForWriting the {@link SeekableChannelsProvider} to use
+         */
+        @InternalUseOnly
+        public Builder setSeekableChannelsProviderForWriting(
+                SeekableChannelsProvider seekableChannelsProviderForWriting) {
+            this.seekableChannelsProviderForWriting = seekableChannelsProviderForWriting;
+            return this;
+        }
+
+        /**
+         * @param writeRowGroupStatistics whether to write statistics for each column in the row group
+         */
+        @InternalUseOnly
+        public Builder setWriteRowGroupStatistics(final boolean writeRowGroupStatistics) {
+            this.writeRowGroupStatistics = writeRowGroupStatistics;
             return this;
         }
 
@@ -1023,7 +1308,8 @@ public abstract class ParquetInstructions implements ColumnToCodecMappings {
             return new ReadOnly(columnNameToInstructionsOut, parquetColumnNameToColumnNameOut, compressionCodecName,
                     maximumDictionaryKeys, maximumDictionarySize, isLegacyParquet, targetPageSize, isRefreshing,
                     specialInstructions, generateMetadataFiles, baseNameForPartitionedParquetData, fileLayout,
-                    tableDefinition, indexColumns, onWriteCompleted, columnResolverFactory);
+                    tableDefinition, indexColumns, rowGroupInfo, onWriteCompleted, columnResolverFactory,
+                    seekableChannelsProviderForWriting, writeRowGroupStatistics);
         }
     }
 

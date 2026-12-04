@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2016-2022 Deephaven Data Labs and Patent Pending
+ * Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
  */
 syntax = "proto3";
 
@@ -27,27 +27,6 @@ option go_package = "github.com/deephaven/deephaven-core/go/internal/proto/sessi
  * release them.
  */
 service SessionService {
-  /*
-   * Handshake between client and server to create a new session. The response includes a metadata header name and the
-   * token to send on every subsequent request. The auth mechanisms here are unary to best support grpc-web.
-   *
-   * Deprecated: Please use Flight's Handshake or http authorization headers instead.
-   */
-  rpc NewSession(HandshakeRequest) returns (HandshakeResponse) {
-    option deprecated = true;
-  }
-
-  /*
-   * Keep-alive a given token to ensure that a session is not cleaned prematurely. The response may include an updated
-   * token that should replace the existing token for subsequent requests.
-   *
-   * Deprecated: Please use Flight's Handshake with an empty payload.
-   */
-  rpc RefreshSessionToken(HandshakeRequest) returns (HandshakeResponse) {
-    option deprecated = true;
-  }
-
-
   /*
    * Proactively close an open session. Sessions will automatically close on timeout. When a session is closed, all
    * unreleased exports will be automatically released.

@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.rowset.impl.sortedranges;
 
@@ -173,5 +173,18 @@ public abstract class SortedRangesTyped<ArrayType> extends SortedRanges {
     @Override
     protected final void moveData(final int srcPos, final int dstPos, final int len) {
         System.arraycopy(data, srcPos, data, dstPos, len);
+    }
+
+    @Override
+    protected final void copyDataFrom(final SortedRanges src, final int srcPos, final int dstPos, final int len) {
+        // noinspection unchecked
+        System.arraycopy(((SortedRangesTyped<ArrayType>) src).data, srcPos, data, dstPos, len);
+    }
+
+    @Override
+    protected final void recycleDataIfOwned() {
+        if (POOL_ARRAYS && canWrite()) {
+            freeArray(data);
+        }
     }
 }

@@ -1,63 +1,32 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.util;
 
-import io.deephaven.base.log.LogOutputAppendable;
 import io.deephaven.engine.context.ExecutionContext;
-import io.deephaven.engine.table.impl.perf.BasePerformanceEntry;
 import io.deephaven.engine.updategraph.OperationInitializer;
-import io.deephaven.io.log.impl.LogOutputStringImpl;
-import io.deephaven.util.SafeCloseable;
-import io.deephaven.util.process.ProcessEnvironment;
 import org.jetbrains.annotations.NotNull;
 
-import java.util.function.Consumer;
-
-public class OperationInitializerJobScheduler implements JobScheduler {
-
-    private final BasePerformanceEntry accumulatedBaseEntry = new BasePerformanceEntry();
-    private final OperationInitializer operationInitializer;
+/**
+ * An {@link ExecutorJobScheduler} over an {@link OperationInitializer}, whose pool is shared and has a fixed number of
+ * threads, and whose {@link OperationInitializer#parallelismFactor() parallelism} is the scheduler's thread count.
+ *
+ * <p>
+ * Each job runs once, on whichever thread claims it first: a pool thread, or a thread waiting in
+ * {@link #awaitCompletion}, which runs the jobs no pool thread has started rather than waiting for one to. A waiting
+ * thread therefore blocks only while every job it has not finished is running on another thread, and never on a job
+ * queued behind pool threads that may themselves be waiting, perhaps for a lock the waiting thread holds. An
+ * initializer that runs a job inside {@code submit}, as {@link OperationInitializer#NON_PARALLELIZABLE} does, makes it
+ * the submitting thread's own work.
+ * </p>
+ */
+public class OperationInitializerJobScheduler extends ExecutorJobScheduler {
 
     public OperationInitializerJobScheduler(@NotNull final OperationInitializer operationInitializer) {
-        this.operationInitializer = operationInitializer;
+        super(operationInitializer::submit, operationInitializer::parallelismFactor);
     }
 
     public OperationInitializerJobScheduler() {
         this(ExecutionContext.getContext().getOperationInitializer());
-    }
-
-    @Override
-    public void submit(
-            final ExecutionContext executionContext,
-            final Runnable runnable,
-            final LogOutputAppendable description,
-            final Consumer<Exception> onError) {
-        operationInitializer.submit(() -> {
-            final BasePerformanceEntry basePerformanceEntry = new BasePerformanceEntry();
-            basePerformanceEntry.onBaseEntryStart();
-            try (final SafeCloseable ignored = executionContext == null ? null : executionContext.open()) {
-                runnable.run();
-            } catch (Exception e) {
-                onError.accept(e);
-            } catch (Error e) {
-                final String logMessage = new LogOutputStringImpl().append(description).append(" Error").toString();
-                ProcessEnvironment.getGlobalFatalErrorReporter().report(logMessage, e);
-                throw e;
-            } finally {
-                basePerformanceEntry.onBaseEntryEnd();
-                accumulatedBaseEntry.accumulate(basePerformanceEntry);
-            }
-        });
-    }
-
-    @Override
-    public BasePerformanceEntry getAccumulatedPerformance() {
-        return accumulatedBaseEntry;
-    }
-
-    @Override
-    public int threadCount() {
-        return operationInitializer.parallelismFactor();
     }
 }

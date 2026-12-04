@@ -1,11 +1,13 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl;
 
 import io.deephaven.api.ColumnName;
 import io.deephaven.api.SortColumn;
 import io.deephaven.api.agg.Partition;
+import io.deephaven.api.filter.Filter;
+import io.deephaven.api.updateby.UpdateByOperation;
 import io.deephaven.base.FileUtils;
 import io.deephaven.base.SleepUtil;
 import io.deephaven.base.log.LogOutput;
@@ -20,7 +22,11 @@ import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.rowset.RowSetShiftData;
 import io.deephaven.engine.table.*;
 import io.deephaven.engine.table.PartitionedTable.Proxy;
+import io.deephaven.engine.table.impl.perf.QueryPerformanceRecorder;
+import io.deephaven.engine.table.impl.select.WhereFilterFactory;
+import io.deephaven.engine.table.impl.util.AsyncClientErrorNotifier;
 import io.deephaven.engine.testutil.*;
+import io.deephaven.engine.testutil.filters.RowSetCapturingFilter;
 import io.deephaven.engine.testutil.generator.DoubleGenerator;
 import io.deephaven.engine.testutil.generator.IntGenerator;
 import io.deephaven.engine.testutil.generator.SetGenerator;
@@ -35,13 +41,15 @@ import io.deephaven.parquet.table.ParquetTools;
 import io.deephaven.test.types.OutOfBandTest;
 import io.deephaven.util.mutable.MutableLong;
 import io.deephaven.util.SafeCloseable;
-import junit.framework.TestCase;
 import org.apache.commons.lang3.mutable.MutableBoolean;
+import org.jetbrains.annotations.NotNull;
+import org.junit.Test;
 import org.junit.experimental.categories.Category;
 
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -51,11 +59,13 @@ import java.util.function.Function;
 import java.util.stream.IntStream;
 import java.util.stream.LongStream;
 
+import static io.deephaven.api.agg.Aggregation.AggGroup;
 import static io.deephaven.api.agg.Aggregation.AggLast;
 import static io.deephaven.api.agg.Aggregation.AggSum;
 import static io.deephaven.engine.testutil.TstUtils.*;
 import static io.deephaven.engine.util.TableTools.*;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.Assert.*;
 
 @Category(OutOfBandTest.class)
 public class PartitionedTableTest extends RefreshingTableTestCase {
@@ -66,6 +76,7 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
         setExpectError(false);
     }
 
+    @Test
     public void testMergeSimple() {
         final QueryTable queryTable = testRefreshingTable(i(1, 2, 4, 6).toTracking(),
                 col("Sym", "aa", "bb", "aa", "bb"),
@@ -100,6 +111,7 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
         assertTableEquals(mergedByK, withK);
     }
 
+    @Test
     public void testMergePopulate() {
         final QueryTable queryTable = testRefreshingTable(i(1, 2, 4, 6).toTracking(),
                 col("Sym", "aa", "bb", "aa", "bb"), col("intCol", 10, 20, 40, 60),
@@ -134,6 +146,7 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
         assertTableEquals(mergedByK, withK);
     }
 
+    @Test
     public void testMergeIncremental() {
         for (int seed = 1; seed < 2; ++seed) {
             testMergeIncremental(seed);
@@ -186,7 +199,6 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
             this.computedTable = computedTable;
         }
 
-
         @Override
         public void validate(String msg) {
             Assert.equals(originalTable.size(), "originalTable.size()", computedTable.size(), "computedTable.size()");
@@ -198,6 +210,7 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
         }
     }
 
+    @Test
     public void testProxy() {
         final Random random = new Random(0);
 
@@ -265,6 +278,7 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
         }
     }
 
+    @Test
     public void testTransformPartitionedTableThenMerge() {
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         updateGraph.resetForUnitTests(false, true, 0, 4, 10, 5);
@@ -323,6 +337,7 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
         }
     }
 
+    @Test
     public void testAttributes() {
         final QueryTable queryTable = testTable(i(1, 2, 4, 6).toTracking(),
                 col("Sym", "aa", "bb", "aa", "bb"),
@@ -339,11 +354,11 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
 
         Table merged = partitionedTable.merge();
         if (SystemicObjectTracker.isSystemicObjectMarkingEnabled()) {
-            TestCase.assertEquals(mapFromArray("quux", "baz",
+            assertEquals(mapFromArray("quux", "baz",
                     Table.SORTABLE_COLUMNS_ATTRIBUTE, "bar", Table.MERGED_TABLE_ATTRIBUTE, true,
                     Table.SYSTEMIC_TABLE_ATTRIBUTE, Boolean.TRUE), merged.getAttributes());
         } else {
-            TestCase.assertEquals(
+            assertEquals(
                     mapFromArray("quux", "baz",
                             Table.SORTABLE_COLUMNS_ATTRIBUTE, "bar", Table.MERGED_TABLE_ATTRIBUTE, true),
                     merged.getAttributes());
@@ -356,17 +371,46 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
         // the merged table just takes the set that is consistent
         merged = transformed.merge();
         if (SystemicObjectTracker.isSystemicObjectMarkingEnabled()) {
-            TestCase.assertEquals(mapFromArray("quux", "baz",
+            assertEquals(mapFromArray("quux", "baz",
                     Table.SORTABLE_COLUMNS_ATTRIBUTE, "bar", Table.MERGED_TABLE_ATTRIBUTE, true,
                     Table.SYSTEMIC_TABLE_ATTRIBUTE, Boolean.TRUE), merged.getAttributes());
         } else {
-            TestCase.assertEquals(
+            assertEquals(
                     mapFromArray("quux", "baz",
                             Table.SORTABLE_COLUMNS_ATTRIBUTE, "bar", Table.MERGED_TABLE_ATTRIBUTE, true),
                     merged.getAttributes());
         }
     }
 
+    @Test
+    public void testMergeSortedColumnsAttribute() {
+        final Table sorted = TableTools.newTable(intCol("Col0", 5, 3, 1)).sort("Col0");
+        assertEquals("Col0=Ascending", sorted.getAttribute(Table.SORTED_COLUMNS_ATTRIBUTE));
+
+        // A merge of a single constituent is still sorted, so the attribute may be retained.
+        final Table mergedOne = TableTools.merge(sorted);
+        assertEquals("Col0=Ascending", mergedOne.getAttribute(Table.SORTED_COLUMNS_ATTRIBUTE));
+
+        // The concatenation of two sorted tables is not sorted; the claim must not be propagated.
+        final Table mergedTwo = TableTools.merge(sorted, sorted);
+        assertNull(mergedTwo.getAttribute(Table.SORTED_COLUMNS_ATTRIBUTE));
+
+        // Sorted-column pushdown against a false claim silently drops rows; verify we get them all.
+        assertTableEquals(TableTools.newTable(intCol("Col0", 3, 5, 3, 5)), mergedTwo.where("Col0 >= 3"));
+
+        // The same must hold for a partitionBy-produced PartitionedTable whose constituents are each sorted.
+        final Table source = TableTools.newTable(
+                col("Sym", "aa", "bb", "aa", "bb"),
+                intCol("Col0", 5, 6, 3, 4));
+        final PartitionedTable partitioned = source.partitionBy("Sym")
+                .transform(t -> t.sort("Col0"));
+        for (final Table constituent : partitioned.constituents()) {
+            assertEquals("Col0=Ascending", constituent.getAttribute(Table.SORTED_COLUMNS_ATTRIBUTE));
+        }
+        assertNull(partitioned.merge().getAttribute(Table.SORTED_COLUMNS_ATTRIBUTE));
+    }
+
+    @Test
     public void testJoinSanity() {
         final QueryTable left = testRefreshingTable(i(1, 2, 4, 6).toTracking(),
                 col("USym", "aa", "bb", "aa", "bb"),
@@ -397,15 +441,115 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
             updateGraph.completeCycleForUnitTests();
         }, throwables -> {
             // We should deliver a failure to every dependent node
-            TestCase.assertTrue(getUpdateErrors().size() > 0);
+            assertTrue(getUpdateErrors().size() > 0);
             final Throwable throwable = throwables.get(0);
-            TestCase.assertEquals(IllegalArgumentException.class, throwable.getClass());
-            TestCase.assertTrue(throwable.getMessage().contains("has join keys found in multiple constituents"));
+            assertEquals(IllegalArgumentException.class, throwable.getClass());
+            assertTrue(throwable.getMessage().contains("has join keys found in multiple constituents"));
             return true;
         });
 
     }
 
+    /**
+     * A join key moving from one constituent to another within a single update cycle momentarily appears in both
+     * constituents (the destination may claim it before the source releases it). The sanity check must treat this as a
+     * clean hand-off rather than an overlap. Two rows swap partitions each cycle, so one key is claimed before the
+     * other releases it regardless of listener order; a randomized delay reading the {@code Sym} column varies the
+     * interleaving so that, repeated over several cycles, both the immediate (release-first) and deferred (claim-first)
+     * paths of the sanity check are exercised.
+     */
+    @Test
+    public void testJoinSanityConcurrentHandoff() {
+        // A small randomized delay on each Sym read, to vary how the constituents' validator listeners interleave.
+        QueryScope.addParam("delayedSym", (java.util.function.Function<String, String>) (final String sym) -> {
+            java.util.concurrent.locks.LockSupport
+                    .parkNanos(java.util.concurrent.ThreadLocalRandom.current().nextLong(500_000L));
+            return sym;
+        });
+
+        final QueryTable left = testRefreshingTable(i(1, 2).toTracking(),
+                col("USym", "c1", "c2"),
+                col("RawSym", "k1", "k2"),
+                col("LeftSentinel", 10, 20));
+        final QueryTable right = testRefreshingTable(i(3, 4).toTracking(),
+                col("USym", "c1", "c2"),
+                col("Sym", "k1", "k2"),
+                col("RightSentinel", 30, 40));
+
+        final Table leftDelayed = left.updateView("Sym = (String) delayedSym.apply(RawSym)");
+
+        // requireMatchingKeys=false (partition-key sets may differ); sanityCheckJoins=true to exercise the join-key
+        // overlap validation.
+        final PartitionedTable.Proxy leftProxy = leftDelayed.partitionBy("USym").proxy(false, true);
+        final PartitionedTable.Proxy rightProxy = right.partitionBy("USym").proxy(false, true);
+
+        final Table mergedResult = leftProxy.naturalJoin(rightProxy, "Sym", "RightSentinel").target().merge();
+        // Before any swap each key matches its right-side row within the same constituent.
+        assertTrue(mergedResult.where("isNull(RightSentinel)").isEmpty());
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        // Repeat the hand-off several times (cheap; bounded well under ten seconds) for higher confidence that both
+        // interleavings occur. Each cycle swaps the two rows' partitions: k1 and k2 each move to the other constituent.
+        for (int iteration = 0; iteration < 10; ++iteration) {
+            final boolean swapped = (iteration & 1) == 0;
+            final String usym1 = swapped ? "c2" : "c1";
+            final String usym2 = swapped ? "c1" : "c2";
+            updateGraph.runWithinUnitTestCycle(() -> {
+                addToTable(left, i(1, 2), col("USym", usym1, usym2), col("RawSym", "k1", "k2"),
+                        col("LeftSentinel", 10, 20));
+                left.notifyListeners(i(), i(), i(1, 2));
+            });
+
+            // The hand-off must not be mistaken for an overlap (setExpectError(false) would otherwise fail the test).
+            assertEquals(0, getUpdateErrors().size());
+            assertEquals(2, mergedResult.size());
+            // When swapped, each key sits in the opposite constituent from its right-side row, so nothing matches; when
+            // restored, everything matches. Either way confirms the rows moved and the validation let the cycle pass.
+            final String unmatchedFilter = swapped ? "!isNull(RightSentinel)" : "isNull(RightSentinel)";
+            assertTrue(mergedResult.where(unmatchedFilter).isEmpty());
+        }
+    }
+
+    /**
+     * The join-key sanity check builds its keys from a {@link io.deephaven.engine.table.TupleSource}, which is
+     * exercised here with a primitive (non-{@code String}) join key. The initial join validates with no overlap, then a
+     * row is added that puts the same {@code int} key in a second constituent and the overlap must be reported.
+     */
+    @Test
+    public void testJoinSanityIntKey() {
+        final QueryTable left = testRefreshingTable(i(1, 2, 4, 6).toTracking(),
+                col("USym", "aa", "bb", "aa", "bb"),
+                intCol("KeyId", 11, 21, 12, 22),
+                col("LeftSentinel", 10, 20, 40, 60));
+        final QueryTable right = testRefreshingTable(i(3, 5, 7, 9).toTracking(),
+                col("USym", "aa", "bb", "aa", "bb"),
+                intCol("KeyId", 11, 21, 12, 22),
+                col("RightSentinel", 30, 50, 70, 90));
+
+        final PartitionedTable.Proxy leftProxy = left.partitionBy("USym").proxy(true, true);
+        final PartitionedTable.Proxy rightProxy = right.partitionBy("USym").proxy(true, true);
+
+        // No overlap initially (each KeyId is in exactly one USym constituent): the join builds successfully.
+        final Table mergedResult = leftProxy.join(rightProxy, "KeyId", "RightSentinel").target().merge();
+        TableTools.show(mergedResult);
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.startCycleForUnitTests();
+        // KeyId 11 already lives in the "aa" constituent; adding it to "bb" puts the same key in two constituents.
+        addToTable(left, i(8), col("USym", "bb"), intCol("KeyId", 11), col("LeftSentinel", 80));
+        allowingError(() -> {
+            left.notifyListeners(i(8), i(), i());
+            updateGraph.completeCycleForUnitTests();
+        }, throwables -> {
+            assertTrue(getUpdateErrors().size() > 0);
+            final Throwable throwable = throwables.get(0);
+            assertEquals(IllegalArgumentException.class, throwable.getClass());
+            assertTrue(throwable.getMessage().contains("has join keys found in multiple constituents"));
+            return true;
+        });
+    }
+
+    @Test
     public void testDependencies() {
         final QueryTable sourceTable = testRefreshingTable(i(1, 2, 4, 6).toTracking(),
                 col("USym", "aa", "bb", "aa", "bb"),
@@ -417,22 +561,23 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
         TableTools.show(aa2);
 
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
-        updateGraph.runWithinUnitTestCycle(() -> TestCase.assertTrue(aa2.satisfied(updateGraph.clock().currentStep())));
+        updateGraph.runWithinUnitTestCycle(() -> assertTrue(aa2.satisfied(updateGraph.clock().currentStep())));
 
         // We need to flush one notification: one for the source table because we do not require an intermediate
         // view table in this case
         updateGraph.runWithinUnitTestCycle(() -> {
             addToTable(sourceTable, i(8), col("USym", "bb"), col("Sentinel", 80));
             sourceTable.notifyListeners(i(8), i(), i());
-            TestCase.assertFalse(aa2.satisfied(updateGraph.clock().currentStep()));
+            assertFalse(aa2.satisfied(updateGraph.clock().currentStep()));
             // We need to flush one notification: one for the source table because we do not require an intermediate
             // view table in this case
             final boolean flushed = updateGraph.flushOneNotificationForUnitTests();
-            TestCase.assertTrue(flushed);
-            TestCase.assertTrue(aa2.satisfied(updateGraph.clock().currentStep()));
+            assertTrue(flushed);
+            assertTrue(aa2.satisfied(updateGraph.clock().currentStep()));
         });
     }
 
+    @Test
     public void testTransformDependencies() {
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
 
@@ -470,31 +615,31 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
             // Add "dd" to source
             addToTable(sourceTable, i(8), col("USym", "dd"), col("Sentinel", 80));
             sourceTable.notifyListeners(i(8), i(), i());
-            TestCase.assertTrue(updateGraph.flushOneNotificationForUnitTests());
+            assertTrue(updateGraph.flushOneNotificationForUnitTests());
 
             // PartitionBy has processed "dd"
-            TestCase.assertTrue(partitioned.table().satisfied(updateGraph.clock().currentStep()));
-            TestCase.assertNotNull(partitioned.constituentFor("dd"));
+            assertTrue(partitioned.table().satisfied(updateGraph.clock().currentStep()));
+            assertNotNull(partitioned.constituentFor("dd"));
 
             // Transform has not processed "dd" yet
-            TestCase.assertFalse(transformed.table().satisfied(updateGraph.clock().currentStep()));
-            TestCase.assertNull(transformed.constituentFor("dd"));
+            assertFalse(transformed.table().satisfied(updateGraph.clock().currentStep()));
+            assertNull(transformed.constituentFor("dd"));
 
             // Flush the notification for transform's internal copy() of partitioned.table()
-            TestCase.assertTrue(updateGraph.flushOneNotificationForUnitTests());
+            assertTrue(updateGraph.flushOneNotificationForUnitTests());
 
             // Add a row to extra
             addToTable(extraTable, i(1), col("Value", "0.3"));
             extraTable.notifyListeners(i(1), i(), i());
-            TestCase.assertFalse(updateGraph.flushOneNotificationForUnitTests(true)); // Fail to update anything
+            assertFalse(updateGraph.flushOneNotificationForUnitTests(true)); // Fail to update anything
 
             extraParentSatisfied.setTrue(); // Allow updates to propagate
             updateGraph.flushAllNormalNotificationsForUnitTests();
 
-            TestCase.assertTrue(transformed.table().satisfied(updateGraph.clock().currentStep()));
+            assertTrue(transformed.table().satisfied(updateGraph.clock().currentStep()));
             final Table transformedDD = transformed.constituentFor("dd");
-            TestCase.assertTrue(transformedDD.satisfied(updateGraph.clock().currentStep()));
-            TestCase.assertEquals(2, transformedDD.size());
+            assertTrue(transformedDD.satisfied(updateGraph.clock().currentStep()));
+            assertEquals(2, transformedDD.size());
         });
     }
 
@@ -513,11 +658,11 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
                                 (System.currentTimeMillis() - start) / 1000.0 + ": Waiting for release of: " + retVal);
                         wait(5000);
                         if (!released) {
-                            TestCase.fail("Not released!");
+                            fail("Not released!");
                         }
                         System.out.println((System.currentTimeMillis() - start) / 1000.0 + ": Release of: " + retVal);
                     } catch (InterruptedException e) {
-                        TestCase.fail("Interrupted!");
+                        fail("Interrupted!");
                     }
                 }
             }
@@ -536,6 +681,7 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
         }
     }
 
+    @Test
     public void testCrossDependencies() {
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         updateGraph.resetForUnitTests(false, true, 0, 2, 0, 0);
@@ -629,6 +775,7 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
         TableTools.showWithRowSet(merged);
     }
 
+    @Test
     public void testCrossDependencies2() {
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         updateGraph.resetForUnitTests(false, true, 0, 2, 0, 0);
@@ -689,6 +836,7 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
         TableTools.showWithRowSet(merged);
     }
 
+    @Test
     public void testPartitionedTableScope() {
         testPartitionedTableScope(true);
         testPartitionedTableScope(false);
@@ -747,6 +895,7 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
         org.junit.Assert.assertNotSame(result, result2);
     }
 
+    @Test
     public void testMemoize() {
         final QueryTable sourceTable = testRefreshingTable(i(1, 2, 4, 6).toTracking(),
                 col("USym", "aa", "bb", "aa", "bb"),
@@ -766,6 +915,7 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
         }
     }
 
+    @Test
     public void testMergeUpdating() {
         final int seed = 0;
         final Random random = new Random(seed);
@@ -845,6 +995,7 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
         }
     }
 
+    @Test
     public void testMergeConstituentChanges() {
         final QueryTable base = (QueryTable) emptyTable(10).update("II=ii");
         base.setRefreshing(true);
@@ -894,6 +1045,47 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
         }
     }
 
+    @Test
+    public void testMergeConstituentListenersShareCallsite() {
+        final List<String> callerLines = new ArrayList<>();
+        final QueryTable underlying = testRefreshingTable(i(0).toTracking(),
+                col("Constituent", callerLineCapturingConstituent(callerLines, 1)));
+
+        final PartitionedTable partitioned = PartitionedTableFactory.of(underlying);
+        final Table merged;
+        try (final SafeCloseable ignored = QueryPerformanceRecorder.setCallsiteWithCloseable("MergeCallsite")) {
+            assertNotNull("callsite was already set", ignored);
+            merged = partitioned.merge();
+        }
+        assertEquals(List.of("MergeCallsite"), callerLines);
+
+        final Table added = callerLineCapturingConstituent(callerLines, 2);
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            addToTable(underlying, i(1), col("Constituent", added));
+            underlying.notifyListeners(i(1), i(), i());
+        });
+        assertEquals(List.of("MergeCallsite", "MergeCallsite"), callerLines);
+        assertTableEquals(TableTools.newTable(intCol("Value", 1, 2)), merged);
+    }
+
+    /**
+     * Make a refreshing single-row table that records the performance entry caller line of each listener added to it.
+     */
+    private static Table callerLineCapturingConstituent(final List<String> callerLines, final int value) {
+        final QueryTable source = testRefreshingTable(i(0).toTracking(), intCol("Value", value));
+        final QueryTable capturing = new QueryTable(source.getRowSet(), source.getColumnSourceMap()) {
+            @Override
+            public void addUpdateListener(@NotNull final TableUpdateListener listener) {
+                callerLines.add(((InstrumentedTableListenerBase) listener).getEntry().getCallerLine());
+                super.addUpdateListener(listener);
+            }
+        };
+        capturing.setRefreshing(true);
+        return capturing;
+    }
+
+    @Test
     public void testMergeStaticAndRefreshing() {
         final Table staticTable;
         try (final SafeCloseable ignored = LivenessScopeStack.open()) {
@@ -910,6 +1102,7 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
         });
     }
 
+    @Test
     public void testSnapshotWhen() {
         final Random random = new Random(0);
         final Table testTable = newTable(
@@ -958,6 +1151,7 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
         };
     }
 
+    @Test
     public void testExecutionContext() {
         final Random random = new Random(0);
 
@@ -985,6 +1179,7 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
         }
     }
 
+    @Test
     public void testTransformDependencyCorrectness() {
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         updateGraph.resetForUnitTests(false, true, 0, 2, 0, 0);
@@ -1028,7 +1223,7 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
         final PartitionedTable filteredTransformed = filtered.transform(executionContext,
                 t -> t.update("Third=22.2*Second"), true);
 
-        TestCase.assertEquals(1, filteredTransformed.table().size());
+        assertEquals(1, filteredTransformed.table().size());
 
         updateGraph.startCycleForUnitTests();
         try {
@@ -1039,9 +1234,10 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
             updateGraph.completeCycleForUnitTests();
         }
 
-        TestCase.assertEquals(2, filteredTransformed.table().size());
+        assertEquals(2, filteredTransformed.table().size());
     }
 
+    @Test
     public void testTransformStaticToRefreshing() {
         final Random random = new Random(0);
         final Table staticInput = newTable(
@@ -1069,7 +1265,7 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
 
         try {
             partitionedTable.transform(t -> t.join(refreshingInput, "c", "c2=c"));
-            TestCase.fail("Expected exception");
+            fail("Expected exception");
         } catch (TableInitializationException expected) {
             Assert.eqTrue(expected.getCause().getClass() == IllegalStateException.class,
                     "expected.getCause().getClass() instanceof IllegalStateException");
@@ -1077,13 +1273,14 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
 
         try {
             partitionedTable.partitionedTransform(partitionedTable, (t, u) -> t.join(refreshingInput, "c", "c2=c"));
-            TestCase.fail("Expected exception");
+            fail("Expected exception");
         } catch (TableInitializationException expected) {
             Assert.eqTrue(expected.getCause().getClass() == IllegalStateException.class,
                     "expected.getCause().getClass() instanceof IllegalStateException");
         }
     }
 
+    @Test
     public void testPartitionedTableSort() throws IOException {
         final File tmpDir = Files.createTempDirectory("PartitionedTableTest-").toFile();
         try {
@@ -1111,12 +1308,689 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
         }
     }
 
-    @SuppressWarnings({"unchecked"})
+    @Test
+    public void testMergeWhereWithConstituentChangeGap() {
+        // Regression test for ArrayIndexOutOfBoundsException in UnionSourcePushdownFilterContext.initialize.
+        // The bug was triggered when constituentChangesPermitted=true, a constituent is removed (creating a gap
+        // in constituentRows row keys), and a new constituent is added (whose row key exceeds the count-1).
+        // initialize() incorrectly used row keys as slot positions for unionRedirection lookups.
+        //
+        // With N=15 initial constituents (row keys 0..14) and array length 16:
+        // remove key 8, add key 15 -> constituentRows = {0..7, 9..14, 15}
+        // buggy code: tableSlots.get(14) = 15 -> currLastRowKeyForSlot(15) -> currFirstRowKeys[16] -> AIOOBE
+        final int N = 15;
+        final Table[] initialConstituents = new Table[N];
+        for (int i = 0; i < N; i++) {
+            initialConstituents[i] = TableTools.newTable(intCol("Value", i * 10));
+        }
+
+        // PartitionedTableFactory.of(refreshingTable) sets constituentChangesPermitted = true
+        final QueryTable underlying = testRefreshingTable(
+                RowSetFactory.flat(N).toTracking(),
+                col("Constituent", initialConstituents));
+
+        final PartitionedTable partitioned = PartitionedTableFactory.of(underlying);
+        final Table merged = partitioned.merge();
+
+        // A single-column where filter on the merged table routes through UnionColumnSource.estimatePushdownFilterCost
+        // -> UnionSourceManager.estimatePushdownFilterCost -> UnionSourcePushdownFilterContext.initialize.
+        final Table filtered = merged.where("Value >= 0");
+        assertEquals(N, filtered.size());
+
+        // Attach an ErrorListener to capture any exception propagated via notifyListenersOnError. Without the fix,
+        // the AIOOBE propagates via errorUpdate -> notifyListenersOnError and is delivered to downstream listeners
+        // of filtered; it does NOT reach RefreshingTableTestCase.reportUpdateError (and thus does not call
+        // TestCase.fail) because filtered has no further downstream error propagation.
+        final ErrorListener errorListener = new ErrorListener(filtered);
+        filtered.addUpdateListener(errorListener);
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+
+        // Remove constituent at row key 8, add a new one at row key 15 (past previous max key 14).
+        // constituentRows becomes {0..7, 9..14, 15}: 15 rows but max row key = 15.
+        final Table newConstituent = TableTools.newTable(intCol("Value", 150));
+        updateGraph.runWithinUnitTestCycle(() -> {
+            removeRows(underlying, i(8));
+            addToTable(underlying, i(15), col("Constituent", newConstituent));
+            underlying.notifyListeners(i(15), i(8), i());
+        });
+
+        assertThat(errorListener.originalException())
+                .describedAs("Expected no exception during pushdown filter update after constituent row-key gap")
+                .isNull();
+        assertFalse("filter update set isFailed", filtered.isFailed());
+        // Verify correctness: 15 constituent tables, one row each, all Value >= 0.
+        assertEquals(N, filtered.size());
+    }
+
+    @Test
+    public void testWhereKeyPrioritization() {
+        final Random random = new Random(0);
+        final Table testTable = newTable(
+                getRandomIntCol("a", 100, random),
+                getRandomIntCol("b", 100, random),
+                getRandomIntCol("c", 100, random),
+                getRandomIntCol("d", 100, random),
+                getRandomIntCol("e", 100, random));
+
+        final long partCount = testTable.selectDistinct("c").size();
+        final long passPartRows = testTable.where("c > 500").size();
+        final long passRowsD = testTable.where("d < 500").size();
+
+        final PartitionedTable partitionedTable = testTable.partitionBy("c");
+        final Proxy selfPtProxy = partitionedTable.proxy();
+
+        final RowSetCapturingFilter filter = new RowSetCapturingFilter(WhereFilterFactory.getExpression("c > 500"));
+        final Proxy result = selfPtProxy.where(filter);
+        assertEquals(partCount, filter.numRowsProcessed());
+
+        assertTableEquals(testTable.where("c > 500").sort("c"), result.target().merge().sort("c"));
+
+        // let's do the same thing, but have "d" get filtered too
+        filter.reset();
+        final RowSetCapturingFilter filter2 = new RowSetCapturingFilter(WhereFilterFactory.getExpression("d < 500"));
+
+        final Proxy result2 = selfPtProxy.where(Filter.and(filter2, filter));
+        assertEquals(partCount, filter.numRowsProcessed());
+        assertEquals(passPartRows, filter2.numRowsProcessed());
+
+        assertTableEquals(testTable.where("c > 500", "d < 500").sort("c"), result2.target().merge().sort("c"));
+
+        // if D is serial, we can't move it forward
+        filter.reset();
+        filter2.reset();
+        final Proxy result3 = selfPtProxy.where(Filter.and(filter2.withSerial(), filter));
+        assertEquals(testTable.size(), filter2.numRowsProcessed());
+        assertEquals(passRowsD, filter.numRowsProcessed());
+        assertTableEquals(testTable.where("c > 500", "d < 500").sort("c"), result3.target().merge().sort("c"));
+
+        // if C is serial, we can't move it forward before D
+        filter.reset();
+        filter2.reset();
+        final Proxy result4 = selfPtProxy.where(Filter.and(filter2, filter.withSerial()));
+        assertEquals(testTable.size(), filter2.numRowsProcessed());
+        assertEquals(passRowsD, filter.numRowsProcessed());
+        assertTableEquals(testTable.where("c > 500", "d < 500").sort("c"), result4.target().merge().sort("c"));
+
+        // if D declares a barrier that C respects, we can't move it forward
+        final Object barrier = new Object();
+        filter.reset();
+        filter2.reset();
+        final Proxy result5 = selfPtProxy
+                .where(Filter.and(filter2.withDeclaredBarriers(barrier), filter.withRespectedBarriers(barrier)));
+        assertEquals(testTable.size(), filter2.numRowsProcessed());
+        assertEquals(passRowsD, filter.numRowsProcessed());
+        assertTableEquals(testTable.where("c > 500", "d < 500").sort("c"), result5.target().merge().sort("c"));
+
+        // if we move C forward with a barrier, we must include it in the set of barriers
+        filter.reset();
+        filter2.reset();
+        final RowSetCapturingFilter filter3 = new RowSetCapturingFilter(WhereFilterFactory.getExpression("e % 2 == 0"));
+
+        final Proxy result6 = selfPtProxy.where(
+                Filter.and(filter2, filter.withDeclaredBarriers(barrier), filter3.withRespectedBarriers(barrier)));
+        assertEquals(passPartRows, filter2.numRowsProcessed());
+        assertEquals(partCount, filter.numRowsProcessed());
+
+        final long rowsForE = testTable.where("c > 500", "d < 500").size();
+        assertEquals(rowsForE, filter3.numRowsProcessed());
+
+        assertTableEquals(testTable.where("c > 500", "d < 500", "e % 2 == 0").sort("c"),
+                result6.target().merge().sort("c"));
+
+        filter.reset();
+        filter2.reset();
+        filter3.reset();
+
+        // we cannot prioritize a filter using arrays
+        final RowSetCapturingFilter filter4 =
+                new RowSetCapturingFilter(WhereFilterFactory.getExpression("c != c_[i - 1]"));
+        final Proxy result7 = selfPtProxy.where(filter4);
+        assertEquals(testTable.size(), filter4.numRowsProcessed());
+        assertTableEquals(testTable.sort("c").where(filter4), result7.target().merge().sort("c"));
+    }
+
+    @Test
+    public void testWhereKeyPrioritizationWithChangedColumns() {
+        final Random random = new Random(0);
+        final Table testTable = newTable(
+                getRandomIntCol("a", 100, random),
+                getRandomIntCol("b", 100, random),
+                getRandomIntCol("c", 100, random),
+                getRandomIntCol("d", 100, random),
+                getRandomIntCol("e", 100, random));
+
+        final long partCount = testTable.selectDistinct("c").size();
+
+        final PartitionedTable partitionedTable = testTable.partitionBy("c");
+        final Proxy selfPtProxy = partitionedTable.proxy();
+
+        final RowSetCapturingFilter filter = new RowSetCapturingFilter(WhereFilterFactory.getExpression("c > 500"));
+        final Proxy result = selfPtProxy.where(filter);
+        assertEquals(partCount, filter.numRowsProcessed());
+        assertTableEquals(testTable.where("c > 500").sort("c"), result.target().merge().sort("c"));
+        filter.reset();
+
+        // if we update one of the non-key columns we can still be optimized
+        final Proxy updatedD = selfPtProxy.update("d = d * 2");
+        final Proxy resultUpdatedD = updatedD.where(filter);
+        assertEquals(partCount, filter.numRowsProcessed());
+        assertTableEquals(testTable.update("d = d * 2").where("c > 500").sort("c"),
+                resultUpdatedD.target().merge().sort("c"));
+        filter.reset();
+
+        // but if we update a key column, we cannot
+        final Proxy updatedC = selfPtProxy.update("c = c * 2");
+        final Proxy resultUpdatedC = updatedC.where(filter);
+        assertEquals(testTable.size(), filter.numRowsProcessed());
+        assertTableEquals(testTable.update("c = c * 2").where("c > 500").sort("c"),
+                resultUpdatedC.target().merge().sort("c"));
+        filter.reset();
+
+        // we can view a subset of columns, including the key as a result and still be optimized
+        final Proxy viewRetainC = selfPtProxy.view("d = 1", "c", "a = a * 2");
+        final Proxy resultRetainC = viewRetainC.where(filter);
+        assertEquals(partCount, filter.numRowsProcessed());
+        assertTableEquals(testTable.view("d = 1", "c", "a = a * 2").where("c > 500").sort("c"),
+                resultRetainC.target().merge().sort("c"));
+        filter.reset();
+
+        // but if we change C, then we can't do that anymore
+        final Proxy selectChangeC = selfPtProxy.select("d = 1", "c = a", "a = a * 2");
+        final Proxy resultSelectC = selectChangeC.where(filter);
+        assertEquals(testTable.size(), filter.numRowsProcessed());
+        assertTableEquals(testTable.select("d = 1", "c = a", "a = a * 2").where("c > 500").sort("c"),
+                resultSelectC.target().merge().sort("c"));
+        filter.reset();
+
+        // we can drop D
+        final Proxy dropD = selfPtProxy.dropColumns("d");
+        final Proxy resultDropD = dropD.where(filter);
+        assertEquals(partCount, filter.numRowsProcessed());
+        assertTableEquals(testTable.dropColumns("d").where("c > 500").sort("c"),
+                resultDropD.target().merge().sort("c"));
+        filter.reset();
+
+        // we can call selectDistinct on all columns w/o changing anything
+        final Proxy selectDistinctAll = selfPtProxy.selectDistinct();
+        final Proxy resultSDAll = selectDistinctAll.where(filter);
+        assertEquals(partCount, filter.numRowsProcessed());
+        assertTableEquals(testTable.selectDistinct().where("c > 500").sort("c"),
+                resultSDAll.target().merge().sort("c"));
+        filter.reset();
+
+        // we can call selectDistinct on "c" and a non-constant column "d" w/o changing anything
+        final Proxy selectDistinctCD = selfPtProxy.selectDistinct("c", "d");
+        final Proxy resultSDCD = selectDistinctCD.where(filter);
+        assertEquals(partCount, filter.numRowsProcessed());
+        assertTableEquals(testTable.selectDistinct("c", "d").where("c > 500").sort("c", "d"),
+                resultSDCD.target().merge().sort("c", "d"));
+        filter.reset();
+
+        // if we call selectDistinct with a formula, we can't do better anymore
+        final Proxy selectDistinctCFormula = selfPtProxy.selectDistinct("c=a*2");
+        final Proxy resultSDCF = selectDistinctCFormula.where(filter);
+        assertEquals(testTable.size(), filter.numRowsProcessed());
+        assertTableEquals(testTable.selectDistinct("c=a*2").where("c > 500").sort("c").selectDistinct("c"),
+                resultSDCF.target().merge().sort("c").selectDistinct("c"));
+        filter.reset();
+    }
+
+    @Test
+    public void testWhereKeyPrioritizationUngroup() {
+        final Random random = new Random(0);
+        final int size = 100;
+        final Table testTable = newTable(
+                getRandomIntCol("a", size, random),
+                getRandomIntCol("b", size, random),
+                getRandomIntCol("c", size, random),
+                getRandomIntCol("d", size, random),
+                getRandomIntCol("e", size, random));
+
+        final Table grouped = testTable.groupBy("a", "c");
+
+        final long partCount = grouped.selectDistinct("c").size();
+        assertFalse(grouped.size() == partCount);
+
+        final PartitionedTable partitionedTable = grouped.partitionBy("c");
+        final Proxy selfPtProxy = partitionedTable.proxy();
+
+        final RowSetCapturingFilter filter = new RowSetCapturingFilter(WhereFilterFactory.getExpression("c > 500"));
+        final Proxy result = selfPtProxy.where(filter);
+        assertEquals(partCount, filter.numRowsProcessed());
+        assertTableEquals(grouped.where("c > 500").sort("c"), result.target().merge().sort("c"));
+        filter.reset();
+
+        final RowSetCapturingFilter filterB =
+                new RowSetCapturingFilter(WhereFilterFactory.getExpression("sum(b) > 500"));
+        final Proxy result2 = selfPtProxy.where(filterB);
+        assertEquals(grouped.size(), filterB.numRowsProcessed());
+        assertTableEquals(grouped.where("sum(b) > 500").sort("c"), result2.target().merge().sort("c"));
+        filterB.reset();
+
+        // we are not changing anything related to "c" here, because it is already a key column
+        final Proxy ungrouped = selfPtProxy.ungroup();
+        final Proxy result3 = ungrouped.where(filter);
+        assertEquals(partCount, filter.numRowsProcessed());
+        assertTableEquals(grouped.ungroup().where("c > 500").sort("c"), result3.target().merge().sort("c"));
+        filter.reset();
+
+        // let's only ungroup by "b", which also preserves "b"
+        final Proxy ungroupedB = selfPtProxy.ungroup("b");
+        final Proxy result4 = ungroupedB.where(filter);
+        assertEquals(partCount, filter.numRowsProcessed());
+        assertTableEquals(grouped.ungroup("b").where("c > 500").sort("c"), result4.target().merge().sort("c"));
+        filter.reset();
+
+        final Table groupedByA = testTable.groupBy("a");
+
+        // the number of distinct "c" values in our groupedByA table (computed differently for validation)
+        final long partCountByA = grouped.selectDistinct("c").size();
+        assertFalse(groupedByA.size() == partCountByA);
+
+        final PartitionedTable partitionedTableByA = groupedByA.partitionBy("c");
+        final Proxy ptProxyByA = partitionedTableByA.proxy();
+
+        // now let's ungroup by "c", which changes "c"
+        final RowSetCapturingFilter filterC2 =
+                new RowSetCapturingFilter(WhereFilterFactory.getExpression("sum(c) > 500"));
+        final Proxy ungroupedC = ptProxyByA.ungroup("c");
+        final Proxy result5 = ungroupedC.where(filterC2);
+        assertEquals(testTable.size(), filterC2.numRowsProcessed());
+        assertTableEquals(groupedByA.ungroup("c").where("sum(c) > 500").sort("c"), result5.target().merge().sort("c"));
+        filterC2.reset();
+    }
+
+    @Test
+    public void testWhereKeyPrioritizationUpdateBy() {
+        final Random random = new Random(0);
+        final int size = 100;
+        final Table testTable = newTable(
+                getRandomIntCol("a", size, random),
+                getRandomIntCol("b", size, random),
+                getRandomIntCol("c", size, random),
+                getRandomIntCol("d", size, random),
+                getRandomIntCol("e", size, random));
+
+        final long partCount = testTable.selectDistinct("c").size();
+
+        final PartitionedTable partitionedTable = testTable.partitionBy("c");
+        final Proxy selfPtProxy = partitionedTable.proxy();
+
+        final RowSetCapturingFilter filter = new RowSetCapturingFilter(WhereFilterFactory.getExpression("c > 500"));
+        final Proxy result = selfPtProxy.where(filter);
+        assertEquals(partCount, filter.numRowsProcessed());
+        assertTableEquals(testTable.where("c > 500").sort("c"), result.target().merge().sort("c"));
+        filter.reset();
+
+        // doesn't change c
+        final Proxy updateByOthers = selfPtProxy.updateBy(UpdateByOperation.CumSum("d"), "a");
+        final Proxy result2 = updateByOthers.where(filter);
+        assertEquals(partCount, filter.numRowsProcessed());
+        assertTableEquals(testTable.updateBy(UpdateByOperation.CumSum("d"), "a").where("c > 500").sort("c").view("c"),
+                result2.target().merge().sort("c").view("c"));
+        filter.reset();
+
+        // doesn't change c either
+        final Proxy updateByKey = selfPtProxy.updateBy(UpdateByOperation.CumSum("d"), "c");
+        final Proxy result3 = updateByKey.where(filter);
+        assertEquals(partCount, filter.numRowsProcessed());
+        assertTableEquals(testTable.updateBy(UpdateByOperation.CumSum("d"), "c").where("c > 500").sort("c"),
+                result3.target().merge().sort("c"));
+        filter.reset();
+
+        // change c now
+        final RowSetCapturingFilter filter2 = new RowSetCapturingFilter(WhereFilterFactory.getExpression("c > 500"));
+        final Proxy sumKey = selfPtProxy.updateBy(UpdateByOperation.CumSum("c"), "a");
+        final Proxy result4 = sumKey.where(filter2);
+        assertEquals(testTable.size(), filter2.numRowsProcessed());
+        assertTableEquals(testTable.partitionBy("c").transform(t -> t.updateBy(UpdateByOperation.CumSum("c"), "a"))
+                .merge().sort("c").where("c > 500"), result4.target().merge().sort("c"));
+        filter2.reset();
+    }
+
+    @Test
+    public void testWhereKeyPrioritizationComplexTransforms() {
+        final Random random = new Random(0);
+        final int size = 100;
+        final Table testTable = newTable(
+                getRandomIntCol("a", size, random),
+                getRandomIntCol("b", size, random),
+                getRandomIntCol("c", size, random),
+                getRandomIntCol("d", size, random),
+                getRandomIntCol("e", size, random));
+
+        // Right table for joins on 'a': unique 'a' values (so no row multiplication) plus added column 'x'
+        final Table rightTableOnA = testTable.selectDistinct("a").update("x = a * 2");
+        // Right table for joins on 'c': unique 'c' values plus added column 'y'
+        final Table rightTableOnC = testTable.selectDistinct("c").update("y = c * 3");
+        // Set table for whereIn / whereNotIn on non-key column 'b'
+        final Table setTableB = newTable(getRandomIntCol("B_p", size, random));
+
+        final long partCount = testTable.selectDistinct("c").size();
+
+        final PartitionedTable partitionedTable = testTable.partitionBy("c");
+        final Proxy selfPtProxy = partitionedTable.proxy();
+
+        final RowSetCapturingFilter filter = new RowSetCapturingFilter(WhereFilterFactory.getExpression("c > 500"));
+
+        // naturalJoin on non-key column 'a': adds column 'x' but leaves LHS 'c' unchanged -> key preserved
+        final Proxy naturalJoinedOnA = selfPtProxy.naturalJoin(rightTableOnA, "a", "x");
+        final Proxy resultNaturalJoinA = naturalJoinedOnA.where(filter);
+        assertEquals(partCount, filter.numRowsProcessed());
+        assertTableEquals(testTable.naturalJoin(rightTableOnA, "a", "x").where("c > 500").sort("c"),
+                resultNaturalJoinA.target().merge().sort("c"));
+        filter.reset();
+
+        // naturalJoin on the partition key column 'c' itself: 'c' is still a consistent LHS column -> preserved
+        final Proxy naturalJoinedOnC = selfPtProxy.naturalJoin(rightTableOnC, "c", "y");
+        final Proxy resultNaturalJoinC = naturalJoinedOnC.where(filter);
+        assertEquals(partCount, filter.numRowsProcessed());
+        assertTableEquals(testTable.naturalJoin(rightTableOnC, "c", "y").where("c > 500").sort("c"),
+                resultNaturalJoinC.target().merge().sort("c"));
+        filter.reset();
+
+        // exactJoin on non-key column 'a': LHS 'c' unmodified -> key preserved
+        final Proxy exactJoined = selfPtProxy.exactJoin(rightTableOnA, "a", "x");
+        final Proxy resultExactJoin = exactJoined.where(filter);
+        assertEquals(partCount, filter.numRowsProcessed());
+        assertTableEquals(testTable.exactJoin(rightTableOnA, "a", "x").where("c > 500").sort("c"),
+                resultExactJoin.target().merge().sort("c"));
+        filter.reset();
+
+        // join on non-key column 'a': LHS 'c' unmodified; rightTableOnA has unique 'a' so no row multiplication
+        final Proxy joined = selfPtProxy.join(rightTableOnA, "a", "x");
+        final Proxy resultJoin = joined.where(filter);
+        assertEquals(partCount, filter.numRowsProcessed());
+        assertTableEquals(testTable.join(rightTableOnA, "a", "x").where("c > 500").sort("c"),
+                resultJoin.target().merge().sort("c"));
+        filter.reset();
+
+        // whereIn on non-key column 'b': isValidAgainstKeyColumns returns false -> falls back to
+        // complexLhsColumnPreservingTransform, which preserves LHS key column 'c'
+        final Proxy whereInFallback = selfPtProxy.whereIn(setTableB, "b=B_p");
+        final Proxy resultWhereIn = whereInFallback.where(filter);
+        assertEquals(partCount, filter.numRowsProcessed());
+        assertTableEquals(testTable.whereIn(setTableB, "b=B_p").where("c > 500").sort("c"),
+                resultWhereIn.target().merge().sort("c"));
+        filter.reset();
+
+        // whereNotIn on non-key column 'b': same fallback, LHS key column 'c' preserved
+        final Proxy whereNotInFallback = selfPtProxy.whereNotIn(setTableB, "b=B_p");
+        final Proxy resultWhereNotIn = whereNotInFallback.where(filter);
+        assertEquals(partCount, filter.numRowsProcessed());
+        assertTableEquals(testTable.whereNotIn(setTableB, "b=B_p").where("c > 500").sort("c"),
+                resultWhereNotIn.target().merge().sort("c"));
+        filter.reset();
+
+        // Cover the isEmpty() early-return in getResultConsistentColumns / computePreservedKeyColumnsFromChanges:
+        // updating the partition key column 'c' clears the proxy's consistent key column set. When
+        // naturalJoin is then called on that proxy, complexLhsColumnPreservingTransform finds no
+        // consistent key columns to propagate, so the result also has none and where("c > 500")
+        // is NOT accelerated -- it must scan every row across all constituents.
+        final Proxy updatedKeyProxy = selfPtProxy.update("c = c * 2");
+        final Table testTableUpdatedC = testTable.update("c = c * 2");
+
+        // naturalJoin on non-key column 'a' after the key column was changed: consistent key columns
+        // are empty going into complexLhsColumnPreservingTransform, so nothing is preserved and
+        // where("c > 500") processes all rows instead of just the partCount outer-table rows.
+        final Proxy naturalJoinAfterKeyUpdate = updatedKeyProxy.naturalJoin(rightTableOnA, "a", "x");
+        final Proxy resultNaturalJoinKeyUpdate = naturalJoinAfterKeyUpdate.where(filter);
+        assertEquals(testTableUpdatedC.size(), filter.numRowsProcessed());
+        assertTableEquals(testTableUpdatedC.naturalJoin(rightTableOnA, "a", "x").where("c > 500").sort("c"),
+                resultNaturalJoinKeyUpdate.target().merge().sort("c"));
+        filter.reset();
+
+        // exactJoin after the key column was changed: same empty-consistent-columns path
+        final Proxy exactJoinAfterKeyUpdate = updatedKeyProxy.exactJoin(rightTableOnA, "a", "x");
+        final Proxy resultExactJoinKeyUpdate = exactJoinAfterKeyUpdate.where(filter);
+        assertEquals(testTableUpdatedC.size(), filter.numRowsProcessed());
+        assertTableEquals(testTableUpdatedC.exactJoin(rightTableOnA, "a", "x").where("c > 500").sort("c"),
+                resultExactJoinKeyUpdate.target().merge().sort("c"));
+        filter.reset();
+    }
+
+    @Test
+    public void testWhereKeyPrioritizationAsOfJoin() {
+        final Random random = new Random(0);
+        final int size = 100;
+        final Table testTable = newTable(
+                getRandomIntCol("a", size, random),
+                getRandomIntCol("b", size, random),
+                getRandomIntCol("c", size, random),
+                getRandomIntCol("d", size, random),
+                getRandomIntCol("e", size, random));
+
+        // asOfJoin requires data sorted on the as-of column; sort both sides by 'a'
+        final Table sortedTestTable = testTable.sort("a");
+        final Table rightTableSortedOnA = testTable.selectDistinct("a").sort("a").update("x = a * 2");
+
+        final long partCount = sortedTestTable.selectDistinct("c").size();
+
+        final PartitionedTable partitionedTable = sortedTestTable.partitionBy("c");
+        final Proxy selfPtProxy = partitionedTable.proxy();
+
+        final RowSetCapturingFilter filter = new RowSetCapturingFilter(WhereFilterFactory.getExpression("c > 500"));
+
+        // asOfJoin uses complexLhsColumnPreservingTransform: LHS column 'c' is not modified by adding
+        // RHS columns, so 'c' remains a consistent key column in the result and where("c > 500") IS
+        // accelerated -- the filter only processes the partCount outer-table rows.
+        final Proxy ajResult = selfPtProxy.aj(rightTableSortedOnA, "a>=a", "x");
+        final Proxy resultAj = ajResult.where(filter);
+        assertEquals(partCount, filter.numRowsProcessed());
+        assertTableEquals(sortedTestTable.aj(rightTableSortedOnA, "a>=a", "x").where("c > 500").sort("c"),
+                resultAj.target().merge().sort("c"));
+        filter.reset();
+    }
+
+    @Test
+    public void testWhereKeyPrioritizationRangeJoin() {
+        final Random random = new Random(0);
+        final int size = 100;
+        final Table testTable = newTable(
+                getRandomIntCol("a", size, random),
+                getRandomIntCol("b", size, random),
+                getRandomIntCol("c", size, random),
+                getRandomIntCol("d", size, random),
+                getRandomIntCol("e", size, random));
+
+        // LHS: add range-bound columns around 'b'
+        final Table lhsWithBounds = testTable.update("b_lo = b - 100", "b_hi = b + 100");
+        // RHS: sorted by exact-match column 'a', then range-value column 'b_val'
+        final Table rhsForRangeJoin = testTable.view("a", "b_val = b").sort("a", "b_val");
+
+        final long partCount = lhsWithBounds.selectDistinct("c").size();
+
+        final PartitionedTable partitionedTable = lhsWithBounds.partitionBy("c");
+        final Proxy selfPtProxy = partitionedTable.proxy();
+
+        final RowSetCapturingFilter filter = new RowSetCapturingFilter(WhereFilterFactory.getExpression("c > 500"));
+
+        // rangeJoin explicitly passes Collections.emptySet() for retained columns, so no consistent
+        // key columns are propagated to the result. where("c > 500") is NOT accelerated and must
+        // scan every row across all constituents.
+        final Proxy rangeJoined = selfPtProxy.rangeJoin(rhsForRangeJoin,
+                List.of("a", "b_lo <= b_val <= b_hi"), List.of(AggGroup("b_val")));
+        final Proxy resultRangeJoin = rangeJoined.where(filter);
+        assertEquals(lhsWithBounds.size(), filter.numRowsProcessed());
+        assertTableEquals(
+                lhsWithBounds.rangeJoin(rhsForRangeJoin,
+                        List.of("a", "b_lo <= b_val <= b_hi"), List.of(AggGroup("b_val")))
+                        .where("c > 500").sort("c"),
+                resultRangeJoin.target().merge().sort("c"));
+        filter.reset();
+    }
+
+    @Test
+    public void testWhereIn() {
+        final Random random = new Random(0);
+        final Table toFilter = newTable(
+                getRandomIntCol("a", 100, random),
+                getRandomIntCol("b", 100, random),
+                getRandomIntCol("c", 100, random),
+                getRandomIntCol("d", 100, random),
+                getRandomIntCol("e", 100, random));
+
+        final Table setTableA = newTable(getRandomIntCol("A_p", 100, random));
+        final Table setTableB = newTable(getRandomIntCol("B_p", 100, random));
+
+        final PartitionedTable partitionedTable = toFilter.partitionBy("a");
+        final Proxy selfPtProxy = partitionedTable.proxy();
+
+        final Proxy filteredA = selfPtProxy.whereIn(setTableA, "a=A_p");
+        assertTableEquals(toFilter.whereIn(setTableA, "a=A_p").sort("a"), filteredA.target().merge().sort("a"));
+
+        final Proxy filteredB = selfPtProxy.whereIn(setTableB, "b=B_p");
+        assertTableEquals(toFilter.whereIn(setTableB, "b=B_p").sort("a"), filteredB.target().merge().sort("a"));
+
+        Table someOfADoubled = toFilter.where("a % 2 == 0").update("x =a * 2");
+        final PartitionedTable apart2 = someOfADoubled.partitionBy("a");
+        final Proxy apart2PtProxy = apart2.proxy(false, false);
+
+        final Proxy withoutMatchingKeys = partitionedTable.proxy(false, false);
+
+        final Proxy filteredComboA = withoutMatchingKeys.whereIn(apart2PtProxy, "a");
+        assertTableEquals(toFilter.whereIn(someOfADoubled, "a=a").sort("a"), filteredComboA.target().merge().sort("a"));
+
+        // since we don't have matching keys enabled; this is the kind of thing that can get you in trouble ... notice
+        // how we only have values where a *and* b match; not just "b"
+        final Proxy filteredComboB = withoutMatchingKeys.whereIn(apart2PtProxy, "b");
+        assertTableEquals(toFilter.whereIn(someOfADoubled, "a", "b").sort("a"),
+                filteredComboB.target().merge().sort("a"));
+    }
+
+    @Test
+    public void testWhereNotIn() {
+        final Random random = new Random(0);
+        final Table toFilter = newTable(
+                getRandomIntCol("a", 100, random),
+                getRandomIntCol("b", 100, random),
+                getRandomIntCol("c", 100, random),
+                getRandomIntCol("d", 100, random),
+                getRandomIntCol("e", 100, random));
+
+        final Table setTableA = newTable(getRandomIntCol("A_p", 100, random));
+        final Table setTableB = newTable(getRandomIntCol("B_p", 100, random));
+
+        final PartitionedTable partitionedTable = toFilter.partitionBy("a");
+        final Proxy selfPtProxy = partitionedTable.proxy();
+
+        final Proxy filteredA = selfPtProxy.whereNotIn(setTableA, "a=A_p");
+        assertTableEquals(toFilter.whereNotIn(setTableA, "a=A_p").sort("a"), filteredA.target().merge().sort("a"));
+
+        final Proxy filteredB = selfPtProxy.whereNotIn(setTableB, "b=B_p");
+        assertTableEquals(toFilter.whereNotIn(setTableB, "b=B_p").sort("a"), filteredB.target().merge().sort("a"));
+
+        Table someOfADoubled = toFilter.where("a % 2 == 0").update("x =a * 2");
+        final PartitionedTable apart2 = someOfADoubled.partitionBy("a");
+        final Proxy apart2PtProxy = apart2.proxy(false, false);
+
+        final Proxy withoutMatchingKeys = partitionedTable.proxy(false, false);
+
+        final Proxy filteredComboA = withoutMatchingKeys.whereNotIn(apart2PtProxy, "a");
+        assertTableEquals(toFilter.whereNotIn(someOfADoubled, "a=a").sort("a"),
+                filteredComboA.target().merge().sort("a"));
+
+        // since we don't have matching keys enabled; this is the kind of thing that can get you in trouble ...
+        // we can't possibly have any results, because the "a" values we operate on must match ... therefore you cannot
+        // actually get any answers
+        final Proxy filteredComboB = withoutMatchingKeys.whereNotIn(apart2PtProxy, "b");
+        assertEquals(0, filteredComboB.target().merge().size());
+    }
+
+    @SuppressWarnings("unchecked")
     public static <K, V> Map<K, V> mapFromArray(Object... data) {
         Map<K, V> map = new LinkedHashMap<K, V>();
         for (int nIndex = 0; nIndex < data.length; nIndex += 2) {
             map.put((K) data[nIndex], (V) data[nIndex + 1]);
         }
         return map;
+    }
+
+    @Test
+    public void testTransformConstituentsFollowCreatorSystemicMarking() {
+        for (final boolean systemic : new boolean[] {true, false}) {
+            checkTransformConstituentsFollowCreatorSystemicMarking(systemic);
+        }
+    }
+
+    /**
+     * Create transformations with the current thread's systemic marking set to {@code systemic}, then add and fail a
+     * constituent in cycles run with the opposite marking. The new result constituents must match the creator of the
+     * transformation, and so must whether their failures reach the {@link AsyncClientErrorNotifier}.
+     */
+    private void checkTransformConstituentsFollowCreatorSystemicMarking(final boolean systemic) {
+        final QueryTable source = testRefreshingTable(i(1).toTracking(), col("Sym", "aa"), col("intCol", 10));
+        final PartitionedTable partitioned = source.partitionBy("Sym");
+        final String checkedFormula = "Checked = java.util.Objects.checkIndex(intCol, 100)";
+        final ExecutionContext executionContext = ExecutionContext.makeExecutionContext(true);
+        final List<PartitionedTable> results = SystemicObjectTracker.executeSystemically(systemic, () -> List.of(
+                partitioned.transform(executionContext, t -> t.update(checkedFormula), true),
+                partitioned.partitionedTransform(partitioned, executionContext, (l, r) -> l.update(checkedFormula),
+                        true)));
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        SystemicObjectTracker.executeSystemically(!systemic, () -> {
+            updateGraph.runWithinUnitTestCycle(() -> {
+                addToTable(source, i(2), col("Sym", "bb"), col("intCol", 20));
+                source.notifyListeners(i(2), i(), i());
+            });
+            return null;
+        });
+        for (final PartitionedTable result : results) {
+            assertEquals(2, result.table().size());
+            for (final Table constituent : result.constituents()) {
+                assertEquals(systemic, Boolean.TRUE.equals(constituent.getAttribute(Table.SYSTEMIC_TABLE_ATTRIBUTE)));
+            }
+        }
+
+        final AtomicInteger reportCount = new AtomicInteger();
+        final UpdateErrorReporter oldReporter =
+                AsyncClientErrorNotifier.setReporter(t -> reportCount.incrementAndGet());
+        try {
+            SystemicObjectTracker.executeSystemically(!systemic, () -> {
+                updateGraph.runWithinUnitTestCycle(() -> {
+                    addToTable(source, i(2), col("Sym", "bb"), col("intCol", 500));
+                    source.notifyListeners(i(), i(), i(2));
+                });
+                return null;
+            });
+        } finally {
+            AsyncClientErrorNotifier.setReporter(oldReporter);
+        }
+        for (final PartitionedTable result : results) {
+            assertTrue(result.constituentFor("bb").isFailed());
+        }
+        if (systemic) {
+            assertTrue(reportCount.get() > 0);
+        } else {
+            assertEquals(0, reportCount.get());
+        }
+    }
+
+    @Test
+    public void testPartitionByConstituentsFollowCreatorSystemicMarking() {
+        for (final boolean systemic : new boolean[] {true, false}) {
+            final QueryTable source = testRefreshingTable(i(1).toTracking(), col("Sym", "aa"), col("intCol", 10));
+            final PartitionedTable partitioned =
+                    SystemicObjectTracker.executeSystemically(systemic, () -> source.partitionBy("Sym"));
+
+            // Add a new key in a cycle started with the opposite systemic marking. Its constituent is made on whichever
+            // thread processes the aggregation's notification, and the update graph's worker threads are systemic, so
+            // only a non-systemic creator is guaranteed to differ from the thread that makes it.
+            final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+            SystemicObjectTracker.executeSystemically(!systemic, () -> {
+                updateGraph.runWithinUnitTestCycle(() -> {
+                    addToTable(source, i(2), col("Sym", "bb"), col("intCol", 20));
+                    source.notifyListeners(i(2), i(), i());
+                });
+                return null;
+            });
+
+            assertEquals(2, partitioned.table().size());
+            for (final Table constituent : partitioned.constituents()) {
+                assertEquals(systemic, Boolean.TRUE.equals(constituent.getAttribute(Table.SYSTEMIC_TABLE_ATTRIBUTE)));
+            }
+        }
     }
 }

@@ -1,8 +1,9 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.client.examples;
 
+import io.deephaven.client.impl.SessionConfig;
 import picocli.CommandLine.Option;
 
 import java.util.function.Consumer;
@@ -16,6 +17,18 @@ public class AuthenticationOptions {
 
     @Option(names = {"--explicit"}, description = "The explicit authentication type and value")
     String explicit;
+
+    /**
+     * The session config for the given options; anonymous when {@code options} is null, as picocli leaves an absent
+     * argument group.
+     */
+    public static SessionConfig sessionConfig(AuthenticationOptions options) {
+        final SessionConfig.Builder builder = SessionConfig.builder();
+        if (options != null) {
+            options.ifPresent(builder::authenticationTypeAndValue);
+        }
+        return builder.build();
+    }
 
     public String toAuthenticationTypeAndValue() {
         if (mtls != null && mtls) {

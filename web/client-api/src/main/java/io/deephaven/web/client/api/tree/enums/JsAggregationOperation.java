@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.web.client.api.tree.enums;
 
@@ -8,7 +8,7 @@ import jsinterop.annotations.JsIgnore;
 import jsinterop.annotations.JsType;
 
 /**
- * This enum describes the name of each supported operation/aggregation type when creating a `TreeTable`.
+ * This enum describes the name of each supported operation/aggregation type when creating a {@code TreeTable}.
  */
 @JsType(name = "AggregationOperation", namespace = "dh")
 @TsTypeDef(tsType = "string")
@@ -58,6 +58,11 @@ public class JsAggregationOperation {
              * "Avg".
              */
             AVG = "Avg",
+            /**
+             * The median of all values in the specified column. Can only apply to numeric types. String value is
+             * "Median".
+             */
+            MEDIAN = "Median",
             /**
              * The sample standard deviation of all values in the specified column. Can only apply to numeric types.
              * String value is "Std". Sample standard deviation is computed using Bessel's correction
@@ -111,6 +116,7 @@ public class JsAggregationOperation {
             case STD: {
                 return isNumeric(columnType);
             }
+            case MEDIAN:
             case MIN:
             case MAX: {
                 // Can only apply to Comparables - JS can't work this out, so we'll stick to known types

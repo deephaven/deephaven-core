@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.server.arrow;
 
@@ -18,6 +18,7 @@ import io.deephaven.extensions.barrage.BarrageMessageWriterImpl;
 import io.deephaven.server.session.ActionResolver;
 import io.deephaven.server.session.TicketResolver;
 import io.grpc.BindableService;
+import io.grpc.ServerInterceptor;
 
 import javax.inject.Singleton;
 import java.util.Set;
@@ -32,20 +33,14 @@ public abstract class ArrowModule {
     @IntoSet
     abstract BindableService bindBrowserFlightServiceBinding(BrowserFlightServiceGrpcBinding service);
 
+    @Binds
+    @IntoSet
+    abstract ServerInterceptor bindClientAcceptCompressionInterceptor(ClientAcceptCompressionInterceptor interceptor);
+
     @Provides
     @Singleton
     static BarrageMessageWriter.Factory bindStreamGenerator() {
         return new BarrageMessageWriterImpl.Factory();
-    }
-
-    @Provides
-    static BarrageMessageProducer.Adapter<BarrageSubscriptionRequest, BarrageSubscriptionOptions> subscriptionOptAdapter() {
-        return BarrageSubscriptionOptions::of;
-    }
-
-    @Provides
-    static BarrageMessageProducer.Adapter<BarrageSnapshotRequest, BarrageSnapshotOptions> snapshotOptAdapter() {
-        return BarrageSnapshotOptions::of;
     }
 
     @Provides

@@ -1,14 +1,18 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.extensions.barrage;
 
 import io.deephaven.configuration.Configuration;
+import io.deephaven.engine.liveness.LivenessScope;
+import io.deephaven.engine.liveness.LivenessScopeStack;
 import io.deephaven.engine.table.AttributeMap;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.impl.BlinkTableTools;
 import io.deephaven.engine.table.impl.QueryTable;
 import io.deephaven.time.DateTimeUtils;
+import io.deephaven.util.SafeCloseable;
+import io.deephaven.util.annotations.TestUseOnly;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -36,6 +40,19 @@ public class BarragePerformanceLog {
 
     private static volatile BarragePerformanceLog INSTANCE;
 
+    /**
+     * Get the singleton instance, creating it if necessary. The instance resolves its performance sinks from
+     * {@link BarrageTableLoggers#get()} when it is created, so
+     * {@link BarrageTableLoggers#set(BarrageTableLoggers.Factory)} must be called before first use for an
+     * integrator-provided factory to take effect.
+     * <p>
+     * NB: Creating the instance registers the in-memory blink tables with the update graph of the calling thread's
+     * {@link io.deephaven.engine.context.ExecutionContext}, so the first call must come from a context that has a live
+     * update graph. Callers should let the first real barrage activity create the instance rather than forcing it
+     * during startup, when no such context typically exists yet.
+     *
+     * @return the singleton {@link BarragePerformanceLog}
+     */
     public static BarragePerformanceLog getInstance() {
         BarragePerformanceLog local;
         if ((local = INSTANCE) == null) {
@@ -80,12 +97,22 @@ public class BarragePerformanceLog {
         return null;
     }
 
+    /**
+     * Manages the blink tables for the life of the process. The constructor creates the blink tables with
+     * {@code livenessScope} on top of the {@link LivenessScopeStack}, so releasing the caller's scope does not destroy
+     * the blink tables. Only {@link #resetForUnitTests()} releases {@code livenessScope}.
+     */
+    private final LivenessScope livenessScope = new LivenessScope();
+
     private final BarrageSubscriptionPerformanceLoggerImpl subImpl;
     private final BarrageSnapshotPerformanceLoggerImpl snapImpl;
 
     private BarragePerformanceLog() {
-        subImpl = new BarrageSubscriptionPerformanceLoggerImpl();
-        snapImpl = new BarrageSnapshotPerformanceLoggerImpl();
+        final BarrageTableLoggers.Factory loggerFactory = BarrageTableLoggers.get();
+        try (final SafeCloseable ignored = LivenessScopeStack.open(livenessScope, false)) {
+            subImpl = new BarrageSubscriptionPerformanceLoggerImpl(loggerFactory.subscriptionPerformanceSink());
+            snapImpl = new BarrageSnapshotPerformanceLoggerImpl(loggerFactory.snapshotPerformanceSink());
+        }
     }
 
     public QueryTable getSubscriptionTable() {
@@ -104,11 +131,7 @@ public class BarragePerformanceLog {
         return snapImpl;
     }
 
-    public interface WriteMetricsConsumer {
-        void onWrite(long bytes, long cpuNanos);
-    }
-
-    public static class SnapshotMetricsHelper implements WriteMetricsConsumer {
+    public static class SnapshotMetricsHelper implements BarrageMessageWriter.WriteMetricsConsumer {
         public final Instant requestTm = DateTimeUtils.now();
 
         public String tableId;
@@ -125,6 +148,21 @@ public class BarragePerformanceLog {
             BarragePerformanceLog.getInstance()
                     .getSnapshotLogger()
                     .log(this, writeNanos, bytesWritten);
+        }
+    }
+
+    /**
+     * Discard the singleton instance and release the liveness scope that manages the instance's blink tables. The next
+     * {@link #getInstance()} creates a new instance.
+     */
+    @TestUseOnly
+    static void resetForUnitTests() {
+        synchronized (BarragePerformanceLog.class) {
+            if (INSTANCE == null) {
+                return;
+            }
+            INSTANCE.livenessScope.release();
+            INSTANCE = null;
         }
     }
 }

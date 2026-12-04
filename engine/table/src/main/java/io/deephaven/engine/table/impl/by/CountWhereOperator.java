@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.by;
 
@@ -193,13 +193,17 @@ public class CountWhereOperator implements IterativeChunkedAggregationOperator {
         final List<CountFilter> filterList = new ArrayList<>();
         boolean forcedWhereFilter = false;
         for (int fi = 0; fi < filters.length; fi++) {
-            final WhereFilter filter = filters[fi];
+            // Asked of the filter as given, which wrappers and composed filters answer for their components: any path
+            // below would evaluate a filter with cross-row dependencies, such as i, ii, k or a column array, against
+            // the rows of a chunk rather than the source.
+            if (filters[fi].hasCrossRowDependencies()) {
+                throw new UnsupportedOperationException(
+                        "Count-where filters cannot use cross-row dependencies (virtual row variables or column arrays)");
+            }
+            final ConditionFilter conditionFilter = ConditionFilter.extractConditionFilter(filters[fi]).orElse(null);
+            final WhereFilter filter = conditionFilter != null ? conditionFilter : filters[fi];
             final CountWhereOperator.CountFilter countFilter;
-            if (!forcedWhereFilter && filter instanceof ConditionFilter) {
-                final ConditionFilter conditionFilter = (ConditionFilter) filter;
-                if (conditionFilter.hasVirtualRowVariables()) {
-                    throw new UnsupportedOperationException("AggCountWhere does not support refreshing filters");
-                }
+            if (!forcedWhereFilter && conditionFilter != null) {
                 try {
                     countFilter = new CountWhereOperator.CountFilter(
                             conditionFilter.getFilter(chunkSourceTable, RowSetFactory.empty()),
@@ -328,14 +332,10 @@ public class CountWhereOperator implements IterativeChunkedAggregationOperator {
     private void updateChunkSources(final BaseContext ctx, final boolean usePrev) {
         if (updateChunkSourceTable) {
             for (int ii = 0; ii < chunkColumnSources.length; ii++) {
-                chunkColumnSources[ii].clear();
                 final Chunk<? extends Values> chunk = usePrev
                         ? recorders[ii].getPrevValueChunk()
                         : recorders[ii].getValueChunk();
-                // ChunkColumnSource releases the chunks it acquires, so give it a copy.
-                final WritableChunk<? extends Values> tmpValues =
-                        (WritableChunk<? extends Values>) chunk.slice(0, chunk.size());
-                chunkColumnSources[ii].addChunk(tmpValues);
+                chunkColumnSources[ii].addChunk(chunk);
             }
         }
 
@@ -347,6 +347,17 @@ public class CountWhereOperator implements IterativeChunkedAggregationOperator {
                         : filters[fi].recorders[ri].getValueChunk();
                 ctx.filterChunks[fi][ri] = chunk;
             }
+        }
+    }
+
+    private void clearInputChunks(final BaseContext ctx) {
+        if (updateChunkSourceTable) {
+            for (int ii = 0; ii < chunkColumnSources.length; ii++) {
+                chunkColumnSources[ii].clear(false);
+            }
+        }
+        for (int fi = 0; fi < filters.length; fi++) {
+            Arrays.fill(ctx.filterChunks[fi], null);
         }
     }
 
@@ -363,8 +374,11 @@ public class CountWhereOperator implements IterativeChunkedAggregationOperator {
             final boolean usePrev) {
 
         updateChunkSources(ctx, usePrev);
-
-        applyFilters(ctx, chunkSize, true);
+        try {
+            applyFilters(ctx, chunkSize, true);
+        } finally {
+            clearInputChunks(ctx);
+        }
 
         // fill the destination count chunk with the number of rows that passed the filter
         for (int dest = 0; dest < startPositions.size(); dest++) {
@@ -382,8 +396,11 @@ public class CountWhereOperator implements IterativeChunkedAggregationOperator {
             final int chunkSize,
             final boolean usePrev) {
         updateChunkSources(ctx, usePrev);
-
-        return applyFilters(ctx, chunkSize, false);
+        try {
+            return applyFilters(ctx, chunkSize, false);
+        } finally {
+            clearInputChunks(ctx);
+        }
     }
 
     @Override

@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.select;
 
@@ -47,6 +47,14 @@ public abstract class AbstractRangeFilter extends WhereFilterImpl implements Exp
         this.columnName = columnName;
         this.upperInclusive = upperInclusive;
         this.lowerInclusive = lowerInclusive;
+    }
+
+    public final boolean isUpperInclusive() {
+        return upperInclusive;
+    }
+
+    public final boolean isLowerInclusive() {
+        return lowerInclusive;
     }
 
     @Override

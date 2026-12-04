@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.rowset.impl.rsp;
 
@@ -69,7 +69,7 @@ public class RspBitmapTimeDrivenTest {
                 SPLIT_SEARCH_SPACE_PIECES = 1;
                 SPLIT_SEARCH_SPACE_FIRST_PIECE = 0;
                 SPLIT_SEARCH_SPACE_LAST_PIECE = 0;
-                PER_TEST_TIME_BUDGET_MILLIS = 2 * 60 * 1000;
+                PER_TEST_TIME_BUDGET_MILLIS = 60 * 1000;
                 TEST_WORKERS = 1;
             } else {
                 // Good for manual checks.

@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.testutil;
 
@@ -81,15 +81,28 @@ public class HierarchicalTableTestTools {
                 : Math.min(rows.lastRowKey() + 1, expandedSize) - rows.firstRowKey();
         assertThat(snapshotSize).isEqualTo(expectedSnapshotSize);
 
-        final LinkedHashMap<String, ColumnSource<?>> sources = new LinkedHashMap<>(includedColumns.length);
-        for (int ci = 0; ci < includedColumns.length; ++ci) {
-            final ColumnDefinition<?> columnDefinition = includedColumns[ci];
+        final LinkedHashMap<String, ColumnDefinition<?>> dedupedColumnMap = new LinkedHashMap<>();
+        for (final ColumnDefinition<?> columnDefinition : includedColumns) {
+            String origName = columnDefinition.getName();
+            String name = origName;
+            for (int idx = 0; dedupedColumnMap.containsKey(name); idx++) {
+                name = origName + idx++;
+            }
+            dedupedColumnMap.put(name, columnDefinition.withName(name));
+        }
+        final ColumnDefinition<?>[] dedupedColumns = dedupedColumnMap.values().toArray(ColumnDefinition[]::new);
+
+        final LinkedHashMap<String, ColumnSource<?>> sources = new LinkedHashMap<>();
+        for (int ci = 0; ci < dedupedColumns.length; ++ci) {
+            final ColumnDefinition<?> columnDefinition = dedupedColumns[ci];
             // noinspection unchecked
             final WritableChunk<? extends Values> chunk = chunks[ci];
             final ChunkColumnSource<?> chunkColumnSource = ChunkColumnSource.make(
                     chunk.getChunkType(), columnDefinition.getDataType(), columnDefinition.getComponentType());
             if (snapshotSize > 0) {
                 chunkColumnSource.addChunk(chunk);
+            } else {
+                chunk.close();
             }
             final ColumnSource<?> source;
             if (columnDefinition.getDataType() == Boolean.class && chunkColumnSource.getType() == byte.class) {
@@ -106,7 +119,7 @@ public class HierarchicalTableTestTools {
 
         // noinspection resource
         return new QueryTable(
-                TableDefinition.of(includedColumns),
+                TableDefinition.of(dedupedColumns),
                 RowSetFactory.flat(snapshotSize).toTracking(),
                 sources);
     }

@@ -11,7 +11,7 @@ dependencies {
     implementation platform(libs.grpc.bom)
     implementation libs.grpc.services
 
-    implementation libs.squareup.javapoet
+    implementation libs.javapoet
 
     implementation libs.protobuf.java
 }

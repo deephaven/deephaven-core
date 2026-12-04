@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.util;
 
@@ -32,14 +32,21 @@ import io.deephaven.util.annotations.InternalUseOnly;
 import it.unimi.dsi.fastutil.longs.Long2ObjectAVLTreeMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.LongBidirectionalIterator;
+import org.apache.commons.lang3.mutable.MutableBoolean;
+import org.apache.commons.lang3.mutable.MutableObject;
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 
 import javax.annotation.OverridingMethodsMustInvokeSuper;
 import java.util.*;
 
 /**
  * Adds a Boolean column that is true if a Timestamp is within the specified window.
+ *
+ * <p>
+ * A timestamp is in the window when it is less than {@code windowNanos} before the current time, that is when it is
+ * strictly greater than the current time minus {@code windowNanos}. A timestamp exactly {@code windowNanos} before the
+ * current time is out of the window. The comparison is exact for every timestamp and window, without overflow.
+ * </p>
  */
 public class WindowCheck {
 
@@ -47,12 +54,21 @@ public class WindowCheck {
 
     /**
      * <p>
-     * Adds a Boolean column that is false when a timestamp column is older than windowNanos.
+     * Adds a Boolean column that is true when a timestamp is less than windowNanos before the current time, and false
+     * when it is windowNanos or more before the current time.
      * </p>
      *
      * <p>
-     * If the timestamp is greater than or equal to the curent time - windowNanos, then the result column is true. If
-     * the timestamp is null; the InWindow value is null.
+     * If the timestamp is strictly greater than the current time - windowNanos, then the result column is true; a
+     * timestamp exactly windowNanos before the current time is out of the window. If the timestamp is null, the
+     * InWindow value is null.
+     * </p>
+     *
+     * <p>
+     * When windowNanos is zero or positive, timestamps after the current time are in the window. A windowNanos of zero
+     * therefore marks the rows whose timestamps have not yet passed, for example options that have not expired when the
+     * timestamp is the expiration time. A negative windowNanos marks only the rows whose timestamps are more than
+     * -windowNanos after the current time.
      * </p>
      *
      * <p>
@@ -65,7 +81,8 @@ public class WindowCheck {
      *
      * @param table the input table
      * @param timestampColumn the timestamp column to monitor in table
-     * @param windowNanos how many nanoseconds in the past a timestamp can be before it is out of the window
+     * @param windowNanos the width of the window in nanoseconds: a timestamp is in the window while it is less than
+     *        this many nanoseconds before the current time
      * @param inWindowColumn the name of the new Boolean column.
      * @return a new table that contains an in-window Boolean column
      */
@@ -93,32 +110,55 @@ public class WindowCheck {
     @InternalUseOnly
     public static Pair<Table, TimeWindowListener> addTimeWindowInternal(Clock clock, QueryTable table,
             String timestampColumn, long windowNanos, String inWindowColumn, boolean addToMonitor) {
-        if (table.isRefreshing()) {
-            table.getUpdateGraph().checkInitiateSerialTableOperation();
-        }
-        final Map<String, ColumnSource<?>> resultColumns = new LinkedHashMap<>(table.getColumnSourceMap());
+        final OperationSnapshotControl snapshotControl =
+                table.createSnapshotControlIfRefreshing(OperationSnapshotControl::new);
+        final MutableObject<QueryTable> resultHolder = new MutableObject<>();
+        final MutableObject<TimeWindowListenerImpl> listenerHolder = new MutableObject<>();
+        final MutableBoolean rowsCanBeUpdatedHolder = new MutableBoolean();
 
-        final InWindowColumnSource inWindowColumnSource;
-        if (clock == null) {
-            inWindowColumnSource = new InWindowColumnSource(table, timestampColumn, windowNanos);
-        } else {
-            inWindowColumnSource =
-                    new InWindowColumnSourceWithClock(clock, table, timestampColumn, windowNanos);
-        }
-        inWindowColumnSource.init();
-        resultColumns.put(inWindowColumn, inWindowColumnSource);
+        BaseTable.initializeWithSnapshot("addTimeWindow", snapshotControl, (usePrev, beforeClockValue) -> {
+            final Map<String, ColumnSource<?>> resultColumns = new LinkedHashMap<>(table.getColumnSourceMap());
 
-        final QueryTable result = new QueryTable(table.getRowSet(), resultColumns);
-        final WindowListenerRecorder recorder = new WindowListenerRecorder(table, result);
-        final TimeWindowListenerImpl timeWindowListenerImpl =
-                new TimeWindowListenerImpl(inWindowColumn, inWindowColumnSource, recorder, table, result);
-        recorder.setMergedListener(timeWindowListenerImpl);
-        if (table.isRefreshing()) {
-            table.addUpdateListener(recorder);
-        }
-        timeWindowListenerImpl.addRowSequence(table.getRowSet(), false);
-        result.addParentReference(timeWindowListenerImpl);
-        if (addToMonitor) {
+            final InWindowColumnSource inWindowColumnSource;
+            if (clock == null) {
+                inWindowColumnSource = new InWindowColumnSource(table, timestampColumn, windowNanos);
+            } else {
+                inWindowColumnSource =
+                        new InWindowColumnSourceWithClock(clock, table, timestampColumn, windowNanos);
+            }
+            inWindowColumnSource.init();
+            resultColumns.put(inWindowColumn, inWindowColumnSource);
+
+            final QueryTable result = new QueryTable(table.getRowSet(), resultColumns);
+            final WindowListenerRecorder recorder = new WindowListenerRecorder(table, result);
+            final TimeWindowListenerImpl timeWindowListenerImpl =
+                    new TimeWindowListenerImpl(inWindowColumn, inWindowColumnSource, recorder, table, result);
+            timeWindowListenerImpl.addRowSequence(usePrev ? table.getRowSet().prev() : table.getRowSet(), false,
+                    usePrev);
+
+            // if we cannot update any rows (because everything is already outside our window),
+            // then there is no sense in having a refreshing output
+            final boolean rowsCanBeUpdated = table.isRefreshing() || !timeWindowListenerImpl.priorityQueue.isEmpty();
+            if (rowsCanBeUpdated) {
+                recorder.setMergedListener(timeWindowListenerImpl);
+                result.addParentReference(timeWindowListenerImpl);
+            }
+            if (snapshotControl != null) {
+                snapshotControl.setListenerAndResult(recorder, result);
+            } else {
+                // the window over a static table has not yet notified on any step, including the one it is created on
+                result.setLastNotificationStep(NotificationStepReceiver.NULL_NOTIFICATION_STEP);
+            }
+            resultHolder.setValue(result);
+            listenerHolder.setValue(timeWindowListenerImpl);
+            rowsCanBeUpdatedHolder.setValue(rowsCanBeUpdated);
+            return true;
+        });
+
+        final QueryTable result = resultHolder.get();
+        final TimeWindowListenerImpl timeWindowListenerImpl = listenerHolder.get();
+        if (rowsCanBeUpdatedHolder.booleanValue() && addToMonitor) {
+            // only the successful attempt's listener is monitored, so that no rejected attempt's listener runs
             result.getUpdateGraph().addSource(timeWindowListenerImpl);
         }
         return new Pair<>(result, timeWindowListenerImpl);
@@ -346,20 +386,20 @@ public class WindowCheck {
                     }
                     try (final RowSet changedTimestamps = changedTimestampRowsToAddPost.build()) {
                         if (changedTimestamps.isNonempty()) {
-                            addRowSequence(changedTimestamps, rowKeyToEntry != null);
+                            addRowSequence(changedTimestamps, rowKeyToEntry != null, false);
                         }
                     }
                 }
 
                 // now add the new timestamps
-                addRowSequence(upstream.added(), rowKeyToEntry != null);
+                addRowSequence(upstream.added(), rowKeyToEntry != null, false);
 
                 final TableUpdateImpl downstream =
                         TableUpdateImpl.copy(upstream, result.getModifiedColumnSetForUpdates());
 
-                try (final RowSet modifiedByTime = recomputeModified()) {
+                try (final WritableRowSet modifiedByTime = recomputeModified()) {
                     if (modifiedByTime.isNonempty()) {
-                        downstream.modified.writableCast().insert(modifiedByTime);
+                        downstream.modified.writableCast().subsume(modifiedByTime);
                     }
                 }
 
@@ -396,8 +436,11 @@ public class WindowCheck {
          * @param tryCombine try to combine newly added ranges with those already in the maps. For initial addition,
          *        there is nothing to combine with, so we do not spend the time on map lookups. For add-only tables, we
          *        do not maintain the rowKeyToEntry map, so cannot find adjacent ranges for combination.
+         * @param usePrev whether to read the previous timestamps of {@code rowSequence}, which must then be in previous
+         *        space; only the initial addition reads them, and it does not combine
          */
-        private void addRowSequence(RowSequence rowSequence, boolean tryCombine) {
+        private void addRowSequence(RowSequence rowSequence, boolean tryCombine, boolean usePrev) {
+            Assert.assertion(!(tryCombine && usePrev), "!(tryCombine && usePrev)");
             final int chunkSize = (int) Math.min(rowSequence.size(), 4096);
             Entry pendingEntry = null;
             long lastNanos = Long.MAX_VALUE;
@@ -408,8 +451,9 @@ public class WindowCheck {
                 while (rsit.hasMore()) {
                     final RowSequence chunkRows = rsit.getNextRowSequenceWithLength(chunkSize);
                     final LongChunk<OrderedRowKeys> rowKeys = chunkRows.asRowKeyChunk();
-                    final LongChunk<? extends Values> timestampValues =
-                            inWindowColumnSource.timeStampSource.getChunk(getContext, chunkRows).asLongChunk();
+                    final LongChunk<? extends Values> timestampValues = usePrev
+                            ? inWindowColumnSource.timeStampSource.getPrevChunk(getContext, chunkRows).asLongChunk()
+                            : inWindowColumnSource.timeStampSource.getChunk(getContext, chunkRows).asLongChunk();
                     for (int ii = 0; ii < rowKeys.size(); ++ii) {
                         final long currentRowKey = rowKeys.get(ii);
                         final long currentTimestamp = timestampValues.get(ii);
@@ -757,7 +801,7 @@ public class WindowCheck {
             notifyChanges();
         }
 
-        private RowSet recomputeModified() {
+        private WritableRowSet recomputeModified() {
             final RowSetBuilderRandom builder = RowSetFactory.builderRandom();
 
             while (true) {
@@ -901,6 +945,30 @@ public class WindowCheck {
         }
     }
 
+    /**
+     * The times an {@link InWindowColumnSource} computes its values against.
+     */
+    private static final class Times {
+        /**
+         * The time that previous values are computed against while {@link #clockStep} is the current step.
+         */
+        private final long prevTime;
+        /**
+         * The time that current values are computed against.
+         */
+        private final long currentTime;
+        /**
+         * The step on which {@link #currentTime} was captured.
+         */
+        private final long clockStep;
+
+        private Times(final long prevTime, final long currentTime, final long clockStep) {
+            this.prevTime = prevTime;
+            this.currentTime = currentTime;
+            this.clockStep = clockStep;
+        }
+    }
+
     private static class InWindowColumnSourceWithClock extends InWindowColumnSource {
         final private Clock clock;
 
@@ -921,18 +989,18 @@ public class WindowCheck {
         private final ColumnSource<Long> timeStampSource;
         private final String timeStampName;
 
-        private long prevTime = 0;
-        private long currentTime = 0;
-        private long clockStep;
-        private final long initialStep;
+        /**
+         * The times that values are computed against. They are replaced together, so that a thread reading previous
+         * values while the update graph captures a new time reads a consistent set of them.
+         */
+        private volatile Times times;
 
         InWindowColumnSource(Table table, String timestampColumn, long windowNanos) {
             super(Boolean.class);
             this.windowNanos = windowNanos;
             this.timeStampName = timestampColumn;
 
-            clockStep = updateGraph.clock().currentStep();
-            initialStep = clockStep;
+            times = new Times(0, 0, updateGraph.clock().currentStep());
 
             final ColumnSource<?> timeStampSource = table.getColumnSource(timestampColumn);
             final ColumnSource<?> reinterpreted = ReinterpretUtils.maybeConvertToPrimitive(timeStampSource);
@@ -947,11 +1015,12 @@ public class WindowCheck {
         }
 
         /**
-         * Initialize the first currentTime. Called outside the constructor, because subclasses may overload
-         * getTimeNanos().
+         * Initialize the first time, which previous values are also computed against until the update graph captures a
+         * new one. Called outside the constructor, because subclasses may overload getTimeNanos().
          */
         private void init() {
-            currentTime = getTimeNanos();
+            final long initialTime = getTimeNanos();
+            times = new Times(initialTime, initialTime, times.clockStep);
         }
 
         long getTimeNanos() {
@@ -961,7 +1030,7 @@ public class WindowCheck {
         @Override
         public Boolean get(long rowKey) {
             final long tableTimeStamp = timeStampSource.getLong(rowKey);
-            return computeInWindow(tableTimeStamp, currentTime);
+            return computeInWindow(tableTimeStamp, times.currentTime);
         }
 
         @Override
@@ -977,15 +1046,26 @@ public class WindowCheck {
             if (tableNanos == QueryConstants.NULL_LONG) {
                 return null;
             }
-            return (time - tableNanos) < windowNanos;
+            return computeInWindowUnsafe(tableNanos, time);
         }
 
+        /**
+         * Whether {@code tableNanos} is less than {@link #windowNanos} before {@code time}, exactly for every pair of
+         * longs.
+         */
         private boolean computeInWindowUnsafe(long tableNanos, long time) {
-            return (time - tableNanos) < windowNanos;
+            final long elapsed = time - tableNanos;
+            if (((time ^ tableNanos) & (time ^ elapsed)) < 0) {
+                // time - tableNanos overflowed, so the elapsed time does not fit in a long:
+                // - time >= 0: the elapsed time is above Long.MAX_VALUE, so the timestamp is outside any window
+                // - time < 0: the elapsed time is below Long.MIN_VALUE, so the timestamp is inside any window
+                return time < 0;
+            }
+            return elapsed < windowNanos;
         }
 
         private boolean computeInWindowUnsafe(long tableNanos) {
-            return computeInWindowUnsafe(tableNanos, currentTime);
+            return computeInWindowUnsafe(tableNanos, times.currentTime);
         }
 
         private boolean computeInWindowUnsafePrev(long tableNanos) {
@@ -998,9 +1078,7 @@ public class WindowCheck {
         }
 
         private void captureTime() {
-            prevTime = currentTime;
-            currentTime = getTimeNanos();
-            clockStep = updateGraph.clock().currentStep();
+            times = new Times(times.currentTime, getTimeNanos(), updateGraph.clock().currentStep());
         }
 
         @Override
@@ -1031,12 +1109,13 @@ public class WindowCheck {
                 @NotNull FillContext context,
                 @NotNull WritableChunk<? super Values> destination,
                 @NotNull RowSequence rowSequence) {
+            final long time = times.currentTime;
             final WritableObjectChunk<Boolean, ? super Values> booleanObjectChunk = destination.asWritableObjectChunk();
             final LongChunk<? extends Values> timeChunk = timeStampSource.getChunk(
                     ((InWindowFillContext) context).innerContext, rowSequence).asLongChunk();
             destination.setSize(timeChunk.size());
             for (int ii = 0; ii < timeChunk.size(); ++ii) {
-                booleanObjectChunk.set(ii, computeInWindow(timeChunk.get(ii), currentTime));
+                booleanObjectChunk.set(ii, computeInWindow(timeChunk.get(ii), time));
             }
         }
 
@@ -1056,55 +1135,10 @@ public class WindowCheck {
         }
 
         private long timeStampForPrev() {
+            final Times localTimes = times;
             final long currentStep = updateGraph.clock().currentStep();
-            return (clockStep < currentStep || clockStep == initialStep) ? currentTime : prevTime;
+            return localTimes.clockStep < currentStep ? localTimes.currentTime : localTimes.prevTime;
         }
 
-        @Override
-        public WritableRowSet match(boolean invertMatch, boolean usePrev, boolean caseInsensitive,
-                @Nullable DataIndex dataIndex, @NotNull RowSet mapper, Object... keys) {
-            final List<Object> keysList = Arrays.asList(keys);
-            final boolean includeNull = keysList.contains(null) ^ invertMatch;
-            final boolean includeTrue = keysList.contains(true) ^ invertMatch;
-            final boolean includeFalse = keysList.contains(false) ^ invertMatch;
-
-            final int getSize = (int) Math.min(4096, mapper.size());
-
-            final RowSetBuilderSequential builder = RowSetFactory.builderSequential();
-
-            try (final GetContext getContext = timeStampSource.makeGetContext(getSize);
-                    final RowSequence.Iterator rsit = mapper.getRowSequenceIterator()) {
-                while (rsit.hasMore()) {
-                    final RowSequence chunkRs = rsit.getNextRowSequenceWithLength(getSize);
-                    final LongChunk<OrderedRowKeys> rowKeys = chunkRs.asRowKeyChunk();
-                    final LongChunk<? extends Values> timeStamps;
-                    if (usePrev) {
-                        timeStamps = timeStampSource.getPrevChunk(getContext, chunkRs).asLongChunk();
-                    } else {
-                        timeStamps = timeStampSource.getChunk(getContext, chunkRs).asLongChunk();
-                    }
-                    final int chunkSize = rowKeys.size();
-                    for (int ii = 0; ii < chunkSize; ++ii) {
-                        final long rowKey = rowKeys.get(ii);
-                        final Boolean inWindow = computeInWindow(timeStamps.get(ii), currentTime);
-                        if (inWindow == null) {
-                            if (includeNull) {
-                                builder.appendKey(rowKey);
-                            }
-                        } else if (inWindow) {
-                            if (includeTrue) {
-                                builder.appendKey(rowKey);
-                            }
-                        } else {
-                            if (includeFalse) {
-                                builder.appendKey(rowKey);
-                            }
-                        }
-                    }
-                }
-            }
-
-            return builder.build();
-        }
     }
 }

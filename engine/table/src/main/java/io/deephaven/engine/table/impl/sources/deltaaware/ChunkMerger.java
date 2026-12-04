@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.sources.deltaaware;
 
@@ -64,7 +64,7 @@ class ChunkMerger<ATTR extends Any> {
                 // Get out because both (myself and my other) have keys but next smallest key is not mine
                 break;
             }
-            contiguousSize += rangeLast - rangeFirst + 1;
+            contiguousSize += (int) (rangeLast - rangeFirst + 1);
             keyOffset += 2;
         }
 

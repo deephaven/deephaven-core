@@ -1,9 +1,9 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.web.client.api;
 
-import io.deephaven.web.client.fu.JsIterator;
+import io.deephaven.web.client.fu.JsItr;
 import io.deephaven.web.shared.data.Range;
 import io.deephaven.web.shared.data.RangeSet;
 import jsinterop.annotations.JsIgnore;
@@ -17,7 +17,7 @@ import java.util.stream.StreamSupport;
 /**
  * This class allows iteration over non-contiguous indexes. In the future, this will support the EcmaScript 2015
  * Iteration protocol, but for now has one method which returns an iterator, and also supports querying the size.
- * Additionally, we may add support for creating RangeSet objects to better serve some use cases.
+ * Additionally, we may add support for creating {@code RangeSet} objects to better serve some use cases.
  */
 @JsType(namespace = "dh", name = "RangeSet")
 public class JsRangeSet {
@@ -60,12 +60,12 @@ public class JsRangeSet {
     }
 
     /**
-     * a new iterator over all indexes in this collection.
+     * A new iterator over all indexes in this collection.
      * 
      * @return Iterator of {@link LongWrapper}
      */
-    public JsIterator<LongWrapper> iterator() {
-        return new JsIterator<>(
+    public elemental2.core.JsIterator<LongWrapper, Void, Void> iterator() {
+        return JsItr.jsIterator(
                 StreamSupport.longStream(Spliterators.spliterator(range.indexIterator(), Long.MAX_VALUE, 0), false)
                         .mapToObj(LongWrapper::of)
                         .iterator());

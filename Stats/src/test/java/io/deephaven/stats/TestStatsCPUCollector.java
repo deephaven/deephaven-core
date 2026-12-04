@@ -1,14 +1,17 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.stats;
 
 import io.deephaven.base.stats.*;
-import junit.framework.TestCase;
+import org.junit.Test;
 
 import java.io.File;
 
-public class TestStatsCPUCollector extends TestCase {
+import static org.junit.Assert.*;
+
+public class TestStatsCPUCollector {
+    @Test
     public void testProcFD() {
         synchronized (Stats.class) {
             Stats.clearAll();

@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.rowset.impl;
 
@@ -9,6 +9,10 @@ import io.deephaven.engine.rowset.impl.sortedranges.SortedRanges;
 import io.deephaven.util.annotations.TestUseOnly;
 
 public class OrderedLongSetBuilderSequential extends RspBitmapBuilderSequential {
+    /**
+     * The ranges accumulated before the builder commits to an RSP. Only ever non-null while {@link #rb} and the pending
+     * container are absent, so the base class's paths that work on {@link #rb} never have it to flush.
+     */
     private SortedRanges pendingSr;
 
     private static final RowSetCounts rowSetCounts = new RowSetCounts("orderedLongSetBuilderSequential");
@@ -23,18 +27,22 @@ public class OrderedLongSetBuilderSequential extends RspBitmapBuilderSequential 
 
     @Override
     public OrderedLongSet getOrderedLongSet() {
+        checkAndMarkBuilt();
         if (pendingStart != -1) {
             if (pendingSr == null && pendingContainerKey == -1 && rb == null) {
                 final SingleRange r = SingleRange.make(pendingStart, pendingEnd);
                 rowSetCounts.sampleSingleRange(r);
+                pendingStart = -1;
                 return r;
             }
             flushPendingRange();
         }
         if (pendingSr != null) {
-            pendingSr = pendingSr.tryCompactUnsafe(4);
-            rowSetCounts.sampleSortedRanges(pendingSr);
-            return pendingSr;
+            // The result belongs to the caller, so we give up our reference to it.
+            final SortedRanges ans = pendingSr.tryCompactUnsafe(4);
+            pendingSr = null;
+            rowSetCounts.sampleSortedRanges(ans);
+            return ans;
         }
         if (pendingContainerKey != -1) {
             flushPendingContainer();
@@ -53,6 +61,7 @@ public class OrderedLongSetBuilderSequential extends RspBitmapBuilderSequential 
 
     @TestUseOnly
     public RspBitmap getRspBitmap() {
+        checkAndMarkBuilt();
         if (pendingStart != -1) {
             flushPendingRange();
         }
@@ -72,32 +81,19 @@ public class OrderedLongSetBuilderSequential extends RspBitmapBuilderSequential 
         return ans;
     }
 
+    /**
+     * Only commit to a bitmap when {@code ix} alone certainly has more ranges than a {@link SortedRanges} can hold, so
+     * that the ranges would overflow one anyway; otherwise a result that fits in SortedRanges stays one.
+     */
     @Override
-    public void appendOrderedLongSet(final long shiftAmount, final OrderedLongSet ix, final boolean acquire) {
-        if (ix.ixIsEmpty()) {
-            return;
-        }
-        if (!(ix instanceof RspBitmap) || rb == null) {
-            ix.ixForEachLongRange((final long start, final long end) -> {
-                appendRange(start + shiftAmount, end + shiftAmount);
-                return true;
-            });
-            return;
-        }
-        if (pendingStart != -1) {
-            flushPendingRange();
+    protected boolean commitToBitmapFor(final RspBitmap ix) {
+        if (!ix.hasMoreRangesThan(SortedRanges.MAX_CAPACITY)) {
+            return false;
         }
         if (pendingSr != null) {
             flushSrToRsp();
         }
-        if (pendingContainerKey != -1) {
-            flushPendingContainer();
-        }
-        if (rb.isEmpty()) {
-            rb.ixInsert(ix);
-            return;
-        }
-        rb.appendShiftedUnsafeNoWriteCheck(shiftAmount, (RspBitmap) ix, acquire);
+        return super.commitToBitmapFor(ix);
     }
 
     @Override
@@ -126,11 +122,12 @@ public class OrderedLongSetBuilderSequential extends RspBitmapBuilderSequential 
         pendingSr = ans;
     }
 
+    /**
+     * Move the accumulated {@link SortedRanges} into the RSP.
+     */
     private void flushSrToRsp() {
-        pendingSr.forEachLongRange((final long start, final long end) -> {
-            flushRangeToPendingContainer(start, end);
-            return true;
-        });
+        final SortedRanges sr = pendingSr;
         pendingSr = null;
+        appendSortedRangesSizingBlocks(sr);
     }
 }

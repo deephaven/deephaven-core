@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.parquet.table.metadata;
 
@@ -25,7 +25,7 @@ import java.util.Set;
 public abstract class DataIndexInfo {
 
     /**
-     * @return The column names
+     * @return The parquet names of the key columns
      */
     @Value.Parameter
     public abstract Set<String> columns();

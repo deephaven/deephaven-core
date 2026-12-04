@@ -4,7 +4,7 @@
 
 package io.deephaven.function;
 
-import io.deephaven.base.testing.BaseArrayTestCase;
+import org.junit.Test;
 import io.deephaven.vector.*;
 import org.apache.commons.lang3.ArrayUtils;
 
@@ -12,16 +12,19 @@ import java.math.BigDecimal;
 import java.util.Arrays;
 
 import static io.deephaven.util.QueryConstants.*;
+import static io.deephaven.base.testing.Asserts.assertEquals;
+import static org.junit.Assert.*;
 import static io.deephaven.function.Sort.*;
 
 /**
  * Test Sort.
  */
 @SuppressWarnings({"ConstantConditions", "rawtypes", "RedundantCast", "RedundantArrayCreation", "unchecked"})
-public class TestSort extends BaseArrayTestCase {
+public class TestSort {
 
     //////////////////////////// Object ////////////////////////////
 
+    @Test
     public void testObjSort() {
         final ObjectVector<ComparableExtended> comparableExtendedObjectVector = new ObjectVectorDirect<>(null, new ComparableExtended(1d), new ComparableExtended(12d), new ComparableExtended(0d)
                 , new ComparableExtended(9.4d), null, new ComparableExtended(-5.6d), new ComparableExtended(-2.3d), new ComparableExtended(-2.3d));
@@ -41,6 +44,7 @@ public class TestSort extends BaseArrayTestCase {
         assertEquals(expectedBDs, sortObj(null, null, BigDecimal.valueOf(Long.MIN_VALUE), BigDecimal.valueOf(-2395.365), BigDecimal.valueOf(2.369), BigDecimal.valueOf(26), BigDecimal.valueOf(Float.MAX_VALUE)));
     }
 
+    @Test
     public void testObjSortDescending() {
         final ObjectVector<ComparableExtended> comparableExtendedObjectVector = new ObjectVectorDirect<>(null, new ComparableExtended(1d), new ComparableExtended(12d), new ComparableExtended(0d)
                 , new ComparableExtended(9.4d), null, new ComparableExtended(-5.6d), new ComparableExtended(-2.3d), new ComparableExtended(-2.3d));
@@ -60,6 +64,7 @@ public class TestSort extends BaseArrayTestCase {
         assertEquals(expectedBDs, sortDescendingObj(BigDecimal.valueOf(Float.MAX_VALUE), BigDecimal.valueOf(26), BigDecimal.valueOf(2.369), BigDecimal.valueOf(-2395.365), BigDecimal.valueOf(Long.MIN_VALUE), null, null));
     }
 
+    @Test
     public void testObjSortExceptions() {
         //sort
         ObjectVector vectorToSort = null;
@@ -95,6 +100,7 @@ public class TestSort extends BaseArrayTestCase {
         assertTrue(ArrayUtils.isEmpty(sortedNumbers));
     }
 
+    @Test
     public void testObjSortDoubles() {
         final Comparable [] a = new Comparable[7];
         a[0] = 7.0;
@@ -114,6 +120,7 @@ public class TestSort extends BaseArrayTestCase {
         assertEquals(new Comparable[]{Double.POSITIVE_INFINITY, 7.0, Math.E, -Math.PI, Double.NEGATIVE_INFINITY, null}, new ObjectVectorDirect<>(resd).subVector(1, 7).toArray());
     }
 
+    @Test
     public void testObjRankDoubles() {
         final Comparable [] a = new Comparable[7];
         a[0] = 7.0;
@@ -132,18 +139,26 @@ public class TestSort extends BaseArrayTestCase {
     }
 
     <#list primitiveTypes as pt>
-    <#if pt.valueType.isNumber >
 
+    @Test
     public void test${pt.boxed}Sort() {
+    <#if pt.valueType.isChar>
+        final ${pt.primitive}[] ${pt.primitive}s = new ${pt.primitive}[]{1, 5, 2, 2, 96, 0, 12, ${pt.null}, ${pt.null}};
+        final ${pt.boxed}[] ${pt.boxed}s = new ${pt.boxed}[]{(${pt.primitive})1, (${pt.primitive})5, (${pt.primitive})2, (${pt.primitive})2, (${pt.primitive})96, (${pt.primitive})0, (${pt.primitive})12, (${pt.primitive})${pt.null}, (${pt.primitive})${pt.null}};
+    <#else>
         final ${pt.primitive}[] ${pt.primitive}s = new ${pt.primitive}[]{1, -5, -2, -2, 96, 0, 12, ${pt.null}, ${pt.null}};
         final ${pt.boxed}[] ${pt.boxed}s = new ${pt.boxed}[]{(${pt.primitive})1, (${pt.primitive})-5, (${pt.primitive})-2, (${pt.primitive})-2, (${pt.primitive})96, (${pt.primitive})0, (${pt.primitive})12, (${pt.primitive})${pt.null}, (${pt.primitive})${pt.null}};
-
+    </#if>
         final ${pt.primitive}[] sort = sort(new ${pt.vectorDirect}(${pt.primitive}s));
+    <#if pt.valueType.isChar>
+        final ${pt.primitive}[] expected = new ${pt.primitive}[]{${pt.null}, ${pt.null}, 0, 1, 2, 2, 5, 12, 96};
+    <#else>
         final ${pt.primitive}[] expected = new ${pt.primitive}[]{${pt.null}, ${pt.null}, -5, -2, -2, 0, 1, 12, 96};
-        assertEquals(expected, sort);
+    </#if>
 
-        assertEquals(new ${pt.primitive}[]{${pt.null}, ${pt.null}, -5, -2, -2, 0, 1, 12, 96}, sort(${pt.primitive}s));
-        assertEquals(new ${pt.primitive}[]{${pt.null}, ${pt.null}, -5, -2, -2, 0, 1, 12, 96}, sort(${pt.boxed}s));
+        assertEquals(expected, sort);
+        assertEquals(expected, sort(${pt.primitive}s));
+        assertEquals(expected, sort(${pt.boxed}s));
 
         assertNull(sort((${pt.vector})null));
         assertNull(sort((${pt.primitive}[])null));
@@ -153,14 +168,24 @@ public class TestSort extends BaseArrayTestCase {
         assertEquals(new ${pt.primitive}[]{}, sort(new ${pt.boxed}[]{}));
     }
 
+    @Test
     public void test${pt.boxed}Rank() {
+    <#if pt.valueType.isChar>
+        final ${pt.primitive}[] ${pt.primitive}s = new ${pt.primitive}[]{1, 5, 2, 2, 96, 0, 12, ${pt.null}, ${pt.null}};
+        final ${pt.boxed}[] ${pt.boxed}s = new ${pt.boxed}[]{(${pt.primitive})1, (${pt.primitive})5, (${pt.primitive})2, (${pt.primitive})2, (${pt.primitive})96, (${pt.primitive})0, (${pt.primitive})12, (${pt.primitive})${pt.null}, (${pt.primitive})${pt.null}};
+    <#else>
         final ${pt.primitive}[] ${pt.primitive}s = new ${pt.primitive}[]{1, -5, -2, -2, 96, 0, 12, ${pt.null}, ${pt.null}};
         final ${pt.boxed}[] ${pt.boxed}s = new ${pt.boxed}[]{(${pt.primitive})1, (${pt.primitive})-5, (${pt.primitive})-2, (${pt.primitive})-2, (${pt.primitive})96, (${pt.primitive})0, (${pt.primitive})12, (${pt.primitive})${pt.null}, (${pt.primitive})${pt.null}};
+    </#if>
 
-        final int[] sort = rank(new ${pt.vectorDirect}(${pt.primitive}s));
+        final int[] rank = rank(new ${pt.vectorDirect}(${pt.primitive}s));
+    <#if pt.valueType.isChar>
+        final int[] expected = new int[]{7, 8, 5, 0, 2, 3, 1, 6, 4};
+    <#else>
         final int[] expected = new int[]{7, 8, 1, 2, 3, 5, 0, 6, 4};
-        assertEquals(expected, sort);
+    </#if>
 
+        assertEquals(expected, rank);
         assertEquals(expected, rank(${pt.primitive}s));
         assertEquals(expected, rank(${pt.boxed}s));
 
@@ -172,16 +197,26 @@ public class TestSort extends BaseArrayTestCase {
         assertEquals(new int[]{}, rank(new ${pt.boxed}[]{}));
     }
 
+    @Test
     public void test${pt.boxed}SortDescending() {
+    <#if pt.valueType.isChar>
+        final ${pt.primitive}[] ${pt.primitive}s = new ${pt.primitive}[]{1, 5, 2, 2, 96, 0, 12, ${pt.null}, ${pt.null}};
+        final ${pt.boxed}[] ${pt.boxed}s = new ${pt.boxed}[]{(${pt.primitive})1, (${pt.primitive})5, (${pt.primitive})2, (${pt.primitive})2, (${pt.primitive})96, (${pt.primitive})0, (${pt.primitive})12, (${pt.primitive})${pt.null}, (${pt.primitive})${pt.null}};
+    <#else>
         final ${pt.primitive}[] ${pt.primitive}s = new ${pt.primitive}[]{1, -5, -2, -2, 96, 0, 12, ${pt.null}, ${pt.null}};
         final ${pt.boxed}[] ${pt.boxed}s = new ${pt.boxed}[]{(${pt.primitive})1, (${pt.primitive})-5, (${pt.primitive})-2, (${pt.primitive})-2, (${pt.primitive})96, (${pt.primitive})0, (${pt.primitive})12, (${pt.primitive})${pt.null}, (${pt.primitive})${pt.null}};
+    </#if>
 
         final ${pt.primitive}[] sort = sortDescending(new ${pt.vectorDirect}(${pt.primitive}s));
+    <#if pt.valueType.isChar>
+        final ${pt.primitive}[] expected = new ${pt.primitive}[]{96, 12, 5, 2, 2, 1, 0, ${pt.null}, ${pt.null}};
+    <#else>
         final ${pt.primitive}[] expected = new ${pt.primitive}[]{96, 12, 1, 0, -2, -2, -5, ${pt.null}, ${pt.null}};
-        assertEquals(expected, sort);
+    </#if>
 
-        assertEquals(new ${pt.primitive}[]{96, 12, 1, 0, -2, -2, -5, ${pt.null}, ${pt.null}}, sortDescending(${pt.primitive}s));
-        assertEquals(new ${pt.primitive}[]{96, 12, 1, 0, -2, -2, -5, ${pt.null}, ${pt.null}}, sortDescending(${pt.boxed}s));
+        assertEquals(expected, sort);
+        assertEquals(expected, sortDescending(${pt.primitive}s));
+        assertEquals(expected, sortDescending(${pt.boxed}s));
 
         assertNull(sortDescending((${pt.vector})null));
         assertNull(sortDescending((${pt.primitive}[])null));
@@ -191,14 +226,24 @@ public class TestSort extends BaseArrayTestCase {
         assertEquals(new ${pt.primitive}[]{}, sortDescending(new ${pt.boxed}[]{}));
     }
 
-    public void test${pt.boxed}rankDescending() {
+    @Test
+    public void test${pt.boxed}RankDescending() {
+    <#if pt.valueType.isChar>
+        final ${pt.primitive}[] ${pt.primitive}s = new ${pt.primitive}[]{1, 5, 2, 2, 96, 0, 12, ${pt.null}, ${pt.null}};
+        final ${pt.boxed}[] ${pt.boxed}s = new ${pt.boxed}[]{(${pt.primitive})1, (${pt.primitive})5, (${pt.primitive})2, (${pt.primitive})2, (${pt.primitive})96, (${pt.primitive})0, (${pt.primitive})12, (${pt.primitive})${pt.null}, (${pt.primitive})${pt.null}};
+    <#else>
         final ${pt.primitive}[] ${pt.primitive}s = new ${pt.primitive}[]{1, -5, -2, -2, 96, 0, 12, ${pt.null}, ${pt.null}};
         final ${pt.boxed}[] ${pt.boxed}s = new ${pt.boxed}[]{(${pt.primitive})1, (${pt.primitive})-5, (${pt.primitive})-2, (${pt.primitive})-2, (${pt.primitive})96, (${pt.primitive})0, (${pt.primitive})12, (${pt.primitive})${pt.null}, (${pt.primitive})${pt.null}};
+    </#if>
 
         final int[] sort = rankDescending(new ${pt.vectorDirect}(${pt.primitive}s));
+    <#if pt.valueType.isChar>
+        final int[] expected = new int[]{4, 6, 1, 2, 3, 0, 5, 7, 8};
+    <#else>
         final int[] expected = new int[]{4, 6, 0, 5, 2, 3, 1, 7, 8};
-        assertEquals(expected, sort);
+    </#if>
 
+        assertEquals(expected, sort);
         assertEquals(expected, rankDescending(${pt.primitive}s));
         assertEquals(expected, rankDescending(${pt.boxed}s));
 
@@ -210,6 +255,7 @@ public class TestSort extends BaseArrayTestCase {
         assertEquals(new int[]{}, rankDescending(new ${pt.boxed}[]{}));
     }
 
+    @Test
     public void test${pt.boxed}SortExceptions() {
         ${pt.vector} db${pt.boxed}Array = null;
         ${pt.primitive}[] sort = sort(db${pt.boxed}Array);
@@ -227,6 +273,7 @@ public class TestSort extends BaseArrayTestCase {
         assertTrue(ArrayUtils.isEmpty(sortArray));
     }
 
+    @Test
     public void test${pt.boxed}RankExceptions() {
         ${pt.vector} db${pt.boxed}Array = null;
         int[] sort = rank(db${pt.boxed}Array);
@@ -244,6 +291,7 @@ public class TestSort extends BaseArrayTestCase {
         assertTrue(ArrayUtils.isEmpty(sortArray));
     }
 
+    @Test
     public void test${pt.boxed}SortDescendingExceptions() {
         ${pt.vector} db${pt.boxed}Array = null;
         ${pt.primitive}[] sort = sortDescending(db${pt.boxed}Array);
@@ -261,7 +309,8 @@ public class TestSort extends BaseArrayTestCase {
         assertTrue(ArrayUtils.isEmpty(sortArray));
     }
 
-    public void test${pt.boxed}rankDescendingExceptions() {
+    @Test
+    public void test${pt.boxed}RankDescendingExceptions() {
         ${pt.vector} db${pt.boxed}Array = null;
         int[] sort = rankDescending(db${pt.boxed}Array);
         assertNull(sort);
@@ -278,6 +327,5 @@ public class TestSort extends BaseArrayTestCase {
         assertTrue(ArrayUtils.isEmpty(sortArray));
     }
 
-    </#if>
     </#list>
 }

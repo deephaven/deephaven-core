@@ -1,8 +1,9 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.server.table.ops;
 
+import com.google.protobuf.ProtocolStringList;
 import com.google.rpc.Code;
 import io.deephaven.api.ColumnName;
 import io.deephaven.api.Pair;
@@ -13,6 +14,12 @@ import io.deephaven.api.updateby.spec.WindowScale;
 import io.deephaven.auth.codegen.impl.TableServiceContextualAuthWiring;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.engine.table.Table;
+import io.deephaven.engine.table.TableDefinition;
+import io.deephaven.engine.table.impl.MatchPair;
+import io.deephaven.engine.table.impl.select.FormulaColumn;
+import io.deephaven.engine.table.impl.select.SelectColumn;
+import io.deephaven.engine.table.impl.updateby.RollingFormulaDefinitions;
+import io.deephaven.engine.validation.ColumnExpressionValidator;
 import io.deephaven.proto.backplane.grpc.*;
 import io.deephaven.proto.backplane.grpc.BatchTableRequest;
 import io.deephaven.proto.backplane.grpc.UpdateByRequest;
@@ -28,7 +35,10 @@ import javax.inject.Inject;
 import javax.inject.Singleton;
 import java.math.MathContext;
 import java.math.RoundingMode;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import static io.deephaven.proto.backplane.grpc.BadDataBehavior.BAD_DATA_BEHAVIOR_NOT_SPECIFIED;
@@ -36,10 +46,14 @@ import static io.deephaven.proto.backplane.grpc.BadDataBehavior.BAD_DATA_BEHAVIO
 @Singleton
 public final class UpdateByGrpcImpl extends GrpcTableOperation<UpdateByRequest> {
 
+    private final ColumnExpressionValidator expressionValidator;
+
     @Inject
-    public UpdateByGrpcImpl(final TableServiceContextualAuthWiring authWiring) {
+    public UpdateByGrpcImpl(final TableServiceContextualAuthWiring authWiring,
+            final ColumnExpressionValidator expressionValidator) {
         super(authWiring::checkPermissionUpdateBy, BatchTableRequest.Operation::getUpdateBy,
                 UpdateByRequest::getResultId, UpdateByRequest::getSourceId);
+        this.expressionValidator = expressionValidator;
     }
 
     public void validateRequest(final UpdateByRequest request) throws StatusRuntimeException {
@@ -70,10 +84,13 @@ public final class UpdateByGrpcImpl extends GrpcTableOperation<UpdateByRequest> 
 
         final Table parent = sourceTables.get(0).get();
         final UpdateByControl control = request.hasOptions() ? adaptOptions(request.getOptions()) : null;
+
         final List<UpdateByOperation> operations =
                 request.getOperationsList().stream().map(UpdateByGrpcImpl::adaptOperation).collect(Collectors.toList());
         final List<ColumnName> groupByColumns =
                 request.getGroupByColumnsList().stream().map(ColumnName::of).collect(Collectors.toList());
+
+        request.getOperationsList().forEach(op -> validateFormulas(op, parent, groupByColumns));
 
         if (parent.isRefreshing()) {
             return parent.getUpdateGraph().sharedLock().computeLocked(() -> control == null
@@ -186,6 +203,110 @@ public final class UpdateByGrpcImpl extends GrpcTableOperation<UpdateByRequest> 
         }
     }
 
+
+    private void validateFormulas(UpdateByRequest.UpdateByOperation operation, Table parent,
+            List<ColumnName> groupByColumns) {
+        if (operation.getTypeCase() != UpdateByRequest.UpdateByOperation.TypeCase.COLUMN) {
+            return;
+        }
+
+        final UpdateByColumn.UpdateBySpec spec = operation.getColumn().getSpec();
+        switch (spec.getTypeCase()) {
+            case TYPE_NOT_SET:
+            case SUM:
+            case MIN:
+            case MAX:
+            case PRODUCT:
+            case FILL:
+            case EMA:
+            case EMS:
+            case EM_MAX:
+            case EM_MIN:
+            case EM_STD:
+            case DELTA:
+            case ROLLING_SUM:
+            case ROLLING_GROUP:
+            case ROLLING_AVG:
+            case ROLLING_MIN:
+            case ROLLING_MAX:
+            case ROLLING_PRODUCT:
+            case ROLLING_COUNT:
+            case ROLLING_STD:
+            case ROLLING_WAVG:
+                // these types do not contain formula
+                return;
+
+            case ROLLING_FORMULA:
+                if (!spec.getRollingFormula().getParamToken().isEmpty()) {
+                    validateFormulaWithParamToken(parent, groupByColumns, spec,
+                            operation.getColumn().getMatchPairsList());
+                } else {
+                    validateFormulaNoParamToken(parent, groupByColumns, spec);
+
+                }
+                break;
+            case COUNT_WHERE:
+                expressionValidator.validateSelectFilters(spec.getCountWhere().getFiltersList().toArray(String[]::new),
+                        parent.getDefinition());
+                break;
+            case ROLLING_COUNT_WHERE:
+                expressionValidator.validateSelectFilters(
+                        spec.getRollingCountWhere().getFiltersList().toArray(String[]::new), parent.getDefinition());
+                break;
+
+            default:
+                throw new IllegalStateException("Unknown spec type for formula validation: " + spec.getTypeCase());
+        }
+    }
+
+    private void validateFormulaNoParamToken(Table parent, List<ColumnName> groupByColumns,
+            final UpdateByColumn.UpdateBySpec spec) {
+        // Validate the column the engine compiles, against the definitions it compiles it against: the group-by
+        // columns as scalars and every other column as a vector.
+        final String formulaString = spec.getRollingFormula().getFormula();
+        final SelectColumn sc = RollingFormulaDefinitions.makeMultiColumnFormulaColumn(formulaString);
+        final Set<String> groupByColumnNames =
+                groupByColumns.stream().map(ColumnName::name).collect(Collectors.toSet());
+        final TableDefinition formulaInputDefinition = TableDefinition.of(RollingFormulaDefinitions
+                .multiColumnFormulaInputDefinitions(parent.getDefinition(), groupByColumnNames).values());
+        expressionValidator.validateColumnExpressions(new SelectColumn[] {sc}, new String[] {formulaString},
+                formulaInputDefinition);
+    }
+
+    private void validateFormulaWithParamToken(Table parent, List<ColumnName> groupByColumns,
+            final UpdateByColumn.UpdateBySpec spec, final ProtocolStringList matchPairs) {
+        final RollingFormulaSpec formulaSpec = adaptRollingFormula(spec.getRollingFormula());
+        final String formula = formulaSpec.formula();
+        // noinspection deprecation
+        final String paramToken = formulaSpec.paramToken().orElseThrow();
+        final TableDefinition parentDefinition = parent.getDefinition();
+
+        final MatchPair[] inputs = RollingFormulaDefinitions.paramFormulaInputs(parentDefinition, formulaSpec,
+                MatchPair.fromPairs(matchPairs.stream().map(Pair::parse).collect(Collectors.toList())),
+                MatchPair.fromPairs(groupByColumns));
+
+        // The engine compiles the formula once per input type, with the output name of the first input of that type,
+        // against a definition that holds only the param column.
+        final Map<Class<?>, MatchPair> firstInputByType = new LinkedHashMap<>();
+        for (final MatchPair input : inputs) {
+            parentDefinition.checkHasColumn(input.rightColumn());
+            firstInputByType.putIfAbsent(parentDefinition.getColumn(input.rightColumn()).getDataType(), input);
+        }
+        firstInputByType.forEach((inputType, input) -> {
+            final FormulaColumn formulaColumn =
+                    RollingFormulaDefinitions.makeParamFormulaColumn(input.leftColumn(), formula, paramToken);
+            // Validators such as MethodNameColumnExpressionValidator re-parse the original expression and require the
+            // Column=Formula form.
+            final String expression =
+                    input.leftColumn() + "=" + RollingFormulaDefinitions.replaceParamToken(formula, paramToken);
+            final TableDefinition formulaInputDefinition =
+                    TableDefinition.of(RollingFormulaDefinitions.paramFormulaInputDefinitions(inputType).values());
+            expressionValidator.validateColumnExpressions(new SelectColumn[] {formulaColumn},
+                    new String[] {expression}, formulaInputDefinition);
+        });
+    }
+
+
     private static CumSumSpec adaptSum(@SuppressWarnings("unused") UpdateByCumulativeSum sum) {
         return CumSumSpec.of();
     }
@@ -246,10 +367,10 @@ public final class UpdateByGrpcImpl extends GrpcTableOperation<UpdateByRequest> 
 
     private static OperationControl adaptEmOptions(UpdateByEmOptions options) {
         final OperationControl.Builder builder = OperationControl.builder();
-        if (options.getOnNanValue() == BAD_DATA_BEHAVIOR_NOT_SPECIFIED) {
+        if (options.getOnNullValue() != BAD_DATA_BEHAVIOR_NOT_SPECIFIED) {
             builder.onNullValue(adaptBadDataBehavior(options.getOnNullValue()));
         }
-        if (options.getOnNanValue() == BAD_DATA_BEHAVIOR_NOT_SPECIFIED) {
+        if (options.getOnNanValue() != BAD_DATA_BEHAVIOR_NOT_SPECIFIED) {
             builder.onNanValue(adaptBadDataBehavior(options.getOnNanValue()));
         }
         if (options.hasBigValueContext()) {
@@ -330,6 +451,12 @@ public final class UpdateByGrpcImpl extends GrpcTableOperation<UpdateByRequest> 
     }
 
     private static RollingFormulaSpec adaptRollingFormula(UpdateByRollingFormula formula) {
+        if (formula.getParamToken().isEmpty()) {
+            return RollingFormulaSpec.of(
+                    adaptWindowScale(formula.getReverseWindowScale()),
+                    adaptWindowScale(formula.getForwardWindowScale()),
+                    formula.getFormula());
+        }
         return RollingFormulaSpec.of(
                 adaptWindowScale(formula.getReverseWindowScale()),
                 adaptWindowScale(formula.getForwardWindowScale()),

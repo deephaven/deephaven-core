@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.util.codec;
 
@@ -17,7 +17,7 @@ abstract class StringKeyedMapCodec<V> extends MapCodec<String, V> {
         for (final String key : input.keySet()) {
             estimate += key.length() + Integer.BYTES;
         }
-        estimate *= 1.1;
+        estimate += estimate / 10;
         estimate += Integer.BYTES + (getValueSize() * input.size());
         return estimate;
     }

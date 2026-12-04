@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.api.updateby.spec;
 
@@ -18,10 +18,8 @@ public abstract class RollingOpSpec extends UpdateBySpecBase {
     /**
      * Provide a default reverse-looking timescale
      */
-    @Value.Default
-    public WindowScale revWindowScale() {
-        return WindowScale.ofTicks(0);
-    }
+    @Value.Parameter
+    public abstract WindowScale revWindowScale();
 
     /**
      * Provide a default forward-looking timescale

@@ -1,28 +1,35 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.sources;
 
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import io.deephaven.base.verify.Assert;
+import io.deephaven.base.verify.Require;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.liveness.LivenessReferent;
 import io.deephaven.engine.rowset.*;
-import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.table.*;
 import io.deephaven.engine.table.impl.TableUpdateImpl;
 import io.deephaven.engine.table.impl.partitioned.TableTransformationColumn;
+import io.deephaven.engine.table.impl.perf.QueryPerformanceRecorder;
+import io.deephaven.engine.table.impl.select.WhereFilter;
+import io.deephaven.engine.table.impl.util.JobScheduler;
 import io.deephaven.engine.table.iterators.ChunkedObjectColumnIterator;
 import io.deephaven.engine.table.iterators.ObjectColumnIterator;
 import io.deephaven.engine.updategraph.UpdateCommitter;
 import io.deephaven.engine.table.impl.*;
 import io.deephaven.util.MultiException;
 import io.deephaven.util.SafeCloseable;
+import io.deephaven.util.SafeCloseableArray;
 import io.deephaven.util.datastructures.linked.IntrusiveDoublyLinkedNode;
 import io.deephaven.util.datastructures.linked.IntrusiveDoublyLinkedQueue;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
+import java.util.function.Consumer;
+import java.util.function.LongConsumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
@@ -31,7 +38,7 @@ import static io.deephaven.engine.rowset.RowSequence.NULL_ROW_KEY;
 import static io.deephaven.engine.table.impl.sources.UnionRedirection.checkOverflow;
 import static io.deephaven.engine.table.impl.sources.UnionRedirection.keySpaceFor;
 
-public class UnionSourceManager {
+public class UnionSourceManager implements PushdownPredicateManager {
 
     /**
      * Re-usable empty table update to simplify update processing for listeners with no recorded update.
@@ -53,6 +60,12 @@ public class UnionSourceManager {
     private final ModifiedColumnSet modifiedColumnSet;
 
     /**
+     * An inverse identity map from our result columns to the names that we know them as, for use in resolving pushdown
+     * matchers.
+     */
+    final IdentityHashMap<ColumnSource<?>, String> columnSourceToName = new IdentityHashMap<>();
+
+    /**
      * The ListenerRecorders our MergedListener depends on. The first entry is a recorder for constituent changes from
      * the parent partitioned table. Subsequent entries are for individual parent constituent tables that occupy our
      * slots. Correctness for shared use with the MergedUnionListener is delicate. MergedListener (the super class) only
@@ -60,10 +73,14 @@ public class UnionSourceManager {
      * {@link MergedUnionListener#canExecute(long)}, which is mutually-synchronized with all modification operations.
      */
     private final IntrusiveDoublyLinkedQueue<LinkedListenerRecorder> listenerRecorders;
-    private final MergedListener mergedListener;
+    private final MergedUnionListener mergedListener;
     private final ConstituentChangesListenerRecorder constituentChangesListener;
     private final UpdateCommitter<UnionSourceManager> updateCommitter;
     private final ExecutionContext executionContext;
+    /**
+     * The callsite of the merge, shared by the listeners for constituents added after construction.
+     */
+    private final String callsite;
 
     public UnionSourceManager(@NotNull final PartitionedTable partitionedTable) {
         constituentChangesPermitted = partitionedTable.constituentChangesPermitted();
@@ -87,6 +104,9 @@ public class UnionSourceManager {
                 .map(cd -> new UnionColumnSource<>(cd.getDataType(), cd.getComponentType(), this, unionRedirection,
                         new TableSourceLookup<>(cd.getName())))
                 .toArray(UnionColumnSource[]::new);
+        for (int ii = 0; ii < resultColumnSources.length; ++ii) {
+            columnSourceToName.put(resultColumnSources[ii], columnNames[ii]);
+        }
         resultTable = new QueryTable(resultRows, getColumnSources());
         modifiedColumnSet = resultTable.getModifiedColumnSetForUpdates();
 
@@ -106,12 +126,14 @@ public class UnionSourceManager {
             executionContext = ExecutionContext.newBuilder()
                     .markSystemic()
                     .build();
+            callsite = QueryPerformanceRecorder.getCallerLine();
         } else {
             listenerRecorders = null;
             mergedListener = null;
             constituentChangesListener = null;
             updateCommitter = null;
             executionContext = null;
+            callsite = null;
         }
 
         try (final Stream<Table> initialConstituents = currConstituents()) {
@@ -126,6 +148,9 @@ public class UnionSourceManager {
                     listenerRecorders.offer(constituentListener);
                 }
             });
+        }
+        if (mergedListener != null) {
+            mergedListener.logAllAncestors();
         }
         unionRedirection.initializePrev();
     }
@@ -268,6 +293,17 @@ public class UnionSourceManager {
                 return listenerRecorders.stream().allMatch(lr -> lr.satisfied(step));
             }
         }
+
+        public void logAllAncestors() {
+            synchronized (listenerRecorders) {
+                logNewAncestors(listenerRecorders);
+            }
+        }
+
+        @Override
+        public void logNewAncestors(Iterable<? extends ListenerRecorder> recorders) {
+            super.logNewAncestors(recorders);
+        }
     }
 
     private TableUpdate getAndCheckConstituentChanges() {
@@ -313,6 +349,7 @@ public class UnionSourceManager {
         private long nextModifiedKey;
         private Table nextModifiedPreviousValue;
         private ConstituentListenerRecorder nextListener;
+        private List<ConstituentListenerRecorder> addedListeners;
 
         // Slot indexes
         private int nextCurrentSlot;
@@ -352,12 +389,16 @@ public class UnionSourceManager {
             }
             removedValues = prevConstituentIter(constituentChanges.removed());
             // noinspection resource
-            addedKeys = constituentChanges.added().iterator();
-            // noinspection resource
+            final RowSet addedConstituents = constituentChanges.added();
+            addedKeys = addedConstituents.iterator();
             modifiedKeys = constituentChanges.modified().iterator();
             modifiedPreviousValues = prevConstituentIter(constituentChanges.getModifiedPreShift());
             listeners = listenerRecorders.iterator();
             Assert.eq(listeners.next(), "first listener", constituentChangesListener, "constituentChangesListener");
+
+            if (addedConstituents.isNonempty()) {
+                addedListeners = new ArrayList<>(addedConstituents.intSize());
+            }
         }
 
         private void advanceRemoved() {
@@ -485,6 +526,11 @@ public class UnionSourceManager {
                 resultRows.insert(addedToInsert);
             }
 
+            if (addedListeners != null) {
+                mergedListener.logNewAncestors(addedListeners);
+                addedListeners.clear();
+            }
+
             return new TableUpdateImpl(
                     downstreamAdded,
                     downstreamRemoved,
@@ -529,8 +575,12 @@ public class UnionSourceManager {
 
         private void processAdd(@NotNull final Table addedConstituent) {
             if (addedConstituent.isRefreshing()) {
-                final ConstituentListenerRecorder addedListener = new ConstituentListenerRecorder(addedConstituent);
+                final ConstituentListenerRecorder addedListener;
+                try (final SafeCloseable ignored = QueryPerformanceRecorder.setCallsiteWithCloseable(callsite)) {
+                    addedListener = new ConstituentListenerRecorder(addedConstituent);
+                }
                 addedConstituent.addUpdateListener(addedListener);
+                addedListeners.add(addedListener);
                 synchronized (listenerRecorders) {
                     listenerRecorders.insertBefore(addedListener, nextListener);
                 }
@@ -559,10 +609,11 @@ public class UnionSourceManager {
 
                 // Make sure we propagate any actual error on to the listeners, and advance the listener so we can
                 // continue to process the rest of the tables
-                if (nextListener.error != null) {
+                final Throwable listenerError = nextListener.error;
+                if (listenerError != null) {
                     final String referentDescription = nextListener.getParent().getDescription();
                     advanceListener();
-                    throw new ConstituentTableException(referentDescription, nextListener.error);
+                    throw new ConstituentTableException(referentDescription, listenerError);
                 }
 
                 changes = nextListener.getUpdate();
@@ -734,5 +785,269 @@ public class UnionSourceManager {
         private ColumnSource<T> sourceFromTable(@NotNull final Table table) {
             return table.getColumnSource(columnName);
         }
+    }
+
+    @Override
+    public void estimatePushdownFilterCost(
+            final WhereFilter filter,
+            final RowSet selection,
+            final boolean usePrev,
+            final io.deephaven.engine.table.impl.PushdownFilterContext context,
+            final JobScheduler jobScheduler,
+            final LongConsumer onComplete,
+            final Consumer<Exception> onError) {
+
+        // Determine the minimum cost across all tables that contain rows from `selection`
+
+        final UnionSourcePushdownFilterContext ctx = (UnionSourcePushdownFilterContext) context;
+        ctx.initialize(selection, usePrev);
+        if (ctx.matchers.isEmpty()) {
+            // No constituent that overlaps the selection can push the filter down.
+            onComplete.accept(PushdownResult.UNSUPPORTED_ACTION_COST);
+            return;
+        }
+
+        final long[] costs = new long[ctx.matchers.size()];
+        Arrays.fill(costs, PushdownResult.UNSUPPORTED_ACTION_COST);
+        final WritableRowSet[] localSelections = new WritableRowSet[ctx.matchers.size()];
+        // Close on success and failure to ensure no resource leaks.
+
+        jobScheduler.iterateParallel(
+                ExecutionContext.getContext(),
+                logOutput -> logOutput.append("UnionSourceManager#estimatePushdownFilterCost"),
+                JobScheduler.DEFAULT_CONTEXT_FACTORY,
+                0,
+                ctx.matchers.size(),
+                (localContext, idx, nec, resume) -> {
+                    final PushdownFilterMatcher matcher = ctx.matchers.get(idx);
+                    final long firstRowKey = ctx.firstRowKeys.getLong(idx);
+                    final long lastRowKey = ctx.lastRowKeys.getLong(idx);
+                    final WritableRowSet localSelection =
+                            localSelections[idx] = selection.subSetByKeyRange(firstRowKey, lastRowKey);
+                    if (localSelection.isEmpty()) {
+                        // No rows remain for this constituent, so we can skip it.
+                        resume.run();
+                        return;
+                    }
+                    // Shift to local space and delegate to the constituent matcher.
+                    localSelection.shiftInPlace(-firstRowKey);
+                    matcher.estimatePushdownFilterCost(
+                            filter, localSelection, usePrev, ctx.contexts.get(idx), jobScheduler,
+                            cost -> {
+                                costs[idx] = cost;
+                                resume.run();
+                            }, nec);
+                },
+                () -> onComplete.accept(Arrays.stream(costs).min().getAsLong()),
+                () -> SafeCloseableArray.close(localSelections),
+                e -> {
+                    SafeCloseable.closeAllDuringFailure(e, localSelections);
+                    onError.accept(e);
+                });
+    }
+
+    @Override
+    public void pushdownFilter(
+            final WhereFilter filter,
+            final RowSet selection,
+            final boolean usePrev,
+            final io.deephaven.engine.table.impl.PushdownFilterContext context,
+            final long costCeiling,
+            final JobScheduler jobScheduler,
+            final Consumer<PushdownResult> onComplete,
+            final Consumer<Exception> onError) {
+
+        final UnionSourcePushdownFilterContext ctx = (UnionSourcePushdownFilterContext) context;
+        ctx.initialize(selection, usePrev);
+        if (ctx.matchers.isEmpty()) {
+            // No constituent that overlaps the selection can push the filter down, so every row is a maybe.
+            onComplete.accept(PushdownResult.allMaybeMatch(selection));
+            return;
+        }
+
+        final WritableRowSet[] matches = new WritableRowSet[ctx.matchers.size()];
+        final WritableRowSet[] maybeMatches = new WritableRowSet[ctx.matchers.size()];
+        final WritableRowSet[] localSelections = new WritableRowSet[ctx.matchers.size()];
+        // Close on success and failure to ensure no resource leaks.
+
+        jobScheduler.iterateParallel(
+                ExecutionContext.getContext(),
+                logOutput -> logOutput.append("UnionSourceManager#pushdownFilter"),
+                JobScheduler.DEFAULT_CONTEXT_FACTORY,
+                0,
+                ctx.matchers.size(),
+                (localContext, idx, nec, resume) -> {
+                    final PushdownFilterMatcher matcher = ctx.matchers.get(idx);
+                    final long firstRowKey = ctx.firstRowKeys.getLong(idx);
+                    final long lastRowKey = ctx.lastRowKeys.getLong(idx);
+                    final WritableRowSet localSelection =
+                            localSelections[idx] = selection.subSetByKeyRange(firstRowKey, lastRowKey);
+                    if (localSelection.isEmpty()) {
+                        matches[idx] = RowSetFactory.empty();
+                        maybeMatches[idx] = RowSetFactory.empty();
+                        resume.run();
+                        return;
+                    }
+                    localSelection.shiftInPlace(-firstRowKey);
+                    matcher.pushdownFilter(
+                            filter, localSelection, usePrev, ctx.contexts.get(idx), costCeiling, jobScheduler,
+                            result -> {
+                                result.match().shiftInPlace(firstRowKey);
+                                result.maybeMatch().shiftInPlace(firstRowKey);
+
+                                matches[idx] = result.match();
+                                maybeMatches[idx] = result.maybeMatch();
+
+                                resume.run();
+                            }, nec);
+                },
+                () -> {
+                    // The per constituent results are ordered and non-overlapping, which RowSetFactory.union merges
+                    // by appending.
+                    try (final WritableRowSet match = RowSetFactory.union(matches);
+                            final WritableRowSet maybeMatch = RowSetFactory.union(maybeMatches)) {
+                        // Selected rows outside every pushdown constituent are "maybe" rows: those of constituents
+                        // that cannot push down, and of any the context did not see when it was initialized.
+                        try (final WritableRowSet uncovered = selection.minus(ctx.pushdownKeys)) {
+                            maybeMatch.subsume(uncovered);
+                        }
+                        onComplete.accept(PushdownResult.of(selection, match, maybeMatch));
+                    }
+                },
+                () -> {
+                    SafeCloseableArray.close(localSelections);
+                    SafeCloseableArray.close(matches);
+                    SafeCloseableArray.close(maybeMatches);
+                },
+                e -> {
+                    SafeCloseable.closeAllDuringFailure(e, localSelections);
+                    SafeCloseable.closeAllDuringFailure(e, matches);
+                    SafeCloseable.closeAllDuringFailure(e, maybeMatches);
+                    onError.accept(e);
+                });
+    }
+
+    /**
+     * Pushdown context for a filter over {@link UnionColumnSource union sources}. The context is initialized once, by
+     * the first {@link #estimatePushdownFilterCost estimate} or {@link #pushdownFilter pushdown} call, and caches only
+     * the constituents that overlapped that selection and support pushdown, with the key ranges they occupy. Every call
+     * derives the rows it reports from the selection it was given; selected rows outside the cached ranges are always
+     * "maybe", so a selection the context has not seen is answered correctly, if less selectively.
+     */
+    public static class UnionSourcePushdownFilterContext extends ForwardingPushdownFilterContext {
+        final UnionSourceManager manager;
+        final Map<String, String> renameMap;
+
+        boolean initialized = false;
+
+        /** Per constituent that supports pushdown: its matcher, its key range in the union, and its own context. */
+        final ArrayList<PushdownFilterMatcher> matchers = new ArrayList<>();
+        final LongArrayList firstRowKeys = new LongArrayList();
+        final LongArrayList lastRowKeys = new LongArrayList();
+        final ArrayList<io.deephaven.engine.table.impl.PushdownFilterContext> contexts = new ArrayList<>();
+
+        /** The union of the key ranges in {@link #firstRowKeys} and {@link #lastRowKeys}. */
+        final WritableRowSet pushdownKeys = RowSetFactory.empty();
+
+        public UnionSourcePushdownFilterContext(
+                @NotNull final WhereFilter filter,
+                @NotNull final List<ColumnSource<?>> columnSources,
+                @NotNull final UnionSourceManager manager) {
+            super(filter, columnSources);
+            this.manager = Require.neqNull(manager, "manager");
+
+            final List<String> filterColumns = filter.getColumns();
+            Require.eq(filterColumns.size(), "filterColumns.size()",
+                    columnSources.size(), "columnSources.size()");
+
+            final IdentityHashMap<ColumnSource<?>, String> columnSourceToName = manager.columnSourceToName;
+            renameMap = PushdownPredicateManager.computeRenameMap(columnSources, filterColumns, columnSourceToName);
+        }
+
+        /**
+         * Initialize the context with the selection and whether to use previous values. This must be called before
+         * using the context to estimate or execute a filter; a context that is never initialized can still be
+         * {@link #close() closed}.
+         *
+         * @param selection The selection of row keys to filter
+         * @param usePrev Whether to use previous values for filtering
+         */
+        public void initialize(final RowSet selection, final boolean usePrev) {
+            if (initialized) {
+                return;
+            }
+            initialized = true;
+
+            // We must identify which constituents contain rows from `selection`. Also, whether to use previous values
+            // is very important for UnionSourceManager because will likely contain refreshing constituent tables.
+
+            final RowSet rowSetToUse = usePrev ? manager.constituentRows.prev() : manager.constituentRows;
+            final int constituentCount = rowSetToUse.intSize();
+            matchers.ensureCapacity(constituentCount);
+            contexts.ensureCapacity(constituentCount);
+            firstRowKeys.ensureCapacity(constituentCount);
+            lastRowKeys.ensureCapacity(constituentCount);
+
+            // Use a 0-based slot counter for unionRedirection lookups (which are position-indexed, not
+            // row-key-indexed). Slot positions diverge from constituentRows row keys when
+            // constituentChangesPermitted and removals have created gaps in constituentRows.
+            try (final ObjectColumnIterator<Table> constituents = usePrev
+                    ? manager.prevConstituentIter(rowSetToUse)
+                    : manager.currConstituentIter(rowSetToUse)) {
+                // Slots are visited in key order, so the pushdown ranges arrive ordered and non-overlapping.
+                final RowSetBuilderSequential pushdownKeysBuilder = RowSetFactory.builderSequential();
+                int slot = 0;
+                while (constituents.hasNext()) {
+                    final Table constituent = constituents.next();
+                    final long firstKey = usePrev
+                            ? manager.unionRedirection.prevFirstRowKeyForSlot(slot)
+                            : manager.unionRedirection.currFirstRowKeyForSlot(slot);
+                    final long lastKey = usePrev
+                            ? manager.unionRedirection.prevLastRowKeyForSlot(slot)
+                            : manager.unionRedirection.currLastRowKeyForSlot(slot);
+
+                    // If there is no overlap, we can ignore this table completely.
+                    if (selection.overlapsRange(firstKey, lastKey)) {
+                        final List<ColumnSource<?>> filterSources = filter().getColumns().stream()
+                                .map(cn -> renameMap.getOrDefault(cn, cn))
+                                .map(constituent::getColumnSource).collect(Collectors.toList());
+
+                        final PushdownFilterMatcher matcher =
+                                PushdownFilterMatcher.getPushdownFilterMatcher(filter(), filterSources);
+
+                        // A constituent that cannot push the filter down is left out; pushdownFilter reports its rows.
+                        if (matcher != null) {
+                            final io.deephaven.engine.table.impl.PushdownFilterContext constituentContext =
+                                    matcher.makePushdownFilterContext(filter(), filterSources);
+                            addChildContext(constituentContext);
+                            matchers.add(matcher);
+                            contexts.add(constituentContext);
+                            firstRowKeys.add(firstKey);
+                            lastRowKeys.add(lastKey);
+                            pushdownKeysBuilder.appendRange(firstKey, lastKey);
+                        }
+                    }
+                    ++slot;
+                }
+                try (final WritableRowSet built = pushdownKeysBuilder.build()) {
+                    pushdownKeys.subsume(built);
+                }
+            }
+        }
+
+        @Override
+        public void close() {
+            // Closes pushdownKeys, then super.close() (which closes the constituent contexts) even if the first fails.
+            try (final SafeCloseable ignoredSuper = super::close) {
+                pushdownKeys.close();
+            }
+        }
+    }
+
+    @Override
+    public UnionSourcePushdownFilterContext makePushdownFilterContext(
+            final WhereFilter filter,
+            final List<ColumnSource<?>> filterSources) {
+        return new UnionSourcePushdownFilterContext(filter, filterSources, this);
     }
 }

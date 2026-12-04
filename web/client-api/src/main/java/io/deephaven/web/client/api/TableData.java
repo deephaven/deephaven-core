@@ -1,9 +1,8 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.web.client.api;
 
-import com.vertispan.tsdefs.annotations.TsTypeRef;
 import com.vertispan.tsdefs.annotations.TsUnion;
 import com.vertispan.tsdefs.annotations.TsUnionMember;
 import elemental2.core.JsArray;
@@ -34,21 +33,11 @@ public interface TableData {
     int NO_ROW_FORMAT_COLUMN = -1;
 
     /**
-     * TS type union to allow either "int" or "LongWrapper" to be passed as an argument for various methods.
+     * TS type union to allow either a number or a LongWrapper to be passed as an argument for various methods.
      */
     @TsUnion
     @JsType(name = "?", namespace = JsPackage.GLOBAL, isNative = true)
     interface RowPositionUnion {
-        @JsOverlay
-        default boolean isLongWrapper() {
-            return this instanceof LongWrapper;
-        }
-
-        @JsOverlay
-        default boolean isInt() {
-            return (Object) this instanceof Double;
-        }
-
         @JsOverlay
         @TsUnionMember
         default LongWrapper asLongWrapper() {
@@ -57,32 +46,37 @@ public interface TableData {
 
         @JsOverlay
         @TsUnionMember
-        default int asInt() {
-            return Js.asInt(this);
+        default double asDouble() {
+            return Js.asDouble(this);
+        }
+
+        /**
+         * The value as a long, for a count or position that may be 2^31 or more. A number is truncated toward zero.
+         */
+        @JsOverlay
+        default long toLong() {
+            if ((Object) this instanceof LongWrapper) {
+                return asLongWrapper().getWrapped();
+            }
+            return (long) asDouble();
         }
     }
 
     @JsProperty
     JsArray<Column> getColumns();
 
-    /**
-     * A lazily computed array of all rows available on the client.
-     */
     @JsProperty
-    JsArray<@TsTypeRef(Row.class) ? extends Row> getRows();
+    JsArray<? extends Row> getRows();
 
     /**
      * Reads a row object from the table, from which any subscribed column can be read.
      *
-     * @param index the position or key to access
-     * @return the row at the given location
+     * @param index The position or key to access.
+     * @return The row at the given location.
      */
     @JsMethod
     default Row get(RowPositionUnion index) {
-        if (index.isLongWrapper()) {
-            return get((index.asLongWrapper()).getWrapped());
-        }
-        return get(Js.coerceToInt(index));
+        return get(index.toLong());
     }
 
     @JsIgnore
@@ -94,17 +88,14 @@ public interface TableData {
     /**
      * Reads a specific cell from the table, by row key and column.
      *
-     * @param index the row in the table to get data from
-     * @param column the column to read
-     * @return the value in the table
+     * @param index The row in the table to get data from.
+     * @param column The column to read.
+     * @return The value in the table.
      */
     // TODO (deephaven-core#5927) Consider a get/fillChunk API as an efficient alternative
     @JsMethod
     default Any getData(RowPositionUnion index, Column column) {
-        if (index.isLongWrapper()) {
-            return getData(index.asLongWrapper().getWrapped(), column);
-        }
-        return getData(index.asInt(), column);
+        return getData(index.toLong(), column);
     }
 
     @JsIgnore
@@ -116,16 +107,13 @@ public interface TableData {
     /**
      * The server-specified Format to use for the cell at the given position.
      * 
-     * @param index the row to read
-     * @param column the column to read
-     * @return a Format instance with any server-specified details
+     * @param index The row to read.
+     * @param column The column to read.
+     * @return A {@link Format} instance with any server-specified details.
      */
     @JsMethod
     default Format getFormat(RowPositionUnion index, Column column) {
-        if (index.isLongWrapper()) {
-            return getFormat(index.asLongWrapper().getWrapped(), column);
-        }
-        return getFormat(index.asInt(), column);
+        return getFormat(index.toLong(), column);
     }
 
     @JsIgnore
@@ -141,12 +129,27 @@ public interface TableData {
      */
     @JsType(namespace = "dh")
     interface Row {
+        /**
+         * Returns the row key for this row.
+         */
         @JsProperty
         LongWrapper getIndex();
 
+        /**
+         * Returns the value for the given column in this row.
+         *
+         * @param column the column to read
+         * @return the value in this row for the specified column
+         */
         @JsMethod
         Any get(Column column);
 
+        /**
+         * Returns the server-specified {@link Format} for the given column in this row.
+         *
+         * @param column the column to read
+         * @return the format details for the specified column in this row
+         */
         @JsMethod
         Format getFormat(Column column);
     }

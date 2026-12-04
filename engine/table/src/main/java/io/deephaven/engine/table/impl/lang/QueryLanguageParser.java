@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.lang;
 
@@ -18,8 +18,9 @@ import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.Parameter;
 import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.comments.BlockComment;
-import com.github.javaparser.ast.comments.JavadocComment;
 import com.github.javaparser.ast.comments.LineComment;
+import com.github.javaparser.ast.comments.MarkdownComment;
+import com.github.javaparser.ast.comments.TraditionalJavadocComment;
 import com.github.javaparser.ast.expr.ArrayAccessExpr;
 import com.github.javaparser.ast.expr.ArrayCreationExpr;
 import com.github.javaparser.ast.expr.ArrayInitializerExpr;
@@ -86,8 +87,8 @@ import groovy.lang.Closure;
 import io.deephaven.base.Pair;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.configuration.Configuration;
-import io.deephaven.engine.table.impl.MatchPair;
 import io.deephaven.engine.table.impl.ShiftedColumnsFactory;
+import io.deephaven.engine.table.impl.select.ShiftedColumnDefinition;
 import io.deephaven.engine.util.PyCallableWrapper;
 import io.deephaven.engine.util.PyCallableWrapper.ColumnChunkArgument;
 import io.deephaven.engine.util.PyCallableWrapper.ConstantChunkArgument;
@@ -95,6 +96,7 @@ import io.deephaven.engine.util.PyCallableWrapperJpyImpl;
 import io.deephaven.internal.log.LoggerFactory;
 import io.deephaven.io.logger.Logger;
 import io.deephaven.time.TimeLiteralReplacedExpression;
+import io.deephaven.util.annotations.InternalUseOnly;
 import io.deephaven.util.annotations.TestUseOnly;
 import io.deephaven.util.type.TypeUtils;
 import io.deephaven.vector.ByteVector;
@@ -126,6 +128,7 @@ import java.lang.reflect.TypeVariable;
 import java.time.Instant;
 import java.util.*;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -134,8 +137,13 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
     /**
      * Verify that the source code obtained from printing the AST is the same as the source code produced by the
      * original technique of writing code to a StringBuilder while visiting nodes.
+     * <p>
+     * The verification uses JavaParser's {@link LexicalPreservingPrinter}, whose cost grows faster than quadratically
+     * with the length of long argument lists and deeply nested expressions, so it is disabled unless the
+     * {@code QueryLanguageParser.verifyAstChanges} property is set to {@code true}.
      */
-    private static final boolean VERIFY_AST_CHANGES = true;
+    private static final boolean VERIFY_AST_CHANGES =
+            Configuration.getInstance().getBooleanWithDefault("QueryLanguageParser.verifyAstChanges", false);
 
     private static final Logger log = LoggerFactory.getLogger(QueryLanguageParser.class);
     private static final String GET_ATTRIBUTE_METHOD_NAME = "getAttribute";
@@ -149,6 +157,11 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
     private final Set<String> columnVariables;
 
     private final HashSet<String> variablesUsed = new HashSet<>();
+
+    /**
+     * The set of methods called by this formula, to be used for validation.
+     */
+    private final FormulaMethodInvocations formulaMethodInvocations = new FormulaMethodInvocations();
 
     private final Map<String, Class<?>> nameLookupCache = new HashMap<>();
 
@@ -310,8 +323,8 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
         try {
             final Expression expr = JavaExpressionParser.parseExpression(expression);
             final boolean isConstantValueExpression = JavaExpressionParser.isConstantValueExpression(expr);
-            final Pair<String, Map<Long, List<MatchPair>>> formulaShiftColPair =
-                    ShiftedColumnsFactory.getShiftToColPairsMap(expr);
+            final Pair<String, Set<ShiftedColumnDefinition>> shiftedColumnDefinitions =
+                    ShiftedColumnsFactory.getShiftedColumnDefinitions(expr);
 
             WrapperNode wrapperNode = new WrapperNode(expr);
             expr.setParentNode(wrapperNode);
@@ -366,7 +379,8 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
             }
 
             result = new Result(type, printer.builder.toString(), variablesUsed, this.queryScopeVariables,
-                    isConstantValueExpression, formulaShiftColPair, timeConversionResult);
+                    isConstantValueExpression, shiftedColumnDefinitions, timeConversionResult,
+                    formulaMethodInvocations);
         } catch (Throwable e) {
             // need to catch it and make a new one because it contains unserializable variables...
             final StringBuilder exceptionMessageBuilder = new StringBuilder(1024)
@@ -527,7 +541,8 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
         return types.toArray(new Class[0]);
     }
 
-    static Class<?> binaryNumericPromotionType(Class<?> type1, Class<?> type2) {
+    @InternalUseOnly
+    public static Class<?> binaryNumericPromotionType(Class<?> type1, Class<?> type2) {
         if (type1 == double.class || type2 == double.class) {
             return double.class;
         }
@@ -563,9 +578,10 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
      * @return The class, if it exists; otherwise, {@code null}.
      */
     private Class<?> findClass(String name) {
+        ClassLoader contextClassLoader = Thread.currentThread().getContextClassLoader();
         if (name.contains(".")) { // Fully-qualified class name
             try {
-                return Class.forName(name);
+                return contextClassLoader.loadClass(name);
             } catch (ClassNotFoundException ignored) {
             }
         } else { // Simple name
@@ -595,7 +611,7 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
             // check whether 'name' is the name of a class in an imported package:
             for (Package packageImport : packageImports) {
                 try {
-                    return Class.forName(packageImport.getName() + '.' + name);
+                    return contextClassLoader.loadClass(packageImport.getName() + '.' + name);
                 } catch (ClassNotFoundException ignored) {
                 }
             }
@@ -668,7 +684,7 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
             }
         }
 
-        if (acceptableMethods.size() == 0) {
+        if (acceptableMethods.isEmpty()) {
             throw new ParserResolutionFailure("Cannot find method " + methodName + '(' + paramsTypesToString(paramTypes)
                     + ')' + (scope != null ? " in " + scope : ""));
         }
@@ -854,7 +870,7 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
             possiblyAddExecutable(acceptableConstructors, constructor, scope.getName(), paramTypes, parameterizedTypes);
         }
 
-        if (acceptableConstructors.size() == 0) {
+        if (acceptableConstructors.isEmpty()) {
             throw new ParserResolutionFailure("Cannot find constructor for " + scope.getName() + '('
                     + paramsTypesToString(paramTypes) + ')' + (scope != null ? " in " + scope : ""));
         }
@@ -1179,7 +1195,8 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
         return op.asString();
     }
 
-    static String getOperatorName(BinaryExpr.Operator op) {
+    @InternalUseOnly
+    public static String getOperatorName(BinaryExpr.Operator op) {
         switch (op) {
             case OR:
                 return "or";
@@ -1455,27 +1472,23 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
      */
     @Nullable
     private Class<?> lookupStaticImport(@NotNull final String name) {
-        return staticImportLookupCache.computeIfAbsent(name, nameForLookup -> {
-            for (final Class<?> staticImportedClass : staticImports) {
-                // We don't support static imports of individual fields/methods -- have to check among
-                // *all* members of a class.
-                try {
-                    final Field field = staticImportedClass.getField(nameForLookup);
+        if (staticImportLookupCache.isEmpty()) {
+            // Preload the cache on our first hit - our defaults ensure it can never be empty unless not loaded yet.
+            // For any given name, if we have already seen that name, don't add another item to the cache.
+            for (final Class<?> staticImport : staticImports) {
+                for (final Field field : staticImport.getFields()) {
                     if (Modifier.isStatic(field.getModifiers())) {
-                        return field.getType();
+                        staticImportLookupCache.putIfAbsent(field.getName(), field.getType());
                     }
-                } catch (NoSuchFieldException ignored) {
                 }
-
-                for (final Class<?> nestedClass : staticImportedClass.getDeclaredClasses()) {
-                    if (Modifier.isStatic(nestedClass.getModifiers())
-                            && nestedClass.getSimpleName().equals(nameForLookup)) {
-                        return nestedClass;
+                for (final Class<?> nestedClass : staticImport.getDeclaredClasses()) {
+                    if (Modifier.isStatic(nestedClass.getModifiers())) {
+                        staticImportLookupCache.putIfAbsent(nestedClass.getSimpleName(), nestedClass);
                     }
                 }
             }
-            return null;
-        });
+        }
+        return staticImportLookupCache.get(name);
     }
 
     @Override
@@ -2244,7 +2257,7 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
     public Class<?> visit(DoubleLiteralExpr n, VisitArgs printer) {
         String value = n.getValue();
         printer.append(value);
-        if (value.charAt(value.length() - 1) == 'f') {
+        if (Character.toLowerCase(value.charAt(value.length() - 1)) == 'f') {
             return float.class;
         }
 
@@ -2267,23 +2280,7 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
          * Also, note that the 'x' and 'b' for hexadecimal/binary literals are _not_ case-sensitive.
          */
 
-        // First, we need to remove underscores from the value before we can parse it.
-        final String value = origValue.chars()
-                .filter((c) -> c != '_')
-                .collect(StringBuilder::new, (sb, c) -> sb.append((char) c), StringBuilder::append)
-                .toString();
-
-        long longValue;
-        String prefix = value.length() > 2 ? value.substring(0, 2) : null;
-        if ("0x".equalsIgnoreCase(prefix)) { // hexadecimal literal
-            longValue = Long.parseLong(value.substring(2), 16);
-        } else if ("0b".equalsIgnoreCase(prefix)) { // binary literal
-            // If a literal has 32 bits, the 32nd (i.e. MSB) is *not* taken as the sign bit!
-            // This follows from the fact that Integer.parseInt(str, 2) will only parse an 'str' up to 31 chars long.
-            longValue = Long.parseLong(value.substring(2), 2);
-        } else { // regular numeric literal
-            longValue = Long.parseLong(value);
-        }
+        final long longValue = parseIntegerLiteral(origValue);
 
         if (longValue < Integer.MIN_VALUE || longValue > Integer.MAX_VALUE) {
             LongLiteralExpr newExpr = new LongLiteralExpr(origValue + 'L');
@@ -2299,9 +2296,74 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
 
     @Override
     public Class<?> visit(LongLiteralExpr n, VisitArgs printer) {
-        printer.append(n.getValue());
+        final String origValue = n.getValue();
+        // The value is not needed, so only the literal's form is checked. A hexadecimal or binary long literal is a
+        // 64-bit pattern, so 0xFFFFFFFFFFFFFFFFL is -1L, which Long.parseLong rejects as out of range.
+        integerLiteralRadix(origValue.substring(0, origValue.length() - 1));
+        printer.append(origValue);
 
         return long.class;
+    }
+
+    /**
+     * Parses an integer literal, without an {@code L} or {@code l} suffix, as the query language reads it. A literal
+     * with a {@code 0x} or {@code 0b} prefix, in either case, is hexadecimal or binary; any other literal is decimal.
+     * Underscores between digits are ignored. A hexadecimal or binary literal is read as unsigned, so
+     * {@code 0xFFFFFFFF} is 4294967295 rather than Java's {@code int} -1.
+     *
+     * @param literal the literal as written
+     * @return the value of the literal
+     * @throws UnsupportedOperationException if the literal has a leading zero, which Java reads as octal
+     * @throws NumberFormatException if the literal is malformed or its value does not fit in a {@code long}
+     */
+    public static long parseIntegerLiteral(final String literal) {
+        final int radix = integerLiteralRadix(literal);
+        final String digits = radix == 10 ? literal : literal.substring(2);
+        return Long.parseLong(digits.replace("_", ""), radix);
+    }
+
+    /** Decimal, hexadecimal and binary digits, each underscore between two digits. */
+    private static final Pattern DECIMAL_DIGITS = Pattern.compile("[0-9]+(?:_+[0-9]+)*");
+    private static final Pattern HEXADECIMAL_DIGITS = Pattern.compile("[0-9a-fA-F]+(?:_+[0-9a-fA-F]+)*");
+    private static final Pattern BINARY_DIGITS = Pattern.compile("[01]+(?:_+[01]+)*");
+
+    /**
+     * Determines the radix of an integer literal, without an {@code L} or {@code l} suffix, and checks its form: the
+     * prefix, if any, is exactly {@code 0x} or {@code 0b} in either case, and each underscore lies between two digits.
+     *
+     * @param literal the literal as written
+     * @return 16 for a hexadecimal literal, 2 for a binary literal, or 10
+     * @throws UnsupportedOperationException if the literal has a leading zero, which Java reads as octal
+     * @throws NumberFormatException if the literal is malformed
+     */
+    private static int integerLiteralRadix(final String literal) {
+        final int radix;
+        final String digits;
+        final Pattern digitsPattern;
+        if (literal.length() > 2 && literal.charAt(0) == '0'
+                && (literal.charAt(1) == 'x' || literal.charAt(1) == 'X')) {
+            radix = 16;
+            digits = literal.substring(2);
+            digitsPattern = HEXADECIMAL_DIGITS;
+        } else if (literal.length() > 2 && literal.charAt(0) == '0'
+                && (literal.charAt(1) == 'b' || literal.charAt(1) == 'B')) {
+            radix = 2;
+            digits = literal.substring(2);
+            digitsPattern = BINARY_DIGITS;
+        } else {
+            radix = 10;
+            digits = literal;
+            digitsPattern = DECIMAL_DIGITS;
+        }
+        if (!digitsPattern.matcher(digits).matches()) {
+            throw new NumberFormatException("Invalid integer literal " + literal);
+        }
+        if (radix == 10 && digits.length() > 1 && digits.charAt(0) == '0') {
+            throw new UnsupportedOperationException("Integer literal " + literal
+                    + " has a leading zero, so it would be interpreted as octal, which the query language does not"
+                    + " support; remove the leading zero for a decimal value");
+        }
+        return radix;
     }
 
     @Override
@@ -2369,6 +2431,8 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
         n.setArguments(NodeList.nodeList(convertedArgExpressions));
 
         if (isPotentialImplicitCall(methodName, method.getDeclaringClass())) {
+            // TODO: DH-20402: figure out how to handle this better
+            formulaMethodInvocations.setUsedImplicitCall();
             if (scopeType == null) { // python func call or Groovy closure call
                 /*
                  * @formatter:off
@@ -2476,6 +2540,7 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
             }
         } else { // Groovy or Java method call (or explicit python call)
             printer.append(scopePrinter);
+            formulaMethodInvocations.add(method);
 
             // Print method type arguments, if specified.
             // (The parser ignores these, but they must be printed so that the printer output matches the printed AST.)
@@ -2807,7 +2872,8 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
                     new ConstantChunkArgument(((StringLiteralExpr) expression).getValue(), String.class));
         } else if (argType == float.class) {
             pyCallableWrapper.addChunkArgument(
-                    new ConstantChunkArgument((Float.parseFloat(((DoubleLiteralExpr) expression).getValue())),
+                    new ConstantChunkArgument(
+                            Float.parseFloat(((DoubleLiteralExpr) expression).getValue().replace("_", "")),
                             float.class));
         } else if (argType == double.class) {
             pyCallableWrapper.addChunkArgument(
@@ -2849,6 +2915,7 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
         final Class<?>[][] typeArguments = getTypeArguments(expressions);
 
         final Constructor<?> constructor = getConstructor(ret, expressionTypes, typeArguments);
+        formulaMethodInvocations.add(constructor);
 
         final Class<?>[] argumentTypes = constructor.getParameterTypes();
 
@@ -3117,8 +3184,13 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
     }
 
     @Override
-    public Class<?> visit(JavadocComment n, VisitArgs printer) {
-        throw new UnsupportedOperationException("JavadocComment Operation not supported!");
+    public Class<?> visit(TraditionalJavadocComment n, VisitArgs printer) {
+        throw new UnsupportedOperationException("TraditionalJavadocComment Operation not supported!");
+    }
+
+    @Override
+    public Class<?> visit(MarkdownComment n, VisitArgs printer) {
+        throw new UnsupportedOperationException("MarkdownComment Operation not supported!");
     }
 
     @Override
@@ -3245,24 +3317,27 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
         private final HashSet<String> variablesUsed;
         private final Map<String, Object> possibleParams;
         private final boolean isConstantValueExpression;
-        private final Pair<String, Map<Long, List<MatchPair>>> formulaShiftColPair;
+        private final Pair<String, Set<ShiftedColumnDefinition>> shiftedColumnDefinitions;
         private final TimeLiteralReplacedExpression timeConversionResult;
+        private final FormulaMethodInvocations formulaMethodInvocations;
 
         Result(
-                Class<?> type,
-                String source,
-                HashSet<String> variablesUsed,
-                Map<String, Object> possibleParams,
-                boolean isConstantValueExpression,
-                Pair<String, Map<Long, List<MatchPair>>> formulaShiftColPair,
-                TimeLiteralReplacedExpression timeConversionResult) {
+                final Class<?> type,
+                final String source,
+                final HashSet<String> variablesUsed,
+                final Map<String, Object> possibleParams,
+                final boolean isConstantValueExpression,
+                final Pair<String, Set<ShiftedColumnDefinition>> shiftedColumnDefinitions,
+                final TimeLiteralReplacedExpression timeConversionResult,
+                final FormulaMethodInvocations formulaMethodInvocations) {
             this.type = Objects.requireNonNull(type, "type");
             this.source = source;
             this.variablesUsed = variablesUsed;
             this.possibleParams = possibleParams;
             this.isConstantValueExpression = isConstantValueExpression;
-            this.formulaShiftColPair = formulaShiftColPair;
+            this.shiftedColumnDefinitions = shiftedColumnDefinitions;
             this.timeConversionResult = timeConversionResult;
+            this.formulaMethodInvocations = formulaMethodInvocations;
         }
 
         public Class<?> getType() {
@@ -3285,12 +3360,16 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
             return possibleParams;
         }
 
-        public Pair<String, Map<Long, List<MatchPair>>> getFormulaShiftColPair() {
-            return formulaShiftColPair;
+        public Pair<String, Set<ShiftedColumnDefinition>> getShiftedColumnDefinitions() {
+            return shiftedColumnDefinitions;
         }
 
         public TimeLiteralReplacedExpression getTimeConversionResult() {
             return timeConversionResult;
+        }
+
+        public FormulaMethodInvocations formulaMethodInvocations() {
+            return formulaMethodInvocations;
         }
     }
 
@@ -3417,7 +3496,6 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
         @NotNull
         private final String pythonMethodName;
 
-        @NotNull
         private boolean isCasted = false;
 
         public boolean isCasted() {

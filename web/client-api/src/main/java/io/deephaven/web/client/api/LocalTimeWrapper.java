@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.web.client.api;
 
@@ -65,6 +65,24 @@ public class LocalTimeWrapper {
         this.nano = nano;
     }
 
+    /**
+     * Converts this time to an int value in the given units. The parameter matches the convention used by
+     * {@link #intCreator(int)} - 1 for seconds, 1_000 for milliseconds.
+     */
+    public int toInt(int unitsPerSecond) {
+        return (int) toLong(unitsPerSecond);
+    }
+
+    /**
+     * Converts this time to a long value in the given units. The parameter matches the convention used by
+     * {@link #longCreator(int)} - 1_000_000_000 for nanoseconds, 1_000_000 for microseconds.
+     */
+    public long toLong(int unitsPerSecond) {
+        long totalNanos = ((long) (hour * 3600 + minute * 60 + second)) * 1_000_000_000L + nano;
+        int nanoPerUnit = 1_000_000_000 / unitsPerSecond;
+        return totalNanos / nanoPerUnit;
+    }
+
     @JsMethod
     public String valueOf() {
         return toString();
@@ -97,5 +115,22 @@ public class LocalTimeWrapper {
                 + ":" + TWO_DIGIT_FORMAT.format(minute)
                 + ":" + TWO_DIGIT_FORMAT.format(second)
                 + "." + NANOS_FORMAT.format(nano);
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (!(o instanceof LocalTimeWrapper)) {
+            return false;
+        }
+        LocalTimeWrapper that = (LocalTimeWrapper) o;
+        return hour == that.hour && minute == that.minute && second == that.second && nano == that.nano;
+    }
+
+    @Override
+    public int hashCode() {
+        return ((hour * 31 + minute) * 31 + second) * 31 + nano;
     }
 }

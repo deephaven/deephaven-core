@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.sources;
 
@@ -23,8 +23,7 @@ public class UngroupedCharVectorColumnSource extends UngroupedColumnSource<Chara
     public UngroupedCharVectorColumnSource(ColumnSource<CharVector> innerSource) {
         super(Character.class);
         this.innerSource = innerSource;
-        this.isUngroupable = innerSource instanceof UngroupableColumnSource
-                && ((UngroupableColumnSource) innerSource).isUngroupable();
+        this.isUngroupable = UngroupableColumnSource.isUngroupable(innerSource);
     }
 
     @Override
@@ -33,7 +32,7 @@ public class UngroupedCharVectorColumnSource extends UngroupedColumnSource<Chara
             return null;
         }
         long segment = rowKey >> base;
-        int offset = (int) (rowKey & ((1 << base) - 1));
+        long offset = rowKey & ((1L << base) - 1);
         final Character result;
         if (isUngroupable) {
             result = (Character) ((UngroupableColumnSource) innerSource).getUngrouped(segment, offset);
@@ -54,7 +53,7 @@ public class UngroupedCharVectorColumnSource extends UngroupedColumnSource<Chara
         }
 
         long segment = rowKey >> base;
-        int offset = (int) (rowKey & ((1 << base) - 1));
+        long offset = rowKey & ((1L << base) - 1);
         if (isUngroupable) {
             return ((UngroupableColumnSource) innerSource).getUngroupedChar(segment, offset);
         }
@@ -71,7 +70,7 @@ public class UngroupedCharVectorColumnSource extends UngroupedColumnSource<Chara
         }
 
         long segment = rowKey >> getPrevBase();
-        int offset = (int) (rowKey & ((1 << getPrevBase()) - 1));
+        long offset = rowKey & ((1L << getPrevBase()) - 1);
         final Character result;
         if (isUngroupable) {
             result = (Character) ((UngroupableColumnSource) innerSource).getUngroupedPrev(segment, offset);
@@ -93,7 +92,7 @@ public class UngroupedCharVectorColumnSource extends UngroupedColumnSource<Chara
         }
 
         long segment = rowKey >> getPrevBase();
-        int offset = (int) (rowKey & ((1 << getPrevBase()) - 1));
+        long offset = rowKey & ((1L << getPrevBase()) - 1);
 
         if (isUngroupable) {
             return ((UngroupableColumnSource) innerSource).getUngroupedPrevChar(segment, offset);

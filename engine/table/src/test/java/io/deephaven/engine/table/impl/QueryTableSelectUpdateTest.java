@@ -1,14 +1,16 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl;
 
 import io.deephaven.api.*;
+import io.deephaven.api.RawString;
 import io.deephaven.api.filter.Filter;
 import io.deephaven.api.filter.FilterIn;
 import io.deephaven.api.literal.Literal;
-import io.deephaven.base.testing.BaseArrayTestCase;
+import io.deephaven.base.testing.Asserts;
 import io.deephaven.chunk.ObjectChunk;
+import io.deephaven.chunk.WritableIntChunk;
 import io.deephaven.chunk.attributes.Values;
 import io.deephaven.configuration.Configuration;
 import io.deephaven.engine.context.ExecutionContext;
@@ -21,9 +23,12 @@ import io.deephaven.engine.rowset.*;
 import io.deephaven.engine.table.*;
 import io.deephaven.engine.table.impl.select.*;
 import io.deephaven.engine.table.impl.sources.InMemoryColumnSource;
+import io.deephaven.engine.table.impl.sources.IntegerSparseArraySource;
 import io.deephaven.engine.table.impl.sources.LongSparseArraySource;
 import io.deephaven.engine.table.impl.sources.RedirectedColumnSource;
 import io.deephaven.engine.table.impl.sources.SparseArrayColumnSource;
+import io.deephaven.engine.table.impl.sources.sparse.SparseConstants;
+import io.deephaven.engine.table.impl.util.InverseWrappedRowSetRowRedirection;
 import io.deephaven.engine.table.impl.util.RuntimeMemory;
 import io.deephaven.engine.table.vectors.ColumnVectors;
 import io.deephaven.engine.testutil.*;
@@ -38,28 +43,31 @@ import io.deephaven.engine.util.TableTools;
 import io.deephaven.util.SafeCloseable;
 import io.deephaven.util.mutable.MutableInt;
 import io.deephaven.vector.LongVector;
-import junit.framework.TestCase;
+import io.deephaven.test.types.OutOfBandTest;
 import org.junit.Assert;
 import org.junit.Rule;
 import org.junit.Test;
+import org.junit.experimental.categories.Category;
 
 import java.text.DecimalFormat;
 import java.util.*;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
+import static io.deephaven.api.agg.Aggregation.AggDistinct;
 import static io.deephaven.engine.testutil.TstUtils.*;
 import static io.deephaven.engine.util.TableTools.*;
 import static io.deephaven.util.QueryConstants.NULL_INT;
 import static java.util.Collections.emptyList;
-import static org.junit.Assert.assertArrayEquals;
-import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.*;
 
 /**
  * Test QueryTable select and update operations.
  */
+@Category(OutOfBandTest.class)
 public class QueryTableSelectUpdateTest {
 
     @Rule
@@ -71,7 +79,7 @@ public class QueryTableSelectUpdateTest {
         testSelectAndUpdate(true);
     }
 
-    public void testSelectAndUpdate(boolean useRedirection) {
+    public void testSelectAndUpdate(final boolean useRedirection) {
         final boolean startSelect = QueryTable.USE_REDIRECTED_COLUMNS_FOR_SELECT;
         final boolean startUpdate = QueryTable.USE_REDIRECTED_COLUMNS_FOR_UPDATE;
 
@@ -98,7 +106,7 @@ public class QueryTableSelectUpdateTest {
                 col("x", 1, 2, 3), col("y", 'a', 'b', 'c'));
 
         TableTools.showWithRowSet(table);
-        QueryTable table2 = (QueryTable) table.select("x = x * 2", "z = y");
+        final QueryTable table2 = (QueryTable) table.select("x = x * 2", "z = y");
         TableTools.showWithRowSet(table2);
 
         assertTableEquals(TableTools.newTable(intCol("x", 2, 4, 6), charCol("z", 'a', 'b', 'c')), table2);
@@ -125,9 +133,9 @@ public class QueryTableSelectUpdateTest {
         assertTableEquals(TableTools.newTable(intCol("x", 2, 4, 6, 8, 10), charCol("z", 'a', 'b', 'c', 'd', 'e')),
                 table2);
 
-        TestCase.assertEquals(i(7, 9), base.added);
-        TestCase.assertEquals(i(), base.removed);
-        TestCase.assertEquals(i(), base.modified);
+        assertEquals(i(7, 9), base.added);
+        assertEquals(i(), base.removed);
+        assertEquals(i(), base.modified);
 
         updateGraph.runWithinUnitTestCycle(() -> {
             addToTable(table, i(7, 9), col("x", 3, 10), col("y", 'e', 'd'));
@@ -139,9 +147,9 @@ public class QueryTableSelectUpdateTest {
         assertTableEquals(TableTools.newTable(intCol("x", 2, 4, 6, 6, 20), charCol("z", 'a', 'b', 'c', 'e', 'd')),
                 table2);
 
-        TestCase.assertEquals(i(), base.added);
-        TestCase.assertEquals(i(), base.removed);
-        TestCase.assertEquals(i(7, 9), base.modified);
+        assertEquals(i(), base.added);
+        assertEquals(i(), base.removed);
+        assertEquals(i(7, 9), base.modified);
 
         updateGraph.runWithinUnitTestCycle(() -> {
             TstUtils.removeRows(table, i(2, 6, 7));
@@ -153,24 +161,24 @@ public class QueryTableSelectUpdateTest {
                 table3);
         assertTableEquals(TableTools.newTable(intCol("x", 4, 20), charCol("z", 'b', 'd')), table2);
 
-        TestCase.assertEquals(i(), base.added);
-        TestCase.assertEquals(i(2, 6, 7), base.removed);
-        TestCase.assertEquals(i(), base.modified);
+        assertEquals(i(), base.added);
+        assertEquals(i(2, 6, 7), base.removed);
+        assertEquals(i(), base.modified);
 
         updateGraph.runWithinUnitTestCycle(() -> {
             TstUtils.removeRows(table, i(9));
             addToTable(table, i(2, 4, 6), col("x", 1, 22, 3), col("y", 'a', 'x', 'c'));
             table.notifyListeners(i(2, 6), i(9), i(4));
         });
-        TestCase.assertEquals(3, table2.size());
+        assertEquals(3, table2.size());
 
         assertTableEquals(TableTools.newTable(intCol("x", 1, 22, 3), charCol("y", 'a', 'x', 'c'), intCol("q", 1, 2, 3),
                 intCol("p", 11, 12, 13)), table3);
         assertTableEquals(TableTools.newTable(intCol("x", 2, 44, 6), charCol("z", 'a', 'x', 'c')), table2);
 
-        TestCase.assertEquals(i(2, 6), base.added);
-        TestCase.assertEquals(i(9), base.removed);
-        TestCase.assertEquals(i(4), base.modified);
+        assertEquals(i(2, 6), base.added);
+        assertEquals(i(9), base.removed);
+        assertEquals(i(4), base.modified);
 
         final QueryTable table4 = (QueryTable) TableTools.emptyTable(3).select("x = i*2", "y = \"\" + x");
         assertTableEquals(TableTools.newTable(intCol("x", 0, 2, 4), stringCol("y", "0", "2", "4")), table4);
@@ -204,9 +212,9 @@ public class QueryTableSelectUpdateTest {
 
         assertTableEquals(TableTools.newTable(intCol("x", 2, 3, 4, 4, 11), charCol("y", 'a', 'b', 'c', 'e', 'd'),
                 intCol("z", 1, 2, 3, 3, 10), intCol("t", -1, 0, 1, 1, 8)), table7);
-        TestCase.assertEquals(i(), base.added);
-        TestCase.assertEquals(i(7, 9), base.modified);
-        TestCase.assertEquals(i(), base.removed);
+        assertEquals(i(), base.added);
+        assertEquals(i(7, 9), base.modified);
+        assertEquals(i(), base.removed);
 
         updateGraph.runWithinUnitTestCycle(() -> {
             TstUtils.removeRows(table6, i(2, 6, 7));
@@ -216,9 +224,9 @@ public class QueryTableSelectUpdateTest {
         assertTableEquals(
                 TableTools.newTable(intCol("x", 3, 11), charCol("y", 'b', 'd'), intCol("z", 2, 10), intCol("t", 0, 8)),
                 table7);
-        TestCase.assertEquals(i(), base.added);
-        TestCase.assertEquals(i(2, 6, 7), base.removed);
-        TestCase.assertEquals(i(), base.modified);
+        assertEquals(i(), base.added);
+        assertEquals(i(2, 6, 7), base.removed);
+        assertEquals(i(), base.modified);
 
         updateGraph.runWithinUnitTestCycle(() -> {
             TstUtils.removeRows(table6, i(9));
@@ -228,14 +236,14 @@ public class QueryTableSelectUpdateTest {
 
         assertTableEquals(TableTools.newTable(intCol("x", 2, 23, 4), charCol("y", 'a', 'x', 'c'), intCol("z", 1, 22, 3),
                 intCol("t", -1, 20, 1)), table7);
-        TestCase.assertEquals(i(2, 6), base.added);
-        TestCase.assertEquals(i(9), base.removed);
-        TestCase.assertEquals(i(4), base.modified);
+        assertEquals(i(2, 6), base.added);
+        assertEquals(i(9), base.removed);
+        assertEquals(i(4), base.modified);
     }
 
     private static int callCount = 0;
 
-    public static int callCounter(int x) {
+    public static int callCounter(final int x) {
         callCount++;
         return x * 3;
     }
@@ -254,32 +262,32 @@ public class QueryTableSelectUpdateTest {
         QueryTable table = TstUtils.testRefreshingTable(i(2, 4, 6).toTracking(), col("A", 1, 2, 3));
         table = (QueryTable) table
                 .lazyUpdate("B=" + QueryTableSelectUpdateTest.class.getCanonicalName() + ".callCounter(A)");
-        TestCase.assertEquals(3, table.size());
-        TestCase.assertEquals(0, callCount);
+        assertEquals(3, table.size());
+        assertEquals(0, callCount);
         assertArrayEquals(new int[] {3, 6, 9}, ColumnVectors.ofInt(table, "B").toArray());
-        TestCase.assertEquals(3, callCount);
+        assertEquals(3, callCount);
         assertArrayEquals(new int[] {3, 6, 9}, ColumnVectors.ofInt(table, "B").toArray());
-        TestCase.assertEquals(3, callCount);
+        assertEquals(3, callCount);
 
         callCount = 0;
         QueryTable table2 = TstUtils.testRefreshingTable(i(2, 4, 6, 8, 10, 12).toTracking(),
                 col("A", 1, 2, 3, 2, 3, 1));
         table2 = (QueryTable) table2
                 .lazyUpdate("B=" + QueryTableSelectUpdateTest.class.getCanonicalName() + ".callCounter(A)");
-        TestCase.assertEquals(6, table2.size());
-        TestCase.assertEquals(0, callCount);
+        assertEquals(6, table2.size());
+        assertEquals(0, callCount);
         assertArrayEquals(new int[] {3, 6, 9, 6, 9, 3}, ColumnVectors.ofInt(table2, "B").toArray());
-        TestCase.assertEquals(3, callCount);
+        assertEquals(3, callCount);
         assertArrayEquals(new int[] {3, 6, 9, 6, 9, 3}, ColumnVectors.ofInt(table2, "B").toArray());
-        TestCase.assertEquals(3, callCount);
-        TestCase.assertEquals(3, table2.getColumnSource("B").getInt(2));
-        TestCase.assertEquals(3, table2.getColumnSource("B").get(2));
-        TestCase.assertEquals(3, table2.getColumnSource("B").getPrevInt(2));
-        TestCase.assertEquals(3, table2.getColumnSource("B").getPrev(2));
+        assertEquals(3, callCount);
+        assertEquals(3, table2.getColumnSource("B").getInt(2));
+        assertEquals(3, table2.getColumnSource("B").get(2));
+        assertEquals(3, table2.getColumnSource("B").getPrevInt(2));
+        assertEquals(3, table2.getColumnSource("B").getPrev(2));
     }
 
-    private EvalNugget partialEvalNuggetFrom(Table sourceTable, boolean indexPositionChangesAllowed,
-            Supplier<Table> makeTable) {
+    private EvalNugget partialEvalNuggetFrom(final Table sourceTable, final boolean indexPositionChangesAllowed,
+            final Supplier<Table> makeTable) {
         return new PartialEvalNugget(sourceTable, indexPositionChangesAllowed) {
             @Override
             protected Table e() {
@@ -299,14 +307,14 @@ public class QueryTableSelectUpdateTest {
             Throwable exception = null;
 
             @Override
-            public void onUpdate(RowSet added, RowSet removed, RowSet modified) {
+            public void onUpdate(final RowSet added, final RowSet removed, final RowSet modified) {
                 this.added = added.copy();
                 this.removed = removed.copy();
                 this.modified = modified.copy();
             }
 
             @Override
-            public void onFailureInternal(Throwable originalException, Entry sourceEntry) {
+            public void onFailureInternal(final Throwable originalException, final Entry sourceEntry) {
                 exception = originalException;
             }
 
@@ -330,7 +338,7 @@ public class QueryTableSelectUpdateTest {
         private final Table sourceTable;
         private final boolean indexPositionChangesAllowed;
 
-        PartialEvalNugget(Table sourceTable, boolean indexPositionChangesAllowed) {
+        PartialEvalNugget(final Table sourceTable, final boolean indexPositionChangesAllowed) {
             this.sourceTable = sourceTable;
             listener1 = new UpdateListener();
             sourceTable.addUpdateListener(listener1);
@@ -350,7 +358,7 @@ public class QueryTableSelectUpdateTest {
                 return;
             }
 
-            Table recomputedValue = e();
+            final Table recomputedValue = e();
             if (RefreshingTableTestCase.printTableUpdates) {
                 try {
                     System.out.println("Recomputed Value:");
@@ -362,15 +370,15 @@ public class QueryTableSelectUpdateTest {
                 }
             }
 
-            List<String> issues = new ArrayList<>();
-            StringBuilder result = new StringBuilder();
+            final List<String> issues = new ArrayList<>();
+            final StringBuilder result = new StringBuilder();
             if (originalValue.size() != recomputedValue.size()) {
                 issues.add("Result table has size " + originalValue.size() + " vs. expected " + recomputedValue.size());
             }
 
             if (indexPositionChangesAllowed) {
                 // we should make sure that our added + removed is equal to the source added + removed size
-                long sourceSizeChange = listener1.added.size() - listener1.removed.size();
+                final long sourceSizeChange = listener1.added.size() - listener1.removed.size();
                 long resultSizeChange = 0;
                 // if the update was determined to be irrelevant, listener2 may not receive any event
                 if (listener2.added != null && listener2.removed != null) {
@@ -381,13 +389,13 @@ public class QueryTableSelectUpdateTest {
                             + resultSizeChange);
                 }
             } else {
-                RowSet sourceAddedPositions = sourceTable.getRowSet().invert(listener1.added);
-                RowSet sourceRemovedPositions = sourceTable.getRowSet().copyPrev().invert(listener1.removed);
-                RowSet sourceModifiedPositions = sourceTable.getRowSet().invert(listener1.modified);
+                final RowSet sourceAddedPositions = sourceTable.getRowSet().invert(listener1.added);
+                final RowSet sourceRemovedPositions = sourceTable.getRowSet().copyPrev().invert(listener1.removed);
+                final RowSet sourceModifiedPositions = sourceTable.getRowSet().invert(listener1.modified);
 
-                RowSet resultAddedPositions = originalValue.getRowSet().invert(listener2.added);
-                RowSet resultRemovedPositions = originalValue.getRowSet().copyPrev().invert(listener2.removed);
-                RowSet resultModifiedPositions = originalValue.getRowSet().invert(listener2.modified);
+                final RowSet resultAddedPositions = originalValue.getRowSet().invert(listener2.added);
+                final RowSet resultRemovedPositions = originalValue.getRowSet().copyPrev().invert(listener2.removed);
+                final RowSet resultModifiedPositions = originalValue.getRowSet().invert(listener2.modified);
 
                 if (!sourceAddedPositions.equals(resultAddedPositions)) {
                     issues.add("Source Positions Added, " + sourceAddedPositions
@@ -403,9 +411,9 @@ public class QueryTableSelectUpdateTest {
                 }
             }
 
-            WritableRowSet rowSetToCheck = listener1.added.copy();
+            final WritableRowSet rowSetToCheck = listener1.added.copy();
             rowSetToCheck.insert(listener1.modified);
-            RowSet checkInvert = sourceTable.getRowSet().invert(rowSetToCheck);
+            final RowSet checkInvert = sourceTable.getRowSet().invert(rowSetToCheck);
 
             if (RefreshingTableTestCase.printTableUpdates) {
                 System.out.println("Positions to validate: " + checkInvert);
@@ -421,22 +429,23 @@ public class QueryTableSelectUpdateTest {
                 TableTools.showWithRowSet(recomputedValue.getSubTable(recomputedBuilder.build().toTracking()));
             }
 
-            Map<String, ? extends ColumnSource<?>> originalColumns = originalValue.getColumnSourceMap();
-            Map<String, ? extends ColumnSource<?>> recomputedColumns = recomputedValue.getColumnSourceMap();
+            final Map<String, ? extends ColumnSource<?>> originalColumns = originalValue.getColumnSourceMap();
+            final Map<String, ? extends ColumnSource<?>> recomputedColumns = recomputedValue.getColumnSourceMap();
 
-            for (Map.Entry<String, ? extends ColumnSource<?>> stringColumnSourceEntry : recomputedColumns.entrySet()) {
-                String columnName = stringColumnSourceEntry.getKey();
-                ColumnSource<?> originalColumnSource = originalColumns.get(columnName);
-                ColumnSource<?> recomputedColumn = stringColumnSourceEntry.getValue();
+            for (final Map.Entry<String, ? extends ColumnSource<?>> stringColumnSourceEntry : recomputedColumns
+                    .entrySet()) {
+                final String columnName = stringColumnSourceEntry.getKey();
+                final ColumnSource<?> originalColumnSource = originalColumns.get(columnName);
+                final ColumnSource<?> recomputedColumn = stringColumnSourceEntry.getValue();
 
-                for (RowSet.Iterator iterator = checkInvert.iterator(); iterator.hasNext();) {
-                    int position = (int) iterator.nextLong();
-                    long originalKey = originalValue.getRowSet().get(position);
-                    long recomputedKey = recomputedValue.getRowSet().get(position);
+                for (final RowSet.Iterator iterator = checkInvert.iterator(); iterator.hasNext();) {
+                    final int position = (int) iterator.nextLong();
+                    final long originalKey = originalValue.getRowSet().get(position);
+                    final long recomputedKey = recomputedValue.getRowSet().get(position);
 
-                    Object original = originalColumnSource.get(originalKey);
-                    Object recomputed = recomputedColumn.get(recomputedKey);
-                    if (original != recomputed && (original == null || !original.equals(recomputed))) {
+                    final Object original = originalColumnSource.get(originalKey);
+                    final Object recomputed = recomputedColumn.get(recomputedKey);
+                    if (!Objects.equals(original, recomputed)) {
                         issues.add("Mismatch at position " + position + "column " + columnName + ": " + original
                                 + " != " + recomputed);
                     }
@@ -445,7 +454,7 @@ public class QueryTableSelectUpdateTest {
 
 
             int count = 0;
-            for (String issue : issues) {
+            for (final String issue : issues) {
                 if (count > maxDiffLines) {
                     result.append("... and ").append(issues.size() - count).append(" more issues");
                 }
@@ -553,6 +562,7 @@ public class QueryTableSelectUpdateTest {
             final ColumnSource<?> select1Column = select1.getColumnSource("Sentinel");
             final ColumnSource<?> selectFlatColumn = selectFlat.getColumnSource("Sentinel");
             Assert.assertTrue(select1Column instanceof RedirectedColumnSource);
+            Assert.assertFalse(select1Column.isImmutable());
             Assert.assertTrue(selectFlatColumn instanceof SparseArrayColumnSource);
         } finally {
             QueryTable.USE_REDIRECTED_COLUMNS_FOR_SELECT = startSelect;
@@ -572,7 +582,7 @@ public class QueryTableSelectUpdateTest {
         }
     }
 
-    private void testUpdateIncremental(int seed, boolean useRedirection) {
+    private void testUpdateIncremental(final int seed, final boolean useRedirection) {
         final boolean startSelect = QueryTable.USE_REDIRECTED_COLUMNS_FOR_SELECT;
         final boolean startUpdate = QueryTable.USE_REDIRECTED_COLUMNS_FOR_UPDATE;
 
@@ -588,7 +598,7 @@ public class QueryTableSelectUpdateTest {
         }
     }
 
-    private void testUpdateIncremental(final int seed, MutableInt numSteps) {
+    private void testUpdateIncremental(final int seed, final MutableInt numSteps) {
         final Random random = new Random(seed);
         final ColumnInfo<?, ?>[] columnInfo;
         final int size = 25;
@@ -683,10 +693,7 @@ public class QueryTableSelectUpdateTest {
     public void testUpdateIncrementalRandomized() {
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         updateGraph.resetForUnitTests(false, true, 0, 4, 2, 1);
-        final boolean old = QueryTable.FORCE_PARALLEL_SELECT_AND_UPDATE;
-        try {
-            QueryTable.FORCE_PARALLEL_SELECT_AND_UPDATE = true;
-
+        try (final SafeCloseable ignored0 = new ForcedParallelSelect()) {
             for (int seed = 0; seed < 5; ++seed) {
                 System.out.println("Seed: " + seed);
                 try (final SafeCloseable ignored = LivenessScopeStack.open()) {
@@ -696,8 +703,6 @@ public class QueryTableSelectUpdateTest {
                     testUpdateIncrementalRandomized(seed, true, 25);
                 }
             }
-        } finally {
-            QueryTable.FORCE_PARALLEL_SELECT_AND_UPDATE = old;
         }
     }
 
@@ -706,22 +711,17 @@ public class QueryTableSelectUpdateTest {
         // this test has large enough size that we will have individual column updates spread across threads
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         updateGraph.resetForUnitTests(false, true, 0, 4, 2, 1);
-        final boolean old = QueryTable.FORCE_PARALLEL_SELECT_AND_UPDATE;
-        try {
-            QueryTable.FORCE_PARALLEL_SELECT_AND_UPDATE = true;
-
+        try (final SafeCloseable ignored0 = new ForcedParallelSelect()) {
             for (int seed = 0; seed < 1; ++seed) {
                 System.out.println("Seed: " + seed);
                 try (final SafeCloseable ignored = LivenessScopeStack.open()) {
                     testUpdateIncrementalRandomized(seed, false, 4096);
                 }
             }
-        } finally {
-            QueryTable.FORCE_PARALLEL_SELECT_AND_UPDATE = old;
         }
     }
 
-    private void testUpdateIncrementalRandomized(int seed, boolean useRedirection, int size) {
+    private void testUpdateIncrementalRandomized(final int seed, final boolean useRedirection, final int size) {
         final boolean startSelect = QueryTable.USE_REDIRECTED_COLUMNS_FOR_SELECT;
         final boolean startUpdate = QueryTable.USE_REDIRECTED_COLUMNS_FOR_UPDATE;
 
@@ -735,7 +735,7 @@ public class QueryTableSelectUpdateTest {
         }
     }
 
-    private void testUpdateIncrementalRandomized(final int seed, MutableInt numSteps, int size) {
+    private void testUpdateIncrementalRandomized(final int seed, final MutableInt numSteps, final int size) {
         final Random random = new Random(seed);
         final ColumnInfo<?, ?>[] columnInfo;
         final QueryTable queryTable = getTable(size, random,
@@ -760,17 +760,84 @@ public class QueryTableSelectUpdateTest {
     }
 
     @Test
+    public void testAppendOnlySparseIncremental() {
+        for (int seed = 0; seed < 3; ++seed) {
+            try (final SafeCloseable ignored = LivenessScopeStack.open()) {
+                testAppendOnlySparseIncremental(seed);
+            }
+        }
+    }
+
+    @Test
+    public void testAppendOnlySparseIncrementalParallel() {
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.resetForUnitTests(false, true, 0, 4, 2, 1);
+        // spread the adds of each column across several jobs
+        try (final SafeCloseable ignored0 = new ForcedParallelSelect(4)) {
+            for (int seed = 0; seed < 3; ++seed) {
+                try (final SafeCloseable ignored = LivenessScopeStack.open()) {
+                    testAppendOnlySparseIncremental(seed);
+                }
+            }
+        }
+    }
+
+    private void testAppendOnlySparseIncremental(final int seed) {
+        final Random random = new Random(seed);
+        final int size = 100;
+        final ColumnInfo<?, ?>[] columnInfo;
+        final QueryTable queryTable = getTable(size, random,
+                columnInfo = initColumnInfos(new String[] {"Sym", "intCol", "doubleCol"},
+                        new SetGenerator<>("a", "b", "c", "d", "e"),
+                        new IntGenerator(10, 100),
+                        new SetGenerator<>(10.1, 20.1, 30.1)));
+        queryTable.setAttribute(Table.APPEND_ONLY_TABLE_ATTRIBUTE, true);
+        final QueryTable sparse = (QueryTable) queryTable.where("intCol % 3 != 0");
+        Assert.assertTrue(sparse.isAppendOnly());
+        Assert.assertFalse(sparse.isFlat());
+
+        final Table updated = sparse.update("X = intCol * 2", "Y = X + doubleCol", "S = Sym + X");
+        Assert.assertTrue(sparse.select("X = intCol * 2").isFlat());
+        final ColumnSource<?> xSource = updated.getColumnSource("X");
+        Assert.assertTrue(xSource instanceof RedirectedColumnSource);
+        Assert.assertTrue(((RedirectedColumnSource<?>) xSource)
+                .getRowRedirection() instanceof InverseWrappedRowSetRowRedirection);
+
+        final EvalNuggetInterface[] en = new EvalNuggetInterface[] {
+                EvalNugget.from(() -> sparse.update("X = intCol * 2", "Y = X + doubleCol", "S = Sym + X")),
+                EvalNugget.from(() -> sparse.select("Sym", "X = intCol * doubleCol", "UC = Sym.toUpperCase()",
+                        "Concat = UC + X")),
+                EvalNugget.from(
+                        () -> sparse.update("Time = DateTimeUtils.epochNanosToInstant(0) + intCol * MINUTE")),
+                EvalNugget.from(() -> sparse.update("X = intCol", "PX = X_[i - 1]")),
+                new TableComparator(updated,
+                        sparse.flatten().update("X = intCol * 2", "Y = X + doubleCol", "S = Sym + X")),
+                new UpdateValidatorNugget(updated),
+                new TableComparator(sparse.select("X = intCol * 2", "Y = X + ii", "S = Sym + X"),
+                        sparse.flatten().select("X = intCol * 2", "Y = X + ii", "S = Sym + X")),
+                new UpdateValidatorNugget(sparse.select("X = intCol * 2", "Y = X + ii", "S = Sym + X")),
+        };
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        for (int step = 0; step < 50; ++step) {
+            updateGraph.runWithinUnitTestCycle(
+                    () -> GenerateTableUpdates.generateAppends(size, random, queryTable, columnInfo));
+            TstUtils.validate("step " + step, en);
+        }
+    }
+
+    @Test
     public void testUpdateIncrementalWithI() {
-        Random random = new Random(0);
-        ColumnInfo<?, ?>[] columnInfo;
-        int size = 50;
+        final Random random = new Random(0);
+        final ColumnInfo<?, ?>[] columnInfo;
+        final int size = 50;
         final QueryTable queryTable = getTable(size, random,
                 columnInfo = initColumnInfos(new String[] {"Sym", "intCol", "doubleCol"},
                         new SetGenerator<>("a", "b", "c", "d", "e"),
                         new IntGenerator(10, 100),
                         new SetGenerator<>(10.1, 20.1, 30.1)));
 
-        EvalNuggetInterface[] en = new TableComparator[] {
+        final EvalNuggetInterface[] en = new TableComparator[] {
                 new TableComparator(queryTable.update("CI=i"), queryTable.update("CI=i")),
                 new TableComparator(queryTable.update("CK=k"), queryTable.update("CK=k")),
                 new TableComparator(queryTable.update("CI=i", "CK=k"), queryTable.update("CI=i").update("CK=k")),
@@ -787,13 +854,13 @@ public class QueryTableSelectUpdateTest {
 
     @Test
     public void testUpdateEmptyTable() {
-        QueryTable table = TstUtils.testRefreshingTable(i().toTracking());
-        QueryTable table2 = (QueryTable) table.update("x = i*3", "y = \"\" + k");
-        ListenerWithGlobals listener = base.newListenerWithGlobals(table2);
+        final QueryTable table = TstUtils.testRefreshingTable(i().toTracking());
+        final QueryTable table2 = (QueryTable) table.update("x = i*3", "y = \"\" + k");
+        final ListenerWithGlobals listener = base.newListenerWithGlobals(table2);
         table2.addUpdateListener(listener);
 
-        TestCase.assertEquals(0, table.size());
-        TestCase.assertEquals(0, table2.size());
+        assertEquals(0, table.size());
+        assertEquals(0, table2.size());
 
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         updateGraph.runWithinUnitTestCycle(() -> {
@@ -803,14 +870,14 @@ public class QueryTableSelectUpdateTest {
         });
 
 
-        TestCase.assertEquals(2, table.size());
-        TestCase.assertEquals(2, table2.size());
+        assertEquals(2, table.size());
+        assertEquals(2, table2.size());
         show(table2);
         assertArrayEquals(new int[] {0, 3}, ColumnVectors.ofInt(table2, "x").toArray());
         assertArrayEquals(new String[] {"7", "9"}, ColumnVectors.ofObject(table2, "y", String.class).toArray());
-        TestCase.assertEquals(base.added, i(7, 9));
-        TestCase.assertEquals(base.removed, i());
-        TestCase.assertEquals(base.modified, i());
+        assertEquals(base.added, i(7, 9));
+        assertEquals(base.removed, i());
+        assertEquals(base.modified, i());
 
         updateGraph.runWithinUnitTestCycle(() -> {
         });
@@ -818,13 +885,14 @@ public class QueryTableSelectUpdateTest {
 
     @Test
     public void testUpdateIndex() {
-        QueryTable table = TstUtils.testRefreshingTable(i().toTracking());
-        QueryTable table2 = (QueryTable) table.update("Position=i", "Key=\"\" + k");
-        ListenerWithGlobals listener = base.newListenerWithGlobals(table2);
+        final QueryTable table = TstUtils.testRefreshingTable(i().toTracking());
+        final QueryTable table2 = (QueryTable) table.update("Position=i", "Key=\"\" + k");
+        final PrintListener pl = new PrintListener("table2", table2);
+        final ListenerWithGlobals listener = base.newListenerWithGlobals(table2);
         table2.addUpdateListener(listener);
 
-        TestCase.assertEquals(0, table.size());
-        TestCase.assertEquals(0, table2.size());
+        assertEquals(0, table.size());
+        assertEquals(0, table2.size());
 
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         updateGraph.runWithinUnitTestCycle(() -> {
@@ -834,37 +902,39 @@ public class QueryTableSelectUpdateTest {
         });
 
 
-        TestCase.assertEquals(2, table.size());
-        TestCase.assertEquals(2, table2.size());
+        assertEquals(2, table.size());
+        assertEquals(2, table2.size());
         show(table2);
         assertArrayEquals(new int[] {0, 1}, ColumnVectors.ofInt(table2, "Position").toArray());
         assertArrayEquals(new String[] {"7", "9"}, ColumnVectors.ofObject(table2, "Key", String.class).toArray());
-        TestCase.assertEquals(base.added, i(7, 9));
-        TestCase.assertEquals(base.removed, i());
-        TestCase.assertEquals(base.modified, i());
+        assertEquals(base.added, i(7, 9));
+        assertEquals(base.removed, i());
+        assertEquals(base.modified, i());
 
+        // we modify row 9, but there is nothing impacting our formulas; so the result update will end up being empty
         updateGraph.runWithinUnitTestCycle(() -> table.notifyListeners(i(), i(), i(9)));
+        listener.reset();
 
-        TestCase.assertEquals(2, table.size());
-        TestCase.assertEquals(2, table2.size());
+        assertEquals(2, table.size());
+        assertEquals(2, table2.size());
         show(table2);
         assertArrayEquals(new int[] {0, 1}, ColumnVectors.ofInt(table2, "Position").toArray());
         assertArrayEquals(new String[] {"7", "9"}, ColumnVectors.ofObject(table2, "Key", String.class).toArray());
-        TestCase.assertEquals(base.added, i());
-        TestCase.assertEquals(base.removed, i());
-        TestCase.assertEquals(base.modified, i(9));
+        assertNull(base.added);
+        assertNull(base.removed);
+        assertNull(base.modified);
     }
 
     @Test
     public void testUpdateArrayColumns() {
-        QueryTable table = TstUtils.testRefreshingTable(i().toTracking());
-        QueryTable table2 = (QueryTable) table.update("Position=i", "PrevI=Position_[i-1]");
+        final QueryTable table = TstUtils.testRefreshingTable(i().toTracking());
+        final QueryTable table2 = (QueryTable) table.update("Position=i", "PrevI=Position_[i-1]");
         // QueryTable table2 = (QueryTable) table.update("Position=i", "Key=\"\" + k", "PrevI=Position_[i-1]");
-        ListenerWithGlobals listener = base.newListenerWithGlobals(table2);
+        final ListenerWithGlobals listener = base.newListenerWithGlobals(table2);
         table2.addUpdateListener(listener);
 
-        TestCase.assertEquals(0, table.size());
-        TestCase.assertEquals(0, table2.size());
+        assertEquals(0, table.size());
+        assertEquals(0, table2.size());
 
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         updateGraph.runWithinUnitTestCycle(() -> {
@@ -874,20 +944,20 @@ public class QueryTableSelectUpdateTest {
         });
 
 
-        TestCase.assertEquals(2, table.size());
-        TestCase.assertEquals(2, table2.size());
+        assertEquals(2, table.size());
+        assertEquals(2, table2.size());
         show(table2);
         assertArrayEquals(new int[] {0, 1}, ColumnVectors.ofInt(table2, "Position").toArray());
         // assertArrayEquals(new String[] {"7", "9"}, ColumnVectors.ofObject(table2, "Key", String.class).toArray());
         assertArrayEquals(new int[] {NULL_INT, 0}, ColumnVectors.ofInt(table2, "PrevI").toArray());
-        TestCase.assertEquals(i(7, 9), base.added);
-        TestCase.assertEquals(i(), base.removed);
-        TestCase.assertEquals(i(), base.modified);
+        assertEquals(i(7, 9), base.added);
+        assertEquals(i(), base.removed);
+        assertEquals(i(), base.modified);
 
         updateGraph.runWithinUnitTestCycle(() -> table.notifyListeners(i(), i(), i(9)));
 
-        TestCase.assertEquals(2, table.size());
-        TestCase.assertEquals(2, table2.size());
+        assertEquals(2, table.size());
+        assertEquals(2, table2.size());
         show(table2);
         assertArrayEquals(new int[] {0, 1}, ColumnVectors.ofInt(table2, "Position").toArray());
         // assertArrayEquals(new String[] {"7", "9"}, ColumnVectors.ofObject(table2, "Key", String.class).toArray());
@@ -895,9 +965,9 @@ public class QueryTableSelectUpdateTest {
 
         // note this modification is not reported to table2 since `update` is smart enough to notice that no columns
         // are actually modified in the result table
-        TestCase.assertEquals(i(7, 9), base.added);
-        TestCase.assertEquals(i(), base.removed);
-        TestCase.assertEquals(i(), base.modified);
+        assertEquals(i(7, 9), base.added);
+        assertEquals(i(), base.removed);
+        assertEquals(i(), base.modified);
     }
 
     @Test
@@ -905,13 +975,13 @@ public class QueryTableSelectUpdateTest {
         String a = new String(new char[32000]).replace("\0", "A");
         String b = new String(new char[32000]).replace("\0", "B");
         Table x = TableTools.emptyTable(1).update("C=`" + a + "` + `" + b + "`");
-        TestCase.assertEquals(1, x.numColumns());
+        assertEquals(1, x.numColumns());
 
         a = new String(new char[40000]).replace("\0", "A");
         b = new String(new char[40000]).replace("\0", "B");
         x = TableTools.emptyTable(1)
                 .update("C=String.join(\"" + a + "\", Integer.toString(new Random().nextInt()), \"" + b + "\")");
-        TestCase.assertEquals(1, x.numColumns());
+        assertEquals(1, x.numColumns());
     }
 
     @Test
@@ -922,28 +992,28 @@ public class QueryTableSelectUpdateTest {
         TableTools.showWithRowSet(xs);
         assertTableEquals(x, xs);
         // overhead would be greater than 10%, so we expect a flat table
-        TestCase.assertTrue(xs.isFlat());
-        TestCase.assertEquals(x.size() - 1, xs.getRowSet().lastRowKey());
+        assertTrue(xs.isFlat());
+        assertEquals(x.size() - 1, xs.getRowSet().lastRowKey());
 
         final Table x2 = source.where("A % 100 > 5");
         final Table x2s = x2.select();
         assertTableEquals(x2, x2s);
         TableTools.showWithRowSet(x2s);
         // overhead is only 5%, so we expect a pass-through RowSet
-        TestCase.assertSame(x2s.getRowSet(), x2.getRowSet());
+        assertSame(x2s.getRowSet(), x2.getRowSet());
 
         // simulation of two partitions, we want to keep the RowSet
         final Table x3 = source.where("A < 250000 || A > 750000");
         final Table x3s = x3.select();
         assertTableEquals(x3, x3s);
-        TestCase.assertSame(x3s.getRowSet(), x3.getRowSet());
+        assertSame(x3s.getRowSet(), x3.getRowSet());
 
         // simulation of selecting 80% of the data, we need to flatten
         final Table x4 = source.where("((int)(A / 1000) % 5 != 2)");
         final Table x4s = x4.select();
         assertTableEquals(x4, x4s);
-        TestCase.assertEquals(x4s.getRowSet().lastRowKey(), x4.size() - 1);
-        TestCase.assertTrue(x4s.isFlat());
+        assertEquals(x4s.getRowSet().lastRowKey(), x4.size() - 1);
+        assertTrue(x4s.isFlat());
     }
 
     @Test
@@ -957,11 +1027,11 @@ public class QueryTableSelectUpdateTest {
         final Table selected2 = withUpdateView.select();
         assertTableEquals(table, selected2.dropColumns("Value2"));
 
-        TestCase.assertSame(selected.getColumnSource("Value"), selected2.getColumnSource("Value"));
-        TestCase.assertNotSame(withUpdateView.getColumnSource("Value2"), selected2.getColumnSource("Value2"));
-        TestCase.assertTrue(selected2.<Long>getColumnSource("Value2") instanceof LongSparseArraySource);
+        assertSame(selected.getColumnSource("Value"), selected2.getColumnSource("Value"));
+        assertNotSame(withUpdateView.getColumnSource("Value2"), selected2.getColumnSource("Value2"));
+        assertTrue(selected2.<Long>getColumnSource("Value2") instanceof LongSparseArraySource);
 
-        assertTableEquals(prevTable(table), prevTable(selected));
+        assertTableEquals(prevTableCopy(table), prevTableCopy(selected));
 
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         updateGraph.runWithinUnitTestCycle(() -> {
@@ -970,7 +1040,7 @@ public class QueryTableSelectUpdateTest {
         });
 
         assertTableEquals(table, selected);
-        assertTableEquals(prevTable(table), prevTable(selected));
+        assertTableEquals(prevTableCopy(table), prevTableCopy(selected));
 
         TableTools.show(table);
         TableTools.show(selected);
@@ -985,7 +1055,7 @@ public class QueryTableSelectUpdateTest {
         TableTools.show(selected);
 
         assertTableEquals(table, selected);
-        assertTableEquals(prevTable(table), prevTable(selected));
+        assertTableEquals(prevTableCopy(table), prevTableCopy(selected));
     }
 
     @Test
@@ -996,7 +1066,7 @@ public class QueryTableSelectUpdateTest {
         final int[] testArray = ColumnVectors.ofInt(test, "Test").toArray();
         final int[] expected = new int[test.intSize()];
         Arrays.fill(expected, 100);
-        BaseArrayTestCase.assertEquals(expected, testArray);
+        Asserts.assertEquals(expected, testArray);
     }
 
     /**
@@ -1031,7 +1101,7 @@ public class QueryTableSelectUpdateTest {
             QueryScope.addParam("scale2", 12);
             final QueryTable table = TstUtils.testRefreshingTable(i().toTracking());
             table.update("A = i * scale");
-            TestCase.fail("Bad formula failed to throw exception");
+            fail("Bad formula failed to throw exception");
         } catch (FormulaCompilationException fce) {
             // Expected
         }
@@ -1043,7 +1113,7 @@ public class QueryTableSelectUpdateTest {
 
         final int[] testArray = ColumnVectors.ofInt(x, "L").toArray();
         final int[] expected = new int[] {4, 4};
-        BaseArrayTestCase.assertEquals(expected, testArray);
+        Asserts.assertEquals(expected, testArray);
     }
 
     @Test
@@ -1089,13 +1159,171 @@ public class QueryTableSelectUpdateTest {
         assertTableEquals(updated, fullUpdate.where("C"));
 
         final ColumnSource<?> fcs = fullUpdate.getColumnSource("D");
-        Assert.assertTrue(fcs instanceof InMemoryColumnSource);
+        Assert.assertTrue(InMemoryColumnSource.isInMemory(fcs));
 
         final ColumnSource<?> cs = updated.getColumnSource("D");
         Assert.assertTrue(cs instanceof RedirectedColumnSource);
+        Assert.assertTrue(cs.isImmutable());
 
         Assert.assertEquals(4L, updated.getColumnSource("D").get(updated.getRowSet().get(1)));
         Assert.assertEquals(8L, updated.getColumnSource("D").getPrev(updated.getRowSet().prev().get(2)));
+    }
+
+    @Test
+    public void testAppendOnlyPositionalRedirection() {
+        final QueryTable source = testRefreshingTable(i(10, 20, 30).toTracking(), intCol("A", 1, 2, 3));
+        source.setAttribute(Table.APPEND_ONLY_TABLE_ATTRIBUTE, true);
+        final Table updated = source.update("B = A * 10", "T = DateTimeUtils.epochNanosToInstant(A)");
+
+        final ColumnSource<Integer> bSource = updated.getColumnSource("B", int.class);
+        Assert.assertTrue(bSource instanceof RedirectedColumnSource);
+        Assert.assertTrue(((RedirectedColumnSource<?>) bSource)
+                .getRowRedirection() instanceof InverseWrappedRowSetRowRedirection);
+        Assert.assertTrue(bSource.isImmutable());
+        final ColumnSource<?> tSource = updated.getColumnSource("T");
+        Assert.assertTrue(tSource.isImmutable());
+        Assert.assertTrue(tSource.reinterpret(long.class).isImmutable());
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.startCycleForUnitTests();
+        try {
+            addToTable(source, i(40, 50), intCol("A", 4, 5));
+            source.notifyListeners(i(40, 50), i(), i());
+            updateGraph.flushAllNormalNotificationsForUnitTests();
+
+            Assert.assertEquals(40, bSource.getInt(40));
+            Assert.assertEquals(20, bSource.getPrevInt(20));
+
+            final RowSet prevRows = updated.getRowSet().prev();
+            try (final ChunkSource.FillContext fillContext = bSource.makeFillContext(prevRows.intSize());
+                    final WritableIntChunk<Values> prevValues =
+                            WritableIntChunk.makeWritableChunk(prevRows.intSize())) {
+                bSource.fillPrevChunk(fillContext, prevValues, prevRows);
+                Assert.assertEquals(3, prevValues.size());
+                Assert.assertEquals(10, prevValues.get(0));
+                Assert.assertEquals(20, prevValues.get(1));
+                Assert.assertEquals(30, prevValues.get(2));
+            }
+        } finally {
+            updateGraph.completeCycleForUnitTests();
+        }
+
+        assertTableEquals(newTable(intCol("A", 1, 2, 3, 4, 5), intCol("B", 10, 20, 30, 40, 50)),
+                updated.dropColumns("T"));
+    }
+
+    @Test
+    public void testStaticFlatSelectPositionWithResultColumn() {
+        final Table parent = emptyTable(10).update("A = (int) ii").where("A % 2 == 0");
+        final Table result = parent.select("C = A * 100", "D = C + ii", "E = C + i");
+        Assert.assertTrue(result.isFlat());
+        assertTableEquals(newTable(intCol("C", 0, 200, 400, 600, 800), longCol("D", 0, 201, 402, 603, 804),
+                intCol("E", 0, 201, 402, 603, 804)), result);
+    }
+
+    @Test
+    public void testStaticFlatSelectRowKey() {
+        final Table parent = emptyTable(10).update("A = (int) ii").where("A % 2 == 0");
+        final Table result = parent.select("C = A * 100", "KP = k", "KR = C + k", "KA = A + k");
+        Assert.assertTrue(result.isFlat());
+        assertTableEquals(newTable(intCol("C", 0, 200, 400, 600, 800), longCol("KP", 0, 1, 2, 3, 4),
+                longCol("KR", 0, 201, 402, 603, 804), longCol("KA", 0, 3, 6, 9, 12)), result);
+    }
+
+    @Test
+    public void testFlatSelectWithShiftedColumn() {
+        final Table parent = emptyTable(10).update("A = (int) ii").where("A % 2 == 0");
+        assertTableEquals(newTable(intCol("P", NULL_INT, 0, 2, 4, 6)), parent.select("P = A_[i - 1]"));
+
+        final QueryTable source = testRefreshingTable(i(10, 20, 30).toTracking(), intCol("A", 1, 2, 3));
+        source.setAttribute(Table.APPEND_ONLY_TABLE_ATTRIBUTE, true);
+        final Table shifted = source.select("P = A_[i - 1]");
+        assertTableEquals(newTable(intCol("P", NULL_INT, 1, 2)), shifted);
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            addToTable(source, i(40, 50), intCol("A", 4, 5));
+            source.notifyListeners(i(40, 50), i(), i());
+        });
+        assertTableEquals(newTable(intCol("P", NULL_INT, 1, 2, 3, 4)), shifted);
+    }
+
+    @Test
+    public void testAppendOnlyFlatSelectRowKey() {
+        final QueryTable source = testRefreshingTable(i(10, 20, 30).toTracking(), intCol("A", 1, 2, 3));
+        source.setAttribute(Table.APPEND_ONLY_TABLE_ATTRIBUTE, true);
+        final Table result = source.select("C = A * 100", "KP = k", "KR = C + k");
+        Assert.assertTrue(result.isFlat());
+        assertTableEquals(newTable(intCol("C", 100, 200, 300), longCol("KP", 0, 1, 2), longCol("KR", 100, 201, 302)),
+                result);
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            addToTable(source, i(40, 50), intCol("A", 4, 5));
+            source.notifyListeners(i(40, 50), i(), i());
+        });
+        assertTableEquals(newTable(intCol("C", 100, 200, 300, 400, 500), longCol("KP", 0, 1, 2, 3, 4),
+                longCol("KR", 100, 201, 302, 403, 504)), result);
+    }
+
+    @Test
+    public void testAppendOnlySelect() {
+        final IntegerSparseArraySource aSource = new IntegerSparseArraySource();
+        aSource.ensureCapacity(31);
+        aSource.set(10, 1);
+        aSource.set(20, 2);
+        aSource.set(30, 3);
+        final QueryTable source = new QueryTable(i(10, 20, 30).toTracking(), Map.of("A", aSource));
+        source.setRefreshing(true);
+        source.setAttribute(Table.APPEND_ONLY_TABLE_ATTRIBUTE, true);
+        aSource.startTrackingPrevValues();
+
+        // preserving A keeps the parent row set, so B is redirected by position
+        final Table preserved = source.select("A", "B = A * 10");
+        Assert.assertSame(source.getRowSet(), preserved.getRowSet());
+        Assert.assertSame(aSource, preserved.getColumnSource("A"));
+        final ColumnSource<Integer> bSource = preserved.getColumnSource("B", int.class);
+        Assert.assertTrue(bSource instanceof RedirectedColumnSource);
+        Assert.assertTrue(((RedirectedColumnSource<?>) bSource)
+                .getRowRedirection() instanceof InverseWrappedRowSetRowRedirection);
+        Assert.assertTrue(bSource.isImmutable());
+
+        // preserving nothing produces a flat result that needs no redirection
+        final QueryTable flat = (QueryTable) source.select("C = A * 100", "D = C + ii");
+        Assert.assertTrue(flat.isFlat());
+        Assert.assertTrue(flat.isAppendOnly());
+        Assert.assertEquals(i(0, 1, 2), flat.getRowSet());
+        final ColumnSource<Integer> cSource = flat.getColumnSource("C", int.class);
+        Assert.assertFalse(cSource instanceof RedirectedColumnSource);
+        Assert.assertTrue(cSource.isImmutable());
+        final ListenerWithGlobals flatListener = base.newListenerWithGlobals(flat);
+        flat.addUpdateListener(flatListener);
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.startCycleForUnitTests();
+        try {
+            aSource.ensureCapacity(51);
+            aSource.set(40, 4);
+            aSource.set(50, 5);
+            source.getRowSet().writableCast().insert(i(40, 50));
+            source.notifyListeners(i(40, 50), i(), i());
+            updateGraph.flushAllNormalNotificationsForUnitTests();
+
+            Assert.assertEquals(50, bSource.getInt(50));
+            Assert.assertEquals(500, cSource.getInt(4));
+            Assert.assertEquals(300, cSource.getPrevInt(2));
+            Assert.assertEquals(i(0, 1, 2), flat.getRowSet().prev());
+        } finally {
+            updateGraph.completeCycleForUnitTests();
+        }
+
+        Assert.assertEquals(i(0, 1, 2, 3, 4), flat.getRowSet());
+        Assert.assertEquals(i(3, 4), base.added);
+        Assert.assertEquals(i(), base.removed);
+        Assert.assertEquals(i(), base.modified);
+        assertTableEquals(newTable(intCol("A", 1, 2, 3, 4, 5), intCol("B", 10, 20, 30, 40, 50)), preserved);
+        assertTableEquals(newTable(intCol("C", 100, 200, 300, 400, 500), longCol("D", 100, 201, 302, 403, 504)),
+                flat);
     }
 
     @Test
@@ -1248,19 +1476,19 @@ public class QueryTableSelectUpdateTest {
         // Add-only with no shift column; propagate
         final BaseTable<?> addonly = testRefreshingTable(RowSetFactory.empty().toTracking());
         addonly.setAttribute(Table.ADD_ONLY_TABLE_ATTRIBUTE, Boolean.TRUE);
-        for (TableOpInvoker op : tableOps) {
+        for (final TableOpInvoker op : tableOps) {
             final BaseTable<?> result = (BaseTable<?>) op.invoke(addonly, "I = ii");
             Assert.assertTrue(result.isAddOnly());
         }
 
         // Add-only with positive shift column; don't propagate (generates modifies if adds between existing rows)
-        for (TableOpInvoker op : tableOps) {
+        for (final TableOpInvoker op : tableOps) {
             final BaseTable<?> result = (BaseTable<?>) op.invoke(addonly, "I = ii", "J = I_[ii + 1]");
             Assert.assertFalse(result.isAddOnly());
         }
 
         // Add-only with negative shift column; don't propagate (generates modifies if adds between existing rows)
-        for (TableOpInvoker op : tableOps) {
+        for (final TableOpInvoker op : tableOps) {
             final BaseTable<?> result = (BaseTable<?>) op.invoke(addonly, "I = ii", "J = I_[ii - 1]");
             Assert.assertFalse(result.isAddOnly());
         }
@@ -1268,19 +1496,19 @@ public class QueryTableSelectUpdateTest {
         // Append-only with no shift column; propagate
         final BaseTable<?> appendOnly = testRefreshingTable(RowSetFactory.empty().toTracking());
         appendOnly.setAttribute(Table.APPEND_ONLY_TABLE_ATTRIBUTE, Boolean.TRUE);
-        for (TableOpInvoker op : tableOps) {
+        for (final TableOpInvoker op : tableOps) {
             final BaseTable<?> result = (BaseTable<?>) op.invoke(appendOnly, "I = ii");
             Assert.assertTrue(result.isAppendOnly());
         }
 
         // Append-only with positive shift column; don't propagate (shift depends on future rows thus generates mods)
-        for (TableOpInvoker op : tableOps) {
+        for (final TableOpInvoker op : tableOps) {
             final BaseTable<?> result = (BaseTable<?>) op.invoke(appendOnly, "I = ii", "J = I_[ii + 1]");
             Assert.assertFalse(result.isAppendOnly());
         }
 
         // Append-only with negative shift column; propagate (shift depends on rows that will never change)
-        for (TableOpInvoker op : tableOps) {
+        for (final TableOpInvoker op : tableOps) {
             final BaseTable<?> result = (BaseTable<?>) op.invoke(appendOnly, "I = ii", "J = I_[ii - 1]");
             Assert.assertTrue(result.isAppendOnly());
         }
@@ -1288,19 +1516,19 @@ public class QueryTableSelectUpdateTest {
         // Blink with no shift column; propagate
         final BaseTable<?> blink = testRefreshingTable(RowSetFactory.empty().toTracking());
         blink.setAttribute(Table.BLINK_TABLE_ATTRIBUTE, Boolean.TRUE);
-        for (TableOpInvoker op : tableOps) {
+        for (final TableOpInvoker op : tableOps) {
             final BaseTable<?> result = (BaseTable<?>) op.invoke(blink, "I = ii");
             Assert.assertTrue(result.isBlink());
         }
 
         // Blink with positive shift column; propagate (no rows are saved across cycles)
-        for (TableOpInvoker op : tableOps) {
+        for (final TableOpInvoker op : tableOps) {
             final BaseTable<?> result = (BaseTable<?>) op.invoke(blink, "I = ii", "J = I_[ii + 1]");
             Assert.assertTrue(result.isBlink());
         }
 
         // Blink with negative shift column; propagate (no rows are saved across cycles)
-        for (TableOpInvoker op : tableOps) {
+        for (final TableOpInvoker op : tableOps) {
             final BaseTable<?> result = (BaseTable<?>) op.invoke(blink, "I = ii", "J = I_[ii - 1]");
             Assert.assertTrue(result.isBlink());
         }
@@ -1359,7 +1587,7 @@ public class QueryTableSelectUpdateTest {
         final Table upv = t.updateView(List.of(Selectable.of(ColumnName.of("AWM"), filter)));
 
         // Test the getBoolean method
-        ColumnSource<Object> resultColumn = upv.getColumnSource("AWM");
+        final ColumnSource<Object> resultColumn = upv.getColumnSource("AWM");
         assertEquals(false, resultColumn.get(rs.get(0)));
         assertEquals(true, resultColumn.get(rs.get(1)));
         assertEquals(false, resultColumn.get(rs.get(2)));
@@ -1451,6 +1679,33 @@ public class QueryTableSelectUpdateTest {
                 + ", per cell=" + new DecimalFormat("0.00").format(duration / (size * numIterations)));
     }
 
+    /**
+     * A composed filter reports virtual row variables when any component uses them, so a disjunction containing
+     * {@code ii} is refused by select/update and wouldMatch exactly as a bare {@code ii} filter is. Before
+     * {@code ComposedFilter} propagated {@code hasVirtualRowVariables()}, such a disjunction slipped past these checks.
+     */
+    @Test
+    public void testComposedFilterExpressionWithVirtualRowVariables() {
+        final QueryTable table = TstUtils.testRefreshingTable(intCol("A", 1, 1, 2, 3, 5, 8, 9, 9));
+        final Filter composed = Filter.or(RawString.of("A = 1"), RawString.of("ii > 5"));
+
+        final UncheckedTableException ue = Assert.assertThrows(UncheckedTableException.class,
+                () -> table.update(List.of(Selectable.of(ColumnName.of("AWM"), composed))));
+        assertTrue(ue.getMessage(), ue.getMessage().startsWith(
+                "Filters in select, view, update, or updateView cannot use cross-row dependencies (virtual row variables or column arrays):"));
+
+        final UncheckedTableException ve = Assert.assertThrows(UncheckedTableException.class,
+                () -> table.view(List.of(Selectable.of(ColumnName.of("AWM"), composed))));
+        assertTrue(ve.getMessage(), ve.getMessage().startsWith(
+                "Filters in select, view, update, or updateView cannot use cross-row dependencies (virtual row variables or column arrays):"));
+
+        final UncheckedTableException wme = Assert.assertThrows(UncheckedTableException.class,
+                () -> table.wouldMatch(new WouldMatchPair("AWM", composed)));
+        assertTrue(wme.getMessage(),
+                wme.getMessage().startsWith(
+                        "wouldMatch filters cannot use cross-row dependencies (virtual row variables or column arrays):"));
+    }
+
     @Test
     public void testFilterExpressionArray() {
         final Filter filter = WhereFilterFactory.getExpression("A=A_[i-1]");
@@ -1462,36 +1717,38 @@ public class QueryTableSelectUpdateTest {
 
         final UncheckedTableException wme = Assert.assertThrows(UncheckedTableException.class,
                 () -> table.wouldMatch(new WouldMatchPair("AWM", filter)));
-        Assert.assertEquals("wouldMatch filters cannot use virtual row variables (i, ii, and k): [A=A_[i-1]]",
+        Assert.assertEquals(
+                "wouldMatch filters cannot use cross-row dependencies (virtual row variables or column arrays): [A=A_[i-1]]",
                 wme.getMessage());
 
         final UncheckedTableException wme2 = Assert.assertThrows(UncheckedTableException.class,
                 () -> table.wouldMatch(new WouldMatchPair("AWM", filterArrayOnly)));
-        Assert.assertEquals("wouldMatch filters cannot use column Vectors (_ syntax): [A=A_.size() = 1]",
+        Assert.assertEquals(
+                "wouldMatch filters cannot use cross-row dependencies (virtual row variables or column arrays): [A=A_.size() = 1]",
                 wme2.getMessage());
 
         final UncheckedTableException upe = Assert.assertThrows(UncheckedTableException.class,
                 () -> table.update(List.of(Selectable.of(ColumnName.of("AWM"), filter))));
         Assert.assertEquals(
-                "Cannot use a filter with column Vectors (_ syntax) in select, view, update, or updateView: A=A_[i-1]",
+                "Filters in select, view, update, or updateView cannot use cross-row dependencies (virtual row variables or column arrays): A=A_[i-1]",
                 upe.getMessage());
 
         final UncheckedTableException uve = Assert.assertThrows(UncheckedTableException.class,
                 () -> table.updateView(List.of(Selectable.of(ColumnName.of("AWM"), filter))));
         Assert.assertEquals(
-                "Cannot use a filter with column Vectors (_ syntax) in select, view, update, or updateView: A=A_[i-1]",
+                "Filters in select, view, update, or updateView cannot use cross-row dependencies (virtual row variables or column arrays): A=A_[i-1]",
                 uve.getMessage());
 
         final UncheckedTableException se = Assert.assertThrows(UncheckedTableException.class,
                 () -> table.select(List.of(Selectable.of(ColumnName.of("AWM"), filterKonly))));
         Assert.assertEquals(
-                "Cannot use a filter with virtual row variables (i, ii, or k) in select, view, update, or updateView: A=k+1",
+                "Filters in select, view, update, or updateView cannot use cross-row dependencies (virtual row variables or column arrays): A=k+1",
                 se.getMessage());
 
         final UncheckedTableException ve = Assert.assertThrows(UncheckedTableException.class,
                 () -> table.view(List.of(Selectable.of(ColumnName.of("AWM"), filterKonly))));
         Assert.assertEquals(
-                "Cannot use a filter with virtual row variables (i, ii, or k) in select, view, update, or updateView: A=k+1",
+                "Filters in select, view, update, or updateView cannot use cross-row dependencies (virtual row variables or column arrays): A=k+1",
                 ve.getMessage());
 
         final UncheckedTableException dw = Assert.assertThrows(UncheckedTableException.class,
@@ -1663,4 +1920,240 @@ public class QueryTableSelectUpdateTest {
         QueryScope.addParam("a", null);
         QueryScope.addParam("b", null);
     }
+
+    @Test
+    public void testRegressionDH18900() {
+        final Table t = emptyTable(100).update(
+                "Idx=i",
+                "Key=i%3",
+                "KeyString = String.valueOf(i % 2)");
+        final Table t_agg = t.aggBy(AggDistinct("KeyString"), "Key");
+
+        // we had failed to compile here:
+        final Table t_array = t_agg.update(
+                "KeyArr = KeyString == null ? null : KeyString.toArray()");
+        assertEquals(3, t_array.size());
+    }
+
+    @Test
+    public void testReleaseBlocks() throws InterruptedException {
+        final int blockSize = 2048;
+        final long stride = 1 << 20;
+        final long secondSegment = 1L << 50;
+        final int totalCycles = 25000;
+        // noinspection resource
+        final TrackingWritableRowSet rowset = RowSetFactory.fromRange(0, blockSize - 1).union(
+                RowSetFactory.fromRange(secondSegment, secondSegment + blockSize - 1)).toTracking();
+        final QueryTable source = TstUtils.testRefreshingTable(rowset);
+
+        QueryScope.addParam("random", new Random(0));
+        final Table selected = source.select("A=(char)(random.nextInt(65535))");
+
+        final ControlledUpdateGraph cug = ExecutionContext.getContext().getUpdateGraph().cast();
+
+        final RuntimeMemory.Sample sampleStart = new RuntimeMemory.Sample();
+        final RuntimeMemory.Sample sampleMiddle = new RuntimeMemory.Sample();
+        long sampleTime = 0;
+        long startHeap = 0;
+        long middleHeap = 0;
+
+        for (int ii = 0; ii < totalCycles; ++ii) {
+            final int cycle = ii;
+            cug.runWithinUnitTestCycle(() -> {
+                final WritableRowSet toAdd =
+                        RowSetFactory.fromRange((cycle + 1) * stride, (cycle + 1) * stride + blockSize - 1).union(
+                                RowSetFactory.fromRange(secondSegment + (cycle + 1) * stride,
+                                        secondSegment + (cycle + 1) * stride + blockSize - 1));
+                final WritableRowSet toRemove =
+                        RowSetFactory.fromRange(cycle * stride, (cycle * stride) + blockSize - 1).union(
+                                RowSetFactory.fromRange(secondSegment + cycle * stride,
+                                        secondSegment + cycle * stride + blockSize - 1));
+                rowset.update(toAdd, toRemove);
+                source.notifyListeners(toAdd, toRemove, RowSetFactory.empty());
+            });
+            if (cycle % 1000 == 0) {
+                waitForNextSample(sampleTime);
+                final RuntimeMemory.Sample sample = new RuntimeMemory.Sample();
+                RuntimeMemory.getInstance().read(sample);
+                System.out.println("Cycle " + cycle + ": " + sample);
+                sampleTime = System.currentTimeMillis();
+            }
+            if (cycle == 10) {
+                System.gc();
+                // record our memory usage after we've stabilized a bit, but at the beginning of the test
+                RuntimeMemory.getInstance().read(sampleStart);
+                sampleTime = System.currentTimeMillis();
+                startHeap = sampleStart.usedHeapMemory();
+            } else if (cycle == totalCycles / 2) {
+                System.gc();
+                waitForNextSample(sampleTime);
+
+                // record our memory usage after we've stabilized a bit, in the middle of the test
+                RuntimeMemory.getInstance().read(sampleMiddle);
+                sampleTime = System.currentTimeMillis();
+                middleHeap = sampleMiddle.usedHeapMemory();
+            }
+        }
+
+        cug.runWithinUnitTestCycle(() -> {
+            final WritableRowSet toRemove =
+                    RowSetFactory.fromRange(totalCycles * stride, totalCycles * stride + blockSize - 1).union(
+                            RowSetFactory.fromRange(secondSegment + totalCycles * stride,
+                                    secondSegment + totalCycles * stride + blockSize - 1));
+            rowset.remove(toRemove);
+            source.notifyListeners(RowSetFactory.empty(), toRemove, RowSetFactory.empty());
+        });
+
+        System.gc();
+        waitForNextSample(sampleTime);
+
+        final RuntimeMemory.Sample sampleEnd = new RuntimeMemory.Sample();
+        RuntimeMemory.getInstance().read(sampleEnd);
+        final long endHeap = sampleEnd.usedHeapMemory();
+
+        final double middleGrowth = 100.0 * ((middleHeap / (double) startHeap) - 1.0);
+        final double endGrowth = 100.0 * ((endHeap / (double) startHeap) - 1.0);
+
+        final String msg = "Heap Growth: start=" + startHeap + ", middle=" + middleHeap + " (" + middleGrowth
+                + "%), end=" + endHeap + "(" + endGrowth + "%)";
+        System.out.println(msg);
+
+        Assert.assertEquals(0, selected.size());
+        selected.getColumnSources().forEach(cs -> {
+            if (cs instanceof SparseArrayColumnSource) {
+                // we've deleted everything, so things should be zero
+                assertEquals(0, ((SparseArrayColumnSource<?>) cs).estimateSize());
+            }
+        });
+    }
+
+    @Test
+    public void testReleaseBlocksRandom() throws InterruptedException {
+        final int blockSize = 2048;
+        // we want to spread these around enough that we won't have every block used in a single cycle; but also don't
+        // want to make it so that we never actually have blocks that contain more than one key
+        final int maxRowSetKey = 2048 * SparseConstants.BLOCK_SIZE * 200;
+        final int totalCycles = 500;
+        // noinspection resource
+        final TrackingWritableRowSet rowset = RowSetFactory.flat(0).toTracking();
+        final QueryTable source = TstUtils.testRefreshingTable(rowset);
+
+        final EvalNugget[] en = new EvalNugget[] {
+                EvalNugget.from(() -> source.select("A=k"))
+        };
+
+        final ControlledUpdateGraph cug = ExecutionContext.getContext().getUpdateGraph().cast();
+
+        final RuntimeMemory.Sample sampleStart = new RuntimeMemory.Sample();
+        final RuntimeMemory.Sample sampleMiddle = new RuntimeMemory.Sample();
+        long sampleTime = 0;
+        long startHeap = 0;
+        long middleHeap = 0;
+
+        for (int ii = 0; ii < totalCycles; ++ii) {
+            final int cycle = ii;
+            cug.runWithinUnitTestCycle(() -> {
+                final Random cycleRandom = new Random(cycle);
+                final RowSetBuilderSequential toRemoveBuilder = RowSetFactory.builderSequential();
+                rowset.forAllRowKeys(rs -> {
+                    if (cycleRandom.nextBoolean()) {
+                        toRemoveBuilder.appendKey(rs);
+                    }
+                });
+                final WritableRowSet toRemove = toRemoveBuilder.build();
+                final long startSize = rowset.size();
+                rowset.remove(toRemove);
+                Assert.assertEquals(startSize - toRemove.size(), rowset.size());
+
+                final RowSetBuilderRandom toAddBuilder = RowSetFactory.builderRandom();
+                final long targetAdditions = blockSize - rowset.size();
+                int added = 0;
+                while (added < targetAdditions) {
+                    final long candidateKey = cycleRandom.nextInt(maxRowSetKey);
+                    if (!rowset.containsRange(candidateKey, candidateKey)) {
+                        // we might not actually be inserting a unique key, because there are going to be some
+                        // duplicates
+                        // in this toAddBuilder, but we should generally hover around 2K entries in the table
+                        toAddBuilder.addKey(candidateKey);
+                        added++;
+                    }
+                }
+                final WritableRowSet toAdd = toAddBuilder.build();
+
+                rowset.insert(toAdd);
+                Assert.assertEquals(startSize - toRemove.size() + toAdd.size(), rowset.size());
+
+                source.notifyListeners(new TableUpdateImpl(toAdd, toRemove, RowSetFactory.empty(),
+                        RowSetShiftData.EMPTY, ModifiedColumnSet.EMPTY));
+            });
+            if (cycle == 10) {
+                System.gc();
+                // record our memory usage after we've stabilized a bit, but at the beginning of the test
+                RuntimeMemory.getInstance().read(sampleStart);
+                sampleTime = System.currentTimeMillis();
+                startHeap = sampleStart.usedHeapMemory();
+            } else if (cycle == totalCycles / 2) {
+                System.gc();
+                waitForNextSample(sampleTime);
+
+                // record our memory usage after we've stabilized a bit, in the middle of the test
+                RuntimeMemory.getInstance().read(sampleMiddle);
+                sampleTime = System.currentTimeMillis();
+                middleHeap = sampleMiddle.usedHeapMemory();
+            }
+
+            TstUtils.validate(en);
+        }
+
+        en[0].originalValue.getColumnSources().forEach(cs -> {
+            if (cs instanceof SparseArrayColumnSource) {
+                // there is still data, it should take space
+                final SparseArrayColumnSource<?> sacs = (SparseArrayColumnSource<?>) cs;
+                final long sizeEstimate = sacs.estimateSize();
+                System.out.println("Size estimate: " + sizeEstimate);
+                assertTrue("Expected data in source: " + sizeEstimate, sizeEstimate > 0);
+            }
+        });
+
+        cug.runWithinUnitTestCycle(() -> {
+            final WritableRowSet toRemove = rowset.copy();
+            rowset.remove(toRemove);
+            source.notifyListeners(RowSetFactory.empty(), toRemove, RowSetFactory.empty());
+        });
+
+        en[0].originalValue.getColumnSources().forEach(cs -> {
+            if (cs instanceof SparseArrayColumnSource) {
+                // we've deleted everything, so things should be zero
+                assertEquals(0, ((SparseArrayColumnSource<?>) cs).estimateSize());
+            }
+        });
+
+        TstUtils.validate(en);
+
+        System.gc();
+        waitForNextSample(sampleTime);
+
+        final RuntimeMemory.Sample sampleEnd = new RuntimeMemory.Sample();
+        RuntimeMemory.getInstance().read(sampleEnd);
+        final long endHeap = sampleEnd.usedHeapMemory();
+
+        final double middleGrowth = 100.0 * ((middleHeap / (double) startHeap) - 1.0);
+        final double endGrowth = 100.0 * ((endHeap / (double) startHeap) - 1.0);
+
+        final DecimalFormat decimalFormat = new DecimalFormat("#.##");
+        final String msg =
+                "Heap Growth: start=" + startHeap + ", middle=" + middleHeap + " (" + decimalFormat.format(middleGrowth)
+                        + "%), end=" + endHeap + "(" + decimalFormat.format(endGrowth) + "%)";
+        System.out.println(msg);
+    }
+
+    private static void waitForNextSample(final long sampleTime) throws InterruptedException {
+        final int minDuration = RuntimeMemory.getInstance().getCacheIntervalMillis() + 1;
+        final long now = System.currentTimeMillis();
+        final long elapsed = now - sampleTime;
+        if (elapsed < minDuration) {
+            Thread.sleep(minDuration - elapsed);
+        }
+    }
 }
+

@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.jdbc;
 
@@ -335,6 +335,9 @@ public class JdbcToTableAdapter {
         }
 
         public void flush() {
+            if (destChunkOffset == 0) {
+                return;
+            }
             columnSource.ensureCapacity(destRowOffset + destChunkOffset, false);
             try (final RowSequence rows =
                     RowSequenceFactory.forRange(destRowOffset, destRowOffset + destChunkOffset - 1)) {

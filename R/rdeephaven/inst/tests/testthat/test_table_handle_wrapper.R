@@ -17,7 +17,7 @@ setup <- function() {
   df3 <- data.frame(matrix(rnorm(10 * 1000), nrow = 10))
 
   df4 <- data.frame(
-    time_col = seq.POSIXt(as.POSIXct(Sys.Date()), as.POSIXct(Sys.Date() + 30), by = "1 sec")[250000],
+    time_col = as.POSIXct(Sys.Date(), tz="UTC") + 249999,
     bool_col = sample(c(TRUE, FALSE), 250000, TRUE),
     int_col = sample(0:10000, 250000, TRUE)
   )
@@ -182,6 +182,32 @@ test_that("as.data.frame returns the correct data frame", {
 
   data_frame4 <- as.data.frame(data$th4)
   expect_equal(data_frame4, data$df4)
+
+  data$client$close()
+})
+
+test_that("conversions of an empty table keep its columns", {
+  data <- setup()
+
+  empty_th <- data$th1$where("int_col < 0")
+  expect_equal(empty_th$nrow(), 0)
+
+  rbr <- as_record_batch_reader(empty_th)
+  expect_equal(rbr$schema$names, names(data$df1))
+  expect_equal(rbr$read_table()$num_rows, 0)
+
+  arrow_tbl <- as_arrow_table(empty_th)
+  expect_equal(arrow_tbl$num_rows, 0)
+  expect_equal(
+    lapply(arrow_tbl$schema$fields, function(field) field$type$ToString()),
+    lapply(as_arrow_table(data$th1)$schema$fields, function(field) field$type$ToString())
+  )
+
+  expect_equal(as_tibble(empty_th), as_tibble(data$df1)[0, ])
+
+  data_frame <- as.data.frame(empty_th)
+  expect_equal(nrow(data_frame), 0)
+  expect_equal(lapply(data_frame, class), lapply(data$df1, class))
 
   data$client$close()
 })

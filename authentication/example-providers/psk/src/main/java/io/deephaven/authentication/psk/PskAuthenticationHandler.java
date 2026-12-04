@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.authentication.psk;
 
@@ -12,9 +12,9 @@ import io.deephaven.io.logger.Logger;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.util.List;
 import java.util.Optional;
-import java.util.Random;
 
 /**
  * On startup, check if a PSK was set by config, otherwise generate a new one and log it. Any user with the pre-shared
@@ -29,7 +29,7 @@ public class PskAuthenticationHandler implements AuthenticationRequestHandler {
         // If this feature is enabled but no value is given, generate a 64-bit number and encode as
         // base-36 (lower case and numbers).
         PSK = Optional.ofNullable(pskFromConfig).map(String::trim).filter(s -> !s.isEmpty())
-                .orElseGet(() -> Long.toString(Math.abs(new Random().nextLong()), 36));
+                .orElseGet(() -> Long.toString(Math.abs(new SecureRandom().nextLong()), 36));
 
         // limit to ascii for better log and url support
         if (!StandardCharsets.US_ASCII.newEncoder().canEncode(PSK)) {

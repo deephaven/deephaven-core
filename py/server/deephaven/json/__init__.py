@@ -1,5 +1,5 @@
 #
-# Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+# Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 #
 
 """The deephaven JSON module presents a declarative and composable configuration layer for describing the structure of a
@@ -64,17 +64,18 @@ can be modelled as
 See the methods in this module more more details on modelling JSON values.
 """
 
-import jpy
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Dict, List, Union, Tuple, Optional, Literal, Any
+from typing import Literal, Union
+
+import jpy
 
 from deephaven import dtypes
+from deephaven._jpy import strict_cast
 from deephaven._wrapper import JObjectWrapper
 from deephaven.time import InstantLike, to_j_instant
-from deephaven._jpy import strict_cast
-
 
 __all__ = [
     "string_val",
@@ -157,13 +158,13 @@ class JsonValue(JObjectWrapper):
         return self.j_value
 
 
-JsonValueType = Union[
+JsonValueType = Union[  # noqa: UP007 - the string forward refs need Union
     JsonValue,
     dtypes.DType,
     type,
-    Dict[str, Union["JsonValueType", "ObjectField"]],
-    List["JsonValueType"],
-    Tuple["JsonValueType", ...],
+    dict[str, Union["JsonValueType", "ObjectField"]],
+    list["JsonValueType"],
+    tuple["JsonValueType", ...],
 ]
 """The JSON value alias"""
 
@@ -194,13 +195,13 @@ def json_val(json_value_type: JsonValueType) -> JsonValue:
         return _dtype_dict[json_value_type]
     if isinstance(json_value_type, type):
         return _type_dict[json_value_type]
-    if isinstance(json_value_type, Dict):
+    if isinstance(json_value_type, dict):
         return object_val(json_value_type)
-    if isinstance(json_value_type, List):
-        if len(json_value_type) is not 1:
+    if isinstance(json_value_type, list):
+        if len(json_value_type) != 1:
             raise TypeError("Expected List as json type to have exactly one element")
         return array_val(json_value_type[0])
-    if isinstance(json_value_type, Tuple):
+    if isinstance(json_value_type, tuple):
         return tuple_val(json_value_type)
     raise TypeError(f"Unsupported JSON value type {type(json_value_type)}")
 
@@ -250,7 +251,7 @@ class ObjectField:
 
     value_type: JsonValueType
     """The json value type"""
-    aliases: Union[str, List[str]] = field(default_factory=list)
+    aliases: str | list[str] = field(default_factory=list)
     """The field name aliases. By default, is an empty list."""
     repeated_behavior: RepeatedFieldBehavior = RepeatedFieldBehavior.ERROR
     """The repeated field behavior. By default, is RepeatedFieldBehavior.ERROR."""
@@ -296,7 +297,7 @@ def _build(
 
 
 def object_val(
-    fields: Dict[str, Union[JsonValueType, ObjectField]],
+    fields: dict[str, JsonValueType | ObjectField],
     allow_unknown_fields: bool = True,
     allow_missing: bool = True,
     allow_null: bool = True,
@@ -316,7 +317,7 @@ def object_val(
         object_val({ "name": str, "age": int })
 
     In contexts where the user needs to create a JsonValueType and isn't changing any default values, the user can
-    simplify by using a Dict[str, Union[JsonValueType, ObjectField]]. For example,
+    simplify by using a dict[str, JsonValueType | ObjectField]. For example,
 
     .. code-block:: python
 
@@ -329,7 +330,7 @@ def object_val(
         some_method({ "name": str, "age": int })
 
     Args:
-        fields (Dict[str, Union[JsonValueType, ObjectField]]): the fields
+        fields (dict[str, JsonValueType | ObjectField]): the fields
         allow_unknown_fields (bool): if unknown fields are allow, by default is True
         allow_missing (bool): if the object is allowed to be missing, by default is True
         allow_null (bool): if the object is allowed to be a JSON null type, by default is True
@@ -361,13 +362,13 @@ def object_val(
 
 def typed_object_val(
     type_field: str,
-    shared_fields: Dict[str, Union[JsonValueType, ObjectField]],
-    objects: Dict[str, JsonValueType],
+    shared_fields: dict[str, JsonValueType | ObjectField],
+    objects: dict[str, JsonValueType],
     allow_unknown_types: bool = True,
     allow_missing: bool = True,
     allow_null: bool = True,
-    on_missing: Optional[str] = None,
-    on_null: Optional[str] = None,
+    on_missing: str | None = None,
+    on_null: str | None = None,
 ) -> JsonValue:
     """Creates a type-discriminated object value. For example, the JSON objects
 
@@ -402,15 +403,15 @@ def typed_object_val(
 
     Args:
         type_field (str): the type-discriminating field
-        shared_fields (Dict[str, Union[JsonValueType, ObjectField]]): the shared fields
-        objects (Dict[str, Union[JsonValueType, ObjectField]]): the individual objects, keyed by their
+        shared_fields (dict[str, JsonValueType | ObjectField]): the shared fields
+        objects (dict[str, JsonValueType]): the individual objects, keyed by their
             type-discriminated value. The values must be object options.
         allow_unknown_types (bool): if unknown types are allow, by default is True
         allow_missing (bool): if the object is allowed to be missing, by default is True
         allow_null (bool): if the object is allowed to be a JSON null type, by default is True
-        on_missing (Optional[str]): the type value to use when the JSON value is missing and allow_missing is True,
+        on_missing (str | None): the type value to use when the JSON value is missing and allow_missing is True,
             default is None
-        on_null (Optional[str]): the type value to use when the JSON value is null and allow_null is True, default is
+        on_null (str | None): the type value to use when the JSON value is null and allow_null is True, default is
             None
 
     Returns:
@@ -529,7 +530,7 @@ def object_entries_val(
 
 
 def tuple_val(
-    values: Union[Tuple[JsonValueType, ...], Dict[str, JsonValueType]],
+    values: tuple[JsonValueType, ...] | dict[str, JsonValueType],
     allow_missing: bool = True,
     allow_null: bool = True,
 ) -> JsonValue:
@@ -567,15 +568,15 @@ def tuple_val(
         some_method((tuple_type_1, tuple_type_2))
 
     Args:
-        values (Union[Tuple[JsonValueType, ...], Dict[str, JsonValueType]]): the tuple value types
+        values (tuple[JsonValueType, ...] | dict[str, JsonValueType]): the tuple value types
         allow_missing (bool): if the array is allowed to be missing, by default is True
         allow_null (bool): if the array is allowed to be a JSON null type, by default is True
     Returns:
         the tuple value
     """
-    if isinstance(values, Tuple):
-        kvs = enumerate(values)
-    elif isinstance(values, Dict):
+    if isinstance(values, tuple):
+        kvs: Iterable = enumerate(values)
+    elif isinstance(values, dict):
         kvs = values.items()
     else:
         raise TypeError(f"Invalid tuple type: {type(values)}")
@@ -595,8 +596,8 @@ def bool_val(
     allow_string: bool = False,
     allow_missing: bool = True,
     allow_null: bool = True,
-    on_missing: Optional[bool] = None,
-    on_null: Optional[bool] = None,
+    on_missing: bool | None = None,
+    on_null: bool | None = None,
 ) -> JsonValue:
     """Creates a bool value. For example, the JSON boolean
 
@@ -627,8 +628,8 @@ def bool_val(
         allow_string (bool): if the bool value is allowed to be a JSON string type, default is False
         allow_missing (bool): if the bool value is allowed to be missing, default is True
         allow_null (bool): if the bool value is allowed to be a JSON null type, default is True
-        on_missing (Optional[bool]): the value to use when the JSON value is missing and allow_missing is True, default is None
-        on_null (Optional[bool]): the value to use when the JSON value is null and allow_null is True, default is None
+        on_missing (bool | None): the value to use when the JSON value is missing and allow_missing is True, default is None
+        on_null (bool | None): the value to use when the JSON value is null and allow_null is True, default is None
 
     Returns:
         the bool value
@@ -651,8 +652,8 @@ def bool_val(
 def char_val(
     allow_missing: bool = True,
     allow_null: bool = True,
-    on_missing: Optional[str] = None,
-    on_null: Optional[str] = None,
+    on_missing: str | None = None,
+    on_null: str | None = None,
 ) -> JsonValue:
     """Creates a char value. For example, the JSON string
 
@@ -669,8 +670,8 @@ def char_val(
     Args:
         allow_missing (bool): if the char value is allowed to be missing, default is True
         allow_null (bool): if the char value is allowed to be a JSON null type, default is True
-        on_missing (Optional[str]): the value to use when the JSON value is missing and allow_missing is True, default is None. If specified, must be a single character.
-        on_null (Optional[str]): the value to use when the JSON value is null and allow_null is True, default is None. If specified, must be a single character.
+        on_missing (str | None): the value to use when the JSON value is missing and allow_missing is True, default is None. If specified, must be a single character.
+        on_null (str | None): the value to use when the JSON value is null and allow_null is True, default is None. If specified, must be a single character.
 
     Returns:
         the char value
@@ -694,8 +695,8 @@ def byte_val(
     allow_string: bool = False,
     allow_missing: bool = True,
     allow_null: bool = True,
-    on_missing: Optional[int] = None,
-    on_null: Optional[int] = None,
+    on_missing: int | None = None,
+    on_null: int | None = None,
 ) -> JsonValue:
     """Creates a byte (signed 8-bit) value. For example, the JSON integer
 
@@ -714,8 +715,8 @@ def byte_val(
         allow_string (bool): if the byte value is allowed to be a JSON string type, default is False
         allow_missing (bool): if the byte value is allowed to be missing, default is True
         allow_null (bool): if the byte value is allowed to be a JSON null type, default is True
-        on_missing (Optional[int]): the value to use when the JSON value is missing and allow_missing is True, default is None.
-        on_null (Optional[int]): the value to use when the JSON value is null and allow_null is True, default is None.
+        on_missing (int | None): the value to use when the JSON value is missing and allow_missing is True, default is None.
+        on_null (int | None): the value to use when the JSON value is null and allow_null is True, default is None.
 
     Returns:
         the byte value
@@ -741,8 +742,8 @@ def short_val(
     allow_string: bool = False,
     allow_missing: bool = True,
     allow_null: bool = True,
-    on_missing: Optional[int] = None,
-    on_null: Optional[int] = None,
+    on_missing: int | None = None,
+    on_null: int | None = None,
 ) -> JsonValue:
     """Creates a short (signed 16-bit) value. For example, the JSON integer
 
@@ -761,8 +762,8 @@ def short_val(
         allow_string (bool): if the short value is allowed to be a JSON string type, default is False
         allow_missing (bool): if the short value is allowed to be missing, default is True
         allow_null (bool): if the short value is allowed to be a JSON null type, default is True
-        on_missing (Optional[int]): the value to use when the JSON value is missing and allow_missing is True, default is None.
-        on_null (Optional[int]): the value to use when the JSON value is null and allow_null is True, default is None.
+        on_missing (int | None): the value to use when the JSON value is missing and allow_missing is True, default is None.
+        on_null (int | None): the value to use when the JSON value is null and allow_null is True, default is None.
 
     Returns:
         the short value
@@ -788,8 +789,8 @@ def int_val(
     allow_string: bool = False,
     allow_missing: bool = True,
     allow_null: bool = True,
-    on_missing: Optional[int] = None,
-    on_null: Optional[int] = None,
+    on_missing: int | None = None,
+    on_null: int | None = None,
 ) -> JsonValue:
     """Creates an int (signed 32-bit) value. For example, the JSON integer
 
@@ -808,8 +809,8 @@ def int_val(
         allow_string (bool): if the int value is allowed to be a JSON string type, default is False
         allow_missing (bool): if the int value is allowed to be missing, default is True
         allow_null (bool): if the int value is allowed to be a JSON null type, default is True
-        on_missing (Optional[int]): the value to use when the JSON value is missing and allow_missing is True, default is None.
-        on_null (Optional[int]): the value to use when the JSON value is null and allow_null is True, default is None.
+        on_missing (int | None): the value to use when the JSON value is missing and allow_missing is True, default is None.
+        on_null (int | None): the value to use when the JSON value is null and allow_null is True, default is None.
 
     Returns:
         the int value
@@ -835,8 +836,8 @@ def long_val(
     allow_string: bool = False,
     allow_missing: bool = True,
     allow_null: bool = True,
-    on_missing: Optional[int] = None,
-    on_null: Optional[int] = None,
+    on_missing: int | None = None,
+    on_null: int | None = None,
 ) -> JsonValue:
     """Creates a long (signed 64-bit) value. For example, the JSON integer
 
@@ -868,8 +869,8 @@ def long_val(
         allow_string (bool): if the long value is allowed to be a JSON string type, default is False
         allow_missing (bool): if the long value is allowed to be missing, default is True
         allow_null (bool): if the long value is allowed to be a JSON null type, default is True
-        on_missing (Optional[int]): the value to use when the JSON value is missing and allow_missing is True, default is None.
-        on_null (Optional[int]): the value to use when the JSON value is null and allow_null is True, default is None.
+        on_missing (int | None): the value to use when the JSON value is missing and allow_missing is True, default is None.
+        on_null (int | None): the value to use when the JSON value is null and allow_null is True, default is None.
 
     Returns:
         the long value
@@ -894,8 +895,8 @@ def float_val(
     allow_string: bool = False,
     allow_missing: bool = True,
     allow_null: bool = True,
-    on_missing: Optional[float] = None,
-    on_null: Optional[float] = None,
+    on_missing: float | None = None,
+    on_null: float | None = None,
 ) -> JsonValue:
     """Creates a float (signed 32-bit) value. For example, the JSON decimal
 
@@ -913,8 +914,8 @@ def float_val(
         allow_string (bool): if the float value is allowed to be a JSON string type, default is False
         allow_missing (bool): if the float value is allowed to be missing, default is True
         allow_null (bool): if the float value is allowed to be a JSON null type, default is True
-        on_missing (Optional[float]): the value to use when the JSON value is missing and allow_missing is True, default is None.
-        on_null (Optional[float]): the value to use when the JSON value is null and allow_null is True, default is None.
+        on_missing (float | None): the value to use when the JSON value is missing and allow_missing is True, default is None.
+        on_null (float | None): the value to use when the JSON value is null and allow_null is True, default is None.
 
     Returns:
         the float value
@@ -939,8 +940,8 @@ def double_val(
     allow_string: bool = False,
     allow_missing: bool = True,
     allow_null: bool = True,
-    on_missing: Optional[float] = None,
-    on_null: Optional[float] = None,
+    on_missing: float | None = None,
+    on_null: float | None = None,
 ) -> JsonValue:
     """Creates a double (signed 64-bit) value. For example, the JSON decimal
 
@@ -971,8 +972,8 @@ def double_val(
         allow_string (bool): if the double value is allowed to be a JSON string type, default is False
         allow_missing (bool): if the double value is allowed to be missing, default is True
         allow_null (bool): if the double value is allowed to be a JSON null type, default is True
-        on_missing (Optional[int]): the value to use when the JSON value is missing and allow_missing is True, default is None.
-        on_null (Optional[int]): the value to use when the JSON value is null and allow_null is True, default is None.
+        on_missing (float | None): the value to use when the JSON value is missing and allow_missing is True, default is None.
+        on_null (float | None): the value to use when the JSON value is null and allow_null is True, default is None.
 
     Returns:
         the double value
@@ -999,8 +1000,8 @@ def string_val(
     allow_bool: bool = False,
     allow_missing: bool = True,
     allow_null: bool = True,
-    on_missing: Optional[str] = None,
-    on_null: Optional[str] = None,
+    on_missing: str | None = None,
+    on_null: str | None = None,
 ) -> JsonValue:
     """Creates a String value. For example, the JSON string
 
@@ -1033,8 +1034,8 @@ def string_val(
         allow_bool (bool): if the string value is allowed to be a JSON boolean type, default is False
         allow_missing (bool): if the double value is allowed to be missing, default is True
         allow_null (bool): if the double value is allowed to be a JSON null type, default is True
-        on_missing (Optional[str]): the value to use when the JSON value is missing and allow_missing is True, default is None.
-        on_null (Optional[str]): the value to use when the JSON value is null and allow_null is True, default is None.
+        on_missing (str | None): the value to use when the JSON value is missing and allow_missing is True, default is None.
+        on_null (str | None): the value to use when the JSON value is null and allow_null is True, default is None.
 
     Returns:
         the String value
@@ -1061,8 +1062,9 @@ def instant_val(
     allow_null: bool = True,
     number_format: Literal[None, "s", "ms", "us", "ns"] = None,
     allow_decimal: bool = False,
-    on_missing: Optional[InstantLike] = None,
-    on_null: Optional[InstantLike] = None,
+    allow_string: bool = False,
+    on_missing: InstantLike | None = None,
+    on_null: InstantLike | None = None,
 ) -> JsonValue:
     """Creates an Instant value. For example, the JSON string
 
@@ -1108,9 +1110,11 @@ def instant_val(
             "s" is for seconds, "ms" is for milliseconds, "us" is for microseconds, and "ns" is for nanoseconds since
             the epoch. When not set, a JSON string in the ISO-8601 format is expected.
         allow_decimal (bool): if the Instant value is allowed to be a JSON decimal type, default is False. Only valid
-            when number_format is specified.
-        on_missing (Optional[InstantLike]): the value to use when the JSON value is missing and allow_missing is True, default is None.
-        on_null (Optional[InstantLike]): the value to use when the JSON value is null and allow_null is True, default is None.
+            when number_format is True.
+        allow_string (bool): if the Instant value is allowed to be a JSON string type, default is False. Is only
+            relevant when number_format is True.
+        on_missing (InstantLike | None): the value to use when the JSON value is missing and allow_missing is True, default is None.
+        on_null (InstantLike | None): the value to use when the JSON value is null and allow_null is True, default is None.
 
     Returns:
         the Instant value
@@ -1127,6 +1131,7 @@ def instant_val(
             allow_null,
             allow_int=True,
             allow_decimal=allow_decimal,
+            allow_string=allow_string,
         )
         if number_format == "s":
             builder.format(_EPOCH_SECONDS)
@@ -1161,8 +1166,8 @@ def big_integer_val(
     allow_decimal: bool = False,
     allow_missing: bool = True,
     allow_null: bool = True,
-    on_missing: Optional[Union[int, str]] = None,
-    on_null: Optional[Union[int, str]] = None,
+    on_missing: int | str | None = None,
+    on_null: int | str | None = None,
 ) -> JsonValue:
     """Creates a BigInteger value. For example, the JSON integer
 
@@ -1181,8 +1186,8 @@ def big_integer_val(
         allow_decimal (bool): if the BigInteger value is allowed to be a JSON decimal type, default is False.
         allow_missing (bool): if the BigInteger value is allowed to be missing, default is True
         allow_null (bool): if the BigInteger value is allowed to be a JSON null type, default is True
-        on_missing (Optional[Union[int, str]]): the value to use when the JSON value is missing and allow_missing is True, default is None.
-        on_null (Optional[Union[int, str]]): the value to use when the JSON value is null and allow_null is True, default is None.
+        on_missing (int | str | None): the value to use when the JSON value is missing and allow_missing is True, default is None.
+        on_null (int | str | None): the value to use when the JSON value is null and allow_null is True, default is None.
 
     Returns:
         the BigInteger value
@@ -1207,8 +1212,8 @@ def big_decimal_val(
     allow_string: bool = False,
     allow_missing: bool = True,
     allow_null: bool = True,
-    on_missing: Optional[Union[float, str]] = None,
-    on_null: Optional[Union[float, str]] = None,
+    on_missing: float | str | None = None,
+    on_null: float | str | None = None,
 ) -> JsonValue:
     """Creates a BigDecimal value. For example, the JSON decimal
 
@@ -1226,8 +1231,8 @@ def big_decimal_val(
         allow_string (bool): if the BigDecimal value is allowed to be a JSON string type, default is False.
         allow_missing (bool): if the BigDecimal value is allowed to be missing, default is True
         allow_null (bool): if the BigDecimal value is allowed to be a JSON null type, default is True
-        on_missing (Optional[Union[float, str]]): the value to use when the JSON value is missing and allow_missing is True, default is None.
-        on_null (Optional[Union[float, str]]): the value to use when the JSON value is null and allow_null is True, default is None.
+        on_missing (float | str | None): the value to use when the JSON value is missing and allow_missing is True, default is None.
+        on_null (float | str | None): the value to use when the JSON value is null and allow_null is True, default is None.
 
     Returns:
         the BigDecimal value
@@ -1258,14 +1263,14 @@ def any_val() -> JsonValue:
 
 
 def skip_val(
-    allow_missing: Optional[bool] = None,
-    allow_null: Optional[bool] = None,
-    allow_int: Optional[bool] = None,
-    allow_decimal: Optional[bool] = None,
-    allow_string: Optional[bool] = None,
-    allow_bool: Optional[bool] = None,
-    allow_object: Optional[bool] = None,
-    allow_array: Optional[bool] = None,
+    allow_missing: bool | None = None,
+    allow_null: bool | None = None,
+    allow_int: bool | None = None,
+    allow_decimal: bool | None = None,
+    allow_string: bool | None = None,
+    allow_bool: bool | None = None,
+    allow_object: bool | None = None,
+    allow_array: bool | None = None,
     allow_by_default: bool = True,
 ) -> JsonValue:
     """Creates a "skip" value. No resulting type will be returned, but the JSON types will be validated as configured.
@@ -1282,21 +1287,21 @@ def skip_val(
         object_val({ "name": str, "age": skip_val() }, allow_unknown_fields=False)
 
     Args:
-        allow_missing (Optional[bool]): if a missing JSON value is allowed, by default is None
-        allow_null (Optional[bool]): if a JSON null type is allowed, by default is None
-        allow_int (Optional[bool]): if a JSON integer type is allowed, by default is None
-        allow_decimal (Optional[bool]): if a JSON decimal type is allowed, by default is None
-        allow_string (Optional[bool]): if a JSON string type is allowed, by default is None
-        allow_bool (Optional[bool]): if a JSON boolean type is allowed, by default is None
-        allow_object (Optional[bool]): if a JSON object type is allowed, by default is None
-        allow_array (Optional[bool]): if a JSON array type is allowed, by default is None
+        allow_missing (bool | None): if a missing JSON value is allowed, by default is None
+        allow_null (bool | None): if a JSON null type is allowed, by default is None
+        allow_int (bool | None): if a JSON integer type is allowed, by default is None
+        allow_decimal (bool | None): if a JSON decimal type is allowed, by default is None
+        allow_string (bool | None): if a JSON string type is allowed, by default is None
+        allow_bool (bool | None): if a JSON boolean type is allowed, by default is None
+        allow_object (bool | None): if a JSON object type is allowed, by default is None
+        allow_array (bool | None): if a JSON array type is allowed, by default is None
         allow_by_default (bool): the default behavior for the other arguments when they are set to None, by default is True
 
     Returns:
         the "skip" value
     """
 
-    def _allow(x: Optional[bool]) -> bool:
+    def _allow(x: bool | None) -> bool:
         return x if x is not None else allow_by_default
 
     builder = _JSkipValue.builder()

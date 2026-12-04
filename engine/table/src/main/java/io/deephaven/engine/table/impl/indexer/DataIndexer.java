@@ -1,9 +1,8 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.indexer;
 
-import com.google.common.collect.Sets;
 import io.deephaven.base.reference.HardSimpleReference;
 import io.deephaven.base.reference.SimpleReference;
 import io.deephaven.base.reference.WeakSimpleReference;
@@ -222,43 +221,36 @@ public class DataIndexer implements TrackingRowSet.Indexer {
     }
 
     /**
-     * Return a valid, live {@link DataIndex} for a strict subset of the given key columns, or {@code null} if no such
-     * index exists. Will choose the DataIndex that results in the largest index table, following the assumption that
-     * the largest index table will divide the source table into the most specific partitions.
+     * Get a list of all the {@link DataIndex DataIndexes} in this DataIndexer that contain the supplied key columns.
+     * This will return indexes with key columns that are supersets of the supplied key columns.
      *
-     * @param table The indexed {@link Table}
-     * @param keyColumnNames The key column names to include
-     *
-     * @return The optimal partial {@link DataIndex}, or {@code null} if no such index exists
+     * @param keyColumns The {@link ColumnSource column sources} for which to retrieve {@link DataIndex data indexes}
+     * @return All the {@link DataIndex DataIndexes} in this DataIndexer
      */
-    @Nullable
-    public static DataIndex getOptimalPartialIndex(Table table, final String... keyColumnNames) {
-        if (keyColumnNames.length == 0) {
-            return null;
+    @NotNull
+    public List<DataIndex> getCompatibleDataIndexes(@NotNull final Collection<ColumnSource<?>> keyColumns) {
+        if (keyColumns.isEmpty()) {
+            return List.of();
         }
-        if (table.isRefreshing()) {
-            table.getUpdateGraph().checkInitiateSerialTableOperation();
-        }
-        table = table.coalesce();
-        final DataIndexer indexer = DataIndexer.existingOf(table.getRowSet());
-        if (indexer == null) {
-            return null;
-        }
-        final Set<ColumnSource<?>> keyColumns = Arrays.stream(keyColumnNames)
-                .map(table::getColumnSource)
-                .collect(Collectors.toCollection(LinkedHashSet::new));
-        return LivenessScopeStack.computeEnclosed(() -> Sets.powerSet(keyColumns).stream()
-                .filter(subset -> !subset.isEmpty() && subset.size() < keyColumns.size())
-                .map(indexer::getDataIndex)
-                .filter(Objects::nonNull)
-                .max(Comparator.comparingLong(dataIndex -> dataIndex.table().size()))
-                .orElse(null),
-                table.isRefreshing(), (final DataIndex result) -> result != null && result.isRefreshing());
+
+        final List<DataIndex> result = new ArrayList<>();
+        rootCache.getAll(result, true);
+
+        return result.stream()
+                .filter(di -> di.keyColumnNamesByIndexedColumn().keySet().containsAll(keyColumns))
+                .collect(Collectors.toList());
     }
 
     /**
      * Create a {@link DataIndex} for {@code table} indexing {@code keyColumns}, if no valid, live data index already
      * exists for these inputs.
+     * <p>
+     * The returned index's {@link DataIndex#table() table} may not be {@link DataIndex#tableIsCached() cached}; it is
+     * created when first requested. Some operations, such as {@link Table#where(io.deephaven.api.filter.Filter) where},
+     * use only data indexes whose tables are cached, and do not create them. To ensure that the table is cached, the
+     * caller must call {@link DataIndex#table()} on the returned index. The index retains its table once created, but
+     * this DataIndexer may reference the index only weakly, so the caller must keep the index reachable and live for as
+     * long as other operations should find it with its table cached.
      *
      * @param table The {@link Table} to index
      * @param keyColumnNames The key column names to include
@@ -274,6 +266,13 @@ public class DataIndexer implements TrackingRowSet.Indexer {
     /**
      * Create a {@link DataIndex} for {@code table} indexing {@code keyColumns}, if no valid, live data index already
      * exists for these inputs.
+     * <p>
+     * The returned index's {@link DataIndex#table() table} may not be {@link DataIndex#tableIsCached() cached}; it is
+     * created when first requested. Some operations, such as {@link Table#where(io.deephaven.api.filter.Filter) where},
+     * use only data indexes whose tables are cached, and do not create them. To ensure that the table is cached, the
+     * caller must call {@link DataIndex#table()} on the returned index. The index retains its table once created, but
+     * this DataIndexer may reference the index only weakly, so the caller must keep the index reachable and live for as
+     * long as other operations should find it with its table cached.
      *
      * @param table The {@link Table} to index
      * @param keyColumnNames The key column names to include
@@ -304,7 +303,7 @@ public class DataIndexer implements TrackingRowSet.Indexer {
         }
         if (!rootCache.add(pathFor(dataIndex.keyColumnNamesByIndexedColumn().keySet()), dataIndex)) {
             throw new IllegalStateException(String.format("Attempted to add a duplicate index %s for key columns %s",
-                    dataIndex, dataIndex.keyColumnNamesByIndexedColumn().keySet()));
+                    dataIndex, dataIndex.keyColumnNamesByIndexedColumn().values()));
         }
     }
 
@@ -319,7 +318,8 @@ public class DataIndexer implements TrackingRowSet.Indexer {
     }
 
     /**
-     * Test whether {@code dataIndex} is {@code null} or invalid for use. This test does not evaluate liveness.
+     * Test whether {@code dataIndex} is {@code null} or invalid for use. This test does not evaluate liveness, and does
+     * not create the index's table; a refreshing index whose table has not been created cannot yet have failed.
      *
      * @param dataIndex The {@link DataIndex} to test
      * @return Whether {@code dataIndex} is {@code null} or invalid for use
@@ -331,7 +331,7 @@ public class DataIndexer implements TrackingRowSet.Indexer {
         if (dataIndex instanceof AbstractDataIndex && !((AbstractDataIndex) dataIndex).isValid()) {
             return true;
         }
-        return dataIndex.isRefreshing() && dataIndex.table().isFailed();
+        return dataIndex.isRefreshing() && dataIndex.tableIsCached() && dataIndex.table().isFailed();
     }
 
     /**
@@ -378,12 +378,16 @@ public class DataIndexer implements TrackingRowSet.Indexer {
          * for it to become satisfied from an update graph thread. Consequently, it's best to pretend we don't have a
          * valid, live data index in this case. If a user or engine developer really wants to use a data index from an
          * update graph thread, they should have already looked it up and made their listener's Notification.canExecute
-         * dependent on the data index table's satisfaction.
+         * dependent on the data index table's satisfaction. An index whose table has not been created is not checked
+         * here, since creating it may wait for the update graph; its table is created by the caller that uses it.
          */
-        final UpdateGraph updateGraph = dataIndex.table().getUpdateGraph();
-        if (updateGraph.currentThreadProcessesUpdates()
-                && !dataIndex.table().satisfied(updateGraph.clock().currentStep())) {
-            return null;
+        if (dataIndex.tableIsCached()) {
+            final Table indexTable = dataIndex.table();
+            final UpdateGraph updateGraph = indexTable.getUpdateGraph();
+            if (updateGraph.currentThreadProcessesUpdates()
+                    && !indexTable.satisfied(updateGraph.clock().currentStep())) {
+                return null;
+            }
         }
         if (!LivenessScopeStack.peek().tryManage(dataIndex)) {
             return null;
@@ -497,7 +501,7 @@ public class DataIndexer implements TrackingRowSet.Indexer {
                 resultHolder.setValue(validateAndManageCachedDataIndex(cache.dataIndexReference.get()));
                 return true;
             });
-            return resultHolder.getValue();
+            return resultHolder.get();
         }
 
         /**
@@ -575,7 +579,7 @@ public class DataIndexer implements TrackingRowSet.Indexer {
                 resultHolder.setValue(dataIndex);
                 return true;
             });
-            return resultHolder.getValue();
+            return resultHolder.get();
         }
     }
 }

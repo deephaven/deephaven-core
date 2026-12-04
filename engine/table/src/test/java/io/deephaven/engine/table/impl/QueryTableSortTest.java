@@ -1,20 +1,28 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl;
 
 import io.deephaven.api.ColumnName;
 import io.deephaven.api.SortColumn;
+import io.deephaven.api.SortSpec;
+import io.deephaven.api.agg.Aggregation;
 import io.deephaven.base.FileUtils;
 import io.deephaven.base.verify.Assert;
+import io.deephaven.csv.util.MutableObject;
 import io.deephaven.engine.context.ExecutionContext;
+import io.deephaven.engine.rowset.RowSequence;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.rowset.TrackingWritableRowSet;
+import io.deephaven.chunk.WritableChunk;
+import io.deephaven.chunk.attributes.Values;
 import io.deephaven.engine.table.ColumnDefinition;
+import io.deephaven.engine.table.SharedContext;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableDefinition;
 import io.deephaven.engine.table.impl.indexer.DataIndexer;
+import io.deephaven.engine.table.impl.sources.LongArraySource;
 import io.deephaven.engine.table.vectors.ColumnVectors;
 import io.deephaven.engine.testutil.*;
 import io.deephaven.engine.testutil.generator.*;
@@ -26,66 +34,120 @@ import io.deephaven.engine.util.TableTools;
 import io.deephaven.engine.table.impl.select.IncrementalReleaseFilter;
 import io.deephaven.engine.table.impl.util.*;
 import io.deephaven.test.types.OutOfBandTest;
+import io.deephaven.util.QueryConstants;
 import io.deephaven.util.mutable.MutableInt;
-import gnu.trove.list.TIntList;
-import gnu.trove.list.array.TIntArrayList;
+import it.unimi.dsi.fastutil.ints.IntList;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 
 import java.io.File;
 import java.io.IOException;
+import java.lang.reflect.Array;
 import java.math.BigInteger;
 import java.nio.file.Files;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.*;
 import java.util.function.Consumer;
+import java.util.function.LongBinaryOperator;
 import java.util.function.LongUnaryOperator;
+import java.util.stream.IntStream;
 
+import org.jetbrains.annotations.NotNull;
+import org.junit.Test;
 import org.junit.experimental.categories.Category;
+import org.junit.rules.TemporaryFolder;
 
 import static io.deephaven.engine.util.TableTools.*;
 import static io.deephaven.engine.testutil.TstUtils.*;
-import static io.deephaven.util.QueryConstants.NULL_CHAR;
-import static io.deephaven.util.QueryConstants.NULL_DOUBLE;
-import static org.junit.Assert.assertArrayEquals;
+import static io.deephaven.util.QueryConstants.*;
+import static org.junit.Assert.*;
 
 @Category(OutOfBandTest.class)
 public class QueryTableSortTest extends QueryTableTestBase {
 
     private static final float DELTA = 0.000001f;
 
-    public void testSort() {
-        final Table result0 = newTable(col("Unsorted", 3.0, null, 2.0), col("DataToSort", "c", "a", "b"));
-        show(result0.sort("Unsorted"));
-        Table table2 = result0.sort("Unsorted");
-        assertArrayEquals(new double[] {NULL_DOUBLE, 2.0, 3.0}, ColumnVectors.ofDouble(table2, "Unsorted").toArray(),
+    @Test
+    public void testSortStatic() {
+        Table source;
+        Table result;
+
+        // Single column sort
+
+        // Double sort with nulls
+        source = newTable(col("Unsorted", 3.0, null, 2.0), col("DataToSort", "c", "a", "b"));
+        show(source.sort("Unsorted"));
+        result = source.sort("Unsorted");
+        assertArrayEquals(new double[] {NULL_DOUBLE, 2.0, 3.0}, ColumnVectors.ofDouble(result, "Unsorted").toArray(),
                 DELTA);
-        show(result0.sortDescending("Unsorted"));
-        Table table1 = result0.sortDescending("Unsorted");
-        assertArrayEquals(new double[] {3.0, 2.0, NULL_DOUBLE}, ColumnVectors.ofDouble(table1, "Unsorted").toArray(),
+        show(result.sortDescending("Unsorted"));
+        result = result.sortDescending("Unsorted");
+        assertArrayEquals(new double[] {3.0, 2.0, NULL_DOUBLE}, ColumnVectors.ofDouble(result, "Unsorted").toArray(),
                 DELTA);
 
-        Table result1 = newTable(col("Unsorted", 4.0, 3.0, 1.1, Double.NaN, 2.0, 1.0, 5.0),
+        // Double sort with NaNs
+        source = newTable(col("Unsorted", 4.0, 3.0, 1.1, Double.NaN, 2.0, 1.0, 5.0),
                 col("DataToSort", "e", "d", "b", "g", "c", "a", "f"));
-        final Table nanSorted = result1.sort("Unsorted");
-        show(nanSorted);
+        result = source.sort("Unsorted");
+        show(result);
         assertArrayEquals(new double[] {1.0, 1.1, 2.0, 3.0, 4.0, 5.0, Double.NaN},
-                ColumnVectors.ofDouble(nanSorted, "Unsorted").toArray(), DELTA);
+                ColumnVectors.ofDouble(result, "Unsorted").toArray(), DELTA);
         assertArrayEquals(new String[] {"a", "b", "c", "d", "e", "f", "g"},
-                ColumnVectors.ofObject(nanSorted, "DataToSort", String.class).toArray());
+                ColumnVectors.ofObject(result, "DataToSort", String.class).toArray());
 
-        result1 = newTable(col("Unsorted", 4.1f, 3.1f, 1.2f, Float.NaN, 2.1f, 1.1f, 5.1f),
+        // Double sort with NaNs and nulls
+        source = newTable(col("Unsorted", 4.0, 3.0, 1.1, Double.NaN, 2.0, NULL_DOUBLE, 5.0),
                 col("DataToSort", "e", "d", "b", "g", "c", "a", "f"));
-        final Table nanFloatSorted = result1.sort("Unsorted");
-        System.out.println("result1");
-        show(result1);
-        System.out.println("nanFloatedSorted");
-        show(nanFloatSorted);
-        assertArrayEquals(new float[] {1.1f, 1.2f, 2.1f, 3.1f, 4.1f, 5.1f, Float.NaN},
-                ColumnVectors.ofFloat(nanFloatSorted, "Unsorted").toArray(), DELTA);
+        result = source.sort("Unsorted");
+        show(result);
+        assertArrayEquals(new double[] {NULL_DOUBLE, 1.1, 2.0, 3.0, 4.0, 5.0, Double.NaN},
+                ColumnVectors.ofDouble(result, "Unsorted").toArray(), DELTA);
         assertArrayEquals(new String[] {"a", "b", "c", "d", "e", "f", "g"},
-                ColumnVectors.ofObject(nanFloatSorted, "DataToSort", String.class).toArray());
+                ColumnVectors.ofObject(result, "DataToSort", String.class).toArray());
 
+        // Float sort with NaNs
+        source = newTable(col("Unsorted", 4.1f, 3.1f, 1.2f, Float.NaN, 2.1f, 1.1f, 5.1f),
+                col("DataToSort", "e", "d", "b", "g", "c", "a", "f"));
+        result = source.sort("Unsorted");
+        System.out.println("source");
+        show(source);
+        System.out.println("result");
+        show(result);
+        assertArrayEquals(new float[] {1.1f, 1.2f, 2.1f, 3.1f, 4.1f, 5.1f, Float.NaN},
+                ColumnVectors.ofFloat(result, "Unsorted").toArray(), DELTA);
+        assertArrayEquals(new String[] {"a", "b", "c", "d", "e", "f", "g"},
+                ColumnVectors.ofObject(result, "DataToSort", String.class).toArray());
 
-        Table result = newTable(col("Unsorted", 3, 1, 2), col("DataToSort", "c", "a", "b")).sort("DataToSort");
+        // Float sort with nulls
+        source = newTable(col("Unsorted", 3.0f, null, 2.0f), col("DataToSort", "c", "a", "b"));
+        show(source.sort("Unsorted"));
+        result = source.sort("Unsorted");
+        assertArrayEquals(new float[] {NULL_FLOAT, 2.0f, 3.0f}, ColumnVectors.ofFloat(result, "Unsorted").toArray(),
+                DELTA);
+        show(result.sortDescending("Unsorted"));
+        result = result.sortDescending("Unsorted");
+        assertArrayEquals(new float[] {3.0f, 2.0f, NULL_FLOAT}, ColumnVectors.ofFloat(result, "Unsorted").toArray(),
+                DELTA);
+
+        // Float sort with NaNs and nulls
+        source = newTable(col("Unsorted", 4.0f, 3.0f, 1.1f, Float.NaN, 2.0f, NULL_FLOAT, 5.0f),
+                col("DataToSort", "e", "d", "b", "g", "c", "a", "f"));
+        result = source.sort("Unsorted");
+        show(result);
+        assertArrayEquals(new float[] {NULL_FLOAT, 1.1f, 2.0f, 3.0f, 4.0f, 5.0f, Float.NaN},
+                ColumnVectors.ofFloat(result, "Unsorted").toArray(), DELTA);
+        assertArrayEquals(new String[] {"a", "b", "c", "d", "e", "f", "g"},
+                ColumnVectors.ofObject(result, "DataToSort", String.class).toArray());
+        result = result.sortDescending("Unsorted");
+        show(result);
+        assertArrayEquals(new float[] {Float.NaN, 5.0f, 4.0f, 3.0f, 2.0f, 1.1f, NULL_FLOAT},
+                ColumnVectors.ofFloat(result, "Unsorted").toArray(), DELTA);
+        assertArrayEquals(new String[] {"g", "f", "e", "d", "c", "b", "a"},
+                ColumnVectors.ofObject(result, "DataToSort", String.class).toArray());
+
+        // Int sort
+        result = newTable(col("Unsorted", 3, 1, 2), col("DataToSort", "c", "a", "b")).sort("DataToSort");
         assertArrayEquals(new int[] {1, 2, 3}, ColumnVectors.ofInt(result, "Unsorted").toArray());
         assertArrayEquals(new String[] {"a", "b", "c"},
                 ColumnVectors.ofObject(result, "DataToSort", String.class).toArray());
@@ -94,6 +156,18 @@ public class QueryTableSortTest extends QueryTableTestBase {
         assertArrayEquals(new String[] {"c", "b", "a"},
                 ColumnVectors.ofObject(result, "DataToSort", String.class).toArray());
 
+        // Int sort with nulls
+        result = newTable(col("Unsorted", 3, NULL_INT, 2), col("DataToSort", "c", "a", "b")).sort("DataToSort");
+        assertArrayEquals(new int[] {NULL_INT, 2, 3}, ColumnVectors.ofInt(result, "Unsorted").toArray());
+        assertArrayEquals(new String[] {"a", "b", "c"},
+                ColumnVectors.ofObject(result, "DataToSort", String.class).toArray());
+        result = newTable(col("Unsorted", 3, NULL_INT, 2), col("DataToSort", "c", "a", "b"))
+                .sortDescending("DataToSort");
+        assertArrayEquals(new int[] {3, 2, NULL_INT}, ColumnVectors.ofInt(result, "Unsorted").toArray());
+        assertArrayEquals(new String[] {"c", "b", "a"},
+                ColumnVectors.ofObject(result, "DataToSort", String.class).toArray());
+
+        // Char sort
         result = newTable(col("Unsorted", '3', '1', '2'), col("DataToSort", "c", "a", "b")).sort("Unsorted");
         assertArrayEquals(new char[] {'1', '2', '3'}, ColumnVectors.ofChar(result, "Unsorted").toArray());
         assertArrayEquals(new String[] {"a", "b", "c"},
@@ -103,34 +177,47 @@ public class QueryTableSortTest extends QueryTableTestBase {
         assertArrayEquals(new String[] {"c", "b", "a"},
                 ColumnVectors.ofObject(result, "DataToSort", String.class).toArray());
 
-        final ColumnHolder<?> c1 = TstUtils.colIndexed("Unsorted", 3, 1, 2);
-        final Table table = newTable(c1, col("DataToSort", "c", "a", "b"));
-        result = table.sort("DataToSort");
+        // Char sort with nulls
+        result = newTable(col("Unsorted", '3', NULL_CHAR, '2'), col("DataToSort", "c", "a", "b")).sort("Unsorted");
+        assertArrayEquals(new char[] {NULL_CHAR, '2', '3'}, ColumnVectors.ofChar(result, "Unsorted").toArray());
+        assertArrayEquals(new String[] {"a", "b", "c"},
+                ColumnVectors.ofObject(result, "DataToSort", String.class).toArray());
+        result = newTable(col("Unsorted", '3', NULL_CHAR, '2'), col("DataToSort", "c", "a", "b"))
+                .sortDescending("Unsorted");
+        assertArrayEquals(new char[] {'3', '2', NULL_CHAR}, ColumnVectors.ofChar(result, "Unsorted").toArray());
+        assertArrayEquals(new String[] {"c", "b", "a"},
+                ColumnVectors.ofObject(result, "DataToSort", String.class).toArray());
+
+        // Indexed string sorts
+        final ColumnHolder<?> c1 = colIndexed("Unsorted", 3, 1, 2);
+        source = newTable(c1, col("DataToSort", "c", "a", "b"));
+        result = source.sort("DataToSort");
         assertArrayEquals(new int[] {1, 2, 3}, ColumnVectors.ofInt(result, "Unsorted").toArray());
         assertArrayEquals(new String[] {"a", "b", "c"},
                 ColumnVectors.ofObject(result, "DataToSort", String.class).toArray());
-        final ColumnHolder<?> c11 = TstUtils.colIndexed("Unsorted", 3, 1, 2);
+        final ColumnHolder<?> c11 = colIndexed("Unsorted", 3, 1, 2);
         result = newTable(c11, col("DataToSort", "c", "a", "b")).sortDescending("DataToSort");
         assertArrayEquals(new int[] {3, 2, 1}, ColumnVectors.ofInt(result, "Unsorted").toArray());
         assertArrayEquals(new String[] {"c", "b", "a"},
                 ColumnVectors.ofObject(result, "DataToSort", String.class).toArray());
 
-        final ColumnHolder<?> c2 = TstUtils.colIndexed("Unsorted", '3', '1', '2');
+        // Indexed char sorts
+        final ColumnHolder<?> c2 = colIndexed("Unsorted", '3', '1', '2');
         result = newTable(c2, col("DataToSort", "c", "a", "b")).sort("Unsorted");
         assertArrayEquals(new char[] {'1', '2', '3'}, ColumnVectors.ofChar(result, "Unsorted").toArray());
         assertArrayEquals(new String[] {"a", "b", "c"},
                 ColumnVectors.ofObject(result, "DataToSort", String.class).toArray());
-        final ColumnHolder<?> c22 = TstUtils.colIndexed("Unsorted", '3', '1', '2');
+        final ColumnHolder<?> c22 = colIndexed("Unsorted", '3', '1', '2');
         result = newTable(c22, col("DataToSort", "c", "a", "b")).sortDescending("Unsorted");
         assertArrayEquals(new char[] {'3', '2', '1'}, ColumnVectors.ofChar(result, "Unsorted").toArray());
         assertArrayEquals(new String[] {"c", "b", "a"},
                 ColumnVectors.ofObject(result, "DataToSort", String.class).toArray());
 
-        final Table input =
-                newTable(col("C1", 2, 4, 2, 4), col("C2", '1', '1', '2', '2'), col("Witness", "a", "b", "c", "d"));
+        // Multicolumn sort, int then char
+        source = newTable(col("C1", 2, 4, 2, 4), col("C2", '1', '1', '2', '2'), col("Witness", "a", "b", "c", "d"));
         System.out.println("Input:");
-        showWithRowSet(input);
-        result = input.sort("C1", "C2");
+        showWithRowSet(source);
+        result = source.sort("C1", "C2");
         System.out.println("Result:");
         showWithRowSet(result);
         assertArrayEquals(new int[] {2, 2, 4, 4}, ColumnVectors.ofInt(result, "C1").toArray());
@@ -138,6 +225,7 @@ public class QueryTableSortTest extends QueryTableTestBase {
         assertArrayEquals(new String[] {"a", "c", "b", "d"},
                 ColumnVectors.ofObject(result, "Witness", String.class).toArray());
 
+        // Multicolumn sort, char then int
         result = newTable(col("C1", 2, 4, 2, 4), col("C2", '2', '2', '1', '1'), col("Witness", "a", "b", "c", "d"))
                 .sort("C2",
                         "C1");
@@ -146,6 +234,7 @@ public class QueryTableSortTest extends QueryTableTestBase {
         assertArrayEquals(new String[] {"c", "d", "a", "b"},
                 ColumnVectors.ofObject(result, "Witness", String.class).toArray());
 
+        // Multicolumn descending sort, int then char
         result = newTable(col("C1", 2, 4, 2, 4), col("C2", '1', '1', '2', '2'), col("Witness", "a", "b", "c", "d"))
                 .sortDescending("C1", "C2");
         assertArrayEquals(new int[] {4, 4, 2, 2}, ColumnVectors.ofInt(result, "C1").toArray());
@@ -153,6 +242,7 @@ public class QueryTableSortTest extends QueryTableTestBase {
         assertArrayEquals(new String[] {"d", "b", "c", "a"},
                 ColumnVectors.ofObject(result, "Witness", String.class).toArray());
 
+        // Multicolumn descending sort, char then int
         result = newTable(col("C1", 2, 4, 2, 4), col("C2", '2', '2', '1', '1'), col("Witness", "a", "b", "c", "d"))
                 .sortDescending("C2", "C1");
         assertArrayEquals(new int[] {4, 2, 4, 2}, ColumnVectors.ofInt(result, "C1").toArray());
@@ -160,21 +250,22 @@ public class QueryTableSortTest extends QueryTableTestBase {
         assertArrayEquals(new String[] {"b", "a", "d", "c"},
                 ColumnVectors.ofObject(result, "Witness", String.class).toArray());
 
-
-        final ColumnHolder<?> c3 = TstUtils.colIndexed("Unsorted", '3', '1', '2', null);
+        // Indexed char sorts with nulls
+        final ColumnHolder<?> c3 = colIndexed("Unsorted", '3', '1', '2', null);
         result = newTable(c3, col("DataToSort", "c", "a", "b", "d")).sort("Unsorted");
         show(result);
         assertArrayEquals(new char[] {NULL_CHAR, '1', '2', '3'}, ColumnVectors.ofChar(result, "Unsorted").toArray());
         assertArrayEquals(new String[] {"d", "a", "b", "c"},
                 ColumnVectors.ofObject(result, "DataToSort", String.class).toArray());
-        final ColumnHolder<?> c4 = TstUtils.colIndexed("Unsorted", '3', '1', null, '2');
+        final ColumnHolder<?> c4 = colIndexed("Unsorted", '3', '1', null, '2');
         result = newTable(c4, col("DataToSort", "c", "a", "d", "b")).sortDescending("Unsorted");
         assertArrayEquals(new char[] {'3', '2', '1', NULL_CHAR}, ColumnVectors.ofChar(result, "Unsorted").toArray());
         assertArrayEquals(new String[] {"c", "b", "a", "d"},
                 ColumnVectors.ofObject(result, "DataToSort", String.class).toArray());
     }
 
-    public void testSort2() {
+    @Test
+    public void testSortRefreshing() {
         final QueryTable table = testRefreshingTable(i(10, 20, 30).toTracking(),
                 col("A", 3, 1, 2), col("B", "c", "a", "b"));
 
@@ -227,6 +318,7 @@ public class QueryTableSortTest extends QueryTableTestBase {
         assertTableEquals(sorted, sortA);
     }
 
+    @Test
     public void testGroupedSortRefreshing() {
         final Table table = testRefreshingTable(RowSetFactory.flat(9).toTracking(),
                 colIndexed("A", "Apple", "Apple", "Apple", "Banana", "Banana", "Banana", "Canteloupe", "Canteloupe",
@@ -262,6 +354,7 @@ public class QueryTableSortTest extends QueryTableTestBase {
                 col("Sentinel", 7, 8, 6, 4, 5, 3, 1, 2, 0)), sorted3);
     }
 
+    @Test
     public void testIndexedSortHistorical() {
         testIndexedSortHistorical(10000);
         testIndexedSortHistorical(1000000);
@@ -327,6 +420,7 @@ public class QueryTableSortTest extends QueryTableTestBase {
         assertTableEquals(sortedNoGroups, sortedIndexed);
     }
 
+    @Test
     public void testSortBool() {
         final QueryTable table = testRefreshingTable(i(10, 20, 30, 40, 50).toTracking(),
                 col("boolCol", false, true, null, true, false));
@@ -339,6 +433,57 @@ public class QueryTableSortTest extends QueryTableTestBase {
         assertTableEquals(descending, testRefreshingTable(col("boolCol", true, true, false, false, null)));
     }
 
+    /**
+     * The reverse lookup must never hold {@link RowSequence#NULL_ROW_KEY}: a slot the listener vacates during spreading
+     * is recorded as a NULL_ROW_KEY mapping, sorted by slot among the kept mappings, and only the kept ones belong in
+     * the reverse lookup. Interleaving many new rows into a dense sorted run forces spreading and its gap evictions.
+     */
+    @Test
+    public void testReverseLookupNeverHoldsNullRowKey() {
+        final int initial = 2000;
+        final QueryTable table = testRefreshingTable(RowSetFactory.flat(initial).toTracking(),
+                intCol("A", IntStream.range(0, initial).map(ii -> ii * 100).toArray()));
+        final QueryTable sorted = (QueryTable) table.sort("A");
+        final LongUnaryOperator reverse = SortOperation.getReverseLookup(table, sorted);
+        final RowRedirection forward = SortOperation.getRowRedirection(sorted);
+        assertNotNull(forward);
+        checkReverseLookup(table, sorted, forward, reverse);
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        final Random random = new Random(20261002);
+        long nextKey = initial;
+        for (int cycle = 0; cycle < 10; ++cycle) {
+            final int count = 300;
+            final long[] keys = new long[count];
+            final int[] values = new int[count];
+            for (int ii = 0; ii < count; ++ii) {
+                keys[ii] = nextKey++;
+                // between existing values, and past both ends, so that every cycle spreads somewhere
+                values[ii] = random.nextInt((initial + 20) * 100) - 1000;
+            }
+            final RowSet removed = table.getRowSet().subSetForPositions(
+                    RowSetFactory.fromKeys(IntStream.range(0, 100).mapToLong(ii -> 7L * ii).toArray()));
+            updateGraph.runWithinUnitTestCycle(() -> {
+                removeRows(table, removed);
+                addToTable(table, RowSetFactory.fromKeys(keys), intCol("A", values));
+                table.notifyListeners(RowSetFactory.fromKeys(keys), removed, i());
+            });
+            checkReverseLookup(table, sorted, forward, reverse);
+        }
+    }
+
+    private static void checkReverseLookup(final QueryTable source, final QueryTable sorted,
+            final RowRedirection forward, final LongUnaryOperator reverse) {
+        assertEquals(RowSequence.NULL_ROW_KEY, reverse.applyAsLong(RowSequence.NULL_ROW_KEY));
+        assertEquals(source.size(), sorted.size());
+        sorted.getRowSet().forAllRowKeys(outer -> {
+            final long inner = forward.get(outer);
+            assertTrue(source.getRowSet().containsRange(inner, inner));
+            assertEquals(outer, reverse.applyAsLong(inner));
+        });
+    }
+
+    @Test
     public void testSortIncremental2() {
         final int[] sizes = {10, 100, 1000};
         for (int size : sizes) {
@@ -346,6 +491,7 @@ public class QueryTableSortTest extends QueryTableTestBase {
         }
     }
 
+    @Test
     public void testMultiColumnRuns() {
         final Random random = new Random(0);
         final ColumnInfo<?, ?>[] columnInfo;
@@ -461,9 +607,110 @@ public class QueryTableSortTest extends QueryTableTestBase {
         }
     }
 
+    @Test
+    public void testComparators() {
+        final int[] sizes = {10, 100, 1000};
+        for (int size : sizes) {
+            testComparators("size == " + size, size, 0, new MutableInt(50));
+        }
+    }
+
+    private ColumnInfo<?, ?>[] getComparatorColumnInfo() {
+        return initColumnInfos(
+                new String[] {"Sym", "ArrCol", "bigI", "bigD"},
+                new SetGenerator<>("a", "b", "c", "d"),
+                new SetGenerator<>(new int[0], new int[] {1, 3, 5}, new int[] {4, 8}, new int[] {9, 10, 11, 12, 13},
+                        new int[] {12, 13}),
+                new BigIntegerGenerator(BigInteger.valueOf(100000), BigInteger.valueOf(100100)),
+                new BigDecimalGenerator(BigInteger.valueOf(100000), BigInteger.valueOf(100100)));
+    }
+
+    private void testComparators(final String ctxt, final int size, int seed, MutableInt numSteps) {
+        final int maxSteps = numSteps.get();
+        final Random random = new Random(seed);
+        final ColumnInfo<?, ?>[] columnInfo = getComparatorColumnInfo();
+        final QueryTable queryTable = getTable(size, random, columnInfo);
+
+        final Comparator<?> naturalOrder = Comparator.nullsFirst(Comparator.naturalOrder());
+        final Comparator<?> reverseOrder = Comparator.nullsLast(Comparator.reverseOrder());
+        final Comparator<Object> arrayLength = (l, r) -> {
+            final int ll = Array.getLength(l);
+            final int rl = Array.getLength(r);
+            return ll - rl;
+        };
+        final Comparator<Object> vecLength = ((l, r) -> {
+            final long ll = ((io.deephaven.vector.Vector<?>) l).size();
+            final long rl = ((io.deephaven.vector.Vector<?>) r).size();
+            return Long.compare(ll, rl);
+        });
+
+        final Comparator<Object> arrayLex = (l, r) -> Arrays.compare((int[]) l, (int[]) r);
+
+        final QueryTable grouped = (QueryTable) (queryTable.groupBy("Sym"));
+        final EvalNuggetInterface[] en = new EvalNuggetInterface[] {
+                new TableComparator(queryTable.sort(List.of(SortColumn.asc(ColumnName.of("bigD")))), "Default Sort",
+                        queryTable.sort(ComparatorSortColumn.asc("bigD", naturalOrder, true)),
+                        "Comparator Sort"),
+                new TableComparator(queryTable.sort(List.of(SortColumn.desc(ColumnName.of("bigD")))), "Default Sort",
+                        queryTable.sort(ComparatorSortColumn.desc("bigD", naturalOrder, true)),
+                        "Comparator Sort"),
+                new TableComparator(
+                        queryTable.sort(
+                                List.of(SortColumn.asc(ColumnName.of("Sym")), SortColumn.desc(ColumnName.of("bigD")))),
+                        "Default Sort",
+                        queryTable.sort(
+                                ComparatorSortColumn.asc("Sym", naturalOrder),
+                                ComparatorSortColumn.asc("bigD", reverseOrder)),
+                        "Comparator Sort"),
+                EvalNugget.from(() -> grouped.sort(ComparatorSortColumn.asc("bigI", vecLength))),
+                new TableComparator(grouped.sort(ComparatorSortColumn.asc("bigI", vecLength)),
+                        "comparator", grouped.update("L=bigI.size()").sort("L").dropColumns("L"), "len"),
+                EvalNugget
+                        .from(() -> queryTable.sort(ComparatorSortColumn.asc("ArrCol", arrayLength))),
+                new TableComparator(queryTable.sort(ComparatorSortColumn.asc("ArrCol", arrayLength)),
+                        "comparator",
+                        queryTable.update("L=java.lang.reflect.Array.getLength(ArrCol)").sort("L").dropColumns("L"),
+                        "len"),
+                EvalNugget
+                        .from(() -> queryTable.sort(ComparatorSortColumn.asc("ArrCol", arrayLength))),
+                EvalNugget.from(() -> queryTable.sort(ComparatorSortColumn.asc("ArrCol", arrayLex))),
+                new EvalNuggetInterface() {
+                    final Table lexSort =
+                            queryTable.sort(ComparatorSortColumn.asc("ArrCol", arrayLex));
+
+                    @Override
+                    public void validate(String msg) {
+                        final MutableObject<int[]> last = new MutableObject<>();
+                        lexSort.columnIterator("ArrCol").forEachRemaining(ia -> {
+                            final int[] cv = (int[]) ia;
+                            final int[] lv = last.getValue();
+                            if (lv == null) {
+                                last.setValue(cv);
+                            } else {
+                                if (Arrays.compare(lv, cv) > 0) {
+                                    throw new IllegalStateException(
+                                            msg + ": array is not sorted by ArrCol lexicographically.");
+                                }
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void show() throws IOException {
+                        TableTools.showWithRowSet(lexSort);
+                    }
+                }
+        };
+
+        for (numSteps.set(0); numSteps.get() < maxSteps; numSteps.increment()) {
+            simulateShiftAwareStep(ctxt + " step == " + numSteps.get(), size, random, queryTable, columnInfo, en);
+        }
+    }
+
     /**
      * Test sort performance on a variety of scenarios.
      */
+    @Test
     public void testSortPerformance() {
         final long large = 100000000;
         // sequence: 0, 10, 20, 30, ...
@@ -580,6 +827,7 @@ public class QueryTableSortTest extends QueryTableTestBase {
         simpleListener.close();
     }
 
+    @Test
     public void testSortIncremental() {
         final QueryTable queryTable = TstUtils.testRefreshingTable(i(1, 2, 4, 6).toTracking(),
                 col("Sym", "aa", "bc", "aa", "aa"),
@@ -625,6 +873,7 @@ public class QueryTableSortTest extends QueryTableTestBase {
 
     }
 
+    @Test
     public void testSortFloatIncremental() {
         final Random random = new Random(0);
         final ColumnInfo<?, ?>[] columnInfo;
@@ -661,6 +910,7 @@ public class QueryTableSortTest extends QueryTableTestBase {
         }
     }
 
+    @Test
     public void testGrowingMergeReinterpret() {
         final QueryTable table = testRefreshingTable(i(1).toTracking(), col("Sentinel", 1));
         final Table viewed = table.update("Timestamp='2019-04-11T09:30 NY' + (ii * 60L * 1000000000L)");
@@ -679,10 +929,12 @@ public class QueryTableSortTest extends QueryTableTestBase {
         TableTools.show(sorted);
     }
 
+    @Test
     public void testMergedReintrepret() throws IOException {
         diskBackedTestHarness(this::doReinterpretTest);
     }
 
+    @Test
     public void testMergedReintrepretIncremental() throws IOException {
         diskBackedTestHarness(this::doReinterpretTestIncremental);
     }
@@ -692,10 +944,10 @@ public class QueryTableSortTest extends QueryTableTestBase {
 
         final Table mergeSorted = merged.sort("Timestamp");
 
-        final TIntList sentinels = new TIntArrayList();
+        final IntList sentinels = new IntArrayList();
         mergeSorted.columnIterator("Sentinel").forEachRemaining(sentinel -> sentinels.add((int) sentinel));
         assertEquals("sentinels",
-                new TIntArrayList(
+                new IntArrayList(
                         new int[] {100, 0, 104, 4, 108, 8, 101, 1, 105, 5, 109, 9, 102, 2, 106, 6, 103, 3, 107, 7}),
                 sentinels);
         sentinels.clear();
@@ -704,7 +956,7 @@ public class QueryTableSortTest extends QueryTableTestBase {
 
         mergeSorted2.columnIterator("Sentinel").forEachRemaining(sentinel -> sentinels.add((int) sentinel));
         assertEquals("sentinels",
-                new TIntArrayList(
+                new IntArrayList(
                         new int[] {100, 0, 104, 4, 108, 8, 101, 1, 105, 5, 109, 9, 102, 2, 106, 6, 103, 3, 107, 7}),
                 sentinels);
         sentinels.clear();
@@ -712,7 +964,7 @@ public class QueryTableSortTest extends QueryTableTestBase {
         final Table boolSorted = merged.sort("Truthiness");
         boolSorted.columnIterator("Sentinel").forEachRemaining(sentinel -> sentinels.add((int) sentinel));
         assertEquals("sentinels",
-                new TIntArrayList(
+                new IntArrayList(
                         new int[] {102, 105, 108, 2, 5, 8, 101, 104, 107, 1, 4, 7, 100, 103, 106, 109, 0, 3, 6, 9}),
                 sentinels);
         sentinels.clear();
@@ -721,7 +973,7 @@ public class QueryTableSortTest extends QueryTableTestBase {
         final Table boolInverseSorted = boolSorted.sortDescending("Timestamp");
         boolInverseSorted.columnIterator("Sentinel").forEachRemaining(sentinel -> sentinels.add((int) sentinel));
         assertEquals("sentinels",
-                new TIntArrayList(
+                new IntArrayList(
                         new int[] {107, 7, 103, 3, 106, 6, 102, 2, 109, 9, 105, 5, 101, 1, 108, 8, 104, 4, 100, 0}),
                 sentinels);
         sentinels.clear();
@@ -741,37 +993,37 @@ public class QueryTableSortTest extends QueryTableTestBase {
             updateGraph.runWithinUnitTestCycle(filter::run);
         }
 
-        final TIntList sentinels = new TIntArrayList();
+        final IntList sentinels = new IntArrayList();
         mergeSorted.columnIterator("Sentinel").forEachRemaining(sentinel -> sentinels.add((int) sentinel));
         assertEquals("sentinels",
-                new TIntArrayList(
+                new IntArrayList(
                         new int[] {100, 0, 104, 4, 108, 8, 101, 1, 105, 5, 109, 9, 102, 2, 106, 6, 103, 3, 107, 7}),
                 sentinels);
         sentinels.clear();
 
-
         mergeSorted2.columnIterator("Sentinel").forEachRemaining(sentinel -> sentinels.add((int) sentinel));
         assertEquals("sentinels",
-                new TIntArrayList(
+                new IntArrayList(
                         new int[] {100, 0, 104, 4, 108, 8, 101, 1, 105, 5, 109, 9, 102, 2, 106, 6, 103, 3, 107, 7}),
                 sentinels);
         sentinels.clear();
 
         boolSorted.columnIterator("Sentinel").forEachRemaining(sentinel -> sentinels.add((int) sentinel));
         assertEquals("sentinels",
-                new TIntArrayList(
+                new IntArrayList(
                         new int[] {102, 105, 108, 2, 5, 8, 101, 104, 107, 1, 4, 7, 100, 103, 106, 109, 0, 3, 6, 9}),
                 sentinels);
         sentinels.clear();
 
         boolInverseSorted.columnIterator("Sentinel").forEachRemaining(sentinel -> sentinels.add((int) sentinel));
         assertEquals("sentinels",
-                new TIntArrayList(
+                new IntArrayList(
                         new int[] {107, 7, 103, 3, 106, 6, 102, 2, 109, 9, 105, 5, 101, 1, 108, 8, 104, 4, 100, 0}),
                 sentinels);
         sentinels.clear();
     }
 
+    @Test
     public void testDh11506() {
         final Table x = TableTools.newTable(
                 col("Symbol", "B", "B", "B", "B"),
@@ -797,6 +1049,7 @@ public class QueryTableSortTest extends QueryTableTestBase {
         assertTableEquals(ss, s);
     }
 
+    @Test
     public void testSymbolTableSort() throws IOException {
         diskBackedTestHarness(this::doSymbolTableTest);
     }
@@ -807,24 +1060,85 @@ public class QueryTableSortTest extends QueryTableTestBase {
         final Table symbolSorted = table.sort("Symbol");
         showWithRowSet(symbolSorted);
 
-        final TIntList sentinels = new TIntArrayList();
+        final IntList sentinels = new IntArrayList();
         symbolSorted.columnIterator("Sentinel").forEachRemaining(sentinel -> sentinels.add((int) sentinel));
-        assertEquals("sentinels", new TIntArrayList(new int[] {0, 3, 6, 9, 1, 4, 7, 2, 5, 8}), sentinels);
+        assertEquals("sentinels", new IntArrayList(new int[] {0, 3, 6, 9, 1, 4, 7, 2, 5, 8}), sentinels);
         sentinels.clear();
 
         final Table tsSorted = table.sort("Timestamp");
         showWithRowSet(tsSorted);
         tsSorted.columnIterator("Sentinel").forEachRemaining(sentinel -> sentinels.add((int) sentinel));
-        assertEquals("sentinels", new TIntArrayList(new int[] {0, 4, 8, 1, 5, 9, 2, 6, 3, 7}), sentinels);
+        assertEquals("sentinels", new IntArrayList(new int[] {0, 4, 8, 1, 5, 9, 2, 6, 3, 7}), sentinels);
         sentinels.clear();
 
         final Table boolSorted = table.sort("Truthiness");
         showWithRowSet(boolSorted);
         boolSorted.columnIterator("Sentinel").forEachRemaining(sentinel -> sentinels.add((int) sentinel));
-        assertEquals("sentinels", new TIntArrayList(new int[] {2, 5, 8, 1, 4, 7, 0, 3, 6, 9}), sentinels);
+        assertEquals("sentinels", new IntArrayList(new int[] {2, 5, 8, 1, 4, 7, 0, 3, 6, 9}), sentinels);
         sentinels.clear();
     }
 
+    /**
+     * A symbol table sort orders nulls as the sort's comparator does, and as natural order does without one, exactly as
+     * the same sort of an in-memory column.
+     */
+    @Test
+    public void testSymbolTableSortOrdersNullsByComparator() throws IOException {
+        final Table memory = newTable(stringCol("S", "b", null, "a", "b", null, "a", "c"),
+                intCol("N", 0, 1, 2, 3, 4, 5, 6));
+        final File directory = Files.createTempDirectory("SymbolTableNullOrder").toFile();
+        try {
+            final String path = new File(directory, "table.parquet").getPath();
+            ParquetTools.writeTable(memory, path);
+            final Table source = ParquetTools.readTable(path);
+            final QueryTable disk = (QueryTable) source.coalesce();
+            final Comparator<String> nullsLast = Comparator.nullsLast(Comparator.naturalOrder());
+            final Comparator<String> nullsFirst = Comparator.nullsFirst(Comparator.naturalOrder());
+            final SortSpec[] specs = {
+                    ComparatorSortColumn.asc("S", nullsLast, true),
+                    ComparatorSortColumn.desc("S", nullsLast, true),
+                    ComparatorSortColumn.asc("S", nullsFirst, true),
+                    ComparatorSortColumn.desc("S", nullsFirst, true),
+                    SortColumn.asc(ColumnName.of("S")),
+                    SortColumn.desc(ColumnName.of("S"))};
+            for (final SortSpec spec : specs) {
+                assertTableEquals(((QueryTable) memory).sort(spec), disk.sort(spec));
+            }
+            source.close();
+        } finally {
+            FileUtils.deleteRecursively(directory);
+        }
+    }
+
+    /**
+     * A sort of a symbol table column of at least megaSortSize rows sorts chunks and merges them, ordering the rows as
+     * the same sort of an in-memory column.
+     */
+    @Test
+    public void testSymbolTableSortAtMegaSortSize() throws IOException {
+        final Table memory = newTable(stringCol("S", "b", null, "a", "b", null, "a", "c", "a", "c", "b"),
+                intCol("N", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9));
+        final File directory = Files.createTempDirectory("SymbolTableMegaSort").toFile();
+        final int megaSortSize = SortHelpers.megaSortSize;
+        final int sortChunkSize = SortHelpers.sortChunkSize;
+        try {
+            final String path = new File(directory, "table.parquet").getPath();
+            ParquetTools.writeTable(memory, path);
+            final Table source = ParquetTools.readTable(path);
+            final Table disk = source.coalesce();
+            SortHelpers.megaSortSize = 4;
+            SortHelpers.sortChunkSize = 3;
+            assertTableEquals(memory.sort("S"), disk.sort("S"));
+            assertTableEquals(memory.sortDescending("S"), disk.sortDescending("S"));
+            source.close();
+        } finally {
+            SortHelpers.megaSortSize = megaSortSize;
+            SortHelpers.sortChunkSize = sortChunkSize;
+            FileUtils.deleteRecursively(directory);
+        }
+    }
+
+    @Test
     public void testSymbolTableSortIncremental() throws IOException {
         diskBackedTestHarness(this::doSymbolTableIncrementalTest);
     }
@@ -849,9 +1163,9 @@ public class QueryTableSortTest extends QueryTableTestBase {
 
         showWithRowSet(symbolSorted);
 
-        final TIntList sentinels = new TIntArrayList();
+        final IntList sentinels = new IntArrayList();
         symbolSorted.columnIterator("Sentinel").forEachRemaining(sentinel -> sentinels.add((int) sentinel));
-        assertEquals("sentinels", new TIntArrayList(new int[] {0, 3, 6, 9, 1, 4, 7, 2, 5, 8}), sentinels);
+        assertEquals("sentinels", new IntArrayList(new int[] {0, 3, 6, 9, 1, 4, 7, 2, 5, 8}), sentinels);
         sentinels.clear();
     }
 
@@ -887,11 +1201,333 @@ public class QueryTableSortTest extends QueryTableTestBase {
         }
     }
 
+    @Test
     public void testAlreadySorted() {
         final Table t = emptyTable(10000).update("Key=i");
         final Table s = t.sort("Key");
         assertSame(t.getRowSet(), s.getRowSet());
         final Table sd = t.sortDescending("Key");
         assertNotSame(t.getRowSet(), sd.getRowSet());
+    }
+
+    /**
+     * Lexicographicaly compares two arrays using Deephaven ordering for the elements.
+     */
+    public class CaseInsensitiveStringArrayComparator implements Comparator<String[]> {
+        @Override
+        public int compare(final String[] o1, final String[] o2) {
+            if (o1 == o2) {
+                return 0;
+
+            }
+            if (o1 == null) {
+                return -1;
+            }
+            if (o2 == null) {
+                return 1;
+            }
+
+            final int len = Math.min(o1.length, o2.length);
+            for (int ii = 0; ii < len; ++ii) {
+                final int cmp = String.CASE_INSENSITIVE_ORDER.compare(o1[ii], o2[ii]);
+                if (cmp != 0) {
+                    return cmp;
+                }
+            }
+
+            return o1.length - o2.length;
+        }
+    }
+
+    @Test
+    public void testStringArrays() {
+        // Use the registry for somethign that is not a comparable
+        final Table x = TableTools.newTable(intCol("Sentinel", 20, 10, 50, 40, 30, 15, 21),
+                col("StrArray", new String[] {"a"}, new String[] {}, new String[] {"b"}, new String[] {"a", "b", "c"},
+                        new String[] {"a", "b"}, new String[] {"A"}, new String[] {"a"}));
+        final Table s = x.sort("StrArray");
+        assertTableEquals(x.sort("Sentinel"), s);
+
+        // Make sure the comaprator still overrides the registry
+        final Table s2 = ((QueryTable) x).sort(
+                ComparatorSortColumn.asc("StrArray", new CaseInsensitiveStringArrayComparator()));
+        assertTableEquals(x.update("Sentinel=Sentinel==15 ? 25 : Sentinel==21 ? 26 : Sentinel").sort("Sentinel")
+                .update("Sentinel=Sentinel==25 ? 15 : Sentinel==26 ? 21 : Sentinel"), s2);
+    }
+
+    @Test
+    public void testIntArray() {
+        final Table x = TableTools.newTable(intCol("Sentinel", 20, 10, 50, 40, 30, 15),
+                col("IntArray", new int[] {10}, new int[] {}, new int[] {20}, new int[] {10, 20, 30},
+                        new int[] {10, 20}, new int[] {QueryConstants.NULL_INT}));
+        final Table s = x.sort("IntArray");
+        assertTableEquals(x.sort("Sentinel"), s);
+    }
+
+    @Test
+    public void testDoubleArray() {
+        final Table x = TableTools.newTable(intCol("Sentinel", 20, 10, 50, 40, 30, 15, 100, 75),
+                col("DoubleArray", new double[] {10}, new double[] {}, new double[] {20}, new double[] {10, 20, 30},
+                        new double[] {10, 20}, new double[] {NULL_DOUBLE}, new double[] {Double.NaN},
+                        new double[] {Double.POSITIVE_INFINITY}));
+        final Table s = x.sort("DoubleArray");
+        assertTableEquals(x.sort("Sentinel"), s);
+    }
+
+    @Test
+    public void testBadComparator() {
+        final Table x = TableTools.newTable(intCol("Sentinel", 20, 10, 50, 40, 30, 15, 100, 75),
+                col("ObjArray", new Object[] {10}, new Object[] {}, new Object[] {20}, new Object[] {10, 20, 30},
+                        new Object[] {10, 20}, new Object[] {NULL_DOUBLE}, new Object[] {Double.NaN},
+                        new Object[] {Double.POSITIVE_INFINITY}));
+        final IllegalArgumentException iae = org.junit.Assert.assertThrows(IllegalArgumentException.class,
+                () -> ((QueryTable) x).sort(ComparatorSortColumn.asc("Sentinel", (o1, o2) -> 0)));
+        assertEquals("Sentinel is a primitive column (int), therefore cannot accept a Comparator", iae.getMessage());
+
+        final IllegalArgumentException iae2 =
+                org.junit.Assert.assertThrows(IllegalArgumentException.class, () -> x.sort("ObjArray"));
+        assertEquals("ObjArray is not a sortable type: class [Ljava.lang.Object;", iae2.getMessage());
+    }
+
+    /**
+     * A sort whose first column uses an explicit comparator does not mark that column as naturally sorted, so a later
+     * natural sort of the column reorders the data. This holds both when the comparator sort reorders rows and when its
+     * input is already in comparator order.
+     */
+    @Test
+    public void testComparatorSortDoesNotMarkColumnNaturallySorted() {
+        final QueryTable source = (QueryTable) newTable(stringCol("S", "b", "A", "c", "B", "a"));
+        final Table caseInsensitive = source.sort(ComparatorSortColumn.asc("S", String.CASE_INSENSITIVE_ORDER));
+        assertArrayEquals(new String[] {"A", "a", "b", "B", "c"},
+                ColumnVectors.ofObject(caseInsensitive, "S", String.class).toArray());
+        assertTrue(SortedColumnsAttribute.getSortedColumns(caseInsensitive).isEmpty());
+        assertArrayEquals(new String[] {"A", "B", "a", "b", "c"},
+                ColumnVectors.ofObject(caseInsensitive.sort("S"), "S", String.class).toArray());
+
+        final QueryTable reverseOrdered = (QueryTable) newTable(stringCol("S", "c", "b", "a"));
+        final Table alreadySorted =
+                reverseOrdered.sort(ComparatorSortColumn.asc("S", Comparator.reverseOrder(), true));
+        assertArrayEquals(new String[] {"c", "b", "a"},
+                ColumnVectors.ofObject(alreadySorted, "S", String.class).toArray());
+        assertTrue(SortedColumnsAttribute.getSortedColumns(alreadySorted).isEmpty());
+        assertArrayEquals(new String[] {"a", "b", "c"},
+                ColumnVectors.ofObject(alreadySorted.sort("S"), "S", String.class).toArray());
+    }
+
+    /**
+     * A range filter on the result of a sort whose first column uses an explicit comparator returns exactly the
+     * matching rows.
+     */
+    @Test
+    public void testRangeFilterOnComparatorSort() {
+        final QueryTable source = (QueryTable) newTable(stringCol("S", "b", "A", "c", "B", "a"));
+        final Table reversed = source.sort(ComparatorSortColumn.asc("S", Comparator.reverseOrder(), true));
+        assertArrayEquals(new String[] {"c", "b", "a", "B", "A"},
+                ColumnVectors.ofObject(reversed, "S", String.class).toArray());
+        assertArrayEquals(new String[] {"c", "b", "a"},
+                ColumnVectors.ofObject(reversed.where("S >= `a`"), "S", String.class).toArray());
+    }
+
+    @Test
+    public void testAlreadySortedEmpty() {
+        final Table x = TableTools.newTable(intCol("Sentinel"), intCol("Value"));
+        final Table s = x.sort("Value");
+        assertTrue(s instanceof QueryTable.CopiedTable);
+        assertTrue(((QueryTable.CopiedTable) s).checkParent(x));
+    }
+
+    @Test
+    public void testSymbolTable() throws IOException {
+        final TemporaryFolder tempFolder = new TemporaryFolder();
+        tempFolder.create();
+        try {
+
+            final Random r = new Random(0);
+            QueryScope.addParam("random", r);
+            QueryScope.addParam("syms", List.of("Apple", "Banana", "Cantaloupe", "apple"));
+            final Table t =
+                    emptyTable(100_000).update("Row=i", "R=random.nextInt(syms.size())", "Sym=(String)syms.get(R)");
+
+            final String fileName = tempFolder.getRoot().toPath().resolve("dictionary.parquet").toString();
+            ParquetTools.writeTable(t, fileName, ParquetInstructions.EMPTY);
+            final Table readback = ParquetTools.readTable(fileName);
+            assertTableEquals(t, readback);
+
+            final Table dictionarySorted = readback.sort("Sym");
+            assertTableEquals(t.sort("Sym"), dictionarySorted);
+
+            final Table resultRows = dictionarySorted.update("NewRow=i").aggBy(
+                    List.of(Aggregation.AggMin("MinRow=NewRow"), Aggregation.AggMax("MaxRow=NewRow")),
+                    List.of(ColumnName.of("Sym")));
+            TableTools.show(resultRows);
+            checkMixed(resultRows, false);
+
+            final SortSpec insensitiveSort = ComparatorSortColumn.asc("Sym", String.CASE_INSENSITIVE_ORDER);
+            final Table dictionaryComparatorSorted = ((QueryTable) readback.coalesce()).sort(insensitiveSort);
+
+            final Table expectedComparator = ((QueryTable) t).sort(insensitiveSort);
+            assertTableEquals(expectedComparator, dictionaryComparatorSorted);
+
+            final Table resultRowsComparator = dictionaryComparatorSorted.update("NewRow=i").aggBy(
+                    List.of(Aggregation.AggMin("MinRow=NewRow"), Aggregation.AggMax("MaxRow=NewRow")),
+                    List.of(ColumnName.of("Sym")));
+            TableTools.show(resultRowsComparator);
+            checkMixed(resultRowsComparator, true);
+        } finally {
+            tempFolder.delete();
+        }
+    }
+
+    @Test
+    public void testOneValuePerPartition() throws IOException {
+        final TemporaryFolder tempFolder = new TemporaryFolder();
+        tempFolder.create();
+        try {
+            final String[] syms = new String[] {"Apple", "Cantaloupe", "Banana"};
+
+            final List<Table> constituents = new ArrayList<>();
+
+            for (int ss = 0; ss < syms.length; ++ss) {
+                final Table t = emptyTable(1).update("Row=i", "Sym=`" + syms[ss] + "`");
+                constituents.add(t);
+                final String fileName = tempFolder.getRoot().toPath().resolve("part" + ss + ".parquet").toString();
+                ParquetTools.writeTable(t, fileName, ParquetInstructions.EMPTY);
+            }
+            final Table readback = ParquetTools.readTable(tempFolder.getRoot().toPath().toString());
+            TableTools.show(readback);
+
+            final Table dictionarySorted = readback.sort("Sym");
+            assertTableEquals(TableTools.merge(constituents).sort("Sym"), dictionarySorted);
+        } finally {
+            tempFolder.delete();
+        }
+    }
+
+    public static ZonedDateTime[] toZdtLondon(Instant[] instants) {
+        return Arrays.stream(instants).map(vv -> vv.atZone(ZoneId.of("Europe/London"))).toArray(ZonedDateTime[]::new);
+    }
+
+    @Test
+    public void testInstantArray() {
+        Instant lt_a = DateTimeUtils.parseInstant("2024-01-01T00:00:00 NY");
+        Instant a = DateTimeUtils.parseInstant("2025-01-01T00:00:00 NY");
+        Instant b = DateTimeUtils.parseInstant("2025-02-01T00:00:00 NY");
+        Instant c = DateTimeUtils.parseInstant("2025-03-01T00:00:00 NY");
+        final Table x = TableTools.newTable(intCol("Sentinel", 20, 10, 50, 40, 30, 15, 21),
+                col("InstArray", new Instant[] {a}, new Instant[] {}, new Instant[] {b}, new Instant[] {a, b, c},
+                        new Instant[] {a, b}, new Instant[] {lt_a}, new Instant[] {a}));
+        final Table s = x.sort("InstArray");
+        assertTableEquals(x.sort("Sentinel"), s);
+
+        final Table y = x.update("ZD=" + QueryTableSortTest.class.getCanonicalName() + ".toZdtLondon(InstArray)");
+        final Table s2 = y.sort("ZD");
+        assertTableEquals(y.sort("Sentinel"), s2);
+    }
+
+    /**
+     * A long column source over a LongArraySource that counts the scalar current-value reads of one watched row key.
+     */
+    private static final class WatchedKeyCountingLongSource extends AbstractColumnSource<Long>
+            implements MutableColumnSourceGetDefaults.ForLong {
+        private final LongArraySource inner;
+        private long watchedKey = -1;
+        private long watchedKeyGets;
+
+        WatchedKeyCountingLongSource(final LongArraySource inner) {
+            super(long.class);
+            this.inner = inner;
+        }
+
+        void watch(final long rowKey) {
+            watchedKey = rowKey;
+            watchedKeyGets = 0;
+        }
+
+        @Override
+        public long getLong(final long rowKey) {
+            if (rowKey == watchedKey) {
+                ++watchedKeyGets;
+            }
+            return inner.getLong(rowKey);
+        }
+
+        @Override
+        public long getPrevLong(final long rowKey) {
+            return inner.getPrevLong(rowKey);
+        }
+
+        @Override
+        public FillContext makeFillContext(final int chunkCapacity, final SharedContext sharedContext) {
+            return inner.makeFillContext(chunkCapacity, sharedContext);
+        }
+
+        @Override
+        public void fillChunk(@NotNull final FillContext context,
+                @NotNull final WritableChunk<? super Values> destination, @NotNull final RowSequence rowSequence) {
+            inner.fillChunk(context, destination, rowSequence);
+        }
+
+        @Override
+        public void fillPrevChunk(@NotNull final FillContext context,
+                @NotNull final WritableChunk<? super Values> destination, @NotNull final RowSequence rowSequence) {
+            inner.fillPrevChunk(context, destination, rowSequence);
+        }
+
+        @Override
+        public boolean isImmutable() {
+            return false;
+        }
+    }
+
+    /**
+     * Placing an added row into a refreshing sort's result reads that row's sort value with at most one scalar get,
+     * however many binary search probes the placement takes.
+     */
+    @Test
+    public void testPlacementReadsAddedValueOnce() {
+        final int size = 100_000;
+        final LongArraySource values = new LongArraySource();
+        values.ensureCapacity(size + 3);
+        for (int ii = 0; ii < size; ++ii) {
+            values.set(ii, 2L * ii);
+        }
+        values.startTrackingPrevValues();
+        final WatchedKeyCountingLongSource counting = new WatchedKeyCountingLongSource(values);
+        final TrackingWritableRowSet rowSet = RowSetFactory.flat(size).toTracking();
+        final QueryTable source = new QueryTable(rowSet, Collections.singletonMap("V", counting));
+        source.setRefreshing(true);
+        final Table sorted = source.sort("V");
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        final LongBinaryOperator addInCycle = (rowKey, value) -> {
+            updateGraph.runWithinUnitTestCycle(() -> {
+                values.set(rowKey, value);
+                rowSet.insert(rowKey);
+                source.notifyListeners(i(rowKey), i(), i());
+            });
+            return counting.watchedKeyGets;
+        };
+        // place rows at the back and the middle of the result first, so the last placement probes a spread layout
+        addInCycle.applyAsLong(size, 2L * size + 1);
+        addInCycle.applyAsLong(size + 1, size + 1);
+        counting.watch(size + 2);
+        final long gets = addInCycle.applyAsLong(size + 2, size + 9);
+        assertEquals(size + 3, sorted.size());
+        assertTrue("placing one added row read its sort value with " + gets + " scalar gets", gets <= 1);
+        assertTableEquals(source.snapshot().sort("V"), sorted);
+    }
+
+    private static void checkMixed(final Table resultRows, final boolean mixed) {
+        final Table upperCase = resultRows.where("Sym=`Apple`");
+        final Table lowerCase = resultRows.where("Sym=`apple`");
+        final int maxUpper = upperCase.integerColumnIterator("MaxRow").intStream().toArray()[0];
+        System.out.println("Max Apple: " + maxUpper);
+        final int minLower = lowerCase.integerColumnIterator("MinRow").intStream().toArray()[0];
+        System.out.println("Min apple: " + minLower);
+        if (!mixed) {
+            assertTrue(maxUpper < minLower);
+        } else {
+            assertFalse(maxUpper < minLower);
+        }
     }
 }

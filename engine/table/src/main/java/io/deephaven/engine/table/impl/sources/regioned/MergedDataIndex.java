@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.sources.regioned;
 
@@ -11,12 +11,15 @@ import io.deephaven.base.stats.ThreadSafeCounter;
 import io.deephaven.base.stats.Value;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.base.verify.Require;
+import io.deephaven.chunk.Chunk;
+import io.deephaven.chunk.WritableLongChunk;
+import io.deephaven.chunk.attributes.Values;
 import io.deephaven.configuration.Configuration;
 import io.deephaven.engine.primitive.iterator.CloseableIterator;
 import io.deephaven.engine.rowset.RowSequence;
 import io.deephaven.engine.rowset.RowSet;
-import io.deephaven.engine.rowset.RowSetBuilderSequential;
 import io.deephaven.engine.rowset.RowSetFactory;
+import io.deephaven.engine.rowset.chunkattributes.RowKeys;
 import io.deephaven.engine.table.*;
 import io.deephaven.engine.table.impl.ForkJoinPoolOperationInitializer;
 import io.deephaven.engine.table.impl.by.AggregationProcessor;
@@ -28,9 +31,11 @@ import io.deephaven.engine.table.impl.perf.QueryPerformanceRecorder;
 import io.deephaven.engine.table.impl.select.FunctionalColumn;
 import io.deephaven.engine.table.impl.select.MultiSourceFunctionalColumn;
 import io.deephaven.engine.table.impl.select.SelectColumn;
+import io.deephaven.util.SafeCloseable;
 import io.deephaven.util.annotations.InternalUseOnly;
 import io.deephaven.vector.ObjectVector;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReferenceArray;
@@ -142,6 +147,11 @@ class MergedDataIndex extends AbstractDataIndex implements DataIndexer.Retainabl
     @NotNull
     public Map<ColumnSource<?>, String> keyColumnNamesByIndexedColumn() {
         return keyColumnNamesByIndexedColumn;
+    }
+
+    @Override
+    public boolean tableIsCached() {
+        return indexTable != null || lazyTable != null;
     }
 
     @Override
@@ -287,7 +297,7 @@ class MergedDataIndex extends AbstractDataIndex implements DataIndexer.Retainabl
                 Assert.assertion(groupedByKeyColumns.isFlat(), "groupedByKeyColumns.isFlat()");
                 final RowSetCacher rowsetCacher = new RowSetCacher(vectorColumnSource, groupedByKeyColumns.intSize());
                 combined = groupedByKeyColumns
-                        .view(List.of(SelectColumn.ofStateless(new MultiSourceFunctionalColumn<>(List.of(),
+                        .updateView(List.of(SelectColumn.ofStateless(new MultiSourceFunctionalColumn<>(List.of(),
                                 ROW_SET_COLUMN_NAME, RowSet.class, (k, v) -> rowsetCacher.get(k)))));
 
                 lazyPartitionedTable = partitionedTable;
@@ -387,22 +397,16 @@ class MergedDataIndex extends AbstractDataIndex implements DataIndexer.Retainabl
     private static RowSet mergeRowSetsSerial(
             @SuppressWarnings("unused") final long unusedRowKey,
             @NotNull final ObjectVector<RowSet> keyRowSets) {
-        final long numRowSets = keyRowSets.size();
-
-        if (numRowSets == 1) {
+        final RowSet[] rowSets = keyRowSets.toArray();
+        if (rowSets.length == 1) {
             // we steal the reference, the input is never used again
-            return keyRowSets.get(0);
+            return rowSets[0];
         }
-
-        final RowSetBuilderSequential builder = RowSetFactory.builderSequential();
-        try (final CloseableIterator<RowSet> rowSets = keyRowSets.iterator()) {
-            rowSets.forEachRemaining(rs -> {
-                builder.appendRowSequence(rs);
-                rs.close();
-            });
+        try {
+            return RowSetFactory.union(rowSets);
+        } finally {
+            SafeCloseable.closeAll(rowSets);
         }
-
-        return builder.build();
     }
 
     /**
@@ -411,35 +415,53 @@ class MergedDataIndex extends AbstractDataIndex implements DataIndexer.Retainabl
     private static RowSet mergeRowSetsParallel(
             @SuppressWarnings("unused") final long unusedRowKey,
             @NotNull final ObjectVector<RowSet> keyRowSets) {
-        final long numRowSets = keyRowSets.size();
-
-        if (numRowSets == 1) {
+        // Reading the row sets out of the vector is what parallelizes; the merge itself, which orders them, is serial.
+        final RowSet[] rowSets = LongStream.range(0, keyRowSets.size()).parallel()
+                .mapToObj(keyRowSets::get)
+                .toArray(RowSet[]::new);
+        if (rowSets.length == 1) {
             // we steal the reference, the input is never used again
-            return keyRowSets.get(0);
+            return rowSets[0];
         }
-        final RowSetBuilderSequential builder = RowSetFactory.builderSequential();
-
-        LongStream.range(0, numRowSets).parallel().mapToObj(keyRowSets::get)
-                .sorted(Comparator.comparingLong(RowSet::firstRowKey)).forEachOrdered(rs -> {
-                    builder.appendRowSequence(rs);
-                    rs.close();
-                });
-
-        return builder.build();
+        try {
+            return RowSetFactory.union(rowSets);
+        } finally {
+            SafeCloseable.closeAll(rowSets);
+        }
     }
 
     @Override
     @NotNull
     public RowKeyLookup rowKeyLookup(final DataIndexOptions options) {
         table(options);
-        return (final Object key, final boolean usePrev) -> {
-            // Pass the object to the aggregation lookup, then return the resulting row position (which is also the row
-            // key).
-            final int keyRowPosition = lookupFunction.get(key);
-            if (keyRowPosition == lookupFunction.noEntryValue()) {
-                return RowSequence.NULL_ROW_KEY;
+        // The aggregation lookup's row positions are also row keys.
+        return new RowKeyLookup() {
+            @Override
+            public long apply(@Nullable final Object key, final boolean usePrev) {
+                final int keyRowPosition = lookupFunction.get(key);
+                if (keyRowPosition == lookupFunction.noEntryValue()) {
+                    return RowSequence.NULL_ROW_KEY;
+                }
+                return keyRowPosition;
             }
-            return keyRowPosition;
+
+            @Override
+            public void apply(
+                    @NotNull final Chunk<? extends Values>[] keyChunks,
+                    @NotNull final WritableLongChunk<RowKeys> rowKeys,
+                    final boolean usePrev) {
+                lookupFunction.get(keyChunks, rowKeys);
+                final long noEntryValue = lookupFunction.noEntryValue();
+                if (noEntryValue == RowSequence.NULL_ROW_KEY) {
+                    return;
+                }
+                final int size = rowKeys.size();
+                for (int ii = 0; ii < size; ++ii) {
+                    if (rowKeys.get(ii) == noEntryValue) {
+                        rowKeys.set(ii, RowSequence.NULL_ROW_KEY);
+                    }
+                }
+            }
         };
     }
 

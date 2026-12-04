@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.extensions.barrage.chunk;
 
@@ -35,6 +35,7 @@ public class NullChunkReader<READ_CHUNK_TYPE extends WritableChunk<Values>> exte
 
         final WritableChunk<Values> chunk = castOrCreateChunk(
                 outChunk,
+                outOffset,
                 Math.max(totalRows, nodeInfo.numElements),
                 resultType::makeWritableChunk,
                 c -> c);

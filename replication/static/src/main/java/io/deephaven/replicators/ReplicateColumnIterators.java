@@ -1,8 +1,9 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.replicators;
 
+import static io.deephaven.replication.ReplicationUtils.replicatedDir;
 import io.deephaven.replication.ReplicationUtils;
 import org.apache.commons.io.FileUtils;
 import org.jetbrains.annotations.NotNull;
@@ -19,26 +20,35 @@ import static io.deephaven.replication.ReplicatePrimitiveCode.*;
  * Code generation for primitive ColumnIterator implementations.
  */
 public class ReplicateColumnIterators {
+    public static final String TASK = "replicateColumnIterators";
 
     private static final String CHAR_IFACE_PATH =
             "engine/api/src/main/java/io/deephaven/engine/table/iterators/CharacterColumnIterator.java";
+    // generated from the Character iterator, and the source of the Long and Double iterators
     private static final String INT_IFACE_PATH =
-            "engine/api/src/main/java/io/deephaven/engine/table/iterators/IntegerColumnIterator.java";
+            replicatedDir("engine/api", TASK)
+                    + "/io/deephaven/engine/table/iterators/IntegerColumnIterator.java";
     private static final String CHAR_CHUNKED_PATH =
             "engine/api/src/main/java/io/deephaven/engine/table/iterators/ChunkedCharacterColumnIterator.java";
     private static final String CHAR_SERIAL_PATH =
             "engine/api/src/main/java/io/deephaven/engine/table/iterators/SerialCharacterColumnIterator.java";
-    public static final String TASK = "replicateColumnIterators";
 
     public static void main(String... args) throws IOException {
         {
             charToByte(TASK, CHAR_IFACE_PATH, Collections.emptyMap());
             charToShort(TASK, CHAR_IFACE_PATH, Collections.emptyMap());
-            fixupIntToDouble(charToFloat(TASK, CHAR_IFACE_PATH, Collections.emptyMap()));
+            charToInteger(TASK, CHAR_IFACE_PATH, Collections.emptyMap());
+            charToFloat(TASK, CHAR_IFACE_PATH, Collections.emptyMap());
         }
         {
-            fixupChunkSize(intToLong(TASK, INT_IFACE_PATH, Collections.emptyMap(), "interface"), "long");
-            fixupChunkSize(intToDouble(TASK, INT_IFACE_PATH, Collections.emptyMap(), "interface"), "double");
+            // the Integer iterator is itself generated from the Character iterator
+            final String charClassName = ReplicationUtils.className(CHAR_IFACE_PATH);
+            final String longPath = intToLong(TASK, INT_IFACE_PATH, Collections.emptyMap(), "interface");
+            ReplicationUtils.fixupChainedFileHeader(TASK, longPath, charClassName);
+            fixupChunkSize(longPath, "long");
+            final String doublePath = intToDouble(TASK, INT_IFACE_PATH, Collections.emptyMap(), "interface");
+            ReplicationUtils.fixupChainedFileHeader(TASK, doublePath, charClassName);
+            fixupChunkSize(doublePath, "double");
         }
         {
             fixupPrimitiveConsumer(charToAllButBoolean(TASK, CHAR_CHUNKED_PATH));
@@ -48,14 +58,14 @@ public class ReplicateColumnIterators {
         }
     }
 
-    private static void fixupChunkSize(@NotNull final String path, @NotNull final String primitive) throws IOException {
+    private static void fixupChunkSize(@NotNull final String path, @NotNull final String primitive)
+            throws IOException {
         final File file = new File(path);
         final List<String> inputLines = FileUtils.readLines(file, Charset.defaultCharset());
-        final List<String> outputLines =
-                ReplicationUtils.simpleFixup(
-                        ReplicationUtils.simpleFixup(inputLines,
-                                "chunkSize", primitive + " chunkSize", "int chunkSize"),
-                        "currentSize", primitive + " currentSize", "int currentSize");
+        final List<String> outputLines = ReplicationUtils.simpleFixup(
+                ReplicationUtils.simpleFixup(inputLines,
+                        "chunkSize", primitive + " chunkSize", "int chunkSize"),
+                "currentSize", primitive + " currentSize", "int currentSize");
         FileUtils.writeLines(file, outputLines);
     }
 
@@ -72,23 +82,5 @@ public class ReplicateColumnIterators {
         }
     }
 
-    private static void fixupIntToDouble(@NotNull final String path) throws IOException {
-        final File file = new File(path);
-        final List<String> lines = ReplicationUtils.globalReplacements(
-                FileUtils.readLines(file, Charset.defaultCharset()),
-                "IntStream", "DoubleStream",
-                "NULL_INT", "NULL_DOUBLE",
-                "\\(int\\)", "(double)",
-                "\\{@code int\\}", "{@code double}",
-                "OfInt", "OfDouble",
-                "IntToLongFunction", "IntToDoubleFunction",
-                "FloatToIntFunction", "FloatToDoubleFunction",
-                "applyAsLong", "applyAsDouble",
-                "applyAsInt", "applyAsDouble",
-                "primitive int", "primitive double",
-                "IntStream", "DoubleStream",
-                "intStream", "doubleStream",
-                "streamAsInt", "streamAsDouble");
-        FileUtils.writeLines(file, lines);
-    }
+
 }

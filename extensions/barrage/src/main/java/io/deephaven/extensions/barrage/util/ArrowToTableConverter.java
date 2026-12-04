@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.extensions.barrage.util;
 
@@ -11,18 +11,19 @@ import io.deephaven.chunk.WritableChunk;
 import io.deephaven.chunk.attributes.Values;
 import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.rowset.RowSetShiftData;
-import io.deephaven.engine.table.impl.QueryTable;
 import io.deephaven.engine.table.impl.util.BarrageMessage;
 import io.deephaven.extensions.barrage.BarrageSubscriptionOptions;
 import io.deephaven.extensions.barrage.BarrageTypeInfo;
 import io.deephaven.extensions.barrage.chunk.ChunkWriter;
 import io.deephaven.extensions.barrage.chunk.ChunkReader;
 import io.deephaven.extensions.barrage.chunk.DefaultChunkReaderFactory;
+import io.deephaven.extensions.barrage.chunk.DictionaryReaderRegistry;
 import io.deephaven.extensions.barrage.table.BarrageTable;
 import io.deephaven.io.streams.ByteBufferInputStream;
 import io.deephaven.proto.util.Exceptions;
 import io.deephaven.util.annotations.ScriptApi;
 import io.deephaven.util.datastructures.LongSizedDataStructure;
+import org.apache.arrow.flatbuf.DictionaryBatch;
 import org.apache.arrow.flatbuf.Message;
 import org.apache.arrow.flatbuf.MessageHeader;
 import org.apache.arrow.flatbuf.RecordBatch;
@@ -34,8 +35,10 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.PrimitiveIterator;
 
 import static io.deephaven.extensions.barrage.util.BarrageUtil.DEFAULT_SUBSCRIPTION_OPTIONS;
@@ -51,6 +54,8 @@ public class ArrowToTableConverter {
     private Class<?>[] componentTypes;
     protected BarrageSubscriptionOptions options = DEFAULT_SUBSCRIPTION_OPTIONS;
     private final List<ChunkReader<WritableChunk<Values>>> readers = new ArrayList<>();
+    private final DictionaryReaderRegistry dictionaryRegistry = new DictionaryReaderRegistry();
+    private final Map<Long, ChunkReader<? extends WritableChunk<Values>>> dictValuesReaders = new HashMap<>();
 
     private volatile boolean completed = false;
 
@@ -58,11 +63,13 @@ public class ArrowToTableConverter {
         final BarrageProtoUtil.MessageInfo mi = new BarrageProtoUtil.MessageInfo();
 
         bb.order(ByteOrder.LITTLE_ENDIAN);
+        // noinspection unused
         final int continuation = bb.getInt();
         final int metadata_size = bb.getInt();
         mi.header = Message.getRootAsMessage(bb);
 
-        if (mi.header.headerType() == MessageHeader.RecordBatch) {
+        final byte headerType = mi.header.headerType();
+        if (headerType == MessageHeader.RecordBatch || headerType == MessageHeader.DictionaryBatch) {
             bb.position(metadata_size + 8);
             final ByteBuffer bodyBB = bb.slice();
             final ByteBufferInputStream bbis = new ByteBufferInputStream(bodyBB);
@@ -128,6 +135,36 @@ public class ArrowToTableConverter {
         }
     }
 
+    /**
+     * Updates the per-stream {@link DictionaryReaderRegistry} from a parsed {@code DictionaryBatch} message. Callable
+     * by subclasses that receive {@code DictionaryBatch} messages through a different transport path (e.g. gRPC doPut
+     * streaming).
+     *
+     * @throws IllegalStateException if the dictionary id is not present in the schema
+     */
+    protected void addDictionaryBatch(@NotNull final BarrageProtoUtil.MessageInfo mi) {
+        final DictionaryBatch dictBatch = (DictionaryBatch) mi.header.header(new DictionaryBatch());
+        final long dictId = dictBatch.id();
+        final boolean dictIsDelta = dictBatch.isDelta();
+        final RecordBatch valuesBatch = dictBatch.data();
+
+        final ChunkReader<? extends WritableChunk<Values>> valuesReader = dictValuesReaders.get(dictId);
+        if (valuesReader == null) {
+            throw new IllegalStateException(
+                    "Unknown dictionary id " + dictId + " (no dict-encoded column in schema)");
+        }
+        final Iterator<ChunkWriter.FieldNodeInfo> fieldNodeIter =
+                new FlatBufferIteratorAdapter<>(valuesBatch.nodesLength(),
+                        i -> new ChunkWriter.FieldNodeInfo(valuesBatch.nodes(i)));
+        final PrimitiveIterator.OfLong bufferInfoIter = extractBufferInfo(valuesBatch);
+        try (final WritableChunk<Values> valuesChunk =
+                valuesReader.readChunk(fieldNodeIter, bufferInfoIter, mi.inputStream, null, 0, 0)) {
+            dictionaryRegistry.update(dictId, valuesChunk, dictIsDelta);
+        } catch (final IOException e) {
+            throw new UncheckedDeephavenException("Failed to decode DictionaryBatch id=" + dictId, e);
+        }
+    }
+
     @ScriptApi
     public synchronized void addRecordBatch(final ByteBuffer ipcMessage) {
         // The input ByteBuffer instance (especially originated from Python) can't be assumed to be valid after the
@@ -141,13 +178,19 @@ public class ArrowToTableConverter {
         }
 
         final BarrageProtoUtil.MessageInfo mi = parseArrowIpcMessage(ipcMessage);
+        if (mi.header.headerType() == MessageHeader.DictionaryBatch) {
+            addDictionaryBatch(mi);
+            return;
+        }
         if (mi.header.headerType() != MessageHeader.RecordBatch) {
             throw new IllegalArgumentException("The input is not a valid Arrow RecordBatch IPC message");
         }
 
         final int numColumns = resultTable.getColumnSources().size();
         BarrageMessage msg = createBarrageMessage(mi, numColumns);
-        msg.rowsAdded = RowSetFactory.fromRange(totalRowsRead, totalRowsRead + msg.length - 1);
+        msg.rowsAdded = msg.length == 0
+                ? RowSetFactory.empty()
+                : RowSetFactory.fromRange(totalRowsRead, totalRowsRead + msg.length - 1);
         msg.rowsIncluded = msg.rowsAdded.copy();
         msg.modColumnData = BarrageMessage.ZERO_MOD_COLUMNS;
         totalRowsRead += msg.length;
@@ -167,7 +210,18 @@ public class ArrowToTableConverter {
         if (completed) {
             throw new IllegalStateException("Conversion cannot be completed twice");
         }
+        // All record batches have been decoded; the retained dictionary value chunks are no longer needed.
+        releaseDictionaries();
         completed = true;
+    }
+
+    /**
+     * Releases the dictionary values decoded so far. {@link #onCompleted()} calls this; call it directly when a
+     * conversion is abandoned before it completes. Calling it more than once is harmless.
+     */
+    @ScriptApi
+    public synchronized void releaseDictionaries() {
+        dictionaryRegistry.close();
     }
 
     protected void configureWithSchema(final Schema schema) {
@@ -175,15 +229,17 @@ public class ArrowToTableConverter {
             throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, "Schema evolution not supported");
         }
 
-        final BarrageUtil.ConvertedArrowSchema result = BarrageUtil.convertArrowSchema(schema);
-        final BarrageTable res = BarrageTable.make(null, result, true, null);
+        final BarrageUtil.ConvertedArrowSchema result = BarrageUtil.convertArrowSchema(schema, options);
+        final BarrageTable res = BarrageTable.make(ArrowToTableConverter.class.getName(), null, result, true, null);
         res.setFlat();
 
         columnTypes = result.computeWireTypes();
         componentTypes = result.computeWireComponentTypes();
         for (int i = 0; i < schema.fieldsLength(); i++) {
+            final BarrageTypeInfo<org.apache.arrow.flatbuf.Field> typeInfo =
+                    BarrageTypeInfo.make(columnTypes[i], componentTypes[i], schema.fields(i));
             readers.add(DefaultChunkReaderFactory.INSTANCE.newReader(
-                    BarrageTypeInfo.make(columnTypes[i], componentTypes[i], schema.fields(i)), options));
+                    typeInfo, options, dictionaryRegistry, dictValuesReaders));
         }
 
         // retain reference until the resultTable can be sealed
@@ -208,15 +264,17 @@ public class ArrowToTableConverter {
         msg.shifted = RowSetShiftData.EMPTY;
 
         // include all columns as add-columns
-        int numRowsAdded = LongSizedDataStructure.intSize("RecordBatch.length()", batch.length());
+        int numRowsAdded = options.columnsAsList()
+                ? 0
+                : LongSizedDataStructure.intSize("RecordBatch.length()", batch.length());
         msg.addColumnData = new BarrageMessage.AddColumnData[numColumns];
         for (int ci = 0; ci < numColumns; ++ci) {
             final BarrageMessage.AddColumnData acd = new BarrageMessage.AddColumnData();
             msg.addColumnData[ci] = acd;
             msg.addColumnData[ci].data = new ArrayList<>();
             try {
-                acd.data.add(readers.get(ci).readChunk(fieldNodeIter, bufferInfoIter, mi.inputStream, null, 0,
-                        LongSizedDataStructure.intSize("ArrowToTableConverter", batch.length())));
+                acd.data.add(readers.get(ci).readChunk(
+                        fieldNodeIter, bufferInfoIter, mi.inputStream, null, 0, numRowsAdded));
             } catch (final IOException unexpected) {
                 throw new UncheckedDeephavenException(unexpected);
             }

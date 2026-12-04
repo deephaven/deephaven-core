@@ -1,11 +1,12 @@
 #
-# Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+# Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 #
 
-""" This module defines an Abstract Class for Java object wrappers.
+"""This module defines an Abstract Class for Java object wrappers.
 
 The primary purpose of this ABC is to enable downstream code to retrieve the wrapped Java objects in a uniform way.
 """
+
 from __future__ import annotations
 
 import importlib
@@ -13,23 +14,29 @@ import inspect
 import pkgutil
 import sys
 import threading
+import warnings
 from abc import ABC, abstractmethod
-from typing import Set, Union, Optional, Any, List
+from typing import Any
 
 import jpy
 
 # a set of all the directly initializable wrapper classes
-_di_wrapper_classes: Set[JObjectWrapper] = set()
+_di_wrapper_classes: set[type[JObjectWrapper]] = set()
 _has_all_wrappers_imported = False
 
-JLivePyObjectWrapper = jpy.get_type('io.deephaven.server.plugin.python.LivePyObjectWrapper')
+JLivePyObjectWrapper = jpy.get_type(
+    "io.deephaven.server.plugin.python.LivePyObjectWrapper"
+)
 
 _recursive_import_lock = threading.Lock()
 
+
 def _recursive_import(package_path: str) -> None:
-    """ Recursively import every module in a package. """
+    """Recursively import every module in a package."""
     try:
-        pkg = importlib.import_module(package_path)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            pkg = importlib.import_module(package_path)
     except ModuleNotFoundError:
         return
 
@@ -37,18 +44,29 @@ def _recursive_import(package_path: str) -> None:
     for mod in mods:
         if mod.name not in sys.modules:
             try:
-                importlib.import_module(mod.name)
-            except:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    importlib.import_module(mod.name)
+            except Exception:
                 ...
 
 
 class JObjectWrapper(ABC):
-    j_object_type: type
+    j_object_type: type[jpy.JType]
 
     def __init_subclass__(cls, *args, **kwargs):
+        # Python calls only the first __init_subclass__ in the MRO. Each hook must pass the call on with super().
+        # Without this call, the hooks of the classes after JObjectWrapper in a subclass's MRO never run. Generic's
+        # hook is one of them, so a Generic subclass such as Table would keep the TypeVar in its __parameters__.
+        super().__init_subclass__(**kwargs)
+        if inspect.isabstract(cls):
+            return
+
         required_cls_attr = "j_object_type"
         if not hasattr(cls, required_cls_attr):
-            raise NotImplementedError(f"Class {cls} lacks required `{required_cls_attr}` class attribute")
+            raise NotImplementedError(
+                f"Class {cls} lacks required `{required_cls_attr}` class attribute"
+            )
         if not isinstance(getattr(cls, required_cls_attr), type):
             raise TypeError(f"{required_cls_attr!r} of Class {cls} is not a Class")
 
@@ -57,8 +75,10 @@ class JObjectWrapper(ABC):
 
     @property
     @abstractmethod
-    def j_object(self) -> jpy.JType:
-        ...
+    def j_object(self) -> jpy.JType: ...
+
+    @abstractmethod
+    def __init__(self, *args, **kwargs): ...
 
     def __repr__(self):
         self_type = type(self)
@@ -71,26 +91,50 @@ class JObjectWrapper(ABC):
         return hash(self.j_object)
 
     def __eq__(self, other):
-        return self.j_object == other.j_object if isinstance(other, self.__class__) else NotImplemented
+        return (
+            self.j_object == other.j_object
+            if isinstance(other, self.__class__)
+            else NotImplemented
+        )
 
     def __ne__(self, other):
-        return self.j_object != other.j_object if isinstance(other, self.__class__) else NotImplemented
+        return (
+            self.j_object != other.j_object
+            if isinstance(other, self.__class__)
+            else NotImplemented
+        )
 
     def __lt__(self, other):
-        return self.j_object < other.j_object if isinstance(other, self.__class__) else NotImplemented
+        return (
+            self.j_object < other.j_object
+            if isinstance(other, self.__class__)
+            else NotImplemented
+        )
 
     def __le__(self, other):
-        return self.j_object <= other.j_object if isinstance(other, self.__class__) else NotImplemented
+        return (
+            self.j_object <= other.j_object
+            if isinstance(other, self.__class__)
+            else NotImplemented
+        )
 
     def __gt__(self, other):
-        return self.j_object > other.j_object if isinstance(other, self.__class__) else NotImplemented
+        return (
+            self.j_object > other.j_object
+            if isinstance(other, self.__class__)
+            else NotImplemented
+        )
 
     def __ge__(self, other):
-        return self.j_object >= other.j_object if isinstance(other, self.__class__) else NotImplemented
+        return (
+            self.j_object >= other.j_object
+            if isinstance(other, self.__class__)
+            else NotImplemented
+        )
 
 
 def _is_direct_initialisable(cls) -> bool:
-    """ Returns whether a wrapper class instance can be initialized with a Java object. """
+    """Returns whether a wrapper class instance can be initialized with a Java object."""
     funcs = inspect.getmembers(cls, inspect.isfunction)
     init_funcs = [func for name, func in funcs if name == "__init__"]
     if init_funcs:
@@ -98,14 +142,17 @@ def _is_direct_initialisable(cls) -> bool:
         sig = inspect.signature(init_func)
         if len(sig.parameters) == 2:
             _, param_meta = list(sig.parameters.items())[1]
-            if param_meta.annotation == 'jpy.JType' or param_meta.annotation == jpy.JType:
+            if (
+                param_meta.annotation == "jpy.JType"
+                or param_meta.annotation == jpy.JType
+            ):
                 return True
 
     return False
 
 
-def _lookup_wrapped_class(j_obj: jpy.JType) -> List[JObjectWrapper]:
-    """ Returns the wrapper classes for the specified Java object. """
+def _lookup_wrapped_class(j_obj: jpy.JType) -> list[type[JObjectWrapper]]:
+    """Returns the wrapper classes for the specified Java object."""
     # load every module in the deephaven package so that all the wrapper classes are loaded and available to wrap
     # the Java objects returned by calling resolve()
     global _has_all_wrappers_imported
@@ -115,10 +162,12 @@ def _lookup_wrapped_class(j_obj: jpy.JType) -> List[JObjectWrapper]:
                 _recursive_import(__package__.partition(".")[0])
                 _has_all_wrappers_imported = True
 
-    return [wc for wc in _di_wrapper_classes if wc.j_object_type.jclass.isInstance(j_obj)]
+    return [
+        wc for wc in _di_wrapper_classes if wc.j_object_type.jclass.isInstance(j_obj)
+    ]
 
 
-def javaify(obj: Any) -> Optional[jpy.JType]:
+def javaify(obj: Any) -> jpy.JType | None:
     """
     Returns an object that is safe to pass to Java. Callers should take care to ensure that this happens
     in a liveness scope that reflects the lifetime of the reference to be passed to Java.
@@ -140,7 +189,7 @@ def javaify(obj: Any) -> Optional[jpy.JType]:
     return JLivePyObjectWrapper(obj)
 
 
-def pythonify(j_obj: Any) -> Optional[Any]:
+def pythonify(j_obj: Any) -> Any | None:
     """
     Reciprocal of javaify, returns an object that is safe to be used in Python after being passed
     from Java.
@@ -161,8 +210,10 @@ def pythonify(j_obj: Any) -> Optional[Any]:
     return wrap_j_object(j_obj)
 
 
-def _wrap_with_subclass(j_obj: jpy.JType, cls: type) -> Optional[JObjectWrapper]:
-    """ Returns a wrapper instance for the specified Java object by trying the entire subclasses' hierarchy. The
+def _wrap_with_subclass(
+    j_obj: jpy.JType, cls: type[JObjectWrapper]
+) -> JObjectWrapper | None:
+    """Returns a wrapper instance for the specified Java object by trying the entire subclasses' hierarchy. The
     function employs a Depth First Search strategy to try the most specific subclass first. If no matching wrapper class is found,
     returns None.
 
@@ -177,31 +228,31 @@ def _wrap_with_subclass(j_obj: jpy.JType, cls: type) -> Optional[JObjectWrapper]
             if (wrapper := _wrap_with_subclass(j_obj, subclass)) is not None:
                 return wrapper
             return subclass(j_obj)
-        except:
+        except Exception:
             continue
     return None
 
 
-def wrap_j_object(j_obj: jpy.JType) -> Optional[Union[JObjectWrapper, jpy.JType]]:
-    """ Wraps the specified Java object as an instance of the most specific custom wrapper class if one is available,
-    otherwise returns the raw Java object. """
+def wrap_j_object(j_obj: jpy.JType) -> JObjectWrapper | jpy.JType | None:
+    """Wraps the specified Java object as an instance of the most specific custom wrapper class if one is available,
+    otherwise returns the raw Java object."""
     if j_obj is None:
         return None
 
     wcs = _lookup_wrapped_class(j_obj)
     for wc in wcs:
         try:
-            if (wrapper:= _wrap_with_subclass(j_obj, wc)) is not None:
+            if (wrapper := _wrap_with_subclass(j_obj, wc)) is not None:
                 return wrapper
             return wc(j_obj)
-        except:
+        except Exception:
             continue
 
     return j_obj
 
 
-def unwrap(obj: Any) -> Union[jpy.JType, Any]:
-    """ Returns the wrapped raw Java object if this is a wrapped Java object. Otherwise, returns the same object. """
+def unwrap(obj: Any) -> jpy.JType | Any:
+    """Returns the wrapped raw Java object if this is a wrapped Java object. Otherwise, returns the same object."""
     if isinstance(obj, JObjectWrapper):
         return obj.j_object
 

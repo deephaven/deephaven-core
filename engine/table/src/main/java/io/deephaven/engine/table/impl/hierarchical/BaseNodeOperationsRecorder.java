@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.hierarchical;
 
@@ -7,7 +7,7 @@ import io.deephaven.api.Selectable;
 import io.deephaven.api.SortColumn;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.liveness.LivenessScopeStack;
-import io.deephaven.engine.rowset.RowSetFactory;
+import io.deephaven.engine.table.ColumnDefinition;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableDefinition;
 import io.deephaven.engine.table.hierarchical.RollupTable;
@@ -15,9 +15,9 @@ import io.deephaven.engine.table.hierarchical.TreeTable;
 import io.deephaven.engine.table.impl.*;
 import io.deephaven.engine.table.impl.select.SelectColumn;
 import io.deephaven.engine.table.impl.select.analyzers.SelectAndViewAnalyzer;
-import io.deephaven.engine.table.impl.sources.NullValueColumnSource;
 import io.deephaven.engine.updategraph.UpdateGraph;
 import io.deephaven.engine.util.ColumnFormatting;
+import io.deephaven.engine.util.TableTools;
 import io.deephaven.util.SafeCloseable;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -32,7 +32,8 @@ import java.util.stream.Stream;
  */
 abstract class BaseNodeOperationsRecorder<TYPE> {
 
-    final TableDefinition definition;
+    private final TableDefinition creationDefinition;
+    private final TableDefinition initialDefinition;
 
     private final Collection<? extends SelectColumn> recordedFormats;
     private final Collection<SortColumn> recordedSorts;
@@ -40,19 +41,64 @@ abstract class BaseNodeOperationsRecorder<TYPE> {
 
     volatile TableDefinition resultDefinition;
 
+    /**
+     * @param creationDefinition the node definition of the table this recorder was made from, including that table's
+     *        own node operations but none of the operations recorded here. Fluent copies keep it unchanged;
+     *        {@link #checkCreatedFrom(TableDefinition)} compares it with the node definition of the table this
+     *        recorder's operations are to be applied to.
+     * @param definition the definition that {@link #getResultDefinition()} applies the recorded operations to. For a
+     *        recorder made directly from a table it is the same as {@code creationDefinition}; a fluent copy is given
+     *        the result definition of the recorder it was copied from, which may already contain columns that the
+     *        recorded operations add.
+     * @param recordedFormats the format columns recorded so far
+     * @param recordedSorts the sorts recorded so far
+     * @param recordedAbsoluteViews the absolute value views that the recorded sorts require
+     */
     BaseNodeOperationsRecorder(
+            @NotNull final TableDefinition creationDefinition,
             @NotNull final TableDefinition definition,
             @NotNull final Collection<? extends SelectColumn> recordedFormats,
             @NotNull final Collection<SortColumn> recordedSorts,
             @NotNull final Collection<? extends SelectColumn> recordedAbsoluteViews) {
-        this.definition = definition;
+        this.creationDefinition = creationDefinition;
+        this.initialDefinition = definition;
         this.recordedFormats = recordedFormats;
         this.recordedSorts = recordedSorts;
         this.recordedAbsoluteViews = recordedAbsoluteViews;
     }
 
+    /**
+     * @return the node definition of the table this recorder was made from; the recorded operations apply to a node
+     *         table with this definition
+     */
+    TableDefinition getCreationDefinition() {
+        return creationDefinition;
+    }
+
+    /**
+     * Check that this recorder was made from a table whose node definition is {@code nodeDefinition}, so that its
+     * operations were compiled and checked against the nodes they are to be applied to.
+     *
+     * @param nodeDefinition the node definition of the table this recorder's operations are to be applied to
+     */
+    void checkCreatedFrom(@NotNull final TableDefinition nodeDefinition) {
+        if (!creationDefinition.equals(nodeDefinition)) {
+            throw new IllegalArgumentException(
+                    "Incompatible operation recorders; compatible recorders must be created from the same table");
+        }
+    }
+
+    /**
+     * @return the definition that {@link #getResultDefinition()} applies the recorded operations to
+     */
+    TableDefinition getInitialDefinition() {
+        return initialDefinition;
+    }
+
     public boolean isEmpty() {
-        return recordedFormats.isEmpty() && recordedSorts.isEmpty();
+        return recordedFormats.isEmpty()
+                && recordedSorts.isEmpty()
+                && recordedAbsoluteViews.isEmpty();
     }
 
     Collection<? extends SelectColumn> getRecordedFormats() {
@@ -67,11 +113,23 @@ abstract class BaseNodeOperationsRecorder<TYPE> {
         return recordedAbsoluteViews;
     }
 
+    /**
+     * Copy recorded columns to apply them to a table. Applying a column binds it to that table's row set and column
+     * sources, and every node table and definition computation applies the same recorded columns, possibly on different
+     * threads, so each must bind its own copies. A copy keeps the original's compiled formula.
+     *
+     * @param columns the recorded columns
+     * @return copies of {@code columns}
+     */
+    static List<SelectColumn> copyToApply(@NotNull final Collection<? extends SelectColumn> columns) {
+        return columns.stream().map(SelectColumn::copy).collect(Collectors.toList());
+    }
+
     static Table applyFormats(
             @Nullable final BaseNodeOperationsRecorder<?> nodeOperations,
             @NotNull final Table input) {
         if (nodeOperations != null && !nodeOperations.getRecordedFormats().isEmpty()) {
-            return input.updateView(nodeOperations.getRecordedFormats());
+            return input.updateView(copyToApply(nodeOperations.getRecordedFormats()));
         }
         return input;
     }
@@ -80,7 +138,7 @@ abstract class BaseNodeOperationsRecorder<TYPE> {
         if (nodeOperations != null && !nodeOperations.getRecordedSorts().isEmpty()) {
             return (nodeOperations.getRecordedAbsoluteViews().isEmpty()
                     ? input
-                    : input.updateView(nodeOperations.getRecordedAbsoluteViews()))
+                    : input.updateView(copyToApply(nodeOperations.getRecordedAbsoluteViews())))
                     .sort(nodeOperations.getRecordedSorts());
         }
         // NB: We don't bother to drop the absolute columns; nothing gets to consume the output node tables directly.
@@ -97,13 +155,13 @@ abstract class BaseNodeOperationsRecorder<TYPE> {
                 return localResult;
             }
             if (getRecordedFormats().isEmpty()) {
-                return resultDefinition = definition;
+                // No new column definitions will be created
+                return resultDefinition = initialDefinition;
             }
             try (final SafeCloseable ignored = LivenessScopeStack.open()) {
-                final Table emptyNode = new QueryTable(definition, RowSetFactory.empty().toTracking(),
-                        NullValueColumnSource.createColumnSourceMap(definition));
-                final Table emptyNodeFormatted = emptyNode.updateView(getRecordedFormats());
-                return resultDefinition = emptyNodeFormatted.getDefinition();
+                return resultDefinition =
+                        TableTools.newTable(initialDefinition).updateView(copyToApply(getRecordedFormats()))
+                                .getDefinition();
             }
         }
     }
@@ -145,37 +203,37 @@ abstract class BaseNodeOperationsRecorder<TYPE> {
     }
 
     public TYPE formatColumns(String... columnFormats) {
-        final FormatRecordingTableAdapter adapter = new FormatRecordingTableAdapter(definition);
+        final FormatRecordingTableAdapter adapter = new FormatRecordingTableAdapter(getResultDefinition());
         adapter.formatColumns(columnFormats);
         return adapter.hasSelectColumns() ? withFormats(adapter.selectColumns()) : self();
     }
 
     public TYPE formatRowWhere(String condition, String formula) {
-        final FormatRecordingTableAdapter adapter = new FormatRecordingTableAdapter(definition);
+        final FormatRecordingTableAdapter adapter = new FormatRecordingTableAdapter(getResultDefinition());
         adapter.formatRowWhere(condition, formula);
         return adapter.hasSelectColumns() ? withFormats(adapter.selectColumns()) : self();
     }
 
     public TYPE formatColumnWhere(String columnName, String condition, String formula) {
-        final FormatRecordingTableAdapter adapter = new FormatRecordingTableAdapter(definition);
+        final FormatRecordingTableAdapter adapter = new FormatRecordingTableAdapter(getResultDefinition());
         adapter.formatColumnWhere(columnName, condition, formula);
         return adapter.hasSelectColumns() ? withFormats(adapter.selectColumns()) : self();
     }
 
     public TYPE sort(String... columnsToSortBy) {
-        final SortRecordingTableAdapter adapter = new SortRecordingTableAdapter(definition);
+        final SortRecordingTableAdapter adapter = new SortRecordingTableAdapter(getResultDefinition());
         adapter.sort(columnsToSortBy);
         return adapter.hasSortColumns() ? withSorts(adapter.sortColumns(), adapter.absoluteSelectColumns()) : self();
     }
 
     public TYPE sortDescending(String... columnsToSortBy) {
-        final SortRecordingTableAdapter adapter = new SortRecordingTableAdapter(definition);
+        final SortRecordingTableAdapter adapter = new SortRecordingTableAdapter(getResultDefinition());
         adapter.sortDescending(columnsToSortBy);
         return adapter.hasSortColumns() ? withSorts(adapter.sortColumns(), adapter.absoluteSelectColumns()) : self();
     }
 
     public TYPE sort(Collection<SortColumn> columnsToSortBy) {
-        final SortRecordingTableAdapter adapter = new SortRecordingTableAdapter(definition);
+        final SortRecordingTableAdapter adapter = new SortRecordingTableAdapter(getResultDefinition());
         adapter.sort(columnsToSortBy);
         return adapter.hasSortColumns() ? withSorts(adapter.sortColumns(), adapter.absoluteSelectColumns()) : self();
     }
@@ -228,6 +286,15 @@ abstract class BaseNodeOperationsRecorder<TYPE> {
         private Stream<? extends SelectColumn> selectColumns() {
             final SelectColumn[] selectColumns = SelectColumn.from(formatColumns);
             SelectAndViewAnalyzer.initializeSelectColumns(getDefinition().getColumnNameMap(), selectColumns);
+            // A format is evaluated against each node table separately, and a format with constant-offset array access
+            // is recompiled against that table from a rewritten formula each time it is applied.
+            final List<SelectColumn> invalidColumns = Arrays.stream(selectColumns)
+                    .filter(SelectColumn::hasCrossRowDependencies).collect(Collectors.toList());
+            if (!invalidColumns.isEmpty()) {
+                throw new IllegalArgumentException(
+                        "formatColumns does not support cross-row dependencies (virtual row variables or column "
+                                + "arrays). Invalid columns: " + invalidColumns);
+            }
             return Stream.of(selectColumns);
         }
     }
@@ -259,6 +326,19 @@ abstract class BaseNodeOperationsRecorder<TYPE> {
                     .collect(Collectors.toList());
             if (!unknownColumns.isEmpty()) {
                 throw new NoSuchColumnException(existingColumns, unknownColumns);
+            }
+
+            for (final SortColumn sc : columnsToSortBy) {
+                String columnName = sc.column().name();
+                if (AbsoluteSortColumnConventions.isAbsoluteColumnName(columnName)) {
+                    columnName = AbsoluteSortColumnConventions.absoluteColumnNameToBaseName(columnName);
+                }
+                final ColumnDefinition<Object> defToSort = getDefinition().getColumn(columnName);
+                final Class<Object> dataType = defToSort.getDataType();
+                if (!dataType.isPrimitive() && !Comparable.class.isAssignableFrom(dataType)
+                        && ComparatorRegistry.INSTANCE.getComparator(dataType) == null) {
+                    throw new NotSortableColumnException(columnName + " is not a sortable type: " + dataType);
+                }
             }
 
             this.sortColumns = columnsToSortBy;

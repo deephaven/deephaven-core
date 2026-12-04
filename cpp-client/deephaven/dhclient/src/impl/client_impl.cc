@@ -1,17 +1,12 @@
 /*
- * Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+ * Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
  */
 #include "deephaven/client/impl/client_impl.h"
 
 #include <memory>
 #include <mutex>
-#include <optional>
 #include <stdexcept>
 #include "deephaven/client/impl/table_handle_manager_impl.h"
-
-using io::deephaven::proto::backplane::grpc::Ticket;
-using io::deephaven::proto::backplane::script::grpc::StartConsoleRequest;
-using io::deephaven::proto::backplane::script::grpc::StartConsoleResponse;
 
 using deephaven::client::impl::TableHandleManagerImpl;
 using deephaven::client::server::Server;
@@ -24,20 +19,10 @@ std::shared_ptr<ClientImpl> ClientImpl::Create(
     std::shared_ptr<Executor> executor,
     std::shared_ptr<Executor> flight_executor,
     std::string session_type) {
-  std::optional<Ticket> console_ticket;
-  if (!session_type.empty()) {
-    StartConsoleRequest req;
-    *req.mutable_result_id() = server->NewTicket();
-    *req.mutable_session_type() = std::move(session_type);
-    StartConsoleResponse resp;
-    server->SendRpc([&](grpc::ClientContext *ctx) {
-      return server->ConsoleStub()->StartConsole(ctx, req, &resp);
-    });
-    console_ticket = std::move(*resp.mutable_result_id());
-  }
-
+  // No console here: TableHandleManagerImpl starts one on first use, keeping
+  // Client::Connect free of the ConsoleService.StartConsole RPC.
   auto thmi = TableHandleManagerImpl::Create(
-          std::move(console_ticket),
+          std::move(session_type),
           std::move(server),
           std::move(executor),
           std::move(flight_executor));

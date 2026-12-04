@@ -1,10 +1,9 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.updateby;
 
 import io.deephaven.api.Pair;
-import io.deephaven.api.Selectable;
 import io.deephaven.api.updateby.ColumnUpdateOperation;
 import io.deephaven.api.updateby.OperationControl;
 import io.deephaven.api.updateby.UpdateByControl;
@@ -44,7 +43,6 @@ import io.deephaven.engine.table.impl.updateby.rollingwavg.*;
 import io.deephaven.engine.table.impl.updateby.sum.*;
 import io.deephaven.hash.KeyedObjectHashMap;
 import io.deephaven.hash.KeyedObjectKey;
-import io.deephaven.vector.VectorFactory;
 import org.apache.commons.lang3.ArrayUtils;
 import org.jetbrains.annotations.NotNull;
 
@@ -227,8 +225,11 @@ public class UpdateByOperatorFactory {
                 outputColumns.add(((RollingFormulaSpec) spec).selectable().newColumn().name());
                 return null;
             }
-            final MatchPair[] pairs =
+            MatchPair[] pairs =
                     createColumnsToAddIfMissing(tableDef, parseMatchPairs(clause.columns()), spec, groupByColumns);
+            if (spec instanceof RollingFormulaSpec) {
+                pairs = RollingFormulaDefinitions.paramFormulaInputs(pairs, (RollingFormulaSpec) spec);
+            }
             for (MatchPair pair : pairs) {
                 outputColumns.add(pair.leftColumn);
             }
@@ -576,9 +577,6 @@ public class UpdateByOperatorFactory {
 
         @Override
         public Void visit(@NotNull final RollingFormulaSpec spec) {
-            final boolean isTimeBased = spec.revWindowScale().isTimeBased();
-            final String timestampCol = spec.revWindowScale().timestampCol();
-
             // These operators can re-use formula columns when the types match.
             final Map<Class<?>, FormulaColumn> formulaColumnMap = new HashMap<>();
 
@@ -588,8 +586,7 @@ public class UpdateByOperatorFactory {
                 return null;
             }
 
-            Arrays.stream(pairs)
-                    .filter(p -> !isTimeBased || !p.rightColumn().equals(timestampCol))
+            Arrays.stream(RollingFormulaDefinitions.paramFormulaInputs(pairs, spec))
                     .map(fc -> makeRollingFormulaOperator(fc, tableDef, formulaColumnMap, spec))
                     .forEach(ops::add);
             return null;
@@ -1605,33 +1602,24 @@ public class UpdateByOperatorFactory {
 
             final Map<String, ColumnDefinition<?>> columnDefinitionMap = tableDef.getColumnNameMap();
 
-            // Create the colum
-            final SelectColumn selectColumn = SelectColumn.of(Selectable.parse(rs.formula()));
+            final SelectColumn selectColumn = RollingFormulaDefinitions.makeMultiColumnFormulaColumn(rs.formula());
 
             // Get or create a column definition map composed of vectors of the original column types (or scalars when
             // part of the group_by columns).
             final Set<String> groupByColumnSet =
                     Arrays.stream(groupByColumns).map(MatchPair::rightColumn).collect(Collectors.toSet());
             if (vectorColumnDefinitions == null) {
-                vectorColumnDefinitions = tableDef.getColumnStream().collect(Collectors.toMap(
-                        ColumnDefinition::getName,
-                        (final ColumnDefinition<?> cd) -> groupByColumnSet.contains(cd.getName())
-                                ? cd
-                                : ColumnDefinition.fromGenericType(
-                                        cd.getName(),
-                                        VectorFactory.forElementType(cd.getDataType()).vectorType(),
-                                        cd.getDataType())));
+                vectorColumnDefinitions =
+                        RollingFormulaDefinitions.multiColumnFormulaInputDefinitions(tableDef, groupByColumnSet);
             }
 
             // Get the input column names from the formula and provide them to the rolling formula operator
             final String[] allInputColumns =
                     selectColumn.initDef(vectorColumnDefinitions, compilationProcessor).toArray(String[]::new);
-            if (!selectColumn.getColumnArrays().isEmpty()) {
-                throw new IllegalArgumentException("RollingFormulaMultiColumnOperator does not support column arrays ("
-                        + selectColumn.getColumnArrays() + ")");
-            }
-            if (selectColumn.hasVirtualRowVariables()) {
-                throw new IllegalArgumentException("RollingFormula does not support virtual row variables");
+            // the formula reads the rows of one window
+            if (selectColumn.hasCrossRowDependencies()) {
+                throw new IllegalArgumentException("RollingFormula cannot use cross-row dependencies (virtual row "
+                        + "variables or column arrays): " + selectColumn);
             }
 
             final Map<Boolean, List<String>> partitioned = Arrays.stream(allInputColumns)

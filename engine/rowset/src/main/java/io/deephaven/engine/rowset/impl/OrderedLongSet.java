@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.rowset.impl;
 
@@ -12,12 +12,13 @@ import io.deephaven.util.datastructures.LongRangeConsumer;
 import io.deephaven.engine.rowset.RowSequence;
 import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeys;
 import io.deephaven.chunk.LongChunk;
+import io.deephaven.chunk.WritableLongChunk;
 import io.deephaven.engine.rowset.impl.singlerange.SingleRange;
 import io.deephaven.engine.rowset.impl.sortedranges.SortedRanges;
 import io.deephaven.engine.rowset.impl.rsp.RspBitmap;
 import io.deephaven.util.datastructures.LongRangeAbortableConsumer;
 import io.deephaven.util.annotations.FinalDefault;
-import io.deephaven.util.annotations.VisibleForTesting;
+import io.deephaven.util.annotations.InternalUseOnly;
 
 import java.util.PrimitiveIterator;
 import java.util.function.LongConsumer;
@@ -31,8 +32,22 @@ public interface OrderedLongSet {
 
     void ixRelease();
 
-    @VisibleForTesting
+    /**
+     * @return The number of references outstanding to this set; a set with more than one copies itself before it can be
+     *         mutated
+     */
+    @InternalUseOnly
     int ixRefCount();
+
+    /**
+     * A measure of what a traversal of this OrderedLongSet costs, which is different for each implementation. This is
+     * used, for example, to determine if {@code a.insert(b)} or {@code b.insert(a)} is less expensive to compute. The
+     * unit is not identical across types: spans for an {@link RspBitmap}, positions in the packed array for a
+     * {@link SortedRanges}, or simply one for a {@link SingleRange}.
+     *
+     * @return The number of entries stored, zero when the set is empty
+     */
+    int ixEntryCount();
 
     OrderedLongSet ixInsert(long key);
 
@@ -174,6 +189,15 @@ public interface OrderedLongSet {
      */
     OrderedLongSet ixInvertOnNew(OrderedLongSet keys, long maximumPosition);
 
+    /**
+     * Fill {@code positions} with the position of each of {@code keys}, all of which must be in this set.
+     *
+     * @param keys the keys to find positions for
+     * @param positions the chunk to fill with the positions of {@code keys}; its capacity must be at least the size of
+     *        {@code keys}
+     */
+    void ixInvert(LongChunk<OrderedRowKeys> keys, WritableLongChunk<? super OrderedRowKeys> positions);
+
     OrderedLongSet ixCompact();
 
     void ixValidate(String failMsg);
@@ -224,6 +248,11 @@ public interface OrderedLongSet {
         @Override
         public int ixRefCount() {
             return 1;
+        }
+
+        @Override
+        public int ixEntryCount() {
+            return 0;
         }
 
         @Override
@@ -446,7 +475,20 @@ public interface OrderedLongSet {
 
         @Override
         public OrderedLongSet ixInvertOnNew(OrderedLongSet keys, long maximumPosition) {
+            if (!keys.ixIsEmpty()) {
+                throw new IllegalArgumentException("invert for non-existing key:" + keys.ixFirstKey());
+            }
             return this;
+        }
+
+        @Override
+        public void ixInvert(
+                final LongChunk<OrderedRowKeys> keys,
+                final WritableLongChunk<? super OrderedRowKeys> positions) {
+            if (keys.size() > 0) {
+                throw new IllegalArgumentException("invert for non-existing key:" + keys.get(0));
+            }
+            positions.setSize(0);
         }
 
         @Override
@@ -483,7 +525,7 @@ public interface OrderedLongSet {
 
         void appendRange(long firstKey, long lastKey);
 
-        default void appendOrderedLongSet(final long shiftAmount, final OrderedLongSet ix, final boolean acquire) {
+        default void appendOrderedLongSet(final long shiftAmount, final OrderedLongSet ix) {
             ix.ixForEachLongRange((final long start, final long last) -> {
                 appendRange(start + shiftAmount, last + shiftAmount);
                 return true;

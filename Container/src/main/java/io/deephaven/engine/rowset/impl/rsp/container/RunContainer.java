@@ -9,7 +9,6 @@ package io.deephaven.engine.rowset.impl.rsp.container;
 
 import java.util.Arrays;
 import java.util.NoSuchElementException;
-import java.util.function.Supplier;
 
 import static io.deephaven.engine.rowset.impl.rsp.container.ContainerUtil.lowbits;
 import static io.deephaven.engine.rowset.impl.rsp.container.ContainerUtil.toIntUnsigned;
@@ -188,7 +187,10 @@ public final class RunContainer extends Container {
         cardinality = d1 + d2;
     }
 
-    public static RunContainer select(final RunContainer src, final int startRank, final int endRank) {
+    public static Container select(final RunContainer src, final int startRank, final int endRank) {
+        if (endRank <= startRank) {
+            return Container.empty();
+        }
         final RunContainer ans = new RunContainer(src.valueslength.length);
         int k = 0;
         int kStart = toIntUnsigned(src.getValue(0));
@@ -326,20 +328,35 @@ public final class RunContainer extends Container {
         return new RunContainer(valueslength, nbrruns, cardinality);
     }
 
+
+    /**
+     * The container to return when an operation turned out to change nothing: {@code this} for an in-place operation, or
+     * a new reference for a copy-on-write one.
+     */
+    private RunContainer unchangedResult(final boolean inPlace) {
+        return inPlace ? this : cowRef();
+    }
+
+    /**
+     * The container an operation may mutate: {@code this} unless it is shared, for an in-place operation, or a private
+     * copy for a copy-on-write one.
+     */
+    private RunContainer mutableTarget(final boolean inPlace) {
+        return inPlace ? deepcopyIfShared() : deepCopy();
+    }
     @Override
     public Container iadd(final int begin, final int end) {
-        return iaddImpl(begin, end, () -> this, this::deepcopyIfShared);
+        return iaddImpl(begin, end, true);
     }
 
     @Override
     public Container add(final int begin, final int end) {
-        return iaddImpl(begin, end, this::cowRef, this::deepCopy);
+        return iaddImpl(begin, end, false);
     }
 
-    private Container iaddImpl(
-            final int begin, final int end, final Supplier<RunContainer> self, final Supplier<RunContainer> copy) {
+    private Container iaddImpl(final int begin, final int end, final boolean inPlace) {
         if (end == begin) {
-            return self.get();
+            return unchangedResult(inPlace);
         }
         if (begin > end || end > MAX_RANGE) {
             throw new IllegalArgumentException("Invalid range [" + begin + "," + end + ")");
@@ -349,12 +366,12 @@ public final class RunContainer extends Container {
         final int index = unsignedInterleavedBinarySearch(valueslength, 0, nbrruns, k);
         if (begin == end - 1) {
             if (index >= 0) {
-                return self.get();
+                return unchangedResult(inPlace);
             }
-            return isetImpl(k, index, null, self, copy);
+            return isetImpl(k, index, null, inPlace);
         }
 
-        final RunContainer ans = copy.get();
+        final RunContainer ans = mutableTarget(inPlace);
         return ans.iaddUnsafe(begin, end, index < 0 ? ~index : index);
     }
 
@@ -368,7 +385,7 @@ public final class RunContainer extends Container {
         if (index >= 0) {
             return this;// already there
         }
-        return isetImpl(k, index, null, () -> this, this::deepcopyIfShared);
+        return isetImpl(k, index, null, true);
     }
 
     @Override
@@ -381,7 +398,7 @@ public final class RunContainer extends Container {
         if (index >= 0) {
             return cowRef();// already there
         }
-        return isetImpl(k, index, null, this::cowRef, this::deepCopy);
+        return isetImpl(k, index, null, false);
     }
 
     @Override
@@ -392,7 +409,7 @@ public final class RunContainer extends Container {
             positionHint.value = index;
             return this;
         }
-        return isetImpl(k, index, positionHint, () -> this, this::deepcopyIfShared);
+        return isetImpl(k, index, positionHint, true);
     }
 
     @Override
@@ -403,14 +420,13 @@ public final class RunContainer extends Container {
             positionHint.value = index;
             return cowRef();
         }
-        return isetImpl(k, index, positionHint, this::cowRef, this::deepCopy);
+        return isetImpl(k, index, positionHint, false);
     }
 
     private Container isetImpl(final short k,
             int index,
             final PositionHint positionHint,
-            final Supplier<RunContainer> self,
-            final Supplier<RunContainer> copy) {
+            final boolean inPlace) {
         index = -index - 2;// points to preceding value, possibly -1
         final int kAsInt = toIntUnsigned(k);
         if (index >= 0) {// possible match
@@ -419,7 +435,7 @@ public final class RunContainer extends Container {
             int le = getLengthAsInt(index);
             if (offset <= le) {
                 setIfNotNull(positionHint, index);
-                return self.get();
+                return unchangedResult(inPlace);
             }
             if (offset == le + 1) {
                 // we may need to fuse
@@ -432,7 +448,7 @@ public final class RunContainer extends Container {
                             resetIfNotNull(positionHint);
                             return makeSingleRangeContainer(valueAtIndex, newEndInclusive + 1);
                         }
-                        final RunContainer ans = copy.get();
+                        final RunContainer ans = mutableTarget(inPlace);
                         final int newLen = newEndInclusive - valueAtIndex;
                         ans.setLength(index, (short) newLen);
                         ans.cardinality += newLen - le;
@@ -441,7 +457,7 @@ public final class RunContainer extends Container {
                         return ans;
                     }
                 }
-                final RunContainer ans = copy.get();
+                final RunContainer ans = mutableTarget(inPlace);
                 ans.incrementLength(index);
                 setIfNotNull(positionHint, index);
                 return ans;
@@ -450,7 +466,7 @@ public final class RunContainer extends Container {
                 // we may need to fuse
                 if (getValueAsInt(index + 1) == kAsInt + 1) {
                     // indeed fusion is needed
-                    final RunContainer ans = copy.get();
+                    final RunContainer ans = mutableTarget(inPlace);
                     ans.setValue(index + 1, k);
                     ans.incrementLength(index + 1);
                     setIfNotNull(positionHint, index + 1);
@@ -462,7 +478,7 @@ public final class RunContainer extends Container {
             // we may need to extend the first run
             if (nbrruns > 0) {
                 if (getValueAsInt(0) == kAsInt + 1) {
-                    final RunContainer ans = copy.get();
+                    final RunContainer ans = mutableTarget(inPlace);
                     ans.incrementLength(0);
                     ans.decrementValue(0);
                     setIfNotNull(positionHint, 0);
@@ -477,7 +493,7 @@ public final class RunContainer extends Container {
             }
             return toBitmapContainer().iset(k);
         }
-        final RunContainer ans = copy.get();
+        final RunContainer ans = mutableTarget(inPlace);
         ans.makeRoomAtIndex(index + 1);
         ans.setValue(index + 1, k);
         ans.setLength(index + 1, (short) 0);
@@ -970,6 +986,9 @@ public final class RunContainer extends Container {
 
     @Override
     public boolean contains(final int rangeStart, final int rangeEnd) {
+        if (rangeEnd <= rangeStart) {
+            return true;
+        }
         int ri = unsignedInterleavedBinarySearch(valueslength, 0, nbrruns, (short) rangeStart);
         if (ri >= 0) {
             final int len = getLengthAsInt(ri);
@@ -1038,7 +1057,7 @@ public final class RunContainer extends Container {
             return false;
         }
         final int runCount = numberOfRuns();
-        short ib = 0, ir = 0;
+        int ib = 0, ir = 0;
         while (ib < bitmapContainer.bitmap.length && ir < runCount) {
             long w = bitmapContainer.bitmap[ib];
             while (w != 0 && ir < runCount) {
@@ -1227,6 +1246,7 @@ public final class RunContainer extends Container {
                 return true;
             }
             if (nextRange < 0) {
+                curr = rangeStart;
                 return false;
             }
 
@@ -1362,6 +1382,12 @@ public final class RunContainer extends Container {
         return new RunContainerRangeIterator(this, initialSeek);
     }
 
+    @Override
+    public SearchRangeIterator getShortRangeIterator(final int initialSeek, final RankCursor cursor) {
+        final int run = cursor.runForRank(this, initialSeek);
+        return new RunContainerRangeIterator(this, run, initialSeek - cursor.cardBefore());
+    }
+
     /**
      * Gets the value of the first element of the run at the index.
      *
@@ -1377,7 +1403,14 @@ public final class RunContainer extends Container {
         return toIntUnsigned(getValue(index));
     }
 
-    public RunContainer iaddUnsafe(final int begin, final int end, final int searchBeginRunIndex) {
+    /**
+     * Add {@code [begin, end)} to this container in place, searching for it from run {@code searchBeginRunIndex}. This
+     * container must not be shared.
+     *
+     * @return This container, or a bitmap container holding the result when one more run would leave this larger than
+     *         a bitmap
+     */
+    public Container iaddUnsafe(final int begin, final int end, final int searchBeginRunIndex) {
         int bIndex = unsignedInterleavedBinarySearch(valueslength, searchBeginRunIndex, nbrruns, (short) begin);
         int eIndex;
         if (bIndex >= 0) {
@@ -1433,6 +1466,9 @@ public final class RunContainer extends Container {
                             prependValueLength(begin, eIndex + 1);
                             return this;
                         }
+                        if (nbrruns >= ArrayContainer.DEFAULT_MAX_SIZE / 2) {
+                            return toBitmapContainer().iadd(begin, end);
+                        }
                         makeRoomAtIndex(eIndex + 1);
                         setValue(eIndex + 1, (short) begin);
                         final int d = end - begin;
@@ -1462,6 +1498,9 @@ public final class RunContainer extends Container {
         if (canPrependValueLength(end - 1, 0)) {
             prependValueLength(begin, 0);
         } else {
+            if (nbrruns >= ArrayContainer.DEFAULT_MAX_SIZE / 2) {
+                return toBitmapContainer().iadd(begin, end);
+            }
             makeRoomAtIndex(0);
             setValue(0, (short) begin);
             final int d = end - begin;
@@ -1962,6 +2001,10 @@ public final class RunContainer extends Container {
 
     @Override
     public Container ixor(final RunContainer x) {
+        if (x == this) {
+            // The in-place merge below reads x while overwriting this.
+            return Container.empty();
+        }
         if (shared) {
             return xor(x);
         }
@@ -2144,10 +2187,9 @@ public final class RunContainer extends Container {
         int k = 0;
         for (; (k < nbrruns) && (getValueAsInt(k) < rangeStart); ++k) {
             ans.valueslength[2 * k] = valueslength[2 * k];
-            final short len = valueslength[2 * k + 1];
-            ans.valueslength[2 * k + 1] = len;
+            ans.valueslength[2 * k + 1] = valueslength[2 * k + 1];
             ++ans.nbrruns;
-            ans.cardinality += len + 1;
+            ans.cardinality += getLengthAsInt(k) + 1;
         }
         ans.smartAppendForXor((short) rangeStart, (short) (rangeEnd - rangeStart - 1));
         for (; k < nbrruns; ++k) {
@@ -2365,7 +2407,7 @@ public final class RunContainer extends Container {
     }
 
     @Override
-    public RunContainer select(final int startRank, final int endRank) {
+    public Container select(final int startRank, final int endRank) {
         return select(this, startRank, endRank);
     }
 
@@ -2391,6 +2433,7 @@ public final class RunContainer extends Container {
     @Override
     public void selectRanges(final RangeConsumer outValues, final RangeIterator inPositions) {
         if (nbrruns == 0) {
+            requireOnlyEmptyRanges(inPositions, "selectRanges for invalid pos=");
             return;
         }
         int k = 0;
@@ -2426,12 +2469,18 @@ public final class RunContainer extends Container {
                 }
             }
         }
-        outValues.accept(ostart, oend + 1);
+        if (ostart != -1) {
+            outValues.accept(ostart, oend + 1);
+        }
     }
 
     @Override
     public boolean findRanges(final RangeConsumer outPositions, final RangeIterator inValues, final int maxPos) {
         if (!inValues.hasNext()) {
+            return false;
+        }
+        if (nbrruns == 0) {
+            requireOnlyEmptyRanges(inValues, "findRanges for invalid key=");
             return false;
         }
         int k = 0;
@@ -2479,8 +2528,20 @@ public final class RunContainer extends Container {
                 }
             }
         } while (inValues.hasNext());
-        outPositions.accept(ostart, oend + 1);
+        if (ostart != -1) {
+            outPositions.accept(ostart, oend + 1);
+        }
         return false;
+    }
+
+    /** With no runs to read, any range but an empty one is invalid. */
+    private static void requireOnlyEmptyRanges(final RangeIterator ranges, final String message) {
+        while (ranges.hasNext()) {
+            ranges.next();
+            if (ranges.start() < ranges.end()) {
+                throw new IllegalArgumentException(message + ranges.start());
+            }
+        }
     }
 
     private void setLength(final int index, final short v) {
@@ -2616,7 +2677,7 @@ public final class RunContainer extends Container {
         }
         if (newStart == oldEnd) {
             // we merge
-            valueslength[2 * (nbrruns - 1) + 1] += length + 1;
+            valueslength[2 * (nbrruns - 1) + 1] += (short) (length + 1);
             cardinality += toIntUnsigned((short) (length + 1));
             return;
         }
@@ -3021,6 +3082,11 @@ public final class RunContainer extends Container {
 
     @Override
     public int nextValue(final short fromValue) {
+        if (nbrruns == 0) {
+            // Nothing at or above the bound. Without this the search below lands before the first run and we would
+            // ask for a first value that does not exist.
+            return -1;
+        }
         int index = unsignedInterleavedBinarySearch(valueslength, 0, nbrruns, fromValue);
         int effectiveIndex = index >= 0 ? index : -index - 2;
         if (effectiveIndex == -1) {
@@ -3149,7 +3215,7 @@ public final class RunContainer extends Container {
     // rangeEnd is exclusive.
     @Override
     public boolean overlapsRange(final int rangeStart, final int rangeEnd) {
-        if (isEmpty() || rangeEnd <= first() || rangeStart > last()) {
+        if (isEmpty() || rangeEnd <= rangeStart || rangeEnd <= first() || rangeStart > last()) {
             return false;
         }
         int i = searchFrom(lowbits(rangeStart), 0);

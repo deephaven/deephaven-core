@@ -1,13 +1,13 @@
 #
-# Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+# Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 #
-""" This module supports embedding a Deephaven server in Python."""
+"""This module supports embedding a Deephaven server in Python."""
 
-from typing import List, Optional
-import sys
 import atexit
+import sys
 
 from .start_jvm import start_jvm
+
 
 # These classes are explicitly not JObjectWrapper, as that would require importing deephaven and jpy
 # before the JVM was running.
@@ -33,10 +33,12 @@ class ServerConfig:
         """
         return self.j_server_config.targetUrlOrDefault()
 
+
 class AuthenticationHandler:
     """
     Represents an authentication handler for a Deephaven server.
     """
+
     def __init__(self, j_authentication_handler):
         self.j_authentication_handler = j_authentication_handler
 
@@ -54,7 +56,7 @@ class AuthenticationHandler:
         """
         return self.j_authentication_handler.getAuthType()
 
-    def urls(self, target_url: str) -> List[str]:
+    def urls(self, target_url: str) -> list[str]:
         """
         Get the URLs for this authentication handler.
 
@@ -67,7 +69,6 @@ class AuthenticationHandler:
 
         """
         return list(self.j_authentication_handler.urls(target_url).toArray())
-
 
 
 class Server:
@@ -102,7 +103,7 @@ class Server:
         return ServerConfig(self.j_server.serverConfig())
 
     @property
-    def authentication_handlers(self) -> List[AuthenticationHandler]:
+    def authentication_handlers(self) -> list[AuthenticationHandler]:
         """
         Get the authentication handlers for the server.
 
@@ -116,26 +117,26 @@ class Server:
 
     def __init__(
         self,
-        host: Optional[str] = None,
-        port: Optional[int] = None,
-        jvm_args: Optional[List[str]] = None,
-        extra_classpath: Optional[List[str]] = None,
-        default_jvm_args: Optional[List[str]] = None,
+        host: str | None = None,
+        port: int | None = None,
+        jvm_args: list[str] | None = None,
+        extra_classpath: list[str] | None = None,
+        default_jvm_args: list[str] | None = None,
     ):
         """
         Creates a Deephaven embedded server. Only one instance can be created at this time.
 
         Args:
-            host (Optional[str]): The host to bind the server to, defaults to None. When None, if a user defined
-                configuration file is present and 'http.host' is specified in it, use its value, otherwise, use the
-                default 'localhost'. Refer to the Deephaven documentation for more information on the configuration file.
-            port (Optional[int]): The port to bind the server to, defaults to None. When None, if a user defined
+            host (str | None): The host to bind the server to, defaults to None. When None, if a user defined
+                configuration file is present and 'http.host' is specified in it, use its value, otherwise, the server
+                listens on all network interfaces. Refer to the Deephaven documentation for more information on the configuration file.
+            port (int | None): The port to bind the server to, defaults to None. When None, if a user defined
                 configuration file is present and 'http.port' is specified in it, use that port, otherwise, use the
                 default 10000. Refer to the Deephaven documentation for more information on the configuration file.
-            jvm_args (Optional[List[str]]): The common, user specific JVM arguments, such as JVM heap size, and other
+            jvm_args (list[str] | None): The common, user specific JVM arguments, such as JVM heap size, and other
                 related JVM options. Defaults to None.
-            extra_classpath (Optional[List[str]]): The extra classpath to use.
-            default_jvm_args (Optional[List[str]]): The advanced JVM arguments to use instead of the default ones that
+            extra_classpath (list[str] | None): The extra classpath to use.
+            default_jvm_args (list[str] | None): The advanced JVM arguments to use instead of the default ones that
                 Deephaven recommends, such as a specific garbage collector and related tuning parameters, or whether to
                 let Python or Java handle signals. Defaults to None, the Deephaven defaults.
         """
@@ -144,19 +145,26 @@ class Server:
         # If the server was already created, emit an error to warn away from trying again
         if Server.instance is not None:
             from deephaven import DHError
+
             raise DHError("Cannot create more than one instance of the server")
 
         if extra_classpath is None:
             extra_classpath = []
 
         # given the jvm args, ensure that the jvm has started
-        start_jvm(jvm_args=jvm_args, default_jvm_args=default_jvm_args, extra_classpath=extra_classpath)
+        start_jvm(
+            jvm_args=jvm_args,
+            default_jvm_args=default_jvm_args,
+            extra_classpath=extra_classpath,
+        )
 
         # it is now safe to import jpy
         import jpy
 
         # Create a python-wrapped java server that we can reference to talk to the platform
-        self.j_server = jpy.get_type("io.deephaven.python.server.EmbeddedServer")(host, port)
+        self.j_server = jpy.get_type("io.deephaven.python.server.EmbeddedServer")(
+            host, port
+        )
 
         # Obtain references to the deephaven logbuffer and redirect stdout/stderr to it. Note that we should not import
         # this until after jpy has started.
@@ -171,7 +179,7 @@ class Server:
         # On halt, prevent the JVM from writing to sys.out and sys.err
         atexit.register(self.j_server.prepareForShutdown)
 
-    def start(self):
+    def start(self) -> None:
         """
         Starts the server. Presently once the server is started, it cannot be stopped until the
         python process halts.

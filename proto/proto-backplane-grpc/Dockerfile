@@ -14,7 +14,6 @@ COPY dependencies /dependencies
 
 RUN set -eux; \
   mkdir -p /generated/java; \
-  mkdir -p /generated/grpc; \
   mkdir -p /generated/js; \
   mkdir -p /generated/go; \
   mkdir -p /generated/python; \
@@ -27,7 +26,7 @@ RUN set -eux; \
     --plugin=protoc-gen-grpc=/opt/java/bin/protoc-gen-grpc-java \
     --plugin=protoc-gen-dh-auth=/authzPlugin/protoc-gen-auth-wiring \
     --java_out=/generated/java \
-    --grpc_out=/generated/grpc \
+    --grpc_out=/generated/java \
     --dh-auth_out=/generated/java \
     -I/dependencies \
     -I/includes \
@@ -67,6 +66,7 @@ RUN set -eux; \
   python3 -m grpc_tools.protoc \
     --grpc_python_out=/generated/python \
     --python_out=/generated/python \
+    --mypy_out=/generated/python \
     -I/includes \
     /includes/deephaven_core/proto/ticket.proto \
     /includes/deephaven_core/proto/contextual-auth.proto \
@@ -83,13 +83,10 @@ RUN set -eux; \
   /opt/protoc/bin/protoc \
     --plugin=protoc-gen-go=/opt/go/bin/protoc-gen-go \
     --plugin=protoc-gen-go-grpc=/opt/go/bin/protoc-gen-go-grpc \
-    --plugin=protoc-gen-cpp_grpc=/opt/deephaven/bin/grpc_cpp_plugin \
     --go_out=/generated/go \
     --go-grpc_out=/generated/go \
     --go_opt=module=github.com/deephaven/deephaven-core/go \
     --go-grpc_opt=module=github.com/deephaven/deephaven-core/go \
-    --cpp_out=generated/cpp \
-    --cpp_grpc_out=generated/cpp \
     -I/includes \
     /includes/deephaven_core/proto/ticket.proto \
     /includes/deephaven_core/proto/contextual-auth.proto \

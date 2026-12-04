@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.by.ssmpercentile;
 
@@ -32,6 +32,8 @@ public class CharPercentileTypeMedianHelper extends CharPercentileTypeHelper {
         if (totalSize == 0) {
             newResult = NULL_DOUBLE;
         } else {
+            // region maybeHandleNaN
+            // endregion maybeHandleNaN
             final long targetLo = (int) ((totalSize - 1) * percentile) + 1;
             if (loSize < targetLo) {
                 ssmHi.moveFrontToBack(ssmLo, targetLo - loSize);
@@ -41,8 +43,9 @@ public class CharPercentileTypeMedianHelper extends CharPercentileTypeHelper {
 
             if (ssmLo.totalSize() == ssmHi.totalSize()) {
                 // region averageEvenlyDivided
-                return setResult(destination, (((CharSegmentedSortedMultiset) ssmLo).getMaxChar()
-                        + ((CharSegmentedSortedMultiset) ssmHi).getMinChar()) / 2.0);
+                return setResult(destination, PercentileAverages.average(
+                        ((CharSegmentedSortedMultiset) ssmLo).getMaxChar(),
+                        ((CharSegmentedSortedMultiset) ssmHi).getMinChar()));
                 // endregion averageEvenlyDivided
             } else {
                 return setResult(destination, ((CharSegmentedSortedMultiset) ssmLo).getMaxChar());

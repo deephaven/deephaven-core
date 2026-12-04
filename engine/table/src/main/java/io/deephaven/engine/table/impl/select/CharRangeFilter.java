@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.select;
 
@@ -45,6 +45,14 @@ public class CharRangeFilter extends AbstractRangeFilter {
             upper = val2;
             lower = val1;
         }
+    }
+
+    public final char getUpper() {
+        return upper;
+    }
+
+    public final char getLower() {
+        return lower;
     }
 
     static WhereFilter makeCharRangeFilter(String columnName, Condition condition, char value) {

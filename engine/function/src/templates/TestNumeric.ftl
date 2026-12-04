@@ -4,12 +4,14 @@
 
 package io.deephaven.function;
 
-import io.deephaven.base.testing.BaseArrayTestCase;
+import org.junit.Test;
 import io.deephaven.vector.*;
 
 import java.math.BigInteger;
 
 import static io.deephaven.util.QueryConstants.*;
+import static io.deephaven.base.testing.Asserts.assertEquals;
+import static org.junit.Assert.*;
 import static io.deephaven.function.Basic.count;
 import static io.deephaven.function.Numeric.*;
 
@@ -17,20 +19,23 @@ import static io.deephaven.function.Numeric.*;
  * Test Numeric.
  */
 @SuppressWarnings({"RedundantCast", "RedundantArrayCreation", "PointlessArithmeticExpression", "ConstantConditions", "SimplifiableAssertion", "Convert2Diamond"})
-public class TestNumeric extends BaseArrayTestCase {
+public class TestNumeric {
 
     //////////////////////////// Constants ////////////////////////////
 
+    @Test
     public void testE() {
         assertEquals(Math.E, E, 0.0);
     }
 
+    @Test
     public void testPI() {
         assertEquals(Math.PI, PI, 0.0);
     }
 
     //////////////////////////// Object ////////////////////////////
 
+    @Test
     public void testObjMin() {
         assertEquals(BigInteger.valueOf(1), minObj(new BigInteger[]{BigInteger.valueOf(3), BigInteger.valueOf(1), BigInteger.valueOf(2)}));
         assertEquals(BigInteger.valueOf(-2), minObj(new BigInteger[]{BigInteger.valueOf(3), BigInteger.valueOf(10), BigInteger.valueOf(-2), BigInteger.valueOf(1)}));
@@ -44,6 +49,7 @@ public class TestNumeric extends BaseArrayTestCase {
         assertEquals(BigInteger.valueOf(1), minObj(BigInteger.valueOf(3), BigInteger.valueOf(1), BigInteger.valueOf(2)));
     }
 
+    @Test
     public void testObjMax() {
         assertEquals(BigInteger.valueOf(3), maxObj(new BigInteger[]{BigInteger.valueOf(3), BigInteger.valueOf(1), BigInteger.valueOf(2)}));
         assertEquals(BigInteger.valueOf(10), maxObj(new BigInteger[]{BigInteger.valueOf(3), BigInteger.valueOf(10), BigInteger.valueOf(-2), BigInteger.valueOf(1)}));
@@ -57,6 +63,7 @@ public class TestNumeric extends BaseArrayTestCase {
         assertEquals(BigInteger.valueOf(3), maxObj(BigInteger.valueOf(3), BigInteger.valueOf(1), BigInteger.valueOf(2)));
     }
 
+    @Test
     public void testObjIndexOfMin() {
         assertEquals(1, indexOfMinObj(new BigInteger[]{BigInteger.valueOf(3), BigInteger.valueOf(1), BigInteger.valueOf(2)}));
         assertEquals(2, indexOfMinObj(new BigInteger[]{BigInteger.valueOf(3), BigInteger.valueOf(10), BigInteger.valueOf(-2), BigInteger.valueOf(1)}));
@@ -72,6 +79,7 @@ public class TestNumeric extends BaseArrayTestCase {
         assertEquals(1, indexOfMinObj(BigInteger.valueOf(3), BigInteger.valueOf(1), BigInteger.valueOf(2)));
     }
 
+    @Test
     public void testObjIndexOfMax() {
         assertEquals(0, indexOfMaxObj(new BigInteger[]{BigInteger.valueOf(3), BigInteger.valueOf(1), BigInteger.valueOf(2)}));
         assertEquals(1, indexOfMaxObj(new BigInteger[]{BigInteger.valueOf(3), BigInteger.valueOf(10), BigInteger.valueOf(-2), BigInteger.valueOf(1)}));
@@ -89,15 +97,18 @@ public class TestNumeric extends BaseArrayTestCase {
 
 
     <#list primitiveTypes as pt>
-    <#if pt.valueType.isNumber >
 
+    @Test
     public void test${pt.boxed}Signum() {
         assertEquals(1, signum((${pt.primitive}) 5));
         assertEquals( 0, signum((${pt.primitive}) 0));
+    <#if !pt.valueType.isChar >
         assertEquals( -1, signum((${pt.primitive}) -5));
+    </#if>
         assertEquals(NULL_INT, signum(${pt.null}));
     }
 
+    @Test
     public void test${pt.boxed}Avg() {
         assertEquals(50.0, avg(new ${pt.primitive}[]{40, 50, 60}));
         assertEquals(45.5, avg(new ${pt.primitive}[]{40, 51}));
@@ -133,6 +144,7 @@ public class TestNumeric extends BaseArrayTestCase {
         assertEquals(45.0, avg((${pt.primitive})40, (${pt.primitive})50));
     }
 
+    @Test
     public void test${pt.boxed}AbsAvg() {
         assertEquals(50.0, absAvg(new ${pt.primitive}[]{40, (${pt.primitive}) 50, 60}));
         assertEquals(45.5, absAvg(new ${pt.primitive}[]{(${pt.primitive}) 40, 51}));
@@ -163,6 +175,7 @@ public class TestNumeric extends BaseArrayTestCase {
         assertEquals(45.0, absAvg((${pt.primitive})40, (${pt.primitive})50));
     }
 
+    @Test
     public void test${pt.boxed}CountPos() {
         assertEquals(4, countPos(new ${pt.primitive}[]{40, 50, 60, (${pt.primitive}) 1, 0}));
         assertEquals(0, countPos(new ${pt.primitive}[]{}));
@@ -186,6 +199,32 @@ public class TestNumeric extends BaseArrayTestCase {
         assertEquals(4, countPos((${pt.primitive})40, (${pt.primitive})50, (${pt.primitive})60, (${pt.primitive})1, (${pt.primitive})0));
     }
 
+    <#if pt.valueType.isChar >
+    @Test
+    public void test${pt.boxed}CountNeg() {
+        assertEquals(0, countNeg(new ${pt.primitive}[]{40, (${pt.primitive}) 50, 60, (${pt.primitive}) 1, 0}));
+        assertEquals(0, countNeg(new ${pt.primitive}[]{}));
+        assertEquals(0, countNeg(new ${pt.primitive}[]{${pt.null}}));
+        assertEquals(0, countNeg(new ${pt.primitive}[]{5, ${pt.null}, 15, (${pt.primitive}) 1, 0}));
+        assertEquals(NULL_LONG, countNeg((${pt.primitive}[])null));
+
+        assertEquals(0, countNeg(new ${pt.boxed}[]{(${pt.primitive})40, (${pt.primitive}) 50, (${pt.primitive})60, (${pt.primitive}) 1, (${pt.primitive})0}));
+        assertEquals(0, countNeg(new ${pt.boxed}[]{}));
+        assertEquals(0, countNeg(new ${pt.boxed}[]{${pt.null}}));
+        assertEquals(0, countNeg(new ${pt.boxed}[]{(${pt.primitive})5, ${pt.null}, (${pt.primitive})15, (${pt.primitive}) 1, (${pt.primitive})0}));
+        assertEquals(NULL_LONG, countNeg((${pt.boxed}[])null));
+
+        assertEquals(0, countNeg(new ${pt.vectorDirect}(new ${pt.primitive}[]{40, (${pt.primitive}) 50, 60, (${pt.primitive}) 1, 0})));
+        assertEquals(0, countNeg(new ${pt.vectorDirect}()));
+        assertEquals(0, countNeg(new ${pt.vectorDirect}(${pt.null})));
+        assertEquals(0, countNeg(new ${pt.vectorDirect}(new ${pt.primitive}[]{5, ${pt.null}, 15, (${pt.primitive}) 1, 0})));
+        assertEquals(NULL_LONG, countNeg((${pt.vectorDirect})null));
+
+        // check that functions can be resolved with varargs
+        assertEquals(0, countNeg((${pt.primitive})40, (${pt.primitive})50, (${pt.primitive})60, (${pt.primitive})1, (${pt.primitive})0));
+    }
+    <#else >
+    @Test
     public void test${pt.boxed}CountNeg() {
         assertEquals(2, countNeg(new ${pt.primitive}[]{40, (${pt.primitive}) -50, 60, (${pt.primitive}) -1, 0}));
         assertEquals(0, countNeg(new ${pt.primitive}[]{}));
@@ -208,7 +247,9 @@ public class TestNumeric extends BaseArrayTestCase {
         // check that functions can be resolved with varargs
         assertEquals(2, countNeg((${pt.primitive})40, (${pt.primitive})-50, (${pt.primitive})60, (${pt.primitive})-1, (${pt.primitive})0));
     }
+    </#if>
 
+    @Test
     public void test${pt.boxed}CountZero() {
         assertEquals(2, countZero(new ${pt.primitive}[]{0, 40, 50, 60, (${pt.primitive}) -1, 0}));
         assertEquals(0, countZero(new ${pt.primitive}[]{}));
@@ -232,6 +273,7 @@ public class TestNumeric extends BaseArrayTestCase {
         assertEquals(2, countZero((${pt.primitive})0, (${pt.primitive})40, (${pt.primitive})50, (${pt.primitive})60, (${pt.primitive})-1, (${pt.primitive})0));
     }
 
+    @Test
     public void test${pt.boxed}Max() {
         assertEquals((${pt.primitive}) 60, max(new ${pt.vectorDirect}(new ${pt.primitive}[]{0, 40, ${pt.null}, 50, 60, (${pt.primitive}) 1, 0})));
         assertEquals((${pt.primitive}) 60, max(new ${pt.vectorDirect}((${pt.primitive}) 40, ${pt.null}, (${pt.primitive}) 50, (${pt.primitive}) 60, (${pt.primitive}) 1)));
@@ -250,17 +292,30 @@ public class TestNumeric extends BaseArrayTestCase {
         assertEquals(${pt.null}, max((${pt.boxed}[]) null));
     }
 
+    @Test
     public void test${pt.boxed}Min() {
         assertEquals((${pt.primitive}) 0, min(new ${pt.vectorDirect}(new ${pt.primitive}[]{0, 40, ${pt.null}, 50, 60, (${pt.primitive}) 1, 0})));
+    <#if pt.valueType.isChar >
+        assertEquals((${pt.primitive}) 0, min(new ${pt.vectorDirect}((${pt.primitive}) 40, ${pt.null}, (${pt.primitive}) 50, (${pt.primitive}) 60, (${pt.primitive}) 0)));
+    <#else >
         assertEquals((${pt.primitive}) -1, min(new ${pt.vectorDirect}((${pt.primitive}) 40, ${pt.null}, (${pt.primitive}) 50, (${pt.primitive}) 60, (${pt.primitive}) -1)));
+    </#if>
         assertEquals(${pt.null}, min(new ${pt.vectorDirect}()));
         assertEquals(${pt.null}, min(new ${pt.vectorDirect}(${pt.null})));
         assertEquals(${pt.null}, min((${pt.vector}) null));
 
         assertEquals((${pt.primitive}) 0, min((${pt.primitive}) 0, (${pt.primitive}) 40, ${pt.null}, (${pt.primitive}) 50, (${pt.primitive}) 60, (${pt.primitive}) 1, (${pt.primitive}) 0));
+    <#if pt.valueType.isChar >
+        assertEquals((${pt.primitive}) 0, min((${pt.primitive}) 40, ${pt.null}, (${pt.primitive}) 50, (${pt.primitive}) 60, (${pt.primitive}) 0));
+    <#else >
         assertEquals((${pt.primitive}) -1, min((${pt.primitive}) 40, ${pt.null}, (${pt.primitive}) 50, (${pt.primitive}) 60, (${pt.primitive}) -1));
+    </#if>
         assertEquals((${pt.primitive}) 0, min(new ${pt.boxed}[]{(${pt.primitive}) 0, (${pt.primitive}) 40, ${pt.null}, (${pt.primitive}) 50, (${pt.primitive}) 60, (${pt.primitive}) 1, (${pt.primitive}) 0}));
+    <#if pt.valueType.isChar >
+        assertEquals((${pt.primitive}) 0, min(new ${pt.boxed}[]{(${pt.primitive}) 40, ${pt.null}, (${pt.primitive}) 50, (${pt.primitive}) 60, (${pt.primitive}) 0}));
+    <#else >
         assertEquals((${pt.primitive}) -1, min(new ${pt.boxed}[]{(${pt.primitive}) 40, ${pt.null}, (${pt.primitive}) 50, (${pt.primitive}) 60, (${pt.primitive}) -1}));
+    </#if>
         assertEquals(${pt.null}, min(new ${pt.primitive}[0]));
         assertEquals(${pt.null}, min(new ${pt.boxed}[0]));
         assertEquals(${pt.null}, min(${pt.null}));
@@ -268,6 +323,7 @@ public class TestNumeric extends BaseArrayTestCase {
         assertEquals(${pt.null}, min((${pt.boxed}[]) null));
     }
 
+    @Test
     public void test${pt.boxed}IndexOfMax() {
         assertEquals(4, indexOfMax(new ${pt.primitive}[]{0, 40, ${pt.null}, 50, 60, (${pt.primitive}) 1, 0}));
         assertEquals(3, indexOfMax(new ${pt.primitive}[]{(${pt.primitive}) 40, ${pt.null}, (${pt.primitive}) 50, (${pt.primitive}) 60, (${pt.primitive}) 1}));
@@ -291,21 +347,25 @@ public class TestNumeric extends BaseArrayTestCase {
         assertEquals(4, indexOfMax((${pt.primitive})0, (${pt.primitive})40, ${pt.null}, (${pt.primitive})50, (${pt.primitive})60, (${pt.primitive}) -1, (${pt.primitive})0));
     }
 
+    @Test
     public void test${pt.boxed}IndexOfMin() {
         assertEquals(1, indexOfMin(new ${pt.primitive}[]{40, 0, ${pt.null}, 50, 60, (${pt.primitive}) 1, 0}));
+    <#if !pt.valueType.isChar >
         assertEquals(4, indexOfMin(new ${pt.primitive}[]{(${pt.primitive}) 40, ${pt.null}, (${pt.primitive}) 50, (${pt.primitive}) 60, (${pt.primitive}) -1}));
+    </#if>
         assertEquals(NULL_LONG, indexOfMin(new ${pt.primitive}[]{}));
         assertEquals(NULL_LONG, indexOfMin(new ${pt.primitive}[]{${pt.null}}));
         assertEquals(NULL_LONG, indexOfMin((${pt.primitive}[])null));
 
         assertEquals(1, indexOfMin(new ${pt.boxed}[]{(${pt.primitive})40, (${pt.primitive})0, ${pt.null}, (${pt.primitive})50, (${pt.primitive})60, (${pt.primitive}) 1, (${pt.primitive})0}));
-        assertEquals(4, indexOfMin(new ${pt.boxed}[]{(${pt.primitive}) 40, ${pt.null}, (${pt.primitive}) 50, (${pt.primitive}) 60, (${pt.primitive}) -1}));
         assertEquals(NULL_LONG, indexOfMin(new ${pt.boxed}[]{}));
         assertEquals(NULL_LONG, indexOfMin(new ${pt.boxed}[]{${pt.null}}));
         assertEquals(NULL_LONG, indexOfMin((${pt.boxed}[])null));
 
         assertEquals(1, indexOfMin(new ${pt.vectorDirect}(new ${pt.primitive}[]{40, 0, ${pt.null}, 50, 60, (${pt.primitive}) 1, 0})));
+    <#if !pt.valueType.isChar >
         assertEquals(4, indexOfMin(new ${pt.vectorDirect}((${pt.primitive}) 40, ${pt.null}, (${pt.primitive}) 50, (${pt.primitive}) 60, (${pt.primitive}) -1)));
+    </#if>
         assertEquals(NULL_LONG, indexOfMin(new ${pt.vectorDirect}()));
         assertEquals(NULL_LONG, indexOfMin(new ${pt.vectorDirect}(${pt.null})));
         assertEquals(NULL_LONG, indexOfMin((${pt.vectorDirect})null));
@@ -315,13 +375,25 @@ public class TestNumeric extends BaseArrayTestCase {
     }
 
 
+    @Test
     public void test${pt.boxed}Var() {
+    <#if pt.valueType.isChar >
+        ${pt.primitive}[] v = {0, 40, ${pt.null}, 50, 60, (${pt.primitive}) 1, 0};
+    <#else >
         ${pt.primitive}[] v = {0, 40, ${pt.null}, 50, 60, (${pt.primitive}) -1, 0};
+    </#if>
+    <#if pt.valueType.isChar >
+        ${pt.boxed}[] V = {(${pt.primitive})0, (${pt.primitive})40, ${pt.null}, (${pt.primitive})50, (${pt.primitive})60, (${pt.primitive}) 1, (${pt.primitive})0};
+    <#else >
         ${pt.boxed}[] V = {(${pt.primitive})0, (${pt.primitive})40, ${pt.null}, (${pt.primitive})50, (${pt.primitive})60, (${pt.primitive}) -1, (${pt.primitive})0};
-        double count = 6;
-        double sum = v[0] + v[1] + v[3] + v[4] + v[5] + v[6];
-        double sumsq = v[0] * v[0] + v[1] * v[1] + v[3] * v[3] + v[4] * v[4] + v[5] * v[5] + v[6] * v[6];
-        double var = sumsq / (count - 1) - sum * sum / count / (count - 1);
+    </#if>
+        final double count = 6;
+        final double sum = v[0] + v[1] + v[3] + v[4] + v[5] + v[6];
+        final double sumsq = v[0] * v[0] + v[1] * v[1] + v[3] * v[3] + v[4] * v[4] + v[5] * v[5] + v[6] * v[6];
+
+        final double vs2bar = sum * (sum / (double)count);
+        final double delta = sumsq - vs2bar;
+        final double var = delta / ((double)count - 1);
 
         assertEquals(var, var(v));
         assertEquals(NULL_DOUBLE, var((${pt.primitive}[])null));
@@ -345,9 +417,14 @@ public class TestNumeric extends BaseArrayTestCase {
 
         </#if>
         // check that functions can be resolved with varargs
+    <#if pt.valueType.isChar >
+        assertEquals(var, var((${pt.primitive})0, (${pt.primitive})40, ${pt.null}, (${pt.primitive})50, (${pt.primitive})60, (${pt.primitive}) 1, (${pt.primitive})0));
+    <#else >
         assertEquals(var, var((${pt.primitive})0, (${pt.primitive})40, ${pt.null}, (${pt.primitive})50, (${pt.primitive})60, (${pt.primitive}) -1, (${pt.primitive})0));
+    </#if>
     }
 
+    @Test
     public void test${pt.boxed}Std() {
         ${pt.primitive}[] v = {0, 40, ${pt.null}, 50, 60, (${pt.primitive}) -1, 0};
         ${pt.boxed}[] V = {(${pt.primitive})0, (${pt.primitive})40, ${pt.null}, (${pt.primitive})50, (${pt.primitive})60, (${pt.primitive}) -1, (${pt.primitive})0};
@@ -369,6 +446,7 @@ public class TestNumeric extends BaseArrayTestCase {
         assertEquals(std(v), std((${pt.primitive})0, (${pt.primitive})40, ${pt.null}, (${pt.primitive})50, (${pt.primitive})60, (${pt.primitive}) -1, (${pt.primitive})0));
     }
 
+    @Test
     public void test${pt.boxed}Ste() {
         ${pt.primitive}[] v = {0, 40, ${pt.null}, 50, 60, (${pt.primitive}) -1, 0};
         ${pt.boxed}[] V = {(${pt.primitive})0, (${pt.primitive})40, ${pt.null}, (${pt.primitive})50, (${pt.primitive})60, (${pt.primitive}) -1, (${pt.primitive})0};
@@ -390,6 +468,7 @@ public class TestNumeric extends BaseArrayTestCase {
         assertEquals(ste(v), ste((${pt.primitive})0, (${pt.primitive})40, ${pt.null}, (${pt.primitive})50, (${pt.primitive})60, (${pt.primitive}) -1, (${pt.primitive})0));
     }
 
+    @Test
     public void test${pt.boxed}Tstat() {
         ${pt.primitive}[] v = {0, 40, ${pt.null}, 50, 60, (${pt.primitive}) -1, 0};
         ${pt.boxed}[] V = {(${pt.primitive})0, (${pt.primitive})40, ${pt.null}, (${pt.primitive})50, (${pt.primitive})60, (${pt.primitive}) -1, (${pt.primitive})0};
@@ -412,6 +491,7 @@ public class TestNumeric extends BaseArrayTestCase {
     }
 
 <#if pt.valueType.isFloat >
+    @Test
     public void test${pt.boxed}NaNAndInfHandling() {
         double result;
 
@@ -441,12 +521,24 @@ public class TestNumeric extends BaseArrayTestCase {
         assertTrue(Double.isNaN(wste(normal, normalWithNaN)));
         assertTrue(Double.isNaN(wtstat(normal, normalWithNaN)));
 
+        assertEquals(NULL_LONG, indexOfMin(normalWithNaN));
+        assertEquals(NULL_LONG, indexOfMax(normalWithNaN));
+
+        assertTrue(Double.isNaN(min(normalWithNaN)));
+        assertTrue(Double.isNaN(max(normalWithNaN)));
+        assertTrue(Double.isNaN(sum(normalWithNaN)));
+        assertTrue(Double.isNaN(absSum(normalWithNaN)));
+        assertTrue(Double.isNaN(median(normalWithNaN)));
+        assertTrue(Double.isNaN(percentile(0.1, normalWithNaN)));
+        assertTrue(Double.isNaN(percentile(0.5, normalWithNaN)));
+
+        //////////////////////////////////////////////
+
         final ${pt.primitive}[] normalWithInf = new ${pt.primitive}[]{1, 2, 3, ${pt.boxed}.POSITIVE_INFINITY, 4, 5};
         result = avg(normalWithInf);
         assertTrue(Double.isInfinite(result) && result > 0); // positive infinity
         result = absAvg(normalWithInf);
         assertTrue(Double.isInfinite(result) && result > 0); // positive infinity
-
         assertTrue(Double.isNaN(var(normalWithInf)));
         assertTrue(Double.isNaN(std(normalWithInf)));
         assertTrue(Double.isNaN(ste(normalWithInf)));
@@ -468,6 +560,8 @@ public class TestNumeric extends BaseArrayTestCase {
         assertTrue(Double.isNaN(wstd(normal, normalWithInf)));
         assertTrue(Double.isNaN(wste(normal, normalWithInf)));
         assertTrue(Double.isNaN(wtstat(normal, normalWithInf)));
+
+        //////////////////////////////////////////////
 
         final ${pt.primitive}[] normalWithNegInf = new ${pt.primitive}[]{1, 2, 3, ${pt.boxed}.NEGATIVE_INFINITY, 4, 5};
         result = avg(normalWithNegInf);
@@ -524,12 +618,19 @@ public class TestNumeric extends BaseArrayTestCase {
 </#if>
 
     <#list primitiveTypes as pt2>
-    <#if pt2.valueType.isNumber >
 
+    @Test
     public void test${pt.boxed}${pt2.boxed}Cov() {
-
+        <#if pt.valueType.isChar >
+        ${pt.primitive}[] a = {10, 40, ${pt.null}, 50, ${pt.null}, (${pt.primitive}) 1, 0, (${pt.primitive}) 7};
+        <#else >
         ${pt.primitive}[] a = {10, 40, ${pt.null}, 50, ${pt.null}, (${pt.primitive}) -1, 0, (${pt.primitive}) -7};
+        </#if>
+        <#if pt2.valueType.isChar >
+        ${pt2.primitive}[] b = {0, (${pt2.primitive}) 40, ${pt2.null}, ${pt2.null}, 6, (${pt2.primitive}) 1, 11, 3};
+        <#else >
         ${pt2.primitive}[] b = {0, (${pt2.primitive}) -40, ${pt2.null}, ${pt2.null}, 6, (${pt2.primitive}) -1, 11, 3};
+        </#if>
         double count = 5;
         double sumA = a[0] + a[1] + a[5] + a[6] + a[7];
         double sumB = b[0] + b[1] + b[5] + b[6] + b[7];
@@ -578,9 +679,18 @@ public class TestNumeric extends BaseArrayTestCase {
         }
     }
 
+    @Test
     public void test${pt.boxed}${pt2.boxed}Cor() {
+        <#if pt.valueType.isChar >
+        ${pt.primitive}[] a = {10, 40, ${pt.null}, 50, ${pt.null}, (${pt.primitive}) 1, 0, (${pt.primitive}) 7};
+        <#else >
         ${pt.primitive}[] a = {10, 40, ${pt.null}, 50, ${pt.null}, (${pt.primitive}) -1, 0, (${pt.primitive}) -7};
+        </#if>
+        <#if pt2.valueType.isChar >
+        ${pt2.primitive}[] b = {0, (${pt2.primitive}) 40, ${pt2.null}, ${pt2.null}, 6, (${pt2.primitive}) 1, 11, 3};
+        <#else >
         ${pt2.primitive}[] b = {0, (${pt2.primitive}) -40, ${pt2.null}, ${pt2.null}, 6, (${pt2.primitive}) -1, 11, 3};
+        </#if>
         double count = 5;
         double sumA = a[0] + a[1] + a[5] + a[6] + a[7];
         double sumsqA = a[0] * a[0] + a[1] * a[1] + a[5] * a[5] + a[6] * a[6] + a[7] * a[7];
@@ -634,11 +744,10 @@ public class TestNumeric extends BaseArrayTestCase {
         }
     }
 
-
-    </#if>
     </#list>
 
 
+    @Test
     public void test${pt.boxed}Sum1() {
         assertTrue(Math.abs(15 - sum(new ${pt.vectorDirect}(new ${pt.primitive}[]{4, 5, 6}))) == 0.0);
         assertTrue(Math.abs(20 - sum(new ${pt.vectorDirect}(new ${pt.primitive}[]{5, ${pt.null}, 15}))) == 0.0);
@@ -659,6 +768,7 @@ public class TestNumeric extends BaseArrayTestCase {
     </#if>
     }
 
+    @Test
     public void test${pt.boxed}Sum2() {
         assertTrue(Math.abs(15 - sum(new ${pt.primitive}[]{4, 5, 6})) == 0.0);
         assertTrue(Math.abs(20 - sum(new ${pt.primitive}[]{5, ${pt.null}, 15})) == 0.0);
@@ -678,6 +788,64 @@ public class TestNumeric extends BaseArrayTestCase {
         assertEquals(NULL_LONG, sum(new ${pt.primitive}[]{${pt.null}, ${pt.null}}));
     </#if>
     }
+    
+    @Test
+    public void test${pt.boxed}AbsSum1() {
+    <#if pt.valueType.isChar >
+        // chars are unsigned, can't have negative values
+        assertTrue(Math.abs(15 - absSum(new ${pt.vectorDirect}(new ${pt.primitive}[]{4, 5, 6}))) == 0.0);
+        assertTrue(Math.abs(20 - absSum(new ${pt.vectorDirect}(new ${pt.primitive}[]{5, ${pt.null}, 15}))) == 0.0);
+        // ensure it matches sum()
+        assertEquals(absSum(new ${pt.vectorDirect}(new ${pt.primitive}[]{4, 5, 6})), sum(new ${pt.vectorDirect}(new ${pt.primitive}[]{4, 5, 6})));
+    <#else>
+        assertTrue(Math.abs(15 - absSum(new ${pt.vectorDirect}(new ${pt.primitive}[]{4, -5, 6}))) == 0.0);
+        assertTrue(Math.abs(20 - absSum(new ${pt.vectorDirect}(new ${pt.primitive}[]{5, ${pt.null}, -15}))) == 0.0);
+    </#if>
+    <#if pt.valueType.isFloat >
+        assertEquals(NULL_DOUBLE, absSum((${pt.vector}) null));
+        assertEquals(NULL_DOUBLE, absSum(new ${pt.vectorDirect}(new ${pt.primitive}[]{})));
+        assertEquals(NULL_DOUBLE, absSum(new ${pt.vectorDirect}(new ${pt.primitive}[]{${pt.null}, ${pt.null}})));
+        assertEquals(Double.POSITIVE_INFINITY, absSum(new ${pt.vectorDirect}(new ${pt.primitive}[]{4, Float.POSITIVE_INFINITY, 6})));
+        assertEquals(Double.POSITIVE_INFINITY, absSum(new ${pt.vectorDirect}(new ${pt.primitive}[]{4, Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY})));
+        assertEquals(Double.POSITIVE_INFINITY, absSum(new ${pt.vectorDirect}(new ${pt.primitive}[]{4, Float.NEGATIVE_INFINITY, 6})));
+        assertEquals(Double.POSITIVE_INFINITY, absSum(new ${pt.vectorDirect}(new ${pt.primitive}[]{4, Float.NEGATIVE_INFINITY, Float.NEGATIVE_INFINITY})));
+        assertEquals(Double.POSITIVE_INFINITY, absSum(new ${pt.vectorDirect}(new ${pt.primitive}[]{4, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY})));
+        assertEquals(Double.NaN, absSum(new ${pt.vectorDirect}(new ${pt.primitive}[]{4, Float.NaN, 6})));
+    <#else>
+        assertEquals(NULL_LONG, absSum((${pt.vector}) null));
+        assertEquals(NULL_LONG, absSum(new ${pt.vectorDirect}(new ${pt.primitive}[]{})));
+        assertEquals(NULL_LONG, absSum(new ${pt.vectorDirect}(new ${pt.primitive}[]{${pt.null}, ${pt.null}})));
+    </#if>
+    }
+
+    @Test
+    public void test${pt.boxed}AbsSum2() {
+    <#if pt.valueType.isChar >
+        // chars are unsigned, can't have negative values
+        assertTrue(Math.abs(15 - absSum(new ${pt.vectorDirect}(new ${pt.primitive}[]{4, 5, 6}))) == 0.0);
+        assertTrue(Math.abs(20 - absSum(new ${pt.vectorDirect}(new ${pt.primitive}[]{5, ${pt.null}, 15}))) == 0.0);
+        // ensure it matches sum()
+        assertEquals(absSum(new ${pt.vectorDirect}(new ${pt.primitive}[]{4, 5, 6})), sum(new ${pt.vectorDirect}(new ${pt.primitive}[]{4, 5, 6})));
+    <#else>
+        assertTrue(Math.abs(15 - absSum(new ${pt.primitive}[]{4, -5, 6})) == 0.0);
+        assertTrue(Math.abs(20 - absSum(new ${pt.primitive}[]{5, ${pt.null}, -15})) == 0.0);
+    </#if>
+    <#if pt.valueType.isFloat >
+        assertEquals(NULL_DOUBLE, absSum((${pt.primitive}[]) null));
+        assertEquals(NULL_DOUBLE, absSum(new ${pt.primitive}[]{}));
+        assertEquals(NULL_DOUBLE, absSum(new ${pt.primitive}[]{${pt.null}, ${pt.null}}));
+        assertEquals(Double.POSITIVE_INFINITY, absSum(new ${pt.primitive}[]{4, Float.POSITIVE_INFINITY, 6}));
+        assertEquals(Double.POSITIVE_INFINITY, absSum(new ${pt.primitive}[]{4, Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY}));
+        assertEquals(Double.POSITIVE_INFINITY, absSum(new ${pt.primitive}[]{4, Float.NEGATIVE_INFINITY, 6}));
+        assertEquals(Double.POSITIVE_INFINITY, absSum(new ${pt.primitive}[]{4, Float.NEGATIVE_INFINITY, Float.NEGATIVE_INFINITY}));
+        assertEquals(Double.POSITIVE_INFINITY, absSum(new ${pt.primitive}[]{4, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY}));
+        assertEquals(Double.NaN, absSum(new ${pt.primitive}[]{4, Float.NaN, 6}));
+    <#else>
+        assertEquals(NULL_LONG, absSum((${pt.primitive}[]) null));
+        assertEquals(NULL_LONG, absSum(new ${pt.primitive}[]{}));
+        assertEquals(NULL_LONG, absSum(new ${pt.primitive}[]{${pt.null}, ${pt.null}}));
+    </#if>
+    }    
 
 //    public void test${pt.boxed}SumObjectVector() {
 //        assertEquals(new ${pt.primitive}[]{4, 15}, sum(new ObjectVectorDirect<>(new ${pt.primitive}[][]{{5, 4}, {-3, 5}, {2, 6}})));
@@ -705,6 +873,7 @@ public class TestNumeric extends BaseArrayTestCase {
 //        }
 //    }
 
+    @Test
     public void test${pt.boxed}Product() {
         <#if pt.valueType.isFloat >
         final double nullResult = NULL_DOUBLE;
@@ -745,6 +914,7 @@ public class TestNumeric extends BaseArrayTestCase {
     }
 
 <#if pt.valueType.isFloat >
+    @Test
     public void test${pt.boxed}ProductOverflowAndNaN() {
         <#if pt.primitive == "double" >
 
@@ -807,6 +977,9 @@ public class TestNumeric extends BaseArrayTestCase {
 //        }
 //    }
 
+
+    <#if !pt.valueType.isChar >
+    @Test
     public void test${pt.boxed}Diff() {
         assertEquals(new ${pt.primitive}[]{1, 2, 4, 8, ${pt.null}}, diff(1, new ${pt.primitive}[]{1, 2, 4, 8, 16}));
         assertEquals(new ${pt.primitive}[]{3, 6, 12, ${pt.null}, ${pt.null}}, diff(2, new ${pt.primitive}[]{1, 2, 4, 8, 16}));
@@ -822,8 +995,14 @@ public class TestNumeric extends BaseArrayTestCase {
         assertEquals(new ${pt.primitive}[]{3, 6, 12, ${pt.null}, ${pt.null}}, diff(2, new ${pt.vectorDirect}(new ${pt.primitive}[]{1, 2, 4, 8, 16})));
         assertEquals(new ${pt.primitive}[]{${pt.null}, -1, -2, -4, -8}, diff(-1, new ${pt.vectorDirect}(new ${pt.primitive}[]{1, 2, 4, 8, 16})));
         assertEquals(new ${pt.primitive}[]{${pt.null}, ${pt.null}, -3, -6, -12}, diff(-2, new ${pt.vectorDirect}(new ${pt.primitive}[]{1, 2, 4, 8, 16})));
-    }
 
+        // null and empty tests
+        assertEquals(null, diff(-1, (${pt.vectorDirect})null));
+        assertEquals(new ${pt.primitive}[0], diff(-2, new ${pt.vectorDirect}(new ${pt.primitive}[0])));
+    }
+    </#if>
+
+    @Test
     public void test${pt.boxed}CumMinArray() {
         assertEquals(new ${pt.primitive}[]{1, 1, 1, 1, 1}, cummin(new ${pt.primitive}[]{1, 2, 3, 4, 5}));
         assertEquals(new ${pt.primitive}[]{5, 4, 3, 2, 1}, cummin(new ${pt.primitive}[]{5, 4, 3, 2, 1}));
@@ -849,6 +1028,7 @@ public class TestNumeric extends BaseArrayTestCase {
         assertEquals(new ${pt.primitive}[]{5, 4, 3, 2, 1}, cummin((${pt.primitive})5, (${pt.primitive})4, (${pt.primitive})3, (${pt.primitive})2, (${pt.primitive})1));
     }
 
+    @Test
     public void test${pt.boxed}CumMaxArray() {
         assertEquals(new ${pt.primitive}[]{1, 2, 3, 4, 5}, cummax(new ${pt.primitive}[]{1, 2, 3, 4, 5}));
         assertEquals(new ${pt.primitive}[]{5, 5, 5, 5, 5}, cummax(new ${pt.primitive}[]{5, 4, 3, 2, 1}));
@@ -875,6 +1055,7 @@ public class TestNumeric extends BaseArrayTestCase {
     }
 
 <#if pt.valueType.isFloat >
+    @Test
     public void test${pt.boxed}CumSumArray() {
         assertEquals(new double[]{1, 3, 6, 10, 15}, cumsum(new ${pt.primitive}[]{1, 2, 3, 4, 5}));
         assertEquals(new double[]{1, 3, 6, 6, 11}, cumsum(new ${pt.primitive}[]{1, 2, 3, ${pt.null}, 5}));
@@ -904,6 +1085,7 @@ public class TestNumeric extends BaseArrayTestCase {
         assertEquals(new double[]{1, 3, 6, Double.NEGATIVE_INFINITY, Double.NaN}, cumsum(new ${pt.primitive}[]{1, 2, 3, Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY}));
     }
 <#else>
+    @Test
     public void test${pt.boxed}CumSumArray() {
         assertEquals(new long[]{1, 3, 6, 10, 15}, cumsum(new ${pt.primitive}[]{1, 2, 3, 4, 5}));
         assertEquals(new long[]{1, 3, 6, 6, 11}, cumsum(new ${pt.primitive}[]{1, 2, 3, ${pt.null}, 5}));
@@ -926,6 +1108,7 @@ public class TestNumeric extends BaseArrayTestCase {
 </#if>
 
 <#if pt.valueType.isFloat >
+    @Test
     public void test${pt.boxed}CumProdArray() {
         assertEquals(new double[]{1, 2, 6, 24, 120}, cumprod(new ${pt.primitive}[]{1, 2, 3, 4, 5}));
         assertEquals(new double[]{1, 2, 6, 6, 30}, cumprod(new ${pt.primitive}[]{1, 2, 3, ${pt.null}, 5}));
@@ -957,6 +1140,7 @@ public class TestNumeric extends BaseArrayTestCase {
         assertEquals(new double[]{1, 2, 6, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY}, cumprod(new ${pt.primitive}[]{1, 2, 3, Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY}));
     }
 <#else>
+    @Test
     public void test${pt.boxed}CumProdArray() {
         assertEquals(new long[]{1, 2, 6, 24, 120}, cumprod(new ${pt.primitive}[]{1, 2, 3, 4, 5}));
         assertEquals(new long[]{1, 2, 6, 6, 30}, cumprod(new ${pt.primitive}[]{1, 2, 3, ${pt.null}, 5}));
@@ -976,54 +1160,87 @@ public class TestNumeric extends BaseArrayTestCase {
     }
 </#if>
 
+    @Test
     public void test${pt.boxed}Abs() {
-        ${pt.primitive} value = -5;
-        assertEquals((${pt.primitive}) Math.abs(value), abs(value), 1e-10);
+    <#if !pt.valueType.isChar >
+        ${pt.primitive} negValue = -5;
+        assertEquals((${pt.primitive}) Math.abs(negValue), abs(negValue), 1e-10);
+    </#if>
+        ${pt.primitive} posValue = 5;
+        assertEquals((${pt.primitive}) Math.abs(posValue), abs(posValue), 1e-10);
         assertEquals(${pt.null}, abs(${pt.null}), 1e-10);
     }
 
+    @Test
     public void test${pt.boxed}Acos() {
         ${pt.primitive} value = (${pt.primitive}) 0.8;
         assertEquals(Math.acos(value), acos(value), 1e-10);
         assertEquals(NULL_DOUBLE, acos(${pt.null}), 1e-10);
     }
 
+    @Test
     public void test${pt.boxed}Asin() {
         ${pt.primitive} value = (${pt.primitive}) 0.8;
         assertEquals(Math.asin(value), asin(value), 1e-10);
         assertEquals(NULL_DOUBLE, asin(${pt.null}), 1e-10);
     }
 
+    @Test
     public void test${pt.boxed}Atan() {
-        ${pt.primitive} value = -5;
-        assertEquals(Math.atan(value), atan(value), 1e-10);
+    <#if !pt.valueType.isChar >
+        ${pt.primitive} negValue = -5;
+        assertEquals(Math.atan(negValue), atan(negValue), 1e-10);
+    </#if>
+        ${pt.primitive} posValue = 5;
+        assertEquals(Math.atan(posValue), atan(posValue), 1e-10);
         assertEquals(NULL_DOUBLE, atan(${pt.null}), 1e-10);
     }
 
+    @Test
     public void test${pt.boxed}Ceil() {
-        ${pt.primitive} value = -5;
-        assertEquals(Math.ceil(value), ceil(value), 1e-10);
+    <#if !pt.valueType.isChar >
+        ${pt.primitive} negValue = -5;
+        assertEquals(Math.ceil(negValue), ceil(negValue), 1e-10);
+    </#if>
+        ${pt.primitive} posValue = 5;
+        assertEquals(Math.ceil(posValue), ceil(posValue), 1e-10);
         assertEquals(NULL_DOUBLE, ceil(${pt.null}), 1e-10);
     }
 
+    @Test
     public void test${pt.boxed}Cos() {
-        ${pt.primitive} value = -5;
-        assertEquals(Math.cos(value), cos(value), 1e-10);
+    <#if !pt.valueType.isChar >
+        ${pt.primitive} negValue = -5;
+        assertEquals(Math.cos(negValue), cos(negValue), 1e-10);
+    </#if>
+        ${pt.primitive} posValue = 5;
+        assertEquals(Math.cos(posValue), cos(posValue), 1e-10);
         assertEquals(NULL_DOUBLE, cos(${pt.null}), 1e-10);
     }
 
+    @Test
     public void test${pt.boxed}Exp() {
-        ${pt.primitive} value = -5;
-        assertEquals(Math.exp(value), exp(value), 1e-10);
+    <#if !pt.valueType.isChar >
+        ${pt.primitive} negValue = -5;
+        assertEquals(Math.exp(negValue), exp(negValue), 1e-10);
+    </#if>
+        ${pt.primitive} posValue = 5;
+        assertEquals(Math.exp(posValue), exp(posValue), 1e-10);
         assertEquals(NULL_DOUBLE, exp(${pt.null}), 1e-10);
     }
 
+    @Test
     public void test${pt.boxed}Floor() {
-        ${pt.primitive} value = -5;
-        assertEquals(Math.floor(value), floor(value), 1e-10);
+    <#if !pt.valueType.isChar >
+        ${pt.primitive} negValue = -5;
+        assertEquals(Math.floor(negValue), floor(negValue), 1e-10);
+    </#if>
+        ${pt.primitive} posValue = 5;
+        assertEquals(Math.floor(posValue), floor(posValue), 1e-10);
         assertEquals(NULL_DOUBLE, floor(${pt.null}), 1e-10);
     }
 
+    @Test
     public void test${pt.boxed}Log() {
         ${pt.primitive} value = 3;
         assertEquals(Math.log(value), log(value), 1e-10);
@@ -1033,8 +1250,13 @@ public class TestNumeric extends BaseArrayTestCase {
     <#list primitiveTypes as pt2>
     <#if pt2.valueType.isNumber >
 
+    @Test
     public void test${pt.boxed}${pt2.boxed}Pow() {
+    <#if pt.valueType.isChar >
+        ${pt.primitive} value0 = 5;
+    <#else >
         ${pt.primitive} value0 = -5;
+    </#if>
         ${pt2.primitive} value1 = 2;
         assertEquals(Math.pow(value0, value1), pow(value0, value1), 1e-10);
         assertEquals(NULL_DOUBLE, pow(${pt.null}, value1), 1e-10);
@@ -1044,36 +1266,58 @@ public class TestNumeric extends BaseArrayTestCase {
     </#if>
     </#list>
 
+    @Test
     public void test${pt.boxed}Rint() {
-        ${pt.primitive} value = -5;
-        assertEquals(Math.rint(value), rint(value), 1e-10);
+    <#if !pt.valueType.isChar >
+        ${pt.primitive} negValue = -5;
+        assertEquals(Math.rint(negValue), rint(negValue), 1e-10);
+    </#if>
+        ${pt.primitive} posValue = 5;
+        assertEquals(Math.rint(posValue), rint(posValue), 1e-10);
         assertEquals(NULL_DOUBLE, rint(${pt.null}), 1e-10);
     }
 
+    @Test
     public void test${pt.boxed}Round() {
-        ${pt.primitive} value = -5;
-        assertEquals(Math.round(value), round(value), 1e-10);
+    <#if !pt.valueType.isChar >
+        ${pt.primitive} negValue = -5;
+        assertEquals(Math.round(negValue), round(negValue), 1e-10);
+    </#if>
+        ${pt.primitive} posValue = 5;
+        assertEquals(Math.round(posValue), round(posValue), 1e-10);
         assertEquals(NULL_LONG, round(${pt.null}), 1e-10);
     }
 
+    @Test
     public void test${pt.boxed}Sin() {
-        ${pt.primitive} value = -5;
-        assertEquals(Math.sin(value), sin(value), 1e-10);
+    <#if !pt.valueType.isChar >
+        ${pt.primitive} negValue = -5;
+        assertEquals(Math.sin(negValue), sin(negValue), 1e-10);
+    </#if>
+        ${pt.primitive} posValue = 5;
+        assertEquals(Math.sin(posValue), sin(posValue), 1e-10);
         assertEquals(NULL_DOUBLE, sin(${pt.null}), 1e-10);
     }
 
+    @Test
     public void test${pt.boxed}Sqrt() {
         ${pt.primitive} value = 3;
         assertEquals(Math.sqrt(value), sqrt(value), 1e-10);
         assertEquals(NULL_DOUBLE, sqrt(${pt.null}), 1e-10);
     }
 
+    @Test
     public void test${pt.boxed}Tan() {
-        ${pt.primitive} value = -5;
-        assertEquals(Math.tan(value), tan(value), 1e-10);
+    <#if !pt.valueType.isChar >
+        ${pt.primitive} negValue = -5;
+        assertEquals(Math.tan(negValue), tan(negValue), 1e-10);
+    </#if>
+        ${pt.primitive} posValue = 5;
+        assertEquals(Math.tan(posValue), tan(posValue), 1e-10);
         assertEquals(NULL_DOUBLE, tan(${pt.null}), 1e-10);
     }
 
+    @Test
     public void test${pt.boxed}LowerBin() {
         ${pt.primitive} value = (${pt.primitive}) 114;
 
@@ -1090,12 +1334,18 @@ public class TestNumeric extends BaseArrayTestCase {
         } catch( IllegalArgumentException e ){
             // pass
         }
-
+    <#if pt.valueType.isChar >
+        for(int i=0; i<20; i++) {
+            assertEquals((double) lowerBin((double)i, (double) 3), (double) lowerBin((${pt.primitive})i, (${pt.primitive}) 3), 0.0);
+        }
+    <#else >
         for(int i=-10; i<10; i++) {
             assertEquals((double) lowerBin((double)i, (double) 3), (double) lowerBin((${pt.primitive})i, (${pt.primitive}) 3), 0.0);
         }
+    </#if>
     }
 
+    @Test
     public void test${pt.boxed}LowerBinWithOffset() {
         ${pt.primitive} value = (${pt.primitive}) 114;
         ${pt.primitive} offset = (${pt.primitive}) 3;
@@ -1109,6 +1359,7 @@ public class TestNumeric extends BaseArrayTestCase {
         assertEquals(lowerBin(value, (${pt.primitive}) 5, offset), lowerBin(lowerBin(value, (${pt.primitive}) 5, offset), (${pt.primitive}) 5, offset));
     }
 
+    @Test
     public void test${pt.boxed}UpperBin() {
         ${pt.primitive} value = (${pt.primitive}) 114;
 
@@ -1126,11 +1377,18 @@ public class TestNumeric extends BaseArrayTestCase {
             // pass
         }
 
+    <#if pt.valueType.isChar >
+        for(int i=0; i<20; i++) {
+            assertEquals((double) upperBin((double)i, (double) 3), (double) upperBin((${pt.primitive})i, (${pt.primitive}) 3), 0.0);
+        }
+    <#else >
         for(int i=-10; i<10; i++) {
             assertEquals((double) upperBin((double)i, (double) 3), (double) upperBin((${pt.primitive})i, (${pt.primitive}) 3), 0.0);
         }
+    </#if>
     }
 
+    @Test
     public void test${pt.boxed}UpperBinWithOffset() {
         ${pt.primitive} value = (${pt.primitive}) 114;
         ${pt.primitive} offset = (${pt.primitive}) 3;
@@ -1144,13 +1402,23 @@ public class TestNumeric extends BaseArrayTestCase {
         assertEquals(upperBin(value, (${pt.primitive}) 5, offset), upperBin(upperBin(value, (${pt.primitive}) 5, offset), (${pt.primitive}) 5, offset));
     }
 
+    @Test
     public void test${pt.boxed}Clamp() {
+    <#if pt.valueType.isChar >
+        assertEquals((${pt.primitive}) 3, clamp((${pt.primitive}) 3, (${pt.primitive}) 1, (${pt.primitive}) 5));
+        assertEquals((${pt.primitive}) 1, clamp((${pt.primitive}) 0, (${pt.primitive}) 1, (${pt.primitive}) 5));
+        assertEquals((${pt.primitive}) 5, clamp((${pt.primitive}) 7, (${pt.primitive}) 1, (${pt.primitive}) 5));
+        assertEquals(${pt.null}, clamp(${pt.null}, (${pt.primitive}) 1, (${pt.primitive}) 5));
+    <#else >
         assertEquals((${pt.primitive}) 3, clamp((${pt.primitive}) 3, (${pt.primitive}) -6, (${pt.primitive}) 5));
         assertEquals((${pt.primitive}) -6, clamp((${pt.primitive}) -7, (${pt.primitive}) -6, (${pt.primitive}) 5));
         assertEquals((${pt.primitive}) 5, clamp((${pt.primitive}) 7, (${pt.primitive}) -6, (${pt.primitive}) 5));
         assertEquals(${pt.null}, clamp(${pt.null}, (${pt.primitive}) -6, (${pt.primitive}) 5));
+    </#if>
     }
 
+    <#if !pt.valueType.isChar >
+    @Test
     public void test${pt.boxed}Sequence(){
         assertEquals(new ${pt.primitive}[]{0,1,2,3,4,5}, Numeric.sequence((${pt.primitive})0, (${pt.primitive})5, (${pt.primitive})1));
         assertEquals(new ${pt.primitive}[]{-5,-4,-3,-2,-1,0}, Numeric.sequence((${pt.primitive})-5, (${pt.primitive})0, (${pt.primitive})1));
@@ -1164,7 +1432,9 @@ public class TestNumeric extends BaseArrayTestCase {
         assertEquals(new ${pt.primitive}[]{}, Numeric.sequence((${pt.primitive})0, (${pt.primitive})5, (${pt.primitive})0));
         assertEquals(new ${pt.primitive}[]{}, Numeric.sequence((${pt.primitive})5, (${pt.primitive})0, (${pt.primitive})1));
     }
+    </#if>
 
+    @Test
     public void test${pt.boxed}Median() {
         assertEquals(NULL_DOUBLE, median(new ${pt.primitive}[]{}));
 
@@ -1201,6 +1471,7 @@ public class TestNumeric extends BaseArrayTestCase {
         assertEquals(3.0, median((${pt.primitive})4, (${pt.primitive})2, (${pt.primitive})3));
     }
 
+    @Test
     public void test${pt.boxed}Percentile() {
         assertEquals((${pt.primitive})2, percentile(0.00, new ${pt.primitive}[]{4,2,3}));
         assertEquals((${pt.primitive})3, percentile(0.50, new ${pt.primitive}[]{4,2,3}));
@@ -1250,11 +1521,10 @@ public class TestNumeric extends BaseArrayTestCase {
     </#if>
     }
 
+    @Test
     public void test${pt.boxed}Wsum() {
         <#list primitiveTypes as pt2>
-        <#if pt2.valueType.isNumber >
-
-        <#if pt.valueType.isInteger && pt2.valueType.isInteger >
+        <#if (pt.valueType.isInteger || pt.valueType.isChar) && (pt2.valueType.isInteger || pt2.valueType.isChar) >
         assertEquals(1*4+2*5+3*6, wsum(new ${pt.primitive}[]{1,2,3,${pt.null},5}, new ${pt2.primitive}[]{4,5,6,7,${pt2.null}}));
         assertEquals(NULL_LONG, wsum((${pt.primitive}[])null, new ${pt2.primitive}[]{4,5,6}));
         assertEquals(NULL_LONG, wsum(new ${pt.primitive}[]{1,2,3}, (${pt2.primitive}[])null));
@@ -1306,16 +1576,15 @@ public class TestNumeric extends BaseArrayTestCase {
         assertEquals(Double.NaN, wsum(new ${pt.vectorDirect}(new ${pt.primitive}[]{1,2,3,${pt.null},Float.NaN}), new ${pt2.vectorDirect}(new ${pt2.primitive}[]{4,5,6,7,${pt2.null}})));
         assertEquals(Double.POSITIVE_INFINITY, wsum(new ${pt.vectorDirect}(new ${pt.primitive}[]{1,2,3,${pt.null},Float.POSITIVE_INFINITY}), new ${pt2.vectorDirect}(new ${pt2.primitive}[]{4,5,6,7,8})));
         assertEquals(Double.NEGATIVE_INFINITY, wsum(new ${pt.vectorDirect}(new ${pt.primitive}[]{1,2,3,${pt.null},Float.NEGATIVE_INFINITY}), new ${pt2.vectorDirect}(new ${pt2.primitive}[]{4,5,6,7,8})));
-        assertEquals(Double.NaN, wsum(new ${pt.vectorDirect}(new ${pt.primitive}[]{1,2,3,Float.POSITIVE_INFINITY,Float.NEGATIVE_INFINITY}), new ${pt2.vectorDirect}(new ${pt2.primitive}[]{4,5,6,7,8})));
+        assertEquals(Double.NaN, wsum(new ${pt.vectorDirect}(new ${pt.primitive}[]{1,2,3,${pt.boxed}.POSITIVE_INFINITY,${pt.boxed}.NEGATIVE_INFINITY}), new ${pt2.vectorDirect}(new ${pt2.primitive}[]{4,5,6,7,8})));
+        assertEquals(Double.NaN, wsum(new ${pt.vectorDirect}(new ${pt.primitive}[]{${pt.boxed}.POSITIVE_INFINITY,${pt.boxed}.NEGATIVE_INFINITY, 1,2,3}), new ${pt2.vectorDirect}(new ${pt2.primitive}[]{1,1,1,1,1})));
         </#if>
-
         <#if pt2.valueType.isFloat >
         assertEquals(Double.NaN, wsum(new ${pt.vectorDirect}(new ${pt.primitive}[]{1,2,3,${pt.null},5}), new ${pt2.vectorDirect}(new ${pt2.primitive}[]{4,5,6,Float.NaN,${pt2.null}})));
         assertEquals(Double.POSITIVE_INFINITY, wsum(new ${pt.vectorDirect}(new ${pt.primitive}[]{1,2,3,4,5}), new ${pt2.vectorDirect}(new ${pt2.primitive}[]{4,5,6,Float.POSITIVE_INFINITY,${pt2.null}})));
         assertEquals(Double.NEGATIVE_INFINITY, wsum(new ${pt.vectorDirect}(new ${pt.primitive}[]{1,2,3,4,5}), new ${pt2.vectorDirect}(new ${pt2.primitive}[]{4,5,6,Float.NEGATIVE_INFINITY,${pt2.null}})));
         assertEquals(Double.NaN, wsum(new ${pt.vectorDirect}(new ${pt.primitive}[]{1,2,3,4,5}), new ${pt2.vectorDirect}(new ${pt2.primitive}[]{4,5,6,Float.NEGATIVE_INFINITY,Float.POSITIVE_INFINITY})));
         </#if>
-
         try {
             wsum(new ${pt.vectorDirect}(new ${pt.primitive}[]{1,2,3,${pt.null},5}), new ${pt2.vectorDirect}(new ${pt2.primitive}[]{4,5}));
             fail("Mismatched arguments");
@@ -1324,10 +1593,10 @@ public class TestNumeric extends BaseArrayTestCase {
         }
         </#if>
 
-        </#if>
         </#list>
     }
 
+    @Test
     public void test${pt.boxed}WAvg() {
         <#list primitiveTypes as pt2>
         <#if pt2.valueType.isNumber >
@@ -1351,7 +1620,12 @@ public class TestNumeric extends BaseArrayTestCase {
         assertEquals((1.0*4.0+2.0*5.0+3.0*6.0)/(4.0+5.0+6.0), wavg(new ${pt.vectorDirect}(new ${pt.primitive}[]{1,2,3,${pt.null},5}), new ${pt2.vectorDirect}(new ${pt2.primitive}[]{4,5,6,7,${pt2.null}})));
         assertEquals(NULL_DOUBLE, wavg((${pt.vector}) null, new ${pt2.vectorDirect}(new ${pt2.primitive}[]{4,5,6})));
         assertEquals(NULL_DOUBLE, wavg(new ${pt.vectorDirect}(new ${pt.primitive}[]{1,2,3}), (${pt2.vector}) null));
-
+        <#if pt.valueType.isFloat >
+        assertTrue(Double.isNaN(wavg(new ${pt.vectorDirect}(new ${pt.primitive}[]{${pt.boxed}.NaN,2,3}), new ${pt2.vectorDirect}(new ${pt2.primitive}[]{4,5,6}))));
+        </#if>
+        <#if pt2.valueType.isFloat >
+        assertTrue(Double.isNaN(wavg(new ${pt.vectorDirect}(new ${pt.primitive}[]{1,2,3}), new ${pt2.vectorDirect}(new ${pt2.primitive}[]{${pt2.boxed}.NaN,5,6}))));
+        </#if>
         try {
             wavg(new ${pt.vectorDirect}(new ${pt.primitive}[]{1,2,3,${pt.null},5}), new ${pt2.vectorDirect}(new ${pt2.primitive}[]{4,5}));
             fail("Mismatched arguments");
@@ -1363,6 +1637,7 @@ public class TestNumeric extends BaseArrayTestCase {
         </#list>
     }
 
+    @Test
     public void test${pt.boxed}Wvar() {
         final double w = 4.0 + 5.0 + 6.0;
         final double w2 = 4.0*4.0 + 5.0*5.0 + 6.0*6.0;
@@ -1404,6 +1679,10 @@ public class TestNumeric extends BaseArrayTestCase {
         assertEquals(NULL_DOUBLE, wvar(new ${pt.primitive}[]{${pt.null}, ${pt.null}, ${pt.null}}, new ${pt2.primitive}[]{1, 2, 3}));
         assertEquals(NULL_DOUBLE, wvar(new ${pt.primitive}[]{${pt.null}, ${pt.null}, ${pt.null}}, new ${pt2.primitive}[]{${pt2.null}, ${pt2.null}, ${pt2.null}}));
 
+        <#if pt.valueType.isFloat >
+        // verify the NaN value case return NaN
+        assertTrue(Double.isNaN(wvar(new ${pt.primitive}[]{1, ${pt.boxed}.NaN, 3}, new ${pt2.primitive}[]{1, 1, 1})));
+        </#if>
         // verify size==1
         assertEquals(Double.NaN, wvar(new ${pt.primitive}[]{1}, new ${pt2.primitive}[]{4}));
 
@@ -1418,6 +1697,7 @@ public class TestNumeric extends BaseArrayTestCase {
         </#list>
     }
 
+    @Test
     public void test${pt.boxed}Wstd() {
         final double w = 4.0 + 5.0 + 6.0;
         final double w2 = 4.0*4.0 + 5.0*5.0 + 6.0*6.0;
@@ -1452,6 +1732,7 @@ public class TestNumeric extends BaseArrayTestCase {
         </#list>
     }
 
+    @Test
     public void test${pt.boxed}Wste() {
         // see https://stats.stackexchange.com/questions/25895/computing-standard-error-in-weighted-mean-estimation
         final double w = 4.0 + 5.0 + 6.0;
@@ -1496,6 +1777,7 @@ public class TestNumeric extends BaseArrayTestCase {
         </#list>
     }
 
+    @Test
     public void test${pt.boxed}Wtstat() {
         final double target = wavg(new ${pt.primitive}[]{1,2,3}, new ${pt.primitive}[]{4,5,6}) / wste(new ${pt.primitive}[]{1,2,3}, new ${pt.primitive}[]{4,5,6});
 
@@ -1530,12 +1812,14 @@ public class TestNumeric extends BaseArrayTestCase {
 
     <#if pt.valueType.isFloat >
 
+    @Test
     public void test${pt.boxed}IsNan(){
         assertTrue(isNaN(${pt.boxed}.NaN));
         assertFalse(isNaN((${pt.boxed})null));
         assertFalse(isNaN((${pt.primitive})3.0));
     }
 
+    @Test
     public void test${pt.boxed}IsInf(){
         assertTrue(isInf(${pt.boxed}.POSITIVE_INFINITY));
         assertTrue(isInf(${pt.boxed}.NEGATIVE_INFINITY));
@@ -1543,6 +1827,7 @@ public class TestNumeric extends BaseArrayTestCase {
         assertFalse(isInf((${pt.primitive})3.0));
     }
 
+    @Test
     public void test${pt.boxed}IsFinite() {
         assertTrue(isFinite((${pt.primitive})0));
         assertTrue(isFinite((${pt.primitive})1));
@@ -1553,6 +1838,7 @@ public class TestNumeric extends BaseArrayTestCase {
         assertFalse(isFinite(${pt.null}));
     }
 
+    @Test
     public void test${pt.boxed}ContainsNonFinite() {
         assertFalse(containsNonFinite((${pt.primitive})0, (${pt.primitive})0, (${pt.primitive})0));
         assertFalse(containsNonFinite((${pt.primitive})-1, (${pt.primitive})0, (${pt.primitive})1));
@@ -1576,28 +1862,33 @@ public class TestNumeric extends BaseArrayTestCase {
         assertTrue(containsNonFinite(new ${pt.boxed}[]{(${pt.primitive})0, (${pt.primitive})0, ${pt.null}}));
     }
 
+    @Test
     public void test${pt.boxed}ReplaceIfNaNScalar() {
         assertEquals((${pt.primitive}) 3, replaceIfNaN((${pt.primitive}) 3, (${pt.primitive}) 7));
         assertEquals((${pt.primitive}) 7, replaceIfNaN(${pt.boxed}.NaN, (${pt.primitive}) 7));
     }
 
+    @Test
     public void test${pt.boxed}ReplaceIfNaNArray() {
         assertEquals(new ${pt.primitive}[]{(${pt.primitive}) 3, (${pt.primitive}) 7, (${pt.primitive}) 11}, replaceIfNaN(new ${pt.vectorDirect}(new ${pt.primitive}[]{(${pt.primitive}) 3, ${pt.boxed}.NaN, (${pt.primitive}) 11}), (${pt.primitive}) 7));
         assertEquals(new ${pt.primitive}[]{(${pt.primitive}) 3, (${pt.primitive}) 7, (${pt.primitive}) 11}, replaceIfNaN(new ${pt.primitive}[]{(${pt.primitive}) 3, ${pt.boxed}.NaN, (${pt.primitive}) 11}, (${pt.primitive}) 7));
     }
 
+    @Test
     public void test${pt.boxed}ReplaceIfNullNaNScalar() {
         assertEquals((${pt.primitive}) 3, replaceIfNullNaN((${pt.primitive}) 3, (${pt.primitive}) 7));
         assertEquals((${pt.primitive}) 7, replaceIfNullNaN(${pt.boxed}.NaN, (${pt.primitive}) 7));
         assertEquals((${pt.primitive}) 7, replaceIfNullNaN(${pt.null}, (${pt.primitive}) 7));
     }
 
+    @Test
     public void test${pt.boxed}ReplaceIfNullNaNArray() {
         assertEquals(new ${pt.primitive}[]{(${pt.primitive}) 3, (${pt.primitive}) 7, (${pt.primitive}) 11}, replaceIfNullNaN(new ${pt.vectorDirect}(new ${pt.primitive}[]{(${pt.primitive}) 3, ${pt.boxed}.NaN, (${pt.primitive}) 11}), (${pt.primitive}) 7));
         assertEquals(new ${pt.primitive}[]{(${pt.primitive}) 3, (${pt.primitive}) 7, (${pt.primitive}) 11}, replaceIfNullNaN(new ${pt.primitive}[]{(${pt.primitive}) 3, ${pt.boxed}.NaN, (${pt.primitive}) 11}, (${pt.primitive}) 7));
         assertEquals(new ${pt.primitive}[]{(${pt.primitive}) 3, (${pt.primitive}) 7, (${pt.primitive}) 11}, replaceIfNullNaN(new ${pt.primitive}[]{(${pt.primitive}) 3, ${pt.null}, (${pt.primitive}) 11}, (${pt.primitive}) 7));
     }
 
+    @Test
     public void test${pt.boxed}ReplaceIfNonFiniteScalar() {
         assertEquals((${pt.primitive}) 3, replaceIfNonFinite((${pt.primitive}) 3, (${pt.primitive}) 7));
         assertEquals((${pt.primitive}) 7, replaceIfNonFinite(${pt.boxed}.NaN, (${pt.primitive}) 7));
@@ -1605,6 +1896,7 @@ public class TestNumeric extends BaseArrayTestCase {
         assertEquals((${pt.primitive}) 7, replaceIfNonFinite(${pt.null}, (${pt.primitive}) 7));
     }
 
+    @Test
     public void test${pt.boxed}ReplaceIfNonFiniteArray() {
         assertEquals(new ${pt.primitive}[]{(${pt.primitive}) 3, (${pt.primitive}) 7, (${pt.primitive}) 11}, replaceIfNonFinite(new ${pt.vectorDirect}(new ${pt.primitive}[]{(${pt.primitive}) 3, ${pt.boxed}.NaN, (${pt.primitive}) 11}), (${pt.primitive}) 7));
         assertEquals(new ${pt.primitive}[]{(${pt.primitive}) 3, (${pt.primitive}) 7, (${pt.primitive}) 11}, replaceIfNonFinite(new ${pt.primitive}[]{(${pt.primitive}) 3, ${pt.boxed}.NaN, (${pt.primitive}) 11}, (${pt.primitive}) 7));
@@ -1612,6 +1904,7 @@ public class TestNumeric extends BaseArrayTestCase {
         assertEquals(new ${pt.primitive}[]{(${pt.primitive}) 3, (${pt.primitive}) 7, (${pt.primitive}) 11}, replaceIfNonFinite(new ${pt.primitive}[]{(${pt.primitive}) 3, ${pt.null}, (${pt.primitive}) 11}, (${pt.primitive}) 7));
     }
 
+    @Test
     public void test${pt.boxed}Compare() {
         final ${pt.primitive} v1 = (${pt.primitive})1.4;
         final ${pt.primitive} v2 = (${pt.primitive})2.3;
@@ -1643,6 +1936,7 @@ public class TestNumeric extends BaseArrayTestCase {
         assertEquals(1, compare(v5, v1));
     }
 
+    @Test
     public void test${pt.boxed}CompareBoxed() {
         final ${pt.boxed} v1 = (${pt.primitive})1.4;
         final ${pt.boxed} v2 = (${pt.primitive})2.3;
@@ -1676,42 +1970,57 @@ public class TestNumeric extends BaseArrayTestCase {
 
     <#else>
 
+    @Test
     public void test${pt.boxed}IsNan(){
         assertFalse(isNaN((${pt.primitive})3.0));
         assertFalse(isNaN(new ${pt.boxed}((${pt.primitive})3.0)));
     }
 
+    @Test
     public void test${pt.boxed}IsInf(){
         assertFalse(isInf((${pt.primitive})3.0));
         assertFalse(isInf(new ${pt.boxed}((${pt.primitive})3.0)));
     }
 
+    @Test
     public void test${pt.boxed}IsFinite() {
         assertTrue(isFinite((${pt.primitive})0));
         assertTrue(isFinite((${pt.primitive})1));
+    <#if !pt.valueType.isChar >
         assertTrue(isFinite((${pt.primitive})-1));
+    </#if>
         assertFalse(isFinite(${pt.null}));
 
         assertTrue(isFinite(new ${pt.boxed}((${pt.primitive})0)));
         assertTrue(isFinite(new ${pt.boxed}((${pt.primitive})1)));
+    <#if !pt.valueType.isChar >
         assertTrue(isFinite(new ${pt.boxed}((${pt.primitive})-1)));
+    </#if>
         assertFalse(isFinite((${pt.boxed})null));
     }
 
+    @Test
     public void test${pt.boxed}ContainsNonFinite() {
         assertFalse(containsNonFinite((${pt.primitive})0, (${pt.primitive})0, (${pt.primitive})0));
+    <#if !pt.valueType.isChar >
         assertFalse(containsNonFinite((${pt.primitive})-1, (${pt.primitive})0, (${pt.primitive})1));
+    </#if>
         assertTrue(containsNonFinite((${pt.primitive})0, (${pt.primitive})0, ${pt.null}));
 
         assertFalse(containsNonFinite(new ${pt.primitive}[]{(${pt.primitive})0, (${pt.primitive})0, (${pt.primitive})0}));
+    <#if !pt.valueType.isChar >
         assertFalse(containsNonFinite(new ${pt.primitive}[]{(${pt.primitive})-1, (${pt.primitive})0, (${pt.primitive})1}));
+    </#if>
         assertTrue(containsNonFinite(new ${pt.primitive}[]{(${pt.primitive})0, (${pt.primitive})0, ${pt.null}}));
 
         assertFalse(containsNonFinite(new ${pt.boxed}[]{(${pt.primitive})0, (${pt.primitive})0, (${pt.primitive})0}));
+    <#if !pt.valueType.isChar >
         assertFalse(containsNonFinite(new ${pt.boxed}[]{(${pt.primitive})-1, (${pt.primitive})0, (${pt.primitive})1}));
+    </#if>
         assertTrue(containsNonFinite(new ${pt.boxed}[]{(${pt.primitive})0, (${pt.primitive})0, ${pt.null}}));
     }
 
+    @Test
     public void test${pt.boxed}Compare() {
         final ${pt.primitive} v1 = (${pt.primitive})1;
         final ${pt.primitive} v2 = (${pt.primitive})2;
@@ -1733,6 +2042,7 @@ public class TestNumeric extends BaseArrayTestCase {
         assertEquals(-1, compare(v3, v1));
     }
 
+    @Test
     public void test${pt.boxed}CompareBoxed() {
         final ${pt.boxed} v1 = (${pt.primitive})1;
         final ${pt.boxed} v2 = (${pt.primitive})2;
@@ -1756,44 +2066,52 @@ public class TestNumeric extends BaseArrayTestCase {
 
     </#if>
 
+    @Test
     public void test${pt.boxed}Atan2(){
         assertEquals(Math.atan2((${pt.primitive})1, (${pt.primitive})2), atan2((${pt.primitive})1, (${pt.primitive})2));
         assertEquals(NULL_DOUBLE, atan2(${pt.null}, (${pt.primitive})2));
         assertEquals(NULL_DOUBLE, atan2((${pt.primitive})2, ${pt.null}));
     }
 
+    @Test
     public void test${pt.boxed}Cbrt(){
         assertEquals(Math.cbrt((${pt.primitive})2), cbrt((${pt.primitive})2));
         assertEquals(NULL_DOUBLE, cbrt(${pt.null}));
     }
 
+    @Test
     public void test${pt.boxed}Cosh(){
         assertEquals(Math.cosh((${pt.primitive})2), cosh((${pt.primitive})2));
         assertEquals(NULL_DOUBLE, cosh(${pt.null}));
     }
 
+    @Test
     public void test${pt.boxed}Expm1(){
         assertEquals(Math.expm1((${pt.primitive})2), expm1((${pt.primitive})2));
         assertEquals(NULL_DOUBLE, expm1(${pt.null}));
     }
 
+    @Test
     public void test${pt.boxed}Hypot(){
         assertEquals(Math.hypot(7, 3), hypot((${pt.primitive})7, (${pt.primitive})3));
         assertEquals(NULL_DOUBLE, hypot(${pt.null}, (${pt.primitive})3));
         assertEquals(NULL_DOUBLE, hypot((${pt.primitive})7, ${pt.null}));
     }
 
+    @Test
     public void test${pt.boxed}Log10(){
         assertEquals(Math.log10(7), log10((${pt.primitive})7));
         assertEquals(NULL_DOUBLE, log10(${pt.null}));
     }
 
+    @Test
     public void test${pt.boxed}Log1p(){
         assertEquals(Math.log1p(7), log1p((${pt.primitive})7));
         assertEquals(NULL_DOUBLE, log1p(${pt.null}));
     }
 
     <#if pt.valueType.isFloat >
+    @Test
     public void test${pt.boxed}Scalb(){
         assertEquals(Math.scalb((${pt.primitive})7, 3), scalb((${pt.primitive})7, 3));
         assertEquals(${pt.null}, scalb(${pt.null}, 3));
@@ -1801,28 +2119,34 @@ public class TestNumeric extends BaseArrayTestCase {
     }
     </#if>
 
+    @Test
     public void test${pt.boxed}Sinh(){
         assertEquals(Math.sinh((${pt.primitive})7), sinh((${pt.primitive})7));
         assertEquals(NULL_DOUBLE, sinh(${pt.null}));
     }
 
+    @Test
     public void test${pt.boxed}Tanh(){
         assertEquals(Math.tanh((${pt.primitive})7), tanh((${pt.primitive})7));
         assertEquals(NULL_DOUBLE, tanh(${pt.null}));
     }
 
+    @Test
     public void test${pt.boxed}CopySign() {
+    <#if !pt.valueType.isChar >
         assertEquals((${pt.primitive})-9, copySign((${pt.primitive})9, (${pt.primitive})-2));
-        assertEquals((${pt.primitive})9, copySign((${pt.primitive})9, (${pt.primitive})2));
-        assertEquals((${pt.primitive})9, copySign((${pt.primitive})9, (${pt.primitive})0));
         assertEquals((${pt.primitive})-9, copySign((${pt.primitive})-9, (${pt.primitive})-2));
         assertEquals((${pt.primitive})9, copySign((${pt.primitive})-9, (${pt.primitive})2));
         assertEquals((${pt.primitive})9, copySign((${pt.primitive})-9, (${pt.primitive})0));
         assertEquals((${pt.null}), copySign(${pt.null}, (${pt.primitive})-2));
+    </#if>
+        assertEquals((${pt.primitive})9, copySign((${pt.primitive})9, (${pt.primitive})2));
+        assertEquals((${pt.primitive})9, copySign((${pt.primitive})9, (${pt.primitive})0));
         assertEquals((${pt.null}), copySign((${pt.primitive})1, ${pt.null}));
     }
 
-    <#if pt.valueType.isInteger >
+    <#if pt.valueType.isInteger || pt.valueType.isChar>
+    @Test
     public void test${pt.boxed}AddExact(){
         assertEquals((${pt.primitive})3, addExact((${pt.primitive})1, (${pt.primitive})2));
         assertEquals(${pt.null}, addExact(${pt.null}, (${pt.primitive})2));
@@ -1837,7 +2161,8 @@ public class TestNumeric extends BaseArrayTestCase {
     }
     </#if>
 
-    <#if pt.valueType.isInteger >
+    <#if pt.valueType.isInteger || pt.valueType.isChar>
+    @Test
     public void test${pt.boxed}SubtractExact(){
         assertEquals((${pt.primitive})1, subtractExact((${pt.primitive})3, (${pt.primitive})2));
         assertEquals(${pt.null}, subtractExact(${pt.null}, (${pt.primitive})2));
@@ -1852,7 +2177,8 @@ public class TestNumeric extends BaseArrayTestCase {
     }
     </#if>
 
-    <#if pt.valueType.isInteger >
+    <#if pt.valueType.isInteger || pt.valueType.isChar>
+    @Test
     public void test${pt.boxed}MultiplyExact(){
         assertEquals((${pt.primitive})6, multiplyExact((${pt.primitive})3, (${pt.primitive})2));
         assertEquals(${pt.null}, multiplyExact(${pt.null}, (${pt.primitive})2));
@@ -1867,7 +2193,8 @@ public class TestNumeric extends BaseArrayTestCase {
     }
     </#if>
 
-    <#if pt.valueType.isInteger >
+    <#if pt.valueType.isInteger || pt.valueType.isChar>
+    @Test
     public void test${pt.boxed}IncrementExact(){
         assertEquals((${pt.primitive})3, incrementExact((${pt.primitive})2));
         assertEquals(${pt.null}, incrementExact(${pt.null}));
@@ -1881,7 +2208,8 @@ public class TestNumeric extends BaseArrayTestCase {
     }
     </#if>
 
-    <#if pt.valueType.isInteger >
+    <#if pt.valueType.isInteger || pt.valueType.isChar>
+    @Test
     public void test${pt.boxed}DecrementExact(){
         assertEquals((${pt.primitive})1, decrementExact((${pt.primitive})2));
         assertEquals(${pt.null}, decrementExact(${pt.null}));
@@ -1895,14 +2223,25 @@ public class TestNumeric extends BaseArrayTestCase {
     }
     </#if>
 
-    <#if pt.valueType.isInteger >
+    <#if pt.valueType.isInteger || pt.valueType.isChar>
+    @Test
     public void test${pt.boxed}NegateExact(){
+    <#if pt.valueType.isChar>
+        try {
+            negateExact((char)7);
+            fail("Overflow");
+        } catch(ArithmeticException e){
+            // pass
+        }
+    <#else>
         assertEquals(Math.negateExact(7), negateExact((${pt.primitive})7));
+    </#if>
         assertEquals(${pt.null}, negateExact(${pt.null}));
     }
     </#if>
 
-    <#if pt.valueType.isInteger >
+    <#if pt.valueType.isInteger || pt.valueType.isChar>
+    @Test
     public void test${pt.boxed}FloorDiv(){
         assertEquals(Math.floorDiv(7, 2), floorDiv((${pt.primitive})7, (${pt.primitive})2));
         assertEquals(${pt.null}, floorDiv(${pt.null}, (${pt.primitive})2));
@@ -1910,7 +2249,8 @@ public class TestNumeric extends BaseArrayTestCase {
     }
     </#if>
 
-    <#if pt.valueType.isInteger >
+    <#if pt.valueType.isInteger || pt.valueType.isChar>
+    @Test
     public void test${pt.boxed}FloorMod(){
         assertEquals(Math.floorMod(7, 2), floorMod((${pt.primitive})7, (${pt.primitive})2));
         assertEquals(${pt.null}, floorMod(${pt.null}, (${pt.primitive})2));
@@ -1919,6 +2259,7 @@ public class TestNumeric extends BaseArrayTestCase {
     </#if>
 
     <#if pt.valueType.isFloat >
+    @Test
     public void test${pt.boxed}GetExponent(){
         assertEquals(Math.getExponent(7), getExponent((${pt.primitive})7));
         assertEquals(NULL_INT, getExponent(${pt.null}));
@@ -1926,6 +2267,7 @@ public class TestNumeric extends BaseArrayTestCase {
     </#if>
 
     <#if pt.valueType.isFloat >
+    @Test
     public void test${pt.boxed}IEEEremainder(){
         assertEquals((${pt.primitive}) Math.IEEEremainder(71, 3), IEEEremainder((${pt.primitive})71, (${pt.primitive})3));
         assertEquals(${pt.null}, IEEEremainder(${pt.null}, (${pt.primitive})3));
@@ -1934,6 +2276,7 @@ public class TestNumeric extends BaseArrayTestCase {
     </#if>
 
     <#if pt.valueType.isFloat >
+    @Test
     public void test${pt.boxed}NextAfter(){
         assertEquals(Math.nextAfter((${pt.primitive})7, (${pt.primitive})8), nextAfter((${pt.primitive})7, (${pt.primitive})8));
         assertEquals(Math.nextAfter((${pt.primitive})7, (${pt.primitive})-8), nextAfter((${pt.primitive})7, (${pt.primitive})-8));
@@ -1947,6 +2290,7 @@ public class TestNumeric extends BaseArrayTestCase {
     </#if>
 
     <#if pt.valueType.isFloat >
+    @Test
     public void test${pt.boxed}NextUp(){
         assertEquals(Math.nextUp((${pt.primitive})7), nextUp((${pt.primitive})7));
         assertEquals(Math.nextUp(${pt.null}), nextUp(Math.nextDown(${pt.null})));
@@ -1955,6 +2299,7 @@ public class TestNumeric extends BaseArrayTestCase {
     </#if>
 
     <#if pt.valueType.isFloat >
+    @Test
     public void test${pt.boxed}NextDown(){
         assertEquals(Math.nextDown((${pt.primitive})7), nextDown((${pt.primitive})7));
         assertEquals(Math.nextDown(${pt.null}), nextDown(Math.nextUp(${pt.null})));
@@ -1962,17 +2307,20 @@ public class TestNumeric extends BaseArrayTestCase {
     }
     </#if>
 
+    @Test
     public void test${pt.boxed}ToDegrees(){
         assertEquals(Math.toDegrees((${pt.primitive})7), toDegrees((${pt.primitive})7));
         assertEquals(NULL_DOUBLE, toDegrees(${pt.null}));
     }
 
+    @Test
     public void test${pt.boxed}ToRadians(){
         assertEquals(Math.toRadians((${pt.primitive})7), toRadians((${pt.primitive})7));
         assertEquals(NULL_DOUBLE, toRadians(${pt.null}));
     }
 
-    <#if pt.valueType.isInteger >
+    <#if pt.valueType.isInteger || pt.valueType.isChar>
+    @Test
     public void test${pt.boxed}ToIntExact(){
         assertEquals(Math.toIntExact((${pt.primitive})7), toIntExact((${pt.primitive})7));
         assertEquals(NULL_INT, toIntExact(${pt.null}));
@@ -1988,7 +2336,8 @@ public class TestNumeric extends BaseArrayTestCase {
     }
     </#if>
 
-    <#if pt.valueType.isInteger >
+    <#if pt.valueType.isInteger || pt.valueType.isChar>
+    @Test
     public void test${pt.boxed}ToShortExact(){
         assertEquals((short)7, toShortExact((${pt.primitive})7));
         assertEquals(NULL_SHORT, toShortExact(${pt.null}));
@@ -2004,7 +2353,8 @@ public class TestNumeric extends BaseArrayTestCase {
     }
     </#if>
 
-    <#if pt.valueType.isInteger >
+    <#if pt.valueType.isInteger || pt.valueType.isChar>
+    @Test
     public void test${pt.boxed}ToByteExact(){
         assertEquals((byte)3, toByteExact((${pt.primitive})3));
         assertEquals(NULL_BYTE, toByteExact(${pt.null}));
@@ -2021,12 +2371,12 @@ public class TestNumeric extends BaseArrayTestCase {
     </#if>
 
     <#if pt.valueType.isFloat >
+    @Test
     public void test${pt.boxed}Ulp(){
         assertEquals(Math.ulp((${pt.primitive})7), ulp((${pt.primitive})7));
         assertEquals(${pt.null}, ulp(${pt.null}));
     }
     </#if>
 
-    </#if>
     </#list>
 }

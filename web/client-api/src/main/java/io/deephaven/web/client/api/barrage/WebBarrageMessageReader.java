@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.web.client.api.barrage;
 
@@ -8,8 +8,6 @@ import io.deephaven.barrage.flatbuf.BarrageMessageType;
 import io.deephaven.barrage.flatbuf.BarrageMessageWrapper;
 import io.deephaven.barrage.flatbuf.BarrageModColumnMetadata;
 import io.deephaven.barrage.flatbuf.BarrageUpdateMetadata;
-import io.deephaven.chunk.ChunkType;
-import io.deephaven.chunk.ObjectChunk;
 import io.deephaven.chunk.WritableChunk;
 import io.deephaven.chunk.WritableObjectChunk;
 import io.deephaven.chunk.attributes.Values;
@@ -17,27 +15,31 @@ import io.deephaven.extensions.barrage.BarrageOptions;
 import io.deephaven.extensions.barrage.BarrageTypeInfo;
 import io.deephaven.extensions.barrage.chunk.ChunkWriter;
 import io.deephaven.extensions.barrage.chunk.ChunkReader;
+import io.deephaven.extensions.barrage.chunk.DictionaryReaderRegistry;
 import io.deephaven.extensions.barrage.util.FlatBufferIteratorAdapter;
 import io.deephaven.io.streams.ByteBufferInputStream;
-import io.deephaven.javascript.proto.dhinternal.arrow.flight.protocol.flight_pb.FlightData;
 import io.deephaven.util.datastructures.LongSizedDataStructure;
+import io.deephaven.web.client.api.barrage.data.BarrageColumnType;
 import io.deephaven.web.client.fu.JsLog;
 import io.deephaven.web.shared.data.RangeSet;
 import io.deephaven.web.shared.data.ShiftedRange;
+import org.apache.arrow.flatbuf.DictionaryBatch;
 import org.apache.arrow.flatbuf.Field;
 import org.apache.arrow.flatbuf.Message;
 import org.apache.arrow.flatbuf.MessageHeader;
 import org.apache.arrow.flatbuf.RecordBatch;
 import org.apache.arrow.flatbuf.Schema;
-import org.gwtproject.nio.TypedArrayHelper;
+import org.apache.arrow.flight.impl.Flight;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.PrimitiveIterator;
 
 /**
@@ -56,18 +58,18 @@ public class WebBarrageMessageReader {
     // hold in-progress messages that aren't finished being built
     private WebBarrageMessage msg;
 
-    private final WebChunkReaderFactory chunkReaderFactory = new WebChunkReaderFactory();
+    private final DictionaryReaderRegistry dictRegistry = new DictionaryReaderRegistry();
+    private final WebChunkReaderFactory chunkReaderFactory = new WebChunkReaderFactory(dictRegistry);
+    private final Map<Long, ChunkReader<WritableChunk<Values>>> dictValuesReaders = new HashMap<>();
     private final List<ChunkReader<WritableChunk<Values>>> readers = new ArrayList<>();
 
     public WebBarrageMessage parseFrom(
             final BarrageOptions options,
-            Class<?>[] columnTypes,
-            Class<?>[] componentTypes,
-            FlightData flightData) throws IOException {
-        ByteBuffer headerAsBB = TypedArrayHelper.wrap(flightData.getDataHeader_asU8());
+            Flight.FlightData flightData) throws IOException {
+        ByteBuffer headerAsBB = flightData.getDataHeader().asReadOnlyByteBuffer();
         Message header = headerAsBB.hasRemaining() ? Message.getRootAsMessage(headerAsBB) : null;
 
-        ByteBuffer msgAsBB = TypedArrayHelper.wrap(flightData.getAppMetadata_asU8());
+        ByteBuffer msgAsBB = flightData.getAppMetadata().asReadOnlyByteBuffer();
         if (msgAsBB.hasRemaining()) {
             BarrageMessageWrapper wrapper =
                     BarrageMessageWrapper.getRootAsBarrageMessageWrapper(msgAsBB);
@@ -113,7 +115,7 @@ public class WebBarrageMessageReader {
 
                 final ByteBuffer rowsIncluded = metadata.addedRowsIncludedAsByteBuffer();
                 msg.rowsIncluded = rowsIncluded != null ? extractIndex(rowsIncluded) : msg.rowsAdded;
-                msg.addColumnData = new WebBarrageMessage.AddColumnData[columnTypes.length];
+                msg.addColumnData = new WebBarrageMessage.AddColumnData[readers.size()];
                 for (int ci = 0; ci < msg.addColumnData.length; ++ci) {
                     msg.addColumnData[ci] = new WebBarrageMessage.AddColumnData();
                     // msg.addColumnData[ci].type = columnTypes[ci];
@@ -159,15 +161,52 @@ public class WebBarrageMessageReader {
             header.header(schema);
             for (int i = 0; i < schema.fieldsLength(); i++) {
                 Field field = schema.fields(i);
-                readers.add(chunkReaderFactory.newReader(
-                        BarrageTypeInfo.make(columnTypes[i], componentTypes[i], field), options));
+                BarrageColumnType barrageColumnType = BarrageColumnType.fromArrowField(field);
+                final BarrageTypeInfo<Field> typeInfo = barrageColumnType.typeInfo();
+                readers.add(chunkReaderFactory.newReader(typeInfo, options));
+                // Register a values reader for every dictionary-encoded field, including ones nested inside a
+                // run-end-encoded (REE<Dictionary<...>>) or list column, so the preceding DictionaryBatch can be
+                // decoded regardless of nesting depth.
+                registerDictionaryValuesReaders(field, options);
+            }
+            return null;
+        }
+        if (headerType == MessageHeader.DictionaryBatch) {
+            final DictionaryBatch dictBatch = (DictionaryBatch) header.header(new DictionaryBatch());
+            final long dictId = dictBatch.id();
+            final boolean isDelta = dictBatch.isDelta();
+            final RecordBatch innerBatch = dictBatch.data();
+            final Iterator<ChunkWriter.FieldNodeInfo> dictFieldNodeIter =
+                    new FlatBufferIteratorAdapter<>(innerBatch.nodesLength(),
+                            i -> new ChunkWriter.FieldNodeInfo(innerBatch.nodes(i)));
+            final long[] dictBufferInfo = new long[innerBatch.buffersLength()];
+            for (int bi = 0; bi < innerBatch.buffersLength(); ++bi) {
+                int offset = LongSizedDataStructure.intSize("BufferInfo", innerBatch.buffers(bi).offset());
+                int length = LongSizedDataStructure.intSize("BufferInfo", innerBatch.buffers(bi).length());
+                if (bi < innerBatch.buffersLength() - 1) {
+                    final int nextOffset =
+                            LongSizedDataStructure.intSize("BufferInfo", innerBatch.buffers(bi + 1).offset());
+                    length += Math.max(0, nextOffset - offset - length);
+                }
+                dictBufferInfo[bi] = length;
+            }
+            final PrimitiveIterator.OfLong dictBufIter = Arrays.stream(dictBufferInfo).iterator();
+            final ByteBuffer body = flightData.getDataBody().asReadOnlyByteBuffer();
+            final LittleEndianDataInputStream ois =
+                    new LittleEndianDataInputStream(new ByteBufferInputStream(body));
+            final ChunkReader<WritableChunk<Values>> valuesReader = dictValuesReaders.get(dictId);
+            if (valuesReader == null) {
+                throw new IOException("No values reader for dictionary id " + dictId);
+            }
+            try (final WritableChunk<Values> valuesChunk =
+                    valuesReader.readChunk(dictFieldNodeIter, dictBufIter, ois, null, 0, 0)) {
+                dictRegistry.update(dictId, valuesChunk, isDelta);
             }
             return null;
         }
         if (headerType != MessageHeader.RecordBatch) {
-            throw new IllegalStateException("Only know how to decode Schema/RecordBatch messages");
+            throw new IllegalStateException("Only know how to decode Schema/DictionaryBatch/RecordBatch messages");
         }
-
 
         // throw an error when no app metadata (snapshots now provide by default)
         if (msg == null) {
@@ -177,7 +216,7 @@ public class WebBarrageMessageReader {
 
         final RecordBatch batch = (RecordBatch) header.header(new RecordBatch());
         msg.length = batch.length();
-        ByteBuffer body = TypedArrayHelper.wrap(flightData.getDataBody_asU8());
+        ByteBuffer body = flightData.getDataBody().asReadOnlyByteBuffer();
         final LittleEndianDataInputStream ois =
                 new LittleEndianDataInputStream(new ByteBufferInputStream(body));
         final Iterator<ChunkWriter.FieldNodeInfo> fieldNodeIter =
@@ -213,24 +252,25 @@ public class WebBarrageMessageReader {
 
                 // select the current chunk size and read the size
                 int lastChunkIndex = acd.data.size() - 1;
-                WritableChunk<Values> chunk = (WritableChunk<Values>) acd.data.get(lastChunkIndex);
+                WritableChunk<Values> inChunk = (WritableChunk<Values>) acd.data.get(lastChunkIndex);
 
-                if (batch.length() > chunk.capacity() - chunk.size()) {
+                if (batch.length() > inChunk.capacity() - inChunk.size()) {
                     // reading the rows from this batch will overflow the existing chunk; create a new one
                     final int chunkSize = (int) (Math.min(remaining, MAX_CHUNK_SIZE));
-                    chunk = WritableObjectChunk.makeWritableChunk(chunkSize);
-                    acd.data.add(chunk);
+                    inChunk = WritableObjectChunk.makeWritableChunk(chunkSize);
+                    acd.data.add(inChunk);
 
-                    chunk.setSize(0);
+                    inChunk.setSize(0);
                     ++lastChunkIndex;
                 }
 
                 // fill the chunk with data and assign back into the array
-                final int origSize = chunk.size();
-                chunk = readers.get(ci).readChunk(fieldNodeIter, bufferInfoIter, ois, chunk, chunk.size(),
-                        (int) batch.length());
-                acd.data.set(lastChunkIndex, chunk);
-                chunk.setSize(origSize + (int) batch.length());
+                final WritableChunk<Values> outChunk = readers.get(ci).readChunk(
+                        fieldNodeIter, bufferInfoIter, ois, inChunk, inChunk.size(), (int) batch.length());
+                if (outChunk != inChunk) {
+                    throw new IllegalStateException(
+                            "ChunkReader returned a different chunk than was passed in; this should never happen");
+                }
             }
             numAddRowsRead += batch.length();
         } else {
@@ -242,25 +282,27 @@ public class WebBarrageMessageReader {
 
                 // need to add the batch row data to the column chunks
                 int lastChunkIndex = mcd.data.size() - 1;
-                WritableChunk<Values> chunk = (WritableChunk<Values>) mcd.data.get(lastChunkIndex);
+                WritableChunk<Values> inChunk = (WritableChunk<Values>) mcd.data.get(lastChunkIndex);
 
                 final int numRowsToRead = LongSizedDataStructure.intSize("BarrageStreamReader",
                         Math.min(remaining, batch.length()));
-                if (numRowsToRead > chunk.capacity() - chunk.size()) {
+                if (numRowsToRead > inChunk.capacity() - inChunk.size()) {
                     // reading the rows from this batch will overflow the existing chunk; create a new one
                     final int chunkSize = (int) (Math.min(remaining, MAX_CHUNK_SIZE));
-                    chunk = WritableObjectChunk.makeWritableChunk(chunkSize);
-                    mcd.data.add(chunk);
+                    inChunk = WritableObjectChunk.makeWritableChunk(chunkSize);
+                    mcd.data.add(inChunk);
 
-                    chunk.setSize(0);
+                    inChunk.setSize(0);
                     ++lastChunkIndex;
                 }
 
                 // fill the chunk with data and assign back into the array
-                mcd.data.set(lastChunkIndex,
-                        readers.get(ci).readChunk(fieldNodeIter, bufferInfoIter, ois, chunk, chunk.size(),
-                                numRowsToRead));
-                chunk.setSize(chunk.size() + numRowsToRead);
+                final WritableChunk<Values> outChunk = readers.get(ci).readChunk(
+                        fieldNodeIter, bufferInfoIter, ois, inChunk, inChunk.size(), numRowsToRead);
+                if (outChunk != inChunk) {
+                    throw new IllegalStateException(
+                            "ChunkReader returned a different chunk than was passed in; this should never happen");
+                }
             }
             numModRowsRead += batch.length();
         }
@@ -273,6 +315,25 @@ public class WebBarrageMessageReader {
 
         // otherwise, must wait for more data
         return null;
+    }
+
+    /**
+     * Recursively walks {@code field} and its descendants, registering a dictionary values reader for every
+     * dictionary-encoded field encountered (keyed by its Arrow dictionary id). This handles dictionaries nested inside
+     * run-end-encoded (REE&lt;Dictionary&lt;...&gt;&gt;), list, or map columns, whose ids would otherwise be missing
+     * when the corresponding {@link DictionaryBatch} arrives.
+     */
+    private void registerDictionaryValuesReaders(final Field field, final BarrageOptions options) {
+        final BarrageColumnType columnType = BarrageColumnType.fromArrowField(field);
+        if (columnType instanceof BarrageColumnType.DictionaryEncoded) {
+            final long dictId = ((BarrageColumnType.DictionaryEncoded) columnType).dictId();
+            if (!dictValuesReaders.containsKey(dictId)) {
+                dictValuesReaders.put(dictId, chunkReaderFactory.newValueTypeReader(columnType.typeInfo(), options));
+            }
+        }
+        for (int c = 0; c < field.childrenLength(); c++) {
+            registerDictionaryValuesReaders(field.children(c), options);
+        }
     }
 
     private static RangeSet extractIndex(final ByteBuffer bb) {

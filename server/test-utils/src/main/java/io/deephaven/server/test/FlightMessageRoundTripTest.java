@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.server.test;
 
@@ -29,6 +29,7 @@ import io.deephaven.engine.util.TableDiff;
 import io.deephaven.engine.util.TableTools;
 import io.deephaven.extensions.barrage.BarrageSubscriptionOptions;
 import io.deephaven.extensions.barrage.util.BarrageUtil;
+import io.deephaven.grpc.compression.CompressionCodecs;
 import io.deephaven.io.logger.LogBuffer;
 import io.deephaven.io.logger.LogBufferGlobal;
 import io.deephaven.plugin.Registration;
@@ -38,8 +39,15 @@ import io.deephaven.proto.backplane.grpc.WrappedAuthenticationRequest;
 import io.deephaven.proto.backplane.script.grpc.BindTableToVariableRequest;
 import io.deephaven.proto.flight.util.FlightExportTicketHelper;
 import io.deephaven.proto.util.ScopeTicketHelper;
+import io.deephaven.qst.column.header.ColumnHeader;
+import io.deephaven.qst.column.header.ColumnHeaders3;
+import io.deephaven.qst.table.NewTable;
+import io.deephaven.qst.table.TableSpec;
 import io.deephaven.qst.table.TicketTable;
 import io.deephaven.server.arrow.ArrowModule;
+import io.deephaven.server.arrow.ExchangeMarshallerModule;
+import io.deephaven.server.arrow.TransportCompression;
+import io.deephaven.server.runner.scheduler.PropagationJobSchedulerTestModule;
 import io.deephaven.server.auth.AuthorizationProvider;
 import io.deephaven.server.config.ConfigServiceModule;
 import io.deephaven.server.console.ConsoleModule;
@@ -50,13 +58,16 @@ import io.deephaven.server.runner.GrpcServer;
 import io.deephaven.server.runner.MainHelper;
 import io.deephaven.server.session.*;
 import io.deephaven.server.table.TableModule;
+import io.deephaven.server.table.validation.ExpressionValidatorModule;
 import io.deephaven.server.test.TestAuthModule.FakeBearer;
+import io.deephaven.server.uri.BarrageTableResolver;
 import io.deephaven.server.util.Scheduler;
 import io.deephaven.util.QueryConstants;
 import io.deephaven.util.SafeCloseable;
 import io.deephaven.util.mutable.MutableInt;
 import io.deephaven.vector.DoubleVector;
 import io.deephaven.vector.IntVector;
+import io.deephaven.vector.ObjectVector;
 import io.grpc.*;
 import io.grpc.CallOptions;
 import org.apache.arrow.flight.*;
@@ -87,16 +98,18 @@ import org.apache.arrow.vector.types.pojo.FieldType;
 import org.apache.arrow.vector.types.pojo.Schema;
 import org.apache.commons.lang3.mutable.MutableBoolean;
 import org.jetbrains.annotations.Nullable;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.BeforeClass;
-import org.junit.Rule;
-import org.junit.Test;
+import org.junit.*;
 import org.junit.rules.ExternalResource;
+import org.junit.rules.TestRule;
+import org.junit.runner.Description;
+import org.junit.runners.model.Statement;
 
 import javax.inject.Named;
+import javax.inject.Provider;
 import javax.inject.Singleton;
 import java.io.IOException;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -105,7 +118,9 @@ import java.time.LocalTime;
 import java.time.ZonedDateTime;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 
 import static org.junit.Assert.*;
 
@@ -127,6 +142,9 @@ public abstract class FlightMessageRoundTripTest {
             TestAuthModule.class,
             ObfuscatingErrorTransformerModule.class,
             PluginsModule.class,
+            ExchangeMarshallerModule.class,
+            PropagationJobSchedulerTestModule.class,
+            ExpressionValidatorModule.class,
     })
     public static class FlightTestModule {
         @IntoSet
@@ -228,6 +246,8 @@ public abstract class FlightMessageRoundTripTest {
         Registration.Callback registration();
 
         Scheduler serverScheduler();
+
+        Provider<ScriptSession> scriptSessionProvider();
     }
 
     private LogBuffer logBuffer;
@@ -253,16 +273,31 @@ public abstract class FlightMessageRoundTripTest {
         MainHelper.bootstrapProjectDirectories();
     }
 
-    @Before
-    public void setup() throws IOException, InterruptedException {
+    /**
+     * Setup run before each test. Note that this method is not annotated with {@link Before} because we want to control
+     * when the server starts using the {@link SetupServerRule}.
+     */
+    public void setupBefore() throws IOException, InterruptedException {
         logBuffer = new LogBuffer(128);
         LogBufferGlobal.setInstance(logBuffer);
 
         component = component();
+
+        // JS plugins must be registered after the server is created but before it is started (this pattern is used in
+        // DeephavenApiServer). The default test configuration will create the server here and then start the server in
+        // in the SetupServerRule. For tests that need to register JS plugins, they can defer the server start using
+        // the @DeferServerStart annotation. Tests can then register plugins and manually start the server.
+        server = component.server();
+    }
+
+    /**
+     * Starts the server. Gets automatically called by the {@link SetupServerRule} unless the test is annotated with a
+     * {@link DeferServerStart} annotation.
+     */
+    public void startServer() throws IOException, InterruptedException {
         // open execution context immediately so it can be used when resolving `scriptSession`
         executionContext = component.executionContext().open();
 
-        server = component.server();
         server.start();
         localPort = server.getPort();
         serverScheduler = (Scheduler.DelegatingImpl) component.serverScheduler();
@@ -315,8 +350,31 @@ public abstract class FlightMessageRoundTripTest {
 
     protected abstract TestComponent component();
 
+    /**
+     * @return the compression types the server under test can compress responses and decompress requests with; by
+     *         default every type the server's configuration leaves enabled, as the Jetty server registers them all
+     */
+    protected Set<String> serverCompressionTypes() {
+        return Set.copyOf(TransportCompression.ENABLED_TYPES);
+    }
+
+    /**
+     * @param candidates the types the table allows that the client accepts, in the table's order
+     * @return the first of {@code candidates} the server under test can compress with, else {@code identity}
+     */
+    private String sentEncoding(final String... candidates) {
+        for (final String candidate : candidates) {
+            if (serverCompressionTypes().contains(candidate)) {
+                return candidate;
+            }
+        }
+        return "identity";
+    }
+
     @After
     public void teardown() throws InterruptedException {
+        component.scriptSessionProvider().get().cleanup();
+
         clientSession.close();
         clientScheduler.shutdownNow();
         clientChannel.shutdownNow();
@@ -350,6 +408,38 @@ public abstract class FlightMessageRoundTripTest {
         }
     }
 
+    /**
+     * Annotation to defer auto server start. See {@link SetupServerRule}.
+     */
+    @Retention(RetentionPolicy.RUNTIME)
+    public @interface DeferServerStart {
+    }
+
+    /**
+     * A JUnit rule that sets up a server before a test runs. The server will also be started unless the test is
+     * annotated with a {@link DeferServerStart} annotation.
+     */
+    public class SetupServerRule implements TestRule {
+        @Override
+        public Statement apply(Statement statement, Description description) {
+            return new Statement() {
+                @Override
+                public void evaluate() throws Throwable {
+                    setupBefore();
+
+                    boolean autoStart = description.getAnnotation(DeferServerStart.class) == null;
+                    if (autoStart) {
+                        startServer();
+                    }
+                    statement.evaluate();
+                }
+            };
+        }
+    }
+
+    @Rule
+    public final SetupServerRule startServerRule = new SetupServerRule();
+
     @Rule
     public final ExternalResource livenessRule = new ExternalResource() {
         SafeCloseable scope;
@@ -380,7 +470,7 @@ public abstract class FlightMessageRoundTripTest {
     }
 
     @Test
-    public void testLoginHandshakeBasicAuth() {
+    public void testLoginHandshakeBasicAuth() throws IOException, InterruptedException {
         closeClient();
         flightClient = FlightClient.builder().location(serverLocation)
                 .allocator(allocator)
@@ -562,6 +652,212 @@ public abstract class FlightMessageRoundTripTest {
             // row count should match what we expect
             assertEquals(10, totalRowCount);
         }
+    }
+
+    @Test
+    public void testZeroRowTableDoGet() throws Exception {
+        Flight.Ticket zeroRowTableTicket = FlightExportTicketHelper.exportIdToFlightTicket(1);
+        currentSession.newExport(zeroRowTableTicket, "test")
+                .submit(() -> TableTools.emptyTable(0).update("I=i"));
+
+        long totalRowCount = 0;
+        try (FlightStream stream = flightClient.getStream(new Ticket(zeroRowTableTicket.getTicket().toByteArray()))) {
+            assertEquals(1, stream.getSchema().getFields().size());
+            while (stream.next()) {
+                totalRowCount += stream.getRoot().getRowCount();
+            }
+        }
+        assertEquals(0, totalRowCount);
+    }
+
+    @Test
+    public void testZeroRowDoPut() {
+        final int exportId = nextTicket++;
+
+        try (final RootAllocator allocator = new RootAllocator(Integer.MAX_VALUE);
+                final VectorSchemaRoot root = VectorSchemaRoot.create(createDoubleArraySchema(), allocator)) {
+            final FlightClient.ClientStreamListener stream = flightClient.startPut(
+                    FlightDescriptor.path("export", Integer.toString(exportId)), root, new SyncPutListener());
+
+            root.setRowCount(0);
+            stream.putNext();
+            stream.completed();
+            stream.getResult();
+
+            final SessionState.ExportObject<Table> result = currentSession.getExport(exportId);
+            Assert.eq(result.getState(), "result.getState()",
+                    ExportNotification.State.EXPORTED, "ExportNotification.State.EXPORTED");
+            Assert.eq(result.get().size(), "result.get().size()", 0);
+        }
+    }
+
+    @Test
+    public void testComplexTypedTable() throws Exception {
+        Flight.Ticket simpleTableTicket = FlightExportTicketHelper.exportIdToFlightTicket(1);
+        currentSession.newExport(simpleTableTicket, "test")
+                .submit(() -> TableTools.emptyTable(1)
+                        .update("triplevector_int=i", "triplevector_string=``").groupBy()
+                        .update("doublevector_int=i", "doublevector_string=``").groupBy()
+                        .update("vector_int=i", "vector_string=``").groupBy()
+                        .update("array_int=new int[]{i}", "doublearray_int=new int[][] {{i}}",
+                                "array_string=new String[]{``}",
+                                "doublearray_string=new String[][]{{``}}"));
+
+        Map<String, Field> arrowFieldTypeMap = new HashMap<>();
+        Map<String, String> dhTypeMap = new HashMap<>();
+        Map<String, String> dhComponentTypeMap = new HashMap<>();
+        int seen = 0;
+        try (FlightStream stream = flightClient.getStream(new Ticket(simpleTableTicket.getTicket().toByteArray()))) {
+            Schema schema = stream.getSchema();
+            for (Field field : schema.getFields()) {
+                if (!field.getName().isBlank()) {
+                    seen++;
+                    switch (field.getName()) {
+                        case "triplevector_int": {
+                            assertEquals(ArrowType.ArrowTypeID.List, field.getType().getTypeID());
+                            List<Field> children = field.getChildren();
+                            assertEquals(1, children.size());
+                            Field child = children.get(0);
+                            assertEquals(ArrowType.ArrowTypeID.List, child.getType().getTypeID());
+                            List<Field> grandChildren = child.getChildren();
+                            assertEquals(1, grandChildren.size());
+                            Field grandChild = grandChildren.get(0);
+                            // Even though this is a primitive int vector, the third layer of wrapping means it has to
+                            // be made into a string
+                            assertEquals(ArrowType.ArrowTypeID.Utf8, grandChild.getType().getTypeID());
+
+                            assertEquals(ObjectVector.class.getName(), field.getMetadata().get("deephaven:type"));
+                            assertEquals(ObjectVector.class.getName(),
+                                    field.getMetadata().get("deephaven:componentType"));
+                            break;
+                        }
+                        case "triplevector_string": {
+                            assertEquals(ArrowType.ArrowTypeID.List, field.getType().getTypeID());
+                            List<Field> children = field.getChildren();
+                            assertEquals(1, children.size());
+                            Field child = children.get(0);
+                            assertEquals(ArrowType.ArrowTypeID.List, child.getType().getTypeID());
+                            List<Field> grandChildren = child.getChildren();
+                            assertEquals(1, grandChildren.size());
+                            Field grandChild = grandChildren.get(0);
+                            // Even though this is a ObjectVector<String>, the third layer of wrapping means it has to
+                            // be made into a string
+                            assertEquals(ArrowType.ArrowTypeID.Utf8, grandChild.getType().getTypeID());
+
+                            assertEquals(ObjectVector.class.getName(), field.getMetadata().get("deephaven:type"));
+                            assertEquals(ObjectVector.class.getName(),
+                                    field.getMetadata().get("deephaven:componentType"));
+                            break;
+                        }
+                        case "doublevector_int": {
+                            assertEquals(ArrowType.ArrowTypeID.List, field.getType().getTypeID());
+                            List<Field> children = field.getChildren();
+                            assertEquals(1, children.size());
+                            Field child = children.get(0);
+                            assertEquals(ArrowType.ArrowTypeID.List, child.getType().getTypeID());
+                            List<Field> grandChildren = child.getChildren();
+                            assertEquals(1, grandChildren.size());
+                            Field grandChild = grandChildren.get(0);
+                            assertEquals(ArrowType.ArrowTypeID.Int, grandChild.getType().getTypeID());
+                            assertEquals(ObjectVector.class.getName(), field.getMetadata().get("deephaven:type"));
+                            assertEquals(IntVector.class.getName(), field.getMetadata().get("deephaven:componentType"));
+                            break;
+                        }
+                        case "doublevector_string": {
+                            assertEquals(ArrowType.ArrowTypeID.List, field.getType().getTypeID());
+                            List<Field> children = field.getChildren();
+                            assertEquals(1, children.size());
+                            Field child = children.get(0);
+                            assertEquals(ArrowType.ArrowTypeID.List, child.getType().getTypeID());
+                            List<Field> grandChildren = child.getChildren();
+                            assertEquals(1, grandChildren.size());
+                            Field grandChild = grandChildren.get(0);
+                            assertEquals(ArrowType.ArrowTypeID.Utf8, grandChild.getType().getTypeID());
+                            assertEquals(ObjectVector.class.getName(), field.getMetadata().get("deephaven:type"));
+                            assertEquals(ObjectVector.class.getName(),
+                                    field.getMetadata().get("deephaven:componentType"));
+                            break;
+                        }
+                        case "vector_int": {
+                            assertEquals(ArrowType.ArrowTypeID.List, field.getType().getTypeID());
+                            List<Field> children = field.getChildren();
+                            assertEquals(1, children.size());
+                            Field child = children.get(0);
+                            assertEquals(ArrowType.ArrowTypeID.Int, child.getType().getTypeID());
+                            assertEquals(IntVector.class.getName(), field.getMetadata().get("deephaven:type"));
+                            assertEquals("int", field.getMetadata().get("deephaven:componentType"));
+                            break;
+                        }
+                        case "vector_string": {
+                            assertEquals(ArrowType.ArrowTypeID.List, field.getType().getTypeID());
+                            List<Field> children = field.getChildren();
+                            assertEquals(1, children.size());
+                            Field child = children.get(0);
+                            assertEquals(ArrowType.ArrowTypeID.Utf8, child.getType().getTypeID());
+                            assertEquals(ObjectVector.class.getName(), field.getMetadata().get("deephaven:type"));
+                            assertEquals("java.lang.String", field.getMetadata().get("deephaven:componentType"));
+                            break;
+                        }
+                        case "array_int": {
+                            assertEquals(ArrowType.ArrowTypeID.List, field.getType().getTypeID());
+                            List<Field> children = field.getChildren();
+                            assertEquals(1, children.size());
+                            Field child = children.get(0);
+                            assertEquals(ArrowType.ArrowTypeID.Int, child.getType().getTypeID());
+                            assertEquals("int[]", field.getMetadata().get("deephaven:type"));
+                            assertEquals("int", field.getMetadata().get("deephaven:componentType"));
+                            break;
+                        }
+                        case "doublearray_int": {
+                            assertEquals(ArrowType.ArrowTypeID.List, field.getType().getTypeID());
+                            List<Field> children = field.getChildren();
+                            assertEquals(1, children.size());
+                            Field child = children.get(0);
+                            assertEquals(ArrowType.ArrowTypeID.List, child.getType().getTypeID());
+                            List<Field> grandChildren = child.getChildren();
+                            assertEquals(1, grandChildren.size());
+                            Field grandChild = grandChildren.get(0);
+                            assertEquals(ArrowType.ArrowTypeID.Int, grandChild.getType().getTypeID());
+                            assertEquals("int[][]", field.getMetadata().get("deephaven:type"));
+                            assertEquals("int[]", field.getMetadata().get("deephaven:componentType"));
+                            break;
+                        }
+                        case "array_string": {
+                            assertEquals(ArrowType.ArrowTypeID.List, field.getType().getTypeID());
+                            List<Field> children = field.getChildren();
+                            assertEquals(1, children.size());
+                            Field child = children.get(0);
+                            assertEquals(ArrowType.ArrowTypeID.Utf8, child.getType().getTypeID());
+                            assertEquals("java.lang.String[]", field.getMetadata().get("deephaven:type"));
+                            assertEquals("java.lang.String", field.getMetadata().get("deephaven:componentType"));
+
+                            break;
+                        }
+                        case "doublearray_string": {
+                            assertEquals(ArrowType.ArrowTypeID.List, field.getType().getTypeID());
+                            List<Field> children = field.getChildren();
+                            assertEquals(1, children.size());
+                            Field child = children.get(0);
+                            assertEquals(ArrowType.ArrowTypeID.List, child.getType().getTypeID());
+                            List<Field> grandChildren = child.getChildren();
+                            assertEquals(1, grandChildren.size());
+                            Field grandChild = grandChildren.get(0);
+                            assertEquals(ArrowType.ArrowTypeID.Utf8, grandChild.getType().getTypeID());
+                            assertEquals("java.lang.String[][]", field.getMetadata().get("deephaven:type"));
+                            assertEquals("java.lang.String[]", field.getMetadata().get("deephaven:componentType"));
+
+                            break;
+                        }
+                        default:
+                            fail("Unexpected field: " + field.getName());
+                    }
+                    arrowFieldTypeMap.put(field.getName(), field);
+                    dhTypeMap.put(field.getName(), field.getMetadata().get("deephaven:type"));
+                    dhComponentTypeMap.put(field.getName(), field.getMetadata().get("deephaven:componentType"));
+                }
+            }
+        }
+        assertEquals(10, seen);
     }
 
     @Test
@@ -1415,4 +1711,347 @@ public abstract class FlightMessageRoundTripTest {
             Assert.eq(arr[2][1], "arr[2][1]", 43.43);
         }
     }
+
+    // region gRPC message compression
+
+    private static final Metadata.Key<String> GRPC_ENCODING =
+            Metadata.Key.of("grpc-encoding", Metadata.ASCII_STRING_MARSHALLER);
+
+    /**
+     * Records the {@code grpc-encoding} of every DoGet and DoExchange response, in call order.
+     */
+    private static final class ResponseEncodingRecorder implements ClientInterceptor {
+        private final List<String> encodings = Collections.synchronizedList(new ArrayList<>());
+
+        @Override
+        public <ReqT, RespT> ClientCall<ReqT, RespT> interceptCall(
+                final MethodDescriptor<ReqT, RespT> method,
+                final CallOptions callOptions,
+                final Channel next) {
+            final String methodName = method.getBareMethodName();
+            if (!"DoGet".equals(methodName) && !"DoExchange".equals(methodName)) {
+                return next.newCall(method, callOptions);
+            }
+            return new ForwardingClientCall.SimpleForwardingClientCall<>(next.newCall(method, callOptions)) {
+                @Override
+                public void start(final Listener<RespT> responseListener, final Metadata headers) {
+                    super.start(
+                            new ForwardingClientCallListener.SimpleForwardingClientCallListener<>(responseListener) {
+                                @Override
+                                public void onHeaders(final Metadata responseHeaders) {
+                                    final String encoding = responseHeaders.get(GRPC_ENCODING);
+                                    encodings.add(methodName + "=" + (encoding == null ? "identity" : encoding));
+                                    super.onHeaders(responseHeaders);
+                                }
+                            }, headers);
+                }
+            };
+        }
+    }
+
+    /**
+     * Fetches {@code table} with a DoGet, a Barrage snapshot and a Barrage subscription from a Java client that
+     * advertises {@code acceptCompression}, checks the data, and returns the response encodings in that order.
+     */
+    private List<String> fetchWithCompression(final Table table, final Set<String> acceptCompression)
+            throws Exception {
+        return fetchWithCompression(table, UnaryOperator.identity(), table, acceptCompression);
+    }
+
+    /**
+     * Like {@link #fetchWithCompression(Table, Set)}, but has the client apply {@code clientOps} to {@code table}
+     * through the table service before fetching the result, which must equal {@code expected}.
+     */
+    private List<String> fetchWithCompression(final Table table, final UnaryOperator<TableSpec> clientOps,
+            final Table expected, final Set<String> acceptCompression) throws Exception {
+        final String tableName = "compressionTestTable";
+        ExecutionContext.getContext().getQueryScope().putParam(tableName, table);
+
+        // closing the client session closes the server session it authenticated as, so use a fresh one per fetch
+        final SessionState fetchSession = sessionService.newSession(new AuthContext.SuperUser());
+        final ResponseEncodingRecorder recorder = new ResponseEncodingRecorder();
+        final ClientConfig config = ClientConfig.builder()
+                .target(io.deephaven.uri.DeephavenTarget.of(java.net.URI.create("dh+plain://localhost:" + localPort)))
+                .acceptCompression(acceptCompression)
+                .build();
+        final ManagedChannel channel = ChannelHelper.channelBuilder(config)
+                .intercept(recorder)
+                .intercept(new TestAuthClientInterceptor(fetchSession.getExpiration().token.toString()))
+                .build();
+        try (final SessionImpl session = SessionImpl.create(
+                SessionImplConfig.from(SessionConfig.builder().build(), channel, clientScheduler));
+                final RootAllocator sessionAllocator = new RootAllocator();
+                final BarrageSession barrageSession = BarrageSession.of(session, sessionAllocator, channel);
+                final TableHandle handle =
+                        session.execute(clientOps.apply(TicketTable.fromQueryScopeField(tableName)))) {
+
+            long doGetRows = 0;
+            try (final FlightStream stream = barrageSession.stream(handle)) {
+                while (stream.next()) {
+                    doGetRows += stream.getRoot().getRowCount();
+                }
+            }
+            assertEquals(expected.size(), doGetRows);
+
+            final Table snapshot = barrageSession.snapshot(handle,
+                    io.deephaven.extensions.barrage.BarrageSnapshotOptions.builder().build()).entireTable().get();
+            io.deephaven.engine.testutil.TstUtils.assertTableEquals(expected, snapshot);
+
+            final Table subscribed = barrageSession.subscribe(handle,
+                    io.deephaven.extensions.barrage.BarrageSubscriptionOptions.builder().build()).entireTable().get();
+            io.deephaven.engine.testutil.TstUtils.assertTableEquals(expected, subscribed);
+        } finally {
+            channel.shutdownNow();
+            channel.awaitTermination(10, TimeUnit.SECONDS);
+        }
+        return new ArrayList<>(recorder.encodings);
+    }
+
+    private static final int COMPRESSION_TEST_ROWS = 50_000;
+    /**
+     * The rows {@link #putWithRequestCompression} uploads, in one DoPut message, which the test server accepts only up
+     * to 1 MiB after decompression.
+     */
+    private static final int COMPRESSION_UPLOAD_ROWS = 20_000;
+
+    private static Table compressionTestTable(final String allowedCompression) {
+        return compressionTestTable(COMPRESSION_TEST_ROWS, allowedCompression);
+    }
+
+    private static Table compressionTestTable(final int rows, final String allowedCompression) {
+        final Table table = TableTools.emptyTable(rows).update("I = i", "S = `sym` + (i % 32)", "D = i * 0.5");
+        return allowedCompression == null
+                ? table
+                : table.withAttributes(Map.of(Table.TRANSPORT_COMPRESSION_ATTRIBUTE, allowedCompression));
+    }
+
+    /**
+     * @param candidates the types the table allows that the client accepts, in the table's order
+     * @return the response encodings of a DoGet, a snapshot and a subscription
+     */
+    private List<String> expectedEncodings(final String... candidates) {
+        final String encoding = sentEncoding(candidates);
+        return List.of("DoGet=" + encoding, "DoExchange=" + encoding, "DoExchange=" + encoding);
+    }
+
+    @Test
+    public void testCompressionUsesFirstAllowedTypeTheClientAccepts() throws Exception {
+        final Table table = compressionTestTable("zstd,snappy,gzip");
+        assertEquals(expectedEncodings("zstd", "snappy", "gzip"),
+                fetchWithCompression(table, Set.of("gzip", "zstd", "snappy")));
+        assertEquals(expectedEncodings("snappy", "gzip"), fetchWithCompression(table, Set.of("gzip", "snappy")));
+        assertEquals(expectedEncodings("gzip"), fetchWithCompression(table, Set.of("gzip")));
+    }
+
+    @Test
+    public void testEverySupportedTypeCompressesResponses() throws Exception {
+        // every type, Deephaven's own included, comes from a CompressionCodecProvider on the classpath
+        assertFalse("no compression types to test", CompressionCodecs.SUPPORTED.isEmpty());
+        for (final String compression : CompressionCodecs.SUPPORTED) {
+            assertEquals(compression, expectedEncodings(compression),
+                    fetchWithCompression(compressionTestTable(compression), Set.of(compression)));
+        }
+    }
+
+    @Test
+    public void testCompressionFallsBackToIdentity() throws Exception {
+        // the client accepts nothing the table allows
+        assertEquals(expectedEncodings(),
+                fetchWithCompression(compressionTestTable("zstd"), Set.of("gzip", "snappy")));
+        // the client accepts nothing at all
+        assertEquals(expectedEncodings(),
+                fetchWithCompression(compressionTestTable("zstd,gzip"), Set.of()));
+        // the table does not allow compression
+        assertEquals(expectedEncodings(),
+                fetchWithCompression(compressionTestTable(null), Set.of("gzip", "zstd", "snappy")));
+    }
+
+    @Test
+    public void testMalformedCompressionAttributeIsIgnored() throws Exception {
+        assertEquals(expectedEncodings(),
+                fetchWithCompression(compressionTestTable("zstd,not-a-codec"), Set.of("gzip", "zstd", "snappy")));
+    }
+
+    @Test
+    public void testCompressionFollowsClientFiltersAndSorts() throws Exception {
+        final Table table = compressionTestTable("zstd");
+        // a client that filters and sorts before subscribing keeps the table's compression
+        assertEquals(expectedEncodings("zstd"), fetchWithCompression(table,
+                spec -> spec.where("I >= 25000").sort("S"), table.where("I >= 25000").sort("S"),
+                Set.of("gzip", "zstd")));
+        // a formula column computes new values, which the table's owner did not allow compressing
+        assertEquals(expectedEncodings(), fetchWithCompression(table,
+                spec -> spec.view("I", "J = I * 2"), table.view("I", "J = I * 2"), Set.of("gzip", "zstd")));
+    }
+
+    /**
+     * Records the {@code grpc-encoding} each DoPut request was sent with, and its uncompressed and on-the-wire sizes.
+     */
+    private static final class RequestCompressionRecorder implements ClientInterceptor {
+        private final List<String> sentEncodings = Collections.synchronizedList(new ArrayList<>());
+        private final AtomicLong uncompressedBytes = new AtomicLong();
+        private final AtomicLong wireBytes = new AtomicLong();
+
+        @Override
+        public <ReqT, RespT> ClientCall<ReqT, RespT> interceptCall(
+                final MethodDescriptor<ReqT, RespT> method,
+                final CallOptions callOptions,
+                final Channel next) {
+            if (!"DoPut".equals(method.getBareMethodName())) {
+                return next.newCall(method, callOptions);
+            }
+            // the tracer sees the request headers after gRPC adds grpc-encoding, and the size of every message sent
+            final ClientStreamTracer.Factory tracerFactory = new ClientStreamTracer.Factory() {
+                @Override
+                public ClientStreamTracer newClientStreamTracer(
+                        final ClientStreamTracer.StreamInfo info,
+                        final Metadata headers) {
+                    sentEncodings.add(headers.get(GRPC_ENCODING));
+                    return new ClientStreamTracer() {
+                        @Override
+                        public void outboundUncompressedSize(final long bytes) {
+                            uncompressedBytes.addAndGet(bytes);
+                        }
+
+                        @Override
+                        public void outboundWireSize(final long bytes) {
+                            wireBytes.addAndGet(bytes);
+                        }
+                    };
+                }
+            };
+            return next.newCall(method, callOptions.withStreamTracerFactory(tracerFactory));
+        }
+    }
+
+    /**
+     * The first {@code numRows} rows of {@link #compressionTestTable(int, String)}, built on the client.
+     */
+    private static NewTable compressionTestNewTable(final int numRows) {
+        final ColumnHeaders3<Integer, String, Double>.Rows rows = ColumnHeader.ofInt("I")
+                .header(ColumnHeader.ofString("S"))
+                .header(ColumnHeader.ofDouble("D"))
+                .start(numRows);
+        for (int ii = 0; ii < numRows; ++ii) {
+            rows.row(ii, "sym" + (ii % 32), ii * 0.5);
+        }
+        return rows.newTable();
+    }
+
+    /**
+     * Uploads {@value #COMPRESSION_UPLOAD_ROWS} rows, built on the client by {@link #compressionTestNewTable(int)},
+     * with a DoPut from a client whose {@link ClientConfig#requestCompression()} is {@code compression}, and checks
+     * that the request messages were sent compressed and that the table the server rebuilt equals {@code expected}.
+     */
+    private void putWithRequestCompression(final Table expected, final String compression) throws Exception {
+        final RequestCompressionRecorder recorder = new RequestCompressionRecorder();
+        final ClientConfig config = ClientConfig.builder()
+                .target(io.deephaven.uri.DeephavenTarget.of(java.net.URI.create("dh+plain://localhost:" + localPort)))
+                .requestCompression(compression)
+                .build();
+        final ManagedChannel channel = ChannelHelper.channelBuilder(config)
+                .intercept(recorder)
+                .intercept(new TestAuthClientInterceptor(currentSession.getExpiration().token.toString()))
+                .build();
+        final int uploadTicket = nextTicket++;
+        try (final FlightClient putClient = FlightGrpcUtils.createFlightClientWithSharedChannel(allocator, channel)) {
+            // the Java client's own upload, as FlightSession.put sends it
+            FlightClientHelper.put(putClient, FlightDescriptor.path("export", Integer.toString(uploadTicket)),
+                    compressionTestNewTable(COMPRESSION_UPLOAD_ROWS), allocator);
+        } finally {
+            channel.shutdownNow();
+            channel.awaitTermination(10, TimeUnit.SECONDS);
+        }
+
+        assertEquals(List.of(compression), recorder.sentEncodings);
+        assertTrue(compression + " sent " + recorder.wireBytes + " bytes for " + recorder.uncompressedBytes,
+                recorder.wireBytes.get() < recorder.uncompressedBytes.get());
+
+        final CompletableFuture<Table> uploaded = new CompletableFuture<>();
+        final SessionState.ExportObject<Table> export = currentSession.getExport(uploadTicket);
+        currentSession.nonExport()
+                .onErrorHandler(error -> uploaded.completeExceptionally(error))
+                .require(export)
+                .submit(() -> uploaded.complete(export.get()));
+        io.deephaven.engine.testutil.TstUtils.assertTableEquals(expected, uploaded.get(30, TimeUnit.SECONDS));
+    }
+
+    @Test
+    public void testServerAcceptsCompressedRequests() throws Exception {
+        assertFalse("no compression types to test", CompressionCodecs.SUPPORTED.isEmpty());
+        final Table table = compressionTestTable(COMPRESSION_UPLOAD_ROWS, null);
+        for (final String compression : CompressionCodecs.SUPPORTED) {
+            if (serverCompressionTypes().contains(compression)) {
+                putWithRequestCompression(table, compression);
+            } else {
+                // gRPC fails the call before Deephaven sees it: the server has no decompressor for this type
+                final FlightRuntimeException e = assertThrows(FlightRuntimeException.class,
+                        () -> putWithRequestCompression(table, compression));
+                assertEquals(compression, FlightStatusCode.UNIMPLEMENTED, e.status().code());
+            }
+        }
+    }
+
+    /**
+     * Resolves a {@code dh+plain} URI for {@code table} with a {@link BarrageTableResolver}, the path one server takes
+     * to fetch a remote table from another, checks the data, and returns the response encodings in call order.
+     */
+    private List<String> resolveRemoteTable(final Table table) throws Exception {
+        final String tableName = "remoteCompressionTestTable";
+        ExecutionContext.getContext().getQueryScope().putParam(tableName, table);
+
+        final ResponseEncodingRecorder recorder = new ResponseEncodingRecorder();
+        // the resolver's sessions do not close their channels, so keep them to shut down
+        final List<ManagedChannel> channels = Collections.synchronizedList(new ArrayList<>());
+        final ClientChannelFactory channelFactory = config -> {
+            final ManagedChannel channel = ChannelHelper.channelBuilder(config).intercept(recorder).build();
+            channels.add(channel);
+            return channel;
+        };
+        final BarrageTableResolver resolver =
+                new BarrageTableResolver(new SessionFactoryCreator(clientScheduler, allocator, channelFactory));
+        try {
+            final Table resolved = resolver.resolve(
+                    java.net.URI.create("dh+plain://localhost:" + localPort + "/scope/" + tableName));
+            io.deephaven.engine.testutil.TstUtils.assertTableEquals(table, resolved);
+        } finally {
+            closeSessions(resolver);
+            for (final ManagedChannel channel : channels) {
+                channel.shutdownNow();
+                channel.awaitTermination(10, TimeUnit.SECONDS);
+            }
+        }
+        return new ArrayList<>(recorder.encodings);
+    }
+
+    /**
+     * Closes the sessions {@code resolver} opened. It caches them with no way to close them (deephaven-core#1482), so
+     * this reads its private map.
+     */
+    private static void closeSessions(final BarrageTableResolver resolver) throws Exception {
+        final java.lang.reflect.Field sessionsField = BarrageTableResolver.class.getDeclaredField("sessions");
+        sessionsField.setAccessible(true);
+        for (final Object session : ((Map<?, ?>) sessionsField.get(resolver)).values()) {
+            ((BarrageSession) session).close();
+        }
+    }
+
+    @Test
+    public void testCompressionDisabledInConfiguration() {
+        // the testCompressionDisabled task disables gzip and zstd in the server's configuration file; in that run,
+        // testEverySupportedTypeCompressesResponses and testServerAcceptsCompressedRequests check that the server
+        // neither sends nor accepts them
+        Assume.assumeFalse("no compression type is disabled in this run",
+                TransportCompression.DISABLED_TYPES.isEmpty());
+        assertEquals(List.of("gzip", "zstd"), TransportCompression.DISABLED_TYPES);
+    }
+
+    @Test
+    public void testRemoteTablesUseTheJavaClientDefaultCompression() throws Exception {
+        // without -DBarrageTableResolver.acceptCompression, the resolver's sessions list every compression type
+        assertEquals(List.of("DoExchange=" + sentEncoding("zstd", "gzip")),
+                resolveRemoteTable(compressionTestTable("zstd,gzip")));
+    }
+
+    // endregion gRPC message compression
 }

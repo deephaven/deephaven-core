@@ -1,8 +1,9 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.by;
 
+import io.deephaven.api.Pair;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.chunk.attributes.ChunkLengths;
 import io.deephaven.chunk.attributes.ChunkPositions;
@@ -22,9 +23,7 @@ import io.deephaven.engine.rowset.chunkattributes.RowKeys;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.Arrays;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.*;
 import java.util.function.UnaryOperator;
 
 import static io.deephaven.engine.table.impl.sources.ArrayBackedColumnSource.BLOCK_SIZE;
@@ -33,19 +32,24 @@ import static io.deephaven.engine.table.impl.sources.ArrayBackedColumnSource.BLO
  * An {@link IterativeChunkedAggregationOperator} used in the implementation of {@link Table#groupBy},
  * {@link io.deephaven.api.agg.spec.AggSpecGroup}, and {@link io.deephaven.api.agg.Aggregation#AggGroup(String...)}.
  */
-public final class GroupByChunkedOperator implements IterativeChunkedAggregationOperator {
+public final class GroupByChunkedOperator implements GroupByOperator {
 
     private final QueryTable inputTable;
     private final boolean registeredWithHelper;
     private final String exposeRowSetsAs;
 
     private final boolean live;
+    /**
+     * Whether the input only adds rows. Each update then appends each destination's added rows in increasing row key
+     * order, so they accumulate in sequential builders, and no removed builders are kept.
+     */
+    private final boolean addOnly;
     private final ObjectArraySource<WritableRowSet> rowSets;
     private final ObjectArraySource<Object> addedBuilders;
     private final ObjectArraySource<Object> removedBuilders;
 
-    private final String[] inputColumnNames;
     private final Map<String, AggregateColumnSource<?, ?>> inputAggregatedColumns;
+    private final String[] inputColumnNamesForResults;
     private final Map<String, AggregateColumnSource<?, ?>> resultAggregatedColumns;
     private final ModifiedColumnSet aggregationInputsModifiedColumnSet;
 
@@ -54,39 +58,65 @@ public final class GroupByChunkedOperator implements IterativeChunkedAggregation
     private boolean stepValuesModified;
     private boolean someKeyHasAddsOrRemoves;
     private boolean someKeyHasModifies;
+    private boolean someKeyHasShifts;
     private boolean initialized;
 
+    private MatchPair[] aggregatedColumnPairs;
+    private List<String> hiddenResults;
+
+    /**
+     * Create a GroupedByChunkedOperator, which produces a column of {@link io.deephaven.vector.Vector vectors} for each
+     * of the input columns.
+     *
+     * @param inputTable the table we are aggregating
+     * @param registeredWithHelper true if we are registered with the helper (meaning we independently produce result
+     *        columns), false otherwise. For a normal AggGroup this is true; for a group-by that is only part of an
+     *        AggFormula this is false.
+     * @param exposeRowSetsAs the name of the column to expose the rowsets for each group as
+     * @param hiddenResults a list (possibly empty) of columns that are not exposed to the helper; or null if all
+     *        columns should be exposed
+     * @param aggregatedColumnPairs the list of input and output columns for this operation
+     */
     public GroupByChunkedOperator(
             @NotNull final QueryTable inputTable,
             final boolean registeredWithHelper,
             @Nullable final String exposeRowSetsAs,
+            @Nullable final List<String> hiddenResults,
             @NotNull final MatchPair... aggregatedColumnPairs) {
         this.inputTable = inputTable;
         this.registeredWithHelper = registeredWithHelper;
         this.exposeRowSetsAs = exposeRowSetsAs;
+        this.hiddenResults = hiddenResults;
+        this.aggregatedColumnPairs = aggregatedColumnPairs;
 
         live = inputTable.isRefreshing();
+        addOnly = inputTable.isAddOnly();
         rowSets = new ObjectArraySource<>(WritableRowSet.class);
         addedBuilders = new ObjectArraySource<>(Object.class);
 
         inputAggregatedColumns = new LinkedHashMap<>(aggregatedColumnPairs.length);
         resultAggregatedColumns = new LinkedHashMap<>(aggregatedColumnPairs.length);
+        final List<String> inputResultNameList = new ArrayList<>(aggregatedColumnPairs.length);
         Arrays.stream(aggregatedColumnPairs).forEach(pair -> {
             final AggregateColumnSource<?, ?> aggregateColumnSource =
                     AggregateColumnSource.make(inputTable.getColumnSource(pair.rightColumn()), rowSets);
             inputAggregatedColumns.put(pair.rightColumn(), aggregateColumnSource);
-            resultAggregatedColumns.put(pair.leftColumn(), aggregateColumnSource);
+            if (hiddenResults == null || !hiddenResults.contains(pair.output().name())) {
+                resultAggregatedColumns.put(pair.output().name(), aggregateColumnSource);
+                inputResultNameList.add(pair.input().name());
+            }
         });
+        inputColumnNamesForResults = inputResultNameList.toArray(String[]::new);
 
         if (exposeRowSetsAs != null && resultAggregatedColumns.containsKey(exposeRowSetsAs)) {
             throw new IllegalArgumentException(String.format(
                     "Exposing group RowSets as %s, but this conflicts with a requested grouped output column name",
                     exposeRowSetsAs));
         }
-        inputColumnNames = MatchPair.getRightColumns(aggregatedColumnPairs);
+        final String[] inputColumnNames = MatchPair.getRightColumns(aggregatedColumnPairs);
         if (live) {
             aggregationInputsModifiedColumnSet = inputTable.newModifiedColumnSet(inputColumnNames);
-            removedBuilders = new ObjectArraySource<>(Object.class);
+            removedBuilders = addOnly ? null : new ObjectArraySource<>(Object.class);
         } else {
             aggregationInputsModifiedColumnSet = null;
             removedBuilders = null;
@@ -149,6 +179,11 @@ public final class GroupByChunkedOperator implements IterativeChunkedAggregation
             @NotNull final IntChunk<ChunkLengths> length, @NotNull final WritableBooleanChunk<Values> stateModified) {
         Assert.eqNull(previousValues, "previousValues");
         Assert.eqNull(newValues, "newValues");
+        // A shift changes RowSet keys, not grouped values, so only an exposed RowSet column makes it observable.
+        // Rollups above this cache an unshifted union of these, so report doShift's add-and-remove. This is tracked
+        // separately from adds and removes so that we dirty only the exposed RowSet column, not every result column.
+        final boolean reportRowSetChanges = exposeRowSetsAs != null;
+        someKeyHasShifts |= reportRowSetChanges && startPositions.size() > 0;
         // noinspection unchecked
         final LongChunk<OrderedRowKeys> preShiftRowKeysAsOrdered = (LongChunk<OrderedRowKeys>) preShiftRowKeys;
         // noinspection unchecked
@@ -160,6 +195,9 @@ public final class GroupByChunkedOperator implements IterativeChunkedAggregation
             final long destination = destinations.get(startPosition);
 
             doShift(preShiftRowKeysAsOrdered, postShiftRowKeysAsOrdered, startPosition, runLength, destination);
+        }
+        if (reportRowSetChanges) {
+            stateModified.fillWithValue(0, startPositions.size(), true);
         }
     }
 
@@ -221,10 +259,13 @@ public final class GroupByChunkedOperator implements IterativeChunkedAggregation
             final long destination) {
         Assert.eqNull(previousValues, "previousValues");
         Assert.eqNull(newValues, "newValues");
+        // See the bucketed shiftChunk: only an exposed RowSet column makes a shift observable downstream.
+        final boolean reportRowSetChanges = exposeRowSetsAs != null;
+        someKeyHasShifts |= reportRowSetChanges && preShiftRowKeys.size() > 0;
         // noinspection unchecked
         doShift((LongChunk<OrderedRowKeys>) preShiftRowKeys, (LongChunk<OrderedRowKeys>) postShiftRowKeys, 0,
                 preShiftRowKeys.size(), destination);
-        return false;
+        return reportRowSetChanges;
     }
 
     @Override
@@ -242,8 +283,8 @@ public final class GroupByChunkedOperator implements IterativeChunkedAggregation
         if (length == 0) {
             return;
         }
-        if (!initialized) {
-            // during initialization, all rows are guaranteed to be in-order
+        if (!initialized || addOnly) {
+            // during initialization, and for add-only inputs, all rows are guaranteed to be in-order
             accumulateToBuilderSequential(addedBuilders, rowKeys, start, length, destination);
         } else {
             accumulateToBuilderRandom(addedBuilders, rowKeys, start, length, destination);
@@ -257,8 +298,8 @@ public final class GroupByChunkedOperator implements IterativeChunkedAggregation
         if (addRowSet.isEmpty()) {
             return;
         }
-        if (!initialized) {
-            // during initialization, all rows are guaranteed to be in-order
+        if (!initialized || addOnly) {
+            // during initialization, and for add-only inputs, all rows are guaranteed to be in-order
             accumulateToBuilderSequential(addedBuilders, addRowSet, destination);
         } else {
             accumulateToBuilderRandom(addedBuilders, addRowSet, destination);
@@ -269,6 +310,9 @@ public final class GroupByChunkedOperator implements IterativeChunkedAggregation
             final long destination) {
         if (length == 0) {
             return;
+        }
+        if (addOnly) {
+            throw new UnsupportedOperationException("Add-only group by operators do not support removals or shifts");
         }
         accumulateToBuilderRandom(removedBuilders, rowKeys, start, length, destination);
         stepDestinationsModified.addKey(destination);
@@ -375,7 +419,7 @@ public final class GroupByChunkedOperator implements IterativeChunkedAggregation
     public void ensureCapacity(final long tableSize) {
         rowSets.ensureCapacity(tableSize);
         addedBuilders.ensureCapacity(tableSize);
-        if (live) {
+        if (removedBuilders != null) {
             removedBuilders.ensureCapacity(tableSize);
         }
     }
@@ -392,9 +436,7 @@ public final class GroupByChunkedOperator implements IterativeChunkedAggregation
         return resultAggregatedColumns;
     }
 
-    /**
-     * Get a map from input column names to the corresponding output {@link ColumnSource}.
-     */
+    @Override
     public Map<String, ? extends ColumnSource<?>> getInputResultColumns() {
         return inputAggregatedColumns;
     }
@@ -416,6 +458,7 @@ public final class GroupByChunkedOperator implements IterativeChunkedAggregation
         initializeNewRowSetPreviousValues(resultTable.getRowSet());
         return registeredWithHelper
                 ? new InputToResultModifiedColumnSetFactory(resultTable,
+                        inputColumnNamesForResults,
                         resultAggregatedColumns.keySet().toArray(String[]::new))
                 : null;
     }
@@ -430,25 +473,30 @@ public final class GroupByChunkedOperator implements IterativeChunkedAggregation
     UnaryOperator<ModifiedColumnSet> makeInputToResultModifiedColumnSetFactory(
             @NotNull final QueryTable resultTable,
             @NotNull final String[] resultColumnNames) {
-        return new InputToResultModifiedColumnSetFactory(resultTable, resultColumnNames);
+        return new InputToResultModifiedColumnSetFactory(resultTable, inputColumnNamesForResults, resultColumnNames);
     }
 
     private class InputToResultModifiedColumnSetFactory implements UnaryOperator<ModifiedColumnSet> {
 
         private final ModifiedColumnSet updateModifiedColumnSet;
         private final ModifiedColumnSet allResultColumns;
+        /** Just the exposed RowSet column, or {@code null} if we don't expose one. */
+        private final ModifiedColumnSet rowSetModifiedColumnSet;
         private final ModifiedColumnSet.Transformer aggregatedColumnsTransformer;
 
         private InputToResultModifiedColumnSetFactory(
                 @NotNull final QueryTable resultTable,
+                @NotNull final String[] inputColumnNames,
                 @NotNull final String[] resultAggregatedColumnNames) {
             updateModifiedColumnSet = new ModifiedColumnSet(resultTable.getModifiedColumnSetForUpdates());
 
             if (exposeRowSetsAs != null) {
                 // resultAggregatedColumnNames may be empty (e.g. when the row set is the only result column)
+                rowSetModifiedColumnSet = resultTable.newModifiedColumnSet(exposeRowSetsAs);
                 allResultColumns = resultTable.newModifiedColumnSet(exposeRowSetsAs);
                 allResultColumns.setAll(resultAggregatedColumnNames);
             } else {
+                rowSetModifiedColumnSet = null;
                 allResultColumns = resultTable.newModifiedColumnSet(resultAggregatedColumnNames);
             }
             aggregatedColumnsTransformer = inputTable.newModifiedColumnSetTransformer(
@@ -464,19 +512,29 @@ public final class GroupByChunkedOperator implements IterativeChunkedAggregation
             }
             if (someKeyHasModifies) {
                 aggregatedColumnsTransformer.clearAndTransform(upstreamModifiedColumnSet, updateModifiedColumnSet);
+                if (someKeyHasShifts) {
+                    // A shift dirties only the exposed RowSet column, but we still owe the upstream modifies.
+                    updateModifiedColumnSet.setAll(rowSetModifiedColumnSet);
+                }
                 return updateModifiedColumnSet;
+            }
+            if (someKeyHasShifts) {
+                // Nothing but a shift: the grouped values are unchanged, only their row keys moved.
+                return rowSetModifiedColumnSet;
             }
             return ModifiedColumnSet.EMPTY;
         }
     }
 
     @Override
-    public void resetForStep(@NotNull final TableUpdate upstream, final int startingDestinationsCount) {
+    public boolean resetForStep(@NotNull final TableUpdate upstream, final int startingDestinationsCount) {
         stepValuesModified = upstream.modified().isNonempty() && upstream.modifiedColumnSet().nonempty()
                 && upstream.modifiedColumnSet().containsAny(aggregationInputsModifiedColumnSet);
         someKeyHasAddsOrRemoves = false;
         someKeyHasModifies = false;
+        someKeyHasShifts = false;
         stepDestinationsModified = new BitmapRandomBuilder(startingDestinationsCount);
+        return false;
     }
 
     @Override
@@ -533,66 +591,80 @@ public final class GroupByChunkedOperator implements IterativeChunkedAggregation
                 return;
             }
 
-            // use the builders to modify the rowsets
-            try (final ResettableWritableObjectChunk<WritableRowSet, Values> rowSetResettableChunk =
-                    ResettableWritableObjectChunk.makeResettableChunk();
-                    final ResettableWritableObjectChunk<RowSetBuilderRandom, Values> addedBuildersResettableChunk =
-                            ResettableWritableObjectChunk.makeResettableChunk();
-                    final ResettableWritableObjectChunk<RowSetBuilderRandom, Values> removedBuildersResettableChunk =
-                            ResettableWritableObjectChunk.makeResettableChunk();
-                    final RowSequence.Iterator destinationsIterator =
-                            stepDestinations.getRowSequenceIterator()) {
-
-                // noinspection unchecked
-                final WritableObjectChunk<WritableRowSet, Values> rowSetBackingChunk =
-                        rowSetResettableChunk.asWritableObjectChunk();
-                // noinspection unchecked
-                final WritableObjectChunk<RowSetBuilderRandom, Values> addedBuildersBackingChunk =
-                        addedBuildersResettableChunk.asWritableObjectChunk();
-                // noinspection unchecked
-                final WritableObjectChunk<RowSetBuilderRandom, Values> removedBuildersBackingChunk =
-                        removedBuildersResettableChunk.asWritableObjectChunk();
-
-                while (destinationsIterator.hasMore()) {
-                    final long firstSliceDestination = destinationsIterator.peekNextKey();
-                    final long firstBackingChunkDestination =
-                            rowSets.resetWritableChunkToBackingStore(rowSetResettableChunk, firstSliceDestination);
-                    addedBuilders.resetWritableChunkToBackingStore(addedBuildersResettableChunk,
-                            firstSliceDestination);
-                    removedBuilders.resetWritableChunkToBackingStore(removedBuildersResettableChunk,
-                            firstSliceDestination);
-
-                    final long lastBackingChunkDestination =
-                            firstBackingChunkDestination + rowSetBackingChunk.size() - 1;
-                    final RowSequence initialDestinationsSlice =
-                            destinationsIterator.getNextRowSequenceThrough(lastBackingChunkDestination);
-
-                    initialDestinationsSlice.forAllRowKeys((final long destination) -> {
-                        final int backingChunkOffset =
-                                Math.toIntExact(destination - firstBackingChunkDestination);
-                        final WritableRowSet workingRowSet = rowSetBackingChunk.get(backingChunkOffset);
-                        if (workingRowSet == null) {
-                            // use the addRowSet as the new rowset
-                            final WritableRowSet addRowSet = nullToEmpty(
-                                    extractAndClearBuilderRandom(addedBuildersBackingChunk, backingChunkOffset));
-                            rowSetBackingChunk.set(backingChunkOffset, live ? addRowSet.toTracking() : addRowSet);
-                        } else {
-                            try (final WritableRowSet addRowSet =
-                                    nullToEmpty(extractAndClearBuilderRandom(addedBuildersBackingChunk,
-                                            backingChunkOffset));
-                                    final WritableRowSet removeRowSet =
-                                            nullToEmpty(extractAndClearBuilderRandom(removedBuildersBackingChunk,
-                                                    backingChunkOffset))) {
-                                workingRowSet.remove(removeRowSet);
-                                workingRowSet.insert(addRowSet);
-                            }
-                        }
-                    });
-                }
-            }
+            updateRowSets(stepDestinations, addOnly);
             stepDestinationsModified = null;
         }
         initializeNewRowSetPreviousValues(newDestinations);
+    }
+
+    /**
+     * Apply each destination's accumulated added and removed rows to its row set, creating the row sets of new
+     * destinations.
+     *
+     * @param stepDestinations the destinations updated in this step
+     * @param onlyAdds whether the added rows were accumulated in sequential builders, with no removed rows
+     */
+    private void updateRowSets(@NotNull final RowSet stepDestinations, final boolean onlyAdds) {
+        try (final ResettableWritableObjectChunk<WritableRowSet, Values> rowSetResettableChunk =
+                ResettableWritableObjectChunk.makeResettableChunk();
+                final ResettableWritableObjectChunk<Object, Values> addedBuildersResettableChunk =
+                        ResettableWritableObjectChunk.makeResettableChunk();
+                final ResettableWritableObjectChunk<RowSetBuilderRandom, Values> removedBuildersResettableChunk =
+                        onlyAdds ? null : ResettableWritableObjectChunk.makeResettableChunk();
+                final RowSequence.Iterator destinationsIterator = stepDestinations.getRowSequenceIterator()) {
+
+            // noinspection unchecked
+            final WritableObjectChunk<WritableRowSet, Values> rowSetBackingChunk =
+                    rowSetResettableChunk.asWritableObjectChunk();
+            // added rows accumulate in sequential builders for an add-only input, and in random builders otherwise
+            // noinspection unchecked
+            final WritableObjectChunk<RowSetBuilderSequential, Values> sequentialAddedBuildersBackingChunk =
+                    onlyAdds ? addedBuildersResettableChunk.asWritableObjectChunk() : null;
+            // noinspection unchecked
+            final WritableObjectChunk<RowSetBuilderRandom, Values> randomAddedBuildersBackingChunk =
+                    onlyAdds ? null : addedBuildersResettableChunk.asWritableObjectChunk();
+            // noinspection unchecked
+            final WritableObjectChunk<RowSetBuilderRandom, Values> removedBuildersBackingChunk =
+                    onlyAdds ? null : removedBuildersResettableChunk.asWritableObjectChunk();
+
+            while (destinationsIterator.hasMore()) {
+                final long firstSliceDestination = destinationsIterator.peekNextKey();
+                final long firstBackingChunkDestination =
+                        rowSets.resetWritableChunkToBackingStore(rowSetResettableChunk, firstSliceDestination);
+                addedBuilders.resetWritableChunkToBackingStore(addedBuildersResettableChunk, firstSliceDestination);
+                if (!onlyAdds) {
+                    removedBuilders.resetWritableChunkToBackingStore(removedBuildersResettableChunk,
+                            firstSliceDestination);
+                }
+
+                final long lastBackingChunkDestination =
+                        firstBackingChunkDestination + rowSetBackingChunk.size() - 1;
+                final RowSequence destinationsSlice =
+                        destinationsIterator.getNextRowSequenceThrough(lastBackingChunkDestination);
+
+                destinationsSlice.forAllRowKeys((final long destination) -> {
+                    final int backingChunkOffset = Math.toIntExact(destination - firstBackingChunkDestination);
+                    final WritableRowSet addRowSet = nullToEmpty(onlyAdds
+                            ? extractAndClearBuilderSequential(sequentialAddedBuildersBackingChunk, backingChunkOffset)
+                            : extractAndClearBuilderRandom(randomAddedBuildersBackingChunk, backingChunkOffset));
+                    final WritableRowSet workingRowSet = rowSetBackingChunk.get(backingChunkOffset);
+                    if (workingRowSet == null) {
+                        // use the addRowSet as the new rowset
+                        rowSetBackingChunk.set(backingChunkOffset, live ? addRowSet.toTracking() : addRowSet);
+                        return;
+                    }
+                    try (final WritableRowSet ignored = addRowSet) {
+                        if (!onlyAdds) {
+                            try (final WritableRowSet removeRowSet = nullToEmpty(
+                                    extractAndClearBuilderRandom(removedBuildersBackingChunk, backingChunkOffset))) {
+                                workingRowSet.remove(removeRowSet);
+                            }
+                        }
+                        workingRowSet.subsume(addRowSet);
+                    }
+                });
+            }
+        }
     }
 
     private void initializeNewRowSetPreviousValues(@NotNull final RowSequence newDestinations) {
@@ -634,5 +706,51 @@ public final class GroupByChunkedOperator implements IterativeChunkedAggregation
 
     boolean getSomeKeyHasModifies() {
         return someKeyHasModifies;
+    }
+
+    @Override
+    public boolean hasModifications(boolean columnsModified) {
+        // Deliberately excludes shifts: a shift relabels row keys without changing the grouped values, and consumers
+        // (e.g. FormulaMultiColumnChunkedOperator) evaluate over the group vectors in destination space, so their
+        // results are unchanged. Only the exposed RowSet column observes a shift.
+        return getSomeKeyHasAddsOrRemoves() || (getSomeKeyHasModifies() && columnsModified);
+    }
+
+    public String getExposedRowSetsAs() {
+        return exposeRowSetsAs;
+    }
+
+    public MatchPair[] getAggregatedColumnPairs() {
+        return aggregatedColumnPairs;
+    }
+
+    public List<String> getHiddenResults() {
+        return hiddenResults;
+    }
+
+    private class ResultExtractor extends GroupByResultExtractor {
+        private ResultExtractor(Map<String, ? extends ColumnSource<?>> resultColumns, String[] inputColumnNames) {
+            super(resultColumns, inputColumnNames);
+        }
+
+        @Override
+        public UnaryOperator<ModifiedColumnSet> initializeRefreshing(@NotNull QueryTable resultTable,
+                @NotNull LivenessReferent aggregationUpdateListener) {
+            return new InputToResultModifiedColumnSetFactory(resultTable,
+                    inputColumnNames,
+                    resultColumns.keySet().toArray(String[]::new));
+        }
+    }
+
+    @NotNull
+    public IterativeChunkedAggregationOperator resultExtractor(List<Pair> resultPairs) {
+        final List<String> inputColumnNamesList = new ArrayList<>(resultPairs.size());
+        final Map<String, ColumnSource<?>> resultColumns = new LinkedHashMap<>(resultPairs.size());
+        for (final Pair pair : resultPairs) {
+            final String inputName = pair.input().name();
+            inputColumnNamesList.add(inputName);
+            resultColumns.put(pair.output().name(), inputAggregatedColumns.get(inputName));
+        }
+        return new ResultExtractor(resultColumns, inputColumnNamesList.toArray(String[]::new));
     }
 }

@@ -10,6 +10,7 @@ dependencies {
     testImplementation libs.assertj
     testImplementation platform(libs.junit.bom)
     testImplementation libs.junit.jupiter
+    testRuntimeOnly libs.junit.platform.launcher
 
     runtimeOnly project(':log-to-slf4j')
     runtimeOnly libs.logback.classic
@@ -17,6 +18,16 @@ dependencies {
 
 test {
     useJUnitPlatform()
+}
+
+// Expose the installed distribution to :java-client-integration-tests
+configurations {
+    examplesInstall
+}
+artifacts {
+    examplesInstall(tasks.installDist.destinationDir) {
+        builtBy tasks.installDist
+    }
 }
 
 startScripts.enabled = false
@@ -37,7 +48,10 @@ def createApplication = { String name, String mainClass ->
 application.applicationDistribution.into('bin') {
     from(createApplication('subscribe-table', 'io.deephaven.client.examples.SubscribeTable'))
     from(createApplication('snapshot-table', 'io.deephaven.client.examples.SnapshotTable'))
-    fileMode = 0755
+    filePermissions {
+        unix('0755')
+    }
 }
 
 apply plugin: 'io.deephaven.java-open-nio'
+apply plugin: 'io.deephaven.java-netty-unsafe'

@@ -1,15 +1,18 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.plot;
 
-import io.deephaven.base.testing.BaseArrayTestCase;
+import org.junit.Test;
+
+import static org.junit.Assert.*;
 
 /**
  * Test AxesLocation.
  */
-public class TestAxesLocation extends BaseArrayTestCase {
+public class TestAxesLocation {
 
+    @Test
     public void testLocation() {
         final BaseFigureImpl fig1 = new BaseFigureImpl(3, 2);
         final ChartImpl c11 = fig1.newChart(2, 1);

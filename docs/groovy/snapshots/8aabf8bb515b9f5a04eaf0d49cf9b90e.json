@@ -1,0 +1,1 @@
+{"file":"reference/engine/LivenessScope.md","objects":{"tableFromFunc":{"type":"Table","data":{"columns":[{"name":"X","type":"int"},{"name":"Y","type":"double"}],"rows":[[{"value":"7"},{"value":"6.8065"}],[{"value":"4"},{"value":"20.9346"}],[{"value":"2"},{"value":"-1.6090"}],[{"value":"8"},{"value":"18.2442"}],[{"value":"9"},{"value":"-27.3190"}]]}}}}

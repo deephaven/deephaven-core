@@ -1,20 +1,21 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.hierarchical;
 
-import io.deephaven.api.ColumnName;
-import io.deephaven.api.SortColumn;
-import io.deephaven.api.Strings;
+import io.deephaven.api.*;
 import io.deephaven.api.agg.Aggregation;
 import io.deephaven.api.agg.AggregationDescriptions;
 import io.deephaven.api.agg.AggregationPairs;
 import io.deephaven.api.filter.Filter;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.base.verify.Require;
+import io.deephaven.chunk.Chunk;
+import io.deephaven.chunk.WritableLongChunk;
 import io.deephaven.chunk.attributes.Values;
+import io.deephaven.engine.rowset.chunkattributes.RowKeys;
 import io.deephaven.engine.rowset.RowSet;
-import io.deephaven.engine.rowset.RowSetFactory;
+import io.deephaven.engine.rowset.TrackingRowSet;
 import io.deephaven.engine.table.*;
 import io.deephaven.engine.table.hierarchical.RollupTable;
 import io.deephaven.engine.table.impl.BaseTable.CopyAttributeOperation;
@@ -28,6 +29,9 @@ import io.deephaven.engine.table.impl.select.SelectColumn;
 import io.deephaven.engine.table.impl.select.WhereFilter;
 import io.deephaven.engine.table.impl.sources.NullValueColumnSource;
 import io.deephaven.engine.table.impl.util.RowRedirection;
+import io.deephaven.engine.util.TableTools;
+import io.deephaven.util.annotations.InternalUseOnly;
+import io.deephaven.util.annotations.VisibleForTesting;
 import io.deephaven.util.type.TypeUtils;
 import org.apache.commons.lang3.mutable.MutableObject;
 import org.jetbrains.annotations.NotNull;
@@ -39,10 +43,10 @@ import java.util.function.LongUnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-import static io.deephaven.api.ColumnName.names;
 import static io.deephaven.engine.rowset.RowSequence.NULL_ROW_KEY;
 import static io.deephaven.engine.table.impl.AbsoluteSortColumnConventions.*;
 import static io.deephaven.engine.table.impl.BaseTable.shouldCopyAttribute;
+import static io.deephaven.engine.table.impl.by.AggregationProcessor.EXPOSED_GROUP_ROW_SETS;
 import static io.deephaven.engine.table.impl.by.AggregationProcessor.getRowLookup;
 import static io.deephaven.engine.table.impl.by.AggregationRowLookup.DEFAULT_UNKNOWN_ROW;
 import static io.deephaven.engine.table.impl.by.AggregationRowLookup.EMPTY_KEY;
@@ -112,6 +116,7 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
         super(initialAttributes, source, levelTables[0]);
 
         this.aggregations = aggregations;
+
         this.includesConstituents = includesConstituents;
         this.groupByColumns = groupByColumns;
 
@@ -187,9 +192,7 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
                 groupByColumnDefinitions.stream())
                 .collect(Collectors.toList());
         final TableDefinition keyTableDefinition = TableDefinition.of(keyTableColumnDefinitions);
-        // noinspection resource
-        return new QueryTable(keyTableDefinition, RowSetFactory.empty().toTracking(),
-                NullValueColumnSource.createColumnSourceMap(keyTableDefinition), null, null);
+        return TableTools.newTable(keyTableDefinition);
     }
 
     @Override
@@ -240,30 +243,71 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
                 .collect(Collectors.toList());
     }
 
+    /**
+     * @return the row lookup of this rollup's base level
+     */
+    @VisibleForTesting
+    public AggregationRowLookup baseLevelRowLookup() {
+        return levelRowLookups[numLevels - 1];
+    }
+
     @Override
     public RollupTable withFilter(@NotNull final Filter filter) {
         final WhereFilter[] filters = WhereFilter.fromInternal(filter);
         if (filters.length == 0) {
             return noopResult();
         }
-        final WhereFilter[] whereFilters = initializeAndValidateFilters(source, groupByColumns, Arrays.asList(filters),
+        final WhereFilter[] whereFilters = initializeAndValidateFilters(source, aggregations, Arrays.asList(filters),
                 IllegalArgumentException::new);
+
+        List<String> groupByColNames = groupByColumns.stream().map(ColumnName::name).collect(Collectors.toList());
+        final boolean onlyGroupBy = Arrays.stream(whereFilters)
+                .allMatch(w -> groupByColNames.containsAll(w.getColumns()));
+        if (!onlyGroupBy) {
+            final Table filteredTable = source.where(Filter.and(whereFilters));
+            return rebase(filteredTable);
+        }
+
         final QueryTable filteredBaseLevel = (QueryTable) levelTables[numLevels - 1].where(Filter.and(whereFilters));
         final AggregationRowLookup baseLevelRowLookup = levelRowLookups[numLevels - 1];
         final RowSet filteredBaseLevelRowSet = filteredBaseLevel.getRowSet();
-        final AggregationRowLookup filteredBaseLevelRowLookup = nodeKey -> {
-            final int unfilteredRowKey = baseLevelRowLookup.get(nodeKey);
-            // NB: Rollup snapshot patterns allow us to safely always use current, here.
-            if (filteredBaseLevelRowSet.find(unfilteredRowKey) >= 0) {
-                return unfilteredRowKey;
+        // NB: Rollup snapshot patterns allow us to safely always use current, here.
+        final AggregationRowLookup filteredBaseLevelRowLookup = new AggregationRowLookup() {
+            @Override
+            public int get(@Nullable final Object nodeKey) {
+                final int unfilteredRowKey = baseLevelRowLookup.get(nodeKey);
+                if (filteredBaseLevelRowSet.find(unfilteredRowKey) >= 0) {
+                    return unfilteredRowKey;
+                }
+                return DEFAULT_UNKNOWN_ROW;
             }
-            return DEFAULT_UNKNOWN_ROW;
+
+            @Override
+            public void get(
+                    @NotNull final Chunk<? extends Values>[] keyChunks,
+                    @NotNull final WritableLongChunk<RowKeys> rowKeys) {
+                baseLevelRowLookup.get(keyChunks, rowKeys);
+                final int size = rowKeys.size();
+                for (int ii = 0; ii < size; ++ii) {
+                    if (filteredBaseLevelRowSet.find(rowKeys.get(ii)) < 0) {
+                        rowKeys.set(ii, DEFAULT_UNKNOWN_ROW);
+                    }
+                }
+            }
+
+            @Override
+            public long lastStateChangeStep() {
+                // Read only under rollup snapshot control. The filtered row set changes with the filtered base level,
+                // which the base level's step does not track.
+                throw new UnsupportedOperationException(
+                        "A filtered rollup's base level lookup is read only under rollup snapshot control");
+            }
         };
         final QueryTable[] levelTables = makeLevelTablesArray(numLevels, filteredBaseLevel);
         final AggregationRowLookup[] levelRowLookups = makeLevelRowLookupsArray(numLevels, filteredBaseLevelRowLookup);
         final ColumnSource<Table>[] levelNodeTableSources = makeLevelNodeTableSourcesArray(
                 numLevels, filteredBaseLevel.getColumnSource(ROLLUP_COLUMN.name(), Table.class));
-        rollupFromBase(levelTables, levelRowLookups, levelNodeTableSources, aggregations, groupByColumns);
+        rollupFromBase(levelTables, levelRowLookups, levelNodeTableSources, aggregations, groupByColumns, source);
 
         final WhereFilter[] newFilters;
         if (rollupKeyFilters == null) {
@@ -280,35 +324,85 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
                 newFilters, availableColumnDefinitions);
     }
 
+    @Override
+    public RollupTable withUpdateView(@NotNull final String... columns) {
+        return withUpdateView(Selectable.from(columns));
+    }
+
+    @Override
+    public RollupTable withUpdateView(Collection<Selectable> columns) {
+        return withNodeOperations(makeNodeOperationsRecorder(NodeType.Aggregated).updateView(columns));
+    }
+
+    /**
+     * The definition that a new update view {@link #makeNodeOperationsRecorder(NodeType) recorded} for {@code nodeType}
+     * is compiled against: the node table before any node operations, plus the update views already recorded. Recorded
+     * formats are applied to a node after its update views, so their columns are not included.
+     *
+     * @param nodeType The node type
+     * @return The definition that a new update view is compiled against
+     */
+    public TableDefinition getUpdateViewInputDefinition(@NotNull final NodeType nodeType) {
+        final RollupNodeOperationsRecorder operations;
+        switch (nodeType) {
+            case Aggregated:
+                operations = aggregatedNodeOperations;
+                break;
+            case Constituent:
+                assertIncludesConstituents();
+                operations = constituentNodeOperations;
+                break;
+            default:
+                return unexpectedNodeType(nodeType);
+        }
+        return operations == null ? getBaseNodeDefinition(nodeType) : operations.getUpdateViewInputDefinition();
+    }
+
+    /**
+     * @return the definition of a node table of {@code nodeType} before any node operations
+     */
+    private TableDefinition getBaseNodeDefinition(@NotNull final NodeType nodeType) {
+        return nodeType == NodeType.Aggregated
+                ? computeAggregatedNodeDefinition(getRoot(), null)
+                : computeConstituentNodeDefinition(source, null);
+    }
+
     /**
      * Initialize and validate the supplied filters for this RollupTable.
      *
      * @param source The rollup {@link #getSource() source}
-     * @param groupByColumns The rollup {@link #getGroupByColumns() group-by columns}
+     * @param aggregations The rollup aggregations}
      * @param filters The filters to initialize and validate
      * @param exceptionFactory A factory for creating exceptions from their messages
      * @return The initialized and validated filters
      */
     public static WhereFilter[] initializeAndValidateFilters(
             @NotNull final Table source,
-            @NotNull final Collection<? extends ColumnName> groupByColumns,
+            @NotNull final Collection<? extends Aggregation> aggregations,
             @NotNull final Collection<? extends Filter> filters,
             @NotNull final Function<String, ? extends RuntimeException> exceptionFactory) {
+
+        final List<String> aggColumns = AggregationPairs.of(aggregations)
+                .map(p -> p.input().name()).collect(Collectors.toList());
+        final List<String> validColumns = source.getColumnSourceMap().keySet().stream()
+                .filter(cn -> !aggColumns.contains(cn)).collect(Collectors.toList());
         final WhereFilter[] whereFilters = WhereFilter.from(filters);
         final QueryCompilerRequestProcessor.BatchProcessor compilationProcessor = QueryCompilerRequestProcessor.batch();
         for (final WhereFilter whereFilter : whereFilters) {
             whereFilter.init(source.getDefinition(), compilationProcessor);
-            final List<String> invalidColumnsUsed = whereFilter.getColumns().stream().map(ColumnName::of)
-                    .filter(cn -> !groupByColumns.contains(cn)).map(ColumnName::name).collect(Collectors.toList());
+            final List<String> invalidColumnsUsed = whereFilter.getColumns().stream()
+                    .filter(cn -> !validColumns.contains(cn)).collect(Collectors.toList());
             if (!invalidColumnsUsed.isEmpty()) {
                 throw exceptionFactory.apply(
-                        "Invalid filter found: " + whereFilter + " may only use group-by columns, which are "
-                                + names(groupByColumns) + ", but has also used " + invalidColumnsUsed);
+                        "Invalid filter found: " + whereFilter + " may only use non-aggregation columns, which are "
+                                + validColumns + ", but has used " + invalidColumnsUsed);
             }
-            final boolean usesArrays = !whereFilter.getColumnArrays().isEmpty();
-            if (usesArrays) {
-                throw exceptionFactory.apply("Invalid filter found: " + whereFilter
-                        + " may not use column arrays, but uses column arrays from " + whereFilter.getColumnArrays());
+            // a filter may apply to the base level, one row per bucket, rather than to the source rows, so the filter
+            // must decide each row from that row alone
+            if (whereFilter.hasCrossRowDependencies()) {
+                throw exceptionFactory.apply("Invalid filter found: " + whereFilter + " cannot use cross-row "
+                        + "dependencies (virtual row variables or column arrays); filter the source table before the "
+                        + "rollup instead");
             }
         }
         compilationProcessor.compile();
@@ -318,7 +412,8 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
 
     @Override
     public RollupNodeOperationsRecorder makeNodeOperationsRecorder(@NotNull final NodeType nodeType) {
-        return new RollupNodeOperationsRecorder(getNodeDefinition(nodeType), nodeType);
+        return new RollupNodeOperationsRecorder(getUpdateViewInputDefinition(nodeType), getNodeDefinition(nodeType),
+                nodeType);
     }
 
     @Override
@@ -334,16 +429,21 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
                 continue;
             }
             final RollupNodeOperationsRecorder recorderTyped = (RollupNodeOperationsRecorder) recorder;
-            if (!recorderTyped.getRecordedFormats().isEmpty()) {
+            if (!recorderTyped.getRecordedFormats().isEmpty() || !recorderTyped.getRecordedUpdateViews().isEmpty()) {
+                // Need to rebuild the available column definitions.
                 newAvailableColumnDefinitions = null;
             }
             switch (recorderTyped.getNodeType()) {
                 case Aggregated:
-                    newAggregatedNodeOperations = accumulateOperations(newAggregatedNodeOperations, recorderTyped);
+                    // Each recorder must be made from a table with this table's node definition; the recorders
+                    // accumulated so far in this call do not change it.
+                    newAggregatedNodeOperations = RollupNodeOperationsRecorder.accumulate(newAggregatedNodeOperations,
+                            recorderTyped, getNodeDefinition(NodeType.Aggregated));
                     break;
                 case Constituent:
                     assertIncludesConstituents();
-                    newConstituentNodeOperations = accumulateOperations(newConstituentNodeOperations, recorderTyped);
+                    newConstituentNodeOperations = RollupNodeOperationsRecorder.accumulate(
+                            newConstituentNodeOperations, recorderTyped, getNodeDefinition(NodeType.Constituent));
                     break;
                 default:
                     return unexpectedNodeType(recorderTyped.getNodeType());
@@ -361,9 +461,17 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
         final RollupNodeOperationsRecorder aggregated =
                 (RollupNodeOperationsRecorder) aggregatedNodeOperationsToTranslate;
         RollupNodeOperationsRecorder constituent = makeNodeOperationsRecorder(NodeType.Constituent);
-        final TableDefinition aggregatedTableDefinition = getNodeDefinition(NodeType.Aggregated);
         final TableDefinition constituentTableDefinition = getNodeDefinition(NodeType.Constituent);
-        constituent = translateFormats(aggregated, constituent, aggregatedTableDefinition, constituentTableDefinition);
+
+        // Update views are applied to a node before formats, so formats are translated against the columns that the
+        // translated update views leave on both node types.
+        final Map<String, ColumnDefinition<?>> aggregatedColumns =
+                new HashMap<>(getNodeDefinition(NodeType.Aggregated).getColumnNameMap());
+        final Map<String, ColumnDefinition<?>> constituentColumns =
+                new HashMap<>(constituentTableDefinition.getColumnNameMap());
+        constituent = translateUpdateViews(aggregated, constituent, aggregatedColumns, constituentColumns);
+        constituent = translateFormats(aggregated, constituent, aggregatedColumns, constituentColumns);
+
         final Map<String, String> aggregatedConstituentPairs = AggregationPairs.of(aggregations)
                 .collect(Collectors.toMap(p -> p.output().name(), p -> p.input().name()));
         final Set<String> groupByColumnNames =
@@ -372,32 +480,108 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
                 constituentTableDefinition, groupByColumnNames, aggregatedConstituentPairs);
     }
 
+    /**
+     * Translate the aggregated update views that evaluate to the same column on constituent nodes. The update views are
+     * checked in order, each against the columns that the update views before it leave on both node types. An update
+     * view is translated when every column it reads is in both and compatible, and the column it defines is not already
+     * a constituent node column. A column whose definitions are not all translated is left off constituent nodes
+     * entirely, along with every update view that reads it, so that a constituent node never has a different value for
+     * an aggregated node column.
+     *
+     * @param aggregated the aggregated node operations to translate
+     * @param constituent the constituent node operations to add the translated update views to
+     * @param aggregatedColumns the aggregated node columns, by name; on return, the columns that the translated update
+     *        views leave, without any column left off constituent nodes
+     * @param constituentColumns the constituent node columns, by name; on return, the columns that the translated
+     *        update views leave, without any column left off constituent nodes
+     * @return the constituent node operations with the translated update views
+     */
+    private static RollupNodeOperationsRecorder translateUpdateViews(
+            @NotNull final RollupNodeOperationsRecorder aggregated,
+            @NotNull final RollupNodeOperationsRecorder constituent,
+            @NotNull final Map<String, ColumnDefinition<?>> aggregatedColumns,
+            @NotNull final Map<String, ColumnDefinition<?>> constituentColumns) {
+        if (aggregated.getRecordedUpdateViews().isEmpty()) {
+            return constituent;
+        }
+        final Map<String, ColumnDefinition<?>> initialAggregatedColumns = new HashMap<>(aggregatedColumns);
+        final Map<String, ColumnDefinition<?>> initialConstituentColumns = new HashMap<>(constituentColumns);
+        final Set<String> untranslatedColumns = new HashSet<>();
+        final List<SelectColumn> constituentViews = new ArrayList<>();
+        boolean untranslatedColumnAdded;
+        do {
+            // Leaving a column off can leave off update views that read it, and so their columns too; repeat until no
+            // more columns are left off.
+            aggregatedColumns.clear();
+            aggregatedColumns.putAll(initialAggregatedColumns);
+            constituentColumns.clear();
+            constituentColumns.putAll(initialConstituentColumns);
+            constituentViews.clear();
+            untranslatedColumnAdded = false;
+            for (final SelectColumn aggregatedView : aggregated.getRecordedUpdateViews()) {
+                final String name = aggregatedView.getName();
+                if (!untranslatedColumns.contains(name)
+                        && !initialConstituentColumns.containsKey(name)
+                        && readsTranslatableColumns(aggregatedView, aggregatedColumns, constituentColumns)) {
+                    final ColumnDefinition<?> result = ColumnDefinition.fromGenericType(
+                            name, aggregatedView.getReturnedType(), aggregatedView.getReturnedComponentType());
+                    aggregatedColumns.put(name, result);
+                    constituentColumns.put(name, result);
+                    constituentViews.add(aggregatedView);
+                } else {
+                    untranslatedColumnAdded |= untranslatedColumns.add(name);
+                    aggregatedColumns.remove(name);
+                    constituentColumns.remove(name);
+                }
+            }
+        } while (untranslatedColumnAdded);
+        if (constituentViews.isEmpty()) {
+            return constituent;
+        }
+        return (RollupNodeOperationsRecorder) constituent.updateView(constituentViews.stream()
+                .map(SelectColumn::copy)
+                .collect(Collectors.toList()));
+    }
+
+    /**
+     * Translate the aggregated formats that read only columns that are in both node types and compatible.
+     *
+     * @param aggregated the aggregated node operations to translate
+     * @param constituent the constituent node operations to add the translated formats to
+     * @param aggregatedColumns the aggregated node columns that formats are applied to, by name
+     * @param constituentColumns the constituent node columns that formats are applied to, by name
+     * @return the constituent node operations with the translated formats
+     */
     private static RollupNodeOperationsRecorder translateFormats(
             @NotNull final RollupNodeOperationsRecorder aggregated,
             @NotNull final RollupNodeOperationsRecorder constituent,
-            @NotNull final TableDefinition aggregatedTableDefinition,
-            @NotNull final TableDefinition constituentTableDefinition) {
+            @NotNull final Map<String, ColumnDefinition<?>> aggregatedColumns,
+            @NotNull final Map<String, ColumnDefinition<?>> constituentColumns) {
         if (aggregated.getRecordedFormats().isEmpty()) {
             return constituent;
         }
         final List<? extends SelectColumn> constituentFormats = aggregated.getRecordedFormats().stream()
-                .filter((final SelectColumn aggregatedFormat) -> Stream
-                        .concat(aggregatedFormat.getColumns().stream(), aggregatedFormat.getColumnArrays().stream())
-                        .allMatch((final String columnName) -> {
-                            final ColumnDefinition<?> constituentColumnDefinition =
-                                    constituentTableDefinition.getColumn(columnName);
-                            if (constituentColumnDefinition == null) {
-                                return false;
-                            }
-                            final ColumnDefinition<?> aggregatedColumnDefinition =
-                                    aggregatedTableDefinition.getColumn(columnName);
-                            return constituentColumnDefinition.isCompatible(aggregatedColumnDefinition);
-                        }))
+                .filter((final SelectColumn aggregatedFormat) -> readsTranslatableColumns(
+                        aggregatedFormat, aggregatedColumns, constituentColumns))
                 .collect(Collectors.toList());
         if (constituentFormats.isEmpty()) {
             return constituent;
         }
         return (RollupNodeOperationsRecorder) constituent.withFormats(constituentFormats.stream());
+    }
+
+    private static boolean readsTranslatableColumns(
+            @NotNull final SelectColumn aggregatedColumn,
+            @NotNull final Map<String, ColumnDefinition<?>> aggregatedColumns,
+            @NotNull final Map<String, ColumnDefinition<?>> constituentColumns) {
+        return Stream.concat(aggregatedColumn.getColumns().stream(), aggregatedColumn.getColumnArrays().stream())
+                .allMatch((final String columnName) -> {
+                    final ColumnDefinition<?> aggregatedColumnDefinition = aggregatedColumns.get(columnName);
+                    final ColumnDefinition<?> constituentColumnDefinition = constituentColumns.get(columnName);
+                    return aggregatedColumnDefinition != null
+                            && constituentColumnDefinition != null
+                            && constituentColumnDefinition.isCompatible(aggregatedColumnDefinition);
+                });
     }
 
     private static RollupNodeOperationsRecorder translateSorts(
@@ -435,7 +619,7 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
                             constituentColumnName = baseColumnNameToAbsoluteName(constituentColumnName);
                         }
                     }
-                    return aggregatedSortColumn.order() == SortColumn.Order.ASCENDING
+                    return aggregatedSortColumn.isAscending()
                             ? SortColumn.asc(ColumnName.of(constituentColumnName))
                             : SortColumn.desc(ColumnName.of(constituentColumnName));
 
@@ -449,12 +633,6 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
         return (RollupNodeOperationsRecorder) constituent.sort(constituentSortColumns);
     }
 
-    private static RollupNodeOperationsRecorder accumulateOperations(
-            @Nullable final RollupNodeOperationsRecorder existing,
-            @NotNull final RollupNodeOperationsRecorder added) {
-        return existing == null ? added : existing.withOperations(added);
-    }
-
     private void assertIncludesConstituents() {
         if (getLeafNodeType() != NodeType.Constituent) {
             throw new IllegalArgumentException("Rollup does not have constituent nodes");
@@ -466,8 +644,9 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
     }
 
     @Override
-    protected RollupTableImpl copy() {
-        return new RollupTableImpl(getAttributes(), source, aggregations, includesConstituents, groupByColumns,
+    protected RollupTableImpl copy(@NotNull final Map<String, Object> attributes) {
+        return new RollupTableImpl(attributes, source, aggregations, includesConstituents,
+                groupByColumns,
                 levelTables, levelRowLookups, levelNodeTableSources,
                 aggregatedNodeDefinition, aggregatedNodeOperations,
                 constituentNodeDefinition, constituentNodeOperations,
@@ -476,16 +655,7 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
 
     @Override
     public RollupTableImpl rebase(@NotNull final Table newSource) {
-        if (!newSource.getDefinition().equals(source.getDefinition())) {
-            if (newSource.getDefinition().equalsIgnoreOrder(source.getDefinition())) {
-                throw new IllegalArgumentException(
-                        "Cannot rebase a RollupTable with a new source definition, column order is not identical");
-            }
-            final String differenceDescription = newSource.getDefinition()
-                    .getDifferenceDescription(source.getDefinition(), "new source", "existing source", ",");
-            throw new IllegalArgumentException(
-                    "Cannot rebase a RollupTable with a new source definition: " + differenceDescription);
-        }
+        checkRebaseDefinition("RollupTable", source, newSource);
 
         final QueryTable newSourceQueryTable;
         if (rollupKeyFilters != null) {
@@ -541,13 +711,52 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
         final AggregationRowLookup[] levelRowLookups = makeLevelRowLookupsArray(numLevels, getRowLookup(baseLevel));
         final ColumnSource<Table>[] levelNodeTableSources = makeLevelNodeTableSourcesArray(
                 numLevels, baseLevel.getColumnSource(ROLLUP_COLUMN.name(), Table.class));
-        rollupFromBase(levelTables, levelRowLookups, levelNodeTableSources, aggregations, groupByColumns);
+        rollupFromBase(levelTables, levelRowLookups, levelNodeTableSources, aggregations, groupByColumns, source);
 
         return new RollupTableImpl(
                 attributes,
                 source, aggregations, includeConstituents, groupByColumns,
                 levelTables, levelRowLookups, levelNodeTableSources, aggregatedNodeDefinition, aggregatedNodeOperations,
                 constituentNodeDefinition, constituentNodeOperations, null, availableColumnDefinitions);
+    }
+
+
+    /**
+     * <p>
+     * Create a RollupTable from internal data structures that have been made outside the rollup code.
+     * </p>
+     *
+     * <p>
+     * Constituents may not be included, and node operations are not provided.
+     * </p>
+     *
+     * <p>
+     * Note: This function is not part of the public Deephaven API, and the semantics are subject to change at any time.
+     * </p>
+     *
+     * @param source the original table being aggregated for this rollup
+     * @param attributes the attributes of the result rollup
+     * @param aggregations the aggregations used to make this rollup
+     * @param groupByColumns the group by columns for this rollup
+     * @param levelTables an array of tables for each level
+     * @param levelRowLookups an array of row lookup structures for each level
+     * @param levelNodeTableSources an array of column sources containing a lower-level table
+     * @return a RollupTable from the provided data structures
+     */
+    @InternalUseOnly
+    public static RollupTable makeFromPartsInternal(
+            @NotNull final QueryTable source,
+            @NotNull final Map<String, Object> attributes,
+            @NotNull final Collection<? extends Aggregation> aggregations,
+            @NotNull final Collection<? extends ColumnName> groupByColumns,
+            @NotNull final QueryTable[] levelTables,
+            @NotNull final AggregationRowLookup[] levelRowLookups,
+            @NotNull final ColumnSource<Table>[] levelNodeTableSources) {
+        return new RollupTableImpl(
+                attributes,
+                source, aggregations, false, groupByColumns,
+                levelTables, levelRowLookups, levelNodeTableSources,
+                null, null, null, null, null, null);
     }
 
     private static QueryTable[] makeLevelTablesArray(
@@ -583,13 +792,15 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
      *        already filled
      * @param aggregations The aggregations
      * @param groupByColumns The group-by columns
+     * @param source the source table for the rollup
      */
     private static void rollupFromBase(
             @NotNull final QueryTable[] levelTables,
             @NotNull final AggregationRowLookup[] levelRowLookups,
             @NotNull final ColumnSource<Table>[] levelNodeTableSources,
             @NotNull final Collection<? extends Aggregation> aggregations,
-            @NotNull final Collection<? extends ColumnName> groupByColumns) {
+            @NotNull final Collection<? extends ColumnName> groupByColumns,
+            @NotNull final QueryTable source) {
         final Deque<ColumnName> columnsToReaggregateBy = new ArrayDeque<>(groupByColumns);
         final Deque<String> nullColumnNames = new ArrayDeque<>(groupByColumns.size());
         int lastLevelIndex = levelTables.length - 1;
@@ -597,11 +808,11 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
         while (!columnsToReaggregateBy.isEmpty()) {
             nullColumnNames.addFirst(columnsToReaggregateBy.removeLast().name());
             final TableDefinition lastLevelDefinition = lastLevel.getDefinition();
-            final Map<String, Class<?>> nullColumns = nullColumnNames.stream().collect(Collectors.toMap(
-                    Function.identity(), ncn -> lastLevelDefinition.getColumn(ncn).getDataType(),
-                    Assert::neverInvoked, LinkedHashMap::new));
+            final List<ColumnDefinition<?>> nullColumns =
+                    nullColumnNames.stream().map(lastLevelDefinition::getColumn).collect(Collectors.toList());
+
             lastLevel = lastLevel.aggNoMemo(
-                    AggregationProcessor.forRollupReaggregated(aggregations, nullColumns, ROLLUP_COLUMN),
+                    AggregationProcessor.forRollupReaggregated(aggregations, nullColumns, ROLLUP_COLUMN, source),
                     false, null, new ArrayList<>(columnsToReaggregateBy));
             --lastLevelIndex;
             levelTables[lastLevelIndex] = lastLevel;
@@ -613,7 +824,8 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
 
     private static Stream<ColumnDefinition<?>> filterRollupInternalColumns(
             @NotNull final Stream<ColumnDefinition<?>> columnDefinitions) {
-        return columnDefinitions.filter(cd -> !cd.getName().endsWith(ROLLUP_COLUMN_SUFFIX));
+        return columnDefinitions.filter(cd -> !cd.getName().endsWith(ROLLUP_COLUMN_SUFFIX)
+                && !cd.getName().equals(EXPOSED_GROUP_ROW_SETS.name()));
     }
 
     @Override
@@ -699,7 +911,20 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
             final long childNodeId,
             @Nullable final Object childNodeKey,
             final boolean usePrev) {
-        return childNodeId == NULL_NODE_ID ? NULL_ROW_KEY : nodeSlot(childNodeId);
+        if (childNodeId == NULL_NODE_ID) {
+            return NULL_ROW_KEY;
+        }
+
+        final int nodeDepth = nodeDepth(childNodeId);
+        final int nodeSlot = nodeSlot(childNodeId);
+
+        final TrackingRowSet rowSet = levelTables[nodeDepth - 1].getRowSet();
+        if ((usePrev ? rowSet.findPrev(nodeSlot) : rowSet.find(nodeSlot)) < 0) {
+            // the aggregation knows about this key, but it does not actually exist in the table
+            return NULL_ROW_KEY;
+        }
+
+        return nodeSlot;
     }
 
     @Override
@@ -767,7 +992,8 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
 
     @Override
     Table applyNodeFormatsAndFilters(final long nodeId, @NotNull final Table nodeBaseTable) {
-        return BaseNodeOperationsRecorder.applyFormats(nodeOperations(nodeId), nodeBaseTable);
+        Table result = RollupNodeOperationsRecorder.applyUpdateViews(nodeOperations(nodeId), nodeBaseTable);
+        return BaseNodeOperationsRecorder.applyFormats(nodeOperations(nodeId), result);
         // NB: There is no node-level filtering for rollups
     }
 
@@ -824,12 +1050,12 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
                         aggregatedNodeDefinition.getColumns().get(ci - FIRST_AGGREGATED_COLUMN_INDEX);
                 result[ci] = isBaseLevel
                         ? NullValueColumnSource.getInstance(cd.getDataType(), cd.getComponentType())
-                        : maybeConvertToPrimitive(nodeSortedTable.getColumnSource(cd.getName(), cd.getDataType()));
+                        : maybeConvertToPrimitive(nodeSortedTable.getColumnSource(cd));
             } else {
                 final ColumnDefinition<?> cd =
                         constituentNodeDefinition.getColumns().get(ci - firstConstituentColumnIndex);
                 result[ci] = isBaseLevel
-                        ? maybeConvertToPrimitive(nodeSortedTable.getColumnSource(cd.getName(), cd.getDataType()))
+                        ? maybeConvertToPrimitive(nodeSortedTable.getColumnSource(cd))
                         : NullValueColumnSource.getInstance(cd.getDataType(), cd.getComponentType());
             }
         }

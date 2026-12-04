@@ -1,18 +1,20 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl;
 
 import io.deephaven.UncheckedDeephavenException;
+import io.deephaven.api.ColumnName;
 import io.deephaven.api.Selectable;
+import io.deephaven.api.SortColumn;
 import io.deephaven.api.agg.spec.AggSpec;
 import io.deephaven.api.filter.Filter;
 import io.deephaven.api.snapshot.SnapshotWhenOptions.Flag;
+import io.deephaven.auth.AuthContext;
 import io.deephaven.base.FileUtils;
-import io.deephaven.base.Pair;
 import io.deephaven.base.log.LogOutput;
-import io.deephaven.base.verify.AssertionFailure;
 import io.deephaven.chunk.Chunk;
+import io.deephaven.chunk.WritableChunk;
 import io.deephaven.chunk.attributes.Values;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.context.QueryScope;
@@ -24,16 +26,27 @@ import io.deephaven.engine.table.*;
 import io.deephaven.engine.table.impl.indexer.DataIndexer;
 import io.deephaven.engine.table.impl.remote.ConstructSnapshot;
 import io.deephaven.engine.table.impl.select.*;
-import io.deephaven.engine.table.impl.select.MatchFilter.CaseSensitivity;
-import io.deephaven.engine.table.impl.select.MatchFilter.MatchType;
+import io.deephaven.engine.table.impl.sources.BooleanSparseArraySource;
+import io.deephaven.engine.table.impl.sources.ConvertibleTimeSource;
+import io.deephaven.engine.table.impl.sources.DelegatingColumnSource;
+import io.deephaven.engine.table.impl.sources.IntegerArraySource;
+import io.deephaven.engine.table.impl.sources.LongArraySource;
+import io.deephaven.engine.table.impl.sources.RedirectedColumnSource;
+import io.deephaven.engine.table.impl.sources.InstantSparseArraySource;
 import io.deephaven.engine.table.impl.sources.LongAsInstantColumnSource;
+import io.deephaven.engine.table.impl.sources.LongSparseArraySource;
+import io.deephaven.engine.table.impl.sources.ObjectSparseArraySource;
+import io.deephaven.engine.table.impl.sources.ReinterpretUtils;
+import io.deephaven.engine.table.impl.sources.ZonedDateTimeSparseArraySource;
 import io.deephaven.engine.table.impl.sources.NullValueColumnSource;
 import io.deephaven.engine.table.impl.util.BarrageMessage;
 import io.deephaven.engine.table.impl.util.ColumnHolder;
+import io.deephaven.engine.table.impl.util.LongColumnSourceRowRedirection;
+import io.deephaven.engine.table.impl.util.RowRedirection;
+import io.deephaven.engine.table.impl.util.UpdateCoalescer;
 import io.deephaven.engine.table.vectors.ColumnVectors;
 import io.deephaven.engine.testutil.*;
 import io.deephaven.engine.testutil.generator.*;
-import io.deephaven.engine.testutil.testcase.RefreshingTableTestCase;
 import io.deephaven.engine.updategraph.LogicalClock;
 import io.deephaven.engine.updategraph.UpdateGraph;
 import io.deephaven.engine.updategraph.UpdateGraphLock;
@@ -48,31 +61,34 @@ import io.deephaven.util.SafeCloseable;
 import io.deephaven.util.locks.AwareFunctionalLock;
 import io.deephaven.util.type.ArrayTypeUtils;
 import io.deephaven.vector.*;
-import junit.framework.TestCase;
 import org.apache.commons.lang3.mutable.MutableObject;
 import org.apache.groovy.util.Maps;
 import org.jetbrains.annotations.NotNull;
 import org.junit.Assert;
+import org.junit.Test;
 import org.junit.experimental.categories.Category;
 
 import java.io.File;
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.nio.file.Files;
 import java.text.ParseException;
-import java.text.SimpleDateFormat;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.*;
+import java.util.stream.IntStream;
 import java.util.stream.LongStream;
 
 import static io.deephaven.api.agg.Aggregation.*;
-import static io.deephaven.engine.table.impl.SnapshotTestUtils.verifySnapshotBarrageMessage;
 import static io.deephaven.engine.testutil.TstUtils.*;
 import static io.deephaven.engine.util.TableTools.*;
-import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.*;
 
 /**
  * Test of QueryTable functionality.
@@ -86,27 +102,7 @@ import static org.junit.Assert.assertArrayEquals;
 @Category(OutOfBandTest.class)
 public class QueryTableTest extends QueryTableTestBase {
 
-    public void testUngroupWithNullSecondColumn() {
-        final QueryTable qt = testRefreshingTable(
-                col("C1", new int[] {1, 2, 3}, new int[0], null),
-                col("C2", new int[] {3, 2, 1}, new int[0], null));
-
-        final Table ug = qt.ungroup(false, "C1", "C2");
-        setExpectError(false);
-        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
-        updateGraph.runWithinUnitTestCycle(() -> {
-            final RowSet mods = i(0, 2);
-            addToTable(qt, mods,
-                    col("C1", null, new int[] {4, 5, 6}),
-                    col("C2", null, new int[] {6, 5, 4}));
-            qt.notifyListeners(i(), i(), mods);
-        });
-        final QueryTable expected = testTable(
-                col("C1", 4, 5, 6),
-                col("C2", 6, 5, 4));
-        assertTableEquals(expected, ug);
-    }
-
+    @Test
     public void testStupidCast() {
         QueryTable table = testRefreshingTable(i(2, 4, 6).toTracking());
         // noinspection UnusedAssignment
@@ -116,6 +112,7 @@ public class QueryTableTest extends QueryTableTestBase {
     /**
      * Test Table.validate() on a few positive and negative cases
      */
+    @Test
     public void testFormulaValidation() {
         final String[][] positives = new String[][] {
                 new String[] {"X = 12"},
@@ -136,7 +133,7 @@ public class QueryTableTest extends QueryTableTestBase {
         for (String[] columns : negatives) {
             try {
                 ((QueryTable) TableTools.emptyTable(10)).validateSelect(SelectColumn.from(Selectable.from(columns)));
-                TestCase.fail("validation should have failed for: " + Arrays.toString(columns));
+                fail("validation should have failed for: " + Arrays.toString(columns));
             } catch (FormulaCompilationException fce) {
                 // Expected.
             }
@@ -147,6 +144,7 @@ public class QueryTableTest extends QueryTableTestBase {
      * Test that the formula can see the internal variable that DateTimeUtils introduces here. (Prior to IDS-6532 this
      * threw an exception).
      */
+    @Test
     public void testIds6532() {
         final Table empty = emptyTable(5);
         final SelectColumn sc = SelectColumnFactory.getExpression("Result = '2020-03-15T09:45:00.000000000 UTC'");
@@ -174,6 +172,7 @@ public class QueryTableTest extends QueryTableTestBase {
      * interposed between initDefs() and, thanks to formula caching, the second compilation uses the cached Formula
      * object from the first compilation and doesn't actually invoke the compiler again.
      */
+    @Test
     public void testIds6532_part2() {
         final Table empty = emptyTable(5);
         final SelectColumn sc = SelectColumnFactory.getExpression("Result = '2020-03-15T09:45:00.000000000 UTC'");
@@ -186,6 +185,7 @@ public class QueryTableTest extends QueryTableTestBase {
      * internal variable called "__chunkPos". Prior to the change that fixed this, a formula compilation error can
      * happen if the customer names their column "Pos".
      */
+    @Test
     public void testIds6614() {
         final Table empty = emptyTable(5);
         final Table table1 = empty.select("Pos = 1");
@@ -199,6 +199,7 @@ public class QueryTableTest extends QueryTableTestBase {
      * different RowSet, and then the assertion would fail at AbstractFormulaColumn.java:86. The simple fix is that
      * validateSelect() should copy its select columns before using them and then throw away the copies.
      */
+    @Test
     public void testIds6760() {
         final Table t = emptyTable(10).select("II = ii").where("II > 5");
         final SelectColumn sc = SelectColumnFactory.getExpression("XX = II + 1000");
@@ -206,6 +207,7 @@ public class QueryTableTest extends QueryTableTestBase {
         t.select(List.of(sc));
     }
 
+    @Test
     public void testIds1822() {
         // formula column preserving types
         final Table t = emptyTable(5).select("I=i", "X=i=0?null:42");
@@ -233,6 +235,7 @@ public class QueryTableTest extends QueryTableTestBase {
         assertTableEquals(v3, v4);
     }
 
+    @Test
     public void testViewIncremental() {
         final Random random = new Random(0);
         final ColumnInfo<?, ?>[] columnInfo;
@@ -294,6 +297,7 @@ public class QueryTableTest extends QueryTableTestBase {
         }
     }
 
+    @Test
     public void testView() {
         QueryScope.addParam("indexMinEdge", 2.0);
         QueryScope.addParam("IsIndex", true);
@@ -383,7 +387,6 @@ public class QueryTableTest extends QueryTableTestBase {
         assertEquals(modified, i());
         assertEquals(removed, i());
 
-
         updateGraph.runWithinUnitTestCycle(() -> {
             addToTable(table3, i(7, 9), col("x", 3, 10), col("y", 'e', 'd'));
             table3.notifyListeners(i(), i(), i(7, 9));
@@ -408,7 +411,6 @@ public class QueryTableTest extends QueryTableTestBase {
         assertEquals(removed, i(2, 6, 7));
         assertEquals(modified, i());
 
-
         updateGraph.runWithinUnitTestCycle(() -> {
             removeRows(table3, i(9));
             addToTable(table3, i(2, 4, 6), col("x", 1, 22, 3), col("y", 'a', 'x', 'c'));
@@ -423,6 +425,7 @@ public class QueryTableTest extends QueryTableTestBase {
         assertEquals(modified, i(4));
     }
 
+    @Test
     public void testView1() {
         final Table t = testRefreshingTable(col("x", true, false, true));
         final Table t1 = t.select("y=x && true");
@@ -475,6 +478,7 @@ public class QueryTableTest extends QueryTableTestBase {
         assertArrayEquals(new int[] {-1, 1, 3}, ColumnVectors.ofInt(table, "t").toArray());
     }
 
+    @Test
     public void testReinterpret() {
         final Table source = emptyTable(5).select("dt = epochNanosToInstant(ii)", "n = ii");
         final Table result = source.updateView(List.of(
@@ -489,6 +493,7 @@ public class QueryTableTest extends QueryTableTestBase {
         assertTableEquals(sortedResult, sortedSource);
     }
 
+    @Test
     public void testStaticSelectIntermediateColumn() {
         final Table et = emptyTable(3);
         final Table result = et.select("A = i").join(et).select("B = A", "C = A + B");
@@ -502,6 +507,7 @@ public class QueryTableTest extends QueryTableTestBase {
         assertTableEquals(expected, result);
     }
 
+    @Test
     public void testDropColumns() {
         final List<String> colNames = Arrays.asList("String", "Int", "Double");
         final List<ColumnSource<?>> colSources =
@@ -592,6 +598,7 @@ public class QueryTableTest extends QueryTableTestBase {
         }
     }
 
+    @Test
     public void testRenameColumns() {
         final Table table = newTable(3,
                 Arrays.asList("String", "Int", "Double"),
@@ -713,6 +720,7 @@ public class QueryTableTest extends QueryTableTestBase {
         Assert.assertEquals(swapped.getColumnSource("Int").getType(), double.class);
     }
 
+    @Test
     public void testRenameColumnsIncremental() {
         final Random random = new Random(0);
 
@@ -739,6 +747,137 @@ public class QueryTableTest extends QueryTableTestBase {
         }
     }
 
+    @Test
+    public void testRenameColumnCollision() {
+        // Create a test table with a String column and an array column
+        final Table testTable = TableTools.newTable(
+                TableTools.stringCol("ColumnA", "A", "B", "C"),
+                TableTools.intCol("ColumnB", 1, 2, 3),
+                TableTools.longCol("ColumnC", 10L, 20L, 30L));
+
+        Table result;
+
+        // Dummy with no renames
+        result = testTable.renameColumns();
+        assertEquals(3, result.numColumns());
+        // Verify column names and datatypes
+        assertEquals(String.class, result.getColumnSource("ColumnA").getType());
+        assertEquals(int.class, result.getColumnSource("ColumnB").getType());
+        assertEquals(long.class, result.getColumnSource("ColumnC").getType());
+
+        result = testTable.renameColumns("ColumnA=ColumnB");
+        assertEquals(2, result.numColumns());
+        // Verify column names and datatypes
+        assertEquals(int.class, result.getColumnSource("ColumnA").getType());
+        assertEquals(long.class, result.getColumnSource("ColumnC").getType());
+
+        result = testTable.where("ColumnA=`A`").renameColumns("ColumnA=ColumnB");
+        assertEquals(2, result.numColumns());
+        // Verify column names and datatypes
+        assertEquals(int.class, result.getColumnSource("ColumnA").getType());
+        assertEquals(long.class, result.getColumnSource("ColumnC").getType());
+
+        result = testTable.renameColumns("ColumnX=ColumnA", "ColumnA=ColumnB");
+        assertEquals(3, result.numColumns());
+        // Verify column names and datatypes
+        assertEquals(String.class, result.getColumnSource("ColumnX").getType());
+        assertEquals(int.class, result.getColumnSource("ColumnA").getType());
+        assertEquals(long.class, result.getColumnSource("ColumnC").getType());
+
+        result = testTable.renameColumns("ColumnC=ColumnC", "ColumnA=ColumnB");
+        assertEquals(2, result.numColumns());
+        // Verify column names and datatypes
+        assertEquals(int.class, result.getColumnSource("ColumnA").getType());
+        assertEquals(long.class, result.getColumnSource("ColumnC").getType());
+
+        // Repeat with refreshing
+        testTable.setRefreshing(true);
+
+        result = testTable.renameColumns("ColumnA=ColumnB");
+        assertEquals(2, result.numColumns());
+        // Verify column names and datatypes
+        assertEquals(int.class, result.getColumnSource("ColumnA").getType());
+        assertEquals(long.class, result.getColumnSource("ColumnC").getType());
+
+        result = testTable.where("ColumnA=`A`").renameColumns("ColumnA=ColumnB");
+        assertEquals(2, result.numColumns());
+        // Verify column names and datatypes
+        assertEquals(int.class, result.getColumnSource("ColumnA").getType());
+        assertEquals(long.class, result.getColumnSource("ColumnC").getType());
+
+        result = testTable.renameColumns("ColumnX=ColumnA", "ColumnA=ColumnB");
+        assertEquals(3, result.numColumns());
+        // Verify column names and datatypes
+        assertEquals(String.class, result.getColumnSource("ColumnX").getType());
+        assertEquals(int.class, result.getColumnSource("ColumnA").getType());
+        assertEquals(long.class, result.getColumnSource("ColumnC").getType());
+
+        result = testTable.renameColumns("ColumnC=ColumnC", "ColumnA=ColumnB");
+        assertEquals(2, result.numColumns());
+        // Verify column names and datatypes
+        assertEquals(int.class, result.getColumnSource("ColumnA").getType());
+        assertEquals(long.class, result.getColumnSource("ColumnC").getType());
+    }
+
+    @Test
+    public void testRenameColumnExceptions() {
+        // Create a test table with a String column and an array column
+        final Table testTable = TableTools.newTable(
+                TableTools.stringCol("ColumnA", "A", "B", "C"),
+                TableTools.intCol("ColumnB", 1, 2, 3),
+                TableTools.intCol("ColumnC", 10, 20, 30));
+
+        Exception e;
+
+        // Column not found.
+        e = Assert.assertThrows(IllegalArgumentException.class, () -> {
+            testTable.renameColumns("ColumnX=ColumnY");
+        });
+        assertTrue(e.getMessage().contains("Column(s) not found: ColumnY"));
+
+        // Duplicate source.
+        e = Assert.assertThrows(IllegalArgumentException.class, () -> {
+            testTable.renameColumns("ColumnX=ColumnA", "ColumnY=ColumnA");
+        });
+        assertTrue(e.getMessage().contains("Duplicate source column(s): ColumnA"));
+
+        // Duplicate destination.
+        e = Assert.assertThrows(IllegalArgumentException.class, () -> {
+            testTable.renameColumns("ColumnX=ColumnA", "ColumnX=ColumnB");
+        });
+        assertTrue(e.getMessage().contains("Duplicate destination column(s): ColumnX"));
+
+        // Multiple errors: Not Found + Duplicate source
+        e = Assert.assertThrows(IllegalArgumentException.class, () -> {
+            testTable.renameColumns("ColumnX=ColumnA", "ColumnY=ColumnA", "ColumnZ=ColumnQ");
+        });
+        assertTrue(e.getMessage().contains("Column(s) not found: ColumnQ"));
+        assertTrue(e.getMessage().contains("Duplicate source column(s): ColumnA"));
+
+        // Multiple errors: Not Found + Duplicate destination
+        e = Assert.assertThrows(IllegalArgumentException.class, () -> {
+            testTable.renameColumns("ColumnX=ColumnA", "ColumnX=ColumnB", "ColumnZ=ColumnQ");
+        });
+        assertTrue(e.getMessage().contains("Column(s) not found: ColumnQ"));
+        assertTrue(e.getMessage().contains("Duplicate destination column(s): ColumnX"));
+
+        // Multiple errors: Duplicate source + Duplicate destination
+        e = Assert.assertThrows(IllegalArgumentException.class, () -> {
+            testTable.renameColumns("ColumnX=ColumnA", "ColumnX=ColumnB", "ColumnY=ColumnA");
+        });
+        assertTrue(e.getMessage().contains("Duplicate source column(s): ColumnA"));
+        assertTrue(e.getMessage().contains("Duplicate destination column(s): ColumnX"));
+
+        // Multiple errors: Not Found + Duplicate source + Duplicate destination
+        e = Assert.assertThrows(IllegalArgumentException.class, () -> {
+            testTable.renameColumns("ColumnX=ColumnA", "ColumnX=ColumnB", "ColumnY=ColumnA", "ColumnZ=ColumnQ");
+        });
+        assertTrue(e.getMessage().contains("Column(s) not found: ColumnQ"));
+        assertTrue(e.getMessage().contains("Duplicate source column(s): ColumnA"));
+        assertTrue(e.getMessage().contains("Duplicate destination column(s): ColumnX"));
+    }
+
+    @Test
     public void testMoveColumnsUp() {
         final Table table = emptyTable(1).update("A = 1", "B = 2", "C = 3", "D = 4", "E = 5");
 
@@ -783,6 +922,7 @@ public class QueryTableTest extends QueryTableTestBase {
                 table.moveColumnsUp("B = A", "A = B"));
     }
 
+    @Test
     public void testMoveColumnsDown() {
         final Table table = emptyTable(1).update("A = 1", "B = 2", "C = 3", "D = 4", "E = 5");
 
@@ -827,6 +967,7 @@ public class QueryTableTest extends QueryTableTestBase {
                 table.moveColumnsDown("B = A", "A = B"));
     }
 
+    @Test
     public void testMoveColumns() {
         final Table table = emptyTable(1).update("A = 1", "B = 2", "C = 3", "D = 4", "E = 5");
 
@@ -896,7 +1037,6 @@ public class QueryTableTest extends QueryTableTestBase {
             table.moveColumns(2, "O = A", "O = B");
         });
 
-
         assertTableEquals(
                 emptyTable(1).update("A = 1", "D = 4", "B = 3", "E = 5"),
                 table.moveColumns(2, "B = C"));
@@ -906,29 +1046,31 @@ public class QueryTableTest extends QueryTableTestBase {
         assertTableEquals(
                 emptyTable(1).update("C = 3", "D = 4", "B = 1", "A = 2", "E = 5"),
                 table.moveColumns(2, "B = A", "A = B"));
+
+        // Original `C = 3` column missing after move and rename
+        assertTableEquals(
+                emptyTable(1).update("E = 5", "C = 4", "B = 1", "A = 2"),
+                table.moveColumns(1, "C = D", "B = A", "A = B"));
+
+        // Original `A = 1` column missing after move and rename
+        assertTableEquals(
+                emptyTable(1).update("E = 5", "C = 4", "B = 3", "A = 2"),
+                table.moveColumns(1, "C = D", "B = C", "A = B"));
+
+        // Original `B = 2` column missing after move and rename
+        assertTableEquals(
+                emptyTable(1).update("C = 4", "B = 3", "A = 1", "E = 5"),
+                table.moveColumns(0, "C = D", "B = C"));
     }
 
     public static WhereFilter stringContainsFilter(
-            String columnName,
-            String... values) {
-        return stringContainsFilter(MatchType.Regular, columnName, values);
+            @NotNull final MatchOptions matchOptions,
+            @NotNull final String columnName,
+            final String... values) {
+        return WhereFilterFactory.stringContainsFilter(matchOptions, columnName, true, false, values);
     }
 
-    public static WhereFilter stringContainsFilter(
-            MatchType matchType,
-            String columnName,
-            String... values) {
-        return stringContainsFilter(CaseSensitivity.MatchCase, matchType, columnName, values);
-    }
-
-    public static WhereFilter stringContainsFilter(
-            CaseSensitivity sensitivity,
-            MatchType matchType,
-            @NotNull String columnName,
-            String... values) {
-        return WhereFilterFactory.stringContainsFilter(sensitivity, matchType, columnName, true, false, values);
-    }
-
+    @Test
     public void testStringContainsFilter() {
         Function<String, WhereFilter> filter = ConditionFilter::createConditionFilter;
         final Random random = new Random(0);
@@ -943,20 +1085,20 @@ public class QueryTableTest extends QueryTableTestBase {
         final EvalNuggetInterface[] en = new EvalNuggetInterface[] {
                 new TableComparator(
                         table.where(filter.apply("S1.contains(`aab`)")),
-                        table.where(stringContainsFilter("S1", "aab"))),
+                        table.where(stringContainsFilter(MatchOptions.REGULAR, "S1", "aab"))),
                 new TableComparator(
                         table.where(filter.apply("S2.contains(`m`)")),
-                        table.where(stringContainsFilter("S2", "m"))),
+                        table.where(stringContainsFilter(MatchOptions.REGULAR, "S2", "m"))),
                 new TableComparator(
                         table.where(filter.apply("!S2.contains(`ma`)")),
-                        table.where(stringContainsFilter(MatchFilter.MatchType.Inverted, "S2", "ma"))),
+                        table.where(stringContainsFilter(MatchOptions.INVERTED, "S2", "ma"))),
                 new TableComparator(
                         table.where(filter.apply("S2.toLowerCase().contains(`ma`)")),
-                        table.where(stringContainsFilter(MatchFilter.CaseSensitivity.IgnoreCase,
-                                MatchFilter.MatchType.Regular, "S2", "mA"))),
+                        table.where(stringContainsFilter(MatchOptions.builder().caseInsensitive(true).build(),
+                                "S2", "mA"))),
                 new TableComparator(
                         table.where(filter.apply("S2.contains(`mA`)")),
-                        table.where(stringContainsFilter("S2", "mA"))),
+                        table.where(stringContainsFilter(MatchOptions.REGULAR, "S2", "mA"))),
         };
 
         for (int i = 0; i < 500; i++) {
@@ -964,6 +1106,7 @@ public class QueryTableTest extends QueryTableTestBase {
         }
     }
 
+    @Test
     public void testIndexRetentionThroughGC() {
         final Table childTable;
 
@@ -1001,6 +1144,7 @@ public class QueryTableTest extends QueryTableTestBase {
         Assert.assertFalse(DataIndexer.hasDataIndex(childTable, "S2"));
     }
 
+    @Test
     public void testStringMatchFilterIndexed() {
         // MatchFilters (currently) only use indexes on initial creation but this incremental test will recreate
         // index-enabled match filtered tables and compare them against incremental non-indexed filtered tables.
@@ -1034,6 +1178,7 @@ public class QueryTableTest extends QueryTableTestBase {
         }
     }
 
+    @Test
     public void testDoubleRangeFilterSimple() {
         final Table t = TableTools.newTable(doubleCol("DV", 1.0, 2.0, -3.0, Double.NaN, QueryConstants.NULL_DOUBLE, 6.0,
                 Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, 9.0)).update("IV=i+1");
@@ -1052,10 +1197,12 @@ public class QueryTableTest extends QueryTableTestBase {
         TableTools.showWithRowSet(geq1b);
 
         assertTableEquals(geq1b, geq1);
-        assertTableEquals(TableTools.newTable(doubleCol("DV", 1.0, 2.0, Double.NaN, 6.0, Double.POSITIVE_INFINITY, 9.0),
-                intCol("IV", 1, 2, 4, 6, 7, 9)), geq1);
+        // NOTE: NaN is not included (following IEEE 754)
+        assertTableEquals(TableTools.newTable(doubleCol("DV", 1.0, 2.0, 6.0, Double.POSITIVE_INFINITY, 9.0),
+                intCol("IV", 1, 2, 6, 7, 9)), geq1);
     }
 
+    @Test
     public void testLongRangeFilterSimple() {
         final Table t = TableTools.newTable(longCol("LV", 1, 2, -3, Long.MAX_VALUE, QueryConstants.NULL_LONG, 6))
                 .update("IV=i+1");
@@ -1075,6 +1222,7 @@ public class QueryTableTest extends QueryTableTestBase {
         assertTableEquals(TableTools.newTable(longCol("LV", 1, 2, Long.MAX_VALUE, 6), intCol("IV", 1, 2, 4, 6)), geq1);
     }
 
+    @Test
     public void testComparableRangeFilterSimple() {
         final Table t = TableTools.newTable(longCol("LV", 1, 2, -3, Long.MAX_VALUE, QueryConstants.NULL_LONG, 6))
                 .update("IV=i+1", "LV=LV==null ? null : java.math.BigInteger.valueOf(LV)");
@@ -1097,6 +1245,7 @@ public class QueryTableTest extends QueryTableTestBase {
         assertTableEquals(TableTools.newTable(intCol("IV", 1, 2, 4, 6)), geq1.dropColumns("LV"));
     }
 
+    @Test
     public void testDoubleRangeFilter() {
         Function<String, WhereFilter> filter = ConditionFilter::createConditionFilter;
         final Random random = new Random(0);
@@ -1140,6 +1289,7 @@ public class QueryTableTest extends QueryTableTestBase {
         }
     }
 
+    @Test
     public void testInstantRangeFilter() {
         Function<String, WhereFilter> filter = ConditionFilter::createConditionFilter;
         final Random random = new Random(0);
@@ -1193,6 +1343,7 @@ public class QueryTableTest extends QueryTableTestBase {
         }
     }
 
+    @Test
     public void testInstantRangeFilterNulls() {
         final Function<String, WhereFilter> filter = ConditionFilter::createConditionFilter;
         final Random random = new Random(0);
@@ -1232,6 +1383,7 @@ public class QueryTableTest extends QueryTableTestBase {
         }
     }
 
+    @Test
     public void testReverse() {
         final QueryTable table = testRefreshingTable(i(1, 2, 3).toTracking(),
                 col("Ticker", "AAPL", "IBM", "TSLA"),
@@ -1256,12 +1408,10 @@ public class QueryTableTest extends QueryTableTestBase {
 
         assertEquals("TSLA", reversed.getColumnSource("Ticker").getPrev(reversed.getRowSet().prev().firstRowKey()));
 
-
         updateGraph.runWithinUnitTestCycle(() -> {
         });
 
         assertEquals("VXX", reversed.getColumnSource("Ticker").getPrev(reversed.getRowSet().prev().firstRowKey()));
-
 
         final ColumnSource<Long> longIdentityColumnSource =
                 new AbstractColumnSource.DefaultedImmutable<>(long.class) {
@@ -1303,7 +1453,7 @@ public class QueryTableTest extends QueryTableTestBase {
 
     }
 
-
+    @Test
     public void testReverse2() {
         final QueryTable table = testRefreshingTable(i(1).toTracking(), col("Timestamp", 1L));
 
@@ -1338,7 +1488,6 @@ public class QueryTableTest extends QueryTableTestBase {
 
         checkReverse(table, reversed, "Timestamp");
 
-
     }
 
     private void checkReverse(QueryTable table, Table reversed, String columnName) {
@@ -1356,12 +1505,158 @@ public class QueryTableTest extends QueryTableTestBase {
         }
     }
 
+    /**
+     * A reversed column reinterprets and converts between time types exactly as the column it wraps, for current and
+     * previous values, and a reversed ZonedDateTime column keeps its zone.
+     */
+    @Test
+    public void testReverseReinterpret() {
+        final ZoneId newYork = ZoneId.of("America/New_York");
+        final long day = DateTimeUtils.SECOND * 86_400;
+        final LongSparseArraySource nanos = new LongSparseArraySource();
+        final InstantSparseArraySource instants = new InstantSparseArraySource();
+        final ZonedDateTimeSparseArraySource zoned = new ZonedDateTimeSparseArraySource(newYork);
+        final ObjectSparseArraySource<ZonedDateTime> objectZoned = new ObjectSparseArraySource<>(ZonedDateTime.class);
+        final BooleanSparseArraySource booleans = new BooleanSparseArraySource();
+        final WritableColumnSource<?>[] writableSources = {nanos, instants, zoned, objectZoned, booleans};
+        final LongConsumer setRow = rowKey -> {
+            final long epochNanos = (rowKey % 1000) * day + (rowKey % 24) * DateTimeUtils.HOUR;
+            nanos.set(rowKey, epochNanos);
+            instants.set(rowKey, DateTimeUtils.epochNanosToInstant(epochNanos));
+            zoned.set(rowKey, DateTimeUtils.epochNanosToZonedDateTime(epochNanos, newYork));
+            objectZoned.set(rowKey, DateTimeUtils.epochNanosToZonedDateTime(epochNanos, newYork));
+            booleans.set(rowKey, rowKey % 3 == 0 ? null : rowKey % 3 == 1);
+        };
+        LongStream.of(1, 2, 3).forEach(setRow);
+
+        final Map<String, ColumnSource<?>> columns = new LinkedHashMap<>();
+        columns.put("Nanos", nanos);
+        columns.put("Instant", instants);
+        columns.put("Zoned", zoned);
+        columns.put("ObjectZoned", objectZoned);
+        columns.put("Boolean", booleans);
+        columns.put("LocalDate", nanos.toLocalDate(newYork));
+        final QueryTable table = new QueryTable(i(1, 2, 3).toTracking(), columns);
+        table.setRefreshing(true);
+        for (final WritableColumnSource<?> source : writableSources) {
+            source.startTrackingPrevValues();
+        }
+        final Table reversed = table.reverse();
+
+        checkReverseReinterpret(table, reversed);
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.startCycleForUnitTests();
+        try {
+            final long addedKey = 1L << 20;
+            for (final WritableColumnSource<?> source : writableSources) {
+                source.ensureCapacity(addedKey + 1);
+            }
+            setRow.accept(addedKey);
+            setRow.accept(5);
+            nanos.set(2, 7 * day);
+            instants.set(2, DateTimeUtils.epochNanosToInstant(7 * day));
+            zoned.set(2, DateTimeUtils.epochNanosToZonedDateTime(7 * day, newYork));
+            objectZoned.set(2, DateTimeUtils.epochNanosToZonedDateTime(7 * day, newYork));
+            booleans.set(2, true);
+            table.getRowSet().writableCast().update(i(5, addedKey), i(1));
+            table.notifyListeners(new TableUpdateImpl(i(5, addedKey), i(1), i(2), RowSetShiftData.EMPTY,
+                    table.newModifiedColumnSet(columns.keySet().toArray(String[]::new))));
+            updateGraph.flushAllNormalNotificationsForUnitTests();
+
+            checkReverseReinterpret(table, reversed);
+        } finally {
+            updateGraph.completeCycleForUnitTests();
+        }
+
+        checkReverseReinterpret(table, reversed);
+    }
+
+    private static void checkReverseReinterpret(final QueryTable table, final Table reversed) {
+        final ZoneId tokyo = ZoneId.of("Asia/Tokyo");
+        for (final String name : table.getDefinition().getColumnNames()) {
+            final ColumnSource<?> original = table.getColumnSource(name);
+            final ColumnSource<?> reversedSource = reversed.getColumnSource(name);
+            checkReversedValues(name, table, original, reversed, reversedSource);
+
+            for (final Class<?> alternateType : new Class<?>[] {long.class, byte.class, Boolean.class, Instant.class,
+                    ZonedDateTime.class, LocalDate.class}) {
+                final String context = name + " reinterpret " + alternateType;
+                assertEquals(context, original.allowsReinterpret(alternateType),
+                        reversedSource.allowsReinterpret(alternateType));
+                if (original.allowsReinterpret(alternateType)) {
+                    checkReversedValues(context, table, original.reinterpret(alternateType), reversed,
+                            reversedSource.reinterpret(alternateType));
+                }
+            }
+
+            assertEquals(name, original instanceof ConvertibleTimeSource.Zoned,
+                    reversedSource instanceof ConvertibleTimeSource.Zoned);
+            if (original instanceof ConvertibleTimeSource.Zoned) {
+                assertEquals(name, ((ConvertibleTimeSource.Zoned) original).getZone(),
+                        ((ConvertibleTimeSource.Zoned) reversedSource).getZone());
+            }
+
+            final ColumnSource<?> originalPrimitive = ReinterpretUtils.maybeConvertToPrimitive(original);
+            final ColumnSource<?> reversedPrimitive = ReinterpretUtils.maybeConvertToPrimitive(reversedSource);
+            assertEquals(name, originalPrimitive == original, reversedPrimitive == reversedSource);
+            assertEquals(name, originalPrimitive.getType(), reversedPrimitive.getType());
+            checkReversedValues(name + " primitive", table, originalPrimitive, reversed, reversedPrimitive);
+            if (originalPrimitive != original) {
+                checkReversedValues(name + " original type", table, original, reversed,
+                        ReinterpretUtils.convertToOriginalType(reversedSource, reversedPrimitive));
+            }
+
+            final boolean convertible = original instanceof ConvertibleTimeSource
+                    && ((ConvertibleTimeSource) original).supportsTimeConversion();
+            assertEquals(name, convertible, reversedSource instanceof ConvertibleTimeSource
+                    && ((ConvertibleTimeSource) reversedSource).supportsTimeConversion());
+            if (convertible) {
+                final ConvertibleTimeSource originalTime = (ConvertibleTimeSource) original;
+                final ConvertibleTimeSource reversedTime = (ConvertibleTimeSource) reversedSource;
+                checkReversedValues(name + " toEpochNano", table, originalTime.toEpochNano(), reversed,
+                        reversedTime.toEpochNano());
+                checkReversedValues(name + " toInstant", table, originalTime.toInstant(), reversed,
+                        reversedTime.toInstant());
+                checkReversedValues(name + " toZonedDateTime", table, originalTime.toZonedDateTime(tokyo), reversed,
+                        reversedTime.toZonedDateTime(tokyo));
+                checkReversedValues(name + " toLocalDate", table, originalTime.toLocalDate(tokyo), reversed,
+                        reversedTime.toLocalDate(tokyo));
+                checkReversedValues(name + " toLocalTime", table, originalTime.toLocalTime(tokyo), reversed,
+                        reversedTime.toLocalTime(tokyo));
+                assertTrue(name, reversedTime.toZonedDateTime(tokyo) instanceof ConvertibleTimeSource.Zoned);
+            }
+        }
+    }
+
+    private static void checkReversedValues(final String context, final Table table, final ColumnSource<?> expected,
+            final Table reversed, final ColumnSource<?> actual) {
+        assertEquals(context, expected.getType(), actual.getType());
+        for (final boolean usePrev : new boolean[] {false, true}) {
+            final RowSet tableRowSet = usePrev ? table.getRowSet().prev() : table.getRowSet();
+            final RowSet reversedRowSet = usePrev ? reversed.getRowSet().prev() : reversed.getRowSet();
+            assertEquals(context, tableRowSet.size(), reversedRowSet.size());
+            final Object[] expectedValues = new Object[tableRowSet.intSize()];
+            final Object[] actualValues = new Object[reversedRowSet.intSize()];
+            try (final RowSet.Iterator tableRows = tableRowSet.iterator();
+                    final RowSet.Iterator reversedRows = reversedRowSet.reverseIterator()) {
+                for (int ii = 0; ii < expectedValues.length; ++ii) {
+                    final long tableRow = tableRows.nextLong();
+                    final long reversedRow = reversedRows.nextLong();
+                    expectedValues[ii] = usePrev ? expected.getPrev(tableRow) : expected.get(tableRow);
+                    actualValues[ii] = usePrev ? actual.getPrev(reversedRow) : actual.get(reversedRow);
+                }
+            }
+            assertArrayEquals(context + (usePrev ? " prev" : ""), expectedValues, actualValues);
+        }
+    }
+
+    @Test
     public void testReverseClipping() {
         final QueryTable table = testRefreshingTable(i(1).toTracking(), col("Sentinel", 1));
 
         final QueryTable reverseTable = (QueryTable) table.reverse();
-        final io.deephaven.engine.table.impl.SimpleListener listener =
-                new io.deephaven.engine.table.impl.SimpleListener(reverseTable);
+        final SimpleListener listener = new SimpleListener(reverseTable);
         reverseTable.addUpdateListener(listener);
 
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
@@ -1383,12 +1678,12 @@ public class QueryTableTest extends QueryTableTestBase {
         assertEquals(0, listener.update.shifted().size());
     }
 
+    @Test
     public void testReverseClippingDuringShift() {
         final QueryTable table = testRefreshingTable(i(1).toTracking(), col("Sentinel", 1));
         final QueryTable reversedTable = (QueryTable) table.reverse();
 
-        final io.deephaven.engine.table.impl.SimpleListener listener =
-                new io.deephaven.engine.table.impl.SimpleListener(reversedTable);
+        final SimpleListener listener = new SimpleListener(reversedTable);
         reversedTable.addUpdateListener(listener);
 
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
@@ -1419,6 +1714,7 @@ public class QueryTableTest extends QueryTableTestBase {
         assertEquals(table.reverse().getRowSet(), reversedTable.getRowSet());
     }
 
+    @Test
     public void testReverseIncremental() throws ParseException {
         final Random random = new Random(0);
 
@@ -1444,12 +1740,12 @@ public class QueryTableTest extends QueryTableTestBase {
         }
     }
 
+    @Test
     public void testReverseBlink() {
         final Table table = testRefreshingTable(RowSetFactory.flat(1).toTracking(), intCol("Sentinel", 100))
                 .withAttributes(Map.of(Table.BLINK_TABLE_ATTRIBUTE, true));
         final Table reverseTable = table.reverse();
-        final io.deephaven.engine.table.impl.SimpleListener listener =
-                new io.deephaven.engine.table.impl.SimpleListener(reverseTable);
+        final SimpleListener listener = new SimpleListener(reverseTable);
         reverseTable.addUpdateListener(listener);
 
         final long nextSize = ReverseOperation.MINIMUM_PIVOT + 2;
@@ -1472,6 +1768,7 @@ public class QueryTableTest extends QueryTableTestBase {
         assertEquals(0, listener.update.shifted().size());
     }
 
+    @Test
     public void testSnapshot() {
         final QueryTable base = testRefreshingTable(i(10, 25, 30).toTracking(),
                 col("A", 3, 1, 2), col("B", "c", "a", "b"));
@@ -1526,6 +1823,202 @@ public class QueryTableTest extends QueryTableTestBase {
         assertTableEquals(expect3, snapshot);
     }
 
+    @Test
+    public void testSnapshotStaticBase() {
+        final Table source = newTable(intCol("A", 3, 1, 2), stringCol("B", "c", "a", "b"));
+        final AtomicInteger baseReads = new AtomicInteger();
+        final ColumnSource<Integer> countingSource =
+                new DelegatingColumnSource<>(int.class, null, source.getColumnSource("A", int.class)) {
+                    @Override
+                    public Chunk<? extends Values> getChunk(
+                            @NotNull final GetContext context,
+                            @NotNull final RowSequence rowSequence) {
+                        baseReads.incrementAndGet();
+                        return super.getChunk(context, rowSequence);
+                    }
+                };
+        final Map<String, ColumnSource<?>> baseColumns = new LinkedHashMap<>();
+        baseColumns.put("A", countingSource);
+        baseColumns.put("B", source.getColumnSource("B"));
+        final QueryTable base = new QueryTable(source.getRowSet().copy().toTracking(), baseColumns);
+
+        final QueryTable trigger = testRefreshingTable(i(0).toTracking(), intCol("T", 1));
+        final Table initial = base.snapshotWhen(trigger, Flag.INITIAL);
+        final Table deferred = base.snapshotWhen(trigger);
+        validateUpdates(initial);
+        validateUpdates(deferred);
+        assertTableEquals(source.updateView("T=1"), initial);
+        assertTableEquals(source.head(0).updateView("T=1"), deferred);
+        assertEquals(1, baseReads.get());
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        for (int tt = 2; tt <= 3; ++tt) {
+            final int stamp = tt;
+            updateGraph.runWithinUnitTestCycle(() -> {
+                addToTable(trigger, i(stamp), intCol("T", stamp));
+                trigger.notifyListeners(i(stamp), i(), i());
+            });
+            assertTableEquals(source.updateView("T=" + stamp), initial);
+            assertTableEquals(source.updateView("T=" + stamp), deferred);
+        }
+        assertEquals(2, baseReads.get());
+    }
+
+    @Test
+    public void testSnapshotLazyBase() {
+        final TestLazySnapshotTable lazy = TestLazySnapshotTable.create();
+        assertFalse(lazy.isRefreshing());
+        final QueryTable trigger = testRefreshingTable(i(0).toTracking(), intCol("T", 1));
+        final Table snapshot = lazy.snapshotWhen(trigger, Flag.INITIAL);
+        validateUpdates(snapshot);
+        assertTableEquals(newTable(intCol("V", 1, 10), intCol("T", 1, 1)), snapshot);
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        for (int tt = 2; tt <= 3; ++tt) {
+            final int stamp = tt;
+            updateGraph.runWithinUnitTestCycle(() -> {
+                addToTable(trigger, i(stamp), intCol("T", stamp));
+                trigger.notifyListeners(i(stamp), i(), i());
+            });
+            assertTableEquals(newTable(intCol("V", stamp, stamp * 10), intCol("T", stamp, stamp)), snapshot);
+        }
+    }
+
+    /**
+     * A table that does not refresh on the update cycle; each refresh for a snapshot sets its rows to the number of
+     * refreshes so far and ten times that number.
+     */
+    private static final class TestLazySnapshotTable extends QueryTable
+            implements LazySnapshotTable, LazySnapshotTableProvider {
+        private final IntegerArraySource values;
+        private int refreshes;
+
+        private TestLazySnapshotTable(final IntegerArraySource values) {
+            super(RowSetFactory.flat(2).toTracking(), Map.of("V", values));
+            this.values = values;
+        }
+
+        static TestLazySnapshotTable create() {
+            final IntegerArraySource values = new IntegerArraySource();
+            values.ensureCapacity(2);
+            return new TestLazySnapshotTable(values);
+        }
+
+        @Override
+        public void refreshForSnapshot() {
+            ++refreshes;
+            values.set(0, refreshes);
+            values.set(1, refreshes * 10);
+        }
+
+        @Override
+        public LazySnapshotTable getLazySnapshotTable() {
+            return this;
+        }
+    }
+
+    @Test
+    public void testSnapshotHistoryTriggerNotAppendOnly() {
+        final QueryTable base = testRefreshingTable(i(10).toTracking(), intCol("A", 1));
+        final QueryTable trigger = testRefreshingTable(i(0, 1).toTracking(), intCol("T", 1, 2));
+        final Table history = base.snapshotWhen(trigger, Flag.HISTORY);
+        assertEquals(2, history.size());
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        try (final SafeCloseable ignored = new ErrorExpectation()) {
+            updateGraph.runWithinUnitTestCycle(() -> {
+                removeRows(trigger, i(0));
+                trigger.notifyListeners(i(), i(0), i());
+            });
+        }
+        assertTrue(history.isFailed());
+        assertEquals(2, history.size());
+    }
+
+    @Test
+    public void testSnapshotBaseFailure() {
+        final QueryTable base = testRefreshingTable(i(10, 20).toTracking(), intCol("A", 1, 2));
+        final QueryTable trigger = testRefreshingTable(i(0).toTracking(), intCol("T", 1));
+        final Table plain = base.snapshotWhen(trigger, Flag.INITIAL);
+        final Table incremental = base.snapshotWhen(trigger, Flag.INCREMENTAL, Flag.INITIAL);
+        final Table history = base.snapshotWhen(trigger, Flag.HISTORY);
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        try (final SafeCloseable ignored = new ErrorExpectation()) {
+            updateGraph.runWithinUnitTestCycle(
+                    () -> base.notifyListenersOnError(new RuntimeException("simulated base failure"), null));
+        }
+        assertTrue(plain.isFailed());
+        assertTrue(incremental.isFailed());
+        assertTrue(history.isFailed());
+
+        updateGraph.runWithinUnitTestCycle(() -> {
+            addToTable(trigger, i(1), intCol("T", 2));
+            trigger.notifyListeners(i(1), i(), i());
+        });
+        assertEquals(2, plain.size());
+        assertEquals(2, incremental.size());
+        assertEquals(2, history.size());
+    }
+
+    @Test
+    public void testSnapshotSharesRedirection() {
+        final Table source = newTable(intCol("A", 1, 2, 3), intCol("B", 10, 20, 30));
+        final LongArraySource innerKeys = new LongArraySource();
+        innerKeys.ensureCapacity(3);
+        for (int ii = 0; ii < 3; ++ii) {
+            innerKeys.set(ii, 2L - ii);
+        }
+        final AtomicInteger redirectionReads = new AtomicInteger();
+        final ColumnSource<Long> countingKeys = new DelegatingColumnSource<>(long.class, null, innerKeys) {
+            @Override
+            public void fillChunk(
+                    @NotNull final FillContext context,
+                    @NotNull final WritableChunk<? super Values> destination,
+                    @NotNull final RowSequence rowSequence) {
+                redirectionReads.incrementAndGet();
+                super.fillChunk(context, destination, rowSequence);
+            }
+        };
+        final RowRedirection redirection = new LongColumnSourceRowRedirection<>(countingKeys);
+        final Map<String, ColumnSource<?>> baseColumns = new LinkedHashMap<>();
+        baseColumns.put("A", RedirectedColumnSource.maybeRedirect(redirection, source.getColumnSource("A")));
+        baseColumns.put("B", RedirectedColumnSource.maybeRedirect(redirection, source.getColumnSource("B")));
+        final QueryTable base = new QueryTable(RowSetFactory.flat(3).toTracking(), baseColumns);
+
+        final QueryTable trigger = testRefreshingTable(i(0).toTracking(), intCol("T", 1));
+        final Table expected = newTable(intCol("A", 3, 2, 1), intCol("B", 30, 20, 10), intCol("T", 1, 1, 1));
+        for (final Flag[] flags : new Flag[][] {{Flag.INITIAL}, {Flag.INCREMENTAL, Flag.INITIAL}}) {
+            redirectionReads.set(0);
+            final Table snapshot = base.snapshotWhen(trigger, flags);
+            assertTableEquals(expected, snapshot);
+            // one chunk of rows, whose redirection both columns share
+            assertEquals(Arrays.toString(flags), 1, redirectionReads.get());
+        }
+    }
+
+    @Test
+    public void testSnapshotLargeColumnlessTables() {
+        final long size = 1L << 31;
+        assertEquals(size, emptyTable(size).snapshot().size());
+
+        final QueryTable trigger = testRefreshingTable(i(0).toTracking());
+        assertEquals(size, emptyTable(size).snapshotWhen(trigger, Flag.INCREMENTAL, Flag.INITIAL).size());
+
+        final QueryTable base = testRefreshingTable(RowSetFactory.empty().toTracking());
+        final Table incremental = base.snapshotWhen(trigger, Flag.INCREMENTAL, Flag.INITIAL);
+        assertEquals(0, incremental.size());
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            base.getRowSet().writableCast().insertRange(0, size - 1);
+            base.notifyListeners(RowSetFactory.flat(size), i(), i());
+            trigger.getRowSet().writableCast().insert(1);
+            trigger.notifyListeners(i(1), i(), i());
+        });
+        assertEquals(size, incremental.size());
+    }
+
+    @Test
     public void testSnapshotArrayTrigger() {
         final QueryTable base = testRefreshingTable(i(10, 25, 30).toTracking(),
                 col("A", 3, 1, 2), col("B", "c", "a", "b"));
@@ -1553,6 +2046,21 @@ public class QueryTableTest extends QueryTableTestBase {
         assertTableEquals(expected, actual);
     }
 
+    @Test
+    public void testSnapshotVectorStampComponentType() {
+        final QueryTable base = testRefreshingTable(i(10).toTracking(), intCol("A", 1));
+        final Table trigger = testRefreshingTable(i(0, 1).toTracking(), stringCol("K", "a", "a"),
+                stringCol("S", "x", "y")).groupBy("K");
+        final ColumnDefinition<?> stampDefinition = trigger.getDefinition().getColumn("S");
+        assertEquals(String.class, stampDefinition.getComponentType());
+        for (final Flag[] flags : new Flag[][] {{Flag.INITIAL}, {Flag.INCREMENTAL, Flag.INITIAL}, {Flag.HISTORY}}) {
+            final Table snapshot = base.snapshotWhen(trigger, flags);
+            assertEquals(Arrays.toString(flags), stampDefinition, snapshot.getDefinition().getColumn("S"));
+            assertEquals(Arrays.toString(flags), String.class, snapshot.getColumnSource("S").getComponentType());
+        }
+    }
+
+    @Test
     public void testSnapshotArrayValues() {
         final QueryTable right = testRefreshingTable(i(10, 25, 30).toTracking(),
                 col("A", 3, 1, 2), col("B", "c", "a", "b"));
@@ -1599,6 +2107,98 @@ public class QueryTableTest extends QueryTableTestBase {
         assertTableEquals(ex3, actual);
     }
 
+    @Test
+    public void testSnapshotHistoryAppendOnly() {
+        final QueryTable base = testRefreshingTable(i(10).toTracking(), intCol("A", 1));
+        final QueryTable trigger = testRefreshingTable(i(0).toTracking(), intCol("T", 1));
+        final QueryTable history = (QueryTable) base.snapshotWhen(trigger, Flag.HISTORY);
+        assertTrue(history.isRefreshing());
+        assertTrue(history.isAppendOnly());
+    }
+
+    @Test
+    public void testSnapshotHistoryMultipleTriggers() {
+        final int size = 20000;
+        final Table source = emptyTable(size).update("X=ii", "S=Long.toString(ii)");
+        final AtomicInteger baseReads = new AtomicInteger();
+        final ColumnSource<Long> countingSource =
+                new DelegatingColumnSource<>(long.class, null, source.getColumnSource("X", long.class)) {
+                    @Override
+                    public Chunk<? extends Values> getChunk(
+                            @NotNull final GetContext context,
+                            @NotNull final RowSequence rowSequence) {
+                        baseReads.incrementAndGet();
+                        return super.getChunk(context, rowSequence);
+                    }
+                };
+        final Map<String, ColumnSource<?>> baseColumns = new LinkedHashMap<>();
+        baseColumns.put("X", countingSource);
+        baseColumns.put("S", source.getColumnSource("S"));
+        final QueryTable base = new QueryTable(source.getRowSet().copy().toTracking(), baseColumns);
+
+        final QueryTable trigger = testRefreshingTable(i(0).toTracking(), intCol("T", 1));
+        final Table history = base.snapshotWhen(trigger, Flag.HISTORY);
+        validateUpdates(history);
+        assertTableEquals(source.updateView("T=1").view("T", "X", "S"), history);
+        final int readsPerSnapshot = baseReads.get();
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            addToTable(trigger, i(1, 2, 3), intCol("T", 2, 3, 4));
+            trigger.notifyListeners(i(1, 2, 3), i(), i());
+        });
+        assertTableEquals(TableTools.merge(
+                source.updateView("T=1").view("T", "X", "S"),
+                source.updateView("T=2").view("T", "X", "S"),
+                source.updateView("T=3").view("T", "X", "S"),
+                source.updateView("T=4").view("T", "X", "S")), history);
+        assertEquals(2 * readsPerSnapshot, baseReads.get());
+    }
+
+    @Test
+    public void testSnapshotStampTypes() {
+        final Table base = emptyTable(20000).update("X=ii");
+        final QueryTable trigger = testRefreshingTable(i(0).toTracking(),
+                charCol("C", 'a'), byteCol("By", (byte) 1), shortCol("Sh", (short) 2), intCol("I", 3),
+                longCol("L", 4L), floatCol("F", 5.0f), doubleCol("D", 6.0), booleanCol("Bo", true),
+                stringCol("S", "s"), instantCol("In", DateTimeUtils.epochNanosToInstant(7)),
+                col("V", new IntVector[] {new IntVectorDirect(8, 9)}));
+        final Table history = base.snapshotWhen(trigger, Flag.HISTORY);
+        final Table incremental = base.snapshotWhen(trigger, Flag.INCREMENTAL, Flag.INITIAL);
+        assertTableEquals(trigger.join(base), history);
+        assertTableEquals(base.naturalJoin(trigger.tail(1), ""), incremental);
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            addToTable(trigger, i(1, 2),
+                    charCol("C", QueryConstants.NULL_CHAR, 'b'),
+                    byteCol("By", QueryConstants.NULL_BYTE, (byte) 11),
+                    shortCol("Sh", QueryConstants.NULL_SHORT, (short) 12),
+                    intCol("I", QueryConstants.NULL_INT, 13),
+                    longCol("L", QueryConstants.NULL_LONG, 14L),
+                    floatCol("F", QueryConstants.NULL_FLOAT, 15.0f),
+                    doubleCol("D", QueryConstants.NULL_DOUBLE, 16.0),
+                    booleanCol("Bo", null, false),
+                    stringCol("S", null, "t"),
+                    instantCol("In", null, DateTimeUtils.epochNanosToInstant(17)),
+                    col("V", new IntVector[] {null, new IntVectorDirect(18, 19)}));
+            trigger.notifyListeners(i(1, 2), i(), i());
+        });
+        assertTableEquals(trigger.join(base), history);
+    }
+
+    @Test
+    public void testSnapshotColumnConflict() {
+        final QueryTable base = testRefreshingTable(i(10).toTracking(), intCol("A", 1), intCol("B", 2));
+        final QueryTable trigger = testRefreshingTable(i(0).toTracking(), stringCol("A", "a"));
+        for (final Flag[] flags : new Flag[][] {{}, {Flag.INCREMENTAL}, {Flag.HISTORY}}) {
+            final RuntimeException conflict = assertThrows(Arrays.toString(flags), RuntimeException.class,
+                    () -> base.snapshotWhen(trigger, flags));
+            assertEquals("Column name conflicts: A", conflict.getMessage());
+        }
+    }
+
+    @Test
     public void testSnapshotHistorical() {
         final QueryTable base = testRefreshingTable(i(10, 25, 30).toTracking(),
                 col("A", 3, 1, 2), col("B", "c", "a", "b"));
@@ -1679,6 +2279,7 @@ public class QueryTableTest extends QueryTableTestBase {
                 col("B", "c", "a", "b", "c", "a", "b", "c", "aa", "a", "b", "bc", "A", "bc", "A", "bc")));
     }
 
+    @Test
     public void testSnapshotDependencies() {
         final QueryTable base = testRefreshingTable(i(10).toTracking(), col("A", 1));
         final QueryTable trigger = testRefreshingTable(col("T", 1));
@@ -1693,11 +2294,11 @@ public class QueryTableTest extends QueryTableTestBase {
 
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         updateGraph.runWithinUnitTestCycle(() -> {
-            TestCase.assertTrue(
+            assertTrue(
                     snappedFirst.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertTrue(
+            assertTrue(
                     snappedDep.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertTrue(
+            assertTrue(
                     snappedOfSnap.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
         });
 
@@ -1709,66 +2310,91 @@ public class QueryTableTest extends QueryTableTestBase {
         updateGraph.runWithinUnitTestCycle(() -> {
             addToTable(trigger, i(2), col("T", 2));
             trigger.notifyListeners(i(2), i(), i());
-            TestCase.assertFalse(
+            assertFalse(
                     snappedFirst.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
                     snappedDep.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
                     snappedOfSnap.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
 
-            // This will do the notification for left; at which point we can do the first snapshot
+            // These flush the listener recorders of both snapshots on the trigger
+            for (int recorder = 0; recorder < 2; ++recorder) {
+                assertTrue(updateGraph.flushOneNotificationForUnitTests());
+                assertFalse(snappedFirst
+                        .satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
+                assertFalse(snappedDep
+                        .satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
+                assertFalse(snappedOfSnap
+                        .satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
+            }
+
+            // This will do the merged notification of the first snapshot, which takes the snapshot
             boolean flushed = updateGraph.flushOneNotificationForUnitTests();
 
-            TestCase.assertTrue(flushed);
-            TestCase.assertTrue(
+            assertTrue(flushed);
+            assertTrue(
                     snappedFirst.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
                     snappedDep.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
                     snappedOfSnap.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
 
-            // This should flush the TUV and the select
+            // This should flush the TUV and the select (which will produce a "onComplete" notification)
             flushed = updateGraph.flushOneNotificationForUnitTests();
-            TestCase.assertTrue(flushed);
+            assertTrue(flushed);
             flushed = updateGraph.flushOneNotificationForUnitTests();
-            TestCase.assertTrue(flushed);
-            TestCase.assertTrue(
+            assertTrue(flushed);
+            assertTrue(
                     snappedFirst.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertTrue(
+            assertFalse(
                     snappedDep.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
                     snappedOfSnap.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
 
-            // Now we should flush the second snapshot
+            // now flush select complete notification
             flushed = updateGraph.flushOneNotificationForUnitTests();
-            TestCase.assertTrue(flushed);
-            // Which also generates a result notification as a pass-through
-            flushed = updateGraph.flushOneNotificationForUnitTests();
-            TestCase.assertTrue(flushed);
-            TestCase.assertTrue(
+            assertTrue(flushed);
+            assertTrue(
                     snappedFirst.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertTrue(
+            assertFalse(
                     snappedDep.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertTrue(
+            assertFalse(
+                    snappedOfSnap.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
+
+            // Now we should flush the select's pass-through and the second snapshot's recorder on the select
+            for (int notification = 0; notification < 2; ++notification) {
+                assertTrue(updateGraph.flushOneNotificationForUnitTests());
+                assertFalse(snappedOfSnap
+                        .satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
+            }
+            // And the merged notification of the second snapshot, which takes the snapshot
+            flushed = updateGraph.flushOneNotificationForUnitTests();
+            assertTrue(flushed);
+            assertTrue(
+                    snappedFirst.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
+            assertTrue(
+                    snappedDep.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
+            assertTrue(
                     snappedOfSnap.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
 
             // This should flush the second TUV
             flushed = updateGraph.flushOneNotificationForUnitTests();
-            TestCase.assertTrue(flushed);
+            assertTrue(flushed);
             // Which also generates a result notification as a pass-through
             flushed = updateGraph.flushOneNotificationForUnitTests();
-            TestCase.assertTrue(flushed);
+            assertTrue(flushed);
 
             // And now we should be done
             flushed = updateGraph.flushOneNotificationForUnitTests();
-            TestCase.assertFalse(flushed);
+            assertFalse(flushed);
         });
         TableTools.show(snappedOfSnap);
 
-        TestCase.assertEquals(1, snappedOfSnap.size());
-        TestCase.assertEquals(2, snappedOfSnap.getColumnSource("B").getInt(snappedOfSnap.getRowSet().firstRowKey()));
+        assertEquals(1, snappedOfSnap.size());
+        assertEquals(2, snappedOfSnap.getColumnSource("B").getInt(snappedOfSnap.getRowSet().firstRowKey()));
     }
 
+    @Test
     public void testSnapshotAdditions() {
         final QueryTable base = testRefreshingTable(i(10).toTracking(), col("A", 1));
         final QueryTable trigger = testRefreshingTable(col("T", 1));
@@ -1782,10 +2408,11 @@ public class QueryTableTest extends QueryTableTestBase {
             trigger.notifyListeners(i(), i(), i(0));
         });
 
-        TestCase.assertEquals(2, snapshot.size());
+        assertEquals(2, snapshot.size());
         assertTableEquals(testTable(col("A", 1, 2), col("T", 1, 1)), snapshot);
     }
 
+    @Test
     public void testSnapshotRemovals() {
         final QueryTable base = testRefreshingTable(i(10, 20).toTracking(), col("A", 1, 2));
         final QueryTable trigger = testRefreshingTable(col("T", 1));
@@ -1799,10 +2426,11 @@ public class QueryTableTest extends QueryTableTestBase {
             trigger.notifyListeners(i(), i(), i(0));
         });
 
-        TestCase.assertEquals(1, snapshot.size());
+        assertEquals(1, snapshot.size());
         assertTableEquals(testTable(col("A", 1), col("T", 1)), snapshot);
     }
 
+    @Test
     public void testSnapshotModifies() {
         final QueryTable base = testRefreshingTable(i(10).toTracking(), col("A", 1));
         final QueryTable trigger = testRefreshingTable(col("T", 1));
@@ -1812,14 +2440,15 @@ public class QueryTableTest extends QueryTableTestBase {
 
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         updateGraph.runWithinUnitTestCycle(() -> {
-            base.notifyListeners(i(), i(), i(20));
+            base.notifyListeners(i(), i(), i(10));
             trigger.notifyListeners(i(), i(), i(0));
         });
 
-        TestCase.assertEquals(1, snapshot.size());
+        assertEquals(1, snapshot.size());
         assertTableEquals(testTable(col("A", 1), col("T", 1)), snapshot);
     }
 
+    @Test
     public void testSnapshotIncrementalDependencies() {
         final QueryTable base = testRefreshingTable(i(10).toTracking(), col("A", 1));
         final QueryTable trigger = testRefreshingTable(col("T", 1));
@@ -1833,11 +2462,11 @@ public class QueryTableTest extends QueryTableTestBase {
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         updateGraph.runWithinUnitTestCycle(() -> {
             System.out.println("Checking everything is satisfied with no updates.");
-            TestCase.assertTrue(
+            assertTrue(
                     snappedFirst.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertTrue(
+            assertTrue(
                     snappedDep.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertTrue(
+            assertTrue(
                     snappedOfSnap.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
             System.out.println("Simple Update Cycle Complete.");
         });
@@ -1848,11 +2477,11 @@ public class QueryTableTest extends QueryTableTestBase {
             trigger.notifyListeners(i(2), i(), i());
 
             System.out.println("Checking initial satisfaction.");
-            TestCase.assertFalse(
+            assertFalse(
                     snappedFirst.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
                     snappedDep.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
                     snappedOfSnap.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
 
             System.out.println("Flushing first notification.");
@@ -1860,24 +2489,24 @@ public class QueryTableTest extends QueryTableTestBase {
             boolean flushed2 = updateGraph.flushOneNotificationForUnitTests();
 
             System.out.println("Checking satisfaction after #1.");
-            TestCase.assertTrue(flushed2);
-            TestCase.assertFalse(
+            assertTrue(flushed2);
+            assertFalse(
                     snappedFirst.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
                     snappedDep.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
                     snappedOfSnap.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
 
             System.out.println("Flushing second notification, which should be our listener recorder");
             flushed2 = updateGraph.flushOneNotificationForUnitTests();
 
             System.out.println("Checking satisfaction after #2.");
-            TestCase.assertTrue(flushed2);
-            TestCase.assertFalse(
+            assertTrue(flushed2);
+            assertFalse(
                     snappedFirst.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
                     snappedDep.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
                     snappedOfSnap.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
 
             System.out.println("Flushing third notification, which should be our merged listener");
@@ -1885,52 +2514,62 @@ public class QueryTableTest extends QueryTableTestBase {
             System.out.println("Checking satisfaction after #3.");
             flushed2 = updateGraph.flushOneNotificationForUnitTests();
             // this will do the merged notification; which means the snapshot is satisfied
-            TestCase.assertTrue(flushed2);
-            TestCase.assertTrue(
+            assertTrue(flushed2);
+            assertTrue(
                     snappedFirst.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
                     snappedDep.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
                     snappedOfSnap.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
 
-            // now we should flush the select
+            // now we should flush the select, will produce a "onComplete" notification
             flushed2 = updateGraph.flushOneNotificationForUnitTests();
-            TestCase.assertTrue(flushed2);
-            TestCase.assertTrue(
+            assertTrue(flushed2);
+            assertTrue(
                     snappedFirst.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertTrue(
+            assertFalse(
                     snappedDep.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
+                    snappedOfSnap.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
+
+            // now flush select complete notification
+            flushed2 = updateGraph.flushOneNotificationForUnitTests();
+            assertTrue(flushed2);
+            assertTrue(
+                    snappedFirst.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
+            assertTrue(
+                    snappedDep.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
+            assertFalse(
                     snappedOfSnap.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
 
             // now we should flush the second snapshot recorder
             flushed2 = updateGraph.flushOneNotificationForUnitTests();
-            TestCase.assertTrue(flushed2);
-            TestCase.assertTrue(
+            assertTrue(flushed2);
+            assertTrue(
                     snappedFirst.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertTrue(
+            assertTrue(
                     snappedDep.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
                     snappedOfSnap.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
 
             // now we should flush the second snapshot merged listener
             flushed2 = updateGraph.flushOneNotificationForUnitTests();
-            TestCase.assertTrue(flushed2);
-            TestCase.assertTrue(
+            assertTrue(flushed2);
+            assertTrue(
                     snappedFirst.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertTrue(
+            assertTrue(
                     snappedDep.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertTrue(
+            assertTrue(
                     snappedOfSnap.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
 
             // nothing left
             flushed2 = updateGraph.flushOneNotificationForUnitTests();
-            TestCase.assertFalse(flushed2);
+            assertFalse(flushed2);
         });
         TableTools.show(snappedOfSnap);
 
-        TestCase.assertEquals(snappedOfSnap.size(), 1);
-        TestCase.assertEquals(snappedOfSnap.getColumnSource("B").getInt(snappedOfSnap.getRowSet().firstRowKey()), 1);
+        assertEquals(snappedOfSnap.size(), 1);
+        assertEquals(snappedOfSnap.getColumnSource("B").getInt(snappedOfSnap.getRowSet().firstRowKey()), 1);
 
         // this will do the notification for right; at which point we can should get the update going through
         // nothing left
@@ -1940,11 +2579,11 @@ public class QueryTableTest extends QueryTableTestBase {
             base.notifyListeners(i(2), i(), i());
 
             System.out.println("Checking initial satisfaction.");
-            TestCase.assertFalse(
+            assertFalse(
                     snappedFirst.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
                     snappedDep.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
                     snappedOfSnap.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
 
             System.out.println("Flushing first notification.");
@@ -1952,34 +2591,34 @@ public class QueryTableTest extends QueryTableTestBase {
             boolean flushed1 = updateGraph.flushOneNotificationForUnitTests();
 
             System.out.println("Checking satisfaction after #1.");
-            TestCase.assertTrue(flushed1);
-            TestCase.assertFalse(
+            assertTrue(flushed1);
+            assertFalse(
                     snappedFirst.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
                     snappedDep.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
                     snappedOfSnap.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
 
             System.out.println("Flushing second notification, which should be our merged listener");
             flushed1 = updateGraph.flushOneNotificationForUnitTests();
 
             System.out.println("Checking satisfaction after #2.");
-            TestCase.assertTrue(flushed1);
-            TestCase.assertTrue(
+            assertTrue(flushed1);
+            assertTrue(
                     snappedFirst.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertTrue(
+            assertTrue(
                     snappedDep.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertTrue(
+            assertTrue(
                     snappedOfSnap.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
 
             // nothing left
             flushed1 = updateGraph.flushOneNotificationForUnitTests();
-            TestCase.assertFalse(flushed1);
+            assertFalse(flushed1);
         });
         TableTools.show(snappedOfSnap);
 
-        TestCase.assertEquals(snappedOfSnap.size(), 1);
-        TestCase.assertEquals(snappedOfSnap.getColumnSource("B").getInt(snappedOfSnap.getRowSet().firstRowKey()), 1);
+        assertEquals(snappedOfSnap.size(), 1);
+        assertEquals(snappedOfSnap.getColumnSource("B").getInt(snappedOfSnap.getRowSet().firstRowKey()), 1);
 
         // now we should flush the select
         // now we should flush the second snapshot recorder
@@ -1995,100 +2634,111 @@ public class QueryTableTest extends QueryTableTestBase {
             trigger.notifyListeners(i(3), i(), i());
 
             System.out.println("Checking initial satisfaction.");
-            TestCase.assertFalse(
+            assertFalse(
                     snappedFirst.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
                     snappedDep.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
                     snappedOfSnap.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
 
             System.out.println("Flushing first notification.");
             boolean flushed = updateGraph.flushOneNotificationForUnitTests();
             System.out.println("Checking satisfaction after #1.");
-            TestCase.assertTrue(flushed);
-            TestCase.assertFalse(
+            assertTrue(flushed);
+            assertFalse(
                     snappedFirst.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
                     snappedDep.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
                     snappedOfSnap.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
 
             System.out.println("Flushing second notification, which should be the recorder for our second snapshot");
             flushed = updateGraph.flushOneNotificationForUnitTests();
 
             System.out.println("Checking satisfaction after #2.");
-            TestCase.assertTrue(flushed);
-            TestCase.assertFalse(
+            assertTrue(flushed);
+            assertFalse(
                     snappedFirst.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
                     snappedDep.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
                     snappedOfSnap.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
 
             System.out.println("Flushing third notification, which should be our right recorder");
             flushed = updateGraph.flushOneNotificationForUnitTests();
 
             System.out.println("Checking satisfaction after #3.");
-            TestCase.assertTrue(flushed);
-            TestCase.assertFalse(
+            assertTrue(flushed);
+            assertFalse(
                     snappedFirst.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
                     snappedDep.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
                     snappedOfSnap.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
 
             System.out.println("Flushing fourth notification, which should be our MergedListener");
             flushed = updateGraph.flushOneNotificationForUnitTests();
 
             System.out.println("Checking satisfaction after #4.");
-            TestCase.assertTrue(flushed);
-            TestCase.assertTrue(
+            assertTrue(flushed);
+            assertTrue(
                     snappedFirst.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
                     snappedDep.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
                     snappedOfSnap.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
 
-            // now we should flush the select
+            // now we should flush the select, will produce a "onComplete" notification
             flushed = updateGraph.flushOneNotificationForUnitTests();
-            TestCase.assertTrue(flushed);
-            TestCase.assertTrue(
+            assertTrue(flushed);
+            assertTrue(
                     snappedFirst.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertTrue(
+            assertFalse(
                     snappedDep.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
+                    snappedOfSnap.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
+
+            // now flush select complete notification
+            flushed = updateGraph.flushOneNotificationForUnitTests();
+            assertTrue(flushed);
+            assertTrue(
+                    snappedFirst.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
+            assertTrue(
+                    snappedDep.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
+            assertFalse(
                     snappedOfSnap.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
 
             // now we should flush the second snapshot recorder
             flushed = updateGraph.flushOneNotificationForUnitTests();
-            TestCase.assertTrue(flushed);
-            TestCase.assertTrue(
+            assertTrue(flushed);
+            assertTrue(
                     snappedFirst.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertTrue(
+            assertTrue(
                     snappedDep.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertFalse(
+            assertFalse(
                     snappedOfSnap.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
 
             // now we should flush the second snapshot merged listener
             flushed = updateGraph.flushOneNotificationForUnitTests();
-            TestCase.assertTrue(flushed);
-            TestCase.assertTrue(
+            assertTrue(flushed);
+            assertTrue(
                     snappedFirst.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertTrue(
+            assertTrue(
                     snappedDep.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
-            TestCase.assertTrue(
+            assertTrue(
                     snappedOfSnap.satisfied(ExecutionContext.getContext().getUpdateGraph().clock().currentStep()));
 
             // nothing left
             flushed = updateGraph.flushOneNotificationForUnitTests();
-            TestCase.assertFalse(flushed);
+            assertFalse(flushed);
         });
         TableTools.show(snappedOfSnap);
 
-        TestCase.assertEquals(snappedOfSnap.size(), 2);
-        TestCase.assertEquals(snappedOfSnap.getColumnSource("B").getInt(snappedOfSnap.getRowSet().firstRowKey()), 2);
+        assertEquals(snappedOfSnap.size(), 2);
+        assertEquals(snappedOfSnap.getColumnSource("B").getInt(snappedOfSnap.getRowSet().firstRowKey()), 2);
     }
 
+    @Test
     public void testWhereInScope() {
         final Table toBeFiltered = testRefreshingTable(
                 TableTools.col("Key", "A", "B", "C", "D", "E"),
@@ -2116,7 +2766,7 @@ public class QueryTableTest extends QueryTableTestBase {
         ExecutionContext.getContext().getUpdateGraph().<ControlledUpdateGraph>cast().completeCycleForUnitTests();
 
         assertEquals(1, whereIn.size());
-        assertEquals(new Object[] {"B", 2}, getRowData(whereIn, 0));
+        assertArrayEquals(new Object[] {"B", 2}, getRowData(whereIn, 0));
 
         assertTrue(whereIn.tryRetainReference());
         whereIn.dropReference();
@@ -2130,8 +2780,8 @@ public class QueryTableTest extends QueryTableTestBase {
         ExecutionContext.getContext().getUpdateGraph().<ControlledUpdateGraph>cast().completeCycleForUnitTests();
 
         assertEquals(2, whereIn.size());
-        assertEquals(new Object[] {"B", 2}, getRowData(whereIn, 0));
-        assertEquals(new Object[] {"D", 4}, getRowData(whereIn, 1));
+        assertArrayEquals(new Object[] {"B", 2}, getRowData(whereIn, 0));
+        assertArrayEquals(new Object[] {"D", 4}, getRowData(whereIn, 1));
 
         // Everything is dropped after this, the singletonManager was holding everything.
         ExecutionContext.getContext().getUpdateGraph().exclusiveLock().doLocked(singletonManager::release);
@@ -2140,6 +2790,7 @@ public class QueryTableTest extends QueryTableTestBase {
         assertFalse(setTable.tryRetainReference());
     }
 
+    @Test
     public void testSnapshotIncremental() {
         QueryTable base = testRefreshingTable(i(10, 25, 30).toTracking(),
                 col("A", 3, 1, 2), col("B", "c", "a", "b"));
@@ -2153,12 +2804,11 @@ public class QueryTableTest extends QueryTableTestBase {
         System.out.println("Initial table:");
         show(snapshot);
         System.out.println("Initial prev:");
-        show(prevTable(snapshot));
+        show(prevTableCopy(snapshot));
         assertTableEquals(snapshot, testRefreshingTable(intCol("A"), stringCol("B"), intCol("T")));
 
-        final ListenerWithGlobals listener;
-        snapshot.addUpdateListener(listener = newListenerWithGlobals(snapshot));
-        listener.reset();
+        final SimpleListener listener = new SimpleListener(snapshot);
+        snapshot.addUpdateListener(listener);
 
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         updateGraph.runWithinUnitTestCycle(() -> {
@@ -2179,9 +2829,9 @@ public class QueryTableTest extends QueryTableTestBase {
                 col("B", "c", "aa", "a", "b", "bc"),
                 col("T", 5, 5, 5, 5, 5)));
         assertEquals(listener.getCount(), 1);
-        assertEquals(base.getRowSet(), added);
-        assertEquals(i(), modified);
-        assertEquals(i(), removed);
+        assertEquals(base.getRowSet(), listener.getUpdate().added());
+        assertEquals(i(), listener.getUpdate().modified());
+        assertEquals(i(), listener.getUpdate().removed());
         listener.reset();
 
         updateGraph.runWithinUnitTestCycle(() -> {
@@ -2210,12 +2860,13 @@ public class QueryTableTest extends QueryTableTestBase {
                 col("B", "A", "bc", "Q"),
                 col("T", 8, 5, 8)));
         assertEquals(listener.getCount(), 1);
-        assertEquals(i(75), added);
-        assertEquals(i(25), modified);
-        assertEquals(i(10, 20, 30), removed);
-        listener.reset();
+        assertEquals(i(75), listener.getUpdate().added());
+        assertEquals(i(25), listener.getUpdate().modified());
+        assertEquals(i(10, 20, 30), listener.getUpdate().removed());
+        listener.close();
     }
 
+    @Test
     public void testSnapshotIncrementalBigInitial() {
         final int size = 1000000;
         final Table base = emptyTable(size).update("X=Long.toString(ii)", "I=ii");
@@ -2234,6 +2885,317 @@ public class QueryTableTest extends QueryTableTestBase {
         assertTableEquals(expected2, result2);
     }
 
+    @Test
+    public void testSnapshotIncrementalReaddBeforeSecondSnapshot() {
+        final QueryTable base = testRefreshingTable(i(10, 20, 30).toTracking(), col("A", 1, 2, 3));
+        final QueryTable trigger = testRefreshingTable(col("T", 1));
+        final Table snapshot = base.snapshotWhen(trigger, Flag.INCREMENTAL, Flag.INITIAL);
+
+        final SimpleListener listener = new SimpleListener(snapshot);
+        snapshot.addUpdateListener(listener);
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            removeRows(base, i(30));
+            addToTable(base, i(10), col("A", 100));
+            base.notifyListeners(new TableUpdateImpl(i(10), i(10, 30), i(), RowSetShiftData.EMPTY,
+                    ModifiedColumnSet.EMPTY));
+        });
+        updateGraph.runWithinUnitTestCycle(() -> {
+            addToTable(trigger, i(1), col("T", 2));
+            trigger.notifyListeners(i(1), i(), i());
+        });
+
+        assertTableEquals(testRefreshingTable(i(10, 20).toTracking(), col("A", 100, 2), col("T", 2, 1)), snapshot);
+        assertEquals(1, listener.getCount());
+        // row 10 was removed and added again
+        assertEquals(i(10), listener.getUpdate().added());
+        assertEquals(i(10, 30), listener.getUpdate().removed());
+        assertEquals(i(), listener.getUpdate().modified());
+        assertTrue(listener.getUpdate().shifted().empty());
+        listener.close();
+    }
+
+    @Test
+    public void testSnapshotIncrementalShiftBeforeSecondSnapshot() {
+        final QueryTable base = testRefreshingTable(i(10, 20, 30).toTracking(), col("A", 1, 2, 3));
+        final QueryTable trigger = testRefreshingTable(col("T", 1));
+        final Table snapshot = base.snapshotWhen(trigger, Flag.INCREMENTAL, Flag.INITIAL);
+        validateUpdates(snapshot);
+
+        final SimpleListener listener = new SimpleListener(snapshot);
+        snapshot.addUpdateListener(listener);
+
+        final RowSetShiftData.Builder shiftBuilder = new RowSetShiftData.Builder();
+        shiftBuilder.shiftRange(20, 30, -5);
+        final RowSetShiftData shifted = shiftBuilder.build();
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            removeRows(base, i(10, 20, 30));
+            addToTable(base, i(15, 25), col("A", 2, 3));
+            base.notifyListeners(new TableUpdateImpl(i(), i(10), i(), shifted, ModifiedColumnSet.EMPTY));
+        });
+        updateGraph.runWithinUnitTestCycle(() -> {
+            addToTable(trigger, i(1), col("T", 2));
+            trigger.notifyListeners(i(1), i(), i());
+        });
+
+        // the shifted rows did not change, so they keep the stamp of the snapshot that last copied them
+        assertTableEquals(testRefreshingTable(i(15, 25).toTracking(), col("A", 2, 3), col("T", 1, 1)), snapshot);
+        assertEquals(1, listener.getCount());
+        assertEquals(i(), listener.getUpdate().added());
+        assertEquals(i(10), listener.getUpdate().removed());
+        assertEquals(i(), listener.getUpdate().modified());
+        assertEquals(shifted, listener.getUpdate().shifted());
+        listener.close();
+    }
+
+    @Test
+    public void testSnapshotIncrementalModifiedColumns() {
+        final QueryTable source = testRefreshingTable(i(10, 20, 30).toTracking(),
+                intCol("A", 1, 2, 3), intCol("B", 10, 20, 30));
+        final AtomicInteger aReads = new AtomicInteger();
+        final ColumnSource<Integer> countingSource =
+                new DelegatingColumnSource<>(int.class, null, source.getColumnSource("A", int.class)) {
+                    @Override
+                    public Chunk<? extends Values> getChunk(
+                            @NotNull final GetContext context,
+                            @NotNull final RowSequence rowSequence) {
+                        aReads.incrementAndGet();
+                        return super.getChunk(context, rowSequence);
+                    }
+                };
+        final Map<String, ColumnSource<?>> baseColumns = new LinkedHashMap<>();
+        baseColumns.put("A", countingSource);
+        baseColumns.put("B", source.getColumnSource("B"));
+        final QueryTable base = new QueryTable(source.getRowSet(), baseColumns);
+        final ModifiedColumnSet.Transformer transformer = source.newModifiedColumnSetIdentityTransformer(base);
+        source.addUpdateListener(new BaseTable.ListenerImpl("pass-through", source, base) {
+            @Override
+            public void onUpdate(final TableUpdate upstream) {
+                final TableUpdateImpl downstream =
+                        TableUpdateImpl.copy(upstream, base.getModifiedColumnSetForUpdates());
+                transformer.clearAndTransform(upstream.modifiedColumnSet(), downstream.modifiedColumnSet());
+                base.notifyListeners(downstream);
+            }
+        });
+
+        final QueryTable trigger = testRefreshingTable(i(0).toTracking(), intCol("T", 1));
+        final QueryTable snapshot = (QueryTable) base.snapshotWhen(trigger, Flag.INCREMENTAL, Flag.INITIAL);
+        validateUpdates(snapshot);
+        final SimpleListener listener = new SimpleListener(snapshot);
+        snapshot.addUpdateListener(listener);
+        final int initialReads = aReads.get();
+
+        // row 20 moves to 15 and changes only B; row 30 moves to 25 unchanged
+        final RowSetShiftData.Builder shiftBuilder = new RowSetShiftData.Builder();
+        shiftBuilder.shiftRange(20, 30, -5);
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            removeRows(source, i(10, 20, 30));
+            addToTable(source, i(15, 25), intCol("A", 2, 3), intCol("B", 200, 30));
+            source.notifyListeners(new TableUpdateImpl(i(), i(10), i(15), shiftBuilder.build(),
+                    source.newModifiedColumnSet("B")));
+        });
+        updateGraph.runWithinUnitTestCycle(() -> {
+            addToTable(trigger, i(1), intCol("T", 2));
+            trigger.notifyListeners(i(1), i(), i());
+        });
+
+        assertTableEquals(testRefreshingTable(i(15, 25).toTracking(),
+                intCol("A", 2, 3), intCol("B", 200, 30), intCol("T", 2, 1)), snapshot);
+        assertEquals(initialReads, aReads.get());
+        assertEquals(1, listener.getCount());
+        assertEquals(i(15), listener.getUpdate().modified());
+        final ModifiedColumnSet modifiedColumns = listener.getUpdate().modifiedColumnSet();
+        assertTrue(modifiedColumns.containsAll(snapshot.newModifiedColumnSet("B", "T")));
+        assertFalse(modifiedColumns.containsAny(snapshot.newModifiedColumnSet("A")));
+        listener.close();
+    }
+
+    @Test
+    public void testSnapshotIncrementalShiftsReinterpretedColumns() {
+        final Instant[] instants = {DateTimeUtils.epochNanosToInstant(1000), DateTimeUtils.epochNanosToInstant(2000),
+                DateTimeUtils.epochNanosToInstant(3000)};
+        final QueryTable base = testRefreshingTable(i(10, 20, 30).toTracking(), instantCol("Ts", instants),
+                booleanCol("Bo", true, null, false), stringCol("S", "a", "b", "c"));
+        final QueryTable trigger = testRefreshingTable(i(0).toTracking(), intCol("T", 1));
+        final Table snapshot = base.snapshotWhen(trigger, Flag.INCREMENTAL, Flag.INITIAL);
+        validateUpdates(snapshot);
+
+        final RowSetShiftData.Builder shiftBuilder = new RowSetShiftData.Builder();
+        shiftBuilder.shiftRange(20, 30, -5);
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            removeRows(base, i(10, 20, 30));
+            addToTable(base, i(15, 25), instantCol("Ts", instants[1], instants[2]), booleanCol("Bo", null, false),
+                    stringCol("S", "b", "c"));
+            base.notifyListeners(new TableUpdateImpl(i(), i(10), i(), shiftBuilder.build(),
+                    ModifiedColumnSet.EMPTY));
+            addToTable(trigger, i(1), intCol("T", 2));
+            trigger.notifyListeners(i(1), i(), i());
+        });
+
+        assertTableEquals(base, snapshot.dropColumns("T"));
+        assertTableEquals(testRefreshingTable(i(15, 25).toTracking(), intCol("T", 1, 1)), snapshot.view("T"));
+    }
+
+    @Test
+    public void testSnapshotIncrementalPrependShiftsRows() {
+        final int size = 10000;
+        final QueryTable base = testRefreshingTable(RowSetFactory.flat(size).toTracking(),
+                intCol("A", IntStream.range(0, size).toArray()));
+        final QueryTable trigger = testRefreshingTable(i(0).toTracking(), intCol("T", 1));
+        final Table snapshot = base.snapshotWhen(trigger, Flag.INCREMENTAL, Flag.INITIAL);
+        validateUpdates(snapshot);
+
+        final SimpleListener listener = new SimpleListener(snapshot);
+        snapshot.addUpdateListener(listener);
+
+        final RowSetShiftData.Builder shiftBuilder = new RowSetShiftData.Builder();
+        shiftBuilder.shiftRange(0, size - 1, 1);
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            removeRows(base, RowSetFactory.flat(size));
+            addToTable(base, RowSetFactory.flat(size + 1), intCol("A", IntStream.range(-1, size).toArray()));
+            base.notifyListeners(
+                    new TableUpdateImpl(i(0), i(), i(), shiftBuilder.build(), ModifiedColumnSet.EMPTY));
+            addToTable(trigger, i(1), intCol("T", 2));
+            trigger.notifyListeners(i(1), i(), i());
+        });
+
+        final int[] expectedStamps = new int[size + 1];
+        Arrays.fill(expectedStamps, 1);
+        expectedStamps[0] = 2;
+        assertTableEquals(newTable(intCol("A", IntStream.range(-1, size).toArray()), intCol("T", expectedStamps)),
+                snapshot);
+        assertEquals(1, listener.getCount());
+        assertEquals(i(0), listener.getUpdate().added());
+        assertEquals(i(), listener.getUpdate().removed());
+        assertEquals(i(), listener.getUpdate().modified());
+        assertTrue(listener.getUpdate().shifted().nonempty());
+        listener.close();
+    }
+
+    @Test
+    public void testSnapshotIncrementalEmptyTrigger() {
+        final QueryTable base = testRefreshingTable(i(10, 20).toTracking(), intCol("A", 1, 2));
+        final QueryTable trigger = testRefreshingTable(i(0).toTracking(), intCol("T", 1));
+        final Table snapshot = base.snapshotWhen(trigger, Flag.INCREMENTAL, Flag.INITIAL);
+        assertTableEquals(testRefreshingTable(i(10, 20).toTracking(), intCol("A", 1, 2), intCol("T", 1, 1)),
+                snapshot);
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            addToTable(base, i(10, 30), intCol("A", 5, 3));
+            base.notifyListeners(i(30), i(), i(10));
+            removeRows(trigger, i(0));
+            trigger.notifyListeners(i(), i(0), i());
+        });
+
+        assertTableEquals(testRefreshingTable(i(10, 20, 30).toTracking(),
+                intCol("A", 5, 2, 3), intCol("T", QueryConstants.NULL_INT, 1, QueryConstants.NULL_INT)), snapshot);
+    }
+
+    @Test
+    public void testSnapshotReleasesRemovedValues() throws InterruptedException {
+        testSnapshotReleasesRemovedValues(Flag.INITIAL);
+    }
+
+    @Test
+    public void testSnapshotIncrementalReleasesRemovedValues() throws InterruptedException {
+        testSnapshotReleasesRemovedValues(Flag.INITIAL, Flag.INCREMENTAL);
+    }
+
+    private void testSnapshotReleasesRemovedValues(final Flag... flags) throws InterruptedException {
+        final List<WeakReference<String>> references = new ArrayList<>();
+        final QueryTable base = testRefreshingTable(i(10, 20).toTracking(),
+                stringCol("S", trackedStrings(references, "kept", "removed")));
+        final QueryTable trigger = testRefreshingTable(i(0).toTracking(), intCol("T", 1));
+        final Table snapshot = base.snapshotWhen(trigger, flags);
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            removeRows(base, i(20));
+            base.notifyListeners(i(), i(20), i());
+            addToTable(trigger, i(1), intCol("T", 2));
+            trigger.notifyListeners(i(1), i(), i());
+        });
+        // A further cycle leaves no previous values from the removal.
+        updateGraph.runWithinUnitTestCycle(() -> {
+        });
+        assertEquals(1, snapshot.size());
+
+        for (int attempt = 0; attempt < 100 && references.get(1).get() != null; ++attempt) {
+            System.gc();
+            Thread.sleep(10);
+        }
+        assertNotNull(references.get(0).get());
+        assertNull("removed value still reachable", references.get(1).get());
+    }
+
+    @Test
+    public void testSnapshotReleasesRemovedValuesKeepsInstants() throws InterruptedException {
+        testSnapshotReleasesRemovedValuesKeepsInstants(Flag.INITIAL);
+        testSnapshotReleasesRemovedValuesKeepsInstants(Flag.INITIAL, Flag.INCREMENTAL);
+    }
+
+    /**
+     * An Instant column has an Object chunk type but holds its values in a reinterpretable long source; clearing the
+     * removed rows must leave the remaining rows' Instants, current and previous, intact.
+     */
+    private void testSnapshotReleasesRemovedValuesKeepsInstants(final Flag... flags) throws InterruptedException {
+        final Instant[] instants = {DateTimeUtils.epochNanosToInstant(1000), DateTimeUtils.epochNanosToInstant(2000),
+                DateTimeUtils.epochNanosToInstant(3000)};
+        final List<WeakReference<String>> references = new ArrayList<>();
+        final QueryTable base = testRefreshingTable(i(10, 20, 30).toTracking(), instantCol("Ts", instants),
+                stringCol("S", trackedStrings(references, "first", "removed", "last")));
+        final QueryTable trigger = testRefreshingTable(i(0).toTracking(), intCol("T", 1));
+        final Table snapshot = base.snapshotWhen(trigger, flags);
+        validateUpdates(snapshot);
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            removeRows(base, i(20));
+            base.notifyListeners(i(), i(20), i());
+            addToTable(trigger, i(1), intCol("T", 2));
+            trigger.notifyListeners(i(1), i(), i());
+        });
+        // A further cycle leaves no previous values from the removal.
+        updateGraph.runWithinUnitTestCycle(() -> {
+        });
+
+        final String context = Arrays.toString(flags);
+        assertTableEquals(context, base, snapshot.dropColumns("T"));
+        final ColumnSource<Instant> timestamps = snapshot.getColumnSource("Ts", Instant.class);
+        final ColumnSource<?> timestampNanos = ReinterpretUtils.maybeConvertToPrimitive(timestamps);
+        assertEquals(context, long.class, timestampNanos.getType());
+        final long[] expectedNanos = {1000, 3000};
+        final int[] position = {0};
+        snapshot.getRowSet().forAllRowKeys(rowKey -> {
+            assertEquals(context, instants[position[0] * 2], timestamps.get(rowKey));
+            assertEquals(context, expectedNanos[position[0]], timestampNanos.getLong(rowKey));
+            ++position[0];
+        });
+        assertEquals(context, 2, position[0]);
+
+        for (int attempt = 0; attempt < 100 && references.get(1).get() != null; ++attempt) {
+            System.gc();
+            Thread.sleep(10);
+        }
+        assertNull(context + ": removed value still reachable", references.get(1).get());
+    }
+
+    private static String[] trackedStrings(final List<WeakReference<String>> references, final String... values) {
+        final String[] result = new String[values.length];
+        for (int ii = 0; ii < values.length; ++ii) {
+            result[ii] = new String(values[ii]);
+            references.add(new WeakReference<>(result[ii]));
+        }
+        return result;
+    }
+
+    @Test
     public void testSnapshotIncrementalPrev() {
         final QueryTable base = testRefreshingTable(i(10, 25, 30).toTracking(),
                 col("A", 3, 1, 2), col("B", "c", "a", "b"));
@@ -2245,19 +3207,19 @@ public class QueryTableTest extends QueryTableTestBase {
         System.out.println("Initial table:");
         show(snapshot);
         System.out.println("Initial prev:");
-        show(prevTable(snapshot));
+        show(prevTableCopy(snapshot));
         final QueryTable firstResult =
                 testRefreshingTable(col("A", 3, 1, 2), col("B", "c", "a", "b"), col("T", 2, 2, 2));
         assertTableEquals(snapshot, firstResult);
-        assertTableEquals(prevTable(snapshot), firstResult);
+        assertTableEquals(prevTableCopy(snapshot), firstResult);
 
-        final io.deephaven.engine.table.impl.SimpleListener listener;
-        snapshot.addUpdateListener(listener = new io.deephaven.engine.table.impl.SimpleListener(snapshot));
+        final SimpleListener listener;
+        snapshot.addUpdateListener(listener = new SimpleListener(snapshot));
         listener.reset();
 
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         updateGraph.runWithinUnitTestCycle(() -> {
-            assertTableEquals(prevTable(snapshot), firstResult);
+            assertTableEquals(prevTableCopy(snapshot), firstResult);
             assertTableEquals(snapshot, firstResult);
 
             addToTable(base, i(20, 40), col("A", 30, 50), col("B", "aa", "bc"));
@@ -2265,14 +3227,13 @@ public class QueryTableTest extends QueryTableTestBase {
         });
         show(snapshot, 50);
         assertTableEquals(snapshot, firstResult);
-        assertTableEquals(prevTable(snapshot), firstResult);
+        assertTableEquals(prevTableCopy(snapshot), firstResult);
         assertEquals(listener.getCount(), 0);
-
 
         updateGraph.runWithinUnitTestCycle(() -> {
             addToTable(trigger, i(3), col("T", 5));
             trigger.notifyListeners(i(3), i(), i());
-            assertEquals("", diff(prevTable(snapshot), firstResult, 10));
+            assertEquals("", diff(prevTableCopy(snapshot), firstResult, 10));
         });
 
         show(snapshot, 50);
@@ -2335,6 +3296,44 @@ public class QueryTableTest extends QueryTableTestBase {
         listener.close();
     }
 
+    @Test
+    public void testSnapshotIncrementalRandomShifts() {
+        for (int seed = 0; seed < 50; ++seed) {
+            testSnapshotIncrementalRandomShifts(seed);
+        }
+    }
+
+    private void testSnapshotIncrementalRandomShifts(final int seed) {
+        final Random random = new Random(seed);
+        final ColumnInfo<?, ?>[] baseInfo;
+        final QueryTable base = getTable(50, random,
+                baseInfo = initColumnInfos(new String[] {"Sym", "intCol", "doubleCol"},
+                        new SetGenerator<>("aa", "bb", "bc", "cc", "dd", "ee", "ff", "gg", "hh", "ii"),
+                        new IntGenerator(0, 100),
+                        new DoubleGenerator(0, 100)));
+        final QueryTable trigger = testRefreshingTable(i(0).toTracking(), intCol("Stamp", 0));
+        final Table snapshot = base.snapshotWhen(trigger, Flag.INCREMENTAL, Flag.INITIAL);
+        validateUpdates(snapshot);
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        for (int step = 1; step <= 50; ++step) {
+            final int stamp = step;
+            final boolean tickTrigger = random.nextInt(3) == 0;
+            updateGraph.runWithinUnitTestCycle(() -> {
+                GenerateTableUpdates.generateShiftAwareTableUpdates(GenerateTableUpdates.DEFAULT_PROFILE, 10,
+                        random, base, baseInfo);
+                if (tickTrigger) {
+                    addToTable(trigger, i(stamp), intCol("Stamp", stamp));
+                    trigger.notifyListeners(i(stamp), i(), i());
+                }
+            });
+            if (tickTrigger) {
+                assertTableEquals("seed=" + seed + ", step=" + step, base, snapshot.dropColumns("Stamp"));
+            }
+        }
+    }
+
+    @Test
     public void testSnapshotIncrementalRandom() {
         final ColumnInfo<?, ?>[] stampInfo;
         final ColumnInfo<?, ?>[] rightInfo;
@@ -2353,14 +3352,15 @@ public class QueryTableTest extends QueryTableTestBase {
 
         final QueryTable snapshot = (QueryTable) base.snapshotWhen(stampTable, Flag.INCREMENTAL);
 
-        final SimpleShiftObliviousListener simpleListener = new SimpleShiftObliviousListener(snapshot);
+        final SimpleListener simpleListener = new SimpleListener(snapshot);
         snapshot.addUpdateListener(simpleListener);
 
-        final CoalescingListener coalescingListener = new CoalescingListener(base);
-        base.addUpdateListener(coalescingListener, true);
+        final UpdateCoalescingListener coalescingListener = new UpdateCoalescingListener(base);
+        base.addUpdateListener(coalescingListener);
 
         Table lastSnapshot = snapshot.silent().select();
         RowSet lastRowSet = RowSetFactory.empty();
+        boolean firstSnapshot = true;
 
         try {
             for (int step = 0; step < 200; step++) {
@@ -2403,18 +3403,23 @@ public class QueryTableTest extends QueryTableTestBase {
 
                     assertTableEquals(base, snapshot.dropColumns("Stamp"));
 
-                    if (coalescingListener.getCount() > 0) {
-                        System.out.println("Snapshot Added: " + simpleListener.added);
-                        System.out.println("Snapshot Removed: " + simpleListener.removed);
-                        System.out.println("Snapshot Modified: " + simpleListener.modified);
-                        final RowSet coalAdded = coalescingListener.indexUpdateCoalescer.takeAdded();
-                        System.out.println("Right Coalesced Added: " + coalAdded);
-                        final RowSet coalRemoved = coalescingListener.indexUpdateCoalescer.takeRemoved();
-                        System.out.println("Right Coalesced Removed: " + coalRemoved);
-                        final RowSet coalModified = coalescingListener.indexUpdateCoalescer.takeModified();
-                        System.out.println("Right Coalesced Modified: " + coalModified);
+                    final TableUpdate baseUpdate = coalescingListener.take();
+                    if (firstSnapshot) {
+                        // the first snapshot copies the whole base
+                        assertEquals(1, simpleListener.getCount());
+                        assertEquals(base.getRowSet(), simpleListener.getUpdate().added());
+                        assertEquals(i(), simpleListener.getUpdate().removed());
+                        assertEquals(i(), simpleListener.getUpdate().modified());
+                        if (baseUpdate != null) {
+                            baseUpdate.release();
+                        }
+                        firstSnapshot = false;
+                    } else if (baseUpdate != null) {
+                        final TableUpdate snapshotUpdate = simpleListener.getUpdate();
+                        System.out.println("Snapshot Update: " + simpleListener);
+                        System.out.println("Right Coalesced Update: " + baseUpdate);
 
-                        final RowSet modified = simpleListener.added.union(simpleListener.modified);
+                        final RowSet modified = snapshotUpdate.added().union(snapshotUpdate.modified());
                         final RowSet unmodified = snapshot.getRowSet().minus(modified);
                         System.out.println("Modified: " + modified);
                         System.out.println("Unmodified: " + unmodified);
@@ -2440,9 +3445,11 @@ public class QueryTableTest extends QueryTableTestBase {
 
                         assertEquals(1, simpleListener.getCount());
 
-                        assertEquals(coalAdded, simpleListener.added);
-                        assertEquals(coalRemoved, simpleListener.removed);
-                        assertEquals(coalModified, simpleListener.modified);
+                        assertEquals(baseUpdate.added(), snapshotUpdate.added());
+                        assertEquals(baseUpdate.removed(), snapshotUpdate.removed());
+                        assertEquals(baseUpdate.modified(), snapshotUpdate.modified());
+                        assertEquals(baseUpdate.shifted(), snapshotUpdate.shifted());
+                        baseUpdate.release();
                     } else {
                         assertEquals(0, simpleListener.getCount());
                     }
@@ -2451,8 +3458,6 @@ public class QueryTableTest extends QueryTableTestBase {
                     lastSnapshot = new QueryTable(snapshot.getRowSet().copy().toTracking(),
                             snapshot.getColumnSourceMap());
                     lastRowSet = base.getRowSet().copy();
-                    // the coalescing listener can be reset
-                    coalescingListener.reset();
                     simpleListener.reset();
                 } else {
                     assertEquals(0, simpleListener.getCount());
@@ -2461,10 +3466,55 @@ public class QueryTableTest extends QueryTableTestBase {
                 }
             }
         } finally {
-            simpleListener.freeResources();
+            simpleListener.close();
+            coalescingListener.close();
         }
     }
 
+    /**
+     * Coalesces the updates of a table between calls to {@link #take()}.
+     */
+    private static final class UpdateCoalescingListener extends InstrumentedTableUpdateListenerAdapter {
+        private final Table source;
+        private UpdateCoalescer coalescer;
+
+        private UpdateCoalescingListener(final Table source) {
+            super(source, false);
+            this.source = source;
+        }
+
+        @Override
+        public void onUpdate(final TableUpdate upstream) {
+            if (coalescer == null) {
+                coalescer = new UpdateCoalescer(source.getRowSet().prev(), upstream);
+            } else {
+                coalescer.update(upstream);
+            }
+        }
+
+        /**
+         * @return the updates since the last call as one update, which the caller must release, or {@code null} if
+         *         there were none
+         */
+        TableUpdate take() {
+            if (coalescer == null) {
+                return null;
+            }
+            try (final UpdateCoalescer taken = coalescer) {
+                coalescer = null;
+                return taken.coalesce();
+            }
+        }
+
+        void close() {
+            if (coalescer != null) {
+                coalescer.close();
+                coalescer = null;
+            }
+        }
+    }
+
+    @Test
     public void testSelectModifications() {
         testShiftingModifications(arg -> (QueryTable) arg.select());
     }
@@ -2474,8 +3524,7 @@ public class QueryTableTest extends QueryTableTestBase {
                 col("intCol", 10, 20, 40, 60));
 
         final QueryTable selected = function.apply(queryTable);
-        final io.deephaven.engine.table.impl.SimpleListener simpleListener =
-                new io.deephaven.engine.table.impl.SimpleListener(selected);
+        final SimpleListener simpleListener = new SimpleListener(selected);
         selected.addUpdateListener(simpleListener);
 
         final Supplier<TableUpdateImpl> newUpdate =
@@ -2565,8 +3614,7 @@ public class QueryTableTest extends QueryTableTestBase {
                 col("intCol", 10, 20, 40, 60));
 
         final QueryTable selected = function.apply(queryTable);
-        final io.deephaven.engine.table.impl.SimpleListener simpleListener =
-                new io.deephaven.engine.table.impl.SimpleListener(selected);
+        final SimpleListener simpleListener = new SimpleListener(selected);
         selected.addUpdateListener(simpleListener);
 
         final Supplier<TableUpdateImpl> newUpdate =
@@ -2651,6 +3699,7 @@ public class QueryTableTest extends QueryTableTestBase {
         simpleListener.close();
     }
 
+    @Test
     public void testInstantColumns() {
         final QueryTable queryTable = testRefreshingTable(
                 col("Sym", "aa", "bc", "aa", "aa"),
@@ -2667,81 +3716,7 @@ public class QueryTableTest extends QueryTableTestBase {
                 "TimeinSeconds=round((maxObj(Timestamp)-minObj(Timestamp))/1000000000)"));
     }
 
-    public void testUngroupingAgnostic() {
-        int[][] data1 = new int[][] {new int[] {4, 5, 6}, new int[0], new int[] {7, 8}};
-        Table table = testRefreshingTable(col("X", 1, 2, 3),
-                col("Y", new String[] {"a", "b", "c"}, ArrayTypeUtils.EMPTY_STRING_ARRAY,
-                        new String[] {"d", "e"}),
-                col("Z", data1));
-
-        Table t1 = table.ungroup("Y", "Z");
-        assertEquals(5, t1.size());
-        assertEquals(Arrays.asList("X", "Y", "Z"), t1.getDefinition().getColumnNames());
-        assertArrayEquals(new int[] {1, 1, 1, 3, 3}, ColumnVectors.ofInt(t1, "X").toArray());
-        assertArrayEquals(new String[] {"a", "b", "c", "d", "e"},
-                ColumnVectors.ofObject(t1, "Y", String.class).toArray());
-        assertArrayEquals(new int[] {4, 5, 6, 7, 8}, ColumnVectors.ofInt(t1, "Z").toArray());
-
-        t1 = table.ungroup();
-        assertEquals(5, t1.size());
-        assertEquals(Arrays.asList("X", "Y", "Z"), t1.getDefinition().getColumnNames());
-        assertArrayEquals(new int[] {1, 1, 1, 3, 3}, ColumnVectors.ofInt(t1, "X").toArray());
-        assertArrayEquals(new String[] {"a", "b", "c", "d", "e"},
-                ColumnVectors.ofObject(t1, "Y", String.class).toArray());
-        assertArrayEquals(new int[] {4, 5, 6, 7, 8}, ColumnVectors.ofInt(t1, "Z").toArray());
-
-        int[][] data = new int[][] {new int[] {4, 5, 6}, new int[0], new int[] {7, 8}};
-        table = testRefreshingTable(col("X", 1, 2, 3),
-                col("Y", new String[] {"a", "b", "c"}, new String[] {"d", "e"},
-                        ArrayTypeUtils.EMPTY_STRING_ARRAY),
-                col("Z", data));
-        try {
-            table.ungroup();
-        } catch (Exception e) {
-            assertEquals(
-                    "Assertion failed: asserted sizes[i] == Array.getLength(arrayColumn.get(i)), instead referenceColumn == \"Y\", name == \"Z\", row == 1.",
-                    e.getMessage());
-        }
-
-        try {
-            table.ungroup("Y", "Z");
-        } catch (Exception e) {
-            assertEquals(
-                    "Assertion failed: asserted sizes[i] == Array.getLength(arrayColumn.get(i)), instead referenceColumn == \"Y\", name == \"Z\", row == 1.",
-                    e.getMessage());
-        }
-
-        t1 = table.ungroup("Y");
-        assertEquals(5, t1.size());
-        assertEquals(Arrays.asList("X", "Y", "Z"), t1.getDefinition().getColumnNames());
-        assertArrayEquals(new int[] {1, 1, 1, 2, 2}, ColumnVectors.ofInt(t1, "X").toArray());
-        assertArrayEquals(new String[] {"a", "b", "c", "d", "e"},
-                ColumnVectors.ofObject(t1, "Y", String.class).toArray());
-        show(t1);
-        show(t1.ungroup("Z"));
-        t1 = t1.ungroup("Z");
-        assertEquals(9, t1.size());
-        assertEquals(Arrays.asList("X", "Y", "Z"), t1.getDefinition().getColumnNames());
-        assertArrayEquals(new int[] {1, 1, 1, 1, 1, 1, 1, 1, 1}, ColumnVectors.ofInt(t1, "X").toArray());
-        assertArrayEquals(new String[] {"a", "a", "a", "b", "b", "b", "c", "c", "c"},
-                ColumnVectors.ofObject(t1, "Y", String.class).toArray());
-        assertArrayEquals(new int[] {4, 5, 6, 4, 5, 6, 4, 5, 6}, ColumnVectors.ofInt(t1, "Z").toArray());
-
-
-        t1 = table.ungroup("Z");
-        assertEquals(5, t1.size());
-        assertEquals(Arrays.asList("X", "Y", "Z"), t1.getDefinition().getColumnNames());
-        assertArrayEquals(new int[] {1, 1, 1, 3, 3}, ColumnVectors.ofInt(t1, "X").toArray());
-        assertArrayEquals(new int[] {4, 5, 6, 7, 8}, ColumnVectors.ofInt(t1, "Z").toArray());
-        t1 = t1.ungroup("Y");
-        assertEquals(9, t1.size());
-        assertEquals(Arrays.asList("X", "Y", "Z"), t1.getDefinition().getColumnNames());
-        assertArrayEquals(new int[] {1, 1, 1, 1, 1, 1, 1, 1, 1}, ColumnVectors.ofInt(t1, "X").toArray());
-        assertArrayEquals(new int[] {4, 4, 4, 5, 5, 5, 6, 6, 6}, ColumnVectors.ofInt(t1, "Z").toArray());
-        assertArrayEquals(new String[] {"a", "b", "c", "a", "b", "c", "a", "b", "c"},
-                ColumnVectors.ofObject(t1, "Y", String.class).toArray());
-    }
-
+    @Test
     public void testEmptyTableSnapshot() {
         final Table emptyTableNoColumns = emptyTable(0);
         final Table emptyTableWithSingleColumn = emptyTable(0).update("X = i");
@@ -2773,453 +3748,6 @@ public class QueryTableTest extends QueryTableTestBase {
             assertTrue(snap.modColumnData[0].data.isEmpty());
             assertTrue(snap.modColumnData[1].data.isEmpty());
             assertTrue(snap.modColumnData[2].data.isEmpty());
-        }
-    }
-
-    public void testUngroupConstructSnapshotOfBoxedNull() {
-        final Table t =
-                testRefreshingTable(i(0).toTracking())
-                        .update("X = new Integer[]{null, 2, 3}", "Z = new Integer[]{4, 5, null}");
-        final Table ungrouped = t.ungroup();
-        try (final BarrageMessage snap =
-                ConstructSnapshot.constructBackplaneSnapshot(this, (BaseTable<?>) ungrouped)) {
-            testUngroupConstructSnapshotBoxedNullAllColumnHelper(snap);
-        }
-
-        // Snapshot the second column for last two rows
-        final BitSet columnsToSnapshot = new BitSet(2);
-        columnsToSnapshot.set(1);
-        final RowSequence rowsToSnapshot = RowSequenceFactory.forRange(1, 2);
-        try (final BarrageMessage snap =
-                ConstructSnapshot.constructBackplaneSnapshotInPositionSpace(this, (BaseTable<?>) ungrouped,
-                        columnsToSnapshot, rowsToSnapshot, null)) {
-            testUngroupConstructSnapshotBoxedNullFewColumnsHelper(snap);
-        }
-
-        final Table selected = ungrouped.select(); // Will convert column sources to in memory
-        try (final BarrageMessage snap =
-                ConstructSnapshot.constructBackplaneSnapshot(this, (BaseTable<?>) selected)) {
-            testUngroupConstructSnapshotBoxedNullAllColumnHelper(snap);
-        }
-
-        try (final BarrageMessage snap =
-                ConstructSnapshot.constructBackplaneSnapshotInPositionSpace(this, (BaseTable<?>) selected,
-                        columnsToSnapshot, RowSequenceFactory.forRange(1, 2), null)) {
-            testUngroupConstructSnapshotBoxedNullFewColumnsHelper(snap);
-        }
-    }
-
-    private static void testUngroupConstructSnapshotBoxedNullAllColumnHelper(@NotNull final BarrageMessage snap) {
-        assertEquals(snap.rowsAdded, i(0, 1, 2));
-        final List<Chunk<Values>> firstColChunk = snap.addColumnData[0].data;
-        final int[] firstColExpected = new int[] {QueryConstants.NULL_INT, 2, 3};
-        final List<Chunk<Values>> secondColChunk = snap.addColumnData[1].data;
-        final int[] secondColExpected = new int[] {4, 5, QueryConstants.NULL_INT};
-        for (int i = 0; i < 3; i++) {
-            assertEquals(firstColChunk.get(0).asIntChunk().get(i), firstColExpected[i]);
-            assertEquals(secondColChunk.get(0).asIntChunk().get(i), secondColExpected[i]);
-        }
-    }
-
-    private static void testUngroupConstructSnapshotBoxedNullFewColumnsHelper(@NotNull final BarrageMessage snap) {
-        assertEquals(snap.rowsIncluded, i(1, 2));
-        assertEquals(snap.addColumnData[1].data.get(0).asIntChunk().get(0), 5);
-        assertEquals(snap.addColumnData[1].data.get(0).asIntChunk().get(1), QueryConstants.NULL_INT);
-    }
-
-
-    public void testUngroupConstructSnapshotSingleColumnTable() {
-        final Table t =
-                testRefreshingTable(i(0).toTracking())
-                        .update("X = new Integer[]{null, 2, 3}");
-        final Table ungrouped = t.ungroup();
-        try (final BarrageMessage snap =
-                ConstructSnapshot.constructBackplaneSnapshot(this, (BaseTable<?>) ungrouped)) {
-            testUngroupConstructSnapshotSingleColumnHelper(snap);
-        }
-
-        final Table selected = ungrouped.select(); // Will convert column sources to in memory
-        try (final BarrageMessage snap = ConstructSnapshot.constructBackplaneSnapshot(this, (BaseTable<?>) selected)) {
-            testUngroupConstructSnapshotSingleColumnHelper(snap);
-        }
-    }
-
-    private static void testUngroupConstructSnapshotSingleColumnHelper(@NotNull final BarrageMessage snap) {
-        assertEquals(snap.rowsAdded, i(0, 1, 2));
-        final List<Chunk<Values>> firstColChunk = snap.addColumnData[0].data;
-        final int[] firstColExpected = new int[] {QueryConstants.NULL_INT, 2, 3};
-        for (int i = 0; i < 3; i++) {
-            assertEquals(firstColChunk.get(0).asIntChunk().get(i), firstColExpected[i]);
-        }
-    }
-
-    public void testUngroupableColumnSources() {
-        final Table table = testRefreshingTable(col("X", 1, 1, 2, 2, 3, 3, 4, 4), col("Int", 1, 2, 3, 4, 5, 6, 7, null),
-                col("Double", 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, null, 0.45),
-                col("String", "a", "b", "c", "d", "e", "f", "g", null));
-        final Table t1 = table.groupBy("X");
-        final Table t2 = t1.ungroup();
-
-        assertEquals(table.size(), t2.size());
-
-        assertTableEquals(t2, table);
-
-        final Table t3 = t1.ungroup().sortDescending("X");
-        assertTableEquals(t3, table.sortDescending("X"));
-
-        final Table t4 = t1.update("Array=new int[]{19, 40}");
-        TableTools.showWithRowSet(t4);
-        final Table t5 = t4.ungroup();
-        TableTools.showWithRowSet(t5);
-
-        final Table t6 = table.update("Array=i%2==0?19:40");
-        assertTableEquals(t5, t6);
-
-        final Table t7 = t6.sortDescending("X");
-        final Table t8 = t4.sortDescending("X").ungroup();
-        assertTableEquals(t8, t7);
-
-        final Table t9 = t1.update("Array=new io.deephaven.vector.IntVectorDirect(19, 40)");
-        final Table t10 = t9.ungroup();
-        assertTableEquals(t10, t6);
-
-        final Table t11 = t9.sortDescending("X").ungroup();
-        assertTableEquals(t11, t7);
-
-        final int[] intDirect = (int[]) ColumnVectors.of(t2, "Int").toArray();
-        System.out.println(Arrays.toString(intDirect));
-
-        final int[] expected = new int[] {1, 2, 3, 4, 5, 6, 7, io.deephaven.util.QueryConstants.NULL_INT};
-
-        if (!Arrays.equals(expected, intDirect)) {
-            System.out.println("Expected: " + Arrays.toString(expected));
-            System.out.println("Direct: " + Arrays.toString(intDirect));
-            fail("Expected does not match direct value!");
-        }
-
-        int[] intPrev = ColumnVectors.ofInt(t2, "Int", true).toArray();
-        if (!Arrays.equals(expected, intPrev)) {
-            System.out.println("Expected: " + Arrays.toString(expected));
-            System.out.println("Prev: " + Arrays.toString(intPrev));
-            fail("Expected does not match previous value!");
-        }
-
-        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
-        updateGraph.runWithinUnitTestCycle(() -> {
-        });
-
-        intPrev = ColumnVectors.ofInt(t2, "Int", true).toArray();
-        if (!Arrays.equals(expected, intPrev)) {
-            System.out.println("Expected: " + Arrays.toString(expected));
-            System.out.println("Prev: " + Arrays.toString(intPrev));
-            fail("Expected does not match previous value!");
-        }
-    }
-
-    public void testUngroupOverflow() {
-        try (final ErrorExpectation ignored = new ErrorExpectation()) {
-            final QueryTable table = testRefreshingTable(i(5, 7).toTracking(), col("X", 1, 2),
-                    col("Y", new String[] {"a", "b", "c"}, new String[] {"d", "e"}));
-            final QueryTable t1 = (QueryTable) table.ungroup("Y");
-            assertEquals(5, t1.size());
-            assertEquals(Arrays.asList("X", "Y"), t1.getDefinition().getColumnNames());
-            assertArrayEquals(new int[] {1, 1, 1, 2, 2}, ColumnVectors.ofInt(t1, "X").subVector(0, 5).toArray());
-            assertArrayEquals(new String[] {"a", "b", "c", "d", "e"},
-                    ColumnVectors.ofObject(t1, "Y", String.class).subVector(0, 5).toArray());
-
-            final ErrorListener errorListener = new ErrorListener(t1);
-            t1.addUpdateListener(errorListener);
-
-            // This is too big, we should fail
-            final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
-            updateGraph.runWithinUnitTestCycle(() -> {
-                final long bigIndex = 1L << 55;
-                addToTable(table, i(bigIndex), intCol("X", 3),
-                        new ColumnHolder<>("Y", String[].class, String.class, false, new String[] {"f"}));
-                table.notifyListeners(i(bigIndex), i(), i());
-            });
-            TableTools.showWithRowSet(t1);
-
-            if (errorListener.originalException() == null) {
-                fail("errorListener.originalException == null");
-            }
-            if (!(errorListener.originalException() instanceof IllegalStateException)) {
-                fail("!(errorListener.originalException instanceof IllegalStateException)");
-            }
-            if (!(errorListener.originalException().getMessage().startsWith("Key overflow detected"))) {
-                fail("!errorListener.originalException.getMessage().startsWith(\"Key overflow detected\")");
-            }
-        }
-    }
-
-
-    public void testUngroupWithRebase() {
-        final int minimumUngroupBase = QueryTable.setMinimumUngroupBase(2);
-        try {
-            final QueryTable table = testRefreshingTable(i(5, 7).toTracking(),
-                    col("X", 1, 2), col("Y", new String[] {"a", "b", "c"}, new String[] {"d", "e"}));
-            final QueryTable t1 = (QueryTable) table.ungroup("Y");
-            assertEquals(5, t1.size());
-            assertEquals(Arrays.asList("X", "Y"), t1.getDefinition().getColumnNames());
-            assertArrayEquals(new int[] {1, 1, 1, 2, 2}, ColumnVectors.ofInt(t1, "X").toArray());
-            assertArrayEquals(new String[] {"a", "b", "c", "d", "e"},
-                    ColumnVectors.ofObject(t1, "Y", String.class).toArray());
-            validateUpdates(t1);
-
-            // This is too big, we should fail
-            final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
-            updateGraph.runWithinUnitTestCycle(() -> {
-                addToTable(table, i(9), col("X", 3), new ColumnHolder<>("Y", String[].class, String.class, false,
-                        new String[] {"f", "g", "h", "i", "j", "k"}));
-                table.notifyListeners(i(9), i(), i());
-            });
-            TableTools.showWithRowSet(t1);
-
-            assertEquals(Arrays.asList("X", "Y"), t1.getDefinition().getColumnNames());
-            assertArrayEquals(new int[] {1, 1, 1, 2, 2, 3, 3, 3, 3, 3, 3}, ColumnVectors.ofInt(t1, "X").toArray());
-            assertArrayEquals(new String[] {"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"},
-                    ColumnVectors.ofObject(t1, "Y", String.class).toArray());
-
-            assertArrayEquals(new int[] {1, 1, 1, 2, 2}, ColumnVectors.ofInt(t1, "X", true).toArray());
-            assertArrayEquals(new String[] {"a", "b", "c", "d", "e"},
-                    ColumnVectors.ofObject(t1, "Y", String.class, true).toArray());
-
-            updateGraph.runWithinUnitTestCycle(() -> {
-            });
-
-            assertEquals(Arrays.asList("X", "Y"), t1.getDefinition().getColumnNames());
-            assertArrayEquals(new int[] {1, 1, 1, 2, 2, 3, 3, 3, 3, 3, 3}, ColumnVectors.ofInt(t1, "X").toArray());
-            assertArrayEquals(new String[] {"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"},
-                    ColumnVectors.ofObject(t1, "Y", String.class).toArray());
-
-            assertArrayEquals(new int[] {1, 1, 1, 2, 2, 3, 3, 3, 3, 3, 3},
-                    ColumnVectors.ofInt(t1, "X", true).toArray());
-            assertArrayEquals(new String[] {"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"},
-                    ColumnVectors.ofObject(t1, "Y", String.class, true).toArray());
-        } finally {
-            QueryTable.setMinimumUngroupBase(minimumUngroupBase);
-        }
-    }
-
-    public void testUngroupIncremental() throws ParseException {
-        testUngroupIncremental(100, false);
-        testUngroupIncremental(100, true);
-    }
-
-    private void testUngroupIncremental(int tableSize, boolean nullFill) throws ParseException {
-        final Random random = new Random(0);
-        QueryScope.addParam("f", new SimpleDateFormat("dd HH:mm:ss"));
-
-        final ColumnInfo<?, ?>[] columnInfo;
-        final QueryTable table = getTable(tableSize, random,
-                columnInfo = initColumnInfos(new String[] {"Date", "C1", "C2", "C3"},
-                        new DateGenerator(format.parse("2011-02-02"), format.parse("2011-02-03")),
-                        new SetGenerator<>("a", "b"),
-                        new SetGenerator<>(10, 20, 30),
-                        new SetGenerator<>(ArrayTypeUtils.EMPTY_STRING_ARRAY, new String[] {"a", "b"},
-                                new String[] {"a", "b", "c"})));
-
-        final EvalNuggetInterface[] en = new EvalNuggetInterface[] {
-                EvalNugget.from(() -> table.groupBy().ungroup(nullFill)),
-                EvalNugget.from(() -> table.groupBy("C1").sort("C1").ungroup(nullFill)),
-                new UpdateValidatorNugget(table.groupBy("C1").ungroup(nullFill)),
-                EvalNugget.from(() -> table.groupBy().ungroup(nullFill, "C1")),
-                EvalNugget.from(() -> table.groupBy("C1").sort("C1").ungroup(nullFill, "C2")),
-                EvalNugget.from(() -> table.groupBy("C1").sort("C1").ungroup(nullFill, "C2").ungroup(nullFill, "Date")),
-                EvalNugget.from(() -> table.groupBy("C1").sort("C1").ungroup(nullFill, "C2").ungroup(nullFill)),
-                EvalNugget.from(() -> table.groupBy("C1", "C2").sort("C1", "C2").ungroup(nullFill)),
-                EvalNugget
-                        .from(() -> table.groupBy().update("Date=Date.toArray()", "C1=C1.toArray()", "C2=C2.toArray()")
-                                .ungroup(nullFill)),
-                EvalNugget.from(() -> table.groupBy("C1").update("Date=Date.toArray()", "C2=C2.toArray()").sort("C1")
-                        .ungroup(nullFill)),
-                EvalNugget
-                        .from(() -> table.groupBy().update("Date=Date.toArray()", "C1=C1.toArray()", "C2=C2.toArray()")
-                                .ungroup(nullFill, "C1")),
-                EvalNugget.from(() -> table.groupBy("C1").update("Date=Date.toArray()", "C2=C2.toArray()").sort("C1")
-                        .ungroup(nullFill, "C2")),
-                EvalNugget.from(() -> table.groupBy("C1").update("Date=Date.toArray()", "C2=C2.toArray()").sort("C1")
-                        .ungroup(nullFill, "C2").ungroup(nullFill, "Date")),
-                EvalNugget.from(() -> table.groupBy("C1").update("Date=Date.toArray()", "C2=C2.toArray()").sort("C1")
-                        .ungroup(nullFill, "C2").ungroup(nullFill)),
-                EvalNugget.from(
-                        () -> table.groupBy("C1", "C2").update("Date=Date.toArray()").sort("C1", "C2")
-                                .ungroup(nullFill)),
-                EvalNugget.from(() -> table.groupBy("C1").update("Date=Date.toArray()", "C2=C2.toArray()").sort("C1")
-                        .ungroup(nullFill)),
-                EvalNugget.from(() -> table.view("C3").ungroup(nullFill))
-        };
-
-        final int stepSize = (int) Math.ceil(Math.sqrt(tableSize));
-        for (int i = 0; i < 100; i++) {
-            if (RefreshingTableTestCase.printTableUpdates) {
-                System.out.println("Step == " + i);
-            }
-            simulateShiftAwareStep(stepSize, random, table, columnInfo, en);
-        }
-    }
-
-    public void testUngroupMismatch() {
-        testUngroupMismatch(100, true);
-        try {
-            testUngroupMismatch(100, false);
-            fail("Expected AssertionFailure");
-        } catch (AssertionFailure ignored) {
-        }
-    }
-
-    private void testUngroupMismatch(int size, boolean nullFill) {
-        final Random random = new Random(0);
-        final Boolean[] boolArray = {true, false};
-        final Double[] doubleArray = {1.0, 2.0, 3.0};
-        QueryScope.addParam("boolArray", boolArray);
-        QueryScope.addParam("doubleArray", doubleArray);
-        for (int q = 0; q < 10; q++) {
-            final ColumnInfo<?, ?>[] columnInfo;
-            final QueryTable table = getTable(size, random,
-                    columnInfo = initColumnInfos(new String[] {"Sym", "intCol",},
-                            new SetGenerator<>("a", "b", "c", "d"),
-                            new IntGenerator(10, 100)));
-
-            final Table mismatch =
-                    table.groupBy("Sym").sort("Sym").update("MyBoolean=boolArray", "MyDouble=doubleArray");
-
-            final EvalNugget[] en = new EvalNugget[] {
-                    EvalNugget.from(() -> mismatch.ungroup(nullFill)),
-            };
-
-            for (int i = 0; i < 10; i++) {
-                // show(mismatch, 100);
-                simulateShiftAwareStep(size, random, table, columnInfo, en);
-            }
-        }
-    }
-
-    @SuppressWarnings({"RedundantCast", "unchecked"})
-    public void testUngroupJoined_IDS6311() {
-        final QueryTable left =
-                testRefreshingTable(col("Letter", 'a', 'b', 'c', 'd'), intCol("Value", 0, 1, 2, 3));
-
-        final QueryTable right = testRefreshingTable(col("Letter", '0', 'b'),
-                byteCol("BValue", (byte) 0, (byte) 1),
-                shortCol("SValue", (short) 0, (short) 1),
-                intCol("EulavI", 0, 1),
-                longCol("LValue", 0, 1),
-                floatCol("FValue", 0.0f, 1.1f),
-                doubleCol("DValue", 0.0d, 1.1d),
-                charCol("CCol", 'a', 'b'),
-                col("BoCol", true, false),
-                col("OCol", (Pair<Integer, Integer>[]) new Pair[] {new Pair<>(0, 1), new Pair<>(2, 3)}));
-
-        final Table leftBy = left.groupBy("Letter");
-        final Table rightBy = right.groupBy("Letter");
-
-        final Table joined = leftBy.naturalJoin(rightBy, "Letter")
-                .withAttributes(Map.of(BaseTable.TEST_SOURCE_TABLE_ATTRIBUTE, true))
-                .updateView("BValue = ((i%2) == 0) ? null : BValue");
-
-        QueryTable expected = testRefreshingTable(col("Letter", 'a', 'b', 'c', 'd'),
-                col("Value", (IntVector) new IntVectorDirect(0), (IntVector) new IntVectorDirect(1),
-                        (IntVector) new IntVectorDirect(2), (IntVector) new IntVectorDirect(3)),
-                col("BValue", null, (ByteVector) new ByteVectorDirect((byte) 1), null, null),
-                col("SValue", null, (ShortVector) new ShortVectorDirect((short) 1), null, null),
-                col("EulavI", null, (IntVector) new IntVectorDirect(1), null, null),
-                col("LValue", null, (LongVector) new LongVectorDirect(1), null, null),
-                col("FValue", null, (FloatVector) new FloatVectorDirect(1.1f), null, null),
-                col("DValue", null, (DoubleVector) new DoubleVectorDirect(1.1d), null, null),
-                col("CCol", null, (CharVector) new CharVectorDirect('b'), null, null),
-                col("BoCol", null, (ObjectVector<Boolean>) new ObjectVectorDirect<>(false), null, null),
-                col("OCol", null, (ObjectVector<Pair<Integer, Integer>>) new ObjectVectorDirect<>(new Pair<>(2, 3)),
-                        null,
-                        null));
-
-        assertTableEquals(expected, joined);
-
-        final Table ungrouped = joined.ungroup(true);
-
-        expected = testRefreshingTable(col("Letter", 'a', 'b', 'c', 'd'),
-                col("Value", 0, 1, 2, 3),
-                byteCol("BValue", io.deephaven.util.QueryConstants.NULL_BYTE, (byte) 1,
-                        io.deephaven.util.QueryConstants.NULL_BYTE, io.deephaven.util.QueryConstants.NULL_BYTE),
-                shortCol("SValue", io.deephaven.util.QueryConstants.NULL_SHORT, (short) 1,
-                        io.deephaven.util.QueryConstants.NULL_SHORT, io.deephaven.util.QueryConstants.NULL_SHORT),
-                intCol("EulavI", io.deephaven.util.QueryConstants.NULL_INT, 1,
-                        io.deephaven.util.QueryConstants.NULL_INT, io.deephaven.util.QueryConstants.NULL_INT),
-                longCol("LValue", io.deephaven.util.QueryConstants.NULL_LONG, (long) 1,
-                        io.deephaven.util.QueryConstants.NULL_LONG, io.deephaven.util.QueryConstants.NULL_LONG),
-                floatCol("FValue", io.deephaven.util.QueryConstants.NULL_FLOAT, 1.1f,
-                        io.deephaven.util.QueryConstants.NULL_FLOAT, io.deephaven.util.QueryConstants.NULL_FLOAT),
-                doubleCol("DValue", io.deephaven.util.QueryConstants.NULL_DOUBLE, 1.1d,
-                        io.deephaven.util.QueryConstants.NULL_DOUBLE, io.deephaven.util.QueryConstants.NULL_DOUBLE),
-                charCol("CCol", io.deephaven.util.QueryConstants.NULL_CHAR, 'b',
-                        io.deephaven.util.QueryConstants.NULL_CHAR, io.deephaven.util.QueryConstants.NULL_CHAR),
-                col("BoCol", null, false, null, null),
-                col("OCol", (Pair<Integer, Integer>[]) new Pair[] {null, new Pair<>(2, 3), null, null}));
-
-        assertTableEquals(expected, ungrouped);
-
-        // assertTableEquals only calls get(), we need to make sure the specialized get()s also work too.
-        final long firstKey = ungrouped.getRowSet().firstRowKey();
-        final long secondKey = ungrouped.getRowSet().get(1);
-
-        assertEquals(io.deephaven.util.QueryConstants.NULL_BYTE, ungrouped.getColumnSource("BValue").getByte(firstKey));
-        assertEquals((byte) 1, ungrouped.getColumnSource("BValue").getByte(secondKey));
-
-        assertEquals(io.deephaven.util.QueryConstants.NULL_SHORT,
-                ungrouped.getColumnSource("SValue").getShort(firstKey));
-        assertEquals((short) 1, ungrouped.getColumnSource("SValue").getShort(secondKey));
-
-        assertEquals(io.deephaven.util.QueryConstants.NULL_INT, ungrouped.getColumnSource("EulavI").getInt(firstKey));
-        assertEquals(1, ungrouped.getColumnSource("EulavI").getInt(secondKey));
-
-        assertEquals(io.deephaven.util.QueryConstants.NULL_LONG, ungrouped.getColumnSource("LValue").getLong(firstKey));
-        assertEquals(1, ungrouped.getColumnSource("LValue").getLong(secondKey));
-
-        assertEquals(io.deephaven.util.QueryConstants.NULL_FLOAT,
-                ungrouped.getColumnSource("FValue").getFloat(firstKey));
-        assertEquals(1.1f, ungrouped.getColumnSource("FValue").getFloat(secondKey));
-
-        assertEquals(io.deephaven.util.QueryConstants.NULL_DOUBLE,
-                ungrouped.getColumnSource("DValue").getDouble(firstKey));
-        assertEquals(1.1d, ungrouped.getColumnSource("DValue").getDouble(secondKey));
-
-        assertEquals(io.deephaven.util.QueryConstants.NULL_CHAR, ungrouped.getColumnSource("CCol").getChar(firstKey));
-        assertEquals('b', ungrouped.getColumnSource("CCol").getChar(secondKey));
-
-        // repeat with prev
-        assertEquals(io.deephaven.util.QueryConstants.NULL_BYTE,
-                ungrouped.getColumnSource("BValue").getPrevByte(firstKey));
-        assertEquals((byte) 1, ungrouped.getColumnSource("BValue").getPrevByte(secondKey));
-
-        assertEquals(io.deephaven.util.QueryConstants.NULL_SHORT,
-                ungrouped.getColumnSource("SValue").getPrevShort(firstKey));
-        assertEquals((short) 1, ungrouped.getColumnSource("SValue").getPrevShort(secondKey));
-
-        assertEquals(io.deephaven.util.QueryConstants.NULL_INT,
-                ungrouped.getColumnSource("EulavI").getPrevInt(firstKey));
-        assertEquals(1, ungrouped.getColumnSource("EulavI").getPrevInt(secondKey));
-
-        assertEquals(io.deephaven.util.QueryConstants.NULL_LONG,
-                ungrouped.getColumnSource("LValue").getPrevLong(firstKey));
-        assertEquals(1, ungrouped.getColumnSource("LValue").getPrevLong(secondKey));
-
-        assertEquals(io.deephaven.util.QueryConstants.NULL_FLOAT,
-                ungrouped.getColumnSource("FValue").getPrevFloat(firstKey));
-        assertEquals(1.1f, ungrouped.getColumnSource("FValue").getPrevFloat(secondKey));
-
-        assertEquals(io.deephaven.util.QueryConstants.NULL_DOUBLE,
-                ungrouped.getColumnSource("DValue").getPrevDouble(firstKey));
-        assertEquals(1.1d, ungrouped.getColumnSource("DValue").getPrevDouble(secondKey));
-
-        assertEquals(QueryConstants.NULL_CHAR, ungrouped.getColumnSource("CCol").getPrevChar(firstKey));
-        assertEquals('b', ungrouped.getColumnSource("CCol").getPrevChar(secondKey));
-
-        assertNull(ungrouped.getColumnSource("CCol").getPrev(firstKey));
-        assertEquals('b', ungrouped.getColumnSource("CCol").getPrev(secondKey));
-
-        try (final BarrageMessage snap =
-                ConstructSnapshot.constructBackplaneSnapshot(this, (BaseTable<?>) ungrouped)) {
-            verifySnapshotBarrageMessage(snap, expected);
         }
     }
 
@@ -3269,12 +3797,15 @@ public class QueryTableTest extends QueryTableTestBase {
         Assert.assertNotSame(result, result2);
     }
 
+    @Test
     public void testMemoize() {
         final Random random = new Random(0);
         final QueryTable source = getTable(1000, random, initColumnInfos(new String[] {"Sym", "intCol", "doubleCol"},
                 new SetGenerator<>("aa", "bb", "bc", "cc", "dd", "ee", "ff", "gg", "hh", "ii"),
                 new IntGenerator(0, 100),
                 new DoubleGenerator(0, 100)));
+
+        final Table grouped = source.groupBy();
 
         final boolean old = QueryTable.setMemoizeResults(true);
         try {
@@ -3293,6 +3824,22 @@ public class QueryTableTest extends QueryTableTestBase {
 
             testMemoize(source, t -> t.sort("intCol", "doubleCol"));
             testMemoize(source, t -> t.sort("intCol"));
+            testMemoize(source, t -> t.sort("Sym"));
+            testMemoize(source, t -> ((QueryTable) t)
+                    .sort(ComparatorSortColumn.asc("Sym", String.CASE_INSENSITIVE_ORDER)));
+            testNoMemoize(source, t -> t.sort(List.of(SortColumn.asc(ColumnName.of("Sym")))),
+                    t -> ((QueryTable) t)
+                            .sort(ComparatorSortColumn.asc("Sym", String.CASE_INSENSITIVE_ORDER)));
+            testNoMemoize(source,
+                    t -> ((QueryTable) t)
+                            .sort(ComparatorSortColumn.asc("Sym", Comparator.naturalOrder())),
+                    t -> ((QueryTable) t)
+                            .sort(ComparatorSortColumn.asc("Sym", String.CASE_INSENSITIVE_ORDER)));
+            testNoMemoize(source,
+                    t -> ((QueryTable) t)
+                            .sort(ComparatorSortColumn.asc("Sym", String.CASE_INSENSITIVE_ORDER)),
+                    t -> ((QueryTable) t)
+                            .sort(ComparatorSortColumn.desc("Sym", String.CASE_INSENSITIVE_ORDER)));
             testMemoize(source, t -> t.sortDescending("intCol"));
             testNoMemoize(source, t -> t.sort("intCol"), t -> t.sort("doubleCol"));
             testNoMemoize(source, t -> t.sort("intCol"), t -> t.sortDescending("intCol"));
@@ -3349,6 +3896,10 @@ public class QueryTableTest extends QueryTableTestBase {
             testNoMemoize(source, t -> t.sumBy("Sym"), t -> t.countBy("Count", "Sym"));
             testNoMemoize(source, t -> t.sumBy("Sym"), t -> t.avgBy("Sym"));
             testNoMemoize(source, t -> t.minBy("Sym"), t -> t.maxBy("Sym"));
+            testMemoize(grouped, t -> t.ungroup("Sym"), t -> t.ungroup("Sym"));
+            testNoMemoize(grouped, t -> t.ungroup("Sym"), t -> t.ungroup("intCol"));
+            testMemoize(grouped, t -> t.ungroup(true, "Sym", "intCol"), t -> t.ungroup(true, "intCol", "Sym"));
+            testNoMemoize(grouped, t -> t.ungroup(true, "Sym", "intCol"), t -> t.ungroup(false, "Sym", "intCol"));
 
             final List<String> value = new ArrayList<>();
             value.add("aa");
@@ -3367,6 +3918,295 @@ public class QueryTableTest extends QueryTableTestBase {
         }
     }
 
+    /**
+     * A sort of a copy shares its parent's memoized sort and carries the sort result attributes: it is marked sorted,
+     * and its row redirection and reverse lookup map between the copy and the sort result.
+     */
+    @Test
+    public void testMemoizedSortOfCopiedTable() {
+        final boolean old = QueryTable.setMemoizeResults(true);
+        try {
+            final QueryTable source = testRefreshingTable(i(2, 4, 6, 8).toTracking(),
+                    intCol("A", 30, 10, 40, 20), intCol("B", 1, 3, 2, 4));
+            final Table copy = source.assertAddOnly();
+            final Table copySorted = copy.sort("A");
+            final Table sorted = source.sort("A");
+            assertTrue(((QueryTable.CopiedTable) copySorted).checkParent(sorted));
+            assertMemoizedSortResult(copy, copySorted, "A");
+            assertMemoizedSortResult(source, sorted, "A");
+
+            final Table sortedCopy = sorted.assertAddOnly();
+            final Table sortedCopySorted = sortedCopy.sort("B");
+            assertTrue(((QueryTable.CopiedTable) sortedCopySorted).checkParent(sorted.sort("B")));
+            assertMemoizedSortResult(sortedCopy, sortedCopySorted, "B");
+        } finally {
+            QueryTable.setMemoizeResults(old);
+        }
+    }
+
+    /**
+     * A sort of a static copy shares its parent's memoized sort and is marked sorted, so sorting it again by the same
+     * column returns it.
+     */
+    @Test
+    public void testMemoizedSortOfStaticCopiedTable() {
+        final boolean old = QueryTable.setMemoizeResults(true);
+        try {
+            final QueryTable source = (QueryTable) newTable(intCol("A", 30, 10, 40, 20));
+            final Table sorted = source.sort("A");
+            final Table copy = source.assertAddOnly();
+            final Table copySorted = copy.sort("A");
+            assertTrue(((QueryTable.CopiedTable) copySorted).checkParent(sorted));
+            assertMemoizedSortResult(copy, copySorted, "A");
+        } finally {
+            QueryTable.setMemoizeResults(old);
+        }
+    }
+
+    /**
+     * A sort of a copy that changes or removes the original table's layout hints and description shares the original
+     * table's memoized sort, and carries the copy's own layout hints and description.
+     */
+    @Test
+    public void testMemoizedSortOfCopyKeepsItsOwnAttributes() {
+        final boolean old = QueryTable.setMemoizeResults(true);
+        try {
+            final QueryTable source = testRefreshingTable(i(2, 4, 6, 8).toTracking(), intCol("A", 30, 10, 40, 20));
+            source.setAttribute(Table.LAYOUT_HINTS_ATTRIBUTE, "parentHints");
+            source.setAttribute(Table.DESCRIPTION_ATTRIBUTE, "parentDescription");
+            final Table sorted = source.sort("A");
+
+            final Table changedCopy = source.withAttributes(Map.of(
+                    Table.LAYOUT_HINTS_ATTRIBUTE, "copyHints",
+                    Table.DESCRIPTION_ATTRIBUTE, "copyDescription"));
+            final Table changedCopySorted = changedCopy.sort("A");
+            assertTrue(((QueryTable.CopiedTable) changedCopySorted).checkParent(sorted));
+            assertEquals("copyHints", changedCopySorted.getAttribute(Table.LAYOUT_HINTS_ATTRIBUTE));
+            assertEquals("copyDescription", changedCopySorted.getAttribute(Table.DESCRIPTION_ATTRIBUTE));
+            assertMemoizedSortResult(changedCopy, changedCopySorted, "A");
+
+            final Table removedCopy =
+                    source.withoutAttributes(List.of(Table.LAYOUT_HINTS_ATTRIBUTE, Table.DESCRIPTION_ATTRIBUTE));
+            final Table removedCopySorted = removedCopy.sort("A");
+            assertTrue(((QueryTable.CopiedTable) removedCopySorted).checkParent(sorted));
+            assertNull(removedCopySorted.getAttribute(Table.LAYOUT_HINTS_ATTRIBUTE));
+            assertNull(removedCopySorted.getAttribute(Table.DESCRIPTION_ATTRIBUTE));
+            assertMemoizedSortResult(removedCopy, removedCopySorted, "A");
+
+            assertEquals("parentHints", sorted.getAttribute(Table.LAYOUT_HINTS_ATTRIBUTE));
+            assertEquals("parentDescription", sorted.getAttribute(Table.DESCRIPTION_ATTRIBUTE));
+        } finally {
+            QueryTable.setMemoizeResults(old);
+        }
+    }
+
+    /**
+     * A reverse of a copy that changes the original table's layout hints shares the original table's memoized reverse,
+     * and carries the copy's own layout hints.
+     */
+    @Test
+    public void testMemoizedReverseOfCopyKeepsItsOwnLayoutHints() {
+        final boolean old = QueryTable.setMemoizeResults(true);
+        try {
+            final QueryTable source = testRefreshingTable(i(2, 4, 6, 8).toTracking(), intCol("A", 30, 10, 40, 20));
+            source.setAttribute(Table.LAYOUT_HINTS_ATTRIBUTE, "parentHints");
+            final Table reversed = source.reverse();
+
+            final Table copy = source.withAttributes(Map.of(Table.LAYOUT_HINTS_ATTRIBUTE, "copyHints"));
+            final Table copyReversed = copy.reverse();
+            assertTrue(((QueryTable.CopiedTable) copyReversed).checkParent(reversed));
+            assertEquals("copyHints", copyReversed.getAttribute(Table.LAYOUT_HINTS_ATTRIBUTE));
+            assertEquals("parentHints", reversed.getAttribute(Table.LAYOUT_HINTS_ATTRIBUTE));
+            assertTableEquals(reversed, copyReversed);
+        } finally {
+            QueryTable.setMemoizeResults(old);
+        }
+    }
+
+    /**
+     * Reversing a copy without the parent's layout hints, when the parent's reverse is already memoized, gives a result
+     * without layout hints, as reversing the copy directly would.
+     */
+    @Test
+    public void testMemoizedReverseOfCopyWithoutLayoutHintsHasNone() {
+        final boolean old = QueryTable.setMemoizeResults(true);
+        try {
+            final QueryTable source = testRefreshingTable(i(2, 4, 6, 8).toTracking(), intCol("A", 30, 10, 40, 20));
+            source.setAttribute(Table.LAYOUT_HINTS_ATTRIBUTE, "parentHints");
+            final Table reversed = source.reverse();
+
+            final Table copy = source.withoutAttributes(List.of(Table.LAYOUT_HINTS_ATTRIBUTE));
+            final Table copyReversed = copy.reverse();
+            assertTrue(((QueryTable.CopiedTable) copyReversed).checkParent(reversed));
+            assertNull(copyReversed.getAttribute(Table.LAYOUT_HINTS_ATTRIBUTE));
+            assertEquals("parentHints", reversed.getAttribute(Table.LAYOUT_HINTS_ATTRIBUTE));
+            assertTableEquals(reversed, copyReversed);
+        } finally {
+            QueryTable.setMemoizeResults(old);
+        }
+    }
+
+    /**
+     * A blink table and its {@code removeBlink()} view each get their own sort, whichever is sorted first: the blink
+     * table's sort result is a blink table, so an aggregation of it accumulates every cycle, and the view's sort result
+     * is a regular sort with a reverse lookup.
+     */
+    @Test
+    public void testMemoizedSortOfBlinkTableAndRemoveBlinkView() {
+        final boolean old = QueryTable.setMemoizeResults(true);
+        try {
+            final QueryTable viewFirstSource = testRefreshingTable(i().toTracking(), intCol("A"));
+            viewFirstSource.setAttribute(Table.BLINK_TABLE_ATTRIBUTE, true);
+            final Table viewFirstSorted = viewFirstSource.removeBlink().sort("A");
+            final Table blinkSorted = viewFirstSource.sort("A");
+            assertFalse(((BaseTable<?>) viewFirstSorted).isBlink());
+            assertTrue(((BaseTable<?>) blinkSorted).isBlink());
+            final Table summed = blinkSorted.view("A").sumBy();
+
+            final QueryTable blinkFirstSource = testRefreshingTable(i().toTracking(), intCol("A"));
+            blinkFirstSource.setAttribute(Table.BLINK_TABLE_ATTRIBUTE, true);
+            assertTrue(((BaseTable<?>) blinkFirstSource.sort("A")).isBlink());
+            final Table blinkFirstView = blinkFirstSource.removeBlink();
+            final Table blinkFirstViewSorted = blinkFirstView.sort("A");
+            assertFalse(((BaseTable<?>) blinkFirstViewSorted).isBlink());
+            assertNotNull(SortOperation.getReverseLookup(blinkFirstView, blinkFirstViewSorted));
+
+            final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+            for (int cycle = 0; cycle < 3; ++cycle) {
+                final long firstRowKey = 10L * cycle;
+                updateGraph.runWithinUnitTestCycle(() -> {
+                    final RowSet removed = viewFirstSource.getRowSet().copy();
+                    removeRows(viewFirstSource, removed);
+                    addToTable(viewFirstSource, i(firstRowKey, firstRowKey + 1), intCol("A", 2, 1));
+                    viewFirstSource.notifyListeners(i(firstRowKey, firstRowKey + 1), removed, i());
+                });
+            }
+            assertEquals(2, viewFirstSorted.size());
+            assertEquals(2, blinkSorted.size());
+            assertEquals(9L, ColumnVectors.ofLong(summed, "A").get(0));
+        } finally {
+            QueryTable.setMemoizeResults(old);
+        }
+    }
+
+    /**
+     * A sort of a copy with an attribute of its own carries that attribute, and a sort of the original table does not,
+     * whichever is sorted first.
+     */
+    @Test
+    public void testMemoizedSortOfCopyKeepsAttributesSeparate() {
+        final boolean old = QueryTable.setMemoizeResults(true);
+        try {
+            final QueryTable copyFirstSource = (QueryTable) newTable(intCol("A", 30, 10, 40, 20));
+            final Table copyFirstSorted =
+                    copyFirstSource.withAttributes(Map.of("MemoizeTestMarker", "copy-only")).sort("A");
+            final Table sorted = copyFirstSource.sort("A");
+            assertEquals("copy-only", copyFirstSorted.getAttribute("MemoizeTestMarker"));
+            assertNull(sorted.getAttribute("MemoizeTestMarker"));
+
+            final QueryTable sourceFirstSource = testRefreshingTable(i(2, 4, 6, 8).toTracking(),
+                    intCol("A", 30, 10, 40, 20));
+            final Table sourceFirstSorted = sourceFirstSource.sort("A");
+            final Table copySorted =
+                    sourceFirstSource.withAttributes(Map.of("MemoizeTestMarker", "copy-only")).sort("A");
+            assertEquals("copy-only", copySorted.getAttribute("MemoizeTestMarker"));
+            assertNull(sourceFirstSorted.getAttribute("MemoizeTestMarker"));
+        } finally {
+            QueryTable.setMemoizeResults(old);
+        }
+    }
+
+    /**
+     * A copy that changes, adds or removes attributes the sort does not depend on shares the original table's memoized
+     * sort even when the copy sorts first: the original table's sort result has the original table's attributes, and
+     * the copy's sort result has the copy's.
+     */
+    @Test
+    public void testMemoizedSortOfCopyFirstSharesWithOriginal() {
+        final boolean old = QueryTable.setMemoizeResults(true);
+        try {
+            final QueryTable changedSource = testRefreshingTable(i(2, 4, 6, 8).toTracking(),
+                    intCol("A", 30, 10, 40, 20));
+            changedSource.setAttribute(Table.LAYOUT_HINTS_ATTRIBUTE, "parentHints");
+            changedSource.setAttribute(Table.DESCRIPTION_ATTRIBUTE, "parentDescription");
+            final Table changedCopy = changedSource.withAttributes(Map.of(
+                    Table.LAYOUT_HINTS_ATTRIBUTE, "copyHints",
+                    Table.DESCRIPTION_ATTRIBUTE, "copyDescription",
+                    "MemoizeTestMarker", "copy-only"));
+            final Table changedCopySorted = changedCopy.sort("A");
+            final Table changedSourceSorted = changedSource.sort("A");
+            assertTrue(((QueryTable.CopiedTable) changedCopySorted).checkParent(changedSourceSorted));
+            assertEquals("copyHints", changedCopySorted.getAttribute(Table.LAYOUT_HINTS_ATTRIBUTE));
+            assertEquals("copyDescription", changedCopySorted.getAttribute(Table.DESCRIPTION_ATTRIBUTE));
+            assertEquals("copy-only", changedCopySorted.getAttribute("MemoizeTestMarker"));
+            assertEquals("parentHints", changedSourceSorted.getAttribute(Table.LAYOUT_HINTS_ATTRIBUTE));
+            assertEquals("parentDescription", changedSourceSorted.getAttribute(Table.DESCRIPTION_ATTRIBUTE));
+            assertNull(changedSourceSorted.getAttribute("MemoizeTestMarker"));
+            assertMemoizedSortResult(changedCopy, changedCopySorted, "A");
+            assertMemoizedSortResult(changedSource, changedSourceSorted, "A");
+
+            final QueryTable removedSource = testRefreshingTable(i(2, 4, 6, 8).toTracking(),
+                    intCol("A", 30, 10, 40, 20));
+            removedSource.setAttribute(Table.LAYOUT_HINTS_ATTRIBUTE, "parentHints");
+            removedSource.setAttribute(Table.DESCRIPTION_ATTRIBUTE, "parentDescription");
+            final Table removedCopy = removedSource
+                    .withoutAttributes(List.of(Table.LAYOUT_HINTS_ATTRIBUTE, Table.DESCRIPTION_ATTRIBUTE));
+            final Table removedCopySorted = removedCopy.sort("A");
+            final Table removedSourceSorted = removedSource.sort("A");
+            assertTrue(((QueryTable.CopiedTable) removedCopySorted).checkParent(removedSourceSorted));
+            assertNull(removedCopySorted.getAttribute(Table.LAYOUT_HINTS_ATTRIBUTE));
+            assertNull(removedCopySorted.getAttribute(Table.DESCRIPTION_ATTRIBUTE));
+            assertEquals("parentHints", removedSourceSorted.getAttribute(Table.LAYOUT_HINTS_ATTRIBUTE));
+            assertEquals("parentDescription", removedSourceSorted.getAttribute(Table.DESCRIPTION_ATTRIBUTE));
+            assertMemoizedSortResult(removedCopy, removedCopySorted, "A");
+            assertMemoizedSortResult(removedSource, removedSourceSorted, "A");
+        } finally {
+            QueryTable.setMemoizeResults(old);
+        }
+    }
+
+    /**
+     * A sort that leaves an ordered table's rows in place, applied to a copy of that table's sort result, carries the
+     * copy's attributes, and the same sort of the original table does not.
+     */
+    @Test
+    public void testMemoizedSortOfCopyOfOrderedSortResult() {
+        final boolean old = QueryTable.setMemoizeResults(true);
+        try {
+            final QueryTable source =
+                    (QueryTable) newTable(intCol("A", 10, 20, 20, 30), intCol("B", 1, 1, 2, 1));
+            final Table copy = source.sort("A").withAttributes(Map.of("MemoizeTestMarker", "copy-only"));
+            final Table copySorted = copy.sort("A", "B");
+            final Table sourceSorted = source.sort("A", "B");
+            assertEquals("copy-only", copySorted.getAttribute("MemoizeTestMarker"));
+            assertNull(sourceSorted.getAttribute("MemoizeTestMarker"));
+            assertEquals("A=Ascending", copySorted.getAttribute(Table.SORTED_COLUMNS_ATTRIBUTE));
+            assertEquals("A=Ascending", sourceSorted.getAttribute(Table.SORTED_COLUMNS_ATTRIBUTE));
+            assertTableEquals(source, copySorted);
+            assertTableEquals(source, sourceSorted);
+        } finally {
+            QueryTable.setMemoizeResults(old);
+        }
+    }
+
+    private static void assertMemoizedSortResult(final Table sortInput, final Table sortResult, final String column) {
+        assertEquals(column + "=Ascending", sortResult.getAttribute(Table.SORTED_COLUMNS_ATTRIBUTE));
+        assertSame(sortResult, sortResult.sort(column));
+
+        final RowRedirection redirection = SortOperation.getRowRedirection(sortResult);
+        final LongUnaryOperator reverseLookup = SortOperation.getReverseLookup(sortInput, sortResult);
+        assertNotNull(redirection);
+        assertNotNull(reverseLookup);
+        final ColumnSource<Integer> inputSource = sortInput.getColumnSource(column, int.class);
+        final ColumnSource<Integer> resultSource = sortResult.getColumnSource(column, int.class);
+        sortResult.getRowSet().forAllRowKeys(outerRowKey -> {
+            final long innerRowKey = redirection.get(outerRowKey);
+            assertEquals(inputSource.getInt(innerRowKey), resultSource.getInt(outerRowKey));
+            assertEquals(outerRowKey, reverseLookup.applyAsLong(innerRowKey));
+        });
+    }
+
+    @Test
     public void testMemoizeConcurrent() {
         final ExecutorService dualPool = Executors.newFixedThreadPool(2, runnable -> {
             ExecutionContext captured = ExecutionContext.getContext();
@@ -3408,6 +4248,49 @@ public class QueryTableTest extends QueryTableTestBase {
         dualPool.shutdownNow();
     }
 
+    /**
+     * While one caller computes a memoized result, a caller that may not wait computes its own result without waiting,
+     * and that result is not cached; the first caller's result is.
+     */
+    @Test
+    public void testMemoizedResultCallerThatMayNotWait() throws Exception {
+        final MemoizedResult<Object> memoizedResult = new MemoizedResult<>();
+        final Object firstResult = new Object();
+        final Object uncachedResult = new Object();
+        final CountDownLatch firstComputing = new CountDownLatch(1);
+        final CountDownLatch releaseFirst = new CountDownLatch(1);
+
+        final ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            final Future<Object> firstCall = executor.submit(() -> memoizedResult.getOrCompute(() -> {
+                firstComputing.countDown();
+                try {
+                    assertTrue(releaseFirst.await(30, TimeUnit.SECONDS));
+                } catch (final InterruptedException e) {
+                    throw new AssertionError(e);
+                }
+                return firstResult;
+            }, true));
+            try {
+                assertTrue(firstComputing.await(30, TimeUnit.SECONDS));
+                final Future<Object> mayNotWaitCall =
+                        executor.submit(() -> memoizedResult.getOrCompute(() -> uncachedResult, false));
+                // completes while the first computation is still in progress
+                assertSame(uncachedResult, mayNotWaitCall.get(30, TimeUnit.SECONDS));
+                assertFalse(firstCall.isDone());
+            } finally {
+                releaseFirst.countDown();
+            }
+            assertSame(firstResult, firstCall.get(30, TimeUnit.SECONDS));
+            assertSame(firstResult, memoizedResult.getOrCompute(() -> {
+                throw new AssertionError("the cached result should be reused");
+            }, false));
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
     public void testWhereInGrouped() throws IOException {
         diskBackedTestHarness(t -> {
             // Create the data index by asking for it.
@@ -3456,6 +4339,7 @@ public class QueryTableTest extends QueryTableTestBase {
         }
     }
 
+    @Test
     public void testIds7153() {
         final QueryTable lTable =
                 testRefreshingTable(RowSetFactory.fromKeys(10, 12, 14, 16).toTracking(),
@@ -3501,7 +4385,12 @@ public class QueryTableTest extends QueryTableTestBase {
                 // The specific scenario we are trying to catch is when the parent re-uses data structures (i.e. RowSet)
                 // from its parent, which have valid prev values, but the prev values must not be used during the first
                 // cycle.
-                final Thread offugp = new Thread(() -> ft.setValue((QueryTable) nj.getValue().flatten()));
+                final Thread offugp = new Thread(() -> {
+                    try (final SafeCloseable ignored =
+                            ExecutionContext.getContext().withAuthContext(new AuthContext.Anonymous()).open()) {
+                        ft.setValue((QueryTable) nj.getValue().flatten());
+                    }
+                });
                 offugp.start();
                 offugp.join();
             } catch (final Exception e) {
@@ -3514,6 +4403,7 @@ public class QueryTableTest extends QueryTableTestBase {
         Assert.assertEquals(ft.getValue().getRowSet().size(), 8);
     }
 
+    @Test
     public void testNoCoalesceOnNotification() {
         // SourceTable is an uncoalesced table that also has an idempotent "start" despite whether or not the coalesced
         // table continues to be live and managed. When the source table ticks and it is currently uncoalesced, there
@@ -3551,17 +4441,13 @@ public class QueryTableTest extends QueryTableTestBase {
         });
     }
 
+    @Test
     public void testNotifyListenersReleasesUpdateEmptyUpdate() {
         final QueryTable src = testRefreshingTable(RowSetFactory.flat(100).toTracking());
-        final TableUpdateImpl update = new TableUpdateImpl();
-        update.added = i();
-        update.removed = i();
-        update.modified = i();
-        update.shifted = RowSetShiftData.EMPTY;
-        update.modifiedColumnSet = ModifiedColumnSet.EMPTY;
+        final TableUpdateImpl update = simpleAddUpdate(TstUtils.i());
 
         // any listener will do for this empty update test
-        final TableUpdateListener listener = new io.deephaven.engine.table.impl.SimpleListener(src);
+        final TableUpdateListener listener = new SimpleListener(src);
         src.addUpdateListener(listener);
 
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
@@ -3572,14 +4458,10 @@ public class QueryTableTest extends QueryTableTestBase {
         Assert.assertNull(update.added());
     }
 
+    @Test
     public void testNotifyListenersReleasesUpdateNoListeners() {
         final QueryTable src = testRefreshingTable(RowSetFactory.flat(100).toTracking());
-        final TableUpdateImpl update = new TableUpdateImpl();
-        update.added = RowSetFactory.fromRange(200, 220); // must be a non-empty update
-        update.removed = i();
-        update.modified = i();
-        update.shifted = RowSetShiftData.EMPTY;
-        update.modifiedColumnSet = ModifiedColumnSet.EMPTY;
+        final TableUpdateImpl update = simpleAddUpdate(RowSetFactory.fromRange(200, 220));
 
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         updateGraph.runWithinUnitTestCycle(() -> {
@@ -3589,14 +4471,10 @@ public class QueryTableTest extends QueryTableTestBase {
         Assert.assertNull(update.added());
     }
 
+    @Test
     public void testNotifyListenersReleasesUpdateChildListener() {
         final QueryTable src = testRefreshingTable(RowSetFactory.flat(100).toTracking());
-        final TableUpdateImpl update = new TableUpdateImpl();
-        update.added = RowSetFactory.fromRange(200, 220); // must be a non-empty update
-        update.removed = i();
-        update.modified = i();
-        update.shifted = RowSetShiftData.EMPTY;
-        update.modifiedColumnSet = ModifiedColumnSet.EMPTY;
+        final TableUpdateImpl update = simpleAddUpdate(RowSetFactory.fromRange(200, 220));
 
         // we want to specifically test non-shift-aware-listener path
         final ShiftObliviousListener listener = new SimpleShiftObliviousListener(src);
@@ -3610,18 +4488,13 @@ public class QueryTableTest extends QueryTableTestBase {
         Assert.assertNull(update.added());
     }
 
+    @Test
     public void testNotifyListenersReleasesUpdateShiftAwareChildListener() {
         final QueryTable src = testRefreshingTable(RowSetFactory.flat(100).toTracking());
-        final TableUpdateImpl update = new TableUpdateImpl();
-        update.added = RowSetFactory.fromRange(200, 220); // must be a non-empty update
-        update.removed = i();
-        update.modified = i();
-        update.shifted = RowSetShiftData.EMPTY;
-        update.modifiedColumnSet = ModifiedColumnSet.EMPTY;
+        final TableUpdateImpl update = simpleAddUpdate(RowSetFactory.fromRange(200, 220));
 
         // we want to specifically test shift-aware-listener path
-        final io.deephaven.engine.table.impl.SimpleListener listener =
-                new io.deephaven.engine.table.impl.SimpleListener(src);
+        final SimpleListener listener = new SimpleListener(src);
         src.addUpdateListener(listener);
 
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
@@ -3634,6 +4507,7 @@ public class QueryTableTest extends QueryTableTestBase {
         Assert.assertNull(update.added());
     }
 
+    @Test
     public void testRegressionIssue544() {
         // The expression that fails in the console is:
         // x = merge(newTable(byteCol("Q", (byte)0)), timeTable("PT00:00:01").view("Q=(byte)(i%2)"))
@@ -3674,6 +4548,7 @@ public class QueryTableTest extends QueryTableTestBase {
         }
     }
 
+    @Test
     public void testDeferredGroupingPropagationInstantCol() {
         // This is a regression test on a class cast exception in QueryTable#propagateGrouping.
         // RegionedColumnSourceInstant is a grouping source, but is not an InMemoryColumnSource. The select column
@@ -3701,7 +4576,445 @@ public class QueryTableTest extends QueryTableTestBase {
         assertFalse(DataIndexer.of(t2.getRowSet()).hasDataIndex(reinterpreted));
     }
 
-    private static void validateUpdates(final Table table) {
+    @Test
+    public void testDropColumnsValidateDefinition() {
+        final Map<String, ColumnSource<?>> columnSourceMap = Map.of(
+                "String", TableTools.objColSource("c", "e", "g"),
+                "Int", colSource(2, 4, 6),
+                "Double", colSource(1.0, 2.0, 3.0));
+
+        final TableDefinition partitioningDef = TableDefinition.of(
+                ColumnDefinition.ofString("String").withPartitioning(),
+                ColumnDefinition.ofInt("Int"),
+                ColumnDefinition.ofDouble("Double").withNormal());
+        final Table sourceTable = new QueryTable(partitioningDef, i(0, 1, 2).toTracking(), columnSourceMap);
+
+        Table result;
+
+        result = sourceTable.dropColumns("String");
+        // Assert the remaining columns are still correct
+        assertTrue(result.getDefinition().getColumn("Int").isDirect());
+        assertTrue(result.getDefinition().getColumn("Double").isDirect());
+
+        result = sourceTable.dropColumns("Int");
+        // Assert the remaining columns are still correct
+        assertTrue(result.getDefinition().getColumn("String").isPartitioning());
+        assertTrue(result.getDefinition().getColumn("Double").isDirect());
+
+        result = sourceTable.dropColumns("Double");
+        // Assert the remaining columns are still correct
+        assertTrue(result.getDefinition().getColumn("String").isPartitioning());
+        assertTrue(result.getDefinition().getColumn("Int").isDirect());
+    }
+
+    @Test
+    public void testRenameColumnsValidateDefinition() {
+        final Map<String, ColumnSource<?>> columnSourceMap = Map.of(
+                "String", TableTools.objColSource("c", "e", "g"),
+                "Int", colSource(2, 4, 6),
+                "Double", colSource(1.0, 2.0, 3.0));
+
+        final TableDefinition partitioningDef = TableDefinition.of(
+                ColumnDefinition.ofString("String").withPartitioning(),
+                ColumnDefinition.ofInt("Int"),
+                ColumnDefinition.ofDouble("Double").withNormal());
+        final Table sourceTable = new QueryTable(partitioningDef, i(0, 1, 2).toTracking(), columnSourceMap);
+
+        Table result;
+
+        result = sourceTable.renameColumns("renamed=String");
+        assertTrue(result.getDefinition().getColumn("renamed").isPartitioning());
+        assertTrue(result.getDefinition().getColumn("Int").isDirect());
+        assertTrue(result.getDefinition().getColumn("Double").isDirect());
+
+        result = sourceTable.renameColumns("renamed=Int");
+        assertTrue(result.getDefinition().getColumn("String").isPartitioning());
+        assertTrue(result.getDefinition().getColumn("renamed").isDirect());
+        assertTrue(result.getDefinition().getColumn("Double").isDirect());
+
+        result = sourceTable.renameColumns("renamed=Double");
+        assertTrue(result.getDefinition().getColumn("String").isPartitioning());
+        assertTrue(result.getDefinition().getColumn("Int").isDirect());
+        assertTrue(result.getDefinition().getColumn("renamed").isDirect());
+
+        final Table refreshingTable = new QueryTable(partitioningDef, i(0, 2).toTracking(), columnSourceMap);
+        refreshingTable.setRefreshing(true);
+
+        result = refreshingTable.renameColumns("renamed=String");
+        assertTrue(result.getDefinition().getColumn("renamed").isPartitioning());
+        assertTrue(result.getDefinition().getColumn("Int").isDirect());
+        assertTrue(result.getDefinition().getColumn("Double").isDirect());
+
+        result = refreshingTable.renameColumns("renamed=Int");
+        assertTrue(result.getDefinition().getColumn("String").isPartitioning());
+        assertTrue(result.getDefinition().getColumn("renamed").isDirect());
+        assertTrue(result.getDefinition().getColumn("Double").isDirect());
+
+        result = refreshingTable.renameColumns("renamed=Double");
+        assertTrue(result.getDefinition().getColumn("String").isPartitioning());
+        assertTrue(result.getDefinition().getColumn("Int").isDirect());
+        assertTrue(result.getDefinition().getColumn("renamed").isDirect());
+    }
+
+    @Test
+    public void testUpdateValidateDefinition() {
+        final Map<String, ColumnSource<?>> columnSourceMap = Map.of(
+                "String", TableTools.objColSource("c", "e", "g"),
+                "Int", colSource(2, 4, 6),
+                "Double", colSource(1.0, 2.0, 3.0));
+
+        final TableDefinition partitioningDef = TableDefinition.of(
+                ColumnDefinition.ofString("String").withPartitioning(),
+                ColumnDefinition.ofInt("Int"),
+                ColumnDefinition.ofDouble("Double").withNormal());
+        final Table sourceTable = new QueryTable(partitioningDef, i(0, 1, 2).toTracking(), columnSourceMap);
+
+        Table result;
+
+        result = sourceTable.update("X = Int + 1");
+        assertTrue(result.getDefinition().getColumn("String").isPartitioning());
+        assertTrue(result.getDefinition().getColumn("Int").isDirect());
+        assertTrue(result.getDefinition().getColumn("Double").isDirect());
+
+        final Table refreshingTable = new QueryTable(partitioningDef, i(0, 2).toTracking(), columnSourceMap);
+        refreshingTable.setRefreshing(true);
+
+        result = refreshingTable.update("X = Int + 1");
+        assertTrue(result.getDefinition().getColumn("String").isPartitioning());
+        assertTrue(result.getDefinition().getColumn("Int").isDirect());
+        assertTrue(result.getDefinition().getColumn("Double").isDirect());
+    }
+
+    @Test
+    public void testUpdateViewValidateDefinition() {
+        final Map<String, ColumnSource<?>> columnSourceMap = Map.of(
+                "String", TableTools.objColSource("c", "e", "g"),
+                "Int", colSource(2, 4, 6),
+                "Double", colSource(1.0, 2.0, 3.0));
+
+        final TableDefinition partitioningDef = TableDefinition.of(
+                ColumnDefinition.ofString("String").withPartitioning(),
+                ColumnDefinition.ofInt("Int"),
+                ColumnDefinition.ofDouble("Double").withNormal());
+        final Table sourceTable = new QueryTable(partitioningDef, i(0, 1, 2).toTracking(), columnSourceMap);
+
+        Table result;
+
+        result = sourceTable.updateView("X = Int + 1");
+        assertTrue(result.getDefinition().getColumn("String").isPartitioning());
+        assertTrue(result.getDefinition().getColumn("Int").isDirect());
+        assertTrue(result.getDefinition().getColumn("Double").isDirect());
+
+        final Table refreshingTable = new QueryTable(partitioningDef, i(0, 2).toTracking(), columnSourceMap);
+        refreshingTable.setRefreshing(true);
+
+        result = refreshingTable.updateView("X = Int + 1");
+        assertTrue(result.getDefinition().getColumn("String").isPartitioning());
+        assertTrue(result.getDefinition().getColumn("Int").isDirect());
+        assertTrue(result.getDefinition().getColumn("Double").isDirect());
+    }
+
+    @Test
+    public void testSelectValidateDefinition() {
+        final Map<String, ColumnSource<?>> columnSourceMap = Map.of(
+                "String", TableTools.objColSource("c", "e", "g"),
+                "Int", colSource(2, 4, 6),
+                "Double", colSource(1.0, 2.0, 3.0));
+
+        final TableDefinition partitioningDef = TableDefinition.of(
+                ColumnDefinition.ofString("String").withPartitioning(),
+                ColumnDefinition.ofInt("Int"),
+                ColumnDefinition.ofDouble("Double").withNormal());
+        final Table sourceTable = new QueryTable(partitioningDef, i(0, 1, 2).toTracking(), columnSourceMap);
+
+        Table result;
+
+        result = sourceTable.select();
+        assertTrue(result.getDefinition().getColumn("String").isPartitioning());
+        assertTrue(result.getDefinition().getColumn("Int").isDirect());
+        assertTrue(result.getDefinition().getColumn("Double").isDirect());
+
+        final Table refreshingTable = new QueryTable(partitioningDef, i(0, 2).toTracking(), columnSourceMap);
+        refreshingTable.setRefreshing(true);
+
+        result = refreshingTable.select();
+        assertTrue(result.getDefinition().getColumn("String").isPartitioning());
+        assertTrue(result.getDefinition().getColumn("Int").isDirect());
+        assertTrue(result.getDefinition().getColumn("Double").isDirect());
+    }
+
+    @Test
+    public void testUpdateListeners() {
+        final QueryTable source = testRefreshingTable(intCol("A", 1, 2, 3));
+        assertFalse(source.hasListeners());
+
+        final SimpleListener listener = new SimpleListener(source);
+        source.addUpdateListener(listener);
+        assertTrue(source.hasListeners());
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        listenerTestAddition(updateGraph, source, 4);
+
+        assertEquals(1, listener.count);
+
+        final SimpleListener listener2 = new SimpleListener(source);
+        source.addUpdateListener(listener2);
+        assertTrue(source.hasListeners());
+
+        listenerTestAddition(updateGraph, source, 5);
+
+        assertEquals(2, listener.count);
+        assertEquals(1, listener2.count);
+
+        source.removeUpdateListener(listener);
+        listenerTestAddition(updateGraph, source, 6);
+        assertEquals(2, listener.count);
+        assertEquals(2, listener2.count);
+
+        source.removeUpdateListener(listener2);
+        assertFalse(source.hasListeners());
+        listenerTestAddition(updateGraph, source, 7);
+        assertEquals(2, listener.count);
+        assertEquals(2, listener2.count);
+
+        final SimpleShiftObliviousListener listener3 = new SimpleShiftObliviousListener(source);
+        source.addUpdateListener(listener3);
+        // shouldn't matter
+        source.removeUpdateListener(listener2);
+        assertTrue(source.hasListeners());
+
+        listenerTestAddition(updateGraph, source, 8);
+        assertEquals(2, listener.count);
+        assertEquals(2, listener2.count);
+        assertEquals(1, listener3.count);
+
+        final SimpleShiftObliviousListener listener4 = new SimpleShiftObliviousListener(source);
+        source.removeUpdateListener(listener3);
+        source.addUpdateListener(listener4);
+        assertTrue(source.hasListeners());
+
+        listenerTestAddition(updateGraph, source, 9);
+        assertEquals(2, listener.count);
+        assertEquals(2, listener2.count);
+        assertEquals(1, listener3.count);
+        assertEquals(1, listener4.count);
+
+        listenerTestAddition(updateGraph, source, 10);
+
+        assertEquals(2, listener.count);
+        assertEquals(2, listener2.count);
+        assertEquals(1, listener3.count);
+        assertEquals(2, listener4.count);
+
+        source.removeUpdateListener(listener4);
+        assertFalse(source.hasListeners());
+
+        listenerTestAddition(updateGraph, source, 11);
+        assertEquals(2, listener.count);
+        assertEquals(2, listener2.count);
+        assertEquals(1, listener3.count);
+        assertEquals(2, listener4.count);
+    }
+
+    @Test
+    public void testUpdateListeners2() {
+        final QueryTable source = testRefreshingTable(intCol("A", 1, 2, 3));
+        assertFalse(source.hasListeners());
+
+        final SimpleListener listener = new SimpleListener(source);
+        source.addUpdateListener(listener);
+        assertTrue(source.hasListeners());
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        listenerTestAddition(updateGraph, source, 4);
+
+        assertEquals(1, listener.count);
+
+        source.removeUpdateListener(listener);
+        assertFalse(source.hasListeners());
+        listenerTestAddition(updateGraph, source, 5);
+
+        assertEquals(1, listener.count);
+
+        final SimpleShiftObliviousListener listener2 = new SimpleShiftObliviousListener(source);
+        source.addUpdateListener(listener2);
+        assertTrue(source.hasListeners());
+        listenerTestAddition(updateGraph, source, 6);
+        assertEquals(1, listener.count);
+        assertEquals(1, listener2.count);
+
+        source.removeUpdateListener(listener2);
+        assertFalse(source.hasListeners());
+
+        listenerTestAddition(updateGraph, source, 8);
+        assertEquals(1, listener.count);
+        assertEquals(1, listener2.count);
+    }
+
+    @Test
+    public void testUpdateListenersConcurrency() throws InterruptedException {
+        final int tests = 10; // we do this 10 times so that we have some confidence we are actually adding the
+                              // listeners
+        for (int ii = 0; ii < tests; ++ii) {
+            updateListenersConcurrencyStep();
+        }
+    }
+
+    private void updateListenersConcurrencyStep() throws InterruptedException {
+        final QueryTable source = testRefreshingTable(intCol("A", 1, 2, 3));
+        assertFalse(source.hasListeners());
+
+        int listenerCount = 10;
+
+        final SimpleListener[] listeners = new SimpleListener[listenerCount];
+        final Thread[] threads = new Thread[listenerCount];
+        final CountDownLatch latch = new CountDownLatch(listenerCount);
+        for (int ii = 0; ii < listenerCount; ++ii) {
+            final SimpleListener thisListener = new SimpleListener(source);
+            listeners[ii] = thisListener;
+            threads[ii] = new Thread(() -> {
+                latch.countDown();
+                try {
+                    latch.await();
+                } catch (InterruptedException e) {
+                    throw new RuntimeException(e);
+                }
+                source.addUpdateListener(thisListener);
+            });
+        }
+
+        for (int ii = 0; ii < listenerCount; ++ii) {
+            threads[ii].start();
+        }
+
+        for (int ii = 0; ii < listenerCount; ++ii) {
+            threads[ii].join();
+        }
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        listenerTestAddition(updateGraph, source, 4);
+
+        for (int ii = 0; ii < listenerCount; ++ii) {
+            assertEquals("listeners[" + ii + "]", 1, listeners[ii].count);
+        }
+    }
+
+    @Test
+    public void testUpdateListenersRemoveConcurrency() throws InterruptedException {
+        final int tests = 100; // we do this 100 times so that we have some confidence we are actually adding the
+                               // listeners
+        for (int ii = 0; ii < tests; ++ii) {
+            updateListenersRemoveConcurrency();
+        }
+    }
+
+    private void updateListenersRemoveConcurrency() throws InterruptedException {
+        final QueryTable source = testRefreshingTable(intCol("A", 1, 2, 3));
+        assertFalse(source.hasListeners());
+
+        int listenerCount = 4;
+
+        final SimpleListener[] listeners = new SimpleListener[listenerCount];
+        final Thread[] threads = new Thread[listenerCount];
+        final CountDownLatch latch = new CountDownLatch(listenerCount);
+        for (int ii = 0; ii < listenerCount; ++ii) {
+            final SimpleListener thisListener = new SimpleListener(source);
+            listeners[ii] = thisListener;
+            threads[ii] = new Thread(() -> {
+                latch.countDown();
+                try {
+                    latch.await();
+                } catch (InterruptedException e) {
+                    throw new RuntimeException(e);
+                }
+                source.addUpdateListener(thisListener);
+                assertTrue(source.hasListeners());
+                source.removeUpdateListener(thisListener);
+            });
+        }
+
+        for (int ii = 0; ii < listenerCount; ++ii) {
+            threads[ii].start();
+        }
+
+        for (int ii = 0; ii < listenerCount; ++ii) {
+            threads[ii].join();
+        }
+
+        if (source.hasListeners()) {
+            System.err.println("source.hasListeners() = true");
+            // Which one doesn't matter, we just want to reap the collected refs single-threaded to work around a
+            // SimpleReferenceManager bug.
+            source.removeUpdateListener(listeners[0]);
+        }
+
+        assertFalse(source.hasListeners());
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        listenerTestAddition(updateGraph, source, 4);
+
+        for (int ii = 0; ii < listenerCount; ++ii) {
+            assertEquals("listeners[" + ii + "]", 0, listeners[ii].count);
+        }
+    }
+
+    private static void listenerTestAddition(ControlledUpdateGraph updateGraph, QueryTable source, final int rowKey) {
+        updateGraph.runWithinUnitTestCycle(() -> {
+            addToTable(source, i(rowKey), intCol("A", rowKey));
+            source.notifyListeners(simpleAddUpdate(TstUtils.i(rowKey)));
+        });
+    }
+
+    private static @NotNull TableUpdateImpl simpleAddUpdate(final RowSet added) {
+        final TableUpdateImpl update = new TableUpdateImpl();
+        update.added = added;
+        update.removed = i();
+        update.modified = i();
+        update.shifted = RowSetShiftData.EMPTY;
+        update.modifiedColumnSet = ModifiedColumnSet.EMPTY;
+        return update;
+    }
+
+    @Test
+    public void testFlattenValidateDefinition() {
+        final Map<String, ColumnSource<?>> columnSourceMap = Map.of(
+                "String", TableTools.objColSource("c", "e", "g"),
+                "Int", colSource(2, 4, 6),
+                "Double", colSource(1.0, 2.0, 3.0));
+
+        final TableDefinition partitioningDef = TableDefinition.of(
+                ColumnDefinition.ofString("String").withPartitioning(),
+                ColumnDefinition.ofInt("Int"),
+                ColumnDefinition.ofDouble("Double").withNormal());
+        final Table sourceTable = new QueryTable(partitioningDef, i(0, 1, 2).toTracking(), columnSourceMap);
+
+        Table result;
+
+        // This flatten is a no-op since we are static and dense.
+        result = sourceTable.flatten();
+        assertTrue(result.getDefinition().getColumn("String").isPartitioning());
+        assertTrue(result.getDefinition().getColumn("Int").isDirect());
+        assertTrue(result.getDefinition().getColumn("Double").isDirect());
+
+        // This flatten results in new dense column sources, column defs re-written.
+        final Table sparseTable = new QueryTable(partitioningDef, i(0, 2).toTracking(), columnSourceMap);
+
+        result = sparseTable.flatten();
+        assertTrue(result.getDefinition().getColumn("String").isDirect());
+        assertTrue(result.getDefinition().getColumn("Int").isDirect());
+        assertTrue(result.getDefinition().getColumn("Double").isDirect());
+
+        // This flatten results in redirected sources, column defs re-written.
+        final Table refreshingTable = new QueryTable(partitioningDef, i(0, 2).toTracking(), columnSourceMap);
+        refreshingTable.setRefreshing(true);
+
+        result = refreshingTable.flatten();
+        assertTrue(result.getDefinition().getColumn("String").isDirect());
+        assertTrue(result.getDefinition().getColumn("Int").isDirect());
+        assertTrue(result.getDefinition().getColumn("Double").isDirect());
+    }
+
+    static void validateUpdates(final Table table) {
         final TableUpdateValidator validator = TableUpdateValidator.make((QueryTable) table);
         final QueryTable validatorTable = validator.getResultTable();
         final TableUpdateListener validatorTableListener =
@@ -3713,13 +5026,13 @@ public class QueryTableTest extends QueryTableTestBase {
 
                     @Override
                     public void onFailureInternal(Throwable originalException, Entry sourceEntry) {
-                        TestCase.fail(originalException.getMessage());
+                        fail(originalException.getMessage());
                     }
                 };
         validatorTable.addUpdateListener(validatorTableListener);
     }
 
-    private static class MockUncoalescedTable extends UncoalescedTable<MockUncoalescedTable> {
+    private static class MockUncoalescedTable extends UncoalescedTableImpl<MockUncoalescedTable> {
 
         private final Supplier<QueryTable> supplier;
 
@@ -3736,11 +5049,12 @@ public class QueryTableTest extends QueryTableTestBase {
         }
 
         @Override
-        protected MockUncoalescedTable copy() {
+        protected MockUncoalescedTable copy(final Map<String, Object> attributes) {
             return new MockUncoalescedTable(supplier);
         }
     }
 
+    @Test
     public void testMergedListenerWithFailure() {
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
 
@@ -3853,6 +5167,7 @@ public class QueryTableTest extends QueryTableTestBase {
         }
     }
 
+    @Test
     public void testMultipleUpdateGraphs() {
         final QueryTable r1, s1, r2, s2;
         final UpdateGraph g1 = new DummyUpdateGraph("one");
@@ -3890,6 +5205,7 @@ public class QueryTableTest extends QueryTableTestBase {
         assertEquals(g2, g2.sharedLock().computeLocked(() -> merge(s1, s2, r2).getUpdateGraph()));
     }
 
+    @Test
     public void testColumnSourceCast() {
         // Create a test table with a String column and an array column
         final Table testTable = TableTools.newTable(
@@ -3926,7 +5242,6 @@ public class QueryTableTest extends QueryTableTestBase {
         assertEquals(
                 "Cannot convert ColumnSource[MyTestArrCol] componentType of type java.lang.String to java.lang.Integer (for [Ljava.lang.String; / [Ljava.lang.CharSequence;)",
                 wrongComponentException.getMessage());
-
 
         /* Verify exception messages of underlying ColumnSource.cast method, with and without column name specified */
 
@@ -4023,6 +5338,16 @@ public class QueryTableTest extends QueryTableTestBase {
         @Override
         public LogicalClock clock() {
             return () -> 1;
+        }
+
+        @Override
+        public long cycleStartNanoTime() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Instant cycleStartTime() {
+            throw new UnsupportedOperationException();
         }
 
         @Override

@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.dataindex;
 
@@ -32,7 +32,12 @@ public class StandaloneDataIndex extends LivenessArtifact implements BasicDataIn
         return new StandaloneDataIndex(table.coalesce(), keyColumnNames, rowSetColumnName);
     }
 
-    private StandaloneDataIndex(
+    /**
+     * @param table The index table, already {@link Table#coalesce() coalesced}
+     * @param keyColumnNames The names of the key columns in {@code table}
+     * @param rowSetColumnName The name of the row set column in {@code table}
+     */
+    protected StandaloneDataIndex(
             @NotNull final Table table,
             @NotNull final String[] keyColumnNames,
             @NotNull final String rowSetColumnName) {
@@ -60,6 +65,11 @@ public class StandaloneDataIndex extends LivenessArtifact implements BasicDataIn
     @NotNull
     public String rowSetColumnName() {
         return rowSetColumnName;
+    }
+
+    @Override
+    public boolean tableIsCached() {
+        return true;
     }
 
     @Override

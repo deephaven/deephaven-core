@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.extensions.barrage.util;
 
@@ -49,7 +49,6 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongConsumer;
-import java.util.function.UnaryOperator;
 import java.util.stream.IntStream;
 
 import static io.deephaven.extensions.barrage.util.ArrowToTableConverter.parseArrowIpcMessage;
@@ -130,11 +129,11 @@ public class PythonTableDataService extends AbstractTableDataService {
                 (TableLocationProviderImpl) getTableLocationProvider(tableKey);
         return new SourcePartitionedTable(
                 tableLocationProvider.tableDefinition,
-                UnaryOperator.identity(),
+                null,
                 tableLocationProvider,
                 live,
                 live,
-                tlk -> true);
+                null);
     }
 
     /**
@@ -558,13 +557,13 @@ public class PythonTableDataService extends AbstractTableDataService {
                 return false;
             }
             final TableKeyImpl otherTableKey = (TableKeyImpl) other;
-            return this.key.equals(otherTableKey.key);
+            return this.key.eq(otherTableKey.key);
         }
 
         @Override
         public int hashCode() {
             if (cachedHashCode == 0) {
-                final int computedHashCode = Long.hashCode(key.call("__hash__").getLongValue());
+                final int computedHashCode = Long.hashCode(key.hash());
                 // Don't use 0; that's used by StandaloneTableKey, and also our sentinel for the need to compute
                 if (computedHashCode == 0) {
                     final int fallbackHashCode = TableKeyImpl.class.hashCode();
@@ -712,14 +711,13 @@ public class PythonTableDataService extends AbstractTableDataService {
                 return false;
             }
             final TableLocationKeyImpl otherTyped = (TableLocationKeyImpl) other;
-            return partitions.equals((otherTyped).partitions) && locationKey.equals(otherTyped.locationKey);
+            return partitions.equals(otherTyped.partitions) && locationKey.eq(otherTyped.locationKey);
         }
 
         @Override
         public int hashCode() {
             if (cachedHashCode == 0) {
-                final int computedHashCode =
-                        31 * partitions.hashCode() + Long.hashCode(locationKey.call("__hash__").getLongValue());
+                final int computedHashCode = 31 * partitions.hashCode() + Long.hashCode(locationKey.hash());
                 // Don't use 0; that's used by StandaloneTableLocationKey, and also our sentinel for the need to compute
                 if (computedHashCode == 0) {
                     final int fallbackHashCode = TableLocationKeyImpl.class.hashCode();
@@ -939,28 +937,31 @@ public class PythonTableDataService extends AbstractTableDataService {
                         key, (TableLocationKeyImpl) location.getKey(), columnDefinition,
                         firstRowPosition, minimumSize, destination.capacity());
 
-                final int numRows = values.stream().mapToInt(WritableChunk::size).sum();
+                // The chunks are ours to close once copied, or when they are rejected.
+                try (final SafeCloseable ignored = () -> SafeCloseable.closeAll(values.iterator())) {
+                    final int numRows = values.stream().mapToInt(WritableChunk::size).sum();
 
-                if (numRows < minimumSize) {
-                    throw new TableDataException(String.format("%s:%s: column_values(%s, %d, %d, %d) did not return "
-                            + "enough data. Read %d rows but expected row range was %d to %d.",
-                            key, location, columnDefinition.getName(), firstRowPosition, minimumSize,
-                            destination.capacity(), numRows, minimumSize, destination.capacity()));
-                }
-                if (numRows > destination.capacity()) {
-                    throw new TableDataException(String.format("%s:%s: column_values(%s, %d, %d, %d) returned too much "
-                            + "data. Read %d rows but maximum allowed is %d.", key, location,
-                            columnDefinition.getName(), firstRowPosition, minimumSize, destination.capacity(), numRows,
-                            destination.capacity()));
-                }
+                    if (numRows < minimumSize) {
+                        throw new TableDataException(String.format("%s:%s: column_values(%s, %d, %d, %d) did not "
+                                + "return enough data. Read %d rows but expected row range was %d to %d.",
+                                key, location, columnDefinition.getName(), firstRowPosition, minimumSize,
+                                destination.capacity(), numRows, minimumSize, destination.capacity()));
+                    }
+                    if (numRows > destination.capacity()) {
+                        throw new TableDataException(String.format("%s:%s: column_values(%s, %d, %d, %d) returned "
+                                + "too much data. Read %d rows but maximum allowed is %d.", key, location,
+                                columnDefinition.getName(), firstRowPosition, minimumSize, destination.capacity(),
+                                numRows, destination.capacity()));
+                    }
 
-                int offset = 0;
-                for (final Chunk<Values> rbChunk : values) {
-                    final int length = Math.min(destination.capacity() - offset, rbChunk.size());
-                    destination.copyFromChunk(rbChunk, 0, offset, length);
-                    offset += length;
+                    int offset = 0;
+                    for (final Chunk<Values> rbChunk : values) {
+                        final int length = Math.min(destination.capacity() - offset, rbChunk.size());
+                        destination.copyFromChunk(rbChunk, 0, offset, length);
+                        offset += length;
+                    }
+                    destination.setSize(offset);
                 }
-                destination.setSize(offset);
             }
 
             @Override

@@ -1,8 +1,9 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl;
 
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import io.deephaven.base.log.LogOutput;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.engine.context.ExecutionContext;
@@ -83,8 +84,33 @@ public abstract class MergedListener extends LivenessArtifact implements Notific
         this.dependencies = dependencies;
         this.listenerDescription = listenerDescription;
         this.result = result;
-        this.entry = PeriodicUpdateGraph.createUpdatePerformanceEntry(this.updateGraph, listenerDescription);
+        this.entry = PeriodicUpdateGraph.createUpdatePerformanceEntry(this.updateGraph, listenerDescription,
+                () -> getParentIdentifiers(recorders, dependencies));
         this.logPrefix = System.identityHashCode(this) + " " + listenerDescription + " Merged Listener: ";
+    }
+
+    protected void logNewAncestors(Iterable<? extends ListenerRecorder> recorders) {
+        PeriodicUpdateGraph.logPerformanceEntryAncestors(this.updateGraph, this.entry,
+                () -> getParentIdentifiers(recorders, null));
+    }
+
+    private static long[] getParentIdentifiers(@NotNull Iterable<? extends ListenerRecorder> recorders,
+            @Nullable Iterable<NotificationQueue.Dependency> dependencies) {
+        final LongArrayList parentList = new LongArrayList();
+        recorders.forEach(rec -> {
+            if (rec.getParent() instanceof HasParentPerformanceIds) {
+                final HasParentPerformanceIds parentBase = (HasParentPerformanceIds) (rec.getParent());
+                parentBase.parentPerformanceEntryIds().forEach(parentList::add);
+            }
+        });
+        if (dependencies != null) {
+            dependencies.forEach(dep -> {
+                if (dep instanceof HasParentPerformanceIds) {
+                    ((HasParentPerformanceIds) dep).parentPerformanceEntryIds().forEach(parentList::add);
+                }
+            });
+        }
+        return parentList.toLongArray();
     }
 
     private void releaseFromRecorders() {
@@ -96,8 +122,37 @@ public abstract class MergedListener extends LivenessArtifact implements Notific
         return updateGraph;
     }
 
+    @Nullable
+    public PerformanceEntry getEntry() {
+        return entry;
+    }
+
     protected Iterable<? extends ListenerRecorder> getRecorders() {
         return recorders;
+    }
+
+    /**
+     * Add each of this listener's {@link ListenerRecorder recorders} as an update listener on its
+     * {@link ListenerRecorder#getParent() parent}, in iteration order. When adding a recorder throws, for example
+     * because its parent has already failed, the recorders added before it are removed from their parents before the
+     * exception propagates, so an operation that can not listen to all of its inputs is left listening to none of them.
+     */
+    public void addRecordersToParents() {
+        int numAdded = 0;
+        try {
+            for (final ListenerRecorder recorder : recorders) {
+                recorder.getParent().addUpdateListener(recorder);
+                ++numAdded;
+            }
+        } catch (final RuntimeException failure) {
+            for (final ListenerRecorder recorder : recorders) {
+                if (numAdded-- == 0) {
+                    break;
+                }
+                recorder.getParent().removeUpdateListener(recorder);
+            }
+            throw failure;
+        }
     }
 
     public boolean isFailed() {
@@ -170,7 +225,10 @@ public abstract class MergedListener extends LivenessArtifact implements Notific
                 AsyncClientErrorNotifier.reportError(error);
             }
         } catch (IOException ioe) {
-            throw new UncheckedTableException("Exception while reporting async error for " + entry, ioe);
+            final UncheckedTableException uncheckedTableException =
+                    new UncheckedTableException("Exception while reporting async error for " + entry, error);
+            uncheckedTableException.addSuppressed(ioe);
+            throw uncheckedTableException;
         }
     }
 

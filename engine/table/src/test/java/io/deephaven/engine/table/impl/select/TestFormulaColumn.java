@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.select;
 
@@ -8,11 +8,14 @@ import io.deephaven.base.verify.AssertionFailure;
 import io.deephaven.configuration.Configuration;
 import io.deephaven.engine.table.ColumnDefinition;
 import io.deephaven.engine.table.Table;
+import io.deephaven.engine.table.impl.BaseTable;
 import io.deephaven.engine.table.impl.lang.QueryLanguageFunctionUtils;
 import io.deephaven.engine.table.impl.lang.QueryLanguageParser.QueryLanguageParseException;
 import io.deephaven.engine.context.QueryScope;
 import io.deephaven.engine.table.impl.util.codegen.TypeAnalyzer;
+import io.deephaven.engine.testutil.TstUtils;
 import io.deephaven.engine.testutil.junit4.EngineCleanup;
+import io.deephaven.engine.util.TableTools;
 import io.deephaven.test.types.OutOfBandTest;
 import io.deephaven.time.DateTimeUtils;
 import io.deephaven.util.QueryConstants;
@@ -29,8 +32,9 @@ import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.List;
 
+import static io.deephaven.base.testing.Asserts.assertEquals;
 import static io.deephaven.engine.table.impl.select.FormulaTestUtil.*;
-import static junit.framework.TestCase.*;
+import static org.junit.Assert.*;
 
 /**
  * Create a simple formula column.
@@ -77,6 +81,19 @@ public class TestFormulaColumn {
     // ---------- TESTS
 
     @SuppressWarnings("RedundantCast")
+    @Test
+    public void testUnsafeRefreshingMessageNamesConfigurationProperty() {
+        final BaseTable<?> refreshing = (BaseTable<?>) TstUtils.testRefreshingTable(TableTools.intCol("X", 1))
+                .withoutAttributes(List.of(BaseTable.TEST_SOURCE_TABLE_ATTRIBUTE));
+        final FormulaColumn column = FormulaColumn.createFormulaColumn("Y", "X + ii");
+        column.initDef(refreshing.getDefinition().getColumnNameMap());
+        final IllegalArgumentException e =
+                assertThrows(IllegalArgumentException.class, () -> column.validateSafeForRefresh(refreshing));
+        assertTrue(e.getMessage(),
+                e.getMessage().endsWith(
+                        " set the system property AbstractFormulaColumn.allowUnsafeRefreshingFormulas=true."));
+    }
+
     @Test
     public void testSimpleLiterals() {
         check("(byte) 42", (byte) 42);

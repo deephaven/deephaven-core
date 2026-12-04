@@ -1,12 +1,17 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.sources.regioned;
 
-import gnu.trove.map.hash.TObjectIntHashMap;
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.base.verify.Require;
+import io.deephaven.chunk.Chunk;
+import io.deephaven.chunk.WritableLongChunk;
+import io.deephaven.chunk.attributes.Values;
 import io.deephaven.engine.rowset.*;
+import io.deephaven.engine.rowset.chunkattributes.RowKeys;
 import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.table.DataIndexOptions;
 import io.deephaven.engine.table.ModifiedColumnSet;
@@ -18,6 +23,7 @@ import io.deephaven.engine.table.impl.BaseTable;
 import io.deephaven.engine.table.impl.QueryTable;
 import io.deephaven.engine.table.impl.TableUpdateImpl;
 import io.deephaven.engine.table.impl.dataindex.AbstractDataIndex;
+import io.deephaven.engine.table.impl.dataindex.DataIndexUtils;
 import io.deephaven.engine.table.impl.indexer.DataIndexer;
 import io.deephaven.engine.table.impl.sources.ArrayBackedColumnSource;
 import io.deephaven.engine.table.impl.sources.ObjectArraySource;
@@ -51,7 +57,7 @@ class PartitioningColumnDataIndex<KEY_TYPE> extends AbstractDataIndex implements
 
 
     /** Provides fast lookup from keys to positions in the index table **/
-    private final TObjectIntHashMap<Object> keyPositionMap;
+    private final Object2IntMap<Object> keyPositionMap;
 
     private final ModifiedColumnSet upstreamKeyModified;
     private final ModifiedColumnSet upstreamRowSetModified;
@@ -92,7 +98,8 @@ class PartitioningColumnDataIndex<KEY_TYPE> extends AbstractDataIndex implements
         locationTableKeySourceReinterpreted = ReinterpretUtils.maybeConvertToPrimitive(locationTableKeySource);
         locationTableRowSetSource = locationTable.getColumnSource(columnSourceManager.rowSetColumnName(), RowSet.class);
 
-        keyPositionMap = new TObjectIntHashMap<>(locationTable.intSize(), 0.5F, KEY_NOT_FOUND);
+        keyPositionMap = new Object2IntOpenHashMap<>(locationTable.intSize(), 0.5F);
+        keyPositionMap.defaultReturnValue(KEY_NOT_FOUND);
 
         // Create a dummy update for the initial state.
         final TableUpdate initialUpdate = new TableUpdateImpl(
@@ -110,6 +117,7 @@ class PartitioningColumnDataIndex<KEY_TYPE> extends AbstractDataIndex implements
         if (locationTable.isRefreshing()) {
             // No need to track previous values; we mutate the index table's RowSets in-place, and we never move a key.
             indexTable.getRowSet().writableCast().initializePreviousValue();
+            indexTable.setLastNotificationStep(locationTable.getLastNotificationStep());
             upstreamKeyModified = locationTable.newModifiedColumnSet(keyColumnName);
             upstreamRowSetModified = locationTable.newModifiedColumnSet(columnSourceManager.rowSetColumnName());
             downstreamRowSetModified = indexTable.newModifiedColumnSet(rowSetColumnName());
@@ -188,12 +196,24 @@ class PartitioningColumnDataIndex<KEY_TYPE> extends AbstractDataIndex implements
             }
         });
 
-        final WritableRowSet added = RowSetFactory.fromRange(previousSize, newSize - 1);
+        final WritableRowSet added;
+        if (previousSize == newSize) {
+            added = RowSetFactory.empty();
+        } else {
+            added = RowSetFactory.fromRange(previousSize, newSize - 1);
+            // A new key's bucket may be grown by further locations in the same cycle; it is still only an add.
+            modified.remove(added);
+        }
         final RowSet removed = removedPositionsBuilder.build();
         modified.remove(removed);
+        // Positions are never reassigned, so an emptied bucket keeps its position and leaves the row set; if its key
+        // returns, the bucket comes back at the same position.
+        final WritableRowSet indexRowSet = indexTable.getRowSet().writableCast();
+        indexRowSet.remove(removed);
         try (final RowSet resurrected = resurrectedPositionsBuilder.build()) {
             added.insert(resurrected);
             modified.remove(resurrected);
+            indexRowSet.insert(resurrected);
         }
 
         // Send the downstream updates to any listeners of the index table
@@ -246,7 +266,7 @@ class PartitioningColumnDataIndex<KEY_TYPE> extends AbstractDataIndex implements
         }
 
         // Test using the (maybe) reinterpreted key
-        final int pos = keyPositionMap.get(locationKeyReinterpreted);
+        final int pos = keyPositionMap.getInt(locationKeyReinterpreted);
 
         // Inserting a new bucket
         if (pos == KEY_NOT_FOUND) {
@@ -300,6 +320,11 @@ class PartitioningColumnDataIndex<KEY_TYPE> extends AbstractDataIndex implements
     }
 
     @Override
+    public boolean tableIsCached() {
+        return true;
+    }
+
+    @Override
     @NotNull
     public Table table(final DataIndexOptions unused) {
         return indexTable;
@@ -308,7 +333,28 @@ class PartitioningColumnDataIndex<KEY_TYPE> extends AbstractDataIndex implements
     @Override
     @NotNull
     public RowKeyLookup rowKeyLookup(final DataIndexOptions unusedOptions) {
-        return (final Object key, final boolean usePrev) -> keyPositionMap.get(key);
+        final TrackingRowSet indexRowSet = indexTable.getRowSet();
+        return new RowKeyLookup() {
+            @Override
+            public long apply(@Nullable final Object key, final boolean usePrev) {
+                final int position = keyPositionMap.getInt(key);
+                if (position == KEY_NOT_FOUND) {
+                    return RowSequence.NULL_ROW_KEY;
+                }
+                // A key whose locations are all removed keeps its position but is not in the index table.
+                return (usePrev ? indexRowSet.prev() : indexRowSet).containsRange(position, position)
+                        ? position
+                        : RowSequence.NULL_ROW_KEY;
+            }
+
+            @Override
+            public void apply(
+                    @NotNull final Chunk<? extends Values>[] keyChunks,
+                    @NotNull final WritableLongChunk<RowKeys> rowKeys,
+                    final boolean usePrev) {
+                DataIndexUtils.lookupRowKeysBoxed(this, keyChunks, rowKeys, usePrev);
+            }
+        };
     }
 
     @Override

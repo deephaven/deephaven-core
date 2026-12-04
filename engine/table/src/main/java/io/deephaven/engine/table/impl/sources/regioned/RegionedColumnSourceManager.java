@@ -1,9 +1,13 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.sources.regioned;
 
+import io.deephaven.base.AtomicUtil;
+import io.deephaven.base.log.LogOutput;
 import io.deephaven.base.verify.Assert;
+import io.deephaven.base.verify.Require;
+import io.deephaven.configuration.Configuration;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.liveness.*;
 import io.deephaven.engine.rowset.*;
@@ -13,33 +17,48 @@ import io.deephaven.engine.table.impl.indexer.DataIndexer;
 import io.deephaven.engine.table.impl.locations.*;
 import io.deephaven.engine.table.impl.locations.impl.AbstractTableLocation;
 import io.deephaven.engine.table.impl.locations.impl.TableLocationUpdateSubscriptionBuffer;
+import io.deephaven.engine.table.impl.select.WhereFilter;
 import io.deephaven.engine.table.impl.sources.ArrayBackedColumnSource;
 import io.deephaven.engine.table.impl.sources.ObjectArraySource;
 import io.deephaven.engine.table.impl.util.DelayedErrorNotifier;
+import io.deephaven.engine.table.impl.util.JobScheduler;
 import io.deephaven.engine.updategraph.UpdateCommitter;
 import io.deephaven.hash.KeyedObjectHashMap;
 import io.deephaven.hash.KeyedObjectKey;
 import io.deephaven.internal.log.LoggerFactory;
 import io.deephaven.io.logger.Logger;
 import io.deephaven.util.SafeCloseable;
+import io.deephaven.util.SafeCloseableArray;
 import io.deephaven.util.annotations.ReferentialIntegrity;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
+import java.util.function.LongConsumer;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
-import static io.deephaven.engine.table.impl.sources.regioned.RegionedColumnSource.ROW_KEY_TO_SUB_REGION_ROW_INDEX_MASK;
-import static io.deephaven.engine.table.impl.sources.regioned.RegionedColumnSource.getFirstRowKey;
+import static io.deephaven.engine.table.impl.sources.regioned.RegionedColumnSource.*;
 
 /**
  * Manage column sources made up of regions in their own row key address space.
  */
-public class RegionedColumnSourceManager implements ColumnSourceManager, DelegatingLivenessNode {
+public class RegionedColumnSourceManager
+        implements ColumnSourceManager, DelegatingLivenessNode, PushdownPredicateManager {
 
     private static final Logger log = LoggerFactory.getLogger(RegionedColumnSourceManager.class);
+
+    /**
+     * How many locations to test for data index or other location-level metadata before we give up and assume the
+     * location has no useful information for push-down purposes. The sampled locations are spread evenly across the
+     * selection.
+     */
+    private static final int PUSHDOWN_LOCATION_SAMPLES = Configuration.getInstance()
+            .getIntegerForClassWithDefault(RegionedColumnSourceManager.class, "pushdownLocationSamples", 5);
 
     /**
      * The liveness node to which this column source manager will delegate.
@@ -52,14 +71,20 @@ public class RegionedColumnSourceManager implements ColumnSourceManager, Delegat
     private final boolean isRefreshing;
 
     /**
-     * The column definitions that define our column sources.
+     * The table definitions that define our column sources.
      */
-    private final List<ColumnDefinition<?>> columnDefinitions;
+    private final TableDefinition tableDefinition;
 
     /**
      * The column sources that make up this table.
      */
     private final Map<String, RegionedColumnSource<?>> columnSources = new LinkedHashMap<>();
+
+    /**
+     * The column sources of this table as a map from column source to column name. Built once at construction, since
+     * {@link #columnSources} never changes afterward; it is read concurrently by {@link #makePushdownFilterContext}.
+     */
+    private final Map<ColumnSource<?>, String> columnSourceToName;
 
     /**
      * An unmodifiable view of columnSources.
@@ -146,25 +171,30 @@ public class RegionedColumnSourceManager implements ColumnSourceManager, Delegat
      * Construct a column manager with the specified component factory and definitions.
      *
      * @param isRefreshing Whether the table using this column source manager is refreshing
+     * @param removeAllowed Whether the table using this column source manager may remove locations
      * @param componentFactory The component factory
-     * @param columnDefinitions The column definitions
+     * @param tableDefinition The table definition that contains the column definitions for this column source manager.
      */
     RegionedColumnSourceManager(
             final boolean isRefreshing,
+            final boolean removeAllowed,
             @NotNull final RegionedTableComponentFactory componentFactory,
             @NotNull final ColumnToCodecMappings codecMappings,
-            @NotNull final List<ColumnDefinition<?>> columnDefinitions) {
+            @NotNull final TableDefinition tableDefinition) {
 
         this.isRefreshing = isRefreshing;
-        this.columnDefinitions = columnDefinitions;
-        for (final ColumnDefinition<?> columnDefinition : columnDefinitions) {
+        this.tableDefinition = tableDefinition;
+        for (final ColumnDefinition<?> columnDefinition : tableDefinition.getColumns()) {
+            final String columnName = columnDefinition.getName();
             columnSources.put(
-                    columnDefinition.getName(),
-                    componentFactory.createRegionedColumnSource(columnDefinition, codecMappings));
+                    columnName,
+                    componentFactory.createRegionedColumnSource(this, columnDefinition, codecMappings));
         }
+        columnSourceToName = columnSources.entrySet().stream().collect(Collectors.toMap(
+                Map.Entry::getValue, Map.Entry::getKey, Assert::neverInvoked, IdentityHashMap::new));
 
         // Create the table that will hold the location data
-        partitioningColumnValueSources = columnDefinitions.stream()
+        partitioningColumnValueSources = tableDefinition.getColumns().stream()
                 .filter(ColumnDefinition::isPartitioning)
                 .collect(Collectors.toMap(
                         ColumnDefinition::getName,
@@ -200,10 +230,12 @@ public class RegionedColumnSourceManager implements ColumnSourceManager, Delegat
                 }
             };
         } else {
-            // This RCSM wil be managing table locations to prevent them from being de-scoped but will not otherwise
+            // This RCSM will be managing table locations to prevent them from being de-scoped but will not otherwise
             // participate in the liveness management process.
-            livenessNode = new ReferenceCountedLivenessNode(false) {};
-            livenessNode.retainReference();
+            final ReferenceCountedLivenessNode staticLivenessNode = new ReferenceCountedLivenessNode(false) {};
+            staticLivenessNode.retainReference();
+            staticLivenessNode.ensureCleanupOnGC();
+            livenessNode = staticLivenessNode;
         }
 
         try (final SafeCloseable ignored = isRefreshing ? LivenessScopeStack.open() : null) {
@@ -215,7 +247,9 @@ public class RegionedColumnSourceManager implements ColumnSourceManager, Delegat
                     null // No attributes to provide (not add-only or append-only, because locations can grow)
             ) {
                 {
-                    setFlat();
+                    if (!removeAllowed) {
+                        setFlat();
+                    }
                     setRefreshing(isRefreshing);
                 }
             };
@@ -311,7 +345,7 @@ public class RegionedColumnSourceManager implements ColumnSourceManager, Delegat
         update.release();
 
         // Add single-column data indexes for all partitioning columns, whether refreshing or not
-        columnDefinitions.stream().filter(ColumnDefinition::isPartitioning).forEach(cd -> {
+        tableDefinition.getColumns().stream().filter(ColumnDefinition::isPartitioning).forEach(cd -> {
             try (final SafeCloseable ignored = isRefreshing ? LivenessScopeStack.open() : null) {
                 final DataIndex partitioningIndex =
                         new PartitioningColumnDataIndex<>(cd.getName(), columnSources.get(cd.getName()), this);
@@ -329,6 +363,10 @@ public class RegionedColumnSourceManager implements ColumnSourceManager, Delegat
             // locations, this is a valid approach.
             final TableLocation firstLocation = includedTableLocations.iterator().next().location;
             for (final String[] keyColumnNames : firstLocation.getDataIndexColumns()) {
+                // Skip adding additional indexes on partitioning columns
+                if (keyColumnNames.length == 1 && partitioningColumnValueSources.containsKey(keyColumnNames[0])) {
+                    continue;
+                }
                 // Here, we assume the data index is present on all included locations. MergedDataIndex.validate() will
                 // be used to test this before attempting to materialize the data index table later on.
                 final ColumnSource<?>[] keySources = Arrays.stream(keyColumnNames)
@@ -340,10 +378,14 @@ public class RegionedColumnSourceManager implements ColumnSourceManager, Delegat
                     // DataIndex.
                     continue;
                 }
+                final DataIndexer dataIndexer = DataIndexer.of(initialRowSet);
+                if (dataIndexer.hasDataIndex(keySources)) {
+                    continue;
+                }
                 final DataIndex mergedIndex = new MergedDataIndex(keyColumnNames, keySources, this);
                 retainedDataIndexes.add(mergedIndex);
                 // Not refreshing, so no need to manage mergedIndex
-                DataIndexer.of(initialRowSet).addDataIndex(mergedIndex);
+                dataIndexer.addDataIndex(mergedIndex);
             }
         }
         return initialRowSet;
@@ -380,7 +422,7 @@ public class RegionedColumnSourceManager implements ColumnSourceManager, Delegat
         // Sort the removed locations by region index, so that we can process them in order.
         removedTableLocations.sort(Comparator.comparingInt(e -> e.regionIndex));
         for (final IncludedTableLocationEntry removedLocation : removedTableLocations) {
-            final long regionFirstKey = RegionedColumnSource.getFirstRowKey(removedLocation.regionIndex);
+            final long regionFirstKey = removedLocation.firstRowKey();
             removedRowSetBuilder.appendRowSequenceWithOffset(removedLocation.rowSetAtLastUpdate, regionFirstKey);
             removedRegionBuilder.appendKey(removedLocation.regionIndex);
         }
@@ -401,7 +443,7 @@ public class RegionedColumnSourceManager implements ColumnSourceManager, Delegat
                  * We should consider adding an UpdateCommitter to close() the previous row sets for modified locations.
                  * This is not important for current implementations, since they always allocate new, flat RowSets.
                  */
-                rowSetSource.set(entry.regionIndex, entry.rowSetAtLastUpdate.shift(getFirstRowKey(entry.regionIndex)));
+                rowSetSource.set(entry.regionIndex, entry.rowSetAtLastUpdate.shift(entry.firstRowKey()));
                 if (modifiedRegionBuilder != null) {
                     modifiedRegionBuilder.appendKey(entry.regionIndex);
                 }
@@ -455,7 +497,7 @@ public class RegionedColumnSourceManager implements ColumnSourceManager, Delegat
                                 wcs.set(entry.regionIndex, entry.location.getKey().getPartitionValue(key)));
                 // @formatter:on
                 locationSource.set(entry.regionIndex, entry.location);
-                rowSetSource.set(entry.regionIndex, entry.rowSetAtLastUpdate.shift(getFirstRowKey(entry.regionIndex)));
+                rowSetSource.set(entry.regionIndex, entry.rowSetAtLastUpdate.shift(entry.firstRowKey()));
                 addedRegionBuilder.appendKey(entry.regionIndex);
             });
         }
@@ -512,6 +554,10 @@ public class RegionedColumnSourceManager implements ColumnSourceManager, Delegat
     public final synchronized Collection<TableLocation> includedLocations() {
         return orderedIncludedTableLocations.stream().map(e -> e.location)
                 .collect(Collectors.toCollection(ArrayList::new));
+    }
+
+    private synchronized ArrayList<IncludedTableLocationEntry> includedLocationEntries() {
+        return new ArrayList<>(orderedIncludedTableLocations);
     }
 
     @Override
@@ -625,11 +671,11 @@ public class RegionedColumnSourceManager implements ColumnSourceManager, Delegat
                         ROW_KEY_TO_SUB_REGION_ROW_INDEX_MASK));
             }
 
-            final long regionFirstKey = getFirstRowKey(regionIndex);
+            final long regionFirstKey = firstRowKey();
             initialRowSet.forAllRowKeyRanges((subRegionFirstKey, subRegionLastKey) -> addedRowSetBuilder
                     .appendRange(regionFirstKey + subRegionFirstKey, regionFirstKey + subRegionLastKey));
 
-            for (final ColumnDefinition<?> columnDefinition : columnDefinitions) {
+            for (final ColumnDefinition<?> columnDefinition : tableDefinition.getColumns()) {
                 final RegionedColumnSource<?> regionedColumnSource = columnSources.get(columnDefinition.getName());
                 final ColumnLocation columnLocation = location.getColumnLocation(columnDefinition.getName());
                 Assert.eq(regionIndex, "regionIndex", regionedColumnSource.addRegion(columnDefinition, columnLocation),
@@ -688,7 +734,7 @@ public class RegionedColumnSourceManager implements ColumnSourceManager, Delegat
                             .append(",TO:").append(updateRowSet.size()).endl();
                 }
                 try (final RowSet addedRowSet = updateRowSet.minus(rowSetAtLastUpdate)) {
-                    final long regionFirstKey = getFirstRowKey(regionIndex);
+                    final long regionFirstKey = firstRowKey();
                     addedRowSet.forAllRowKeyRanges((subRegionFirstKey, subRegionLastKey) -> addedRowSetBuilder
                             .appendRange(regionFirstKey + subRegionFirstKey, regionFirstKey + subRegionLastKey));
                 }
@@ -717,6 +763,47 @@ public class RegionedColumnSourceManager implements ColumnSourceManager, Delegat
                 return 0;
             }
             return Integer.compare(regionIndex, other.regionIndex);
+        }
+
+        private long firstRowKey() {
+            return getFirstRowKey(regionIndex);
+        }
+
+        private long lastRowKey() {
+            return getLastRowKey(regionIndex);
+        }
+    }
+
+    /**
+     * Extract the portion of {@code selection} that overlaps the region with the given {@code regionIndex}, and shift
+     * it into that region's own key space. Pure region-id arithmetic; does not require an
+     * {@link IncludedTableLocationEntry} instance, so it may be applied to any currently-included region index
+     * (notably, by the pushdown helpers below, which must not assume that {@code regionIndex} is a valid position in
+     * {@link #orderedIncludedTableLocations}, since that list is compacted on removal while region indices are not
+     * reused).
+     * <p>
+     * Declared {@code static} on the enclosing manager rather than on {@link IncludedTableLocationEntry} because that
+     * inner class is non-static, and this project's Java 11 language level does not permit static methods in non-static
+     * inner classes.
+     */
+    private static WritableRowSet subsetAndShiftIntoLocationSpace(final int regionIndex, final RowSet selection) {
+        final long locationStartKey = getFirstRowKey(regionIndex);
+        final WritableRowSet overlappingRows =
+                selection.subSetByKeyRange(locationStartKey, getLastRowKey(regionIndex));
+        overlappingRows.shiftInPlace(-locationStartKey);
+        return overlappingRows;
+    }
+
+    private static void unshiftIntoRegionSpace(final int regionIndex, final WritableRowSet rowSet) {
+        rowSet.shiftInPlace(getFirstRowKey(regionIndex));
+    }
+
+    private static void unshiftIntoRegionSpace(final int regionIndex, final PushdownResult result) {
+        if (result.match().isNonempty()) {
+            unshiftIntoRegionSpace(regionIndex, result.match());
+        }
+        if (result.maybeMatch().isNonempty()) {
+            unshiftIntoRegionSpace(regionIndex, result.maybeMatch());
         }
     }
 
@@ -749,5 +836,262 @@ public class RegionedColumnSourceManager implements ColumnSourceManager, Delegat
             attributes.put(Table.ADD_ONLY_TABLE_ATTRIBUTE, Boolean.TRUE);
         }
         return attributes;
+    }
+
+    private static int[] selectedRegionIndices(final RowSet selection) {
+        try (final RegionIndexIterator rit = RegionIndexIterator.of(selection)) {
+            final IntStream.Builder builder = IntStream.builder();
+            while (rit.hasNext()) {
+                builder.add(rit.nextInt());
+            }
+            return builder.build().toArray();
+        }
+    }
+
+    /**
+     * Choose up to {@code maxCount} of the region indices spanned by {@code selection}, spread evenly from its first
+     * region to its last so that the sample is not biased towards the leading regions. Seeks directly to each target
+     * rather than visiting every region, so the cost is bounded by {@code maxCount}.
+     */
+    private static int[] sampleRegionIndices(final RowSet selection, final int maxCount) {
+        if (selection.isEmpty() || maxCount <= 0) {
+            return new int[0];
+        }
+        final int firstRegion = getRegionIndex(selection.firstRowKey());
+        final int lastRegion = getRegionIndex(selection.lastRowKey());
+        final long span = (long) lastRegion - firstRegion;
+        if (span < maxCount) {
+            // Spans no more than maxCount regions, so visiting all of them is already bounded.
+            return selectedRegionIndices(selection);
+        }
+        final IntStream.Builder builder = IntStream.builder();
+        try (final RowSet.SearchIterator sit = selection.searchIterator()) {
+            int previousRegion = -1;
+            for (int ii = 0; ii < maxCount; ++ii) {
+                final int targetRegion = maxCount == 1
+                        ? firstRegion
+                        : firstRegion + (int) (ii * span / (maxCount - 1));
+                if (targetRegion <= previousRegion) {
+                    // A sparse selection already carried us past this target.
+                    continue;
+                }
+                if (!sit.advance(getFirstRowKey(targetRegion))) {
+                    break;
+                }
+                final int region = getRegionIndex(sit.currentValue());
+                if (region != previousRegion) {
+                    builder.add(region);
+                    previousRegion = region;
+                }
+            }
+        }
+        return builder.build().toArray();
+    }
+
+    @FunctionalInterface
+    interface PerRegionCostEstimator {
+        void estimate(
+                int regionIndex,
+                TableLocation location,
+                RowSet shiftedRowSet,
+                LongConsumer onCost,
+                Consumer<Exception> onError);
+    }
+
+    /**
+     * Common helper for estimating pushdown filter cost by sampling regions in parallel and returning the minimum cost.
+     * Also used by {@link RegionedColumnSourceBase}.
+     * <p>
+     * The result is a per-region action cost and is deliberately not scaled by the region count: it is later passed
+     * back as the cost ceiling that each location compares against its own action costs.
+     */
+    void estimatePushdownFilterCostHelper(
+            final RowSet selection,
+            final String logIdentity,
+            final JobScheduler jobScheduler,
+            final PerRegionCostEstimator estimator,
+            final LongConsumer onComplete,
+            final Consumer<Exception> onError) {
+        // Sample a few regions and return the lowest cost
+        final int[] regionIndices = sampleRegionIndices(selection, PUSHDOWN_LOCATION_SAMPLES);
+
+        final AtomicLong minCost = new AtomicLong(Long.MAX_VALUE);
+
+        jobScheduler.iterateParallel(
+                ExecutionContext.getContext(),
+                (LogOutput output) -> output.append(logIdentity),
+                RegionedPushdownHelper.RegionThreadContext::new,
+                0,
+                regionIndices.length,
+                (ctx, idx, nec, resume) -> {
+                    ctx.reset();
+                    final int regionIndex = regionIndices[idx];
+
+                    // NB: Resolve the location via locationSource, which is keyed by the stable regionIndex and is
+                    // never compacted on removal, rather than orderedIncludedTableLocations, which is compacted on
+                    // removal and so cannot be indexed by regionIndex.
+                    ctx.shiftedRowSet = subsetAndShiftIntoLocationSpace(regionIndex, selection);
+
+                    estimator.estimate(regionIndex, locationSource.get(regionIndex), ctx.shiftedRowSet,
+                            cost -> {
+                                AtomicUtil.setIfGreaterThan(minCost, cost, cost);
+                                resume.run();
+                            },
+                            nec);
+                },
+                () -> onComplete.accept(minCost.get()),
+                () -> {
+                },
+                onError);
+    }
+
+    @Override
+    public void estimatePushdownFilterCost(
+            final WhereFilter filter,
+            final RowSet selection,
+            final boolean usePrev,
+            final io.deephaven.engine.table.impl.PushdownFilterContext context,
+            final JobScheduler jobScheduler,
+            final LongConsumer onComplete,
+            final Consumer<Exception> onError) {
+        estimatePushdownFilterCostHelper(
+                selection,
+                "RegionedColumnSourceManager#estimatePushdownFilterCost",
+                jobScheduler,
+                (regionIndex, location, shiftedRowSet, onCost, nec) -> location.estimatePushdownFilterCost(
+                        filter,
+                        shiftedRowSet,
+                        usePrev,
+                        context,
+                        jobScheduler,
+                        onCost,
+                        nec),
+                onComplete,
+                onError);
+    }
+
+    @FunctionalInterface
+    interface PerRegionPushdownAction {
+        void pushdown(
+                int regionIndex,
+                TableLocation location,
+                RowSet shiftedRowSet,
+                Consumer<PushdownResult> onResult,
+                Consumer<Exception> onError);
+    }
+
+    /**
+     * Common helper for pushing down a filter across all regions in parallel and combining the results. Also used by
+     * {@link RegionedColumnSourceBase}.
+     */
+    void pushdownFilterHelper(
+            final RowSet selection,
+            final String logIdentity,
+            final JobScheduler jobScheduler,
+            final PerRegionPushdownAction action,
+            final Consumer<PushdownResult> onComplete,
+            final Consumer<Exception> onError) {
+        final int[] regionIndices = selectedRegionIndices(selection);
+
+        final WritableRowSet[] matches = new WritableRowSet[regionIndices.length];
+        final WritableRowSet[] maybeMatches = new WritableRowSet[regionIndices.length];
+        // The iteration's cleanup runs only after onComplete returns, so when a region fails or onComplete throws,
+        // onError must close the per-region results instead.
+
+        jobScheduler.iterateParallel(
+                ExecutionContext.getContext(),
+                (LogOutput output) -> output.append(logIdentity),
+                RegionedPushdownHelper.RegionThreadContext::new,
+                0,
+                regionIndices.length,
+                (ctx, idx, nec, resume) -> {
+                    ctx.reset();
+                    final int regionIndex = regionIndices[idx];
+
+                    // NB: Resolve the location via locationSource, which is keyed by the stable regionIndex and is
+                    // never compacted on removal, rather than orderedIncludedTableLocations, which is compacted on
+                    // removal and so cannot be indexed by regionIndex.
+                    ctx.shiftedRowSet = subsetAndShiftIntoLocationSpace(regionIndex, selection);
+
+                    action.pushdown(regionIndex, locationSource.get(regionIndex), ctx.shiftedRowSet,
+                            result -> {
+                                unshiftIntoRegionSpace(regionIndex, result);
+                                matches[idx] = result.match();
+                                maybeMatches[idx] = result.maybeMatch();
+                                resume.run();
+                            },
+                            nec);
+                },
+                () -> onComplete.accept(RegionedPushdownHelper.buildResults(matches, maybeMatches, selection)),
+                () -> {
+                    SafeCloseableArray.close(matches);
+                    SafeCloseableArray.close(maybeMatches);
+                },
+                e -> {
+                    SafeCloseable.closeAllDuringFailure(e, matches);
+                    SafeCloseable.closeAllDuringFailure(e, maybeMatches);
+                    onError.accept(e);
+                });
+    }
+
+    @Override
+    public void pushdownFilter(
+            final WhereFilter filter,
+            final RowSet selection,
+            final boolean usePrev,
+            final io.deephaven.engine.table.impl.PushdownFilterContext context,
+            final long costCeiling,
+            final JobScheduler jobScheduler,
+            final Consumer<PushdownResult> onComplete,
+            final Consumer<Exception> onError) {
+        pushdownFilterHelper(
+                selection,
+                "RegionedColumnSourceManager#pushdownFilter",
+                jobScheduler,
+                (regionIndex, location, shiftedRowSet, onResult, nec) -> location.pushdownFilter(
+                        filter,
+                        shiftedRowSet,
+                        usePrev,
+                        context,
+                        costCeiling,
+                        jobScheduler,
+                        onResult,
+                        nec),
+                onComplete,
+                onError);
+    }
+
+    @Override
+    public PushdownFilterContext makePushdownFilterContext(
+            final WhereFilter filter,
+            final List<ColumnSource<?>> filterSources) {
+        final List<String> filterColumns = filter.getColumns();
+        Require.eq(filterColumns.size(), "filterColumns.size()",
+                filterSources.size(), "filterSources.size()");
+
+        final List<ColumnDefinition<?>> columnDefinitions = new ArrayList<>(filterSources.size());
+        final Map<String, String> renameMap = new HashMap<>();
+
+        final Map<String, ColumnDefinition<?>> columnNameToDefinition = tableDefinition.getColumnNameMap();
+
+        for (int ii = 0; ii < filterColumns.size(); ii++) {
+            final String filterColumnName = filterColumns.get(ii);
+            final ColumnSource<?> filterSource = filterSources.get(ii);
+            final String localColumnName = columnSourceToName.get(filterSource);
+            if (localColumnName == null) {
+                throw new IllegalArgumentException(
+                        "No associated source for '" + filterColumnName + "' found in column sources");
+            }
+            // Add the definition.
+            columnDefinitions.add(columnNameToDefinition.get(localColumnName));
+
+            // Add the rename (if needed)
+            if (localColumnName.equals(filterColumnName)) {
+                continue;
+            }
+            renameMap.put(filterColumnName, localColumnName);
+        }
+
+        return new RegionedPushdownFilterContextImpl(filter, filterSources, columnDefinitions, renameMap);
     }
 }

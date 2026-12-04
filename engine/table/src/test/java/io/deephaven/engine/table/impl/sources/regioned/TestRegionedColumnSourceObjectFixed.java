@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.sources.regioned;
 
@@ -7,13 +7,14 @@ import io.deephaven.base.string.EncodingInfo;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.util.codec.ObjectCodec;
 import io.deephaven.util.mutable.MutableLong;
-import junit.framework.TestCase;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.stream.Stream;
+
+import static org.junit.Assert.*;
 
 /**
  * Tests for {@link RegionedColumnSourceObject} with fixed length codec.
@@ -56,7 +57,6 @@ public class TestRegionedColumnSourceObjectFixed extends TstRegionedColumnSource
         }
     };
 
-
     private static final Value<String>[] REUSABLE_VALUES;
     static {
         final MutableLong length = new MutableLong(0);
@@ -75,8 +75,8 @@ public class TestRegionedColumnSourceObjectFixed extends TstRegionedColumnSource
     @Override
     public void setUp() throws Exception {
         super.setUp();
-        SUT = new RegionedColumnSourceObject.AsValues<String>(String.class);
-        TestCase.assertEquals(String.class, SUT.getType());
+        SUT = new RegionedColumnSourceObject.AsValues<String>(manager, String.class);
+        assertEquals(String.class, SUT.getType());
     }
 
     private static byte[] objectToBytes(String inObject) {

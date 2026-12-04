@@ -1,11 +1,11 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.iceberg.util;
 
 import com.google.common.base.Strings;
-import io.deephaven.extensions.s3.DeephavenAwsClientFactory;
 import io.deephaven.extensions.s3.S3Instructions;
+import io.deephaven.extensions.s3.S3InstructionsBasedAwsClientFactory;
 import io.deephaven.util.reference.CleanupReferenceProcessor;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.iceberg.CatalogProperties;
@@ -41,7 +41,11 @@ public final class IcebergToolsS3 {
      * @param endpointOverride the S3 endpoint override; this is useful for testing with a S3-compatible local service
      *        such as MinIO or LocalStack
      * @return the Iceberg catalog adapter
+     *
+     * @deprecated Use {@link IcebergTools#createAdapter(String, Map)} instead with appropriate properties.
      */
+    // TODO (DH-19508): Remove deprecated APIs
+    @Deprecated(forRemoval = true)
     public static IcebergCatalogAdapter createS3Rest(
             @Nullable final String name,
             @NotNull final String catalogURI,
@@ -79,7 +83,11 @@ public final class IcebergToolsS3 {
      * @param catalogURI the URI of the AWS Glue catalog
      * @param warehouseLocation the location of the S3 datafiles backing the catalog
      * @return the Iceberg catalog adapter
+     *
+     * @deprecated Use {@link IcebergTools#createAdapter(String, Map)} instead with appropriate properties.
      */
+    // TODO (DH-19508): Remove deprecated APIs
+    @Deprecated(forRemoval = true)
     public static IcebergCatalogAdapter createGlue(
             @Nullable final String name,
             @NotNull final String catalogURI,
@@ -107,10 +115,43 @@ public final class IcebergToolsS3 {
         // Not setting this will result in using ResolvingFileIO.
         properties.put(CatalogProperties.FILE_IO_IMPL, S3FileIO.class.getName());
 
+        // CRT client is not supported by Deephaven
+        // TODO (DH-19253): Add support for S3CrtAsyncClient
+        properties.put(S3FileIOProperties.S3_CRT_ENABLED, "false");
+
         final String catalogName = name != null ? name : "IcebergCatalog-" + catalogURI;
         catalog.initialize(catalogName, properties);
 
         return IcebergCatalogAdapter.of(catalog, properties);
+    }
+
+    /**
+     * Create an Iceberg catalog adapter.
+     *
+     * @param name the name of the catalog; if omitted, the catalog URI will be used to generate a name
+     * @param properties a map containing the Iceberg catalog properties to use
+     * @param hadoopConfig a map containing Hadoop configuration properties to use
+     * @param instructions the s3 instructions
+     * @return the Iceberg catalog adapter
+     *
+     * @deprecated Use {@link #createAdapter(BuildCatalogOptions, S3Instructions)} instead with appropriate options.
+     * @see #createAdapter(BuildCatalogOptions, S3Instructions)
+     */
+    // TODO (DH-19508): Remove deprecated APIs
+    @Deprecated(forRemoval = true)
+    public static IcebergCatalogAdapter createAdapter(
+            @Nullable final String name,
+            @NotNull final Map<String, String> properties,
+            @NotNull final Map<String, String> hadoopConfig,
+            @NotNull final S3Instructions instructions) {
+        final BuildCatalogOptions.Builder optionsBuilder = BuildCatalogOptions.builder()
+                .putAllProperties(properties)
+                .putAllHadoopConfig(hadoopConfig)
+                .enablePropertyInjection(true);
+        if (name != null) {
+            optionsBuilder.name(name);
+        }
+        return createAdapter(optionsBuilder.build(), instructions);
     }
 
     /**
@@ -121,10 +162,10 @@ public final class IcebergToolsS3 {
      * AWS / S3 connectivity details; specifically, this allows for the parity of construction logic between
      * Iceberg-managed and Deephaven-managed AWS clients. For advanced use-cases, users are encouraged to use
      * {@link S3Instructions#profileName() profiles} which allows a rich degree of configurability. The
-     * {@code instructions} will automatically be used as special instructions if
-     * {@link IcebergReadInstructions#dataInstructions()} is not explicitly set. The caller is still responsible for
-     * providing any other properties necessary to configure their {@link org.apache.iceberg.catalog.Catalog}
-     * implementation.
+     * {@code instructions} will automatically be used as special instructions for reading and writing data files when
+     * {@link IcebergReadInstructions#dataInstructions()} or {@link TableWriterOptions#dataInstructions()} is not
+     * explicitly set. The caller is still responsible for providing any other properties necessary to configure their
+     * {@link org.apache.iceberg.catalog.Catalog} implementation.
      *
      * <p>
      * In cases where the caller prefers to use Iceberg's AWS properties (found amongst {@link AwsProperties},
@@ -140,23 +181,23 @@ public final class IcebergToolsS3 {
      * It's possible that a {@link org.apache.iceberg.catalog.Catalog} implementations depends on an AWS client for
      * purposes unrelated to storing the warehouse data via S3.
      *
-     * @param name the name of the catalog; if omitted, the catalog URI will be used to generate a name
-     * @param properties a map containing the Iceberg catalog properties to use
-     * @param hadoopConfig a map containing Hadoop configuration properties to use
+     * @param options the options to build the catalog
      * @param instructions the s3 instructions
      * @return the Iceberg catalog adapter
      */
     public static IcebergCatalogAdapter createAdapter(
-            @Nullable final String name,
-            @NotNull final Map<String, String> properties,
-            @NotNull final Map<String, String> hadoopConfig,
+            @NotNull final BuildCatalogOptions options,
             @NotNull final S3Instructions instructions) {
-        final Map<String, String> newProperties = new HashMap<>(properties);
-        final Runnable cleanup = DeephavenAwsClientFactory.addToProperties(instructions, newProperties);
-        final IcebergCatalogAdapter adapter = IcebergTools.createAdapter(name, newProperties, hadoopConfig);
-        // When the Catalog becomes phantom reachable, we can invoke the DeephavenAwsClientFactory cleanup.
+        if (!options.enablePropertyInjection()) {
+            throw new IllegalArgumentException("Property injection must be enabled to use S3 instructions, please" +
+                    " enable or use IcebergTools#createAdapter");
+        }
+        final Map<String, String> newProperties = new HashMap<>(options.properties());
+        final Runnable cleanup = S3InstructionsBasedAwsClientFactory.addToProperties(instructions, newProperties);
+        final IcebergCatalogAdapter adapter = IcebergTools.createAdapter(options.withProperties(newProperties));
+        // When the Catalog becomes phantom reachable, we can invoke the S3InstructionsBasedAwsClientFactory cleanup.
         // Note: it would be incorrect to register the cleanup against the adapter since the Catalog can outlive the
-        // adapter (and the DeephavenAwsClientFactory properties are needed by the Catalog).
+        // adapter (and the S3InstructionsBasedAwsClientFactory properties are needed by the Catalog).
         CleanupReferenceProcessor.getDefault().registerPhantom(adapter.catalog(), cleanup);
         return adapter;
     }

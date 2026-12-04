@@ -1,20 +1,22 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.remote;
 
-import gnu.trove.TIntCollection;
-import gnu.trove.list.TIntList;
-import gnu.trove.list.array.TIntArrayList;
+import it.unimi.dsi.fastutil.ints.IntCollection;
+import it.unimi.dsi.fastutil.ints.IntList;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import io.deephaven.base.formatters.FormatBitSet;
 import io.deephaven.base.log.LogOutput;
 import io.deephaven.base.log.LogOutputAppendable;
 import io.deephaven.base.verify.Assert;
+import io.deephaven.chunk.util.pools.ChunkPoolConstants;
 import io.deephaven.configuration.Configuration;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.exceptions.ColumnSnapshotUnsuccessfulException;
 import io.deephaven.engine.exceptions.SnapshotUnsuccessfulException;
 import io.deephaven.engine.table.impl.ForkJoinPoolOperationInitializer;
+import io.deephaven.engine.table.impl.by.AggregationKeyColumnSource;
 import io.deephaven.engine.table.impl.sources.InMemoryColumnSource;
 import io.deephaven.engine.table.impl.sources.RedirectedColumnSource;
 import io.deephaven.engine.updategraph.*;
@@ -43,8 +45,6 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
 import java.util.stream.Stream;
 
 import io.deephaven.chunk.attributes.Values;
@@ -85,10 +85,9 @@ public class ConstructSnapshot {
     private static final int MAX_CONCURRENT_ATTEMPT_DURATION_MILLIS = Configuration.getInstance()
             .getIntegerWithDefault("ConstructSnapshot.maxConcurrentAttemptDurationMillis", 5000);
 
-    // TODO (deephaven-core#188): use ChunkPoolConstants.LARGEST_POOL_CHUNK_CAPACITY when JS API allows multiple batches
-    // default enables more than 100MB of 8-byte values in a single record batch
     public static final int SNAPSHOT_CHUNK_SIZE = Configuration.getInstance()
-            .getIntegerWithDefault("ConstructSnapshot.snapshotChunkSize", 1 << 24);
+            .getIntegerWithDefault("ConstructSnapshot.snapshotChunkSize",
+                    ChunkPoolConstants.LARGEST_POOLED_CHUNK_CAPACITY);
 
     public interface State {
 
@@ -268,8 +267,13 @@ public class ConstructSnapshot {
          */
         private void startLockedSnapshot(@NotNull final SnapshotControl control) {
             checkAndRecordUpdateGraph(control.getUpdateGraph());
+            try {
+                maybeAcquireLock();
+            } catch (final RuntimeException | Error failure) {
+                maybeClearUpdateGraph();
+                throw failure;
+            }
             ++lockedSnapshotDepth;
-            maybeAcquireLock();
         }
 
         /**
@@ -296,7 +300,9 @@ public class ConstructSnapshot {
         }
 
         private void maybeClearUpdateGraph() {
-            if (concurrentSnapshotDepth == 0 && lockedSnapshotDepth == 0) {
+            // Note that we must retain the update graph while we hold a lock acquired on behalf of a nested snapshot,
+            // since we need it in order to release the lock.
+            if (concurrentSnapshotDepth == 0 && lockedSnapshotDepth == 0 && !acquiredLock) {
                 this.updateGraph = null;
             }
         }
@@ -401,6 +407,7 @@ public class ConstructSnapshot {
             if (acquiredLock && concurrentSnapshotDepth == 0 && lockedSnapshotDepth == 0) {
                 updateGraph.sharedLock().unlock();
                 acquiredLock = false;
+                updateGraph = null;
             }
         }
     }
@@ -617,7 +624,7 @@ public class ConstructSnapshot {
             };
             final long clockStep =
                     callDataSnapshotFunction(System.identityHashCode(logIdentityObject), control, doSnapshot);
-            final BarrageMessage snapshot = snapshotMsg.getValue();
+            final BarrageMessage snapshot = snapshotMsg.get();
             snapshot.firstSeq = snapshot.lastSeq = clockStep;
             return snapshot;
         }
@@ -632,7 +639,8 @@ public class ConstructSnapshot {
          * @param beforeClockValue The clock value that we captured before the function began; the function can use this
          *        value to bail out early if it notices something has gone wrong; {@value LogicalClock#NULL_CLOCK_VALUE}
          *        for static snapshots
-         * @return true if the function was successful, false if it should be retried
+         * @return true if the function was successful, false if it failed; false abandons the attempt, which is retried
+         *         only if the attempt proves inconsistent, and otherwise fails the snapshot
          */
         boolean call(boolean usePrev, long beforeClockValue);
     }
@@ -1111,6 +1119,28 @@ public class ConstructSnapshot {
             return LogicalClock.NULL_CLOCK_VALUE;
         }
 
+        try {
+            return callDataSnapshotFunctionRefreshing(logPrefix, control, function, state, updateGraph, overallStart);
+        } finally {
+            // Release the update graph lock if a nested locked snapshot acquired it on this thread's behalf and no
+            // enclosing snapshot remains in progress. This is a no-op on all successful paths, but ensures that we do
+            // not leak the lock when an exception propagates out of a concurrent attempt.
+            state.maybeReleaseLock();
+        }
+    }
+
+    /**
+     * Implementation of {@link #callDataSnapshotFunction(LogOutputAppendable, SnapshotControl, SnapshotFunction)} for
+     * refreshing data. Must be invoked with {@code state} being the current thread's {@link StateImpl}, and the caller
+     * is responsible for invoking {@link StateImpl#maybeReleaseLock()} when this method returns or throws.
+     */
+    private static long callDataSnapshotFunctionRefreshing(
+            @NotNull final LogOutputAppendable logPrefix,
+            @NotNull final SnapshotControl control,
+            @NotNull final SnapshotFunction function,
+            @NotNull final StateImpl state,
+            @NotNull final UpdateGraph updateGraph,
+            final long overallStart) {
         final boolean onUpdateThread = updateGraph.currentThreadProcessesUpdates();
         final boolean alreadyLocked = StateImpl.locked(updateGraph);
 
@@ -1164,6 +1194,14 @@ public class ConstructSnapshot {
                     // The snapshot function below detected a failure despite a consistent state. We should not
                     // re-attempt, or re-check the consistency ourselves.
                     throw sue;
+                } catch (CancellationException ce) {
+                    // Nobody is waiting for this snapshot any more, so neither another concurrent attempt nor the
+                    // locked attempt they fall back to is worth the update graph lock it would take.
+                    throw ce;
+                } catch (UpdateGraphWaitForbiddenException forbidden) {
+                    // A nested snapshot would have waited for the update graph, which this thread is forbidden to do,
+                    // and neither another concurrent attempt nor a locked attempt would be permitted to wait either.
+                    throw forbidden;
                 } catch (Exception e) {
                     functionSuccessful = false;
                     caughtException = e;
@@ -1205,6 +1243,17 @@ public class ConstructSnapshot {
                     break;
                 }
             }
+            if (state.acquiredLock) {
+                // A nested locked snapshot acquired the update graph lock during this attempt, and it remains held
+                // until the outermost snapshot on this thread completes. We must not make another concurrent
+                // attempt (or sleep) while holding the lock, so fall back to a locked snapshot immediately.
+                if (log.isDebugEnabled()) {
+                    log.debug().append(logPrefix)
+                            .append(" Nested snapshot acquired update graph lock, proceeding to locked snapshot")
+                            .endl();
+                }
+                break;
+            }
             if (attemptDurationMillis > MAX_CONCURRENT_ATTEMPT_DURATION_MILLIS) {
                 if (log.isDebugEnabled()) {
                     log.debug().append(logPrefix).append(" Failed concurrent execution exceeded maximum duration (")
@@ -1217,6 +1266,7 @@ public class ConstructSnapshot {
                     Thread.sleep(delay);
                     delay *= 2;
                 } catch (InterruptedException interruptIsCancel) {
+                    Thread.currentThread().interrupt();
                     throw new CancellationException("Interrupt detected", interruptIsCancel);
                 }
             }
@@ -1327,14 +1377,14 @@ public class ConstructSnapshot {
             snapshot.rowsIncluded = snapshot.rowsAdded.copy();
         }
 
-        final String[] columnSources = table.getDefinition().getColumnNamesArray();
+        final String[] columnSourceNames = table.getDefinition().getColumnNamesArray();
 
         // Snapshot empty columns serially, and collect indices of non-empty columns
         final int numColumnsToSnapshot =
-                columnsToSnapshot != null ? columnsToSnapshot.cardinality() : columnSources.length;
-        final TIntList nonEmptyColumnIndices = new TIntArrayList(numColumnsToSnapshot);
+                columnsToSnapshot != null ? columnsToSnapshot.cardinality() : columnSourceNames.length;
+        final IntList nonEmptyColumnIndices = new IntArrayList(numColumnsToSnapshot);
         final List<ColumnSource<?>> nonEmptyColumnSources = new ArrayList<>(numColumnsToSnapshot);
-        if (!snapshotEmptyColumns(columnSources, columnsToSnapshot, table, logIdentityObject, snapshot,
+        if (!snapshotEmptyColumns(columnSourceNames, columnsToSnapshot, table, logIdentityObject, snapshot,
                 nonEmptyColumnIndices, nonEmptyColumnSources)) {
             return false;
         }
@@ -1348,13 +1398,14 @@ public class ConstructSnapshot {
                     (snapshot.rowsIncluded.size() >= MINIMUM_PARALLEL_SNAPSHOT_ROWS ||
                             !allColumnSourcesInMemory(nonEmptyColumnSources));
             if (canParallelize) {
-                if (!snapshotColumnsParallel(nonEmptyColumnIndices, nonEmptyColumnSources, usePrev, executionContext,
-                        snapshot)) {
+                if (!snapshotColumnsParallel(columnSourceNames, nonEmptyColumnIndices, nonEmptyColumnSources, usePrev,
+                        executionContext, snapshot)) {
                     return false;
                 }
             } else {
                 // Snapshot all non-empty columns serially
-                snapshotColumnsSerial(nonEmptyColumnIndices, nonEmptyColumnSources, usePrev, snapshot);
+                snapshotColumnsSerial(columnSourceNames, nonEmptyColumnIndices, nonEmptyColumnSources, usePrev,
+                        snapshot);
             }
         }
         if (log.isDebugEnabled()) {
@@ -1387,17 +1438,21 @@ public class ConstructSnapshot {
     }
 
     /**
-     * Check if the column source is in-memory or redirected to an in-memory column source.
+     * Check if the column source is in-memory, or redirected to or the key column of an aggregation over an in-memory
+     * column source.
      */
     private static boolean isColumnSourceInMemory(ColumnSource<?> columnSource) {
         do {
-            if (columnSource instanceof InMemoryColumnSource) {
-                return ((InMemoryColumnSource) columnSource).isInMemory();
+            if (InMemoryColumnSource.isInMemory(columnSource)) {
+                return true;
             }
-            if (!(columnSource instanceof RedirectedColumnSource)) {
+            if (columnSource instanceof RedirectedColumnSource) {
+                columnSource = ((RedirectedColumnSource<?>) columnSource).getInnerSource();
+            } else if (columnSource instanceof AggregationKeyColumnSource) {
+                columnSource = ((AggregationKeyColumnSource<?>) columnSource).getKeySource();
+            } else {
                 return false;
             }
-            columnSource = ((RedirectedColumnSource<?>) columnSource).getInnerSource();
         } while (true);
     }
 
@@ -1405,31 +1460,46 @@ public class ConstructSnapshot {
      * Snapshot the specified columns in parallel.
      */
     private static boolean snapshotColumnsParallel(
-            @NotNull final TIntList columnIndices,
+            @NotNull final String[] columnSourceNames,
+            @NotNull final IntList columnIndices,
             @NotNull final List<ColumnSource<?>> columnSources,
             final boolean usePrev,
             final ExecutionContext executionContext,
             @NotNull final BarrageMessage snapshot) {
         final JobScheduler jobScheduler = new OperationInitializerJobScheduler();
-        final CompletableFuture<Void> waitForParallelSnapshot = new CompletableFuture<>();
-        jobScheduler.iterateParallel(
-                executionContext,
-                logOutput -> logOutput.append("snapshotColumnsParallel"),
-                JobScheduler.DEFAULT_CONTEXT_FACTORY,
-                0, columnIndices.size(),
-                (context, colRank, nestedErrorConsumer) -> snapshotColumnsSerial(
-                        new TIntArrayList(new int[] {columnIndices.get(colRank)}),
-                        columnSources.subList(colRank, colRank + 1),
-                        usePrev, snapshot),
-                () -> waitForParallelSnapshot.complete(null),
-                waitForParallelSnapshot::completeExceptionally);
+        RuntimeException jobFailure = null;
         try {
-            waitForParallelSnapshot.get();
-        } catch (final InterruptedException e) {
-            throw new CancellationException("Interrupted during parallel column snapshot");
-        } catch (final ExecutionException e) {
+            // The calling thread fills columns alongside the scheduler's threads, and comes back here only once every
+            // column job has run or been skipped: the jobs fill chunks into snapshot, which our caller closes as a
+            // failure propagates, so none may still be running when this returns or throws.
+            jobScheduler.invokeParallel(
+                    executionContext,
+                    logOutput -> logOutput.append("snapshotColumnsParallel"),
+                    JobScheduler.DEFAULT_CONTEXT_FACTORY,
+                    0, columnIndices.size(),
+                    (context, colRank, nestedErrorConsumer) -> snapshotColumnsSerial(
+                            columnSourceNames,
+                            new IntArrayList(new int[] {columnIndices.getInt(colRank)}),
+                            columnSources.subList(colRank, colRank + 1),
+                            usePrev, snapshot));
+        } catch (final RuntimeException e) {
+            jobFailure = e;
+        }
+        if (Thread.currentThread().isInterrupted()) {
+            // The wait for the column jobs does not end for an interrupt; it ends once the jobs are done, with the
+            // interrupt restored, and the interrupt is reported here. Cancellation is what the caller asked for and
+            // stays the exception thrown, but a column that could not be read is worth reporting alongside it.
+            final CancellationException cancellation =
+                    new CancellationException("Interrupted during parallel column snapshot");
+            if (jobFailure != null) {
+                cancellation.addSuppressed(new ColumnSnapshotUnsuccessfulException(
+                        "Exception occurred during parallel column snapshot", jobFailure));
+            }
+            throw cancellation;
+        }
+        if (jobFailure != null) {
             throw new ColumnSnapshotUnsuccessfulException(
-                    "Exception occurred during parallel column snapshot", e.getCause());
+                    "Exception occurred during parallel column snapshot", jobFailure);
         }
         return true;
     }
@@ -1441,19 +1511,19 @@ public class ConstructSnapshot {
      * This method is intended to be called from the thread that initiated the column snapshot.
      */
     private static boolean snapshotEmptyColumns(
-            final String[] columnSources,
+            final String[] columnSourceNames,
             @Nullable final BitSet columnsToSnapshot,
             @NotNull final Table table,
             @NotNull final Object logIdentityObject,
             @NotNull final BarrageMessage snapshot,
-            @NotNull final TIntCollection nonEmptyColumnsIndices,
+            @NotNull final IntCollection nonEmptyColumnsIndices,
             @NotNull final Collection<ColumnSource<?>> nonEmptyColumnSources) {
         final boolean rowsetIsEmpty = snapshot.rowsIncluded.isEmpty();
-        for (int colIdx = 0; colIdx < columnSources.length; ++colIdx) {
+        for (int colIdx = 0; colIdx < columnSourceNames.length; ++colIdx) {
             if (concurrentAttemptInconsistent()) {
                 if (log.isDebugEnabled()) {
                     final LogEntry logEntry = log.debug().append(System.identityHashCode(logIdentityObject))
-                            .append(" Bad snapshot before column ").append(columnSources[colIdx])
+                            .append(" Bad snapshot before column ").append(columnSourceNames[colIdx])
                             .append(" at idx ").append(colIdx);
                     appendConcurrentAttemptClockInfo(logEntry);
                     logEntry.endl();
@@ -1461,7 +1531,7 @@ public class ConstructSnapshot {
                 return false;
             }
 
-            final ColumnSource<?> columnSource = table.getColumnSource(columnSources[colIdx]);
+            final ColumnSource<?> columnSource = table.getColumnSource(columnSourceNames[colIdx]);
 
             final BarrageMessage.AddColumnData acd = new BarrageMessage.AddColumnData();
             snapshot.addColumnData[colIdx] = acd;
@@ -1491,7 +1561,8 @@ public class ConstructSnapshot {
     }
 
     private static void snapshotColumnsSerial(
-            @NotNull final TIntList columnIndices,
+            @NotNull final String[] columnSourceNames,
+            @NotNull final IntList columnIndices,
             @NotNull final List<ColumnSource<?>> columnSources,
             final boolean usePrev,
             @NotNull final BarrageMessage snapshot) {
@@ -1512,15 +1583,31 @@ public class ConstructSnapshot {
                 final RowSequence reducedRowSet = it.getNextRowSequenceWithLength(maxChunkSize);
                 // Populate the snapshot data for each column for the current chunk of rows
                 for (int colRank = 0; colRank < numCols; ++colRank) {
-                    final int colIdx = columnIndices.get(colRank);
+                    final int colIdx = columnIndices.getInt(colRank);
                     final ColumnSource<?> columnSource = columnSources.get(colRank);
                     final ColumnSource.FillContext fillContext = fillContexts[colRank];
                     final WritableChunk<Values> currentChunk =
                             columnSource.getChunkType().makeWritableChunk(reducedRowSet.intSize());
-                    if (usePrev) {
-                        columnSource.fillPrevChunk(fillContext, currentChunk, reducedRowSet);
-                    } else {
-                        columnSource.fillChunk(fillContext, currentChunk, reducedRowSet);
+                    // Nothing closes the chunk until it is handed to the snapshot below, so a failed fill --
+                    // an inconsistent concurrent attempt, most often -- has to release it here. Both branches share
+                    // this catch, so the frame it captures does not say which one ran; the message carries that, along
+                    // with the column. For a fill that threw without a usable stack of its own, such as a JIT
+                    // fast-throw NullPointerException, the message is the only record of what failed.
+                    try {
+                        if (usePrev) {
+                            columnSource.fillPrevChunk(fillContext, currentChunk, reducedRowSet);
+                        } else {
+                            columnSource.fillChunk(fillContext, currentChunk, reducedRowSet);
+                        }
+                    } catch (final Exception e) {
+                        currentChunk.close();
+                        throw new ColumnSnapshotUnsuccessfulException("Failed to snapshot "
+                                + (usePrev ? "previous" : "current") + " values for column "
+                                + columnSourceNames[colIdx], e);
+                    } catch (final Throwable t) {
+                        // An Error -- an OutOfMemoryError, in practice -- propagates unwrapped.
+                        currentChunk.close();
+                        throw t;
                     }
                     snapshot.addColumnData[colIdx].data.add(currentChunk);
                 }

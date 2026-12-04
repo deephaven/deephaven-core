@@ -1,13 +1,21 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.by;
 
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+import io.deephaven.base.verify.Assert;
+import io.deephaven.base.verify.Require;
+import io.deephaven.chunk.Chunk;
 import io.deephaven.chunk.LongChunk;
+import io.deephaven.chunk.ObjectChunk;
 import io.deephaven.chunk.WritableIntChunk;
 import io.deephaven.chunk.WritableLongChunk;
 import io.deephaven.chunk.attributes.Values;
+import io.deephaven.engine.primitive.iterator.CloseableIterator;
 import io.deephaven.engine.rowset.RowSequence;
+import io.deephaven.engine.rowset.RowSequenceFactory;
 import io.deephaven.engine.rowset.chunkattributes.RowKeys;
 import io.deephaven.engine.table.ChunkSource;
 import io.deephaven.engine.table.ColumnSource;
@@ -15,9 +23,11 @@ import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.impl.SymbolTableToUniqueIdSource;
 import io.deephaven.engine.table.impl.sources.ObjectArraySource;
 import io.deephaven.engine.table.impl.sources.regioned.SymbolTableSource;
+import io.deephaven.engine.table.iterators.ChunkedObjectColumnIterator;
 import io.deephaven.util.QueryConstants;
 import io.deephaven.util.SafeCloseable;
 import io.deephaven.util.mutable.MutableInt;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.Arrays;
 
@@ -33,6 +43,8 @@ public class StaticSymbolTableChunkedOperatorAggregationStateManager implements 
     private int nullPosition = -1;
     private final int[] keyPositions;
     private int nextPosition = 0;
+
+    private volatile Object2IntMap<String> keyToPosition;
 
     StaticSymbolTableChunkedOperatorAggregationStateManager(final ColumnSource<?> keySource, final Table symbolTable) {
         this.symbolTable = symbolTable;
@@ -110,6 +122,7 @@ public class StaticSymbolTableChunkedOperatorAggregationStateManager implements 
     private void updateKeyHashTableSources(final WritableLongChunk<RowKeys> symbolTableValues,
             final int firstNewPosition) {
         keyColumn.ensureCapacity(nextPosition);
+        Assert.eqNull(keyToPosition, "keyToPosition");
 
         final ColumnSource<?> symbolColumnSource = symbolTable.getColumnSource(SymbolTableSource.SYMBOL_COLUMN_NAME);
 
@@ -135,8 +148,45 @@ public class StaticSymbolTableChunkedOperatorAggregationStateManager implements 
 
     @Override
     public int findPositionForKey(final Object key) {
-        // shouldn't be able to get here; rollup/treeview will call this when we're 2+ levels deep in out view. since
-        // we're limited to a single keySource, we cannot be more than 1 level deep
-        throw new UnsupportedOperationException("StaticSymbolTable StateManager must be used with a single keySource");
+        return keyToPosition().getInt(key);
+    }
+
+    @Override
+    public void findPositionsForKeys(
+            @NotNull final Chunk<? extends Values>[] keyChunks,
+            @NotNull final WritableLongChunk<RowKeys> positions) {
+        Require.eq(keyChunks.length, "keyChunks.length", 1);
+        final Object2IntMap<String> localKeyToPosition = keyToPosition();
+        final ObjectChunk<String, ? extends Values> keys = keyChunks[0].asObjectChunk();
+        final int size = keys.size();
+        positions.setSize(size);
+        for (int ii = 0; ii < size; ++ii) {
+            positions.set(ii, localKeyToPosition.getInt(keys.get(ii)));
+        }
+    }
+
+    /**
+     * @return The map from each key to its position, built when first needed
+     */
+    private Object2IntMap<String> keyToPosition() {
+        Object2IntMap<String> localKeyToPosition;
+        if ((localKeyToPosition = keyToPosition) == null) {
+            synchronized (this) {
+                if ((localKeyToPosition = keyToPosition) == null) {
+                    final int length = nextPosition;
+                    final Object2IntMap<String> tmpMap = new Object2IntOpenHashMap<>(length, 0.75f);
+                    tmpMap.defaultReturnValue(UNKNOWN_ROW);
+                    try (final CloseableIterator<String> keyIterator = new ChunkedObjectColumnIterator<>(
+                            keyColumn, RowSequenceFactory.flat(length))) {
+                        for (int ii = 0; ii < length; ii++) {
+                            tmpMap.put(keyIterator.next(), ii);
+                        }
+                    }
+                    localKeyToPosition = tmpMap;
+                    keyToPosition = localKeyToPosition;
+                }
+            }
+        }
+        return localKeyToPosition;
     }
 }

@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.hierarchical;
 
@@ -29,16 +29,17 @@ class TreeNodeOperationsRecorder extends BaseNodeOperationsRecorder<TreeTable.No
     private final Collection<? extends WhereFilter> recordedFilters;
 
     TreeNodeOperationsRecorder(@NotNull final TableDefinition definition) {
-        this(definition, List.of(), List.of(), List.of(), List.of());
+        this(definition, definition, List.of(), List.of(), List.of(), List.of());
     }
 
     private TreeNodeOperationsRecorder(
+            @NotNull final TableDefinition creationDefinition,
             @NotNull final TableDefinition definition,
             @NotNull final Collection<? extends SelectColumn> recordedFormats,
             @NotNull final Collection<SortColumn> recordedSorts,
             @NotNull final Collection<? extends SelectColumn> recordedAbsoluteViews,
             @NotNull final Collection<? extends WhereFilter> recordedFilters) {
-        super(definition, recordedFormats, recordedSorts, recordedAbsoluteViews);
+        super(creationDefinition, definition, recordedFormats, recordedSorts, recordedAbsoluteViews);
         this.recordedFilters = recordedFilters;
     }
 
@@ -60,39 +61,60 @@ class TreeNodeOperationsRecorder extends BaseNodeOperationsRecorder<TreeTable.No
 
     @Override
     TreeTable.NodeOperationsRecorder withFormats(@NotNull final Stream<? extends SelectColumn> formats) {
-        return new TreeNodeOperationsRecorder(definition,
+        return new TreeNodeOperationsRecorder(getCreationDefinition(), getResultDefinition(),
                 mergeFormats(getRecordedFormats().stream(), formats),
-                getRecordedSorts(), getRecordedAbsoluteViews(), recordedFilters);
+                getRecordedSorts(),
+                getRecordedAbsoluteViews(),
+                recordedFilters);
     }
 
     @Override
     TreeTable.NodeOperationsRecorder withSorts(
             @NotNull final Stream<SortColumn> sorts,
             @NotNull final Stream<? extends SelectColumn> absoluteViews) {
-        return new TreeNodeOperationsRecorder(definition, getRecordedFormats(),
+        return new TreeNodeOperationsRecorder(getCreationDefinition(), getResultDefinition(),
+                getRecordedFormats(),
                 mergeSortColumns(getRecordedSorts().stream(), sorts),
                 mergeAbsoluteViews(getRecordedAbsoluteViews().stream(), absoluteViews),
                 getRecordedFilters());
     }
 
     TreeTable.NodeOperationsRecorder withFilters(@NotNull final Stream<? extends WhereFilter> filters) {
-        return new TreeNodeOperationsRecorder(definition, getRecordedFormats(), getRecordedSorts(),
+        return new TreeNodeOperationsRecorder(getCreationDefinition(), getResultDefinition(),
+                getRecordedFormats(),
+                getRecordedSorts(),
                 getRecordedAbsoluteViews(),
                 mergeFilters(getRecordedFilters().stream(), filters));
     }
 
-    TreeNodeOperationsRecorder withOperations(@NotNull final TreeNodeOperationsRecorder other) {
-        if (!getResultDefinition().equals(other.definition)) {
-            throw new IllegalArgumentException(
-                    "Incompatible operation recorders; compatible recorders must be created from the same table");
+    /**
+     * Accumulate {@code added} onto the node operations of a table.
+     *
+     * @param existing the node operations already on the table, or {@code null}
+     * @param added the node operations to accumulate, which must have been made from a table with the same node
+     *        definition, or {@code null}
+     * @param nodeDefinition the table's node definition
+     * @return the accumulated node operations
+     */
+    static TreeNodeOperationsRecorder accumulate(
+            @Nullable final TreeNodeOperationsRecorder existing,
+            @Nullable final TreeNodeOperationsRecorder added,
+            @NotNull final TableDefinition nodeDefinition) {
+        if (added == null) {
+            return existing;
         }
+        added.checkCreatedFrom(nodeDefinition);
+        return existing == null ? added : existing.withOperations(added);
+    }
+
+    private TreeNodeOperationsRecorder withOperations(@NotNull final TreeNodeOperationsRecorder other) {
         if (other.isEmpty()) {
             return this;
         }
         if (isEmpty()) {
             return other;
         }
-        return new TreeNodeOperationsRecorder(definition,
+        return new TreeNodeOperationsRecorder(getCreationDefinition(), getResultDefinition(),
                 mergeFormats(getRecordedFormats().stream(), other.getRecordedFormats().stream()),
                 mergeSortColumns(getRecordedSorts().stream(), other.getRecordedSorts().stream()),
                 mergeAbsoluteViews(getRecordedAbsoluteViews().stream(), other.getRecordedAbsoluteViews().stream()),
@@ -107,7 +129,7 @@ class TreeNodeOperationsRecorder extends BaseNodeOperationsRecorder<TreeTable.No
 
     @Override
     public TreeTable.NodeOperationsRecorder where(String... filters) {
-        final FilterRecordingTableAdapter adapter = new FilterRecordingTableAdapter(definition);
+        final FilterRecordingTableAdapter adapter = new FilterRecordingTableAdapter(getResultDefinition());
         adapter.where(filters);
         final List<? extends WhereFilter> f = adapter.whereFilters().collect(Collectors.toList());
         return f.isEmpty() ? self() : withFilters(f.stream());
@@ -115,7 +137,7 @@ class TreeNodeOperationsRecorder extends BaseNodeOperationsRecorder<TreeTable.No
 
     @Override
     public NodeOperationsRecorder where(Filter filter) {
-        final FilterRecordingTableAdapter adapter = new FilterRecordingTableAdapter(definition);
+        final FilterRecordingTableAdapter adapter = new FilterRecordingTableAdapter(getResultDefinition());
         adapter.where(filter);
         final List<? extends WhereFilter> whereFilters = adapter.whereFilters().collect(Collectors.toList());
         // Note: it's possible that whereFilters _is_ empty; this happens if filter == Filter.ofTrue()

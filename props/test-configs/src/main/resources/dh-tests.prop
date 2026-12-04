@@ -6,6 +6,7 @@ measurement.per_thread_cpu=false
 QueryCompiler.logEnabledDefault=false
 UpdatePerformanceTracker.reportingMode=NONE
 UpdatePerformanceTracker.reportIntervalMillis=60000
+UpdatePerformanceTracker.logAllEntriesOnce=true
 
 #
 # NIO driver thread pool
@@ -31,6 +32,8 @@ QueryLibrary.defaultStaticImportList=default_static_imports.txt
 StringUtils.cacheSize=0
 
 TrackedFileHandleFactory.maxOpenFiles=1024
+
+FileHandle.threadSafeStats=true
 
 TableDataRefreshService.tableLocationsRefreshMillis=10000
 TableDataRefreshService.tableSizeRefreshMillis=1000
@@ -83,6 +86,9 @@ SystemicObjectTracker.enabled=true
 Liveness.countLogEnabled=false
 Liveness.cleanupLogEnabled=false
 
+# Check that the printed AST matches the parser's generated source
+QueryLanguageParser.verifyAstChanges=true
+
 # Force more parallelism
 QueryTable.minimumParallelSelectRows=1024
 QueryTable.forceParallelWhere=true
@@ -105,3 +111,20 @@ client.version.list=
 authentication.anonymous.warn=false
 
 deephaven.console.type=none
+
+BaseTable.validateUpdateIndices=true
+
+PerformanceEntry.requireAuthContext=true
+
+PushdownResult.forceValidation=true
+
+# Permit any instance methods on boxed types
+ColumnExpressionValidator.allowedMethods.primitives=java.lang.Character *(..);java.lang.Byte *(..);java.lang.Short *(..);java.lang.Integer *(..);java.lang.Long *(..);java.lang.Float *(..);java.lang.Double *(..);java.lang.Boolean *(..)
+# Permit any instance methods on immutable types (e.g. Strings; Instants; BigInteger; and Decimal)
+ColumnExpressionValidator.allowedMethods.basic=java.lang.String *(..);java.time.Instant *(..);java.math.BigInteger *(..);java.math.BigDecimal *(..);java.time.LocalTime *(..)
+# Permit converting any value to a String, comparing equality, or using a hashCode
+ColumnExpressionValidator.allowedMethods.toString=java.lang.Object toString()
+ColumnExpressionValidator.allowedMethods.equals=java.lang.Object equals(java.lang.Object)
+ColumnExpressionValidator.allowedMethods.hashCode=java.lang.Object hashCode()
+
+ColumnExpressionValidator.annotationSets.default=base,vector,function_library

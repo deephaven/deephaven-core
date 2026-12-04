@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.parquet.table;
 
@@ -19,6 +19,7 @@ import io.deephaven.engine.table.TableDefinition;
 import io.deephaven.engine.table.impl.TableUpdateMode;
 import io.deephaven.engine.table.impl.locations.util.PartitionFormatter;
 import io.deephaven.engine.table.impl.locations.util.TableDataRefreshService;
+import io.deephaven.engine.table.impl.perf.QueryPerformanceRecorder;
 import io.deephaven.engine.updategraph.UpdateSourceRegistrar;
 import io.deephaven.parquet.base.ParquetMetadataFileWriter;
 import io.deephaven.parquet.base.NullParquetMetadataFileWriter;
@@ -110,6 +111,7 @@ public class ParquetTools {
      * Reads in a table from a single parquet file, metadata file, or directory with recognized layout. The source
      * provided can be a local file path or a URI to be resolved.
      *
+     *
      * <p>
      * If the {@link ParquetFileLayout} is not provided in the {@link ParquetInstructions instructions}, this method
      * attempts to "do the right thing." It examines the source to determine if it's a single parquet file, a metadata
@@ -143,22 +145,37 @@ public class ParquetTools {
                     return readPartitionedTableWithMetadata(sourceURI, readInstructions, null);
             }
         }
-        if (isParquetFile) {
-            return readSingleFileTable(sourceURI, readInstructions);
+        final StringBuilder displayPath = new StringBuilder();
+        if (sourceURI.isOpaque()) {
+            displayPath.append(sourceURI);
+        } else {
+            displayPath.append(sourceURI.getScheme()).append("://");
+            if (sourceURI.getAuthority() != null) {
+                displayPath.append(sourceURI.getAuthority());
+            }
+            if (sourceURI.getPath() != null) {
+                displayPath.append(sourceURI.getPath());
+            }
         }
-        if (isMetadataFile) {
-            return readPartitionedTableWithMetadata(sourceURI, readInstructions, null);
-        }
-        return readPartitionedTableDirectory(sourceURI, readInstructions);
+        return QueryPerformanceRecorder.withNugget("ParquetTools.readTable(" + displayPath + ")", () -> {
+            if (isParquetFile) {
+                return readSingleFileTable(sourceURI, readInstructions);
+            }
+            if (isMetadataFile) {
+                return readPartitionedTableWithMetadata(sourceURI, readInstructions, null);
+            }
+            return readPartitionedTableDirectory(sourceURI, readInstructions);
+        });
     }
 
     /**
      * Write a table to a file. Data indexes to write are determined by those present on {@code sourceTable}.
      *
      * @param sourceTable source table
-     * @param destination destination path or URI; the file name should end in ".parquet" extension. If the path
-     *        includes non-existing directories, they are created. If there is an error any intermediate directories
-     *        previously created are removed; note this makes this method unsafe for concurrent use
+     * @param destination destination path or URI; the file name must end in a ".parquet" extension, or an
+     *        {@link IllegalArgumentException} is thrown. If the path includes non-existing directories, they are
+     *        created. If there is an error any intermediate directories previously created are removed; note this makes
+     *        this method unsafe for concurrent use
      */
     public static void writeTable(
             @NotNull final Table sourceTable,
@@ -171,9 +188,10 @@ public class ParquetTools {
      * Write a table to a file. Data indexes to write are determined by those present on {@code sourceTable}.
      *
      * @param sourceTable source table
-     * @param destination destination path or URI; the file name should end in ".parquet" extension. If the path
-     *        includes non-existing directories, they are created. If there is an error any intermediate directories
-     *        previously created are removed; note this makes this method unsafe for concurrent use
+     * @param destination destination path or URI; the file name must end in a ".parquet" extension, or an
+     *        {@link IllegalArgumentException} is thrown. If the path includes non-existing directories, they are
+     *        created. If there is an error any intermediate directories previously created are removed; note this makes
+     *        this method unsafe for concurrent use
      * @param writeInstructions instructions for customizations while writing
      */
     public static void writeTable(
@@ -257,12 +275,14 @@ public class ParquetTools {
      * @param parquetColumnNameArr Names of index columns for the parquet file, stored as String[] for each index
      * @param dest The destination URI for the main table containing these index columns
      * @param channelProvider The channel provider to use for creating channels to the index files
+     * @param writeContext The shared context to be passed to all output streams
      */
     private static List<ParquetTableWriter.IndexWritingInfo> indexInfoBuilderHelper(
             @NotNull final Collection<List<String>> indexColumns,
             @NotNull final String[][] parquetColumnNameArr,
             @NotNull final URI dest,
-            @NotNull final SeekableChannelsProvider channelProvider) throws IOException {
+            @NotNull final SeekableChannelsProvider channelProvider,
+            @NotNull final SeekableChannelsProvider.WriteContext writeContext) throws IOException {
         Require.eq(indexColumns.size(), "indexColumns.size", parquetColumnNameArr.length,
                 "parquetColumnNameArr.length");
         final int numIndexes = indexColumns.size();
@@ -274,7 +294,7 @@ public class ParquetTools {
             final String indexFileRelativePath = getRelativeIndexFilePath(destFileName, parquetColumnNames);
             final URI indexFileURI = resolve(dest, indexFileRelativePath);
             final CompletableOutputStream indexFileOutputStream =
-                    channelProvider.getOutputStream(indexFileURI, PARQUET_OUTPUT_BUFFER_SIZE);
+                    channelProvider.getOutputStream(writeContext, indexFileURI, PARQUET_OUTPUT_BUFFER_SIZE);
             final ParquetTableWriter.IndexWritingInfo info = new ParquetTableWriter.IndexWritingInfo(
                     indexColumnNames,
                     parquetColumnNames,
@@ -294,18 +314,20 @@ public class ParquetTools {
      * {@link ParquetInstructions#baseNameForPartitionedParquetData()}. By default, any indexing columns present on the
      * source table will be written as sidecar tables. To write only a subset of the indexes or add additional indexes
      * while writing, use {@link ParquetInstructions.Builder#addIndexColumns}.
+     * <p>
+     * If the table has no rows, there are no partitions and no data files to write, so reading the destination back may
+     * require a {@link ParquetInstructions.Builder#setTableDefinition(TableDefinition) table definition} in the read
+     * instructions.
      *
      * @param sourceTable The table to partition and write
      * @param destinationDir The path or URI to destination root directory to store partitioned data in nested format.
-     *        Non-existing directories are created.
+     *        Non-existing directories are created as needed.
      * @param writeInstructions Write instructions for customizations while writing
      */
     public static void writeKeyValuePartitionedTable(
             @NotNull final Table sourceTable,
             @NotNull final String destinationDir,
             @NotNull final ParquetInstructions writeInstructions) {
-        final Collection<List<String>> indexColumns =
-                writeInstructions.getIndexColumns().orElseGet(() -> indexedColumnNames(sourceTable));
         final TableDefinition definition = writeInstructions.getTableDefinition().orElse(sourceTable.getDefinition());
         final List<ColumnDefinition<?>> partitioningColumns = definition.getPartitioningColumns();
         if (partitioningColumns.isEmpty()) {
@@ -318,6 +340,20 @@ public class ParquetTools {
         final TableDefinition keyTableDefinition = TableDefinition.of(partitioningColumns);
         final TableDefinition leafDefinition =
                 getNonKeyTableDefinition(new HashSet<>(Arrays.asList(partitioningColNames)), definition);
+
+        final Collection<List<String>> indexColumns;
+        if (writeInstructions.getIndexColumns().isPresent()) {
+            indexColumns = writeInstructions.getIndexColumns().get();
+            verifyNotAddingIndexOnPartitioningColumn(indexColumns, partitionedTable.keyColumnNames());
+        } else {
+            // Skip writing any existing indexes that are on partitioning columns, but don't fail
+            final Collection<List<String>> existingIndexes = indexedColumnNames(sourceTable);
+            final Set<String> keyColumnNames = partitionedTable.keyColumnNames();
+            indexColumns = existingIndexes.stream()
+                    .filter(index -> !isIndexOnPartitioningColumn(index, keyColumnNames))
+                    .collect(Collectors.toList());
+        }
+
         writeKeyValuePartitionedTableImpl(partitionedTable, keyTableDefinition, leafDefinition, destinationDir,
                 writeInstructions, indexColumns, Optional.of(sourceTable));
     }
@@ -329,17 +365,20 @@ public class ParquetTools {
      * names of the format provided by {@link ParquetInstructions#baseNameForPartitionedParquetData()}. By default, this
      * method does not write any indexes as sidecar tables to disk. To write such indexes, use
      * {@link ParquetInstructions.Builder#addIndexColumns}.
+     * <p>
+     * If the partitioned table has no constituents, there are no partitions and no data files to write, so reading the
+     * destination back may require a {@link ParquetInstructions.Builder#setTableDefinition(TableDefinition) table
+     * definition} in the read instructions.
      *
      * @param partitionedTable The partitioned table to write
      * @param destinationDir The path or URI to destination root directory to store partitioned data in nested format.
-     *        Non-existing directories are created.
+     *        Non-existing directories are created as needed.
      * @param writeInstructions Write instructions for customizations while writing
      */
     public static void writeKeyValuePartitionedTable(
             @NotNull final PartitionedTable partitionedTable,
             @NotNull final String destinationDir,
             @NotNull final ParquetInstructions writeInstructions) {
-        final Collection<List<String>> indexColumns = writeInstructions.getIndexColumns().orElse(EMPTY_INDEXES);
         final TableDefinition keyTableDefinition, leafDefinition;
         if (writeInstructions.getTableDefinition().isEmpty()) {
             keyTableDefinition = getKeyTableDefinition(partitionedTable.keyColumnNames(),
@@ -351,8 +390,33 @@ public class ParquetTools {
             keyTableDefinition = getKeyTableDefinition(partitionedTable.keyColumnNames(), definition);
             leafDefinition = getNonKeyTableDefinition(partitionedTable.keyColumnNames(), definition);
         }
+
+        final Collection<List<String>> indexColumns;
+        if (writeInstructions.getIndexColumns().isPresent()) {
+            indexColumns = writeInstructions.getIndexColumns().get();
+            verifyNotAddingIndexOnPartitioningColumn(indexColumns, partitionedTable.keyColumnNames());
+        } else {
+            indexColumns = EMPTY_INDEXES;
+        }
+
         writeKeyValuePartitionedTableImpl(partitionedTable, keyTableDefinition, leafDefinition, destinationDir,
                 writeInstructions, indexColumns, Optional.empty());
+    }
+
+    private static void verifyNotAddingIndexOnPartitioningColumn(
+            @NotNull final Collection<List<String>> indexColumnsCollection,
+            @NotNull final Collection<String> partitioningColumnNames) {
+        for (final List<String> indexColumns : indexColumnsCollection) {
+            if (isIndexOnPartitioningColumn(indexColumns, partitioningColumnNames)) {
+                throw new IllegalArgumentException("Cannot add index on partitioning column " + indexColumns.get(0));
+            }
+        }
+    }
+
+    private static boolean isIndexOnPartitioningColumn(
+            @NotNull final List<String> indexColumns,
+            @NotNull final Collection<String> partitioningColumnNames) {
+        return indexColumns.size() == 1 && partitioningColumnNames.contains(indexColumns.get(0));
     }
 
     /**
@@ -445,6 +509,11 @@ public class ParquetTools {
                 }
                 row++;
             }
+        }
+        if (destinations.isEmpty()) {
+            // The partitioned table has no constituents (as for a source table with no rows), so there are no
+            // partitions and no data files to write.
+            return;
         }
         final MessageType partitioningColumnsSchema;
         if (writeInstructions.generateMetadataFiles()) {
@@ -566,6 +635,7 @@ public class ParquetTools {
             @Nullable final URI metadataRootDir,
             @NotNull final Map<String, Map<ParquetCacheTags, Object>> computedCache) {
         Require.eq(sources.length, "sources.length", destinations.length, "destinations.length");
+        Require.gtZero(destinations.length, "destinations.length");
         if (writeInstructions.getFileLayout().isPresent()) {
             throw new UnsupportedOperationException("File layout is not supported for writing parquet files, use the " +
                     "appropriate API");
@@ -574,8 +644,10 @@ public class ParquetTools {
             throw new TableDataException("Cannot write a parquet table with zero columns");
         }
         // Assuming all destination URIs have the same scheme, and will use the same channels provider instance
-        final SeekableChannelsProvider channelsProvider = SeekableChannelsProviderLoader.getInstance()
-                .load(destinations[0].getScheme(), writeInstructions.getSpecialInstructions());
+        final SeekableChannelsProvider channelsProvider =
+                writeInstructions.getSeekableChannelsProviderForWriting()
+                        .orElseGet(() -> SeekableChannelsProviderLoader.getInstance()
+                                .load(destinations[0].getScheme(), writeInstructions.getSpecialInstructions()));
 
         final ParquetMetadataFileWriter metadataFileWriter;
         if (writeInstructions.generateMetadataFiles()) {
@@ -590,7 +662,10 @@ public class ParquetTools {
 
         // List of output streams created, to rollback in case of exceptions
         final List<CompletableOutputStream> outputStreams = new ArrayList<>(destinations.length);
-        try (final SafeCloseable ignored = () -> SafeCloseable.closeAll(outputStreams.stream())) {
+
+        // Create a common shared context for all the output streams
+        try (final SeekableChannelsProvider.WriteContext writeContext = channelsProvider.makeWriteContext();
+                final SafeCloseable ignored = () -> SafeCloseable.closeAll(outputStreams.stream())) {
             try {
                 if (indexColumns.isEmpty()) {
                     // Write the tables without any index info
@@ -598,7 +673,7 @@ public class ParquetTools {
                         final Table source = sources[tableIdx];
                         final URI tableDestination = destinations[tableIdx];
                         final CompletableOutputStream outputStream = channelsProvider.getOutputStream(
-                                tableDestination, PARQUET_OUTPUT_BUFFER_SIZE);
+                                writeContext, tableDestination, PARQUET_OUTPUT_BUFFER_SIZE);
                         outputStreams.add(outputStream);
                         ParquetTableWriter.write(source, definition, writeInstructions, tableDestination, outputStream,
                                 Collections.emptyMap(), (List<ParquetTableWriter.IndexWritingInfo>) null,
@@ -616,9 +691,9 @@ public class ParquetTools {
                         final URI tableDestination = destinations[tableIdx];
                         final List<ParquetTableWriter.IndexWritingInfo> indexInfoList =
                                 indexInfoBuilderHelper(indexColumns, parquetColumnNameArr, tableDestination,
-                                        channelsProvider);
+                                        channelsProvider, writeContext);
                         final CompletableOutputStream outputStream = channelsProvider.getOutputStream(
-                                destinations[tableIdx], PARQUET_OUTPUT_BUFFER_SIZE);
+                                writeContext, destinations[tableIdx], PARQUET_OUTPUT_BUFFER_SIZE);
                         outputStreams.add(outputStream);
                         for (final ParquetTableWriter.IndexWritingInfo info : indexInfoList) {
                             outputStreams.add(info.destOutputStream);
@@ -632,11 +707,11 @@ public class ParquetTools {
                 if (writeInstructions.generateMetadataFiles()) {
                     final URI metadataDest = metadataRootDir.resolve(METADATA_FILE_NAME);
                     final CompletableOutputStream metadataOutputStream = channelsProvider.getOutputStream(
-                            metadataDest, PARQUET_OUTPUT_BUFFER_SIZE);
+                            writeContext, metadataDest, PARQUET_OUTPUT_BUFFER_SIZE);
                     outputStreams.add(metadataOutputStream);
                     final URI commonMetadataDest = metadataRootDir.resolve(COMMON_METADATA_FILE_NAME);
                     final CompletableOutputStream commonMetadataOutputStream = channelsProvider.getOutputStream(
-                            commonMetadataDest, PARQUET_OUTPUT_BUFFER_SIZE);
+                            writeContext, commonMetadataDest, PARQUET_OUTPUT_BUFFER_SIZE);
                     outputStreams.add(commonMetadataOutputStream);
                     metadataFileWriter.writeMetadataFiles(metadataOutputStream, commonMetadataOutputStream);
                 }
@@ -650,7 +725,7 @@ public class ParquetTools {
                 for (int idx = outputStreams.size() - 1; idx >= 0; idx--) {
                     try {
                         outputStreams.get(idx).rollback();
-                    } catch (IOException e1) {
+                    } catch (final IOException | RuntimeException e1) {
                         log.error().append("Error in rolling back output stream ").append(e1).endl();
                     }
                 }
@@ -724,7 +799,8 @@ public class ParquetTools {
      * the {@code writeInstructions}.
      *
      * @param sources The tables to write
-     * @param destinations The destination paths or URIs. Any non-existing directories in the paths provided are
+     * @param destinations The destination paths or URIs; each file name must end in a ".parquet" extension, or an
+     *        {@link IllegalArgumentException} is thrown. Any non-existing directories in the paths provided are
      *        created. If there is an error, any intermediate directories previously created are removed; note this
      *        makes this method unsafe for concurrent use.
      * @param writeInstructions Write instructions for customizations while writing

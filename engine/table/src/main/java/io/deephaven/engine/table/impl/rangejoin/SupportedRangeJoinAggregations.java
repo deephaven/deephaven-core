@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.rangejoin;
 
@@ -43,6 +43,7 @@ public class SupportedRangeJoinAggregations implements Aggregation.Visitor {
     private boolean hasUnsupportedAggs;
 
     private boolean isSupported(@NotNull final Aggregation aggregation) {
+        hasUnsupportedAggs = false;
         aggregation.walk(this);
         return !hasUnsupportedAggs;
     }

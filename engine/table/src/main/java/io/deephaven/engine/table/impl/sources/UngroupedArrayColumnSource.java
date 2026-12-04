@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.sources;
 
@@ -27,10 +27,10 @@ public class UngroupedArrayColumnSource<T> extends UngroupedColumnSource<T>
             return null;
         }
         long segment = rowKey >> base;
-        long offset = rowKey & ((1 << base) - 1);
+        long offset = rowKey & ((1L << base) - 1);
         // noinspection unchecked
         T[] array = (T[]) innerSource.get(segment);
-        if (offset >= array.length) {
+        if (array == null || offset >= array.length) {
             return null;
         }
         return array[(int) offset];
@@ -43,10 +43,10 @@ public class UngroupedArrayColumnSource<T> extends UngroupedColumnSource<T>
             return null;
         }
         long segment = rowKey >> getPrevBase();
-        long offset = rowKey & ((1 << getPrevBase()) - 1);
+        long offset = rowKey & ((1L << getPrevBase()) - 1);
         // noinspection unchecked
         T[] array = (T[]) innerSource.getPrev(segment);
-        if (offset >= array.length) {
+        if (array == null || offset >= array.length) {
             return null;
         }
         return array[(int) offset];

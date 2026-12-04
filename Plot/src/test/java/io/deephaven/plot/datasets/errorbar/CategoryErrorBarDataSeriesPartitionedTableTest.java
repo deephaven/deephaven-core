@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.plot.datasets.errorbar;
 
@@ -14,8 +14,8 @@ import io.deephaven.engine.util.TableTools;
 import org.junit.Rule;
 import org.junit.Test;
 
-import static junit.framework.TestCase.assertEquals;
-import static junit.framework.TestCase.assertNull;
+import static org.junit.Assert.*;
+
 
 public class CategoryErrorBarDataSeriesPartitionedTableTest {
 

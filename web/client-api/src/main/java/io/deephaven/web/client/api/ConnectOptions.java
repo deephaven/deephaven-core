@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.web.client.api;
 
@@ -22,16 +22,17 @@ public class ConnectOptions {
     public JsPropertyMap<String> headers = Js.uncheckedCast(JsPropertyMap.of());
 
     /**
-     * True to enable debug logging. At this time, only enables logging for gRPC calls.
+     * Set to {@code true} to enable debug logging. At this time, only enables logging for gRPC calls.
      */
     @JsNullable
     public boolean debug = false;
 
     /**
-     * Set this to true to force the use of websockets when connecting to the deephaven instance, false to force the use
-     * of {@code fetch}. Ignored if {@link #transportFactory} is set.
+     * Set this to {@code true} to force the use of websockets when connecting to the Deephaven instance over
+     * {@code https}. Ignored if {@link #transportFactory} is set.
      * <p>
-     * Defaults to null, indicating that the server URL should be checked to see if we connect with fetch or websockets.
+     * An {@code http} server URL always uses websockets, because {@code fetch} can't be used over {@code http}. For an
+     * {@code https} URL, any value other than {@code true}, including the default of null, uses {@code fetch}.
      */
     @JsNullable
     public Boolean useWebsockets;

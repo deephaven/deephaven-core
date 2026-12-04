@@ -1,11 +1,11 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.util;
 
-import gnu.trove.list.array.TLongArrayList;
-import gnu.trove.map.TObjectLongMap;
-import gnu.trove.map.hash.TObjectLongHashMap;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.objects.Object2LongMap;
+import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import io.deephaven.base.Pair;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.chunk.attributes.Any;
@@ -24,6 +24,7 @@ import io.deephaven.chunk.WritableObjectChunk;
 import io.deephaven.engine.table.impl.TupleSourceFactory;
 import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeys;
 import io.deephaven.util.QueryConstants;
+import io.deephaven.util.SafeCloseable;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -31,7 +32,7 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 /**
- * Return the rows with the highest commonly available ID from multiple tables.
+ * For each key, return the rows with the highest ID that every input table has.
  * <p>
  * The Deephaven system does not provide cross table (or partition) transactions. However, you may have a producer that
  * generates more than one table, which you would like to then use in a coordinated fashion. The Deephaven system
@@ -41,18 +42,19 @@ import java.util.stream.Collectors;
  * <p>
  * If you tag each row with a long column that can be used to correlate the two tables, the SyncTableFilter can release
  * only rows with matching values in all the input tables. For example, if you have input tables "a" "b" and "c", with a
- * key of "USym", if "a" has rows for SPY with IDs of 1, 2, and 3, but "b" and "c" only have rows for "2", the filter
- * will pass through the rows with ID 2. When both "b" and "c" have SPY rows for 3, then the rows for ID 2 are removed
- * and the rows for ID 3 are added to the result tables.
+ * key of "USym", if "a" has rows for SPY with IDs of 1, 2, and 3, but "b" and "c" only have rows for 2, the filter will
+ * pass through the rows with ID 2. When both "b" and "c" have SPY rows for 3, then the rows for ID 2 are removed and
+ * the rows for ID 3 are added to the result tables.
  * <p>
  * The SyncTableFilter is configured through the Builder inner class. Tables are added to the builder, providing a name
  * for each table. The return value is a map of the results with each filtered input table accessible according to the
  * name provided to the builder.
  * <p>
- * For each key, only pass through the rows that have the minimum value of an ID across all tables. The IDs must be
- * monotonically increasing for each key. Your underlying tables must make use of transactions such that all rows for a
- * given ID appear in a input table at once. Please consult your Deephaven representative before deploying a query that
- * includes this filter to ensure that the assumptions are not violated.
+ * For each key, only pass through the rows that have the highest ID present in every table. Many rows may share an ID.
+ * The IDs for each key must not decrease: rows with an ID lower than the one already passed through are ignored. Your
+ * underlying tables must make use of transactions such that all rows for a given ID appear in an input table at once.
+ * Please consult your Deephaven representative before deploying a query that includes this filter to ensure that the
+ * assumptions are not violated.
  */
 public class SyncTableFilter {
 
@@ -65,7 +67,7 @@ public class SyncTableFilter {
     private final TupleSource<?>[] keySources;
     private final List<ColumnSource<Long>> idSources;
     private final List<Map<Object, KeyState>> objectToState;
-    private final TObjectLongMap<Object> minimumid;
+    private final Object2LongMap<Object> minimumid;
     private final HashSet<Object> pendingKeys = new HashSet<>();
     private final List<ListenerRecorder> recorders;
 
@@ -74,7 +76,7 @@ public class SyncTableFilter {
         WritableRowSet matchedRows = RowSetFactory.empty();
         RowSetBuilderSequential unprocessedBuilder = null;
         RowSetBuilderSequential currentIdBuilder = null;
-        final TLongArrayList unprocessedIds = new TLongArrayList();
+        final LongArrayList unprocessedIds = new LongArrayList();
         int sortStart = -1;
     }
 
@@ -120,7 +122,8 @@ public class SyncTableFilter {
         this.idSources = new ArrayList<>(tableCount);
         this.results = new QueryTable[tableCount];
         this.resultRowSet = new TrackingWritableRowSet[tableCount];
-        this.minimumid = new TObjectLongHashMap<>(0, 0.5f, QueryConstants.NULL_LONG);
+        this.minimumid = new Object2LongOpenHashMap<>(0, 0.5f);
+        this.minimumid.defaultReturnValue(QueryConstants.NULL_LONG);
         this.recorders = new ArrayList<>(tableCount);
 
         ColumnSource<?>[] keySourcePrototype = null;
@@ -167,13 +170,16 @@ public class SyncTableFilter {
         final HashSet<Object> keysToRefilter = hashSetPair.first;
         Assert.eqZero(hashSetPair.second.size(), "hashSetPair.second.size()");
         for (int tt = 0; tt < tableCount; tt++) {
-            final RowSetBuilderRandom addedBuilder = RowSetFactory.builderRandom();
-            for (Object key : keysToRefilter) {
-                final KeyState state = objectToState.get(tt).get(key);
-                doMatch(tt, state, minimumid.get(key));
-                addedBuilder.addRowSet(state.matchedRows);
+            try (final RowSetUnionBatcher addedBatch = new RowSetUnionBatcher(keysToRefilter.size())) {
+                for (Object key : keysToRefilter) {
+                    final KeyState state = objectToState.get(tt).get(key);
+                    doMatch(tt, state, minimumid.getLong(key));
+                    addedBatch.add(state.matchedRows.copy());
+                }
+                try (final WritableRowSet added = addedBatch.build()) {
+                    resultRowSet[tt].subsume(added);
+                }
             }
-            resultRowSet[tt].insert(addedBuilder.build());
         }
         keysToRefilter.clear();
     }
@@ -197,8 +203,9 @@ public class SyncTableFilter {
                     if (recorder.getShifted().nonempty()) {
                         throw new IllegalStateException("Can not process shifted rows in SyncTableFilter!");
                     }
-                    final RowSet addedAndModified = recorder.getAdded().union(recorder.getModified());
-                    consumeRows(rr, addedAndModified);
+                    try (final RowSet addedAndModified = recorder.getAdded().union(recorder.getModified())) {
+                        consumeRows(rr, addedAndModified);
+                    }
                 }
             }
 
@@ -206,49 +213,62 @@ public class SyncTableFilter {
             final HashSet<Object> keysToRefilter = hashSetPair.first;
             final HashSet<Object> keysWithNewCurrentRows = hashSetPair.second;
             for (int tt = 0; tt < objectToState.size(); tt++) {
-                final RowSetBuilderRandom removedBuilder = RowSetFactory.builderRandom();
-                final RowSetBuilderRandom addedBuilder = RowSetFactory.builderRandom();
-                for (Object key : keysToRefilter) {
-                    final KeyState state = objectToState.get(tt).get(key);
-                    removedBuilder.addRowSet(state.matchedRows);
-                    doMatch(tt, state, minimumid.get(key));
-                    addedBuilder.addRowSet(state.matchedRows);
-                }
-
-                for (Object key : keysWithNewCurrentRows) {
-                    final KeyState state = objectToState.get(tt).get(key);
-                    if (state.currentIdBuilder == null) {
-                        continue;
+                WritableRowSet removed = null;
+                WritableRowSet added = null;
+                try (final RowSetUnionBatcher removedBatch = new RowSetUnionBatcher(keysToRefilter.size());
+                        final RowSetUnionBatcher addedBatch = new RowSetUnionBatcher(
+                                (long) keysToRefilter.size() + keysWithNewCurrentRows.size())) {
+                    for (Object key : keysToRefilter) {
+                        final KeyState state = objectToState.get(tt).get(key);
+                        // The matched rows are snapshotted on the way past; doMatch replaces them below.
+                        removedBatch.add(state.matchedRows.copy());
+                        doMatch(tt, state, minimumid.getLong(key));
+                        addedBatch.add(state.matchedRows.copy());
                     }
-                    if (!keysToRefilter.contains(key)) {
-                        // if we did not refilter this key; then we should add the currently matched values,
-                        // otherwise we ignore them because they have already been superseded
-                        final WritableRowSet newlyMatchedRows = state.currentIdBuilder.build();
-                        state.matchedRows.insert(newlyMatchedRows);
-                        newlyMatchedRows.remove(resultRowSet[tt]);
-                        addedBuilder.addRowSet(newlyMatchedRows);
-                    }
-                    state.currentIdBuilder = null;
-                }
 
-                final RowSet removed = removedBuilder.build();
-                final RowSet added = addedBuilder.build();
+                    for (Object key : keysWithNewCurrentRows) {
+                        final KeyState state = objectToState.get(tt).get(key);
+                        if (state.currentIdBuilder == null) {
+                            continue;
+                        }
+                        if (!keysToRefilter.contains(key)) {
+                            // if we did not refilter this key; then we should add the currently matched values,
+                            // otherwise we ignore them because they have already been superseded
+                            try (final WritableRowSet newlyMatchedRows = state.currentIdBuilder.build()) {
+                                state.matchedRows.insert(newlyMatchedRows);
+                                newlyMatchedRows.remove(resultRowSet[tt]);
+                                addedBatch.add(newlyMatchedRows.copy());
+                            }
+                        }
+                        state.currentIdBuilder = null;
+                    }
+
+                    removed = removedBatch.build();
+                    added = addedBatch.build();
+                } catch (final Throwable e) {
+                    SafeCloseable.closeAll(removed, added);
+                    throw e;
+                }
                 resultRowSet[tt].remove(removed);
                 resultRowSet[tt].insert(added);
-
-                final WritableRowSet addedAndRemoved = added.intersect(removed);
 
                 final WritableRowSet modified;
                 if (recorders.get(tt).getNotificationStep() == currentStep) {
                     modified = recorders.get(tt).getModified().intersect(resultRowSet[tt]);
                     modified.remove(added);
-                    modified.insert(addedAndRemoved);
+                    try (final WritableRowSet addedAndRemoved = added.intersect(removed)) {
+                        modified.subsume(addedAndRemoved);
+                    }
                 } else {
-                    modified = addedAndRemoved;
+                    // Rows that were both added and removed are the only modifications in this case.
+                    modified = added.intersect(removed);
                 }
 
                 if (added.isNonempty() || removed.isNonempty() || modified.isNonempty()) {
                     results[tt].notifyListeners(added, removed, modified);
+                } else {
+                    // There is nothing to notify, so nothing takes ownership of these.
+                    SafeCloseable.closeAll(added, removed, modified);
                 }
             }
             keysToRefilter.clear();
@@ -337,20 +357,20 @@ public class SyncTableFilter {
                     keysWithNewCurrent.add(pendingKey);
                 }
                 if (keyState.sortStart > -1) {
-                    final TLongArrayList unprocessedIds = keyState.unprocessedIds;
-                    unprocessedIds.sort();
+                    final LongArrayList unprocessedIds = keyState.unprocessedIds;
+                    unprocessedIds.sort(null);
                     keyState.sortStart = -1;
                     int wp = 1;
                     for (int rp = 1; rp < unprocessedIds.size(); ++rp) {
-                        if (unprocessedIds.get(rp - 1) != unprocessedIds.get(rp)) {
-                            unprocessedIds.set(wp++, unprocessedIds.get(rp));
+                        if (unprocessedIds.getLong(rp - 1) != unprocessedIds.getLong(rp)) {
+                            unprocessedIds.set(wp++, unprocessedIds.getLong(rp));
                         }
                     }
                     if (wp != unprocessedIds.size()) {
-                        unprocessedIds.remove(wp, unprocessedIds.size() - wp);
+                        unprocessedIds.removeElements(wp, unprocessedIds.size());
                     }
                 }
-                if (keyState.unprocessedIds.size() == 0) {
+                if (keyState.unprocessedIds.isEmpty()) {
                     allPresent = false;
                 }
             }
@@ -362,15 +382,15 @@ public class SyncTableFilter {
 
                 int rp = keyStates[0].unprocessedIds.size() - 1;
                 while (rp >= 0) {
-                    final long maxUnprocessed = keyStates[0].unprocessedIds.get(rp);
+                    final long maxUnprocessed = keyStates[0].unprocessedIds.getLong(rp);
                     boolean foundInAllTables = true;
                     for (int tt = 1; tt < tableCount; ++tt) {
                         while (checkRps[tt - 1] >= 0
-                                && keyStates[tt].unprocessedIds.get(checkRps[tt - 1]) > maxUnprocessed) {
+                                && keyStates[tt].unprocessedIds.getLong(checkRps[tt - 1]) > maxUnprocessed) {
                             checkRps[tt - 1]--;
                         }
                         if (checkRps[tt - 1] < 0
-                                || keyStates[tt].unprocessedIds.get(checkRps[tt - 1]) != maxUnprocessed) {
+                                || keyStates[tt].unprocessedIds.getLong(checkRps[tt - 1]) != maxUnprocessed) {
                             foundInAllTables = false;
                             break;
                         }
@@ -382,9 +402,9 @@ public class SyncTableFilter {
                         minimumid.put(pendingKey, maxUnprocessed);
                         keysToRefilter.add(pendingKey);
                         // we need to clear out unprocessed IDS <= maxUnprocessed
-                        keyStates[0].unprocessedIds.remove(0, rp + 1);
+                        keyStates[0].unprocessedIds.removeElements(0, rp + 1);
                         for (int tt = 1; tt < tableCount; ++tt) {
-                            keyStates[tt].unprocessedIds.remove(0, checkRps[tt - 1] + 1);
+                            keyStates[tt].unprocessedIds.removeElements(0, checkRps[tt - 1] + 1);
                         }
                         break;
                     }
@@ -425,7 +445,7 @@ public class SyncTableFilter {
                     if (currentState.unprocessedBuilder == null) {
                         currentState.unprocessedBuilder = RowSetFactory.builderSequential();
                     }
-                    final long minid = minimumid.get(key);
+                    final long minid = minimumid.getLong(key);
 
                     final long id = idChunk.get(ii);
                     if (id == QueryConstants.NULL_LONG || (id < minid)) {
@@ -443,7 +463,7 @@ public class SyncTableFilter {
                     if (unprocessedCount == 0) {
                         currentState.unprocessedIds.add(id);
                     } else {
-                        final long lastUnprocessed = currentState.unprocessedIds.get(unprocessedCount - 1);
+                        final long lastUnprocessed = currentState.unprocessedIds.getLong(unprocessedCount - 1);
                         if (lastUnprocessed != id) {
                             if (lastUnprocessed < id) {
                                 currentState.unprocessedIds.add(id);
@@ -563,8 +583,9 @@ public class SyncTableFilter {
 
         /**
          * Instantiate the map of synchronized tables.
-         *
-         * This must be called under the PeriodicUpdateGraph lock.
+         * <p>
+         * If any input table is refreshing, this must be called while holding the update graph's shared or exclusive
+         * lock, or from a context where serial table operations are otherwise safe.
          *
          * @return a map with one entry for each input table
          */

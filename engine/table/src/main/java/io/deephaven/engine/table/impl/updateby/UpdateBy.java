@@ -1,10 +1,11 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.updateby;
 
-import gnu.trove.list.array.TIntArrayList;
-import gnu.trove.map.hash.TObjectIntHashMap;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import io.deephaven.api.ColumnName;
 import io.deephaven.api.updateby.ColumnUpdateOperation;
 import io.deephaven.api.updateby.UpdateByControl;
@@ -14,6 +15,7 @@ import io.deephaven.base.log.LogOutputAppendable;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.chunk.Chunk;
 import io.deephaven.chunk.ResettableWritableObjectChunk;
+import io.deephaven.chunk.WritableLongChunk;
 import io.deephaven.chunk.attributes.Values;
 import io.deephaven.configuration.Configuration;
 import io.deephaven.engine.context.ExecutionContext;
@@ -27,6 +29,7 @@ import io.deephaven.engine.table.impl.perf.BasePerformanceEntry;
 import io.deephaven.engine.table.impl.perf.PerformanceEntry;
 import io.deephaven.engine.table.impl.perf.QueryPerformanceRecorder;
 import io.deephaven.engine.table.impl.sources.*;
+import io.deephaven.engine.table.impl.sources.SparseArrayColumnSource;
 import io.deephaven.engine.table.impl.sources.sparse.SparseConstants;
 import io.deephaven.engine.table.impl.util.*;
 import io.deephaven.engine.updategraph.*;
@@ -34,6 +37,7 @@ import io.deephaven.engine.updategraph.impl.PeriodicUpdateGraph;
 import io.deephaven.engine.util.systemicmarking.SystemicObjectTracker;
 import io.deephaven.util.SafeCloseable;
 import io.deephaven.util.SafeCloseableArray;
+import io.deephaven.util.annotations.InternalUseOnly;
 import io.deephaven.util.datastructures.linked.IntrusiveDoublyLinkedNode;
 import io.deephaven.util.datastructures.linked.IntrusiveDoublyLinkedQueue;
 import org.apache.commons.lang3.ArrayUtils;
@@ -45,10 +49,12 @@ import java.io.IOException;
 import java.lang.ref.SoftReference;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 /**
@@ -92,11 +98,14 @@ public abstract class UpdateBy {
     /** Store every bucket in this list for processing */
     protected final IntrusiveDoublyLinkedQueue<UpdateByBucketHelper> buckets;
 
+    /** The sparse array sources the operators write at the source table's row keys */
+    private final SparseArrayColumnSource<?>[] sparseSourcesToFree;
+
     static class UpdateByRedirectionHelper {
         @Nullable
         private final RowRedirection rowRedirection;
         private final WritableRowSet freeRows;
-        private long maxInnerRowKey;
+        private long innerRowKeyCapacity;
 
         private UpdateByRedirectionHelper(@Nullable final RowRedirection rowRedirection) {
             this.rowRedirection = rowRedirection;
@@ -104,7 +113,7 @@ public abstract class UpdateBy {
             this.freeRows = rowRedirection == null || !rowRedirection.isWritable()
                     ? null
                     : RowSetFactory.empty().toTracking();
-            this.maxInnerRowKey = 0;
+            this.innerRowKeyCapacity = 0;
         }
 
         boolean isRedirected() {
@@ -112,7 +121,7 @@ public abstract class UpdateBy {
         }
 
         private long requiredCapacity() {
-            return maxInnerRowKey;
+            return innerRowKeyCapacity;
         }
 
         /**
@@ -126,7 +135,7 @@ public abstract class UpdateBy {
 
             if (!rowRedirection.isWritable()) {
                 // The inner row key space is always a flattened view of the outer row key space in this case.
-                maxInnerRowKey = sourceRowSet.size() - 1;
+                innerRowKeyCapacity = sourceRowSet.size();
                 final WritableRowSet denseRowsToClear = sourceRowSet.prev().invert(upstream.removed());
                 if (denseRowsToClear.isNonempty() && upstream.added().isNonempty()) {
                     try (final RowSet invertedAdds = sourceRowSet.invert(upstream.added())) {
@@ -141,7 +150,19 @@ public abstract class UpdateBy {
 
             if (upstream.removed().isNonempty()) {
                 final RowSetBuilderRandom freeBuilder = RowSetFactory.builderRandom();
-                upstream.removed().forAllRowKeys(key -> freeBuilder.addKey(writableRowRedirection.remove(key)));
+                // the inner row keys of a chunk of removed rows are read, then the chunk's redirections removed at once
+                final int chunkSize = (int) Math.min(upstream.removed().size(), REDIRECTION_CHUNK_SIZE);
+                try (final RowSequence.Iterator it = upstream.removed().getRowSequenceIterator();
+                        final ChunkSource.FillContext fillContext =
+                                writableRowRedirection.makeFillContext(chunkSize, null);
+                        final WritableLongChunk<RowKeys> innerKeys = WritableLongChunk.makeWritableChunk(chunkSize)) {
+                    while (it.hasMore()) {
+                        final RowSequence removedChunk = it.getNextRowSequenceWithLength(chunkSize);
+                        writableRowRedirection.fillChunk(fillContext, innerKeys, removedChunk);
+                        writableRowRedirection.removeAll(removedChunk);
+                        freeBuilder.addRowKeysChunk(innerKeys);
+                    }
+                }
                 // store all freed rows as the candidate toClear set
                 toClear = freeBuilder.build();
                 freeRows.insert(toClear);
@@ -155,13 +176,25 @@ public abstract class UpdateBy {
                     writableRowRedirection.applyShift(prevRowSetLessRemoves, upstream.shifted());
                 }
             }
+            writableRowRedirection.releaseVacatedStorage(upstream.removed(), upstream.shifted(), sourceRowSet);
 
             if (upstream.added().isNonempty()) {
                 final WritableRowSet.Iterator freeIt = freeRows.iterator();
-                upstream.added().forAllRowKeys(outerKey -> {
-                    final long innerKey = freeIt.hasNext() ? freeIt.nextLong() : maxInnerRowKey++;
-                    writableRowRedirection.put(outerKey, innerKey);
-                });
+                // each chunk of added rows takes the next free inner row keys, or new ones, and is redirected at once
+                final int chunkSize = (int) Math.min(upstream.added().size(), REDIRECTION_CHUNK_SIZE);
+                try (final RowSequence.Iterator it = upstream.added().getRowSequenceIterator();
+                        final ChunkSink.FillFromContext fillFromContext =
+                                writableRowRedirection.makeFillFromContext(chunkSize);
+                        final WritableLongChunk<RowKeys> innerKeys = WritableLongChunk.makeWritableChunk(chunkSize)) {
+                    while (it.hasMore()) {
+                        final RowSequence addedChunk = it.getNextRowSequenceWithLength(chunkSize);
+                        innerKeys.setSize(0);
+                        for (int ii = addedChunk.intSize(); ii > 0; --ii) {
+                            innerKeys.add(freeIt.hasNext() ? freeIt.nextLong() : innerRowKeyCapacity++);
+                        }
+                        writableRowRedirection.fillFromChunk(fillFromContext, innerKeys, addedChunk);
+                    }
+                }
                 if (freeIt.hasNext()) {
                     try (final RowSet added = freeRows.subSetByKeyRange(0, freeIt.nextLong() - 1)) {
                         toClear.remove(added);
@@ -205,6 +238,10 @@ public abstract class UpdateBy {
         this.timestampColumnName = timestampColumnName;
         this.redirHelper = new UpdateByRedirectionHelper(rowRedirection);
         this.control = control;
+
+        final Set<SparseArrayColumnSource<?>> sparseSources = Collections.newSetFromMap(new IdentityHashMap<>());
+        forAllOperators(op -> op.collectSparseSources(sparseSources::add));
+        sparseSourcesToFree = sparseSources.toArray(SparseArrayColumnSource<?>[]::new);
 
         this.inputSourceCacheNeeded = new boolean[inputSources.length];
         cacheableSourceIndices = IntStream.range(0, inputSources.length)
@@ -425,6 +462,14 @@ public abstract class UpdateBy {
         }
 
         /**
+         * Wait for the processing that {@link #processUpdate()} began to complete, running on this thread any of the
+         * scheduler's jobs that no other thread has started.
+         */
+        void awaitResult() throws InterruptedException, ExecutionException {
+            jobScheduler.awaitCompletion(waitForResult);
+        }
+
+        /**
          * Accumulate in parallel the dirty bucket RowSets for the cacheable input sources. Calls
          * {@code onComputeComplete} when the work is complete.
          */
@@ -503,7 +548,10 @@ public abstract class UpdateBy {
                             }
                             inputSourceReferenceCounts.set(srcIdx, useCount);
                         }
-                    }, onComputeComplete, this::onError);
+                    }, onComputeComplete,
+                    () -> {
+                    },
+                    this::onError);
         }
 
         /**
@@ -528,20 +576,23 @@ public abstract class UpdateBy {
                             }
                         } else {
                             // Get the minimal set of rows to be updated for this window (shiftedRows is empty when
-                            // using redirection).
-                            try (final WritableRowSet windowRowSet = changedRows.copy()) {
-                                for (UpdateByBucketHelper bucket : dirtyBuckets) {
-                                    if (win.isWindowBucketDirty(bucket.windowContexts[winIdx])) {
-                                        windowRowSet.insert(win.getAffectedRows(bucket.windowContexts[winIdx]));
-                                    }
+                            // using redirection). The dirty buckets are visited in an order unrelated to their keys,
+                            // so the changed rows and every dirty bucket's affected rows are merged in one pass; the
+                            // list holds borrowed references to row sets the window contexts already own.
+                            final List<RowSet> windowRowSets = new ArrayList<>(dirtyBuckets.length + 1);
+                            windowRowSets.add(changedRows);
+                            for (UpdateByBucketHelper bucket : dirtyBuckets) {
+                                if (win.isWindowBucketDirty(bucket.windowContexts[winIdx])) {
+                                    windowRowSets.add(win.getAffectedRows(bucket.windowContexts[winIdx]));
                                 }
-                                try (final RowSet windowChangedRows = redirHelper.isRedirected()
-                                        ? redirHelper.getInnerKeys(windowRowSet)
-                                        : null) {
-                                    final RowSet rowsToUse =
-                                            windowChangedRows == null ? windowRowSet : windowChangedRows;
-                                    win.prepareForParallelPopulation(rowsToUse);
-                                }
+                            }
+                            try (final WritableRowSet windowRowSet = RowSetFactory.union(windowRowSets);
+                                    final RowSet windowChangedRows = redirHelper.isRedirected()
+                                            ? redirHelper.getInnerKeys(windowRowSet)
+                                            : null) {
+                                final RowSet rowsToUse =
+                                        windowChangedRows == null ? windowRowSet : windowChangedRows;
+                                win.prepareForParallelPopulation(rowsToUse);
                             }
                         }
 
@@ -555,7 +606,8 @@ public abstract class UpdateBy {
                                 }
                             });
                         }
-                    }, onParallelPopulationComplete, this::onError);
+                    }, onParallelPopulationComplete, () -> {
+                    }, this::onError);
         }
 
         /**
@@ -612,7 +664,10 @@ public abstract class UpdateBy {
                             }
                             windowComplete.run();
                         }, nestedErrorConsumer);
-                    }, onWindowsComplete, this::onError);
+                    }, onWindowsComplete,
+                    () -> {
+                    },
+                    this::onError);
         }
 
         /**
@@ -635,28 +690,39 @@ public abstract class UpdateBy {
             // Organize the dirty operators to increase the chance that the input caches can be released early. This
             // currently must produce sets of operators with identical sets of input sources.
             final Integer[] dirtyOperators = ArrayUtils.toObject(dirtyWindowOperators[winIdx].stream().toArray());
-            Arrays.sort(dirtyOperators,
+
+            // Partition dirty operators into those with no input sources and those with input sources.
+            Map<Boolean, List<Integer>> partitionedOperators = Arrays.stream(dirtyOperators)
+                    .collect(Collectors.partitioningBy(opIdx -> win.operatorInputSourceSlots[opIdx].length == 0));
+
+            final Integer[] dirtyConstantOperators = partitionedOperators.get(true).toArray(new Integer[0]);
+            final Integer[] dirtyDynamicOperators = partitionedOperators.get(false).toArray(new Integer[0]);
+
+            Arrays.sort(dirtyDynamicOperators,
                     Comparator.comparingInt(o -> win.operatorInputSourceSlots[(int) o][0])
                             .thenComparingInt(o -> win.operatorInputSourceSlots[(int) o].length < 2 ? -1
                                     : win.operatorInputSourceSlots[(int) o][1]));
 
-            final List<int[]> operatorSets = new ArrayList<>(dirtyOperators.length);
-            final TIntArrayList opList = new TIntArrayList(dirtyOperators.length);
+            // Recombine the dirty operators into a single array.
+            final Integer[] sortedDirtyOperators = ArrayUtils.addAll(dirtyConstantOperators, dirtyDynamicOperators);
 
-            opList.add(dirtyOperators[0]);
-            int lastOpIdx = dirtyOperators[0];
-            for (int ii = 1; ii < dirtyOperators.length; ii++) {
-                final int opIdx = dirtyOperators[ii];
+            final List<int[]> operatorSets = new ArrayList<>(sortedDirtyOperators.length);
+            final IntArrayList opList = new IntArrayList(sortedDirtyOperators.length);
+
+            opList.add(sortedDirtyOperators[0].intValue());
+            int lastOpIdx = sortedDirtyOperators[0];
+            for (int ii = 1; ii < sortedDirtyOperators.length; ii++) {
+                final int opIdx = sortedDirtyOperators[ii];
                 if (Arrays.equals(win.operatorInputSourceSlots[opIdx], win.operatorInputSourceSlots[lastOpIdx])) {
                     opList.add(opIdx);
                 } else {
-                    operatorSets.add(opList.toArray());
-                    opList.clear(dirtyOperators.length);
+                    operatorSets.add(opList.toIntArray());
+                    opList.clear();
                     opList.add(opIdx);
                 }
                 lastOpIdx = opIdx;
             }
-            operatorSets.add(opList.toArray());
+            operatorSets.add(opList.toIntArray());
 
             // Process each set of similar operators in this window serially.
             jobScheduler.iterateSerial(executionContext,
@@ -675,12 +741,18 @@ public abstract class UpdateBy {
                             processWindowOperatorSet(winIdx, opIndices, srcIndices, maxAffectedChunkSize,
                                     maxInfluencerChunkSize,
                                     () -> {
-                                        // Release the cached sources that are no longer needed.
-                                        releaseInputSources(srcIndices);
+                                        // Release the cached sources that are no longer needed. Decrement once
+                                        // per (operator, distinct srcIdx) pair to match how computeCachedColumnRowSets
+                                        // accumulates useCount.
+                                        releaseInputSources(srcIndices, opIndices.length);
                                         opSetComplete.run();
                                     }, nestedErrorConsumer);
                         }, nestedErrorConsumer);
-                    }, onProcessWindowOperatorsComplete, onProcessWindowOperatorsError);
+                    },
+                    onProcessWindowOperatorsComplete,
+                    () -> {
+                    },
+                    onProcessWindowOperatorsError);
         }
 
         /**
@@ -698,12 +770,19 @@ public abstract class UpdateBy {
                 return;
             }
 
+            // Operations with multiple column inputs like WeightedAvg/WeightedSum may have duplicate source indices
+            // (when the value and weight columns are the same, e.g.). This isn't an error, but will break our caching
+            // strategy if we don't filter for duplicates.
+            final int[] uniqueSrcIndices = IntStream.of(srcIndices).distinct().toArray();
+
             jobScheduler.iterateParallel(executionContext,
                     chainAppendables(this, stringAndIndexToAppendable("-cacheOperatorInputSources", winIdx)),
-                    JobScheduler.DEFAULT_CONTEXT_FACTORY, 0, srcIndices.length,
+                    JobScheduler.DEFAULT_CONTEXT_FACTORY, 0, uniqueSrcIndices.length,
                     (context, idx, nestedErrorConsumer, sourceComplete) -> createCachedColumnSource(
-                            srcIndices[idx], sourceComplete, nestedErrorConsumer),
+                            uniqueSrcIndices[idx], sourceComplete, nestedErrorConsumer),
                     onCachingComplete,
+                    () -> {
+                    },
                     onCachingError);
         }
 
@@ -778,6 +857,7 @@ public abstract class UpdateBy {
                         // assign this now
                         maybeCachedInputSources[srcIdx] = outputSource;
                         onSourceComplete.run();
+                    }, () -> {
                     }, onSourceError);
         }
 
@@ -840,20 +920,27 @@ public abstract class UpdateBy {
                                     context.chunkContexts,
                                     initialStep);
                         }
-                    }, onProcessWindowOperatorSetComplete, onProcessWindowOperatorSetError);
+                    }, onProcessWindowOperatorSetComplete, () -> {
+                    }, onProcessWindowOperatorSetError);
         }
 
 
         /** Release the input sources that will not be needed for the rest of this update */
-        private void releaseInputSources(int[] sources) {
+        private void releaseInputSources(int[] sources, int opCount) {
             try (final ResettableWritableObjectChunk<?, ?> backingChunk =
                     ResettableWritableObjectChunk.makeResettableChunk()) {
+                // `sources` may list the same srcIdx multiple times (an operator whose value column equals its
+                // weight column has slot array [k, k]). Each operator in the set contributes 1 to the refcount
+                // per distinct srcIdx it touches, so decrement opCount times per unique srcIdx — not once per
+                // occurrence in `sources` — to avoid over-releasing.
+                final BitSet seen = new BitSet();
                 for (int srcIdx : sources) {
-                    if (!inputSourceCacheNeeded[srcIdx]) {
+                    if (!inputSourceCacheNeeded[srcIdx] || seen.get(srcIdx)) {
                         continue;
                     }
+                    seen.set(srcIdx);
 
-                    if (inputSourceReferenceCounts.decrementAndGet(srcIdx) == 0) {
+                    if (inputSourceReferenceCounts.addAndGet(srcIdx, -opCount) == 0) {
                         // Last use of this set, let's clean up
                         try (final RowSet rows = inputSourceRowSets.get(srcIdx)) {
                             // release any objects we are holding in the cache
@@ -895,18 +982,18 @@ public abstract class UpdateBy {
             // clear the sparse output columns for rows that no longer exist
             if (!initialStep && !redirHelper.isRedirected() && !toClear.isEmpty()) {
                 forAllOperators(op -> op.clearOutputRows(toClear));
+                SparseArrayColumnSource.clearBlocksWithoutLiveRows(toClear, source.getRowSet(), sparseSourcesToFree);
             }
 
             // release remaining resources
             SafeCloseable.closeAll(changedRows, toClear);
             upstream.release();
 
-            // accumulate performance data
-            final BasePerformanceEntry accumulated = jobScheduler.getAccumulatedPerformance();
-            if (accumulated != null) {
-                if (initialStep) {
-                    QueryPerformanceRecorder.getInstance().getEnclosingNugget().accumulate(accumulated);
-                } else {
+            // accumulate performance data, in a terminal notification: this runs on the last job to finish, which adds
+            // its own only after this returns
+            if (!initialStep) {
+                final BasePerformanceEntry accumulated = jobScheduler.getAccumulatedPerformance();
+                if (accumulated != null) {
                     source.getUpdateGraph().addNotification(new TerminalNotification() {
                         @Override
                         public void run() {
@@ -921,6 +1008,18 @@ public abstract class UpdateBy {
 
             // continue
             onCleanupComplete.run();
+        }
+
+        /**
+         * Record the performance from an initial operation into the current nugget.
+         */
+        void recordPerformance() {
+            Assert.assertion(initialStep, "Must be on an initial step!");
+            final BasePerformanceEntry accumulated = jobScheduler.getAccumulatedPerformance();
+            if (accumulated == null) {
+                return;
+            }
+            QueryPerformanceRecorder.getInstance().getEnclosingNugget().accumulate(accumulated);
         }
 
         /**
@@ -939,12 +1038,15 @@ public abstract class UpdateBy {
             downstream.modifiedColumnSet = result().getModifiedColumnSetForUpdates();
             downstream.modifiedColumnSet.clear();
 
-            WritableRowSet modifiedRowSet = upstream.modified().copy();
-            downstream.modified = modifiedRowSet;
-
             if (upstream.modified().isNonempty()) {
                 mcsTransformer().transform(upstream.modifiedColumnSet(), downstream.modifiedColumnSet);
             }
+
+            // The dirty buckets are visited in an order unrelated to their keys, so the upstream modifications and
+            // every dirty window's affected rows are merged in one pass. The list holds borrowed references to row
+            // sets the window contexts already own, and only dirty windows contribute, so it is not presized.
+            final List<RowSet> modifiedRowSets = new ArrayList<>();
+            modifiedRowSets.add(upstream.modified());
 
             for (UpdateByBucketHelper bucket : dirtyBuckets) {
                 // retrieve the modified row and column sets from the windows
@@ -954,7 +1056,7 @@ public abstract class UpdateBy {
 
                     if (win.isWindowBucketDirty(winCtx)) {
                         // add the window modified rows to this set
-                        modifiedRowSet.insert(win.getAffectedRows(winCtx));
+                        modifiedRowSets.add(win.getAffectedRows(winCtx));
                         // add the modified output column sets to the downstream set
                         for (int winOpIdx : win.getDirtyOperators(winCtx)) {
                             // these were created directly from the result output columns so no transformer needed
@@ -964,6 +1066,8 @@ public abstract class UpdateBy {
                 }
 
             }
+            final WritableRowSet modifiedRowSet = RowSetFactory.union(modifiedRowSets);
+            downstream.modified = modifiedRowSet;
             // should not include upstream adds as modifies
             modifiedRowSet.remove(downstream.added);
 
@@ -1034,8 +1138,10 @@ public abstract class UpdateBy {
                 AsyncClientErrorNotifier.reportError(error);
             }
         } catch (IOException e) {
-            throw new UncheckedTableException(
+            final UncheckedTableException uncheckedTableException = new UncheckedTableException(
                     "Exception while delivering async client error notification for " + sourceEntry, error);
+            uncheckedTableException.addSuppressed(e);
+            throw uncheckedTableException;
         }
     }
 
@@ -1221,7 +1327,8 @@ public abstract class UpdateBy {
             final Set<String> opResultColumnSet = new HashSet<>();
 
             final ArrayList<String> inputColumnList = new ArrayList<>();
-            final TObjectIntHashMap<String> inputColumnToSlotMap = new TObjectIntHashMap<>();
+            final Object2IntMap<String> inputColumnToSlotMap = new Object2IntOpenHashMap<>();
+            inputColumnToSlotMap.defaultReturnValue(-1);
 
             final UpdateByWindow[] windowArr = windowSpecs.stream().map(clauseList -> {
                 final UpdateByOperator[] windowOps =
@@ -1259,8 +1366,8 @@ public abstract class UpdateBy {
 
                     for (int colIdx = 0; colIdx < inputColumnNames.length; colIdx++) {
                         final String name = inputColumnNames[colIdx];
-                        final int maybeExistingSlot = inputColumnToSlotMap.get(name);
-                        if (maybeExistingSlot == inputColumnToSlotMap.getNoEntryValue()) {
+                        final int maybeExistingSlot = inputColumnToSlotMap.getInt(name);
+                        if (maybeExistingSlot == inputColumnToSlotMap.defaultReturnValue()) {
                             // create a new input source
                             final int srcIdx = inputColumnList.size();
                             inputColumnList.add(name);
@@ -1328,6 +1435,11 @@ public abstract class UpdateBy {
                     description,
                     localWindowArr);
         }
+
+        @InternalUseOnly
+        public List<String> getPreservedColumnNames() {
+            return List.of(preservedColumnNames);
+        }
     }
 
     public static Table updateBy(@NotNull final QueryTable source,
@@ -1357,6 +1469,21 @@ public abstract class UpdateBy {
                 source.getDefinition(),
                 "OperatorCollection TableDef",
                 "Source TableDef");
+
+        // Verify the timestamp column is a supported data type (already long or can be reinterpreted as long)
+        if (operatorCollection.timestampColumnName != null) {
+            final ColumnSource<?> timestampSource = source.getColumnSource(operatorCollection.timestampColumnName);
+            final Class<?> timestampType = timestampSource.getType();
+            if (timestampType != long.class && timestampType != Long.class) {
+                // Can we reinterpret the column as a long
+                final ColumnSource<?> reinterpreted = ReinterpretUtils.maybeConvertToPrimitive(timestampSource);
+                final Class<?> reinterpretedType = reinterpreted.getType();
+                if (reinterpretedType != long.class && reinterpretedType != Long.class) {
+                    throw new IllegalArgumentException("Unsupported timestamp column type " + timestampType +
+                            " for column '" + operatorCollection.timestampColumnName + "'");
+                }
+            }
+        }
 
         // Create the rowRedirection (if instructed by the user)
         final RowRedirection rowRedirection;
@@ -1390,7 +1517,7 @@ public abstract class UpdateBy {
                 .map(colName -> ReinterpretUtils.maybeConvertToPrimitive(source.getColumnSource(colName)))
                 .toArray(ColumnSource[]::new);
 
-        final Map<String, ColumnSource<?>> resultSources = new LinkedHashMap<>(source.getColumnSourceMap());
+        final LinkedHashMap<String, ColumnSource<?>> resultSources = new LinkedHashMap<>(source.getColumnSourceMap());
 
         final Map<String, ColumnSource<?>> unorderedResultSources = new HashMap<>();
         // We have the source table and the row redirection; we can initialize the operators and collect the output

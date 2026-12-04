@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.extensions.barrage.table;
 
@@ -20,6 +20,7 @@ import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.table.ModifiedColumnSet;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableUpdate;
+import io.deephaven.engine.table.TableUpdateListener;
 import io.deephaven.engine.table.WritableColumnSource;
 import io.deephaven.engine.table.impl.FlattenOperation;
 import io.deephaven.engine.table.impl.TableUpdateImpl;
@@ -29,6 +30,8 @@ import io.deephaven.engine.table.impl.util.WritableRowRedirection;
 import io.deephaven.engine.updategraph.NotificationQueue;
 import io.deephaven.engine.updategraph.UpdateSourceRegistrar;
 import io.deephaven.io.log.LogLevel;
+import io.deephaven.util.SafeCloseable;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayDeque;
@@ -56,7 +59,17 @@ public class BarrageRedirectedTable extends BarrageTable {
      */
     protected final boolean isFullSubscription;
 
-    protected BarrageRedirectedTable(final UpdateSourceRegistrar registrar,
+    /**
+     * Whether the server has yet to acknowledge this full subscription. The server may grow the client's viewport
+     * toward the entire table over several update graph cycles. Nothing is published until the subscription is
+     * complete. {@link #addUpdateListener} rejects a listener until then, because it would never be told about the rows
+     * delivered in the meantime.
+     */
+    private volatile boolean incomplete;
+
+    protected BarrageRedirectedTable(
+            @Nullable final String channelName,
+            final UpdateSourceRegistrar registrar,
             final NotificationQueue notificationQueue,
             @Nullable final ScheduledExecutorService executorService,
             final LinkedHashMap<String, ColumnSource<?>> columns,
@@ -66,11 +79,43 @@ public class BarrageRedirectedTable extends BarrageTable {
             final boolean isFlat,
             final boolean isFullSubscription,
             @Nullable final ViewportChangedCallback vpCallback) {
-        super(registrar, notificationQueue, executorService, columns, writableSources, attributes, vpCallback);
+        super(channelName, registrar, notificationQueue, executorService, columns, writableSources, attributes,
+                vpCallback);
         this.rowRedirection = rowRedirection;
         this.isFullSubscription = isFullSubscription;
         if (!isFullSubscription || isFlat) {
             setFlat();
+        }
+    }
+
+    @Override
+    public void addSourceToRegistrar() {
+        super.addSourceToRegistrar();
+        // Only a refreshing table notifies listeners, so only a refreshing table has anything to withhold.
+        incomplete = isFullSubscription;
+    }
+
+    @Override
+    public void addUpdateListener(@NotNull final TableUpdateListener listener) {
+        checkNotIncomplete();
+        super.addUpdateListener(listener);
+    }
+
+    @Override
+    public boolean addUpdateListener(
+            @NotNull final TableUpdateListener listener, final long requiredLastNotificationStep) {
+        checkNotIncomplete();
+        return super.addUpdateListener(listener, requiredLastNotificationStep);
+    }
+
+    /**
+     * @throws IllegalStateException if this table is still {@link #incomplete}, and therefore publishes no updates for
+     *         the rows it is being given
+     */
+    private void checkNotIncomplete() {
+        if (incomplete) {
+            throw new IllegalStateException("Can not listen to incomplete table " + getDescription()
+                    + "; the server has not yet acknowledged this full subscription");
         }
     }
 
@@ -83,7 +128,7 @@ public class BarrageRedirectedTable extends BarrageTable {
             final WritableRowSet mods = RowSetFactory.empty();
             for (int ci = 0; ci < update.modColumnData.length; ++ci) {
                 final RowSet rowsModified = update.modColumnData[ci].rowsModified;
-                if (rowsModified.isNonempty()) {
+                if (rowsModified.isNonempty() && isSubscribedColumn(ci)) {
                     mods.insert(rowsModified);
                     modifiedColumnSet.setColumnWithIndex(ci);
                 }
@@ -145,10 +190,12 @@ public class BarrageRedirectedTable extends BarrageTable {
             }
             currentRowSet.insert(update.rowsAdded);
 
+            // a server may send modified rows for columns this table is not subscribed to; they are ignored
             final WritableRowSet totalMods = RowSetFactory.empty();
             for (int i = 0; i < update.modColumnData.length; ++i) {
-                final BarrageMessage.ModColumnData column = update.modColumnData[i];
-                totalMods.insert(column.rowsModified);
+                if (isSubscribedColumn(i)) {
+                    totalMods.insert(update.modColumnData[i].rowsModified);
+                }
             }
 
             if (update.rowsIncluded.isNonempty()) {
@@ -159,9 +206,7 @@ public class BarrageRedirectedTable extends BarrageTable {
                     // ensure the data sources have at least the incoming capacity. The sources can auto-resize but
                     // we know the initial snapshot size and can resize immediately
                     capacity = update.rowsIncluded.size();
-                    for (final WritableColumnSource<?> source : destSources) {
-                        source.ensureCapacity(capacity);
-                    }
+                    ensureSourceCapacity();
                     freeset.insertRange(0, capacity - 1);
                 }
 
@@ -215,7 +260,7 @@ public class BarrageRedirectedTable extends BarrageTable {
             modifiedColumnSet.clear();
             for (int ii = 0; ii < update.modColumnData.length; ++ii) {
                 final BarrageMessage.ModColumnData column = update.modColumnData[ii];
-                if (column.rowsModified.isEmpty()) {
+                if (column.rowsModified.isEmpty() || !isSubscribedColumn(ii)) {
                     continue;
                 }
 
@@ -258,18 +303,24 @@ public class BarrageRedirectedTable extends BarrageTable {
                 }
             }
 
-            if (update.isSnapshot && !mightBeInitialSnapshot) {
-                // This applies to viewport or subscribed column changes; after the first snapshot later snapshots can't
-                // change the RowSet. In this case, we apply the data from the snapshot to local column sources but
-                // otherwise cannot communicate this change to listeners.
-                return coalescer;
+            // Only totalMods is a new RowSet, clean it up.
+            try (final RowSet ignored = totalMods) {
+                if (incomplete) {
+                    // there is nothing to publish while this table is incomplete
+                    return coalescer;
+                }
+
+                final TableUpdate downstream = new TableUpdateImpl(
+                        update.rowsAdded, update.rowsRemoved, totalMods, updateShiftData, modifiedColumnSet);
+
+                if (downstream.empty()) {
+                    return coalescer;
+                }
+
+                return (coalescer == null)
+                        ? new UpdateCoalescer(currRowsFromPrev, downstream)
+                        : coalescer.update(downstream);
             }
-
-            final TableUpdate downstream = new TableUpdateImpl(
-                    update.rowsAdded, update.rowsRemoved, totalMods, updateShiftData, modifiedColumnSet);
-
-            return (coalescer == null) ? new UpdateCoalescer(currRowsFromPrev, downstream)
-                    : coalescer.update(downstream);
         }
     }
 
@@ -294,9 +345,7 @@ public class BarrageRedirectedTable extends BarrageTable {
         }
 
         if (needsResizing) {
-            for (final WritableColumnSource<?> source : destSources) {
-                source.ensureCapacity(capacity);
-            }
+            ensureSourceCapacity();
         }
 
         final RowSet result = freeset.subSetByPositionRange(0, size);
@@ -334,16 +383,43 @@ public class BarrageRedirectedTable extends BarrageTable {
         }
     }
 
+    @Override
     protected TableUpdate applyUpdates(ArrayDeque<BarrageMessage> localPendingUpdates) {
-        UpdateCoalescer coalescer = null;
-        for (final BarrageMessage update : localPendingUpdates) {
-            final long startTm = System.nanoTime();
-            coalescer = processUpdate(update, coalescer);
-            update.close();
-            recordMetric(stats -> stats.processUpdate, System.nanoTime() - startTm);
-        }
+        // Note that `incomplete` is not cleared until every message in this batch has been applied, so that a batch
+        // spanning the acknowledgement publishes nothing rather than publishing only its tail.
+        final boolean wasIncomplete = incomplete;
 
-        return coalescer != null ? coalescer.coalesce() : null;
+        UpdateCoalescer coalescer = null;
+        boolean acknowledged = false;
+        try {
+            for (final BarrageMessage update : localPendingUpdates) {
+                final long startTm = System.nanoTime();
+                // A snapshot carrying no viewport is how the server acknowledges that a full subscription is
+                // satisfied.
+                acknowledged |= update.isSnapshot && update.snapshotRowSet == null;
+                coalescer = processUpdate(update, coalescer);
+                update.close();
+                recordMetric(stats -> stats.processUpdate, System.nanoTime() - startTm);
+            }
+
+            if (!wasIncomplete) {
+                return coalescer != null ? coalescer.coalesce() : null;
+            }
+
+            if (acknowledged) {
+                // This table is complete, and therefore live from here on, so it must begin tracking previous values.
+                // Its contents are the initial state for any listener that attaches now; there is no update to
+                // publish.
+                incomplete = false;
+                maybeEnablePrevTracking();
+            }
+            return null;
+        } finally {
+            // A batch that publishes nothing abandons the coalescer, which is where its row sets would otherwise be
+            // lost; after a coalesce this releases only what the coalescer kept for itself.
+            try (final SafeCloseable ignored = coalescer) {
+            }
+        }
     }
 
     @Override

@@ -1,31 +1,40 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.iceberg.util;
 
+import io.deephaven.api.ColumnName;
+import io.deephaven.api.SortColumn;
 import io.deephaven.base.Pair;
 import io.deephaven.base.verify.Require;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.context.QueryScope;
 import io.deephaven.engine.context.StandaloneQueryScope;
+import io.deephaven.engine.liveness.LivenessScopeStack;
 import io.deephaven.engine.table.ColumnDefinition;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableDefinition;
 import io.deephaven.engine.table.impl.locations.TableDataException;
+import io.deephaven.iceberg.base.IcebergUtils;
+import io.deephaven.iceberg.internal.DataInstructionsProviderLoader;
 import io.deephaven.parquet.table.CompletedParquetWrite;
 import io.deephaven.parquet.table.ParquetInstructions;
 import io.deephaven.parquet.table.ParquetTools;
-import io.deephaven.iceberg.util.SchemaProviderInternal.SchemaProviderImpl;
 import io.deephaven.util.SafeCloseable;
+import io.deephaven.util.channel.SeekableChannelsProvider;
 import org.apache.iceberg.AppendFiles;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.HasTableOperations;
+import org.apache.iceberg.NullOrder;
 import org.apache.iceberg.PartitionData;
 import org.apache.iceberg.PartitionField;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.SortDirection;
+import org.apache.iceberg.SortField;
+import org.apache.iceberg.SortOrder;
 import org.apache.iceberg.TableMetadata;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.Transaction;
@@ -34,10 +43,12 @@ import org.apache.iceberg.io.OutputFileFactory;
 import org.apache.iceberg.mapping.MappedField;
 import org.apache.iceberg.mapping.NameMapping;
 import org.apache.iceberg.mapping.NameMappingParser;
+import org.apache.iceberg.transforms.Transform;
 import org.apache.iceberg.types.Conversions;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -46,9 +57,11 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Random;
 
-import static io.deephaven.iceberg.base.IcebergUtils.convertToIcebergType;
+import static io.deephaven.iceberg.base.IcebergUtils.deephavenNullOrderMatchesIceberg;
+import static io.deephaven.iceberg.base.IcebergUtils.deephavenOrderMatchesIceberg;
 import static io.deephaven.iceberg.base.IcebergUtils.verifyPartitioningColumns;
 import static io.deephaven.iceberg.base.IcebergUtils.verifyRequiredFields;
 
@@ -57,6 +70,12 @@ import static io.deephaven.iceberg.base.IcebergUtils.verifyRequiredFields;
  * with a single {@link IcebergTableAdapter} and can be used to write multiple Deephaven tables to this Iceberg table.
  */
 public class IcebergTableWriter {
+
+    /**
+     * The columns to sort the tables by before writing them, and the sort order to write down for the data files.
+     */
+    private record SortSpec(List<SortColumn> sortColumns, SortOrder sortOrderToWrite) {
+    }
 
     /**
      * The options used to configure the behavior of this writer instance.
@@ -70,7 +89,7 @@ public class IcebergTableWriter {
 
     /**
      * Store the partition spec of the Iceberg table at the time of creation of this writer instance and use it for all
-     * writes, so that even if the table spec, the writer will still work.
+     * writes, so that even if the table spec changes, the writer will still work.
      */
     private final PartitionSpec tableSpec;
 
@@ -93,6 +112,9 @@ public class IcebergTableWriter {
 
     /**
      * Mapping from Iceberg field IDs to Deephaven column names, populated inside the parquet file.
+     * <p>
+     * Use this map instead of the {@link TableWriterOptions#fieldIdToColumnName()} map after initialization to ensure
+     * that all columns in the table definition are accounted for.
      */
     private final Map<Integer, String> fieldIdToColumnName;
 
@@ -102,14 +124,44 @@ public class IcebergTableWriter {
     private final OutputFileFactory outputFileFactory;
 
     /**
+     * The sort order to write down for new data files.
+     */
+    private final SortOrder sortOrderToWrite;
+
+    /**
+     * The names of columns on which the tables will be sorted before writing to Iceberg.
+     */
+    private final Collection<SortColumn> sortColumnNames;
+
+    /**
+     * The special instructions to use for writing the Iceberg data files (might be S3Instructions or other cloud
+     * provider-specific instructions).
+     */
+    private final Object specialInstructions;
+
+    /**
+     * The provider for creating channels to write data.
+     */
+    private final SeekableChannelsProvider channelsProvider;
+
+    /**
      * Characters to be used for generating random variable names of length {@link #VARIABLE_NAME_LENGTH}.
      */
     private static final String CHARACTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
     private static final int VARIABLE_NAME_LENGTH = 6;
 
+    /**
+     * Create a new Iceberg table writer instance.
+     *
+     * @param tableWriterOptions The options to configure the behavior of this writer instance.
+     * @param tableAdapter The Iceberg table adapter corresponding to the Iceberg table to write to.
+     * @param dataInstructionsProvider The provider for special instructions, to be used if special instructions not
+     *        provided in the {@code tableWriterOptions}.
+     */
     IcebergTableWriter(
             final TableWriterOptions tableWriterOptions,
-            final IcebergTableAdapter tableAdapter) {
+            final IcebergTableAdapter tableAdapter,
+            final DataInstructionsProviderLoader dataInstructionsProvider) {
         this.tableWriterOptions = verifyWriterOptions(tableWriterOptions);
         this.table = tableAdapter.icebergTable();
 
@@ -120,7 +172,7 @@ public class IcebergTableWriter {
         verifyRequiredFields(table.schema(), tableDefinition);
         verifyPartitioningColumns(tableSpec, tableDefinition);
 
-        this.userSchema = ((SchemaProviderImpl) tableWriterOptions.schemaProvider()).getSchema(table);
+        this.userSchema = SchemaProviderInternal.of(tableWriterOptions.schemaProvider(), table);
         verifyFieldIdsInSchema(tableWriterOptions.fieldIdToColumnName().keySet(), userSchema);
 
         // Create a copy of the fieldIdToColumnName map since we might need to add new entries for columns which are not
@@ -131,6 +183,16 @@ public class IcebergTableWriter {
         outputFileFactory = OutputFileFactory.builderFor(table, 0, 0)
                 .format(FileFormat.PARQUET)
                 .build();
+
+        final SortSpec sortSpec = computeSortSpec(
+                (SortOrderProviderInternal.SortOrderProviderImpl) tableWriterOptions.sortOrderProvider());
+        sortColumnNames = sortSpec.sortColumns();
+        sortOrderToWrite = sortSpec.sortOrderToWrite();
+
+        final String uriScheme = tableAdapter.locationUri().getScheme();
+        this.specialInstructions = tableWriterOptions.dataInstructions()
+                .orElseGet(() -> dataInstructionsProvider.load(uriScheme));
+        this.channelsProvider = tableAdapter.seekableChannelsProvider(specialInstructions);
     }
 
     private static TableParquetWriterOptions verifyWriterOptions(
@@ -218,14 +280,8 @@ public class IcebergTableWriter {
                 throw new IllegalArgumentException("Column " + columnName + " not found in the schema or " +
                         "the name mapping for the table");
             }
-            final Type expectedIcebergType = nestedField.type();
-            final Class<?> dhType = columnDefinition.getDataType();
-            final Type convertedIcebergType = convertToIcebergType(dhType);
-            if (!expectedIcebergType.equals(convertedIcebergType)) {
-                throw new IllegalArgumentException("Column " + columnName + " has type " + dhType + " in table " +
-                        "definition but type " + expectedIcebergType + " in Iceberg schema");
-            }
 
+            verifyCompatible(nestedField, columnDefinition);
             fieldIdToColumnName.put(fieldId, columnName);
         }
     }
@@ -261,7 +317,130 @@ public class IcebergTableWriter {
     }
 
     /**
-     * Append the provided Deephaven {@link IcebergWriteInstructions#tables()} as new partitions to the existing Iceberg
+     * Compute the columns to sort the tables by before writing them, and the sort order to write down for the data
+     * files.
+     * <p>
+     * Deephaven sorts the tables with its own comparisons, but other engines expect a data file's sort order to be
+     * consistent with the Iceberg specification's. So the provider's sort order to write is written down only if the
+     * tables are sorted and {@link #canDeclareSortOrder(SortOrder)} finds that the two orderings agree for every field
+     * of that sort order. Otherwise the data files declare {@link SortOrder#unsorted()}. Strings and floating point
+     * values are where the orderings disagree, as
+     * {@link IcebergUtils#deephavenOrderMatchesIceberg(SortDirection, NullOrder, Class, Type)} describes.
+     */
+    private SortSpec computeSortSpec(@NotNull final SortOrderProviderInternal.SortOrderProviderImpl sortOrderProvider) {
+        final List<SortColumn> sortColumns =
+                computeSortColumns(sortOrderProvider.getSortOrderToUse(table), sortOrderProvider.failOnUnmapped());
+        // Computed even when not written down, since the provider checks the sort order to write against the table's
+        // sort orders
+        final SortOrder sortOrderToWrite = sortOrderProvider.getSortOrderToWrite(table);
+        if (sortColumns.isEmpty() || !canDeclareSortOrder(sortOrderToWrite)) {
+            return new SortSpec(sortColumns, SortOrder.unsorted());
+        }
+        return new SortSpec(sortColumns, sortOrderToWrite);
+    }
+
+    /**
+     * Whether data files can declare {@code sortOrder}, given tables sorted by a sort order that
+     * {@link SortOrder#satisfies(SortOrder) satisfies} {@code sortOrder}. Each field of {@code sortOrder} must:
+     * <ul>
+     * <li>be on a column that Deephaven orders, nulls included, as the Iceberg specification orders the field, per
+     * {@link IcebergUtils#deephavenOrderMatchesIceberg(SortDirection, NullOrder, Class, Type)}, and</li>
+     * <li>use the identity transform, except that the last field may use any order preserving transform, such as
+     * {@code day}. Deephaven sorts by column values rather than transformed values, so tables sorted by {@code ts} are
+     * sorted by {@code day(ts)}, but within a day are not sorted by any later field.</li>
+     * </ul>
+     */
+    private boolean canDeclareSortOrder(@NotNull final SortOrder sortOrder) {
+        final List<SortField> sortFields = sortOrder.fields();
+        for (int fi = 0; fi < sortFields.size(); ++fi) {
+            final SortField sortField = sortFields.get(fi);
+            final Transform<?, ?> transform = sortField.transform();
+            if (!transform.isIdentity() && (fi < sortFields.size() - 1 || !transform.preservesOrder())) {
+                return false;
+            }
+            final String columnName = fieldIdToColumnName.get(sortField.sourceId());
+            final ColumnDefinition<?> columnDefinition =
+                    columnName == null ? null : tableDefinition.getColumn(columnName);
+            final Type icebergType = userSchema.findType(sortField.sourceId());
+            if (columnDefinition == null || icebergType == null
+                    || !deephavenOrderMatchesIceberg(sortField.direction(), sortField.nullOrder(),
+                            columnDefinition.getDataType(), icebergType)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private List<SortColumn> computeSortColumns(@NotNull final SortOrder sortOrder, final boolean failOnUnmapped) {
+        if (sortOrder.isUnsorted()) {
+            return List.of();
+        }
+        final List<SortField> sortFields = sortOrder.fields();
+        final List<SortColumn> sortColumns = new ArrayList<>(sortFields.size());
+        for (final SortField sortField : sortOrder.fields()) {
+            if (!deephavenNullOrderMatchesIceberg(sortField.direction(), sortField.nullOrder())) {
+                if (failOnUnmapped) {
+                    throw new IllegalArgumentException(
+                            "Cannot apply sort order " + sortOrder + " since Deephaven currently only supports " +
+                                    "sorting by {ASC, NULLS FIRST} or {DESC, NULLS LAST}");
+                }
+                return List.of();
+            }
+            final boolean ascending = sortField.direction() == SortDirection.ASC;
+            final int fieldId = sortField.sourceId();
+            final String columnName = fieldIdToColumnName.get(fieldId);
+            if (columnName == null) {
+                if (failOnUnmapped) {
+                    throw new IllegalArgumentException("Cannot apply sort order " + sortOrder + " since column " +
+                            "corresponding to field ID " + fieldId + " not found in schema");
+                }
+                return List.of();
+            }
+            final SortColumn sortColumn =
+                    ascending ? SortColumn.asc(ColumnName.of(columnName)) : SortColumn.desc(ColumnName.of(columnName));
+            sortColumns.add(sortColumn);
+        }
+        return sortColumns;
+    }
+
+    /**
+     * Verify that Deephaven column with provided definition is compatible for writing to the Iceberg column with the
+     * provided schema.
+     */
+    private static void verifyCompatible(
+            @NotNull final Types.NestedField icebergField,
+            @NotNull final ColumnDefinition<?> columnDefinition) {
+        final Type expectedIcebergType = icebergField.type();
+        final String dhColumnName = columnDefinition.getName();
+        final io.deephaven.qst.type.Type<?> dhType =
+                io.deephaven.qst.type.Type.find(columnDefinition.getDataType(), columnDefinition.getComponentType());
+        // We can use field ID 0 since we are not using it for anything else, just for type inference and verification
+        final io.deephaven.qst.type.Type.Visitor<org.apache.iceberg.types.Type> inferenceVisitor =
+                new TypeInference.BestIcebergType(() -> 1);
+        final org.apache.iceberg.types.Type inferredIcebergType =
+                TypeInference.of(dhType, inferenceVisitor).orElse(null);
+        if (inferredIcebergType == null) {
+            throw new Resolver.MappingException(
+                    String.format("Unable to infer the best Iceberg type for Deephaven column %s of type `%s`",
+                            dhColumnName, dhType));
+        }
+        if (inferredIcebergType.isPrimitiveType()) {
+            if (!expectedIcebergType.equals(inferredIcebergType)) {
+                throw new IllegalArgumentException("Column " + dhColumnName + " has type `" + dhType + "` in table " +
+                        "definition, which is inferred as `" + inferredIcebergType + "` but has type `" +
+                        expectedIcebergType + "` in Iceberg schema");
+            }
+        } else if (!expectedIcebergType.isListType() ||
+                !expectedIcebergType.asListType().elementType()
+                        .equals(inferredIcebergType.asListType().elementType())) {
+            throw new IllegalArgumentException("Column " + dhColumnName + " has type `" + dhType + "` in table " +
+                    "definition, which is inferred as `" + inferredIcebergType + "` but has type `" +
+                    expectedIcebergType + "` in Iceberg schema");
+        }
+    }
+
+    /**
+     * Append the provided Deephaven {@link IcebergWriteInstructions#tables()} as new data files to the existing Iceberg
      * table in a single snapshot. This method will not perform any compatibility checks between the existing schema and
      * the provided Deephaven tables.
      *
@@ -281,7 +460,7 @@ public class IcebergTableWriter {
      * @param writeInstructions The instructions for customizations while writing.
      */
     public List<DataFile> writeDataFiles(@NotNull final IcebergWriteInstructions writeInstructions) {
-        verifyCompatible(writeInstructions.tables(), nonPartitioningTableDefinition);
+        verifyDefinitionCompatible(writeInstructions.tables(), nonPartitioningTableDefinition);
         final List<String> partitionPaths = writeInstructions.partitionPaths();
         verifyPartitionPaths(tableSpec, partitionPaths);
         final List<PartitionData> partitionData;
@@ -293,15 +472,15 @@ public class IcebergTableWriter {
             final Pair<List<PartitionData>, List<String[]>> ret = partitionDataFromPaths(tableSpec, partitionPaths);
             partitionData = ret.getFirst();
             final List<String[]> dhTableUpdateStrings = ret.getSecond();
-            parquetFileInfo = writeParquet(partitionData, dhTableUpdateStrings, writeInstructions);
+            parquetFileInfo = writeTables(partitionData, dhTableUpdateStrings, writeInstructions);
         }
         return dataFilesFromParquet(parquetFileInfo, partitionData);
     }
 
     /**
-     * Verify that all the tables are compatible with the provided table definition.
+     * Verify that all the Deephaven tables are compatible with the provided table definition.
      */
-    private static void verifyCompatible(
+    private static void verifyDefinitionCompatible(
             @NotNull final Iterable<Table> tables,
             @NotNull final TableDefinition expectedDefinition) {
         for (final Table table : tables) {
@@ -348,13 +527,14 @@ public class IcebergTableWriter {
         final QueryScope queryScope = ExecutionContext.getContext().getQueryScope();
         for (final String partitionPath : partitionPaths) {
             final String[] dhTableUpdateString = new String[numPartitioningFields];
+            final PartitionData partitionData = new PartitionData(partitionSpec.partitionType());
             try {
                 final String[] partitions = partitionPath.split("/", -1);
                 if (partitions.length != numPartitioningFields) {
                     throw new IllegalArgumentException("Expecting " + numPartitioningFields + " number of fields, " +
                             "found " + partitions.length);
                 }
-                final PartitionData partitionData = new PartitionData(partitionSpec.partitionType());
+
                 for (int colIdx = 0; colIdx < partitions.length; colIdx += 1) {
                     final String[] parts = partitions[colIdx].split("=", 2);
                     if (parts.length != 2) {
@@ -367,14 +547,14 @@ public class IcebergTableWriter {
                     }
                     final Type type = partitionData.getType(colIdx);
                     dhTableUpdateString[colIdx] = getTableUpdateString(field.name(), type, parts[1], queryScope);
-                    partitionData.set(colIdx, Conversions.fromPartitionString(partitionData.getType(colIdx), parts[1]));
+                    partitionData.set(colIdx, Conversions.fromPartitionString(type, parts[1]));
                 }
             } catch (final Exception e) {
                 throw new IllegalArgumentException("Failed to parse partition path: " + partitionPath + " using" +
                         " partition spec " + partitionSpec + ", check cause for more details ", e);
             }
             dhTableUpdateStringList.add(dhTableUpdateString);
-            partitionDataList.add(DataFiles.data(partitionSpec, partitionPath));
+            partitionDataList.add(partitionData);
         }
         return new Pair<>(partitionDataList, dhTableUpdateStringList);
     }
@@ -438,8 +618,18 @@ public class IcebergTableWriter {
         return stringBuilder.toString();
     }
 
+    /**
+     * Write the provided Deephaven tables to parquet files and return a list of {@link CompletedParquetWrite} objects
+     * for each table written.
+     *
+     * @param partitionDataList The list of {@link PartitionData} objects for each table, empty if the table is not
+     *        partitioned.
+     * @param dhTableUpdateStrings The list of update strings to be applied using {@link Table#updateView}, empty if the
+     *        table is not partitioned.
+     * @param writeInstructions The instructions for customizations while writing.
+     */
     @NotNull
-    private List<CompletedParquetWrite> writeParquet(
+    private List<CompletedParquetWrite> writeTables(
             @NotNull final List<PartitionData> partitionDataList,
             @NotNull final List<String[]> dhTableUpdateStrings,
             @NotNull final IcebergWriteInstructions writeInstructions) {
@@ -459,26 +649,63 @@ public class IcebergTableWriter {
         final List<CompletedParquetWrite> parquetFilesWritten = new ArrayList<>(dhTables.size());
         final ParquetInstructions.OnWriteCompleted onWriteCompleted = parquetFilesWritten::add;
         final ParquetInstructions parquetInstructions = tableWriterOptions.toParquetInstructions(
-                onWriteCompleted, tableDefinition, fieldIdToColumnName);
+                onWriteCompleted, tableDefinition, fieldIdToColumnName, specialInstructions, channelsProvider);
 
         // Write the data to parquet files
-        for (int idx = 0; idx < dhTables.size(); idx++) {
-            Table dhTable = dhTables.get(idx);
-            if (dhTable.numColumns() == 0) {
-                // Skip writing empty tables with no columns
-                continue;
-            }
-            final String newDataLocation;
+        final int numTables = dhTables.size();
+        for (int idx = 0; idx < numTables; idx++) {
+            final Table dhTable = dhTables.get(idx);
+            final PartitionData partitionData;
+            final String[] dhTableUpdateString;
             if (isPartitioned) {
-                newDataLocation = getDataLocation(partitionDataList.get(idx));
-                dhTable = dhTable.updateView(dhTableUpdateStrings.get(idx));
+                partitionData = partitionDataList.get(idx);
+                dhTableUpdateString = dhTableUpdateStrings.get(idx);
+            } else {
+                partitionData = null;
+                dhTableUpdateString = null;
+            }
+            writeTable(dhTable, isPartitioned, partitionData, dhTableUpdateString, parquetInstructions);
+        }
+        return parquetFilesWritten;
+    }
+
+    /**
+     * Write the provided Deephaven table to a parquet file.
+     *
+     * @param dhTable The Deephaven table to write.
+     * @param isPartitioned Whether the iceberg table is partitioned.
+     * @param partitionData The partition data for the table, null if the iceberg table is not partitioned.
+     * @param dhTableUpdateString The update string to apply to the table, null if the iceberg table is not partitioned.
+     * @param parquetInstructions The instructions for customizations while writing parquet.
+     */
+    private void writeTable(
+            @NotNull final Table dhTable,
+            final boolean isPartitioned,
+            @Nullable final PartitionData partitionData,
+            @Nullable final String[] dhTableUpdateString,
+            @NotNull final ParquetInstructions parquetInstructions) {
+        if (dhTable.numColumns() == 0) {
+            // Skip writing empty tables with no columns
+            return;
+        }
+        try (final SafeCloseable ignored = LivenessScopeStack.open()) {
+            final String newDataLocation;
+            Table dhTableToWrite = dhTable;
+            if (isPartitioned) {
+                newDataLocation = IcebergUtils
+                        .maybeResolveRelativePath(getDataLocation(Objects.requireNonNull(partitionData)), table.io());
+                dhTableToWrite = dhTableToWrite.updateView(Objects.requireNonNull(dhTableUpdateString));
             } else {
                 newDataLocation = getDataLocation();
             }
-            // TODO (deephaven-core#6343): Set writeDefault() values for required columns that not present in the table
-            ParquetTools.writeTable(dhTable, newDataLocation, parquetInstructions);
+
+            if (!sortColumnNames.isEmpty()) {
+                dhTableToWrite = dhTableToWrite.sort(sortColumnNames);
+            }
+
+            // TODO (deephaven-core#6343): Set writeDefault() values for required columns that are not present in table
+            ParquetTools.writeTable(dhTableToWrite, newDataLocation, parquetInstructions);
         }
-        return parquetFilesWritten;
     }
 
     /**
@@ -500,8 +727,7 @@ public class IcebergTableWriter {
     /**
      * Commit the changes to the Iceberg table by creating a snapshot.
      */
-    private void commit(
-            @NotNull final Iterable<DataFile> dataFiles) {
+    private void commit(@NotNull final Iterable<DataFile> dataFiles) {
         final Transaction icebergTransaction = table.newTransaction();
 
         // Append the new data files to the table
@@ -528,7 +754,8 @@ public class IcebergTableWriter {
                     .withPath(completedWrite.destination().toString())
                     .withFormat(FileFormat.PARQUET)
                     .withRecordCount(completedWrite.numRows())
-                    .withFileSizeInBytes(completedWrite.numBytes());
+                    .withFileSizeInBytes(completedWrite.numBytes())
+                    .withSortOrder(sortOrderToWrite);
             if (partitionSpec.isPartitioned()) {
                 dataFileBuilder.withPartition(partitionDataList.get(idx));
             }

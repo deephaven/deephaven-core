@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.perf;
 
@@ -130,6 +130,27 @@ public interface QueryPerformanceRecorder {
     }
 
     /**
+     * Attempt to compute and set the thread local callsite so that invocations of {@link #getCallerLine()} will not
+     * spend time trying to recompute.
+     *
+     * @return a SafeCloseable (or null) that should be invoked to restore the callsite.
+     */
+    static SafeCloseable setCallsiteWithCloseable() {
+        return QueryPerformanceRecorderState.setCallSiteWithCloseable();
+    }
+
+    /**
+     * Attempt to compute and set the thread local callsite so that invocations of {@link #getCallerLine()} will not
+     * spend time trying to recompute.
+     *
+     * @param callsite The call site to use.
+     * @return a SafeCloseable (or null) that should be invoked to restore the callsite.
+     */
+    static SafeCloseable setCallsiteWithCloseable(final String callsite) {
+        return QueryPerformanceRecorderState.setCallSiteWithCloseable(callsite);
+    }
+
+    /**
      * Clear any previously set callsite. See {@link #setCallsite(String)}
      */
     static void clearCallsite() {
@@ -226,9 +247,14 @@ public interface QueryPerformanceRecorder {
      * <p>
      * A query is {@link QueryState#RUNNING RUNNING} if it has been {@link #startQuery() started} or resumed without a
      * subsequent {@link #endQuery() end}, {@link #suspendQuery() suspend}, or {@link #abortQuery() abort}.
+     * <p>
+     * Unlike {@link #startQuery()}, a query may be resumed on a thread that is already running another query, for
+     * example when completing one request synchronously finishes an unrelated one. The resumed query owns the thread
+     * until it is ended or suspended, which hands the thread back to the query that was running before; closing the
+     * returned {@link SafeCloseable} does the same for a scope left without either.
      *
-     * @throws IllegalStateException if the query state isn't {@link QueryState#SUSPENDED SUSPENDED} or another query is
-     *         running on this thread
+     * @return a closeable that restores the query that was running on this thread before, if any
+     * @throws IllegalStateException if the query state isn't {@link QueryState#SUSPENDED SUSPENDED}
      */
     SafeCloseable resumeQuery();
 

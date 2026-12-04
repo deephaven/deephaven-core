@@ -1,19 +1,24 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.iceberg.location;
 
 import io.deephaven.base.verify.Require;
 import io.deephaven.engine.table.impl.locations.TableLocationKey;
+import io.deephaven.parquet.base.ParquetFileReader;
 import io.deephaven.parquet.table.ParquetInstructions;
 import io.deephaven.parquet.table.location.ParquetTableLocationKey;
+import io.deephaven.util.annotations.InternalUseOnly;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.ManifestFile;
 import io.deephaven.util.channel.SeekableChannelsProvider;
+import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.util.Comparator;
 import java.util.Map;
@@ -23,6 +28,7 @@ import java.util.UUID;
 /**
  * {@link TableLocationKey} implementation for use with data stored in Iceberg tables in the parquet format.
  */
+@InternalUseOnly
 public class IcebergTableParquetLocationKey extends ParquetTableLocationKey implements IcebergTableLocationKey {
 
     private static final String IMPLEMENTATION_NAME = IcebergTableParquetLocationKey.class.getSimpleName();
@@ -57,6 +63,13 @@ public class IcebergTableParquetLocationKey extends ParquetTableLocationKey impl
     private final long dataFilePos;
 
     /**
+     * The {@link DataFile#fileSizeInBytes()} of the data file backing this keyed location.
+     */
+    private final long dataFileSizeInBytes;
+
+    private final PartitionSpec manifestPartitionSpec;
+
+    /**
      * The {@link ManifestFile#sequenceNumber()} of the manifest file from which the data file was discovered.
      */
     private final long manifestSequenceNumber;
@@ -72,6 +85,8 @@ public class IcebergTableParquetLocationKey extends ParquetTableLocationKey impl
      * @param catalogName The name of the catalog using which the table is accessed
      * @param tableUuid The UUID of the table, or {@code null} if not available
      * @param tableIdentifier The table identifier used to access the table
+     * @param manifestPartitionSpec The {@link PartitionSpec} that applies to the manifest file from which the data file
+     *        was discovered
      * @param manifestFile The manifest file from which the data file was discovered
      * @param dataFile The data file that backs the keyed location
      * @param fileUri The {@link URI} for the file that backs the keyed location
@@ -86,6 +101,7 @@ public class IcebergTableParquetLocationKey extends ParquetTableLocationKey impl
             @Nullable final String catalogName,
             @Nullable final UUID tableUuid,
             @NotNull final TableIdentifier tableIdentifier,
+            @NotNull final PartitionSpec manifestPartitionSpec,
             @NotNull final ManifestFile manifestFile,
             @NotNull final DataFile dataFile,
             @NotNull final URI fileUri,
@@ -108,10 +124,24 @@ public class IcebergTableParquetLocationKey extends ParquetTableLocationKey impl
 
         // This should never be null because we are discovering this data file through a non-null manifest file
         dataFilePos = Require.neqNull(dataFile.pos(), "dataFile.pos()");
+        dataFileSizeInBytes = dataFile.fileSizeInBytes();
 
+        this.manifestPartitionSpec = Objects.requireNonNull(manifestPartitionSpec);
         manifestSequenceNumber = manifestFile.sequenceNumber();
 
         this.readInstructions = readInstructions;
+    }
+
+    @Override
+    public synchronized ParquetFileReader getFileReader() {
+        if (fileReader != null) {
+            return fileReader;
+        }
+        return fileReader = ParquetFileReader.create(uri, channelsProvider, dataFileSizeInBytes);
+    }
+
+    public PartitionSpec manifestPartitionSpec() {
+        return manifestPartitionSpec;
     }
 
     @Override

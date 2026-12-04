@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.select;
 
@@ -161,5 +161,12 @@ public class DownsampledWhereFilter extends WhereFilterImpl {
     @Override
     public boolean permitParallelization() {
         return false;
+    }
+
+    @Override
+    public boolean isSerial() {
+        // keeps one row per time bin of the rows that the filters before this filter pass, in order, so no filter
+        // written after this filter may run first
+        return true;
     }
 }

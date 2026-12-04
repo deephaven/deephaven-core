@@ -1,15 +1,16 @@
 plugins {
     id 'base'
     id 'io.deephaven.lifecycle-conventions'
-    id 'io.deephaven.repository-conventions'
+    id 'io.deephaven.resolve-all-dependencies'
 }
 
 group = 'io.deephaven'
 
-def deephavenBaseVersion = project.property('deephavenBaseVersion').toString().trim()
+def deephavenMajorVersion = project.property('deephavenMajorVersion').toString().trim()
+def deephavenMinorVersion = project.property('deephavenMinorVersion').toString().trim()
 def deephavenBaseQualifier = project.property('deephavenBaseQualifier').toString().trim()
 def versionSeparator = deephavenBaseQualifier.isEmpty() ? "" : "-"
-version = "${deephavenBaseVersion}${versionSeparator}${deephavenBaseQualifier}"
+version = "${deephavenMajorVersion}.${deephavenMinorVersion}${versionSeparator}${deephavenBaseQualifier}"
 
 if (!name.startsWith('deephaven-')) {
     base.archivesName.set "deephaven-${name}"

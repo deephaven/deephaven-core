@@ -1,9 +1,9 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.sources;
 
-import io.deephaven.engine.context.ExecutionContext;
+// ColumnSource is used in the long class when replicated
 import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.table.impl.DefaultGetContext;
 import io.deephaven.chunk.*;
@@ -17,8 +17,12 @@ import io.deephaven.engine.updategraph.UpdateCommitter;
 import io.deephaven.engine.table.impl.sources.sparse.CharOneOrN;
 import io.deephaven.engine.table.impl.sources.sparse.LongOneOrN;
 import io.deephaven.engine.rowset.RowSequence;
+import io.deephaven.engine.rowset.RowSequenceFactory;
 import io.deephaven.util.SoftRecycler;
-import gnu.trove.list.array.TLongArrayList;
+import io.deephaven.util.SoftRecyclerWindow;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongList;
+import io.deephaven.util.annotations.TestUseOnly;
 import org.apache.commons.lang3.mutable.MutableObject;
 import org.jetbrains.annotations.NotNull;
 
@@ -42,15 +46,25 @@ import static io.deephaven.engine.table.impl.sources.sparse.SparseConstants.*;
  */
 public class CharacterSparseArraySource extends SparseArrayColumnSource<Character>
         implements MutableColumnSourceGetDefaults.ForChar /* MIXIN_IMPLS */ {
+    private static final int SHIFT_CHUNK_SIZE = 4096;
+
     // region recyclers
-    private static final SoftRecycler<char[]> recycler = new SoftRecycler<>(DEFAULT_RECYCLER_CAPACITY,
-            () -> new char[BLOCK_SIZE], null);
-    private static final SoftRecycler<char[][]> recycler2 = new SoftRecycler<>(DEFAULT_RECYCLER_CAPACITY,
-            () -> new char[BLOCK2_SIZE][], null);
-    private static final SoftRecycler<CharOneOrN.Block2[]> recycler1 = new SoftRecycler<>(DEFAULT_RECYCLER_CAPACITY,
-            () -> new CharOneOrN.Block2[BLOCK1_SIZE], null);
-    private static final SoftRecycler<CharOneOrN.Block1[]> recycler0 = new SoftRecycler<>(DEFAULT_RECYCLER_CAPACITY,
-            () -> new CharOneOrN.Block1[BLOCK0_SIZE], null);
+    private static final SoftRecycler<char[]> recycler =
+            SoftRecyclerWindow.register(new SoftRecycler<>(SparseArrayColumnSourceConfiguration.CHAR_RECYCLER_CAPACITY,
+                    SparseArrayColumnSourceConfiguration.CHAR_RECYCLER_MAXIMUM_CAPACITY,
+                    () -> new char[BLOCK_SIZE], null));
+    private static final SoftRecycler<char[][]> recycler2 =
+            SoftRecyclerWindow.register(new SoftRecycler<>(SparseArrayColumnSourceConfiguration.CHAR_RECYCLER_CAPACITY2,
+                    SparseArrayColumnSourceConfiguration.CHAR_RECYCLER_MAXIMUM_CAPACITY2,
+                    () -> new char[BLOCK2_SIZE][], null));
+    private static final SoftRecycler<CharOneOrN.Block2[]> recycler1 =
+            SoftRecyclerWindow.register(new SoftRecycler<>(SparseArrayColumnSourceConfiguration.CHAR_RECYCLER_CAPACITY1,
+                    SparseArrayColumnSourceConfiguration.CHAR_RECYCLER_MAXIMUM_CAPACITY1,
+                    () -> new CharOneOrN.Block2[BLOCK1_SIZE], null));
+    private static final SoftRecycler<CharOneOrN.Block1[]> recycler0 =
+            SoftRecyclerWindow.register(new SoftRecycler<>(SparseArrayColumnSourceConfiguration.CHAR_RECYCLER_CAPACITY0,
+                    SparseArrayColumnSourceConfiguration.CHAR_RECYCLER_MAXIMUM_CAPACITY0,
+                    () -> new CharOneOrN.Block1[BLOCK0_SIZE], null));
     // endregion recyclers
 
     /**
@@ -71,7 +85,7 @@ public class CharacterSparseArraySource extends SparseArrayColumnSource<Characte
      * BLOCK0_SHIFT). We recycle those blocks in the PrevFlusher; and accumulate the set of blocks that must be recycled
      * from the next level array, and so on until we recycle the top-level prevBlocks and prevInUse arrays.
      */
-    private transient final TLongArrayList blocksToFlush = new TLongArrayList();
+    private transient final LongList blocksToFlush = new LongArrayList();
 
     protected CharOneOrN.Block0 blocks;
     protected transient CharOneOrN.Block0 prevBlocks;
@@ -123,15 +137,81 @@ public class CharacterSparseArraySource extends SparseArrayColumnSource<Characte
         blocksInner[indexWithinBlock] = value;
     }
 
+    /**
+     * Moves the values of {@code keysToShift} to their row keys plus {@code shiftDelta} a chunk of rows at a time: each
+     * chunk is read, nulled and written at its shifted row keys in bulk, so that previous values are recorded a block
+     * at a time rather than row by row.
+     */
     @Override
     public void shift(final RowSet keysToShift, final long shiftDelta) {
-        final RowSet.SearchIterator it =
-                (shiftDelta > 0) ? keysToShift.reverseIterator() : keysToShift.searchIterator();
-        it.forEachLong((i) -> {
-            set(i + shiftDelta, getChar(i));
-            setNull(i);
-            return true;
-        });
+        if (keysToShift.isEmpty() || shiftDelta == 0) {
+            return;
+        }
+        final int chunkSize = (int) Math.min(SHIFT_CHUNK_SIZE, keysToShift.size());
+        try (final FillContext fillContext = makeFillContext(chunkSize);
+                final FillFromContext fillFromContext = makeFillFromContext(chunkSize);
+                final WritableChunk<Values> values = getChunkType().makeWritableChunk(chunkSize);
+                final WritableLongChunk<OrderedRowKeyRanges> movedRanges =
+                        WritableLongChunk.makeWritableChunk(2 * chunkSize);
+                final WritableLongChunk<OrderedRowKeys> movedRowKeys = WritableLongChunk.makeWritableChunk(chunkSize)) {
+            // like a memmove, rows moving down are moved from the first, and rows moving up from the last, so that no
+            // chunk overwrites rows not yet moved
+            if (shiftDelta < 0) {
+                try (final RowSequence.Iterator rowsIterator = keysToShift.getRowSequenceIterator()) {
+                    while (rowsIterator.hasMore()) {
+                        shiftChunk(rowsIterator.getNextRowSequenceWithLength(chunkSize), shiftDelta, fillContext,
+                                fillFromContext, values, movedRanges, movedRowKeys);
+                    }
+                }
+            } else {
+                // a RowSequence.Iterator walks only forward, so each chunk from the last is found by position
+                for (long endPosition = keysToShift.size(); endPosition > 0; endPosition -= chunkSize) {
+                    final long length = Math.min(chunkSize, endPosition);
+                    try (final RowSequence rows = keysToShift.getRowSequenceByPosition(endPosition - length, length)) {
+                        shiftChunk(rows, shiftDelta, fillContext, fillFromContext, values, movedRanges, movedRowKeys);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Moves the values of {@code rowsToShift} to their row keys plus {@code shiftDelta}, nulling the row keys they
+     * leave. Rows in long runs are read and written by range; otherwise their row keys are read into
+     * {@code movedRowKeys} once, and every read and write uses that chunk.
+     */
+    private void shiftChunk(
+            @NotNull final RowSequence rowsToShift,
+            final long shiftDelta,
+            @NotNull final FillContext fillContext,
+            @NotNull final FillFromContext fillFromContext,
+            @NotNull final WritableChunk<Values> values,
+            @NotNull final WritableLongChunk<OrderedRowKeyRanges> movedRanges,
+            @NotNull final WritableLongChunk<OrderedRowKeys> movedRowKeys) {
+        if (rowsToShift.getAverageRunLengthEstimate() >= USE_RANGES_AVERAGE_RUN_LENGTH) {
+            fillChunk(fillContext, values, rowsToShift);
+            setNull(rowsToShift);
+            final LongChunk<OrderedRowKeyRanges> ranges = rowsToShift.asRowKeyRangesChunk();
+            movedRanges.setSize(ranges.size());
+            for (int ii = 0; ii < ranges.size(); ++ii) {
+                movedRanges.set(ii, ranges.get(ii) + shiftDelta);
+            }
+            try (final RowSequence moved = RowSequenceFactory.wrapKeyRangesChunkAsRowSequence(movedRanges)) {
+                fillFromChunk(fillFromContext, values, moved);
+            }
+            return;
+        }
+        rowsToShift.fillRowKeyChunk(movedRowKeys);
+        try (final RowSequence rows = RowSequenceFactory.wrapRowKeysChunkAsRowSequence(movedRowKeys)) {
+            fillChunk(fillContext, values, rows);
+            setNull(rows);
+        }
+        for (int ii = 0; ii < movedRowKeys.size(); ++ii) {
+            movedRowKeys.set(ii, movedRowKeys.get(ii) + shiftDelta);
+        }
+        try (final RowSequence moved = RowSequenceFactory.wrapRowKeysChunkAsRowSequence(movedRowKeys)) {
+            fillFromChunk(fillFromContext, values, moved);
+        }
     }
 
     // region boxed methods
@@ -280,7 +360,8 @@ public class CharacterSparseArraySource extends SparseArrayColumnSource<Characte
     }
 
     private void commitUpdates() {
-        blocksToFlush.sort();
+        maybeClearBlocks();
+        blocksToFlush.sort(null);
 
         int destinationOffset = 0;
         long lastBlock2Key = -1;
@@ -302,7 +383,7 @@ public class CharacterSparseArraySource extends SparseArrayColumnSource<Characte
         // we are accumulating values of block0, block1, block2
         for (int ii = 0; ii < blocksToFlush.size(); ii++) {
             // blockKey = block0 | block1 | block2
-            final long blockKey = blocksToFlush.getQuick(ii);
+            final long blockKey = blocksToFlush.getLong(ii);
             final long key = blockKey << LOG_BLOCK_SIZE;
             final long block2key = key >> BLOCK1_SHIFT;
             if (block2key != lastBlock2Key) {
@@ -326,14 +407,14 @@ public class CharacterSparseArraySource extends SparseArrayColumnSource<Characte
             inUseRecycler.returnItem(inuse);
         }
 
-        blocksToFlush.remove(destinationOffset, blocksToFlush.size() - destinationOffset);
+        blocksToFlush.removeElements(destinationOffset, blocksToFlush.size());
         destinationOffset = 0;
         long lastBlock1key = -1;
 
         // we are clearing out values from block0, block1, block2
         // we are accumulating values of block0, block1
         for (int ii = 0; ii < blocksToFlush.size(); ii++) {
-            final long blockKey = blocksToFlush.getQuick(ii);
+            final long blockKey = blocksToFlush.getLong(ii);
             // blockKey = block0 | block1
             final long key = blockKey << BLOCK1_SHIFT;
             final long block1Key = key >> BLOCK0_SHIFT;
@@ -358,11 +439,11 @@ public class CharacterSparseArraySource extends SparseArrayColumnSource<Characte
             inuse.maybeRecycle(inUse2Recycler);
         }
 
-        blocksToFlush.remove(destinationOffset, blocksToFlush.size() - destinationOffset);
+        blocksToFlush.removeElements(destinationOffset, blocksToFlush.size());
 
         // we are clearing out values from block0, block1
         for (int ii = 0; ii < blocksToFlush.size(); ii++) {
-            final int block0 = (int) (blocksToFlush.getQuick(ii)) & BLOCK0_MASK;
+            final int block0 = (int) (blocksToFlush.getLong(ii)) & BLOCK0_MASK;
             final CharOneOrN.Block1 pb1 = localPrevBlocks.get(block0);
             final LongOneOrN.Block1 inuse = localPrevInUse.get(block0);
 
@@ -378,6 +459,26 @@ public class CharacterSparseArraySource extends SparseArrayColumnSource<Characte
         // and finally recycle the top level block of blocks of blocks of blocks
         localPrevBlocks.maybeRecycle(recycler0);
         localPrevInUse.maybeRecycle(inUse0Recycler);
+    }
+
+    private void maybeClearBlocks() {
+        if (blocksToClear == null) {
+            return;
+        }
+        blocks.clearLowestLevelBlocks(blocksToClear, recycler);
+        blocks.clearBlocks2(blocks2ToClear, recycler2);
+        blocks.clearBlocks1(blocks1ToClear, recycler1);
+        if (emptyResult) {
+            blocks.onEmptyResult(recycler0);
+        }
+
+        blocksToClear.close();
+        blocks2ToClear.close();
+        blocks1ToClear.close();
+        blocksToClear = null;
+        blocks2ToClear = null;
+        blocks1ToClear = null;
+        emptyResult = null;
     }
 
     /**
@@ -519,10 +620,10 @@ public class CharacterSparseArraySource extends SparseArrayColumnSource<Characte
                     // endregion copyFromTypedArray
                 }
                 ctx.offset += length;
-                firstKey += length;
-                if (firstKey > lastKey) {
+                if (rightKeyForThisBlock == lastKey) {
                     break;
                 }
+                firstKey += length;
                 ctx.block = blocks.getInnermostBlockByKeyOrNull(firstKey);
                 ctx.maxKeyInCurrentBlock = firstKey | INDEX_MASK;
             }
@@ -681,7 +782,7 @@ public class CharacterSparseArraySource extends SparseArrayColumnSource<Characte
             long firstKey = ranges.get(ii);
             final long lastKey = ranges.get(ii + 1);
 
-            while (firstKey <= lastKey) {
+            while (true) {
                 final long maxKeyInCurrentBlock = firstKey | INDEX_MASK;
                 final long lastKeyToUse = Math.min(maxKeyInCurrentBlock, lastKey);
                 final int length = (int) (lastKeyToUse - firstKey + 1);
@@ -721,8 +822,11 @@ public class CharacterSparseArraySource extends SparseArrayColumnSource<Characte
                 chunk.copyToTypedArray(offset, block, sIndexWithinBlock, length);
                 // endregion copyToTypedArray
 
-                firstKey += length;
                 offset += length;
+                if (lastKeyToUse == lastKey) {
+                    break;
+                }
+                firstKey += length;
             }
         }
     }
@@ -1029,4 +1133,21 @@ public class CharacterSparseArraySource extends SparseArrayColumnSource<Characte
 
     // region reinterpretation
     // endregion reinterpretation
+
+
+    @Override
+    public void clearBlocks(final RowSet blocksToClear, final RowSet removeBlocks2, final RowSet removeBlocks1,
+            final boolean empty) {
+        if (prevFlusher == null) {
+            return;
+        }
+        super.clearBlocks(blocksToClear, removeBlocks2, removeBlocks1, empty);
+        prevFlusher.maybeActivate();
+    }
+
+    @TestUseOnly
+    @Override
+    public long estimateSize() {
+        return blocks.estimateSize();
+    }
 }

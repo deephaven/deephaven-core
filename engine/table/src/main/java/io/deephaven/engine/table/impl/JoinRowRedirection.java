@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl;
 
@@ -32,7 +32,9 @@ public class JoinRowRedirection {
                 rowRedirection = new LongColumnSourceWritableRowRedirection(new LongSparseArraySource());
                 break;
             case Hash:
-                rowRedirection = WritableRowRedirectionLockFree.FACTORY.createRowRedirection(leftTable.intSize());
+                // the size is only an initial capacity, so a left table of more than Integer.MAX_VALUE rows caps it
+                rowRedirection = WritableRowRedirectionLockFree.FACTORY
+                        .createRowRedirection((int) Math.min(leftTable.size(), Integer.MAX_VALUE));
                 break;
             default:
                 throw new IllegalStateException();

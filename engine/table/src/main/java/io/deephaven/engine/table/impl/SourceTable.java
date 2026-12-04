@@ -1,21 +1,25 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl;
 
+import io.deephaven.api.SortColumn;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.base.verify.Require;
 import io.deephaven.engine.liveness.LiveSupplier;
 import io.deephaven.engine.liveness.LivenessReferent;
 import io.deephaven.engine.liveness.LivenessScopeStack;
+import io.deephaven.engine.rowset.TrackingRowSet;
 import io.deephaven.engine.rowset.TrackingWritableRowSet;
 import io.deephaven.engine.table.TableDefinition;
 import io.deephaven.engine.table.TableUpdate;
 import io.deephaven.engine.table.TableUpdateListener;
 import io.deephaven.engine.table.impl.locations.ImmutableTableLocationKey;
 import io.deephaven.engine.table.impl.locations.TableDataException;
+import io.deephaven.engine.table.impl.locations.TableLocation;
 import io.deephaven.engine.table.impl.locations.TableLocationProvider;
 import io.deephaven.engine.table.impl.locations.TableLocationRemovedException;
+import io.deephaven.engine.table.impl.perf.PerformanceEntry;
 import io.deephaven.engine.updategraph.UpdateSourceRegistrar;
 import io.deephaven.engine.table.impl.perf.QueryPerformanceRecorder;
 import io.deephaven.engine.table.impl.locations.impl.TableLocationSubscriptionBuffer;
@@ -24,16 +28,20 @@ import io.deephaven.util.annotations.TestUseOnly;
 import org.apache.commons.lang3.mutable.Mutable;
 import org.apache.commons.lang3.mutable.MutableObject;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import javax.annotation.OverridingMethodsMustInvokeSuper;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 /**
  * Basic uncoalesced table that only adds keys.
  */
-public abstract class SourceTable<IMPL_TYPE extends SourceTable<IMPL_TYPE>> extends RedefinableTable<IMPL_TYPE> {
+public abstract class SourceTable<IMPL_TYPE extends SourceTable<IMPL_TYPE>> extends RedefinableTable<IMPL_TYPE>
+        implements HasRefreshingSource {
 
     /**
      * Component factory. Mostly held for redefinitions.
@@ -90,29 +98,55 @@ public abstract class SourceTable<IMPL_TYPE extends SourceTable<IMPL_TYPE>> exte
             @NotNull final SourceTableComponentFactory componentFactory,
             @NotNull final TableLocationProvider locationProvider,
             final UpdateSourceRegistrar updateSourceRegistrar) {
-        super(tableDefinition, description);
+        this(tableDefinition, description, componentFactory, locationProvider, updateSourceRegistrar, null);
+    }
+
+    /**
+     * Construct a new disk-backed table.
+     *
+     * @param tableDefinition A TableDefinition
+     * @param description A human-readable description for this table
+     * @param componentFactory A component factory for creating column source managers
+     * @param locationProvider A TableLocationProvider, for use in discovering the locations that compose this table
+     * @param updateSourceRegistrar Callback for registering update sources for refreshes, null if this table is not
+     *        refreshing
+     * @param attributes The attributes map to use, or else {@code null} to allocate a new one
+     */
+    SourceTable(@NotNull final TableDefinition tableDefinition,
+            @NotNull final String description,
+            @NotNull final SourceTableComponentFactory componentFactory,
+            @NotNull final TableLocationProvider locationProvider,
+            final UpdateSourceRegistrar updateSourceRegistrar,
+            @Nullable final Map<String, Object> attributes) {
+        super(tableDefinition, description, attributes);
 
         this.componentFactory = Require.neqNull(componentFactory, "componentFactory");
         this.locationProvider = Require.neqNull(locationProvider, "locationProvider");
         this.updateSourceRegistrar = updateSourceRegistrar;
 
         final boolean isRefreshing = updateSourceRegistrar != null;
+        final boolean removeAllowed = locationProvider.getUpdateMode().removeAllowed();
         try (final SafeCloseable ignored = isRefreshing ? LivenessScopeStack.open() : null) {
             columnSourceManager = componentFactory.createColumnSourceManager(
                     isRefreshing,
+                    removeAllowed,
                     ColumnToCodecMappings.EMPTY,
-                    definition.getColumns() // This is the *re-written* definition passed to the super-class constructor
-            );
+                    definition);
             if (isRefreshing) {
                 manage(columnSourceManager);
             }
         }
 
         setRefreshing(isRefreshing);
-        // Given the location provider's update modes, retrieve and set applicable table attributes from the CSM
+        // Given the location provider's update modes, retrieve and set applicable table attributes from the CSM. The
+        // supplied attributes take precedence, so that a copy keeps the values of the table it was copied from.
         columnSourceManager.getTableAttributes(
                 locationProvider.getUpdateMode(),
-                locationProvider.getLocationUpdateMode()).forEach(this::setAttribute);
+                locationProvider.getLocationUpdateMode()).forEach((ak, av) -> {
+                    if (attributes == null || !attributes.containsKey(ak)) {
+                        setAttribute(ak, av);
+                    }
+                });
     }
 
     /**
@@ -146,7 +180,7 @@ public abstract class SourceTable<IMPL_TYPE extends SourceTable<IMPL_TYPE>> exte
             if (locationsInitialized) {
                 return;
             }
-            QueryPerformanceRecorder.withNugget(description + ".initializeAvailableLocations()", () -> {
+            QueryPerformanceRecorder.withNugget(getDescription() + ".initializeAvailableLocations()", () -> {
                 if (isRefreshing()) {
                     final TableLocationSubscriptionBuffer locationBuffer =
                             new TableLocationSubscriptionBuffer(locationProvider);
@@ -219,7 +253,8 @@ public abstract class SourceTable<IMPL_TYPE extends SourceTable<IMPL_TYPE>> exte
             if (locationSizesInitialized) {
                 return;
             }
-            QueryPerformanceRecorder.withNugget(description + ".initializeLocationSizes()", sizeForInstrumentation(),
+            QueryPerformanceRecorder.withNugget(getDescription() + ".initializeLocationSizes()",
+                    sizeForInstrumentation(),
                     () -> {
                         Assert.eqNull(rowSet, "rowSet");
                         try {
@@ -241,7 +276,7 @@ public abstract class SourceTable<IMPL_TYPE extends SourceTable<IMPL_TYPE>> exte
         private final TableLocationSubscriptionBuffer locationBuffer;
 
         private LocationChangePoller(@NotNull final TableLocationSubscriptionBuffer locationBuffer) {
-            super(SourceTable.this.updateSourceRegistrar, SourceTable.this, description + ".rowSetUpdateSource");
+            super(SourceTable.this.updateSourceRegistrar, SourceTable.this, getDescription() + ".rowSetUpdateSource");
             this.locationBuffer = locationBuffer;
         }
 
@@ -318,6 +353,24 @@ public abstract class SourceTable<IMPL_TYPE extends SourceTable<IMPL_TYPE>> exte
             if (rowSet.isEmpty()) {
                 resultTable.setAttribute(INITIALLY_EMPTY_COALESCED_SOURCE_TABLE_ATTRIBUTE, true);
             }
+            if (!isRefreshing()) {
+                // (Maybe) set the sorted attribute on the result table (not on the uncoalesced table).
+                // Its attributes may already have been published and frozen.
+                final Collection<TableLocation> includedLocations = columnSourceManager.includedLocations();
+                if (includedLocations.size() == 1) {
+                    // Only the first: getSortedColumns() describes a multi-column sort, which orders each later column
+                    // only within ties of the ones before it. Claiming the rest as independently sorted would make
+                    // AbstractRangeFilter binary-search unsorted data and return wrong rows.
+                    final List<SortColumn> sortedColumns = includedLocations.iterator().next().getSortedColumns();
+                    if (!sortedColumns.isEmpty()) {
+                        final SortColumn sc = sortedColumns.get(0);
+                        final SortingOrder order = sc.order() == SortColumn.Order.ASCENDING
+                                ? SortingOrder.Ascending
+                                : SortingOrder.Descending;
+                        SortedColumnsAttribute.setOrderForColumn(resultTable, sc.column().name(), order);
+                    }
+                }
+            }
 
             if (snapshotControl != null) {
                 // noinspection MethodDoesntCallSuperMethod
@@ -339,7 +392,7 @@ public abstract class SourceTable<IMPL_TYPE extends SourceTable<IMPL_TYPE>> exte
             return true;
         });
 
-        return result.getValue();
+        return result.get();
     }
 
     @OverridingMethodsMustInvokeSuper
@@ -354,5 +407,25 @@ public abstract class SourceTable<IMPL_TYPE extends SourceTable<IMPL_TYPE>> exte
                 locationChangePoller.locationBuffer.reset();
             }
         }
+    }
+
+    @Override
+    @NotNull
+    public Stream<PerformanceEntry> sourceEntries() {
+        if (updateSourceRegistrar != null && locationsInitialized) {
+            final PerformanceEntry entry = locationChangePoller.getEntry();
+            if (entry != null) {
+                return Stream.of(entry);
+            }
+        }
+        return Stream.empty();
+    }
+
+    @Override
+    public TrackingRowSet getRowSet() {
+        if (locationSizesInitialized) {
+            return rowSet;
+        }
+        return super.getRowSet();
     }
 }

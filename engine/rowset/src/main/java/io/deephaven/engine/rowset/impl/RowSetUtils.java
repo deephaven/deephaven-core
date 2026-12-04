@@ -1,10 +1,10 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.rowset.impl;
 
 import io.deephaven.base.log.LogOutput;
-import io.deephaven.base.verify.Assert;
+import io.deephaven.configuration.Configuration;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeyRanges;
 import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeys;
@@ -12,7 +12,6 @@ import io.deephaven.engine.rowset.RowSequence;
 import io.deephaven.chunk.WritableLongChunk;
 import io.deephaven.util.datastructures.LongRangeConsumer;
 import io.deephaven.util.mutable.MutableLong;
-import gnu.trove.list.array.TLongArrayList;
 import org.apache.commons.lang3.mutable.MutableBoolean;
 
 public class RowSetUtils {
@@ -55,34 +54,6 @@ public class RowSetUtils {
         });
     }
 
-    static TLongArrayList[] findMissing(final RowSet base, final RowSet keys) {
-        final TLongArrayList indices = new TLongArrayList();
-        final TLongArrayList counts = new TLongArrayList();
-
-        int countIndex = -1;
-        long currentCount = 0;
-        long lastPos = -2;
-
-        for (final RowSet.RangeIterator iterator = keys.rangeIterator(); iterator.hasNext();) {
-            iterator.next();
-            final long currentRangeStart = iterator.currentRangeStart();
-
-            final long key = base.find(currentRangeStart);
-            Assert.ltZero(key, "key");
-            if (-key - 1 == lastPos) {
-                currentCount += iterator.currentRangeEnd() - currentRangeStart + 1;
-                counts.set(countIndex, currentCount);
-            } else {
-                lastPos = -key - 1;
-                indices.add(lastPos);
-                currentCount = iterator.currentRangeEnd() - currentRangeStart + 1;
-                counts.add(currentCount);
-                countIndex++;
-            }
-        }
-        return new TLongArrayList[] {indices, counts};
-    }
-
     public static LogOutput append(final LogOutput logOutput, final RowSet.RangeIterator it) {
         int count = 0;
         logOutput.append("{");
@@ -111,16 +82,20 @@ public class RowSetUtils {
     }
 
     static boolean equalsDeepImpl(final RowSet index, final RowSet other) {
-        final RowSet.RangeIterator it1 = other.rangeIterator();
-        final RowSet.RangeIterator it2 = index.rangeIterator();
-        while (it1.hasNext() && it2.hasNext()) {
-            it1.next();
-            it2.next();
-            if (it1.currentRangeStart() != it2.currentRangeStart() || it1.currentRangeEnd() != it2.currentRangeEnd()) {
-                return false;
+        // An iterator run to exhaustion gives back the reference it holds on its rowset by itself; one abandoned at
+        // the first difference below has to be closed for that to happen.
+        try (final RowSet.RangeIterator it1 = other.rangeIterator();
+                final RowSet.RangeIterator it2 = index.rangeIterator()) {
+            while (it1.hasNext() && it2.hasNext()) {
+                it1.next();
+                it2.next();
+                if (it1.currentRangeStart() != it2.currentRangeStart()
+                        || it1.currentRangeEnd() != it2.currentRangeEnd()) {
+                    return false;
+                }
             }
+            return !(it1.hasNext() || it2.hasNext());
         }
-        return !(it1.hasNext() || it2.hasNext());
     }
 
     static boolean equals(final RowSet index, final Object other) {
@@ -143,6 +118,57 @@ public class RowSetUtils {
     }
 
     /**
+     * When true, forward searches that continue from a search iterator's current position gallop rather than bisect to
+     * the end of the row set.
+     */
+    public static boolean GALLOP_SEARCH = Configuration.getInstance()
+            .getBooleanForClassWithDefault(RowSetUtils.class, "gallopSearch", true);
+
+    /**
+     * Same contract as {@link #rangeSearch(long, long, Comparator)}, galloping forward from {@code begin}.
+     */
+    public static long gallopRangeSearch(final long begin, final long end, final Comparator comp) {
+        long low = begin;
+        int c = comp.directionToTargetFrom(low);
+        if (c <= 0) {
+            return low;
+        }
+        // A target at or past end takes two comparisons, as with rangeSearch.
+        if (low == end || comp.directionToTargetFrom(end) >= 0) {
+            return end;
+        }
+        // Keys at or above high compare below the target.
+        long high = end;
+        long step = 1;
+        while (step < high - low) {
+            final long probe = low + step;
+            c = comp.directionToTargetFrom(probe);
+            if (c < 0) {
+                high = probe;
+                break;
+            }
+            if (c == 0) {
+                return probe;
+            }
+            low = probe;
+            // Each probe advances low by step, so a probing step is at most (end - begin) / 2 and doubling it fits.
+            step *= 2;
+        }
+        while (high - low > 1) {
+            final long mid = low + (high - low) / 2;
+            c = comp.directionToTargetFrom(mid);
+            if (c < 0) {
+                high = mid;
+            } else if (c > 0) {
+                low = mid;
+            } else {
+                return mid;
+            }
+        }
+        return low;
+    }
+
+    /**
      * Look for the biggest value of i that satisfies begin &lt;= i &lt;= end and comp.directionToTargetFrom(i) &gt; 0,
      * or some value that satisfies comp.directionToTargetFrom(i) == 0.
      *
@@ -162,7 +188,9 @@ public class RowSetUtils {
             return j;
         }
         while (true) {
-            final long mid = (i + j) / 2;
+            // Note i + (j - i) / 2 rather than (i + j) / 2: the sum overflows when both values are >= 2^62,
+            // which legal row keys can be.
+            final long mid = i + (j - i) / 2;
             final int c = comp.directionToTargetFrom(mid);
             if (c < 0) {
                 if (j == mid || j - i <= 1) {
@@ -196,24 +224,25 @@ public class RowSetUtils {
         final MutableBoolean hasPending = new MutableBoolean();
         final MutableLong pendingStart = new MutableLong(RowSequence.NULL_ROW_KEY);
         final MutableLong pendingEnd = new MutableLong(RowSequence.NULL_ROW_KEY);
-        final RowSequence.Iterator sourceProbe = sourceRowSet.getRowSequenceIterator();
         final MutableLong sourceOffset = new MutableLong();
-        destRowSet.forAllRowKeyRanges((start, end) -> {
-            final long sourceStart = sourceOffset.get() + sourceProbe.advanceAndGetPositionDistance(start);
-            final long sourceEnd = sourceStart + sourceProbe.advanceAndGetPositionDistance(end);
-            if (!hasPending.booleanValue()) {
-                pendingStart.set(sourceStart);
-                pendingEnd.set(sourceEnd);
-                hasPending.setValue(true);
-            } else if (pendingEnd.get() + 1 == sourceStart) {
-                pendingEnd.set(sourceEnd);
-            } else {
-                lrc.accept(pendingStart.get(), pendingEnd.get());
-                pendingStart.set(sourceStart);
-                pendingEnd.set(sourceEnd);
-            }
-            sourceOffset.set(sourceEnd);
-        });
+        try (final RowSequence.Iterator sourceProbe = sourceRowSet.getRowSequenceIterator()) {
+            destRowSet.forAllRowKeyRanges((start, end) -> {
+                final long sourceStart = sourceOffset.get() + sourceProbe.advanceAndGetPositionDistance(start);
+                final long sourceEnd = sourceStart + sourceProbe.advanceAndGetPositionDistance(end);
+                if (!hasPending.booleanValue()) {
+                    pendingStart.set(sourceStart);
+                    pendingEnd.set(sourceEnd);
+                    hasPending.setValue(true);
+                } else if (pendingEnd.get() + 1 == sourceStart) {
+                    pendingEnd.set(sourceEnd);
+                } else {
+                    lrc.accept(pendingStart.get(), pendingEnd.get());
+                    pendingStart.set(sourceStart);
+                    pendingEnd.set(sourceEnd);
+                }
+                sourceOffset.set(sourceEnd);
+            });
+        }
         if (hasPending.booleanValue()) {
             lrc.accept(pendingStart.get(), pendingEnd.get());
         }
@@ -265,7 +294,6 @@ public class RowSetUtils {
         private RangeMembership currMembership = null;
 
         /***
-         *
          * Provide the means to iterate over the combined ranges of two provided iterators. The resulting ranges in this
          * object are tagged with first, second, or both, to indicate if the current range was from the first iterator,
          * second iterator, or both respectively.

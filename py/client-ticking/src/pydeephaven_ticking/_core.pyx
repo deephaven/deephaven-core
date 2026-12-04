@@ -7,12 +7,13 @@
 import numpy as np
 import numpy.typing as npt
 import pyarrow as pa
+import pyarrow.compute as pc
 from pydeephaven_ticking._core cimport assign_shared_ptr
 from cython.operator cimport dereference as deref
 from pydeephaven_ticking._core cimport char16_t
-from pydeephaven_ticking._core cimport CColumnSource, CGenericChunk, CRowSequence, CSchema, CClientTable
+from pydeephaven_ticking._core cimport CColumnSource, CContainerBase, CGenericChunk, CRowSequence, CSchema, CClientTable
 from pydeephaven_ticking._core cimport CHumanReadableElementTypeName, CHumanReadableStaticTypeName
-from pydeephaven_ticking._core cimport CCythonSupport, ElementTypeId, CDateTime
+from pydeephaven_ticking._core cimport CCythonSupport, ElementTypeId, CElementType, CDateTime
 from pydeephaven_ticking._core cimport CTickingUpdate, CBarrageProcessor, CNumericBufferColumnSource
 from libc.stdint cimport int8_t, int16_t, int32_t, int64_t, intptr_t, uint8_t, uint16_t, uint32_t, uint64_t
 from libcpp cimport bool
@@ -160,7 +161,7 @@ cdef class Schema:
     @staticmethod
     cdef Schema create_from_c_schema(shared_ptr[CSchema] schema):
         c_names = deref(schema).Names()
-        c_types = deref(schema).Types()
+        c_types = deref(schema).ElementTypes()
         names: [str] = []
         types: [pa.DataType] = []
         cdef size_t i
@@ -243,67 +244,67 @@ cdef class ColumnSource:
 
         size = rows.size
 
+        element_type = deref(self.column_source).GetElementType()
+
+        if element_type.ListDepth() > 1:
+            raise RuntimeError(f"Can't handle deeply nested type {element_type.ToString()}")
+
+        # An empty list cell gives a zero-length slice. Taking &view[0] on an empty buffer below raises IndexError.
+        if size == 0:
+            return pa.array([], type=_dh_type_to_pa_type(element_type))
+
         null_flags = np.zeros(size, dtype=np.bool_)
         cdef bool[::1] null_flags_view = null_flags
         boolean_chunk = CGenericChunk[bool].CreateView(&null_flags_view[0], size)
         cdef CGenericChunk[bool] *null_flags_ptr = &boolean_chunk
-        arrow_type: pa.DataType
 
-        element_type_id = CCythonSupport.GetElementTypeId(deref(self.column_source))
+        if element_type.ListDepth() == 1:
+            return self._process_list(rows, null_flags, null_flags_ptr)
+
+        element_type_id = element_type.Id()
         if element_type_id == ElementTypeId.kChar:
             dest_data = np.zeros(size, np.uint16)
             self._fill_char_chunk(rows, dest_data, null_flags_ptr)
-            arrow_type = pa.uint16()
         elif element_type_id == ElementTypeId.kInt8:
             dest_data = np.zeros(size, np.int8)
             self._fill_primitive_chunk[int8_t](rows, dest_data, null_flags_ptr)
-            arrow_type = pa.int8()
         elif element_type_id == ElementTypeId.kInt16:
             dest_data = np.zeros(size, np.int16)
             self._fill_primitive_chunk[int16_t](rows, dest_data, null_flags_ptr)
-            arrow_type = pa.int16()
         elif element_type_id == ElementTypeId.kInt32:
             dest_data = np.zeros(size, np.int32)
             self._fill_primitive_chunk[int32_t](rows, dest_data, null_flags_ptr)
-            arrow_type = pa.int32()
         elif element_type_id == ElementTypeId.kInt64:
             dest_data = np.zeros(size, np.int64)
             self._fill_primitive_chunk[int64_t](rows, dest_data, null_flags_ptr)
-            arrow_type = pa.int64()
         elif element_type_id == ElementTypeId.kFloat:
             dest_data = np.zeros(size, np.float32)
             self._fill_primitive_chunk[float](rows, dest_data, null_flags_ptr)
-            arrow_type = pa.float32()
         elif element_type_id == ElementTypeId.kDouble:
             dest_data = np.zeros(size, np.float64)
             self._fill_primitive_chunk[double](rows, dest_data, null_flags_ptr)
-            arrow_type = pa.float64()
         elif element_type_id == ElementTypeId.kBool:
             dest_data = np.zeros(size, np.bool_)
             self._fill_primitive_chunk[bool](rows, dest_data, null_flags_ptr)
-            arrow_type = pa.bool_()
         elif element_type_id == ElementTypeId.kString:
             dest_data = np.zeros(size, object)
             self._fill_string_chunk(rows, dest_data, null_flags_ptr)
-            arrow_type = pa.string()
         elif element_type_id == ElementTypeId.kTimestamp:
             dest_data = np.zeros(size, dtype="datetime64[ns]")
             dest_data_as_int64 = dest_data.view(dtype=np.int64)
             self._fill_timestamp_chunk(rows, dest_data_as_int64, null_flags_ptr)
-            arrow_type = pa.timestamp("ns", tz="UTC")
         elif element_type_id == ElementTypeId.kLocalDate:
             dest_data = np.zeros(size, dtype=np.int64)
             dest_data_as_int64 = dest_data.view(dtype=np.int64)
             self._fill_localdate_chunk(rows, dest_data_as_int64, null_flags_ptr)
-            arrow_type = pa.date64()
         elif element_type_id == ElementTypeId.kLocalTime:
             dest_data = np.zeros(size, dtype=np.int64)
             dest_data_as_int64 = dest_data.view(dtype=np.int64)
             self._fill_localtime_chunk(rows, dest_data_as_int64, null_flags_ptr)
-            arrow_type = pa.time64("ns")
         else:
            raise RuntimeError(f"Unexpected ElementTypeId {<int>element_type_id}")
 
+        arrow_type = _dh_type_to_pa_type(element_type)
         return pa.array(dest_data, type=arrow_type, mask=null_flags)
 
     # fill_chunk helper method for any of the primitive data types.
@@ -369,9 +370,123 @@ cdef class ColumnSource:
         dest_chunk = CGenericChunk[CLocalTime].CreateView(<CLocalTime*>&dest_data[0], rsSize)
         deref(self.column_source).FillChunk(deref(rows.row_sequence), &dest_chunk, null_flags_ptr)
 
+    cdef _process_list(self, rows: RowSequence, null_flags, CGenericChunk[bool] *null_flags_ptr):
+        size = rows.size
+        container_chunk = CGenericChunk[shared_ptr[CContainerBase]].Create(size)
+        deref(self.column_source).FillChunk(deref(rows.row_sequence), &container_chunk, null_flags_ptr)
+
+        dest_data = []
+        for i in range(container_chunk.Size()):
+            container_base = container_chunk[i]
+            # A null cell has no container, so reading its size would dereference a null pointer. The mask already
+            # marks the cell null, so any placeholder works here.
+            if deref(null_flags_ptr)[i] or not container_base:
+                dest_data.append(None)
+                continue
+            slice_size = deref(container_base).size()
+            container_as_ccs = CCythonSupport.ContainerToColumnSource(container_base)
+            slice_cs = ColumnSource.create(container_as_ccs)
+            slice_rows = CRowSequence.CreateSequential(0, slice_size)
+            this_slice = slice_cs.get_chunk(RowSequence.create(slice_rows))
+            dest_data.append(this_slice)
+
+        element_type = deref(self.column_source).GetElementType()
+        arrow_type = _dh_type_to_pa_type(element_type)
+        result = pa.array(dest_data, type=arrow_type, mask=null_flags)
+        return result
+
+
+# pyarrow before 13 has no run-end encoded type, and so can never hand us such an array.
+_is_run_end_encoded = getattr(pa.types, "is_run_end_encoded", lambda pa_type: False)
+
+# Returns the type an encoded type stands for: a dictionary or run-end encoded column, or list elements encoded that
+# way, holds the same Deephaven values as its plain form.
+def _decoded_pa_type(pa_type: pa.DataType) -> pa.DataType:
+    if pa.types.is_dictionary(pa_type) or _is_run_end_encoded(pa_type):
+        return _decoded_pa_type(pa_type.value_type)
+    if pa.types.is_list(pa_type):
+        value_type = _decoded_pa_type(pa_type.value_type)
+        if value_type != pa_type.value_type:
+            return pa.list_(pa_type.value_field.with_type(value_type))
+    return pa_type
+
+# Returns the Deephaven null value of pa_type (see io.deephaven.util.QueryConstants) when the column sources made for it
+# take nullness from that value rather than from Arrow's validity bitmap, or None otherwise.
+def _deephaven_null_value(pa_type: pa.DataType):
+    if pa.types.is_uint16(pa_type):  # char
+        return 0xFFFF
+    if pa.types.is_int8(pa_type):
+        return -128
+    if pa.types.is_int16(pa_type):
+        return -32768
+    if pa.types.is_int32(pa_type):
+        return -2147483648
+    if pa.types.is_int64(pa_type) or pa.types.is_timestamp(pa_type) \
+            or pa.types.is_date64(pa_type) or pa.types.is_time64(pa_type):
+        return -9223372036854775808
+    if pa.types.is_float32(pa_type):
+        return -3.4028234663852886e38
+    if pa.types.is_float64(pa_type):
+        return -1.7976931348623157e308
+    return None
+
+# Returns the plain form of a dictionary or run-end encoded array (a new array), or the array itself when it is not
+# encoded. Callers keep the result alive while column sources made from it are in use, as they refer to its storage.
+def _decoded_array(array: pa.Array) -> pa.Array:
+    decoded = _decode(array)
+    if decoded is not array and decoded.null_count != 0:
+        # Decoding marks a null with Arrow's validity bitmap over an arbitrary value, but the column sources of
+        # primitive and time types take nullness from the Deephaven null value, so write that value into those rows.
+        null_value = _deephaven_null_value(decoded.type)
+        if null_value is not None:
+            decoded = pc.fill_null(decoded, pa.scalar(null_value, type=decoded.type))
+    return decoded
+
+def _decode(array: pa.Array) -> pa.Array:
+    if isinstance(array, pa.DictionaryArray):
+        # With Deephaven nulls, the index of a null row is its type's null value, which is negative, rather than an
+        # index under a cleared validity bit; make those rows null so that decoding does not look them up.
+        indices = array.indices
+        negative = pc.less(indices, 0)
+        if pc.any(negative).as_py():
+            indices = pc.if_else(negative, pa.scalar(None, type=indices.type), indices)
+            array = pa.DictionaryArray.from_arrays(indices, array.dictionary)
+        return _decode(array.dictionary_decode())
+    if _is_run_end_encoded(array.type):
+        # run_end_decode takes only plain run values, so decode encoded ones first. The run ends count positions in the
+        # unsliced array, so the rebuilt array is sliced as the original was.
+        values = array.values
+        decoded_values = _decode(values)
+        if decoded_values is not values:
+            array = pa.RunEndEncodedArray.from_arrays(array.run_ends, decoded_values).slice(array.offset, len(array))
+        return pc.run_end_decode(array)
+    return array
+
 # Converts an Arrow array to a C++ ColumnSource of the right type. The created column source does not own the
-# memory used, so it is only valid as long as the original Arrow array is valid.
+# memory used, so it is only valid as long as the original Arrow array is valid. The array must not itself be
+# dictionary or run-end encoded; decode it with _decoded_array first.
 cdef shared_ptr[CColumnSource] _convert_arrow_array_to_column_source(array: pa.Array) except *:
+    if pa.types.is_list(array.type):
+        # The incoming data is a list<T>. This can be viewed as flattened data structures
+        # for values and lengths. We use recursion to get those values and lengths as
+        # separate column sources, then use a special entry point to combine those two
+        # column sources into a ContainerColumnSource. The elements may be encoded; their
+        # decoded form is kept in a variable for the same reason as value_lengths below.
+        values = _decoded_array(array.values)
+        values_cs = _convert_arrow_array_to_column_source(values)
+
+        # Important: the column source returned is a NumericBufferColumnSource which is only
+        # valid as long as the underlying storage is valid. So we need to keep the storage
+        # in a separate variable like this. TODO(kosak) make this less fragile.
+        # A null list has a null length. Arrow marks it in the validity bitmap over a 0, but the int32 column source
+        # takes nullness only from the Deephaven null value. Without the fill a null list arrives as an empty one.
+        value_lengths = pc.fill_null(array.value_lengths(), pa.scalar(_deephaven_null_value(pa.int32()), type=pa.int32()))
+        lengths_cs = _convert_arrow_array_to_column_source(value_lengths)
+
+        return CCythonSupport.SlicesToColumnSource(
+            deref(values_cs), len(values),
+            deref(lengths_cs), len(value_lengths))
+
     if isinstance(array, pa.lib.StringArray):
         return _convert_arrow_string_array_to_column_source(cast(pa.lib.StringArray, array))
     if isinstance(array, pa.lib.BooleanArray):
@@ -392,7 +507,6 @@ cdef shared_ptr[CColumnSource] _convert_arrow_array_to_column_source(array: pa.A
     cdef const void *address = <const void *><intptr_t>databuf.address
     cdef size_t total_size = databuf.size
 
-    # not sure I'm supposed to look inside pa.lib, but that's the only place I can find DoubleArray
     cdef shared_ptr[CColumnSource] result
     if isinstance(array, pa.lib.UInt16Array):
         assign_shared_ptr(result, CNumericBufferColumnSource[char16_t].CreateUntyped(address, total_size // 2))
@@ -478,7 +592,7 @@ cdef shared_ptr[CColumnSource] _convert_arrow_time64_array_to_column_source(arra
 
 # Signature of one of the factory functions in CCythonSupport: CreateDateTimeColumnSource, CreateLocalDateColumnSource
 # or CreateLocalTimeColumnSource.
-ctypedef shared_ptr[CColumnSource](*factory_t)(const int64_t *, const int64_t *, const uint8_t *, const uint8_t *, size_t)
+ctypedef shared_ptr[CColumnSource](*factory_t)(const int64_t *, const int64_t *, const uint8_t *, const uint8_t *, size_t) except +
 
 # Converts one of the numeric Arrow types with an underlying int64 representation to the
 # corresponding ColumnSource type. The created column source does not own the
@@ -509,7 +623,7 @@ cdef shared_ptr[CSchema] _pyarrow_schema_to_deephaven_schema(src: pa.Schema) exc
         raise RuntimeError("Unexpected: schema lengths are inconsistent")
 
     cdef vector[string] names
-    cdef vector[ElementTypeId] types
+    cdef vector[CElementType] types
 
     for i in range(len(src.names)):
         name = src.names[i].encode()
@@ -564,16 +678,21 @@ cdef class BarrageProcessor:
     def process_next_chunk(self, sources: [], const char [::1] raw_metadata) -> TickingUpdate | None:
         cdef vector[shared_ptr[CColumnSource]] column_sources
         cdef vector[size_t] sizes
+        # The column sources refer to the storage of these arrays, so they stay referenced until processed below; a
+        # dictionary or run-end encoded column's decoded form is a new array that nothing else holds.
+        decoded_columns = []
         for source in sources:
             # source is a ListArray of length 1
-            values = source.values
+            values = _decoded_array(source.values)
+            decoded_columns.append(values)
             cs = _convert_arrow_array_to_column_source(values)
             column_sources.push_back(cs)
             sizes.push_back(len(values))
 
         cdef const void *mdptr = NULL
         cdef size_t mdsize = 0
-        if raw_metadata is not None:
+        # A zero-length buffer has no element 0, so &raw_metadata[0] would raise IndexError.
+        if raw_metadata is not None and raw_metadata.shape[0] > 0:
             mdptr = &raw_metadata[0]
             mdsize = raw_metadata.shape[0]
         result = self._barrage_processor.ProcessNextChunk(column_sources, sizes, mdptr, mdsize)
@@ -584,42 +703,62 @@ cdef class BarrageProcessor:
 
 # A class representing the relationship between a Deephaven type and a PyArrow type.
 cdef class _EquivalentTypes:
-    cdef ElementTypeId dh_type
+    dh_type: CElementType
     pa_type: pa.DataType
 
     @staticmethod
-    cdef create(ElementTypeId dh_type, pa_type: pa.DataType):
+    cdef create(dh_type : CElementType, pa_type: pa.DataType):
         result = _EquivalentTypes()
         result.dh_type = dh_type
         result.pa_type = pa_type
         return result
 
-cdef _equivalentTypes = [
-    _EquivalentTypes.create(ElementTypeId.kChar, pa.uint16()),
-    _EquivalentTypes.create(ElementTypeId.kInt8, pa.int8()),
-    _EquivalentTypes.create(ElementTypeId.kInt16, pa.int16()),
-    _EquivalentTypes.create(ElementTypeId.kInt32, pa.int32()),
-    _EquivalentTypes.create(ElementTypeId.kInt64, pa.int64()),
-    _EquivalentTypes.create(ElementTypeId.kFloat, pa.float32()),
-    _EquivalentTypes.create(ElementTypeId.kDouble, pa.float64()),
-    _EquivalentTypes.create(ElementTypeId.kBool, pa.bool_()),
-    _EquivalentTypes.create(ElementTypeId.kString, pa.string()),
-    _EquivalentTypes.create(ElementTypeId.kTimestamp, pa.timestamp("ns", "UTC")),
-    _EquivalentTypes.create(ElementTypeId.kLocalDate, pa.date64()),
-    _EquivalentTypes.create(ElementTypeId.kLocalTime, pa.time64("ns"))
-]
+    def wrap_list(self):
+        wrapped_dh_type = self.dh_type.WrapList()
+        wrapped_pa_type = pa.list_(self.pa_type)
+        return _EquivalentTypes.create(wrapped_dh_type, wrapped_pa_type)
 
-# Converts a Deephaven type (an enum) into the corresponding PyArrow type.
-cdef _dh_type_to_pa_type(dh_type: ElementTypeId):
-    for et_python in _equivalentTypes:
+    def __str__(self):
+        return f"[dh_type_id={self.dh_type.ToString()}, pa_type={self.pa_type}]"
+
+    def __repr__(self):
+        return self.__str__()
+
+cdef _make_equivalent_types():
+    # make the known scalar types
+    cdef scalars = [
+        _EquivalentTypes.create(CElementType.Of(ElementTypeId.kChar), pa.uint16()),
+        _EquivalentTypes.create(CElementType.Of(ElementTypeId.kInt8), pa.int8()),
+        _EquivalentTypes.create(CElementType.Of(ElementTypeId.kInt16), pa.int16()),
+        _EquivalentTypes.create(CElementType.Of(ElementTypeId.kInt32), pa.int32()),
+        _EquivalentTypes.create(CElementType.Of(ElementTypeId.kInt64), pa.int64()),
+        _EquivalentTypes.create(CElementType.Of(ElementTypeId.kFloat), pa.float32()),
+        _EquivalentTypes.create(CElementType.Of(ElementTypeId.kDouble), pa.float64()),
+        _EquivalentTypes.create(CElementType.Of(ElementTypeId.kBool), pa.bool_()),
+        _EquivalentTypes.create(CElementType.Of(ElementTypeId.kString), pa.string()),
+        _EquivalentTypes.create(CElementType.Of(ElementTypeId.kTimestamp), pa.timestamp("ns", "UTC")),
+        _EquivalentTypes.create(CElementType.Of(ElementTypeId.kLocalDate), pa.date64()),
+        _EquivalentTypes.create(CElementType.Of(ElementTypeId.kLocalTime), pa.time64("ns"))
+    ]
+
+    # make the known list types (one level of wrapping around the scalar types)
+    cdef lists = [et.wrap_list() for et in scalars]
+    return scalars + lists
+
+cdef _equivalent_types = _make_equivalent_types()
+
+# Converts a Deephaven type into the corresponding PyArrow type.
+cdef _dh_type_to_pa_type(dh_type: CElementType):
+    for et_python in _equivalent_types:
         et = <_EquivalentTypes>et_python
         if et.dh_type == dh_type:
             return et.pa_type
-    raise RuntimeError(f"Can't convert Deephaven type {<int>dh_type} to pyarrow type type")
+    raise RuntimeError(f"Can't convert Deephaven type {dh_type.ToString()} to pyarrow type")
 
 # Converts a PyArrow type into the corresponding PyArrow type.
-cdef ElementTypeId _pa_type_to_dh_type(pa_type: pa.DataType) except *:
-    for et_python in _equivalentTypes:
+cdef CElementType _pa_type_to_dh_type(pa_type: pa.DataType) except *:
+    pa_type = _decoded_pa_type(pa_type)
+    for et_python in _equivalent_types:
         et = <_EquivalentTypes>et_python
         if et.pa_type == pa_type:
             return et.dh_type

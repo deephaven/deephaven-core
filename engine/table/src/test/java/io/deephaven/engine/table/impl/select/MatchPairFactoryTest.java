@@ -1,13 +1,16 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.select;
 
 import io.deephaven.api.expression.ExpressionException;
 import io.deephaven.engine.table.impl.MatchPair;
-import junit.framework.TestCase;
+import org.junit.Test;
 
-public class MatchPairFactoryTest extends TestCase {
+import static org.junit.Assert.*;
+
+public class MatchPairFactoryTest {
+    @Test
     public void testMatchPair() {
         MatchPair[] results;
 

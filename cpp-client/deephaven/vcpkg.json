@@ -1,4 +1,5 @@
 {
+  "builtin-baseline": "443dda0f876acb0baf87a907e6d64e25a1184c16",
   "dependencies": [
     "immer",
     "grpc",
@@ -8,10 +9,5 @@
         "flight"
       ]
     }
-  ],
-
-  "overrides": [
-    { "name": "arrow", "version": "16.1.0#1" },
-    { "name": "protobuf", "version": "4.25.1" }
   ]
 }

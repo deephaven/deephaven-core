@@ -1,21 +1,20 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.web.client.state;
 
+import elemental2.core.JsArray;
 import elemental2.core.JsMap;
 import elemental2.core.JsObject;
 import elemental2.core.JsSet;
-import elemental2.core.Uint8Array;
+import elemental2.core.ReadonlyArray;
 import elemental2.promise.Promise;
-import io.deephaven.chunk.ChunkType;
-import io.deephaven.extensions.barrage.BarrageTypeInfo;
-import io.deephaven.javascript.proto.dhinternal.browserheaders.BrowserHeaders;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.ExportedTableCreationResponse;
+import io.deephaven.proto.backplane.grpc.ExportedTableCreationResponse;
 import io.deephaven.web.client.api.*;
 import io.deephaven.web.client.api.barrage.WebBarrageUtils;
 import io.deephaven.web.client.api.barrage.def.ColumnDefinition;
 import io.deephaven.web.client.api.barrage.def.InitialTableDefinition;
+import io.deephaven.web.client.api.ColumnRestriction;
 import io.deephaven.web.client.api.batch.TableConfig;
 import io.deephaven.web.client.api.event.HasEventHandling;
 import io.deephaven.web.client.api.filter.FilterCondition;
@@ -26,8 +25,10 @@ import io.deephaven.web.client.fu.JsLog;
 import io.deephaven.web.client.fu.LazyPromise;
 import io.deephaven.web.shared.data.*;
 import io.deephaven.web.shared.fu.*;
+import io.grpc.Context;
 import jsinterop.base.Js;
 
+import java.nio.ByteBuffer;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -98,6 +99,8 @@ public final class ClientTableState extends TableConfig {
     private final WorkerConnection connection;
     private final JsTableFetch fetch;
     private final String fetchSummary;
+    /** The context of the latest {@link #refetch()}; canceling it ends that fetch's call. */
+    private Context.CancellableContext fetchContext;
 
     // ===================================================================================
     // These fields describe mutable value state of a ClientTableState
@@ -186,7 +189,7 @@ public final class ClientTableState extends TableConfig {
         this.fetchSummary = fetchSummary;
     }
 
-    public Promise<ClientTableState> maybeRevive(BrowserHeaders metadata) {
+    public Promise<ClientTableState> maybeRevive() {
         connection.scheduleCheck(this);
         if (isEmpty()) {
             JsLog.debug("Skipping revive as state is empty");
@@ -198,7 +201,7 @@ public final class ClientTableState extends TableConfig {
         }
 
         // revive!
-        return refetch(null, metadata);
+        return refetch();
     }
 
     private JsLazy<Map<String, Column>> resetLookup() {
@@ -235,68 +238,6 @@ public final class ClientTableState extends TableConfig {
         return handle;
     }
 
-    /**
-     * Returns the Java Class to represent each column in the table. This lets the client replace certain JVM-only
-     * classes with alternative implementations, but still use the simple {@link BarrageTypeInfo} wrapper.
-     */
-    public Class<?>[] columnTypes() {
-        return Arrays.stream(tableDef.getColumns())
-                .map(ColumnDefinition::getType)
-                .map(t -> {
-                    switch (t) {
-                        case "boolean":
-                        case "java.lang.Boolean":
-                            return boolean.class;
-                        case "char":
-                        case "java.lang.Character":
-                            return char.class;
-                        case "byte":
-                        case "java.lang.Byte":
-                            return byte.class;
-                        case "int":
-                        case "java.lang.Integer":
-                            return int.class;
-                        case "short":
-                        case "java.lang.Short":
-                            return short.class;
-                        case "long":
-                        case "java.lang.Long":
-                            return long.class;
-                        case "java.lang.Float":
-                        case "float":
-                            return float.class;
-                        case "java.lang.Double":
-                        case "double":
-                            return double.class;
-                        case "java.time.Instant":
-                            return DateWrapper.class;
-                        case "java.math.BigInteger":
-                            return BigIntegerWrapper.class;
-                        case "java.math.BigDecimal":
-                            return BigDecimalWrapper.class;
-                        default:
-                            return Object.class;
-                    }
-                })
-                .toArray(Class<?>[]::new);
-    }
-
-    /**
-     * Returns the Java Class to represent the component type in any list/array type. At this time, this value is not
-     * used by the chunk reading implementation.
-     */
-    public Class<?>[] componentTypes() {
-        return Arrays.stream(tableDef.getColumns()).map(ColumnDefinition::getType).map(t -> {
-            // All arrays and vectors will be handled as objects for now.
-            // TODO (deephaven-core#2102) clarify if we need to handle these cases at all
-            if (t.endsWith("[]") || t.endsWith("Vector")) {
-                return Object.class;
-            }
-            // Non-arrays or vectors should return null
-            return null;
-        }).toArray(Class[]::new);
-    }
-
     public ClientTableState newState(TableTicket newHandle, TableConfig config) {
         if (config == null) {
             config = this;
@@ -330,6 +271,11 @@ public final class ClientTableState extends TableConfig {
     public void setResolution(ResolutionState resolution) {
         assert resolution != ResolutionState.FAILED : "Failures must provide a reason!";
         setResolution(resolution, null);
+    }
+
+    /** Why this state failed, or {@code null} if it has not. */
+    public String getFailure() {
+        return resolution == ResolutionState.FAILED ? failMsg : null;
     }
 
     public void setResolution(ResolutionState resolution, String failMsg) {
@@ -447,6 +393,17 @@ public final class ClientTableState extends TableConfig {
         if (create) {
             ColumnDefinition[] columnDefinitions = tableDef.getColumns();
 
+            // Populate column restrictions from input table metadata if available
+            if (tableDef.getInputTableMetadata() != null) {
+                for (ColumnDefinition definition : columnDefinitions) {
+                    final List<ColumnRestriction> restrictions =
+                            tableDef.getInputTableMetadata().getColumnRestrictions(definition.getName());
+                    if (restrictions != null) {
+                        definition.setColumnRestrictions(restrictions);
+                    }
+                }
+            }
+
             // iterate through the columns, combine format columns into the normal model
             Map<Boolean, Map<String, ColumnDefinition>> byNameMap = tableDef.getColumnsByName();
             Column[] columns = new Column[0];
@@ -543,6 +500,30 @@ public final class ClientTableState extends TableConfig {
         assert !onRunning.contains(callback) : "Double-added callback";
         onRunning.add(callback);
 
+        if (onFailed == null) {
+            onFailed = new ArrayList<>();
+        }
+        onFailed.add(failed);
+        if (onReleased == null) {
+            onReleased = new ArrayList<>();
+        }
+        onReleased.add(release);
+    }
+
+    /**
+     * As {@link #onRunning(JsConsumer, JsConsumer, JsRunnable)} for a caller that only needs to know if this state
+     * fails or is released before it is running: once running, neither is called.
+     */
+    public void onFailedOrReleased(JsConsumer<String> failed, JsRunnable release) {
+        if (resolution == ResolutionState.RELEASED) {
+            release.run();
+            return;
+        } else if (resolution == ResolutionState.FAILED) {
+            failed.apply(failMsg);
+            return;
+        } else if (resolution == ResolutionState.RUNNING) {
+            return;
+        }
         if (onFailed == null) {
             onFailed = new ArrayList<>();
         }
@@ -687,6 +668,15 @@ public final class ClientTableState extends TableConfig {
         return c;
     }
 
+    public JsArray<Column> mapToColumns(ReadonlyArray<Column.ColumnOrName> columns) {
+        return columns.map((c, i) -> {
+            if (c.isString()) {
+                return findColumn(c.asString());
+            }
+            return c.asColumn();
+        });
+    }
+
     /**
      * @return true if there are no tables bound to this state. If a table that had a subscription for this state was
      *         orphaned by a pending request, we want to clear the subscription immediately so it becomes inert
@@ -799,6 +789,25 @@ public final class ClientTableState extends TableConfig {
             }
         }
         for (HasLifecycle item : JsItr.iterate(items.values())) {
+            callback.apply(item);
+        }
+    }
+
+    /**
+     * Visits each bound table and each retainer that re-establishes its own server-side resources once this state has
+     * been revived, such as a subscription that is not owned by a {@link JsTable}.
+     */
+    public void forRevivables(JsConsumer<Revivable> callback) {
+        JsSet<Revivable> items = new JsSet<>();
+        for (JsTable o : JsItr.iterate(active.keys())) {
+            items.add(o);
+        }
+        for (Object o : JsItr.iterate(retainers.values())) {
+            if (o instanceof Revivable) {
+                items.add((Revivable) o);
+            }
+        }
+        for (Revivable item : JsItr.iterate(items.values())) {
             callback.apply(item);
         }
     }
@@ -936,25 +945,30 @@ public final class ClientTableState extends TableConfig {
         return (a, b) -> (int) Math.signum(b.getLastTouched() - a.getLastTouched());
     }
 
-    public Promise<JsTable> fetchTable(HasEventHandling failHandler, BrowserHeaders metadata) {
-        return refetch(failHandler, metadata).then(cts -> Promise.resolve(new JsTable(connection, cts)));
-    }
-
-    public Promise<ClientTableState> refetch(HasEventHandling failHandler, BrowserHeaders metadata) {
+    public Promise<ClientTableState> refetch() {
         if (fetch == null) {
             if (failMsg != null) {
                 return Promise.reject(failMsg);
             }
             return Promise.resolve(this);
         }
-        final Promise<ExportedTableCreationResponse> promise =
-                Callbacks.grpcUnaryPromise(c -> fetch.fetch(c, this, metadata));
+        // Rooted, not the current context: a fetch started inside another fetcher is not canceled with it
+        Context.CancellableContext context = Context.ROOT.withCancellation();
+        fetchContext = context;
+        final Promise<ExportedTableCreationResponse> promise = Callbacks.grpcUnaryPromise(c -> {
+            Context previous = context.attach();
+            try {
+                fetch.fetch(c, this);
+            } finally {
+                context.detach(previous);
+            }
+        });
         // noinspection unchecked
         return promise.then(def -> {
             if (resolution == ResolutionState.RELEASED) {
                 // was released before we managed to finish the fetch, ignore
                 // noinspection rawtypes,unchecked
-                return (Promise) Promise.reject(
+                return Promise.reject(
                         "Table already released, cannot process incoming table definition, this can be safely ignored.");
             }
             applyTableCreationResponse(def);
@@ -962,20 +976,27 @@ public final class ClientTableState extends TableConfig {
         });
     }
 
+    /** Ends the calls of the latest {@link #refetch()}, or keeps them from being made. */
+    public void cancelFetch() {
+        if (fetchContext != null) {
+            fetchContext.cancel(null);
+        }
+    }
+
     public void applyTableCreationResponse(ExportedTableCreationResponse def) {
-        assert def.getResultId().getTicket().getTicket_asB64().equals(getHandle().makeTicket().getTicket_asB64())
+        assert def.getResultId().getTicket().equals(getHandle().makeTicket())
                 : "Ticket is incompatible with the table details";
         // by definition, the ticket is now exported and connected
         handle.setState(TableTicket.State.EXPORTED);
         handle.setConnected(true);
 
-        Uint8Array flightSchemaMessage = def.getSchemaHeader_asU8();
+        ByteBuffer flightSchemaMessage = def.getSchemaHeader().asReadOnlyByteBuffer();
         isStatic = def.getIsStatic();
 
         setTableDef(WebBarrageUtils.readTableDefinition(WebBarrageUtils.readSchemaMessage(flightSchemaMessage)));
 
         setResolution(ResolutionState.RUNNING);
-        setSize(Long.parseLong(def.getSize()));
+        setSize(def.getSize());
     }
 
     public boolean isAncestor(ClientTableState was) {

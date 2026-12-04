@@ -1,9 +1,8 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.util;
 
-import junit.framework.TestCase;
 
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
@@ -11,6 +10,8 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+
+import static org.junit.Assert.*;
 
 public class ModelFileGenerator {
     private final Class classType;
@@ -35,15 +36,13 @@ public class ModelFileGenerator {
         final String processedClassDef = processClassDef(rawClassDef);
         final byte[] encoded = Files.readAllBytes(Paths.get(getPath()));
         final String currentVersion = new String(encoded);
-        TestCase.assertEquals(
+        assertEquals(
                 "Code generation results have changed - if you are comfortable with the change, run generateFile above to update the reference implementation",
                 currentVersion, processedClassDef);
     }
 
     private String processClassDef(final String rawClassDef) {
-        return "package io.deephaven.engine.table.impl.select;\n" +
-                rawClassDef.replace("$CLASSNAME$", classType.getSimpleName())
-                        .replace("import static io.deephaven.numerics.suanshu.SuanShuIntegration.*;", "");
-
+        return classType.getPackage() + ";\n" + rawClassDef
+                .replace("import static io.deephaven.numerics.suanshu.SuanShuIntegration.*;", "");
     }
 }

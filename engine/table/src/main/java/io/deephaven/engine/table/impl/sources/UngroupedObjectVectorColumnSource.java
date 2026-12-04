@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.sources;
 
@@ -22,8 +22,7 @@ public class UngroupedObjectVectorColumnSource<T> extends UngroupedColumnSource<
         // noinspection unchecked
         super((Class<T>) innerSource.getComponentType());
         this.innerSource = innerSource;
-        this.isUngroupable = innerSource instanceof UngroupableColumnSource
-                && ((UngroupableColumnSource) innerSource).isUngroupable();
+        this.isUngroupable = UngroupableColumnSource.isUngroupable(innerSource);
     }
 
     @Override
@@ -32,12 +31,13 @@ public class UngroupedObjectVectorColumnSource<T> extends UngroupedColumnSource<
             return null;
         }
         long segment = rowKey >> base;
-        long offset = rowKey & ((1 << base) - 1);
+        long offset = rowKey & ((1L << base) - 1);
         if (isUngroupable) {
             // noinspection unchecked
-            return (T) ((UngroupableColumnSource) innerSource).getUngrouped(segment, (int) offset);
+            return (T) ((UngroupableColumnSource) innerSource).getUngrouped(segment, offset);
         } else {
-            return (innerSource.get(segment)).get((int) offset);
+            final ObjectVector<T> vector = innerSource.get(segment);
+            return vector == null ? null : vector.get(offset);
         }
     }
 
@@ -47,16 +47,15 @@ public class UngroupedObjectVectorColumnSource<T> extends UngroupedColumnSource<
             return null;
         }
         long segment = rowKey >> getPrevBase();
-        long offset = rowKey & ((1 << getPrevBase()) - 1);
+        long offset = rowKey & ((1L << getPrevBase()) - 1);
 
         if (isUngroupable) {
             // noinspection unchecked
-            return (T) ((UngroupableColumnSource) innerSource).getUngroupedPrev(segment, (int) offset);
+            return (T) ((UngroupableColumnSource) innerSource).getUngroupedPrev(segment, offset);
         } else {
             Assert.neqNull(innerSource, "innerSource");
-            ObjectVector<T> prevArray = innerSource.getPrev(segment);
-            Assert.neqNull(prevArray, "prevArray");
-            return prevArray.get((int) offset);
+            final ObjectVector<T> prevArray = innerSource.getPrev(segment);
+            return prevArray == null ? null : prevArray.get(offset);
         }
     }
 

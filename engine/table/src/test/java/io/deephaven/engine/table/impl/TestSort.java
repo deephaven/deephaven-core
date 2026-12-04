@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl;
 
@@ -16,16 +16,21 @@ import io.deephaven.engine.util.TableTools;
 import io.deephaven.engine.table.impl.sources.ArrayBackedColumnSource;
 import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.table.impl.util.ColumnHolder;
+import io.deephaven.engine.table.impl.hierarchical.TreeTableImpl;
 
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.BiFunction;
 
 import io.deephaven.util.mutable.MutableInt;
 import org.jetbrains.annotations.NotNull;
+import org.junit.Test;
 import org.junit.experimental.categories.Category;
+
+import static org.junit.Assert.*;
 
 @Category(OutOfBandTest.class)
 public class TestSort extends RefreshingTableTestCase {
@@ -45,6 +50,7 @@ public class TestSort extends RefreshingTableTestCase {
         }
     }
 
+    @Test
     public void testSortMulti() {
         for (int ncols = 1; ncols <= 4; ++ncols) {
             for (int size = 1; size <= 32768; size *= 2) {
@@ -54,6 +60,7 @@ public class TestSort extends RefreshingTableTestCase {
         }
     }
 
+    @Test
     public void testSortTypes() {
         for (int ncols = 1; ncols <= 2; ++ncols) {
             for (int size = 1024; size <= 8192; size *= 2) {
@@ -67,6 +74,7 @@ public class TestSort extends RefreshingTableTestCase {
         }
     }
 
+    @Test
     public void testRestrictedSortingwhere() {
         QueryTable source = generateSortTesterTable(4, 1024, new IntGenerator(1000));
 
@@ -102,6 +110,48 @@ public class TestSort extends RefreshingTableTestCase {
         temp.assertSortable(temp.getDefinition().getColumnNamesArray());
     }
 
+    @Test
+    public void testNotSortableMessage() {
+        final Table source = TableTools.emptyTable(1).update("A = 1", "B = 2");
+
+        final NotSortableException restricted = assertThrows(NotSortableException.class,
+                () -> source.restrictSortTo("A").sort("B"));
+        assertEquals("Sorting is not allowed on this table, but was attempted on: B; sortable columns: A",
+                restricted.getMessage());
+
+        final NotSortableException none = assertThrows(NotSortableException.class,
+                () -> source.restrictSortTo().sort("B"));
+        assertEquals("Sorting is not allowed on this table, but was attempted on: B", none.getMessage());
+    }
+
+    @Test
+    public void testRestrictSortToAppliesWhenAlreadySorted() {
+        final Table restricted = TableTools.newTable(TableTools.intCol("A", 3, 1, 2), TableTools.intCol("B", 1, 2, 3))
+                .sort("A")
+                .restrictSortTo("B");
+        assertThrows(NotSortableException.class, () -> restricted.sortDescending("A"));
+        assertThrows(NotSortableException.class, () -> restricted.sort("A"));
+    }
+
+    @Test
+    public void testRestrictSortToNoColumns() {
+        final QueryTable source = (QueryTable) TableTools.emptyTable(10)
+                .update("ID = i", "Parent = i == 0 ? NULL_INT : i - 1")
+                .restrictSortTo();
+        assertEquals(Collections.emptySet(), source.getSortableColumns());
+        assertException(source, (t) -> t.sort("ID"), "Should not be able to sort by ID",
+                NotSortableException.class);
+
+        final QueryTable viewed = (QueryTable) source.view("ID", "Parent");
+        assertEquals(Collections.emptySet(), viewed.getSortableColumns());
+        assertException(viewed, (t) -> t.sort("Parent"), "Should not be able to sort by Parent",
+                NotSortableException.class);
+
+        final TreeTableImpl tree = (TreeTableImpl) source.tree("ID", "Parent");
+        assertEquals(Collections.emptySet(), tree.getSortableColumns());
+    }
+
+    @Test
     public void testRestrictedSortingSelect() {
         QueryTable source = generateSortTesterTable(4, 1024, new IntGenerator(10));
 
@@ -117,6 +167,7 @@ public class TestSort extends RefreshingTableTestCase {
         testRestrictedSortingViewSelect((t, a) -> (QueryTable) (a == null || a.length <= 0 ? t.select() : t.select(a)));
     }
 
+    @Test
     public void testRestrictSortingView() {
         testRestrictedSortingViewSelect((t, a) -> (QueryTable) t.view(a));
     }
@@ -169,10 +220,12 @@ public class TestSort extends RefreshingTableTestCase {
                 NotSortableException.class);
     }
 
+    @Test
     public void testRestrictedSortingUpdate() {
         testRestrictedSortingUpdateUpdateView((t, a) -> (QueryTable) t.update(a));
     }
 
+    @Test
     public void testRestrictedSortingUpdateView() {
         testRestrictedSortingUpdateUpdateView((t, a) -> (QueryTable) t.updateView(a));
     }
@@ -226,6 +279,7 @@ public class TestSort extends RefreshingTableTestCase {
                 NotSortableException.class);
     }
 
+    @Test
     public void testRestrictedSortingDropColumns() {
         QueryTable source = generateSortTesterTable(4, 1024, new IntGenerator(1000));
 
@@ -250,6 +304,7 @@ public class TestSort extends RefreshingTableTestCase {
                 NotSortableException.class);
     }
 
+    @Test
     public void testRestrictedSortingRenameColumns() {
         QueryTable source = generateSortTesterTable(4, 1024, new IntGenerator(1000));
 

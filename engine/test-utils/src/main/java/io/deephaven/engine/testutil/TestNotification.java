@@ -1,10 +1,11 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.testutil;
 
 import io.deephaven.engine.updategraph.AbstractNotification;
-import junit.framework.TestCase;
+
+import static org.junit.Assert.*;
 
 public class TestNotification extends AbstractNotification {
 
@@ -30,10 +31,10 @@ public class TestNotification extends AbstractNotification {
     }
 
     public void assertInvoked() {
-        TestCase.assertTrue(invoked);
+        assertTrue(invoked);
     }
 
     public void assertNotInvoked() {
-        TestCase.assertFalse(invoked);
+        assertFalse(invoked);
     }
 }

@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.updateby.countwhere;
 
@@ -117,14 +117,18 @@ public class CountWhereOperator extends BaseLongUpdateByOperator {
             final List<CountFilter> filterList = new ArrayList<>();
             boolean forcedWhereFilter = false;
             for (int fi = 0; fi < filters.length; fi++) {
-                final WhereFilter filter = filters[fi];
+                // Asked of the filter as given, which wrappers and composed filters answer for their components: any
+                // path below would evaluate a filter with cross-row dependencies, such as i, ii, k or a column array,
+                // against the rows of a chunk rather than the source.
+                if (filters[fi].hasCrossRowDependencies()) {
+                    throw new UnsupportedOperationException("UpdateBy CountWhere filters cannot use cross-row "
+                            + "dependencies (virtual row variables or column arrays)");
+                }
+                final ConditionFilter conditionFilter =
+                        ConditionFilter.extractConditionFilter(filters[fi]).orElse(null);
+                final WhereFilter filter = conditionFilter != null ? conditionFilter : filters[fi];
                 final CountFilter countFilter;
-                if (!forcedWhereFilter && filter instanceof ConditionFilter) {
-                    final ConditionFilter conditionFilter = (ConditionFilter) filter;
-                    if (conditionFilter.hasVirtualRowVariables()) {
-                        throw new UnsupportedOperationException(
-                                "UpdateBy CountWhere operator does not support refreshing filters");
-                    }
+                if (!forcedWhereFilter && conditionFilter != null) {
                     try {
                         countFilter = new CountFilter(conditionFilter.getFilter(inputTable, RowSetFactory.empty()),
                                 filterInputIndices.get(fi));
@@ -322,8 +326,7 @@ public class CountWhereOperator extends BaseLongUpdateByOperator {
                 // Update the chunk source table chunks if needed.
                 if (chunkSourceTableRequired) {
                     for (int i = 0; i < inputColumnNames.length; i++) {
-                        chunkColumnSources[i].clear();
-                        chunkColumnSources[i].addChunk((WritableChunk<? extends Values>) valueChunks[i]);
+                        chunkColumnSources[i].addChunk(valueChunks[i]);
                     }
                 }
 
@@ -347,6 +350,17 @@ public class CountWhereOperator extends BaseLongUpdateByOperator {
                         }
                     }
                 }
+            }
+        }
+
+        private void clearInputChunks() {
+            if (chunkSourceTableRequired) {
+                for (int i = 0; i < inputColumnNames.length; i++) {
+                    chunkColumnSources[i].clear(false);
+                }
+            }
+            for (int fi = 0; fi < filters.length; fi++) {
+                Arrays.fill(filterChunks[fi], null);
             }
         }
 
@@ -419,9 +433,12 @@ public class CountWhereOperator extends BaseLongUpdateByOperator {
                 final int influencerCount) {
 
             assignInputChunksToFilters(influencerValueChunkArr, influencerCount);
-            setPosChunks(affectedPosChunk, influencerPosChunk);
-
-            applyFilters(influencerCount);
+            try {
+                setPosChunks(affectedPosChunk, influencerPosChunk);
+                applyFilters(influencerCount);
+            } finally {
+                clearInputChunks();
+            }
 
             int pushIndex = 0;
 
@@ -462,7 +479,11 @@ public class CountWhereOperator extends BaseLongUpdateByOperator {
                 final int len) {
 
             assignInputChunksToFilters(valueChunkArr, len);
-            applyFilters(len);
+            try {
+                applyFilters(len);
+            } finally {
+                clearInputChunks();
+            }
 
             // chunk processing
             for (int ii = 0; ii < len; ii++) {

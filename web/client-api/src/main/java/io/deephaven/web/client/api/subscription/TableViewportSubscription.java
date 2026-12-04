@@ -1,30 +1,19 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.web.client.api.subscription;
 
-import com.google.flatbuffers.FlatBufferBuilder;
 import com.vertispan.tsdefs.annotations.TsName;
 import com.vertispan.tsdefs.annotations.TsTypeRef;
 import elemental2.core.JsArray;
 import elemental2.promise.Promise;
-import io.deephaven.barrage.flatbuf.BarrageMessageType;
-import io.deephaven.barrage.flatbuf.BarrageSnapshotRequest;
-import io.deephaven.extensions.barrage.BarrageSnapshotOptions;
-import io.deephaven.javascript.proto.dhinternal.arrow.flight.protocol.flight_pb.FlightData;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.config_pb.ConfigValue;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.FlattenRequest;
-import io.deephaven.util.mutable.MutableLong;
+import io.deephaven.proto.backplane.grpc.ConfigValue;
+import io.deephaven.proto.backplane.grpc.FlattenRequest;
 import io.deephaven.web.client.api.Column;
 import io.deephaven.web.client.api.JsRangeSet;
 import io.deephaven.web.client.api.JsTable;
 import io.deephaven.web.client.api.TableData;
 import io.deephaven.web.client.api.WorkerConnection;
-import io.deephaven.web.client.api.barrage.WebBarrageMessage;
-import io.deephaven.web.client.api.barrage.WebBarrageMessageReader;
-import io.deephaven.web.client.api.barrage.WebBarrageUtils;
-import io.deephaven.web.client.api.barrage.data.WebBarrageSubscription;
-import io.deephaven.web.client.api.barrage.stream.BiDiStream;
 import io.deephaven.web.client.api.event.Event;
 import io.deephaven.web.client.fu.JsLog;
 import io.deephaven.web.client.fu.LazyPromise;
@@ -35,35 +24,59 @@ import io.deephaven.web.shared.data.ShiftedRange;
 import io.deephaven.web.shared.fu.RemoverFn;
 import jsinterop.annotations.JsMethod;
 import jsinterop.annotations.JsNullable;
+import org.jspecify.annotations.Nullable;
 import jsinterop.annotations.JsOptional;
+import jsinterop.annotations.JsProperty;
 import jsinterop.base.Js;
 import jsinterop.base.JsPropertyMap;
 
-import java.io.IOException;
-import java.util.Arrays;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.PrimitiveIterator;
 
 import static io.deephaven.web.client.api.JsTable.EVENT_ROWADDED;
 import static io.deephaven.web.client.api.JsTable.EVENT_ROWREMOVED;
 import static io.deephaven.web.client.api.JsTable.EVENT_ROWUPDATED;
-import static io.deephaven.web.client.api.barrage.WebBarrageUtils.serializeRanges;
 
 /**
  * This object serves as a "handle" to a subscription, allowing it to be acted on directly or canceled outright. If you
- * retain an instance of this, you have two choices - either only use it to call `close()` on it to stop the table's
- * viewport without creating a new one, or listen directly to this object instead of the table for data events, and
- * always call `close()` when finished. Calling any method on this object other than close() will result in it
- * continuing to live on after `setViewport` is called on the original table, or after the table is modified.
+ * retain an instance of this, you have two choices - either only use it to call {@link #close()} on it to stop the
+ * {@link JsTable table}'s viewport without creating a new one, or listen directly to this object instead of the table
+ * for data events, and always call {@link #close()} when finished. Calling any method on this object other than
+ * {@link #close()} will result in it continuing to live on after {@link JsTable#setViewport(double, double)
+ * setViewport} is called on the original table, or after the table is modified.
  */
 @TsName(namespace = "dh")
 public class TableViewportSubscription extends AbstractTableSubscription {
+    /**
+     * The connection to the server was lost. No {@code updated} events fire until it is back. The viewport is re-sent
+     * automatically; {@link #EVENT_RECONNECT} fires when the server reconnects, or {@link #EVENT_RECONNECTFAILED} fires
+     * if it cannot.
+     */
+    @JsProperty(namespace = "dh.TableViewportSubscription")
+    public static final String EVENT_DISCONNECT = JsTable.EVENT_DISCONNECT;
+    /**
+     * The connection is back and the viewport has been re-sent to the server; data follows in {@code updated} events.
+     */
+    @JsProperty(namespace = "dh.TableViewportSubscription")
+    public static final String EVENT_RECONNECT = JsTable.EVENT_RECONNECT;
+    /**
+     * The server-side table this viewport reads could not be re-established after a reconnect. The subscription is
+     * closed; create a new one from a live table. {@code event.detail} describes the failure. This says nothing about
+     * the connection as a whole.
+     */
+    @JsProperty(namespace = "dh.TableViewportSubscription")
+    public static final String EVENT_RECONNECTFAILED = JsTable.EVENT_RECONNECTFAILED;
+    /**
+     * The server ended this viewport with an error; {@code event.detail} is the server's message. The subscription is
+     * closed and no more data will come; such failures are not recoverable, create a new one. A viewport owned by a
+     * table also reports this on the table.
+     */
+    @JsProperty(namespace = "dh.TableViewportSubscription")
+    public static final String EVENT_REQUEST_FAILED = JsTable.EVENT_REQUEST_FAILED;
 
-    private double firstRow;
-    private double lastRow;
-    private Column[] columns;
+    private DataOptions.ViewportSubscriptionOptions options;
     private double refresh;
+    private int previewListLengthLimit;
 
     private final JsTable original;
     private final RemoverFn reconnectSubscription;
@@ -72,52 +85,71 @@ public class TableViewportSubscription extends AbstractTableSubscription {
     private final ClientTableState initialState;
 
     /**
-     * true if the sub is set up to not close the underlying table once the original table is done with it, otherwise
-     * false.
+     * {@code true} if the sub is set up to not close the underlying table once the original table is done with it,
+     * otherwise {@code false}.
      */
     private boolean originalActive = true;
     /**
-     * true if the developer has called methods directly on the subscription, otherwise false.
+     * {@code true} if the developer has called methods directly on the subscription, otherwise {@code false}.
      */
     private boolean retained;
 
     private UpdateEventData viewportData;
 
-    public static TableViewportSubscription make(double firstRow, double lastRow, Column[] columns,
-            Double updateIntervalMs, JsTable existingTable) {
-        ClientTableState tableState = existingTable.state();
-        WorkerConnection connection = existingTable.getConnection();
+    public static TableViewportSubscription make(DataOptions.ViewportSubscriptionOptions options, JsTable jsTable) {
+        return make(options, jsTable.getConnection(), jsTable.state(), jsTable);
+    }
 
-        final ClientTableState stateToSubscribe;
+    /**
+     * Creates a viewport subscription on a state. {@code original} is the {@link JsTable} the subscription forwards
+     * events to and follows across a reconnect, or {@code null} for a table that has no such owner, such as a
+     * {@link io.deephaven.web.client.api.JsResolvedTable}.
+     */
+    public static TableViewportSubscription make(DataOptions.ViewportSubscriptionOptions options,
+            WorkerConnection connection, ClientTableState tableState, @Nullable JsTable original) {
+        ClientTableState previewedState =
+                TableSubscription.createPreview(connection, tableState, options.previewOptions);
+
+        ClientTableState stateToSubscribe;
         ConfigValue flattenViewport = connection.getServerConfigValue("web.flattenViewports");
         if (flattenViewport != null && flattenViewport.hasStringValue()
                 && "true".equalsIgnoreCase(flattenViewport.getStringValue())) {
-            stateToSubscribe = connection.newState((callback, newState, metadata) -> {
-                FlattenRequest flatten = new FlattenRequest();
-                flatten.setSourceId(tableState.getHandle().makeTableReference());
-                flatten.setResultId(newState.getHandle().makeTicket());
-                connection.tableServiceClient().flatten(flatten, metadata, callback::apply);
+            stateToSubscribe = connection.newState((callback, newState) -> {
+                FlattenRequest flatten = FlattenRequest.newBuilder()
+                        .setSourceId(previewedState.getHandle().makeTableReference())
+                        .setResultId(newState.getHandle().makeTicket())
+                        .build();
+                connection.tableServiceClient().flatten(flatten, callback);
             }, "flatten");
-            stateToSubscribe.refetch(null, connection.metadata()).then(result -> null, err -> null);
+            stateToSubscribe.refetch().then(result -> null, err -> null);
         } else {
-            stateToSubscribe = tableState;
+            stateToSubscribe = previewedState;
         }
 
-        TableViewportSubscription sub = new TableViewportSubscription(stateToSubscribe, connection, existingTable);
-        sub.setInternalViewport(firstRow, lastRow, columns, updateIntervalMs, false);
+        TableViewportSubscription sub = new TableViewportSubscription(stateToSubscribe, connection, original);
+        sub.setInternalViewport(options);
         return sub;
     }
 
-    public TableViewportSubscription(ClientTableState state, WorkerConnection connection, JsTable existingTable) {
+    public TableViewportSubscription(ClientTableState state, WorkerConnection connection,
+            @Nullable JsTable existingTable) {
         super(SubscriptionType.VIEWPORT_SUBSCRIPTION, state, connection);
         this.original = existingTable;
 
-        initialState = existingTable.state();
-        this.reconnectSubscription = existingTable.addEventListener(JsTable.EVENT_RECONNECT, e -> {
-            if (existingTable.state() == initialState) {
-                revive();
-            }
-        });
+        if (existingTable == null) {
+            // No owning table: nothing to forward events to. The reviver revives this subscription directly, as a
+            // retainer of the state, once the state is usable again.
+            originalActive = false;
+            initialState = state;
+            reconnectSubscription = null;
+        } else {
+            initialState = existingTable.state();
+            this.reconnectSubscription = existingTable.addEventListener(JsTable.EVENT_RECONNECT, e -> {
+                if (existingTable.state() == initialState) {
+                    revive();
+                }
+            });
+        }
     }
 
     // Expose this as public
@@ -128,7 +160,16 @@ public class TableViewportSubscription extends AbstractTableSubscription {
 
     @Override
     protected void sendFirstSubscriptionRequest() {
-        setInternalViewport(firstRow, lastRow, columns, refresh, null);
+        setInternalViewport(options);
+    }
+
+    /**
+     * Reports the unknown column but stays open: a later {@code update} or {@code setViewport} with columns that exist
+     * sends the first request on the stream already open.
+     */
+    @Override
+    protected void unknownColumn(String message) {
+        failureHandled(message);
     }
 
     @Override
@@ -182,18 +223,17 @@ public class TableViewportSubscription extends AbstractTableSubscription {
     }
 
     @Override
-    public void fireEvent(String type) {
-        refire(new Event<>(type, null));
-    }
-
-    @Override
-    public <T> void fireEvent(String type, T detail) {
-        refire(new Event<T>(type, detail));
-    }
-
-    @Override
     public <T> void fireEvent(Event<T> e) {
-        refire(e);
+        switch (e.getType()) {
+            case EVENT_DISCONNECT:
+            case EVENT_RECONNECT:
+            case EVENT_RECONNECTFAILED:
+                // The table reports its own lifecycle; these describe only this subscription
+                super.fireEvent(e);
+                return;
+            default:
+                refire(e);
+        }
     }
 
     @Override
@@ -210,8 +250,8 @@ public class TableViewportSubscription extends AbstractTableSubscription {
      * Utility to fire an event on this object and also optionally on the parent if still active. All {@code fireEvent}
      * overloads dispatch to this.
      *
-     * @param e the event to fire
-     * @param <T> the type of the custom event data
+     * @param e The event to fire.
+     * @param <T> The type of the custom event data.
      */
     private <T> void refire(Event<T> e) {
         // explicitly calling super.fireEvent to avoid calling ourselves recursively
@@ -226,66 +266,131 @@ public class TableViewportSubscription extends AbstractTableSubscription {
         }
     }
 
-    private void retainForExternalUse() {
+    public void retainForExternalUse() {
         retained = true;
     }
 
     /**
-     * Changes the rows and columns set on this viewport. This cannot be used to change the update interval.
+     * Changes the rows and {@link Column columns} set on this viewport. This cannot be used to change the update
+     * interval.
      * 
-     * @param firstRow
-     * @param lastRow
-     * @param columns
-     * @param updateIntervalMs
+     * @param firstRow the first row to make visible in the viewport
+     * @param lastRow the last row to make visible in the viewport
+     * @param columns the columns to show in the viewport
+     * @param updateIntervalMs has no effect
+     * @param isReverseViewport {@code true} to start the viewport offset from the end of the table, such as to pin the
+     *        scroll to the bottom of a ticking table
+     * @deprecated use {@link #update(Object)} instead
      */
+    @Deprecated
     @JsMethod
     public void setViewport(double firstRow, double lastRow, @JsOptional @JsNullable Column[] columns,
             @JsOptional @JsNullable Double updateIntervalMs,
             @JsOptional @JsNullable Boolean isReverseViewport) {
         retainForExternalUse();
-        setInternalViewport(firstRow, lastRow, columns, updateIntervalMs, isReverseViewport);
+        setInternalViewport(RangeSet.ofRange((long) firstRow, (long) lastRow), columns, updateIntervalMs,
+                isReverseViewport);
     }
 
-    public void setInternalViewport(double firstRow, double lastRow, Column[] columns, Double updateIntervalMs,
+    /**
+     * Update the options for this viewport subscription. This cannot alter the update interval or preview options.
+     * 
+     * @param options The subscription options; see {@link DataOptions.ViewportSubscriptionOptions} for details.
+     */
+    @JsMethod
+    public void update(@TsTypeRef(DataOptions.ViewportSubscriptionOptions.class) Object options) {
+        retainForExternalUse();
+        DataOptions.ViewportSubscriptionOptions copy = DataOptions.ViewportSubscriptionOptions.of(options);
+        if (copy.updateIntervalMs != null && copy.updateIntervalMs != this.refresh) {
+            throw new IllegalArgumentException(
+                    "Can't change updateIntervalMs on a later call to setViewport, it must be consistent or omitted");
+        }
+        if (copy.previewOptions != null) {
+            throw new IllegalArgumentException("Can't change preview options on an existing viewport subscription");
+        }
+        if (copy.columns == null) {
+            throw new IllegalArgumentException("Missing 'columns' property in viewport subscription options");
+        }
+        setInternalViewport(copy);
+    }
+
+    public void setInternalViewport(RangeSet rows, Column[] columns, Double updateIntervalMs,
             Boolean isReverseViewport) {
+        DataOptions.ViewportSubscriptionOptions options = new DataOptions.ViewportSubscriptionOptions();
+
+        if (columns == null) {
+            columns = state().getColumns();
+        }
+
+        options.rows = Js.uncheckedCast(new JsRangeSet(rows));
+        options.columns = Js.uncheckedCast(columns);
+        options.updateIntervalMs = updateIntervalMs;
+        options.isReverseViewport = isReverseViewport;
+
+        setInternalViewport(options);
+    }
+
+    public void setInternalViewport(DataOptions.ViewportSubscriptionOptions options) {
         // Until we've created the stream, we just cache the requested viewport
         if (status == Status.STARTING) {
-            if (firstRow < 0 || firstRow > lastRow) {
-                throw new IllegalArgumentException("Invalid viewport row range: " + firstRow + " to " + lastRow);
+            if (this.options == null) {
+                // The first call fixes the two properties that cannot change later
+                this.refresh = options.updateIntervalMs == null ? 1000.0 : options.updateIntervalMs;
+                this.previewListLengthLimit = getPreviewListLengthLimit(options);
+            } else {
+                // A later call before the stream exists, or while it is being re-established, follows the same
+                // rules as a running one
+                keepUpdateInterval(options);
             }
-            this.firstRow = firstRow;
-            this.lastRow = lastRow;
-            this.columns = columns;
-            this.refresh = updateIntervalMs == null ? 1000.0 : updateIntervalMs;
+
+            // Track the rest of the latest options for later use
+            this.options = options;
             return;
         }
-        if (columns == null) {
+        // Even though columns "must not be null", we allow it to be null here to mean "all columns" for the legacy
+        // setViewport calls.
+        if (options.columns == null) {
             // Null columns means the user wants all columns, only supported on viewports. This can't be done until the
-            // CTS has resolved
-            columns = state().getColumns();
+            // CTS has resolved. Only supported for legacy setViewport calls, not createViewportSubscription()/update().
+            options.columns = Js.uncheckedCast(state().getColumns());
         } else {
-            // If columns were provided, sort a copy so that we have them in the expected order
-            columns = Js.<JsArray<Column>>uncheckedCast(columns).slice().asArray(new Column[0]);
-            Arrays.sort(columns, Comparator.comparing(Column::getIndex));
+            // If columns were provided, resolve any names to Column instances and sort by index to ensure a
+            // consistent order with the original table.
+            JsArray<Column> columns = state().mapToColumns(options.columns);
+            columns.sort(Comparator.comparing(Column::getIndex)::compare);
+            options.columns = Js.cast(columns);
         }
-        if (updateIntervalMs != null && refresh != updateIntervalMs) {
-            throw new IllegalArgumentException(
-                    "Can't change refreshIntervalMs on a later call to setViewport, it must be consistent or omitted");
+        keepUpdateInterval(options);
+        if (options.isReverseViewport == null) {
+            options.isReverseViewport = false;
         }
-        if (isReverseViewport == null) {
-            isReverseViewport = false;
-        }
-        RangeSet viewport = RangeSet.ofRange((long) firstRow, (long) lastRow);
+        // Keep the latest viewport, so a revive re-sends where the viewport was, not where it started
+        this.options = options;
         try {
-            this.sendBarrageSubscriptionRequest(viewport, Js.uncheckedCast(columns), updateIntervalMs,
-                    isReverseViewport);
+            this.sendBarrageSubscriptionRequest(options.rows.asRangeSet().getRange(),
+                    Js.uncheckedCast(options.columns),
+                    options.updateIntervalMs, options.isReverseViewport, previewListLengthLimit);
         } catch (Exception e) {
             fireEvent(JsTable.EVENT_REQUEST_FAILED, e.getMessage());
         }
     }
 
     /**
-     * Stops this viewport from running, stopping all events on itself and on the table that created it.
+     * A later call may repeat the update interval or omit it; omitted means unchanged, since the interval cannot change
+     * once set.
+     */
+    private void keepUpdateInterval(DataOptions.ViewportSubscriptionOptions options) {
+        if (options.updateIntervalMs != null && refresh != options.updateIntervalMs) {
+            throw new IllegalArgumentException(
+                    "Can't change refreshIntervalMs on a later call to setViewport, it must be consistent or omitted");
+        }
+        if (options.updateIntervalMs == null) {
+            options.updateIntervalMs = this.options.updateIntervalMs;
+        }
+    }
+
+    /**
+     * Stops this viewport from running, stopping all events on itself and on the {@link JsTable table} that created it.
      */
     @JsMethod
     public void close() {
@@ -299,14 +404,16 @@ public class TableViewportSubscription extends AbstractTableSubscription {
     }
 
     /**
-     * Internal API method to indicate that the Table itself has no further use for this. The subscription should stop
-     * forwarding events and optionally close the underlying table/subscription.
+     * Internal API method to indicate that the {@code Table} itself has no further use for this. The subscription
+     * should stop forwarding events and optionally close the underlying table/subscription.
      */
     public void internalClose() {
         // indicate that the base table shouldn't get events anymore, even if it is still retained elsewhere
         originalActive = false;
 
-        reconnectSubscription.remove();
+        if (reconnectSubscription != null) {
+            reconnectSubscription.remove();
+        }
 
         if (retained || isClosed()) {
             // the JsTable has indicated it is no longer interested in this viewport, but other calling
@@ -318,7 +425,7 @@ public class TableViewportSubscription extends AbstractTableSubscription {
     }
 
     /**
-     * Gets the data currently visible in this viewport
+     * Gets the data currently visible in this viewport, as a {@link ViewportData}.
      * 
      * @return Promise of {@link TableData}.
      */
@@ -337,105 +444,26 @@ public class TableViewportSubscription extends AbstractTableSubscription {
         return promise.asPromise();
     }
 
+    /**
+     * @deprecated Use {@link JsTable#createSnapshot(Object)} instead
+     */
     @JsMethod
+    @Deprecated
     public Promise<TableData> snapshot(JsRangeSet rows, Column[] columns) {
         retainForExternalUse();
-        // TODO #1039 slice rows and drop columns
-        BarrageSnapshotOptions options = BarrageSnapshotOptions.builder()
-                .batchSize(WebBarrageSubscription.BATCH_SIZE)
-                .maxMessageSize(WebBarrageSubscription.MAX_MESSAGE_SIZE)
-                .useDeephavenNulls(true)
-                .build();
-
-        LazyPromise<TableData> promise = new LazyPromise<>();
-        state().onRunning(cts -> {
-            WebBarrageSubscription snapshot = WebBarrageSubscription.subscribe(
-                    SubscriptionType.SNAPSHOT, cts,
-                    (serverViewport1, serverColumns, serverReverseViewport) -> {
-                    },
-                    (rowsAdded, rowsRemoved, totalMods, shifted, modifiedColumnSet) -> {
-                    });
-
-            WebBarrageMessageReader reader = new WebBarrageMessageReader();
-
-            BiDiStream<FlightData, FlightData> doExchange = connection().<FlightData, FlightData>streamFactory().create(
-                    headers -> connection().flightServiceClient().doExchange(headers),
-                    (first, headers) -> connection().browserFlightServiceClient().openDoExchange(first, headers),
-                    (next, headers, c) -> connection().browserFlightServiceClient().nextDoExchange(next, headers,
-                            c::apply),
-                    new FlightData());
-            MutableLong rowsReceived = new MutableLong(0);
-            doExchange.onData(data -> {
-                WebBarrageMessage message;
-                try {
-                    message = reader.parseFrom(options, state().columnTypes(),
-                            state().componentTypes(), data);
-                } catch (IOException e) {
-                    throw new RuntimeException(e);
-                }
-                if (message != null) {
-                    // Replace rowsets with flat versions
-                    long resultSize = message.rowsIncluded.size();
-                    if (resultSize != 0) {
-                        message.rowsAdded = RangeSet.ofRange(rowsReceived.get(), rowsReceived.get() + resultSize - 1);
-                        message.rowsIncluded = message.rowsAdded;
-                        message.snapshotRowSet = null;
-                        rowsReceived.add(resultSize);
-                    }
-
-                    // Update our table data with the complete message
-                    snapshot.applyUpdates(message);
-                }
-            });
-            FlightData payload = new FlightData();
-            final FlatBufferBuilder metadata = new FlatBufferBuilder();
-
-            int colOffset = 0;
-            if (columns != null) {
-                colOffset =
-                        BarrageSnapshotRequest.createColumnsVector(metadata, state().makeBitset(columns).toByteArray());
-            }
-            int vpOffset = BarrageSnapshotRequest.createViewportVector(metadata,
-                    serializeRanges(Collections.singleton(rows.getRange())));
-            int optOffset = 0;
-            if (options != null) {
-                optOffset = options.appendTo(metadata);
-            }
-
-            final int ticOffset = BarrageSnapshotRequest.createTicketVector(metadata,
-                    Js.<byte[]>uncheckedCast(state().getHandle().getTicket()));
-            BarrageSnapshotRequest.startBarrageSnapshotRequest(metadata);
-            BarrageSnapshotRequest.addColumns(metadata, colOffset);
-            BarrageSnapshotRequest.addViewport(metadata, vpOffset);
-            BarrageSnapshotRequest.addSnapshotOptions(metadata, optOffset);
-            BarrageSnapshotRequest.addTicket(metadata, ticOffset);
-            BarrageSnapshotRequest.addReverseViewport(metadata, false);
-            metadata.finish(BarrageSnapshotRequest.endBarrageSnapshotRequest(metadata));
-
-            payload.setAppMetadata(WebBarrageUtils.wrapMessage(metadata, BarrageMessageType.BarrageSnapshotRequest));
-            doExchange.onEnd(status -> {
-                if (status.isOk()) {
-                    // notify the caller that the snapshot is finished
-                    RangeSet result;
-                    if (rowsReceived.get() != 0) {
-                        result = RangeSet.ofRange(0, rowsReceived.get() - 1);
-                    } else {
-                        result = RangeSet.empty();
-                    }
-                    promise.succeed(new SubscriptionEventData(snapshot, rowStyleColumn, Js.uncheckedCast(columns),
-                            result,
-                            RangeSet.empty(),
-                            RangeSet.empty(),
-                            null));
-                } else {
-                    promise.fail(status);
-                }
-            });
-
-            doExchange.send(payload);
-            doExchange.end();
-
-        }, promise::fail, () -> promise.fail("Table was closed"));
-        return promise.asPromise();
+        DataOptions.SnapshotOptions options = new DataOptions.SnapshotOptions();
+        options.previewOptions = new DataOptions.PreviewOptions();
+        options.previewOptions.convertArrayToString = true;
+        options.previewOptions.array = 0.0;
+        options.rows = Js.uncheckedCast(rows);
+        if (columns == null) {
+            columns = state().getColumns();
+        }
+        options.columns = Js.uncheckedCast(columns);
+        options.isReverseViewport = false;
+        if (original != null) {
+            return original.createSnapshot(options);
+        }
+        return createSnapshot(connection(), state(), options);
     }
 }

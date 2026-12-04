@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.extensions.barrage;
 
@@ -8,7 +8,6 @@ import com.google.flatbuffers.FlatBufferBuilder;
 import com.google.protobuf.ByteStringAccess;
 import com.google.protobuf.CodedOutputStream;
 import com.google.protobuf.WireFormat;
-import gnu.trove.list.array.TIntArrayList;
 import io.deephaven.UncheckedDeephavenException;
 import io.deephaven.barrage.flatbuf.BarrageMessageType;
 import io.deephaven.barrage.flatbuf.BarrageMessageWrapper;
@@ -27,6 +26,9 @@ import io.deephaven.engine.rowset.*;
 import io.deephaven.engine.rowset.impl.ExternalizableRowSetUtils;
 import io.deephaven.engine.table.impl.util.BarrageMessage;
 import io.deephaven.extensions.barrage.chunk.ChunkWriter;
+import io.deephaven.extensions.barrage.chunk.DictionaryWriterState;
+import io.deephaven.extensions.barrage.chunk.DictionaryWriterRegistry;
+import io.deephaven.extensions.barrage.chunk.DictionaryChunkWriter;
 import io.deephaven.extensions.barrage.chunk.SingleElementListHeaderWriter;
 import io.deephaven.extensions.barrage.util.ExposedByteArrayOutputStream;
 import io.deephaven.extensions.barrage.util.BarrageUtil;
@@ -39,7 +41,9 @@ import io.deephaven.util.datastructures.SizeException;
 import io.deephaven.util.mutable.MutableInt;
 import io.deephaven.util.mutable.MutableLong;
 import org.apache.arrow.flatbuf.Buffer;
+import org.apache.arrow.flatbuf.DictionaryBatch;
 import org.apache.arrow.flatbuf.FieldNode;
+import org.apache.arrow.flatbuf.MessageHeader;
 import org.apache.arrow.flatbuf.RecordBatch;
 import org.apache.arrow.flight.impl.Flight;
 import org.jetbrains.annotations.NotNull;
@@ -55,9 +59,9 @@ import static io.deephaven.extensions.barrage.chunk.BaseChunkWriter.PADDING_BUFF
 import static io.deephaven.proto.flight.util.MessageHelper.toIpcBytes;
 
 public class BarrageMessageWriterImpl implements BarrageMessageWriter {
-    // NB: This should likely be something smaller, such as 1<<16, but since the js api is not yet able
-    // to receive multiple record batches we crank this up to MAX_INT.
-    private static final int DEFAULT_BATCH_SIZE = Configuration.getInstance()
+    // Batch size when the client does not specify one. Schemas containing Int16 REE columns constrain the effective
+    // batch size to Short.MAX_VALUE, enforced by BarrageMessageProducer before options reach this writer.
+    public static final int DEFAULT_BATCH_SIZE = Configuration.getInstance()
             .getIntegerForClassWithDefault(BarrageMessageWriterImpl.class, "batchSize", Integer.MAX_VALUE);
 
     // defaults to a small value that is likely to succeed and provide data for following batches
@@ -69,12 +73,60 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
             .getIntegerForClassWithDefault(BarrageMessageWriterImpl.class, "maxOutboundMessageSize",
                     100 * 1024 * 1024);
 
-    public interface RecordBatchMessageView extends MessageView {
-        BarrageOptions options();
+    /**
+     * A view of a message that may be visited only once: visiting it writes the message, and releases what the message
+     * was written from. A second visit fails, rather than reading what the first released.
+     */
+    protected abstract static class SingleUseMessageView implements MessageView {
+        private boolean visited;
 
-        RowSet addRowOffsets();
+        @Override
+        public final void forEachStream(final Consumer<DefensiveDrainable> visitor) throws IOException {
+            if (visited) {
+                // Throw a clear exception if this message view has already been visited (vs. NPE or state-dependent
+                // error).
+                throw new IllegalStateException("A message view may be visited only once");
+            }
+            visited = true;
+            encodeBatches(visitor);
+        }
 
-        RowSet modRowOffsets(int col);
+        /**
+         * Encodes the message one batch at a time, handing each batch to {@code visitor} as a stream, in order. Called
+         * at most once.
+         *
+         * @param visitor the visitor, which takes ownership of each stream it is handed
+         */
+        protected abstract void encodeBatches(Consumer<DefensiveDrainable> visitor) throws IOException;
+    }
+
+    /**
+     * A view that writes a message as RecordBatches, each preceded by the DictionaryBatches its rows need: the rows and
+     * columns that one subscription or snapshot is sent.
+     */
+    public abstract static class RecordBatchMessageView extends SingleUseMessageView {
+        public abstract BarrageOptions options();
+
+        public abstract RowSet addRowOffsets();
+
+        public abstract RowSet modRowOffsets(int col);
+
+        /**
+         * Whether this view writes the data of column {@code col}. A column the view leaves out still gets a field node
+         * in every batch, as the schema requires, but no rows: it is written as if the message held no data for it.
+         *
+         * @param col the column's index in the message
+         * @return whether the view writes the column's added and modified rows
+         */
+        public abstract boolean isColumnIncluded(int col);
+
+        /**
+         * Returns the {@link DictionaryWriterRegistry} for this stream, or {@code null} if no columns use dictionary
+         * encoding. The manager is shared across all batches of the same stream so that {@link DictionaryWriterState}
+         * instances survive across batch boundaries.
+         */
+        @Nullable
+        public abstract DictionaryWriterRegistry dictionaryRegistry();
     }
 
     public static class Factory implements BarrageMessageWriter.Factory {
@@ -82,17 +134,18 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
         public BarrageMessageWriter newMessageWriter(
                 @NotNull final BarrageMessage message,
                 @NotNull final ChunkWriter<Chunk<Values>>[] chunkWriters,
-                @NotNull final BarragePerformanceLog.WriteMetricsConsumer metricsConsumer) {
+                @NotNull final BarrageMessageWriter.WriteMetricsConsumer metricsConsumer) {
             return new BarrageMessageWriterImpl(message, chunkWriters, metricsConsumer);
         }
 
         @Override
-        public MessageView getSchemaView(@NotNull final ToIntFunction<FlatBufferBuilder> schemaPayloadWriter) {
+        public MessageView getSchemaView(@NotNull final ToIntFunction<FlatBufferBuilder> schemaPayloadWriter,
+                Flight.FlightDescriptor flightDescriptor) {
             final FlatBufferBuilder builder = new FlatBufferBuilder();
             final int schemaOffset = schemaPayloadWriter.applyAsInt(builder);
             builder.finish(MessageHelper.wrapInMessage(builder, schemaOffset,
                     org.apache.arrow.flatbuf.MessageHeader.Schema));
-            return new SchemaMessageView(builder.dataBuffer());
+            return new SchemaMessageView(builder.dataBuffer(), flightDescriptor);
         }
     }
 
@@ -104,14 +157,14 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
         public BarrageMessageWriter newMessageWriter(
                 @NotNull final BarrageMessage message,
                 @NotNull final ChunkWriter<Chunk<Values>>[] chunkWriters,
-                @NotNull final BarragePerformanceLog.WriteMetricsConsumer metricsConsumer) {
+                @NotNull final BarrageMessageWriter.WriteMetricsConsumer metricsConsumer) {
             return new BarrageMessageWriterImpl(message, chunkWriters, metricsConsumer) {
                 @Override
                 protected void writeHeader(
-                        ByteBuffer metadata,
-                        MutableInt size,
-                        FlatBufferBuilder header,
-                        ExposedByteArrayOutputStream baos) throws IOException {
+                        final ByteBuffer metadata,
+                        final MutableInt size,
+                        final FlatBufferBuilder header,
+                        final ExposedByteArrayOutputStream baos) throws IOException {
                     baos.write(toIpcBytes(header));
                 }
             };
@@ -136,7 +189,7 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
     }
 
     private final BarrageMessage message;
-    private final BarragePerformanceLog.WriteMetricsConsumer writeConsumer;
+    private final WriteMetricsConsumer writeConsumer;
 
     private final long firstSeq;
     private final long lastSeq;
@@ -161,7 +214,7 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
     public BarrageMessageWriterImpl(
             @NotNull final BarrageMessage message,
             @NotNull final ChunkWriter<Chunk<Values>>[] chunkWriters,
-            @NotNull final BarragePerformanceLog.WriteMetricsConsumer writeConsumer) {
+            @NotNull final BarrageMessageWriter.WriteMetricsConsumer writeConsumer) {
         this.message = message;
         this.writeConsumer = writeConsumer;
         try {
@@ -177,7 +230,7 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
             // noinspection unchecked
             addColumnData = (ColumnChunksWriter<Chunk<Values>>[]) new ColumnChunksWriter[message.addColumnData.length];
             for (int i = 0; i < message.addColumnData.length; ++i) {
-                BarrageMessage.AddColumnData columnData = message.addColumnData[i];
+                final BarrageMessage.AddColumnData columnData = message.addColumnData[i];
                 // noinspection resource
                 addColumnData[i] = new ColumnChunksWriter<>(chunkWriters[i], columnData.data);
             }
@@ -226,15 +279,30 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
             @Nullable final RowSet keyspaceViewport,
             @Nullable final BitSet subscribedColumns) {
         return new SubView(options, isInitialSnapshot, isFullSubscription, viewport, reverseViewport,
-                keyspaceViewportPrev, keyspaceViewport, subscribedColumns);
+                keyspaceViewportPrev, keyspaceViewport, subscribedColumns, null);
     }
 
     @Override
-    public MessageView getSubView(BarrageSubscriptionOptions options, boolean isInitialSnapshot) {
-        return getSubView(options, isInitialSnapshot, true, null, false, null, null, null);
+    public MessageView getSubView(
+            final BarrageSubscriptionOptions options,
+            final boolean isInitialSnapshot,
+            final boolean isFullSubscription,
+            @Nullable final RowSet viewport,
+            final boolean reverseViewport,
+            @Nullable final RowSet keyspaceViewportPrev,
+            @Nullable final RowSet keyspaceViewport,
+            @Nullable final BitSet subscribedColumns,
+            @Nullable final DictionaryWriterRegistry dictionaryRegistry) {
+        return new SubView(options, isInitialSnapshot, isFullSubscription, viewport, reverseViewport,
+                keyspaceViewportPrev, keyspaceViewport, subscribedColumns, dictionaryRegistry);
     }
 
-    private final class SubView implements RecordBatchMessageView {
+    @Override
+    public MessageView getSubView(final BarrageSubscriptionOptions options, final boolean isInitialSnapshot) {
+        return getSubView(options, isInitialSnapshot, true, null, false, null, null, null, null);
+    }
+
+    protected class SubView extends RecordBatchMessageView {
         private final BarrageSubscriptionOptions options;
         private final boolean isInitialSnapshot;
         private final boolean isFullSubscription;
@@ -251,14 +319,18 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
         private final WritableRowSet[] clientModdedRowOffsets;
         private final WritableRowSet clientRemovedRows;
 
-        public SubView(final BarrageSubscriptionOptions options,
+        @Nullable
+        private final DictionaryWriterRegistry dictionaryRegistry;
+
+        protected SubView(final BarrageSubscriptionOptions options,
                 final boolean isInitialSnapshot,
                 final boolean isFullSubscription,
                 @Nullable final RowSet viewport,
                 final boolean reverseViewport,
                 @Nullable final RowSet keyspaceViewportPrev,
                 @Nullable final RowSet keyspaceViewport,
-                @Nullable final BitSet subscribedColumns) {
+                @Nullable final BitSet subscribedColumns,
+                @Nullable final DictionaryWriterRegistry dictionaryRegistry) {
             this.options = options;
             this.isInitialSnapshot = isInitialSnapshot;
             this.isFullSubscription = isFullSubscription;
@@ -266,11 +338,13 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
             this.reverseViewport = reverseViewport;
             this.hasViewport = keyspaceViewport != null;
             this.subscribedColumns = subscribedColumns;
+            this.dictionaryRegistry = dictionaryRegistry;
 
             // precompute the included rows / offsets and viewport removed rows
             if (isFullSubscription) {
-                clientRemovedRows = null; // we'll send full subscriptions the full removed set
-
+                // We'll send full subscriptions the full removed set. The client will only free the rows it has
+                // seen previously but must track the overall table rowset through all changes.
+                clientRemovedRows = null;
                 if (keyspaceViewport != null) {
                     // growing viewport clients need to know about all rows, including those that were scoped into view
                     clientIncludedRows = keyspaceViewport.intersect(rowsIncluded.original);
@@ -334,9 +408,19 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
             long numModRows = 0;
             for (int ii = 0; ii < modColumnData.length; ++ii) {
                 final ModColumnWriter mcd = modColumnData[ii];
+                // the subscriber is sent no modified rows for a column it did not subscribe to
+                final boolean included = isColumnIncluded(ii);
 
                 if (keyspaceViewport == null) {
-                    numModRows = Math.max(numModRows, mcd.rowsModified.original.size());
+                    if (included) {
+                        numModRows = Math.max(numModRows, mcd.rowsModified.original.size());
+                    }
+                    continue;
+                }
+
+                if (!included) {
+                    clientModdedRows[ii] = RowSetFactory.empty();
+                    clientModdedRowOffsets[ii] = RowSetFactory.empty();
                     continue;
                 }
 
@@ -357,35 +441,35 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
         }
 
         @Override
-        public void forEachStream(Consumer<DefensiveDrainable> visitor) throws IOException {
+        protected void encodeBatches(final Consumer<DefensiveDrainable> visitor) throws IOException {
             final long startTm = System.nanoTime();
-            ByteBuffer metadata = getSubscriptionMetadata();
-            MutableLong bytesWritten = new MutableLong(0L);
+            final ByteBuffer metadata = getSubscriptionMetadata();
+            final MutableLong bytesWritten = new MutableLong(0L);
 
             // batch size is maximum, will write fewer rows when needed
-            int maxBatchSize = batchSize();
+            final int maxBatchSize = maxBatchSize(options());
 
             final MutableInt actualBatchSize = new MutableInt();
-
-            if (numClientIncludedRows == 0 && numClientModRows == 0) {
-                // we still need to send a message containing metadata when there are no rows
-                final DefensiveDrainable is = getInputStream(this, 0, 0, actualBatchSize, metadata,
-                        BarrageMessageWriterImpl.this::appendAddColumns);
-                bytesWritten.add(is.available());
-                visitor.accept(is);
-                writeConsumer.onWrite(bytesWritten.get(), System.nanoTime() - startTm);
-                return;
-            }
-
-            // send the add batches (if any)
             try {
-                processBatches(visitor, this, numClientIncludedRows, maxBatchSize, metadata,
-                        BarrageMessageWriterImpl.this::appendAddColumns, bytesWritten);
+                if (numClientIncludedRows == 0 && numClientModRows == 0) {
+                    // we still need to send a message containing metadata when there are no rows
+                    final List<DefensiveDrainable> messages = getInputStream(this, 0, 0, actualBatchSize, metadata,
+                            BarrageMessageWriterImpl.this::appendAddColumns);
+                    visitMessages(messages, visitor, bytesWritten);
+                    final DictionaryWriterRegistry dictRegistry = dictionaryRegistry();
+                    if (dictRegistry != null) {
+                        dictRegistry.resetDeltas();
+                    }
+                } else {
+                    // send the add batches (if any)
+                    processBatches(visitor, this, numClientIncludedRows, maxBatchSize, metadata,
+                            BarrageMessageWriterImpl.this::appendAddColumns, bytesWritten);
 
-                // send the mod batches (if any) but don't send metadata twice
-                processBatches(visitor, this, numClientModRows, maxBatchSize,
-                        numClientIncludedRows > 0 ? null : metadata,
-                        BarrageMessageWriterImpl.this::appendModColumns, bytesWritten);
+                    // send the mod batches (if any) but don't send metadata twice
+                    processBatches(visitor, this, numClientModRows, maxBatchSize,
+                            numClientIncludedRows > 0 ? null : metadata,
+                            BarrageMessageWriterImpl.this::appendModColumns, bytesWritten);
+                }
             } finally {
                 SafeCloseable.closeAll(clientViewport, clientIncludedRows, clientIncludedRowOffsets, clientRemovedRows);
                 if (clientModdedRowOffsets != null) {
@@ -394,14 +478,6 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
                 }
             }
             writeConsumer.onWrite(bytesWritten.get(), System.nanoTime() - startTm);
-        }
-
-        private int batchSize() {
-            int batchSize = options().batchSize();
-            if (batchSize <= 0) {
-                batchSize = DEFAULT_BATCH_SIZE;
-            }
-            return batchSize;
         }
 
         @Override
@@ -415,14 +491,39 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
         }
 
         @Override
-        public RowSet modRowOffsets(int col) {
+        public RowSet modRowOffsets(final int col) {
             if (clientModdedRowOffsets == null) {
                 return null;
             }
             return clientModdedRowOffsets[col];
         }
 
-        private ByteBuffer getSubscriptionMetadata() throws IOException {
+        /**
+         * {@inheritDoc}
+         *
+         * <p>
+         * A producer's message carries data for every column that any of its subscriptions needs, so a subscription's
+         * view writes only the columns in its {@code subscribedColumns}. Final, as the constructor relies on it.
+         */
+        @Override
+        public final boolean isColumnIncluded(final int col) {
+            return subscribedColumns == null || subscribedColumns.get(col);
+        }
+
+        @Override
+        @Nullable
+        public DictionaryWriterRegistry dictionaryRegistry() {
+            return dictionaryRegistry;
+        }
+
+        /**
+         * Generate the metadata for this subscription. For a standard subscription, this is a flatbuffer representing a
+         * {@link BarrageMessageWrapper} containing a payload of {@link BarrageUpdateMetadata}.
+         *
+         * @return a ByteBuffer representing the metadata for this subscription
+         * @throws IOException if the metadata could not be serialized
+         */
+        protected ByteBuffer getSubscriptionMetadata() throws IOException {
             final FlatBufferBuilder metadata = new FlatBufferBuilder();
 
             int effectiveViewportOffset = 0;
@@ -443,8 +544,9 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
                 try (final RowSetWriter clientIncludedRowsGen = new RowSetWriter(clientIncludedRows)) {
                     rowsAddedOffset = clientIncludedRowsGen.addToFlatBuffer(metadata);
                 }
-            } else if (isSnapshot && !isInitialSnapshot) {
-                // Growing viewport clients don't need/want to receive the full RowSet on every snapshot
+            } else if (isSnapshot && !isInitialSnapshot && !hasViewport) {
+                // Stable full subscriptions don't need the full RowSet on every snapshot.
+                // Growing-to-full snapshots still need incremental added keys to materialize unseen rows.
                 rowsAddedOffset = EmptyRowSetWriter.INSTANCE.addToFlatBuffer(metadata);
             } else {
                 rowsAddedOffset = rowsAdded.addToFlatBuffer(metadata);
@@ -477,24 +579,26 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
             }
 
             // now add mod-column streams, and write the mod column indexes
-            TIntArrayList modOffsets = new TIntArrayList(modColumnData.length);
+            final int[] modOffsets = new int[modColumnData.length];
             for (int ii = 0; ii < modColumnData.length; ++ii) {
                 final int myModRowOffset;
                 if (hasViewport) {
+                    // already empty for a column this view leaves out
                     try (final RowSetWriter modRowsGen = new RowSetWriter(clientModdedRows[ii])) {
                         myModRowOffset = modRowsGen.addToFlatBuffer(metadata);
                     }
+                } else if (!isColumnIncluded(ii)) {
+                    myModRowOffset = EmptyRowSetWriter.INSTANCE.addToFlatBuffer(metadata);
                 } else {
                     myModRowOffset = modColumnData[ii].rowsModified.addToFlatBuffer(metadata);
                 }
-                modOffsets.add(BarrageModColumnMetadata.createBarrageModColumnMetadata(metadata, myModRowOffset));
+                modOffsets[ii] = BarrageModColumnMetadata.createBarrageModColumnMetadata(metadata, myModRowOffset);
             }
 
-            BarrageUpdateMetadata.startModColumnNodesVector(metadata, modOffsets.size());
-            modOffsets.forEachDescending(offset -> {
-                metadata.addOffset(offset);
-                return true;
-            });
+            BarrageUpdateMetadata.startModColumnNodesVector(metadata, modOffsets.length);
+            for (int ii = modOffsets.length - 1; ii >= 0; --ii) {
+                metadata.addOffset(modOffsets[ii]);
+            }
             final int nodesOffset = metadata.endVector();
 
             BarrageUpdateMetadata.startBarrageUpdateMetadata(metadata);
@@ -530,15 +634,26 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
             final boolean reverseViewport,
             @Nullable final RowSet keyspaceViewport,
             @Nullable final BitSet snapshotColumns) {
-        return new SnapshotView(options, viewport, reverseViewport, keyspaceViewport, snapshotColumns);
+        return new SnapshotView(options, viewport, reverseViewport, keyspaceViewport, snapshotColumns, null);
     }
 
     @Override
-    public MessageView getSnapshotView(BarrageSnapshotOptions options) {
-        return getSnapshotView(options, null, false, null, null);
+    public MessageView getSnapshotView(final BarrageSnapshotOptions options,
+            @Nullable final RowSet viewport,
+            final boolean reverseViewport,
+            @Nullable final RowSet keyspaceViewport,
+            @Nullable final BitSet snapshotColumns,
+            @Nullable final DictionaryWriterRegistry dictionaryRegistry) {
+        return new SnapshotView(options, viewport, reverseViewport, keyspaceViewport, snapshotColumns,
+                dictionaryRegistry);
     }
 
-    private final class SnapshotView implements RecordBatchMessageView {
+    @Override
+    public MessageView getSnapshotView(final BarrageSnapshotOptions options) {
+        return getSnapshotView(options, null, false, null, null, null);
+    }
+
+    protected class SnapshotView extends RecordBatchMessageView {
         private final BarrageSnapshotOptions options;
         private final boolean reverseViewport;
         private final BitSet subscribedColumns;
@@ -548,16 +663,21 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
         private final WritableRowSet clientAddedRows;
         private final WritableRowSet clientAddedRowOffsets;
 
-        public SnapshotView(final BarrageSnapshotOptions options,
+        @Nullable
+        private final DictionaryWriterRegistry dictionaryRegistry;
+
+        protected SnapshotView(final BarrageSnapshotOptions options,
                 @Nullable final RowSet viewport,
                 final boolean reverseViewport,
                 @Nullable final RowSet keyspaceViewport,
-                @Nullable final BitSet subscribedColumns) {
+                @Nullable final BitSet subscribedColumns,
+                @Nullable final DictionaryWriterRegistry dictionaryRegistry) {
             this.options = options;
             this.clientViewport = viewport == null ? null : viewport.copy();
             this.reverseViewport = reverseViewport;
 
             this.subscribedColumns = subscribedColumns;
+            this.dictionaryRegistry = dictionaryRegistry;
 
             // precompute add row offsets
             if (keyspaceViewport != null) {
@@ -572,19 +692,35 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
         }
 
         @Override
-        public void forEachStream(Consumer<DefensiveDrainable> visitor) throws IOException {
+        public boolean isColumnIncluded(final int col) {
+            return subscribedColumns == null || subscribedColumns.get(col);
+        }
+
+        @Override
+        @Nullable
+        public DictionaryWriterRegistry dictionaryRegistry() {
+            return dictionaryRegistry;
+        }
+
+        @Override
+        protected void encodeBatches(final Consumer<DefensiveDrainable> visitor) throws IOException {
             final long startTm = System.nanoTime();
-            ByteBuffer metadata = getSnapshotMetadata();
-            MutableLong bytesWritten = new MutableLong(0L);
+            final ByteBuffer metadata = getSnapshotMetadata();
+            final MutableLong bytesWritten = new MutableLong(0L);
 
             // batch size is maximum, will write fewer rows when needed
-            int maxBatchSize = batchSize();
+            final int maxBatchSize = maxBatchSize(options());
             final MutableInt actualBatchSize = new MutableInt();
             try {
                 if (numClientAddRows == 0) {
                     // we still need to send a message containing metadata when there are no rows
-                    visitor.accept(getInputStream(this, 0, 0, actualBatchSize, metadata,
-                            BarrageMessageWriterImpl.this::appendAddColumns));
+                    final List<DefensiveDrainable> messages = getInputStream(this, 0, 0, actualBatchSize, metadata,
+                            BarrageMessageWriterImpl.this::appendAddColumns);
+                    visitMessages(messages, visitor, bytesWritten);
+                    final DictionaryWriterRegistry dictRegistry = dictionaryRegistry();
+                    if (dictRegistry != null) {
+                        dictRegistry.resetDeltas();
+                    }
                 } else {
                     // send the add batches
                     processBatches(visitor, this, numClientAddRows, maxBatchSize, metadata,
@@ -595,14 +731,6 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
             }
 
             writeConsumer.onWrite(bytesWritten.get(), System.nanoTime() - startTm);
-        }
-
-        private int batchSize() {
-            int batchSize = options().batchSize();
-            if (batchSize <= 0) {
-                batchSize = DEFAULT_BATCH_SIZE;
-            }
-            return batchSize;
         }
 
         @Override
@@ -616,11 +744,11 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
         }
 
         @Override
-        public RowSet modRowOffsets(int col) {
+        public RowSet modRowOffsets(final int col) {
             throw new UnsupportedOperationException("asked for mod row on SnapshotView");
         }
 
-        private ByteBuffer getSnapshotMetadata() throws IOException {
+        protected ByteBuffer getSnapshotMetadata() throws IOException {
             final FlatBufferBuilder metadata = new FlatBufferBuilder();
 
             int effectiveViewportOffset = 0;
@@ -673,18 +801,66 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
         }
     }
 
+    @Override
+    public MessageView getDictionaryBatchView(
+            final BarrageOptions options,
+            final long dictId,
+            final ChunkWriter<Chunk<Values>> valuesWriter,
+            final WritableChunk<Values> values,
+            final boolean isDelta) {
+        final long startTm = System.nanoTime();
+        try {
+            return new DictionaryBatchView(
+                    buildDictionaryBatchStreams(dictId, valuesWriter, values, isDelta, options), writeConsumer,
+                    startTm);
+        } catch (final IOException e) {
+            throw new UncheckedDeephavenException("unexpected IOException while building a dictionary batch", e);
+        }
+    }
+
+    /**
+     * A view of the DictionaryBatches carrying one dictionary's values, built in advance and handed to the view's one
+     * visitor in order. Like the writer's other views, it records a write: the bytes it hands over, and the time from
+     * building them to handing over the last.
+     */
+    private static final class DictionaryBatchView extends SingleUseMessageView {
+        private final List<DefensiveDrainable> messages;
+        private final WriteMetricsConsumer writeConsumer;
+        private final long startTm;
+
+        private DictionaryBatchView(
+                final List<DefensiveDrainable> messages,
+                final WriteMetricsConsumer writeConsumer,
+                final long startTm) {
+            this.messages = messages;
+            this.writeConsumer = writeConsumer;
+            this.startTm = startTm;
+        }
+
+        @Override
+        protected void encodeBatches(final Consumer<DefensiveDrainable> visitor) throws IOException {
+            final MutableLong bytesWritten = new MutableLong();
+            visitMessages(messages, visitor, bytesWritten);
+            writeConsumer.onWrite(bytesWritten.get(), System.nanoTime() - startTm);
+        }
+    }
+
     private static final class SchemaMessageView implements MessageView {
         private final byte[] msgBytes;
 
-        public SchemaMessageView(final ByteBuffer buffer) {
-            this.msgBytes = Flight.FlightData.newBuilder()
-                    .setDataHeader(ByteStringAccess.wrap(buffer))
+        public SchemaMessageView(final ByteBuffer buffer, Flight.FlightDescriptor flightDescriptor) {
+            Flight.FlightData.Builder builder = Flight.FlightData.newBuilder()
+                    .setDataHeader(ByteStringAccess.wrap(buffer));
+            if (flightDescriptor != null) {
+                builder.setFlightDescriptor(flightDescriptor);
+            }
+            this.msgBytes = builder
                     .build()
                     .toByteArray();
         }
 
         @Override
-        public void forEachStream(Consumer<DefensiveDrainable> visitor) {
+        public void forEachStream(final Consumer<DefensiveDrainable> visitor) {
             visitor.accept(new DrainableByteArrayInputStream(msgBytes, 0, msgBytes.length));
         }
     }
@@ -698,19 +874,24 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
     }
 
     /**
-     * Returns an InputStream of a single FlightData message filtered to the viewport (if provided). This function
-     * accepts {@code targetBatchSize}, but may actually write fewer rows than the target (e.g. when crossing an
-     * internal chunk boundary).
+     * Returns a list of FlightData messages for a single batch, filtered to the viewport if provided. The last element
+     * is always the {@code RecordBatch} message; any preceding elements are {@code DictionaryBatch} messages for
+     * dictionary-encoded columns that have new or changed dictionary values this batch.
+     *
+     * <p>
+     * On success, callers must call {@link DictionaryWriterRegistry#resetDeltas()} on the view's registry so that the
+     * next batch emits only genuinely new dictionary values. On failure, callers should close all messages and leave
+     * the registry unchanged so the next attempt re-emits the same delta.
      *
      * @param view the view of the overall chunk to generate a RecordBatch for
      * @param offset the start of the batch in position space w.r.t. the view (inclusive)
      * @param targetBatchSize the target (and maximum) batch size to use for this message
-     * @param actualBatchSize the number of rows actually sent in this batch (will be <= targetBatchSize)
+     * @param actualBatchSize the number of rows actually sent in this batch (will be &lt;= targetBatchSize)
      * @param metadata the optional flight data metadata to attach to the message
      * @param columnVisitor the helper method responsible for appending the payload columns to the RecordBatch
-     * @return an InputStream ready to be drained by GRPC
+     * @return list of [dictBatch..., recordBatch] ready to be drained by gRPC
      */
-    private DefensiveDrainable getInputStream(
+    private List<DefensiveDrainable> getInputStream(
             final RecordBatchMessageView view,
             final long offset,
             final int targetBatchSize,
@@ -793,14 +974,26 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
             buffersOffset = header.endVector();
         }
 
+        // Build DictionaryBatch messages for any dict columns with pending deltas.
+        // These must precede the RecordBatch in the stream; callers call resetDelta() on success.
+        final List<DefensiveDrainable> result = new ArrayList<>();
+        final DictionaryWriterRegistry dictManager = view.dictionaryRegistry();
+        if (dictManager != null) {
+            for (final DictionaryWriterRegistry.Entry entry : dictManager.entries()) {
+                final DictionaryWriterState state = entry.state;
+                if (state.hasDelta()) {
+                    // a replacement while the subscriber needs the whole dictionary, otherwise an append
+                    final boolean isDelta = !state.needsFullBatch();
+                    result.addAll(buildDictionaryBatchStreams(state.getDictId(), entry.valuesWriter,
+                            state.buildDeltaChunk(), isDelta, view.options()));
+                }
+            }
+        }
+
         RecordBatch.startRecordBatch(header);
         RecordBatch.addNodes(header, nodesOffset);
         RecordBatch.addBuffers(header, buffersOffset);
-        if (view.options().columnsAsList()) {
-            RecordBatch.addLength(header, 1);
-        } else {
-            RecordBatch.addLength(header, numRows);
-        }
+        setRecordBatchLength(view, header, numRows);
         final int headerOffset = RecordBatch.endRecordBatch(header);
 
         header.finish(MessageHelper.wrapInMessage(header, headerOffset,
@@ -811,9 +1004,252 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
             writeHeader(metadata, size, header, baos);
             streams.addFirst(new DrainableByteArrayInputStream(baos.peekBuffer(), 0, baos.size()));
 
-            return new ConsecutiveDrainableStreams(streams.toArray(new DefensiveDrainable[0]));
+            result.add(new ConsecutiveDrainableStreams(streams.toArray(new DefensiveDrainable[0])));
+            return result;
         } catch (final IOException ex) {
             throw new UncheckedDeephavenException("Unexpected IOException", ex);
+        }
+    }
+
+    /**
+     * Builds the FlightData messages carrying {@code valuesChunk} as DictionaryBatches for dictionary {@code dictId}.
+     * That is one message, unless it would reach the maximum message size {@code options} allow; then the values are
+     * split by position into several messages under it, as a message's rows are split into record batches. The first
+     * message replaces the client's dictionary or appends to it, as {@code isDelta} says, and the rest append. A value
+     * too large to fit under the limit is sent in a message of its own. No message carries more values than the batch
+     * size {@code options} allow, as no record batch carries more rows. An empty {@code valuesChunk} still makes one
+     * message, with no values in it: a first batch that defines the dictionary for a client that has none yet. Takes
+     * ownership of {@code valuesChunk}.
+     *
+     * <p>
+     * Each message's body is a single-column inner RecordBatch of the dictionary's value type. Building the messages
+     * does not advance any {@link DictionaryWriterState}; the caller does that once they have been delivered.
+     *
+     * @param dictId the dictionary id
+     * @param valuesWriter the writer for the dictionary's values
+     * @param valuesChunk the values to send
+     * @param isDelta whether the values append to the client's dictionary, rather than replace it
+     * @param options serialization options, passed through to the values writer, and the batch and maximum message
+     *        sizes
+     * @return the messages, in the order they must be sent
+     */
+    private List<DefensiveDrainable> buildDictionaryBatchStreams(
+            final long dictId,
+            @NotNull final ChunkWriter<Chunk<Values>> valuesWriter,
+            @NotNull final WritableChunk<Values> valuesChunk,
+            final boolean isDelta,
+            @NotNull final BarrageOptions options) throws IOException {
+        final int numValues = valuesChunk.size();
+        final int maxBatchSize = maxBatchSize(options);
+        final int maxMessageSize = maxMessageSize(options);
+        final List<DefensiveDrainable> messages = new ArrayList<>();
+        // The context takes ownership of the chunk. Each message's values column holds a reference to the context, so
+        // the chunk is released once this method and every message are done with it.
+        try (final ChunkWriter.Context valuesCtx = valuesWriter.makeContext(valuesChunk, 0)) {
+            int offset = 0;
+            int count = Math.min(numValues, maxBatchSize);
+            do {
+                // the first message replaces the client's dictionary or appends to it; the rest append
+                final DefensiveDrainable message;
+                final int size;
+                try {
+                    message = buildDictionaryBatchMessage(
+                            dictId, valuesWriter, valuesCtx, offset, count, isDelta || offset > 0, options);
+                    size = availableOrClose(message);
+                } catch (final SizeException e) {
+                    // the values writer cannot size this many values at once; try half as many, as for record batches
+                    if (count <= 1) {
+                        throw new UncheckedDeephavenException("BarrageStreamWriterImpl - value " + offset
+                                + " of dictionary " + dictId + " exceeds transmissible size", e);
+                    }
+                    count /= 2;
+                    continue;
+                }
+                if (size >= maxMessageSize && count > 1) {
+                    // too large: drop it, and try as many values as its size suggests will fit
+                    message.close();
+                    count = Math.min(count - 1, estimateValuesThatFit(maxMessageSize, count, size));
+                    continue;
+                }
+                messages.add(message);
+                offset += count;
+                count = Math.min(Math.min(numValues - offset, maxBatchSize),
+                        estimateValuesThatFit(maxMessageSize, count, size));
+            } while (offset < numValues);
+            return messages;
+        } catch (final Throwable t) {
+            // nothing was handed out; release the messages built so far
+            for (final DefensiveDrainable message : messages) {
+                closeQuietly(message);
+            }
+            throw t;
+        }
+    }
+
+    /**
+     * Builds one FlightData message carrying a {@link DictionaryBatch} (header) of the {@code count} values of
+     * {@code valuesCtx} from position {@code offset} (body), for dictionary {@code dictId}. The message's values column
+     * holds a reference to the context until the message is closed.
+     *
+     * @param dictId the dictionary id
+     * @param valuesWriter the writer for the dictionary's values
+     * @param valuesCtx the context holding the dictionary's values
+     * @param offset the position of the first value to send
+     * @param count the number of values to send
+     * @param isDelta whether the values append to the client's dictionary, rather than replace it
+     * @param options serialization options (passed through to the values writer)
+     */
+    private DefensiveDrainable buildDictionaryBatchMessage(
+            final long dictId,
+            @NotNull final ChunkWriter<Chunk<Values>> valuesWriter,
+            @NotNull final ChunkWriter.Context valuesCtx,
+            final int offset,
+            final int count,
+            final boolean isDelta,
+            @NotNull final BarrageOptions options) throws IOException {
+        // Serialize the values via the values writer into a single-column inner RecordBatch body; all of them need no
+        // subset.
+        final ChunkWriter.DrainableColumn valuesColumn;
+        if (offset == 0 && count == valuesCtx.size()) {
+            valuesColumn = valuesWriter.getInputStream(valuesCtx, null, options);
+        } else {
+            try (final WritableRowSet positions = RowSetFactory.fromRange(offset, offset + count - 1L)) {
+                valuesColumn = valuesWriter.getInputStream(valuesCtx, positions, options);
+            }
+        }
+        try {
+            // Collect field-node / buffer metadata for the inner RecordBatch.
+            final FlatBufferBuilder dictHeader = new FlatBufferBuilder();
+            final int innerNodesOffset;
+            final int innerBuffersOffset;
+            try (final SizedChunk<Values> innerNodes = new SizedChunk<>(ChunkType.Object);
+                    final SizedLongChunk<Values> innerBufferInfos = new SizedLongChunk<>()) {
+                innerNodes.ensureCapacity(1);
+                innerNodes.get().setSize(0);
+                innerBufferInfos.ensureCapacity(4);
+                innerBufferInfos.get().setSize(0);
+
+                final MutableLong totalInnerLen = new MutableLong();
+                valuesColumn.visitFieldNodes((numElements, nullCount) -> {
+                    innerNodes.ensureCapacityPreserve(innerNodes.get().size() + 1);
+                    // noinspection resource
+                    innerNodes.get().asWritableObjectChunk()
+                            .add(new ChunkWriter.FieldNodeInfo(numElements, nullCount));
+                });
+                valuesColumn.visitBuffers((length) -> {
+                    totalInnerLen.add(length);
+                    innerBufferInfos.ensureCapacityPreserve(innerBufferInfos.get().size() + 1);
+                    innerBufferInfos.get().add(length);
+                });
+
+                final WritableChunk<Values> nodesChunk = innerNodes.get();
+                RecordBatch.startNodesVector(dictHeader, nodesChunk.size());
+                for (int i = nodesChunk.size() - 1; i >= 0; --i) {
+                    final ChunkWriter.FieldNodeInfo node =
+                            (ChunkWriter.FieldNodeInfo) nodesChunk.asObjectChunk().get(i);
+                    FieldNode.createFieldNode(dictHeader, node.numElements, node.nullCount);
+                }
+                innerNodesOffset = dictHeader.endVector();
+
+                final WritableLongChunk<Values> biChunk = innerBufferInfos.get();
+                RecordBatch.startBuffersVector(dictHeader, biChunk.size());
+                for (int i = biChunk.size() - 1; i >= 0; --i) {
+                    totalInnerLen.subtract(biChunk.get(i));
+                    Buffer.createBuffer(dictHeader, totalInnerLen.get(), biChunk.get(i));
+                }
+                innerBuffersOffset = dictHeader.endVector();
+            }
+
+            // The body must end on an 8-byte boundary, for efficient alignment in languages like C++.
+            final int columnSize = valuesColumn.available();
+            final int paddingBytes = (8 - columnSize % 8) % 8;
+            final int bodySize = columnSize + paddingBytes;
+
+            // Build the inner RecordBatch flatbuf (the values array inside the DictionaryBatch).
+            RecordBatch.startRecordBatch(dictHeader);
+            RecordBatch.addNodes(dictHeader, innerNodesOffset);
+            RecordBatch.addBuffers(dictHeader, innerBuffersOffset);
+            RecordBatch.addLength(dictHeader, count);
+            final int innerRecordBatchOffset = RecordBatch.endRecordBatch(dictHeader);
+
+            // Wrap it in a DictionaryBatch flatbuf.
+            final int dictBatchOffset =
+                    DictionaryBatch.createDictionaryBatch(dictHeader, dictId, innerRecordBatchOffset, isDelta);
+            dictHeader.finish(
+                    MessageHelper.wrapInMessage(dictHeader, dictBatchOffset, MessageHeader.DictionaryBatch, bodySize));
+
+            // Build the FlightData proto header (no app_metadata for DictionaryBatch messages).
+            try (final ExposedByteArrayOutputStream baos = new ExposedByteArrayOutputStream()) {
+                writeHeader(null, new MutableInt(bodySize), dictHeader, baos);
+                final DefensiveDrainable header = new DrainableByteArrayInputStream(baos.peekBuffer(), 0, baos.size());
+                return paddingBytes == 0
+                        ? new ConsecutiveDrainableStreams(header, valuesColumn)
+                        : new ConsecutiveDrainableStreams(header, valuesColumn,
+                                new DrainableByteArrayInputStream(PADDING_BUFFER, 0, paddingBytes));
+            }
+        } catch (final Throwable t) {
+            // the message was never handed out; release the values column's reference to the context
+            closeQuietly(valuesColumn);
+            throw t;
+        }
+    }
+
+    /**
+     * The most rows a record batch, or values a dictionary batch, may carry under {@code options}: the subscriber's own
+     * batch size, if it set one, or this writer's default.
+     */
+    private static int maxBatchSize(@NotNull final BarrageOptions options) {
+        final int batchSize = options.batchSize();
+        return batchSize > 0 ? batchSize : DEFAULT_BATCH_SIZE;
+    }
+
+    /**
+     * The largest message {@code options} allow: the subscriber's own limit, if it set one, or this writer's default.
+     */
+    private static int maxMessageSize(@NotNull final BarrageOptions options) {
+        final int clientMaxMessageSize = options.maxMessageSize();
+        return clientMaxMessageSize > 0 ? clientMaxMessageSize : DEFAULT_MESSAGE_SIZE_LIMIT;
+    }
+
+    /**
+     * About how many values like the {@code measuredCount} values that made a message of {@code measuredSize} bytes fit
+     * in a message under {@code maxMessageSize}, with a margin for values larger than those measured; at least one.
+     */
+    private static int estimateValuesThatFit(final int maxMessageSize, final int measuredCount,
+            final int measuredSize) {
+        if (measuredCount == 0 || measuredSize == 0) {
+            return Integer.MAX_VALUE;
+        }
+        final double fit = 0.9 * maxMessageSize * measuredCount / measuredSize;
+        return (int) Math.max(1, Math.min(Integer.MAX_VALUE, fit));
+    }
+
+    /** The size of {@code message}; if it cannot be measured, the message is closed before the failure is thrown. */
+    private static int availableOrClose(@NotNull final DefensiveDrainable message) throws IOException {
+        try {
+            return message.available();
+        } catch (final Throwable t) {
+            closeQuietly(message);
+            throw t;
+        }
+    }
+
+    /** Closes {@code stream}, ignoring any failure to: the caller has a failure of its own to report. */
+    private static void closeQuietly(@NotNull final DefensiveDrainable stream) {
+        try {
+            stream.close();
+        } catch (final IOException ignored) {
+            // the caller's own failure is the one to report
+        }
+    }
+
+    protected void setRecordBatchLength(final RecordBatchMessageView view,
+            final FlatBufferBuilder header,
+            final int numRows) {
+        if (view.options().columnsAsList()) {
+            RecordBatch.addLength(header, 1);
+        } else {
+            RecordBatch.addLength(header, numRows);
         }
     }
 
@@ -821,10 +1257,10 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
      * This implementation prepares the protobuf FlightData header.
      */
     protected void writeHeader(
-            ByteBuffer metadata,
-            MutableInt size,
-            FlatBufferBuilder header,
-            ExposedByteArrayOutputStream baos) throws IOException {
+            final ByteBuffer metadata,
+            final MutableInt size,
+            final FlatBufferBuilder header,
+            final ExposedByteArrayOutputStream baos) throws IOException {
         final CodedOutputStream cos = CodedOutputStream.newInstance(baos);
 
         cos.writeByteBuffer(Flight.FlightData.DATA_HEADER_FIELD_NUMBER, header.dataBuffer().slice());
@@ -837,26 +1273,51 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
         cos.flush();
     }
 
-    private void processBatches(Consumer<DefensiveDrainable> visitor, final RecordBatchMessageView view,
+    /**
+     * Hands each of {@code messages}, one batch's DictionaryBatches and then its RecordBatch, to {@code visitor} in
+     * order. If the visitor throws, the messages it was not yet handed are closed, so that the column data they refer
+     * to returns to its pool; the message it threw on is the visitor's to close, as every message it accepts is.
+     *
+     * @param bytesWritten accumulates the size of each message before it is handed over, so that a write's metrics
+     *        count every message it sends, DictionaryBatches included
+     */
+    private static void visitMessages(
+            final List<DefensiveDrainable> messages,
+            final Consumer<DefensiveDrainable> visitor,
+            @NotNull final MutableLong bytesWritten) throws IOException {
+        for (int ii = 0; ii < messages.size(); ++ii) {
+            final DefensiveDrainable msg = messages.get(ii);
+            bytesWritten.add(msg.available());
+            try {
+                visitor.accept(msg);
+            } catch (final Throwable t) {
+                // the visitor owns msg; close the ones it was never handed, so their column data is released
+                for (int jj = ii + 1; jj < messages.size(); ++jj) {
+                    closeQuietly(messages.get(jj));
+                }
+                throw t;
+            }
+        }
+    }
+
+    private void processBatches(final Consumer<DefensiveDrainable> visitor, final RecordBatchMessageView view,
             final long numRows, final int maxBatchSize, ByteBuffer metadata,
             final ColumnVisitor columnVisitor, final MutableLong bytesWritten) throws IOException {
         long offset = 0;
-        MutableInt actualBatchSize = new MutableInt();
+        final MutableInt actualBatchSize = new MutableInt();
 
         int batchSize = Math.min(DEFAULT_INITIAL_BATCH_SIZE, maxBatchSize);
 
         // allow the client to override the default message size
-        int clientMaxMessageSize = view.options().maxMessageSize();
-        final int maxMessageSize = clientMaxMessageSize > 0 ? clientMaxMessageSize : DEFAULT_MESSAGE_SIZE_LIMIT;
-
-        // TODO (deephaven-core#188): remove this when JS API can accept multiple batches
-        boolean sendAllowed = numRows <= batchSize;
+        final int maxMessageSize = maxMessageSize(view.options());
 
         while (offset < numRows) {
             try {
-                final DefensiveDrainable is =
+                final List<DefensiveDrainable> messages =
                         getInputStream(view, offset, batchSize, actualBatchSize, metadata, columnVisitor);
-                int bytesToWrite = is.available();
+                // The last element is always the RecordBatch; preceding elements are DictionaryBatch messages.
+                final DefensiveDrainable recordBatch = messages.get(messages.size() - 1);
+                final int bytesToWrite = recordBatch.available();
 
                 if (actualBatchSize.get() == 0) {
                     throw new IllegalStateException("No data was written for a batch");
@@ -864,23 +1325,28 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
 
                 // treat this as a hard limit, exceeding fails a client or w2w (unless we are sending a single
                 // row then we must send and let it potentially fail)
-                if (sendAllowed && (bytesToWrite < maxMessageSize || batchSize == 1)) {
-                    // let's write the data
-                    visitor.accept(is);
+                if (bytesToWrite < maxMessageSize || batchSize == 1) {
+                    // let's write the data — DictionaryBatch messages must precede the RecordBatch
+                    visitMessages(messages, visitor, bytesWritten);
+                    // accepted without error, so reset the dictionary deltas
+                    final DictionaryWriterRegistry dictRegistry = view.dictionaryRegistry();
+                    if (dictRegistry != null) {
+                        dictRegistry.resetDeltas();
+                    }
 
-                    bytesWritten.add(bytesToWrite);
                     offset += actualBatchSize.get();
                     metadata = null;
                 } else {
-                    // can't write this, so close the input stream and retry
-                    is.close();
-                    sendAllowed = true;
+                    // can't write this, so close the input streams and retry (dict states not reset)
+                    for (final DefensiveDrainable msg : messages) {
+                        msg.close();
+                    }
                 }
 
                 // recompute the batch limit for the next message
-                int bytesPerRow = bytesToWrite / actualBatchSize.get();
+                final int bytesPerRow = bytesToWrite / actualBatchSize.get();
                 if (bytesPerRow > 0) {
-                    int rowLimit = maxMessageSize / bytesPerRow;
+                    final int rowLimit = maxMessageSize / bytesPerRow;
 
                     // add some margin for abnormal cell contents
                     batchSize = Math.min(maxBatchSize, Math.max(1, (int) ((double) rowLimit * 0.9)));
@@ -901,7 +1367,7 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
         }
     }
 
-    private static int findWriterForOffset(final ChunkWriter.Context[] chunks, final long offset) {
+    protected static int findWriterForOffset(final ChunkWriter.Context[] chunks, final long offset) {
         // fast path for smaller updates
         if (chunks.length <= 1) {
             return 0;
@@ -911,8 +1377,8 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
         int high = chunks.length;
 
         while (low + 1 < high) {
-            int mid = (low + high) / 2;
-            int cmp = Long.compare(chunks[mid].getRowOffset(), offset);
+            final int mid = (low + high) / 2;
+            final int cmp = Long.compare(chunks[mid].getRowOffset(), offset);
 
             if (cmp < 0) {
                 // the writer's first key is low enough
@@ -930,37 +1396,64 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
         return low;
     }
 
-    private int appendAddColumns(final RecordBatchMessageView view, final long startRange, final int targetBatchSize,
+    protected int appendAddColumns(final RecordBatchMessageView view, final long startRange, final int targetBatchSize,
             final Consumer<DefensiveDrainable> addStream,
             final ChunkWriter.FieldNodeListener fieldNodeListener,
             final ChunkWriter.BufferListener bufferListener) throws IOException {
+        return appendAddColumns(view, startRange, targetBatchSize, addStream, fieldNodeListener, bufferListener,
+                this.addColumnData);
+    }
+
+    protected int appendAddColumns(final RecordBatchMessageView view, final long startRange, final int targetBatchSize,
+            final Consumer<DefensiveDrainable> addStream,
+            final ChunkWriter.FieldNodeListener fieldNodeListener,
+            final ChunkWriter.BufferListener bufferListener,
+            final ColumnChunksWriter<Chunk<Values>>[] addColumnData) throws IOException {
         if (addColumnData.length == 0) {
             return view.addRowOffsets().intSize();
         }
 
-        // find the writer for the initial position-space key
-        long startPos = view.addRowOffsets().get(startRange);
-        int chunkIdx = findWriterForOffset(addColumnData[0].chunks(), startPos);
-
-        // adjust the batch size if we would cross a chunk boundary
+        final RowSet addRowOffsets = view.addRowOffsets();
+        int chunkIdx = 0;
         long shift = 0;
-        long endPos = view.addRowOffsets().get(startRange + targetBatchSize - 1);
-        if (endPos == RowSet.NULL_ROW_KEY) {
-            endPos = Long.MAX_VALUE;
-        }
-        if (addColumnData[0].chunks().length != 0) {
-            final ChunkWriter.Context writer = addColumnData[0].chunks()[chunkIdx];
-            endPos = Math.min(endPos, writer.getLastRowOffset());
-            shift = -writer.getRowOffset();
+        final WritableRowSet myAddedOffsets;
+        if (startRange >= addRowOffsets.size()) {
+            // nothing is left to add, but every column must still write an empty field node
+            myAddedOffsets = RowSetFactory.empty();
+        } else {
+            // Find the first column with any chunks. When no such column exists, every column writes an empty field
+            // node.
+            ChunkWriter.Context[] boundaryChunks = addColumnData[0].chunks();
+            for (int ci = 1; boundaryChunks.length == 0 && ci < addColumnData.length; ++ci) {
+                boundaryChunks = addColumnData[ci].chunks();
+            }
+
+            // find the writer for the initial position-space key
+            final long startPos = addRowOffsets.get(startRange);
+            chunkIdx = findWriterForOffset(boundaryChunks, startPos);
+
+            // adjust the batch size if we would cross a chunk boundary
+            long endPos = addRowOffsets.get(startRange + targetBatchSize - 1);
+            if (endPos == RowSet.NULL_ROW_KEY) {
+                endPos = Long.MAX_VALUE;
+            }
+            if (boundaryChunks.length != 0) {
+                final ChunkWriter.Context writer = boundaryChunks[chunkIdx];
+                endPos = Math.min(endPos, writer.getLastRowOffset());
+                shift = -writer.getRowOffset();
+            }
+            myAddedOffsets = addRowOffsets.subSetByKeyRange(startPos, endPos);
         }
 
-        // all column writers have the same boundaries, so we can re-use the offsets internal to this chunkIdx
-        try (final RowSet allowedRange = RowSetFactory.fromRange(startPos, endPos);
-                final WritableRowSet myAddedOffsets = view.addRowOffsets().intersect(allowedRange);
+        // all column writers with chunks have the same boundaries, so we can re-use the offsets internal to this
+        // chunkIdx; a column writer without chunks writes no rows
+        final DictionaryWriterRegistry dictionaryRegistry = view.dictionaryRegistry();
+        try (myAddedOffsets;
                 final RowSet adjustedOffsets = shift == 0 ? null : myAddedOffsets.shift(shift)) {
-            // every column must write to the stream
-            for (final ColumnChunksWriter<Chunk<Values>> chunkListWriter : addColumnData) {
-                final int numElements = chunkListWriter.chunks().length == 0
+            // every column must write to the stream, though a column the view leaves out writes no rows
+            for (int ci = 0; ci < addColumnData.length; ++ci) {
+                final ColumnChunksWriter<Chunk<Values>> chunkListWriter = addColumnData[ci];
+                final int numElements = chunkListWriter.chunks().length == 0 || !view.isColumnIncluded(ci)
                         ? 0
                         : myAddedOffsets.intSize("BarrageStreamWriterImpl");
                 if (view.options().columnsAsList()) {
@@ -972,35 +1465,105 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
                     addStream.accept(listHeader);
                 }
 
-                if (numElements == 0) {
-                    // use an empty writer to publish the column data
-                    final ChunkWriter.DrainableColumn drainableColumn = chunkListWriter.empty(view.options());
-                    drainableColumn.visitFieldNodes(fieldNodeListener);
-                    drainableColumn.visitBuffers(bufferListener);
-
-                    // Add the drainable last as it is allowed to immediately close a row set the visitors need
-                    addStream.accept(drainableColumn);
+                final ChunkWriter.DrainableColumn drainableColumn;
+                if (chunkListWriter.writer() instanceof DictionaryChunkWriter) {
+                    if (dictionaryRegistry == null) {
+                        throw new IllegalStateException(
+                                "DictionaryChunkWriter requires a DictionaryWriterRegistry but none was provided");
+                    }
+                    final DictionaryChunkWriter dictWriter = (DictionaryChunkWriter) chunkListWriter.writer();
+                    // Register (or look up) the dictionary state even for an empty batch. This ensures a
+                    // dictionary-encoded column whose first batch carries no rows still emits an initial
+                    // isDelta=false DictionaryBatch: strict Arrow consumers require the dictionary for a field's id
+                    // to be defined before the RecordBatch that references it.
+                    final DictionaryWriterState state =
+                            dictionaryRegistry.getOrCreate(dictWriter.getDictId(), dictWriter.getValuesWriter(),
+                                    dictWriter.getValuesChunkType());
+                    if (numElements == 0) {
+                        drainableColumn = dictWriter.getEmptyIndexStream(view.options());
+                        drainableColumn.visitFieldNodes(fieldNodeListener);
+                        drainableColumn.visitBuffers(bufferListener);
+                    } else {
+                        drainableColumn = addDict(view, fieldNodeListener, bufferListener, chunkListWriter,
+                                chunkIdx, shift, myAddedOffsets, adjustedOffsets, dictWriter, state);
+                    }
+                } else if (numElements == 0) {
+                    drainableColumn = addEmpty(view, fieldNodeListener, bufferListener, chunkListWriter);
                 } else {
-                    final ChunkWriter.Context context = chunkListWriter.chunks()[chunkIdx];
-                    final ChunkWriter.DrainableColumn drainableColumn = chunkListWriter.writer().getInputStream(
-                            context,
-                            shift == 0 ? myAddedOffsets : adjustedOffsets,
-                            view.options());
-                    drainableColumn.visitFieldNodes(fieldNodeListener);
-                    drainableColumn.visitBuffers(bufferListener);
-                    // Add the drainable last as it is allowed to immediately close a row set the visitors need
-                    addStream.accept(drainableColumn);
+                    drainableColumn = addNonEmpty(view, fieldNodeListener, bufferListener, chunkListWriter,
+                            chunkIdx, shift, myAddedOffsets, adjustedOffsets);
                 }
+                // Add the drainable last as it is allowed to immediately close a row set the visitors need
+                addStream.accept(drainableColumn);
             }
             return myAddedOffsets.intSize();
         }
     }
 
-    private int appendModColumns(final RecordBatchMessageView view, final long startRange, final int targetBatchSize,
+    @NotNull
+    protected static ChunkWriter.DrainableColumn addDict(final RecordBatchMessageView view,
+            final ChunkWriter.FieldNodeListener fieldNodeListener, final ChunkWriter.BufferListener bufferListener,
+            final ColumnChunksWriter<Chunk<Values>> chunkListWriter,
+            final int chunkIdx,
+            final long shift,
+            final WritableRowSet myAddedOffsets,
+            final RowSet adjustedOffsets,
+            @NotNull final DictionaryChunkWriter dictWriter,
+            @NotNull final DictionaryWriterState state) throws IOException {
+        final ChunkWriter.Context context = chunkListWriter.chunks()[chunkIdx];
+        final ChunkWriter.DrainableColumn drainableColumn = dictWriter.getInputStream(
+                context,
+                shift == 0 ? myAddedOffsets : adjustedOffsets,
+                view.options(),
+                state);
+        drainableColumn.visitFieldNodes(fieldNodeListener);
+        drainableColumn.visitBuffers(bufferListener);
+        return drainableColumn;
+    }
+
+    @NotNull
+    protected static ChunkWriter.DrainableColumn addNonEmpty(final RecordBatchMessageView view,
+            final ChunkWriter.FieldNodeListener fieldNodeListener, final ChunkWriter.BufferListener bufferListener,
+            final ColumnChunksWriter<Chunk<Values>> chunkListWriter,
+            final int chunkIdx,
+            final long shift,
+            final WritableRowSet myAddedOffsets,
+            final RowSet adjustedOffsets) throws IOException {
+        final ChunkWriter.Context context = chunkListWriter.chunks()[chunkIdx];
+        // Forward the registry so a dictionary-encoded writer nested inside a composite writer (e.g. the values child
+        // of a run-end-encoded column) can resolve and register its dictionary state during the drain.
+        final ChunkWriter.DrainableColumn drainableColumn = chunkListWriter.writer().getInputStream(
+                context,
+                shift == 0 ? myAddedOffsets : adjustedOffsets,
+                view.options(),
+                view.dictionaryRegistry());
+        drainableColumn.visitFieldNodes(fieldNodeListener);
+        drainableColumn.visitBuffers(bufferListener);
+        return drainableColumn;
+    }
+
+    @NotNull
+    protected static ChunkWriter.DrainableColumn addEmpty(final RecordBatchMessageView view,
+            final ChunkWriter.FieldNodeListener fieldNodeListener,
+            final ChunkWriter.BufferListener bufferListener,
+            final ColumnChunksWriter<Chunk<Values>> chunkListWriter) throws IOException {
+        // use an empty writer to publish the column data. Forward the registry so a dictionary-encoded writer nested
+        // inside a composite writer (e.g. the values child of a run-end-encoded column) still registers its
+        // dictionary state -- and gets its initial isDelta=false DictionaryBatch emitted -- even when this column's
+        // very first batch carries no rows (e.g. a freshly-created ticking table's initial, still-empty snapshot).
+        final ChunkWriter.DrainableColumn drainableColumn =
+                chunkListWriter.empty(view.options(), view.dictionaryRegistry());
+        drainableColumn.visitFieldNodes(fieldNodeListener);
+        drainableColumn.visitBuffers(bufferListener);
+        return drainableColumn;
+    }
+
+    protected int appendModColumns(final RecordBatchMessageView view, final long startRange, final int targetBatchSize,
             final Consumer<DefensiveDrainable> addStream,
             final ChunkWriter.FieldNodeListener fieldNodeListener,
             final ChunkWriter.BufferListener bufferListener) throws IOException {
-        int[] columnChunkIdx = new int[modColumnData.length];
+        final int[] columnChunkIdx = new int[modColumnData.length];
+        final DictionaryWriterRegistry dictionaryRegistry = view.dictionaryRegistry();
 
         // for each column identify the chunk that holds this startRange
         long maxLength = targetBatchSize;
@@ -1009,7 +1572,7 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
         for (int ii = 0; ii < modColumnData.length; ++ii) {
             final ModColumnWriter mcd = modColumnData[ii];
             final ChunkWriter.Context[] contexts = mcd.chunkListWriter.chunks();
-            if (contexts.length == 0) {
+            if (contexts.length == 0 || !view.isColumnIncluded(ii)) {
                 continue;
             }
 
@@ -1034,11 +1597,19 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
                     : mcd.chunkListWriter.chunks()[columnChunkIdx[ii]];
 
             final RowSet modOffsets = view.modRowOffsets(ii);
-            long startPos, endPos;
-            if (modOffsets != null) {
+            final long startPos;
+            long endPos;
+            if (!view.isColumnIncluded(ii)) {
+                // the view leaves this column out, so it writes no rows
+                startPos = RowSet.NULL_ROW_KEY;
+                endPos = RowSet.NULL_ROW_KEY;
+            } else if (modOffsets != null) {
                 startPos = modOffsets.get(startRange);
                 final long endRange = startRange + maxLength - 1;
                 endPos = endRange >= modOffsets.size() ? modOffsets.lastRowKey() : modOffsets.get(endRange);
+                if (context != null) {
+                    endPos = Math.min(endPos, context.getLastRowOffset());
+                }
             } else if (startRange >= mcd.rowsModified.original.size()) {
                 startPos = RowSet.NULL_ROW_KEY;
                 endPos = RowSet.NULL_ROW_KEY;
@@ -1056,9 +1627,7 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
                 // not all mod columns have the same length
                 myModOffsets = RowSetFactory.empty();
             } else if (modOffsets != null) {
-                try (final RowSet allowedRange = RowSetFactory.fromRange(startPos, endPos)) {
-                    myModOffsets = modOffsets.intersect(allowedRange);
-                }
+                myModOffsets = modOffsets.subSetByKeyRange(startPos, endPos);
             } else {
                 myModOffsets = RowSetFactory.fromRange(startPos, endPos);
             }
@@ -1075,31 +1644,75 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
                     addStream.accept(listHeader);
                 }
 
-                if (numElements == 0) {
-                    // use the empty writer to publish the column data
-                    final ChunkWriter.DrainableColumn drainableColumn =
-                            mcd.chunkListWriter.empty(view.options());
-                    drainableColumn.visitFieldNodes(fieldNodeListener);
-                    drainableColumn.visitBuffers(bufferListener);
-                    // Add the drainable last as it is allowed to immediately close a row set the visitors need
-                    addStream.accept(drainableColumn);
-                } else {
-                    final long shift = -context.getRowOffset();
-                    // normalize to the chunk offsets
-                    try (final WritableRowSet adjustedOffsets = shift == 0 ? null : myModOffsets.shift(shift)) {
-                        final ChunkWriter.DrainableColumn drainableColumn = mcd.chunkListWriter.writer().getInputStream(
-                                context, shift == 0 ? myModOffsets : adjustedOffsets, view.options());
+                final ChunkWriter.DrainableColumn drainableColumn;
+                if (mcd.chunkListWriter.writer() instanceof DictionaryChunkWriter) {
+                    if (dictionaryRegistry == null) {
+                        throw new IllegalStateException(
+                                "DictionaryChunkWriter requires a DictionaryWriterRegistry but none was provided");
+                    }
+                    final DictionaryChunkWriter dictWriter = (DictionaryChunkWriter) mcd.chunkListWriter.writer();
+                    // Register (or look up) the dictionary state even for an empty batch, mirroring the add path, so
+                    // the dictionary for this field's id is always defined before any referencing RecordBatch.
+                    final DictionaryWriterState state = dictionaryRegistry.getOrCreate(
+                            dictWriter.getDictId(), dictWriter.getValuesWriter(), dictWriter.getValuesChunkType());
+                    if (numElements == 0) {
+                        drainableColumn = dictWriter.getEmptyIndexStream(view.options());
                         drainableColumn.visitFieldNodes(fieldNodeListener);
                         drainableColumn.visitBuffers(bufferListener);
-                        // Add the drainable last as it is allowed to immediately close a row set the visitors need
-                        addStream.accept(drainableColumn);
+                    } else {
+                        drainableColumn = modDict(view, fieldNodeListener, bufferListener, context, myModOffsets,
+                                dictWriter, state);
                     }
+                } else if (numElements == 0) {
+                    // use the empty writer to publish the column data
+                    drainableColumn = addEmpty(view, fieldNodeListener, bufferListener, mcd.chunkListWriter);
+                } else {
+                    drainableColumn = modNonEmpty(view, fieldNodeListener, bufferListener, context, myModOffsets, mcd);
                 }
+                // Add the drainable last as it is allowed to immediately close a row set the visitors need
+                addStream.accept(drainableColumn);
             } finally {
                 myModOffsets.close();
             }
         }
         return Math.toIntExact(numRows);
+    }
+
+    private static ChunkWriter.@NotNull DrainableColumn modNonEmpty(RecordBatchMessageView view,
+            ChunkWriter.FieldNodeListener fieldNodeListener, ChunkWriter.BufferListener bufferListener,
+            ChunkWriter.Context context, RowSet myModOffsets, ModColumnWriter mcd) throws IOException {
+        final ChunkWriter.DrainableColumn drainableColumn;
+        final long shift = -context.getRowOffset();
+        // normalize to the chunk offsets
+        try (final WritableRowSet adjustedOffsets = shift == 0 ? null : myModOffsets.shift(shift)) {
+            // Forward the registry so a dictionary-encoded writer nested inside a composite writer (e.g. the values
+            // child of a run-end-encoded column) can resolve and register its dictionary state during the drain.
+            drainableColumn = mcd.chunkListWriter.writer().getInputStream(
+                    context, shift == 0 ? myModOffsets : adjustedOffsets, view.options(), view.dictionaryRegistry());
+            drainableColumn.visitFieldNodes(fieldNodeListener);
+            drainableColumn.visitBuffers(bufferListener);
+        }
+        return drainableColumn;
+    }
+
+    private static ChunkWriter.@NotNull DrainableColumn modDict(RecordBatchMessageView view,
+            ChunkWriter.FieldNodeListener fieldNodeListener, ChunkWriter.BufferListener bufferListener,
+            ChunkWriter.Context context, RowSet myModOffsets,
+            @NotNull final DictionaryChunkWriter dictWriter,
+            @NotNull final DictionaryWriterState state) throws IOException {
+        final ChunkWriter.DrainableColumn drainableColumn;
+        final long shift = -context.getRowOffset();
+        // normalize to the chunk offsets
+        try (final WritableRowSet adjustedOffsets = shift == 0 ? null : myModOffsets.shift(shift)) {
+            drainableColumn = dictWriter.getInputStream(
+                    context,
+                    shift == 0 ? myModOffsets : adjustedOffsets,
+                    view.options(),
+                    state);
+            drainableColumn.visitFieldNodes(fieldNodeListener);
+            drainableColumn.visitBuffers(bufferListener);
+        }
+        return drainableColumn;
     }
 
     public static abstract class ByteArrayWriter {
@@ -1124,6 +1737,11 @@ public class BarrageMessageWriterImpl implements BarrageMessageWriter {
         @Override
         public void close() {
             original.close();
+        }
+
+        @Override
+        public int addToFlatBuffer(final FlatBufferBuilder builder) throws IOException {
+            return super.addToFlatBuffer(builder);
         }
 
         protected void ensureComputed() throws IOException {

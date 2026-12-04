@@ -1,16 +1,18 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.web.client.api.widget;
 
+import elemental2.core.ReadonlyArray;
+import io.deephaven.web.client.api.TableTicket;
+
 import com.vertispan.tsdefs.annotations.TsInterface;
 import com.vertispan.tsdefs.annotations.TsName;
-import elemental2.core.JsArray;
 import elemental2.promise.Promise;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.session_pb.ExportRequest;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.table_pb.ExportedTableCreationResponse;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.ticket_pb.Ticket;
-import io.deephaven.javascript.proto.dhinternal.io.deephaven_core.proto.ticket_pb.TypedTicket;
+import io.deephaven.proto.backplane.grpc.ExportRequest;
+import io.deephaven.proto.backplane.grpc.ExportResponse;
+import io.deephaven.proto.backplane.grpc.Ticket;
+import io.deephaven.proto.backplane.grpc.TypedTicket;
 import io.deephaven.web.client.api.Callbacks;
 import io.deephaven.web.client.api.JsLazy;
 import io.deephaven.web.client.api.JsTable;
@@ -45,17 +47,16 @@ public class JsWidgetExportedObject implements ServerObject {
                 return Promise.reject("Exported object has no type, can't be fetched");
             }
             if (getType().equals(JsVariableType.TABLE)) {
-                return Callbacks.<ExportedTableCreationResponse, Object>grpcUnaryPromise(c -> {
-                    connection.tableServiceClient().getExportedTableCreationResponse(ticket.getTicket(),
-                            connection.metadata(),
-                            c::apply);
-                }).then(etcr -> {
-                    ClientTableState cts = connection.newStateFromUnsolicitedTable(etcr, "table for widget");
-                    JsTable table = new JsTable(connection, cts);
-                    // never attempt a reconnect, since we might have a different widget schema entirely
-                    table.addEventListener(JsTable.EVENT_DISCONNECT, ignore -> table.close());
-                    return Promise.resolve(table);
-                });
+                ClientTableState state = connection.newState(
+                        (c, cts) -> connection.tableServiceClient().getExportedTableCreationResponse(ticket.getTicket(),
+                                c),
+                        "table for widget", new TableTicket(ticket.getTicket()));
+                // Awaited at once: every call returns this one table, so it must be held from the first, not lapse
+                // with an unawaited pending
+                return connection.pendingTable(state,
+                        // never attempt a reconnect, since we might have a different widget schema entirely
+                        table -> table.addEventListener(JsTable.EVENT_DISCONNECT, ignore -> table.close()))
+                        .asPromise();
             } else {
                 return this.connection.getObject(ticket);
             }
@@ -70,7 +71,7 @@ public class JsWidgetExportedObject implements ServerObject {
     /**
      * Returns the type of this export, typically one of {@link JsVariableType}, but may also include plugin types. If
      * null, this object cannot be fetched, but can be passed to the server, such as via
-     * {@link JsWidget#sendMessage(JsWidget.MessageUnion, JsArray)}.
+     * {@link JsWidget#sendMessage(JsWidget.MessageUnion, ReadonlyArray)}.
      *
      * @return the string type of this server-side object, or null.
      */
@@ -85,10 +86,7 @@ public class JsWidgetExportedObject implements ServerObject {
 
     @Override
     public TypedTicket typedTicket() {
-        TypedTicket typedTicket = new TypedTicket();
-        typedTicket.setTicket(ticket.getTicket());
-        typedTicket.setType(getType());
-        return typedTicket;
+        return ticket;
     }
 
     /**
@@ -103,15 +101,18 @@ public class JsWidgetExportedObject implements ServerObject {
 
         // Future optimization - we could "race" these by running the export in the background, to avoid
         // an extra round trip.
-        return Callbacks.grpcUnaryPromise(c -> {
-            ExportRequest req = new ExportRequest();
-            req.setSourceId(ticket.getTicket());
-            req.setResultId(reexportedTicket);
-            connection.sessionServiceClient().exportFromTicket(req, connection.metadata(), c::apply);
+        return Callbacks.<ExportResponse>grpcUnaryPromise(c -> {
+            ExportRequest req = ExportRequest.newBuilder()
+                    .setSourceId(ticket.getTicket())
+                    .setResultId(reexportedTicket)
+                    .build();
+            connection.sessionServiceClient().exportFromTicket(req, c);
         }).then(success -> {
-            TypedTicket typedTicket = new TypedTicket();
-            typedTicket.setTicket(reexportedTicket);
-            typedTicket.setType(ticket.getType());
+            TypedTicket typedTicket = TypedTicket.newBuilder()
+                    .setTicket(reexportedTicket)
+                    .setType(ticket.getType())
+                    .build();
+
             return Promise.resolve(new JsWidgetExportedObject(connection, typedTicket));
         });
     }
@@ -132,7 +133,7 @@ public class JsWidgetExportedObject implements ServerObject {
 
     /**
      * Releases the server-side resources associated with this object, regardless of whether other client-side objects
-     * exist that also use that object. Should not be called after fetch() has been invoked.
+     * exist that also use that object. Should not be called after {@link #fetch()} has been invoked.
      */
     @JsMethod
     public void close() {

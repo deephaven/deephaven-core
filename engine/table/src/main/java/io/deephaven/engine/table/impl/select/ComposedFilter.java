@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.select;
 
@@ -11,7 +11,6 @@ import io.deephaven.engine.updategraph.NotificationQueue;
 import io.deephaven.engine.liveness.LivenessArtifact;
 import io.deephaven.engine.table.impl.DependencyStreamProvider;
 import io.deephaven.util.SafeCloseable;
-import io.deephaven.util.SafeCloseableList;
 import io.deephaven.util.annotations.TestUseOnly;
 import org.jetbrains.annotations.NotNull;
 
@@ -31,7 +30,10 @@ public abstract class ComposedFilter extends WhereFilterLivenessArtifactImpl imp
         this.componentFilters = componentFilters;
 
         for (WhereFilter f : this.componentFilters) {
-            if (f instanceof LivenessArtifact && f.isRefreshing()) {
+            // We do not check for isRefreshing here (the filters are not dynamic nodes, they have a distinct
+            // isRefreshing method), because we don't actually know if a filter is going to be refreshing until we
+            // initialize it.
+            if (f instanceof LivenessArtifact) {
                 manage((LivenessArtifact) f);
             }
         }
@@ -79,9 +81,7 @@ public abstract class ComposedFilter extends WhereFilterLivenessArtifactImpl imp
 
     @Override
     public SafeCloseable beginOperation(@NotNull final Table sourceTable) {
-        return Arrays.stream(componentFilters)
-                .map((final WhereFilter whereFilter) -> whereFilter.beginOperation(sourceTable))
-                .collect(SafeCloseableList.COLLECTOR);
+        return WhereFilter.beginOperations(sourceTable, componentFilters);
     }
 
     @Override
@@ -155,5 +155,15 @@ public abstract class ComposedFilter extends WhereFilterLivenessArtifactImpl imp
     @Override
     public boolean permitParallelization() {
         return Arrays.stream(componentFilters).allMatch(WhereFilter::permitParallelization);
+    }
+
+    @Override
+    public boolean isSerial() {
+        return Arrays.stream(componentFilters).anyMatch(WhereFilter::isSerial);
+    }
+
+    @Override
+    public boolean hasVirtualRowVariables() {
+        return Arrays.stream(componentFilters).anyMatch(WhereFilter::hasVirtualRowVariables);
     }
 }

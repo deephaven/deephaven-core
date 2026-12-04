@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.extensions.trackedfile;
 
@@ -44,8 +44,14 @@ final class TrackedSeekableChannelsProvider implements SeekableChannelsProvider 
     }
 
     @Override
-    public SeekableChannelContext makeContext() {
+    public SeekableChannelContext makeReadContext() {
         return new BaseSeekableChannelContext();
+    }
+
+    @Override
+    public WriteContext makeWriteContext() {
+        // Write context is not used in this provider
+        return WriteContext.NULL_INSTANCE;
     }
 
     @Override
@@ -67,6 +73,13 @@ final class TrackedSeekableChannelsProvider implements SeekableChannelsProvider 
     }
 
     @Override
+    public SeekableByteChannel getReadChannel(@NotNull SeekableChannelContext channelContext, @NotNull URI uri,
+            long fileSize) throws IOException {
+        // Note: we _could_ push through knownFileSize to save a size call to FS
+        return getReadChannel(channelContext, uri);
+    }
+
+    @Override
     public InputStream getInputStream(SeekableByteChannel channel, int sizeHint) {
         // The following stream will read from the channel in chunks of bufferSize bytes
         final int bufferSize = Math.min(sizeHint, MAX_READ_BUFFER_SIZE);
@@ -74,8 +87,11 @@ final class TrackedSeekableChannelsProvider implements SeekableChannelsProvider 
     }
 
     @Override
-    public CompletableOutputStream getOutputStream(@NotNull final URI uri, int bufferSizeHint) throws IOException {
-        return new LocalCompletableOutputStream(new File(uri), this, bufferSizeHint);
+    public CompletableOutputStream getOutputStream(
+            @NotNull final WriteContext channelContext,
+            @NotNull final URI uri,
+            int bufferSizeHint) throws IOException {
+        return new LocalCompletableOutputStream(new File(uri), this, bufferSizeHint, channelContext);
     }
 
     @Override

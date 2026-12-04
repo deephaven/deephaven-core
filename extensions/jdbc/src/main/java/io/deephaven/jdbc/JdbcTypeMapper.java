@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.jdbc;
 
@@ -769,7 +769,7 @@ public class JdbcTypeMapper {
                 stmt.setNull(parameterIndex, sqlType);
             } else {
                 final Timestamp ts = new Timestamp(value.toEpochMilli());
-                ts.setNanos((int) (DateTimeUtils.epochNanos(value) % 1_000_000_000L));
+                ts.setNanos(value.getNano());
                 stmt.setTimestamp(parameterIndex, ts, context.getSourceCalendar());
             }
         }

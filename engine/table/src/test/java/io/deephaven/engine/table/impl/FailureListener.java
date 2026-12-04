@@ -1,10 +1,11 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl;
 
 import io.deephaven.engine.table.TableUpdate;
-import junit.framework.TestCase;
+
+import static org.junit.Assert.*;
 
 public class FailureListener extends InstrumentedTableUpdateListener {
     public FailureListener() {
@@ -17,6 +18,6 @@ public class FailureListener extends InstrumentedTableUpdateListener {
     @Override
     public void onFailureInternal(Throwable originalException, Entry sourceEntry) {
         originalException.printStackTrace();
-        TestCase.fail(originalException.getMessage());
+        fail(originalException.getMessage());
     }
 }

@@ -1,16 +1,26 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.web.client.api;
 
 import com.vertispan.tsdefs.annotations.TsName;
+import com.vertispan.tsdefs.annotations.TsTypeRef;
+import com.vertispan.tsdefs.annotations.TsUnion;
+import com.vertispan.tsdefs.annotations.TsUnionMember;
+import elemental2.core.JsArray;
 import io.deephaven.web.client.api.filter.FilterValue;
+import javaemul.internal.annotations.DoNotAutobox;
 import jsinterop.annotations.JsMethod;
 import jsinterop.annotations.JsNullable;
+import jsinterop.annotations.JsOptional;
+import jsinterop.annotations.JsOverlay;
+import jsinterop.annotations.JsPackage;
 import jsinterop.annotations.JsProperty;
+import jsinterop.annotations.JsType;
 import jsinterop.base.Any;
+import jsinterop.base.Js;
 
-import java.util.Objects;
+import java.util.function.Function;
 import java.util.stream.IntStream;
 import java.util.stream.IntStream.Builder;
 
@@ -37,7 +47,7 @@ public class Column {
     private final int jsIndex;
 
     /**
-     * Specific to rollup tables when constituent columns are enabled. Used in toString(), but ignored for
+     * Specific to rollup tables when constituent columns are enabled. Used in {@code toString()}, but ignored for
      * equals/hashcode, since it might be helpful for debugging, but could potentially confuse some comparisons between
      * instances since this is set after the CTS is created, ready for use.
      */
@@ -45,37 +55,46 @@ public class Column {
 
     private String description;
     private final boolean isInputTableKeyColumn;
+    private final boolean isInputTableValueColumn;
+    private final JsArray<ColumnRestriction> columnRestrictions;
 
     /**
-     * Format entire rows colors using the expression specified. Returns a <b>CustomColumn</b> object to apply to a
-     * table using <b>applyCustomColumns</b> with the parameters specified.
+     * Format entire rows colors using the expression specified. Returns a {@link CustomColumn} object to apply to a
+     * table using {@link JsTable#applyCustomColumns(JsArray) applyCustomColumns} with the parameters specified.
      *
      * @param expression
+     * @param options
      * @return {@link CustomColumn}
      */
     @JsMethod(namespace = "dh.Column")
-    public static CustomColumn formatRowColor(String expression) {
-        return new CustomColumn(CustomColumn.ROW_FORMAT_NAME, CustomColumn.TYPE_FORMAT_COLOR, expression);
+    public static CustomColumn formatRowColor(String expression,
+            @JsOptional @JsNullable @TsTypeRef(CustomColumnOptions.class) Object options) {
+        return new CustomColumn(CustomColumn.ROW_FORMAT_NAME, CustomColumn.TYPE_FORMAT_COLOR, expression, options);
     }
 
     /**
-     * a <b>CustomColumn</b> object to apply using <b>applyCustomColumns</b> with the expression specified.
+     * A {@link CustomColumn} object to apply using {@link JsTable#applyCustomColumns(JsArray) applyCustomColumns} with
+     * the expression specified.
      *
      * @param name
      * @param expression
+     * @param options
      * @return {@link CustomColumn}
      */
     @JsMethod(namespace = "dh.Column")
-    public static CustomColumn createCustomColumn(String name, String expression) {
-        return new CustomColumn(name, CustomColumn.TYPE_NEW, expression);
+    public static CustomColumn createCustomColumn(
+            String name,
+            String expression,
+            @JsOptional @JsNullable @TsTypeRef(CustomColumnOptions.class) Object options) {
+        return new CustomColumn(name, CustomColumn.TYPE_NEW, expression, options);
     }
 
-    public Column(int jsIndex, int index, Integer formatColumnIndex, Integer styleColumnIndex, String type, String name,
+    public Column(int jsIndex, int index, Integer styleColumnIndex, String type, String name,
             boolean isPartitionColumn, Integer formatStringColumnIndex, String description,
-            boolean inputTableKeyColumn, boolean isSortable) {
+            boolean inputTableKeyColumn, boolean inputTableValueColumn, boolean isSortable,
+            JsArray<ColumnRestriction> columnRestrictions) {
         this.jsIndex = jsIndex;
         this.index = index;
-        assert Objects.equals(formatColumnIndex, styleColumnIndex);
         this.styleColumnIndex = styleColumnIndex;
         this.type = type;
         this.name = name;
@@ -83,11 +102,14 @@ public class Column {
         this.formatStringColumnIndex = formatStringColumnIndex;
         this.description = description;
         this.isInputTableKeyColumn = inputTableKeyColumn;
+        this.isInputTableValueColumn = inputTableValueColumn;
         this.isSortable = isSortable;
+        this.columnRestrictions = columnRestrictions != null ? columnRestrictions : new JsArray<>();
     }
 
     /**
-     * the value for this column in the given row. Type will be consistent with the type of the Column.
+     * The value for this column in the given {@link TableData.Row}. Type will be consistent with the {@link #getType()
+     * type} of the Column.
      *
      * @param row
      * @return Any
@@ -103,7 +125,8 @@ public class Column {
     }
 
     /**
-     * @deprecated do not use. Internal index of the column in the table, to be used as a key on the Row.
+     * @deprecated Do not use. Internal index of the column in the table, to be used as a key on the
+     *             {@link TableData.Row}.
      * @return int
      */
     @Deprecated
@@ -156,7 +179,8 @@ public class Column {
 
     /**
      * If this column is part of a roll-up tree table, represents the type of the row data that can be found in this
-     * column for leaf nodes if includeConstituents is enabled. Otherwise, it is <b>null</b>.
+     * column for leaf nodes if {@link io.deephaven.web.client.api.tree.JsRollupConfig#includeConstituents
+     * RollupConfig.includeConstituents} is enabled. Otherwise, it is {@code null}.
      *
      * @return String
      */
@@ -179,10 +203,10 @@ public class Column {
     }
 
     /**
-     * True if this column is a partition column. Partition columns are used for filtering uncoalesced tables - see
-     * {@link JsTable#isUncoalesced()}.
+     * {@code true} if this column is a partition column. Partition columns are used for filtering uncoalesced tables -
+     * see {@link JsTable#isUncoalesced() Table.isUncoalesced}.
      *
-     * @return true if the column is a partition column
+     * @return {@code true} if the column is a partition column.
      */
     @JsProperty
     public boolean getIsPartitionColumn() {
@@ -191,6 +215,10 @@ public class Column {
 
     public boolean isInputTableKeyColumn() {
         return isInputTableKeyColumn;
+    }
+
+    public boolean isInputTableValueColumn() {
+        return isInputTableValueColumn;
     }
 
     /**
@@ -209,6 +237,19 @@ public class Column {
     }
 
     /**
+     * Returns the column restrictions for {@link io.deephaven.web.client.api.input.JsInputTable input table} columns,
+     * or an empty array if this is not an input table column or if no restrictions are defined. The restrictions are
+     * implementation-specific constraints that the server enforces on column values. The returned array is a copy and
+     * may be safely modified by the caller.
+     *
+     * @return Array of {@link ColumnRestriction}, empty if none are defined
+     */
+    @JsProperty
+    public JsArray<ColumnRestriction> getColumnRestrictions() {
+        return columnRestrictions.slice();
+    }
+
+    /**
      * Creates a new value for use in filters based on this column. Used either as a parameter to another filter
      * operation, or as a builder to create a filter operation.
      *
@@ -216,40 +257,46 @@ public class Column {
      */
     @JsMethod
     public FilterValue filter() {
-        return new FilterValue(this);
+        return FilterValue.ofColumn(getName());
     }
 
     /**
-     * a <b>CustomColumn</b> object to apply using `applyCustomColumns` with the expression specified.
+     * A {@link CustomColumn} object to apply using {@link JsTable#applyCustomColumns(JsArray) applyCustomColumns} with
+     * the expression specified.
      *
      * @param expression
      * @return {@link CustomColumn}
      */
     @JsMethod
-    public CustomColumn formatColor(String expression) {
-        return new CustomColumn(name, CustomColumn.TYPE_FORMAT_COLOR, expression);
+    public CustomColumn formatColor(String expression,
+            @JsOptional @JsNullable @TsTypeRef(CustomColumnOptions.class) Object options) {
+        return new CustomColumn(name, CustomColumn.TYPE_FORMAT_COLOR, expression, options);
     }
 
     /**
-     * a <b>CustomColumn</b> object to apply using <b>applyCustomColumns</b> with the expression specified.
+     * A {@link CustomColumn} object to apply using {@link JsTable#applyCustomColumns(JsArray) applyCustomColumns} with
+     * the expression specified.
      *
      * @param expression
      * @return {@link CustomColumn}
      */
     @JsMethod
-    public CustomColumn formatNumber(String expression) {
-        return new CustomColumn(name, CustomColumn.TYPE_FORMAT_NUMBER, expression);
+    public CustomColumn formatNumber(String expression,
+            @JsOptional @JsNullable @TsTypeRef(CustomColumnOptions.class) Object options) {
+        return new CustomColumn(name, CustomColumn.TYPE_FORMAT_NUMBER, expression, options);
     }
 
     /**
-     * a <b>CustomColumn</b> object to apply using <b>applyCustomColumns</b> with the expression specified.
+     * A {@link CustomColumn} object to apply using {@link JsTable#applyCustomColumns(JsArray) applyCustomColumns} with
+     * the expression specified.
      *
      * @param expression
      * @return {@link CustomColumn}
      */
     @JsMethod
-    public CustomColumn formatDate(String expression) {
-        return new CustomColumn(name, CustomColumn.TYPE_FORMAT_DATE, expression);
+    public CustomColumn formatDate(String expression,
+            @JsOptional @JsNullable @TsTypeRef(CustomColumnOptions.class) Object options) {
+        return new CustomColumn(name, CustomColumn.TYPE_FORMAT_DATE, expression, options);
     }
 
     @JsMethod
@@ -283,6 +330,11 @@ public class Column {
             return false;
         if (!type.equals(column.type))
             return false;
+
+        if (isSortable != column.isSortable || isInputTableKeyColumn != column.isInputTableKeyColumn
+                || isInputTableValueColumn != column.isInputTableValueColumn) {
+            return false;
+        }
         return name.equals(column.name);
     }
 
@@ -297,12 +349,56 @@ public class Column {
     }
 
     public Column withFormatStringColumnIndex(int formatStringColumnIndex) {
-        return new Column(jsIndex, index, styleColumnIndex, styleColumnIndex, type, name, isPartitionColumn,
-                formatStringColumnIndex, description, isInputTableKeyColumn, isSortable);
+        return new Column(jsIndex, index, styleColumnIndex, type, name, isPartitionColumn,
+                formatStringColumnIndex, description, isInputTableKeyColumn, isInputTableValueColumn, isSortable,
+                columnRestrictions);
     }
 
     public Column withStyleColumnIndex(int styleColumnIndex) {
-        return new Column(jsIndex, index, styleColumnIndex, styleColumnIndex, type, name, isPartitionColumn,
-                formatStringColumnIndex, description, isInputTableKeyColumn, isSortable);
+        return new Column(jsIndex, index, styleColumnIndex, type, name, isPartitionColumn,
+                formatStringColumnIndex, description, isInputTableKeyColumn, isInputTableValueColumn, isSortable,
+                columnRestrictions);
+    }
+
+    @TsUnion
+    @JsType(name = "?", namespace = JsPackage.GLOBAL, isNative = true)
+    public interface ColumnOrName {
+        @JsOverlay
+        Function<ColumnOrName, String> COLUMN_NAME = ColumnOrName::columnName;
+
+        @JsOverlay
+        static ColumnOrName of(@DoNotAutobox Object value) {
+            return Js.cast(value);
+        }
+
+        @JsOverlay
+        default boolean isString() {
+            return (Object) this instanceof String;
+        }
+
+        @JsOverlay
+        default boolean isColumn() {
+            return (Object) this instanceof Column;
+        }
+
+        @JsOverlay
+        @TsUnionMember
+        default String asString() {
+            return Js.asString(this);
+        }
+
+        @JsOverlay
+        @TsUnionMember
+        default Column asColumn() {
+            return Js.cast(this);
+        }
+
+        /**
+         * Internal helper to read the column name provided.
+         */
+        @JsOverlay
+        default String columnName() {
+            return isString() ? asString() : asColumn().getName();
+        }
     }
 }

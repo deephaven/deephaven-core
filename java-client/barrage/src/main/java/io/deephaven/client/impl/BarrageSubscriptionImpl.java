@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.client.impl;
 
@@ -25,11 +25,7 @@ import io.deephaven.internal.log.LoggerFactory;
 import io.deephaven.io.logger.Logger;
 import io.deephaven.proto.util.Exceptions;
 import io.deephaven.util.annotations.FinalDefault;
-import io.grpc.CallOptions;
-import io.grpc.ClientCall;
-import io.grpc.Context;
-import io.grpc.MethodDescriptor;
-import io.grpc.StatusRuntimeException;
+import io.grpc.*;
 import io.grpc.protobuf.ProtoUtils;
 import io.grpc.stub.ClientCallStreamObserver;
 import io.grpc.stub.ClientCalls;
@@ -55,6 +51,7 @@ import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 public class BarrageSubscriptionImpl extends ReferenceCountedLivenessNode implements BarrageSubscription {
     private static final Logger log = LoggerFactory.getLogger(BarrageSubscriptionImpl.class);
 
+    private final String channelName;
     private final String logName;
     private final TableHandle tableHandle;
     private final BarrageSubscriptionOptions options;
@@ -112,15 +109,21 @@ public class BarrageSubscriptionImpl extends ReferenceCountedLivenessNode implem
         final ClientCall<FlightData, BarrageMessage> call;
         final Context previous = Context.ROOT.attach();
         try {
-            call = session.channel().channel().newCall(subscribeDescriptor, CallOptions.DEFAULT);
+            Channel channel = session.channel().channel();
+            channelName = channel.authority();
+            call = channel.newCall(subscribeDescriptor, CallOptions.DEFAULT);
         } finally {
             Context.ROOT.detach(previous);
         }
         observer = (ClientCallStreamObserver<FlightData>) ClientCalls
                 .asyncBidiStreamingCall(call, new DoExchangeObserver());
 
-        // Allow the server to send us all commands when there is sufficient bandwidth:
-        observer.request(Integer.MAX_VALUE);
+        // Allow the server to send us all messages when there is sufficient bandwidth. gRPC tracks the number of
+        // requested messages in an int counter within the transport's message deframer. ClientCalls.startCall() always
+        // issues an initial request(1), so we use MAX_VALUE - 1 to avoid overflowing that counter to MIN_VALUE, which
+        // would prevent any messages from being delivered (particularly visible in in-process transports where both
+        // request() calls accumulate before any message is consumed).
+        observer.request(Integer.MAX_VALUE - 1);
     }
 
     private class DoExchangeObserver implements ClientResponseObserver<FlightData, BarrageMessage> {
@@ -233,7 +236,8 @@ public class BarrageSubscriptionImpl extends ReferenceCountedLivenessNode implem
 
         boolean isFullSubscription = viewport == null;
         final BarrageTable localResultTable = BarrageTable.make(
-                executorService, schema, isFullSubscription, checkForCompletion);
+                channelName + "/" + tableHandle.exportId(), executorService, schema, isFullSubscription,
+                checkForCompletion);
         resultTable = localResultTable;
 
         // we must create the future before checking `isConnected` to guarantee `future` visibility in `destroy`
@@ -311,6 +315,7 @@ public class BarrageSubscriptionImpl extends ReferenceCountedLivenessNode implem
     }
 
     private void cleanup() {
+        barrageMessageReader.close();
         tableHandle.close();
     }
 
@@ -405,12 +410,14 @@ public class BarrageSubscriptionImpl extends ReferenceCountedLivenessNode implem
 
             final BarrageTable localResultTable = resultTable;
             // @formatter:off
+            final int numColumns = localResultTable.numColumns();
+            final boolean allColumnsExpected = expectedColumns == null || expectedColumns.cardinality() == numColumns;
             final boolean correctColumns =
-                    // all columns are expected
-                    (expectedColumns == null
-                        && (serverColumns == null || serverColumns.cardinality() == localResultTable.numColumns()))
-                    // only specific set of columns are expected
-                    || (expectedColumns != null && expectedColumns.equals(serverColumns));
+                    // all columns are expected (null or explicit full set)
+                    (allColumnsExpected
+                            && (serverColumns == null || serverColumns.cardinality() == numColumns))
+                            // only a specific subset of columns is expected
+                            || (!allColumnsExpected && expectedColumns.equals(serverColumns));
 
             final boolean isComplete =
                     // Full subscription is completed

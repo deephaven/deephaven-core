@@ -1,9 +1,9 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.stream;
 
-import gnu.trove.list.array.TLongArrayList;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import io.deephaven.base.log.LogOutput;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.chunk.attributes.Values;
@@ -210,13 +210,13 @@ public class StreamToBlinkTableAdapter
 
     @NotNull
     private static ChunkColumnSource<?>[] makeChunkSources(TableDefinition tableDefinition) {
-        final TLongArrayList offsets = new TLongArrayList();
+        final LongArrayList offsets = new LongArrayList();
         return tableDefinition.getColumnStream().map(cd -> makeChunkSourceForColumn(offsets, cd))
                 .toArray(ChunkColumnSource[]::new);
     }
 
     @NotNull
-    private static ChunkColumnSource<?> makeChunkSourceForColumn(TLongArrayList offsets, ColumnDefinition<?> cd) {
+    private static ChunkColumnSource<?> makeChunkSourceForColumn(LongArrayList offsets, ColumnDefinition<?> cd) {
         final Class<?> replacementType = StreamChunkUtils.replacementType(cd.getDataType());
         if (replacementType != null) {
             return ChunkColumnSource.make(ChunkType.fromElementType(replacementType), replacementType, null, offsets);
@@ -343,13 +343,20 @@ public class StreamToBlinkTableAdapter
         deliverUpdate(downstream);
     }
 
-    private synchronized boolean deliverFailures() {
-        if (enqueuedFailures.isEmpty()) {
-            return false;
+    private boolean deliverFailures() {
+        final Throwable failure;
+        synchronized (this) {
+            if (enqueuedFailures.isEmpty()) {
+                return false;
+            }
+            failure = MultiException.maybeWrapInMultiException(
+                    "Multiple errors encountered while ingesting stream",
+                    enqueuedFailures);
         }
-        deliverFailure(MultiException.maybeWrapInMultiException(
-                "Multiple errors encountered while ingesting stream",
-                enqueuedFailures));
+        // Deliver outside the adapter's lock. Delivery closes the adapter, and closing shuts down the publisher. A
+        // publisher may hold the publisher's own lock while calling accept, which takes the adapter's lock, so a
+        // shutdown that takes the publisher's lock would deadlock under the adapter's lock.
+        deliverFailure(failure);
         return true;
     }
 
@@ -383,6 +390,10 @@ public class StreamToBlinkTableAdapter
 
     private TableUpdate doRefresh() {
         streamPublisher.flush();
+        // streamPublisher.flush() may have called acceptFailure
+        if (deliverFailures()) {
+            return null;
+        }
         // Switch columns, update RowSet, deliver notification
 
         final long oldSize = rowSet.size();
@@ -390,10 +401,6 @@ public class StreamToBlinkTableAdapter
 
         final ChunkColumnSource<?>[] capturedBufferSources;
         synchronized (this) {
-            // streamPublisher.flush() may have called acceptFailure
-            if (deliverFailures()) {
-                return null;
-            }
             newSize = bufferChunkSources == null ? 0 : bufferChunkSources[0].getSize();
 
             if (oldSize == 0 && newSize == 0) {

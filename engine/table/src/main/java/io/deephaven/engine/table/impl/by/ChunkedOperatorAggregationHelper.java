@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.by;
 
@@ -33,6 +33,7 @@ import io.deephaven.engine.table.impl.sources.regioned.SymbolTableSource;
 import io.deephaven.engine.table.impl.util.ChunkUtils;
 import io.deephaven.engine.table.impl.util.UpdateSizeCalculator;
 import io.deephaven.engine.table.iterators.ChunkedColumnIterator;
+import io.deephaven.util.QueryConstants;
 import io.deephaven.util.SafeCloseable;
 import io.deephaven.util.SafeCloseableArray;
 import io.deephaven.util.SafeCloseableList;
@@ -60,6 +61,23 @@ public class ChunkedOperatorAggregationHelper {
             Configuration.getInstance().getBooleanWithDefault("ChunkedOperatorAggregationHelper.skipRunFind", false);
     static final boolean HASHED_RUN_FIND =
             Configuration.getInstance().getBooleanWithDefault("ChunkedOperatorAggregationHelper.hashedRunFind", true);
+
+    /**
+     * Take the next output position for a new state. Output positions are never reused, so an aggregation that creates
+     * more states over its life than an {@code int} can index fails rather than wrapping around.
+     *
+     * @param nextOutputPosition the next output position to assign, which this advances
+     * @return the output position for the new state
+     */
+    public static int allocateOutputPosition(@NotNull final MutableInt nextOutputPosition) {
+        final int outputPosition = nextOutputPosition.getAndAdd(1);
+        if (outputPosition == Integer.MAX_VALUE) {
+            // the counter has wrapped, but the operation fails, so it is never read again
+            throw new UnsupportedOperationException(
+                    "Aggregation output positions exhausted: " + outputPosition + " states have been created");
+        }
+        return outputPosition;
+    }
 
     public static QueryTable aggregation(
             @NotNull final AggregationContextFactory aggregationContextFactory,
@@ -153,12 +171,23 @@ public class ChunkedOperatorAggregationHelper {
         }
 
         final ColumnSource<?>[] keySources =
-                Arrays.stream(keyNames).map(input::getColumnSource).toArray(ColumnSource[]::new);
+                Arrays.stream(keyNames).map(name -> {
+                    final ColumnSource<?> source = input.getColumnSource(name);
+                    if (source.getType().isArray()) {
+                        throw new IllegalArgumentException("Cannot aggregate using an array column: " + name
+                                + ", column type is an array of " + source.getType().getComponentType());
+                    }
+                    return source;
+                }).toArray(ColumnSource[]::new);
         final ColumnSource<?>[] reinterpretedKeySources = Arrays.stream(keySources)
                 .map(ReinterpretUtils::maybeConvertToPrimitive).toArray(ColumnSource[]::new);
 
+        // Without initial keys, every state of an add-only or blink input is created by an add and is never emptied,
+        // so only other refreshing inputs need to record emptied and reincarnated states.
+        final boolean recordStateChanges = input.isRefreshing() && !preserveEmpty
+                && (initialKeys != null || !(input.isAddOnly() || input.isBlink()));
         final AggregationContext ac = aggregationContextFactory.makeAggregationContext(
-                input, input.isRefreshing() && !preserveEmpty, keyNames);
+                input, recordStateChanges, keyNames);
 
         final PermuteKernel[] permuteKernels = ac.makePermuteKernels();
 
@@ -218,10 +247,15 @@ public class ChunkedOperatorAggregationHelper {
                 // noinspection ConstantConditions,unchecked
                 keyColumnsCopied[kci] = ArrayBackedColumnSource.getMemoryColumnSource(outputPosition.get(),
                         keyColumnsRaw[kci].getType());
-                resultColumnSourceMap.put(keyNames[kci], keyColumnsCopied[kci]);
-            } else {
-                resultColumnSourceMap.put(keyNames[kci], keyColumnsRaw[kci]);
             }
+            final ColumnSource<?> resultKeySource = input.isRefreshing() ? keyColumnsCopied[kci] : keyColumnsRaw[kci];
+            // A single key column answers match filters by probing the hash table. The symbol table manager builds its
+            // lookup map of every key on the first probe, so its key column is scanned instead.
+            resultColumnSourceMap.put(keyNames[kci], keyHashTableSources.length == 1
+                    && !(stateManager instanceof StaticSymbolTableChunkedOperatorAggregationStateManager)
+                            ? AggregationKeyColumnSource.maybeWrap(resultKeySource, stateManager,
+                                    keySources[kci] != reinterpretedKeySources[kci], input.getUpdateGraph())
+                            : resultKeySource);
         }
         ac.getResultColumns(resultColumnSourceMap);
 
@@ -230,7 +264,11 @@ public class ChunkedOperatorAggregationHelper {
                 ? RowSetFactory.flat(outputPosition.get())
                 : initialRowsBuilder.build()).toTracking();
         if (input.isRefreshing()) {
-            copyKeyColumns(keyColumnsRaw, keyColumnsCopied, resultRowSet);
+            // Copy the keys of every state, including initial groups that start empty and stay out of the result row
+            // set until they are filled; later cycles copy keys only for newly created states.
+            try (final RowSet allStates = RowSetFactory.flat(outputPosition.get())) {
+                copyKeyColumns(keyColumnsRaw, keyColumnsCopied, allStates);
+            }
         }
 
         // Construct the result table
@@ -255,11 +293,13 @@ public class ChunkedOperatorAggregationHelper {
                         ac.initializeRefreshing(result, this);
 
                 final StateChangeRecorder stateChangeRecorder =
-                        preserveEmpty ? null : ac.getStateChangeRecorder();
+                        recordStateChanges ? ac.getStateChangeRecorder() : null;
+                // reused by every update, so that its bitset is allocated once and grows with the output positions
+                final BitmapRandomBuilder modifiedStatesBuilder = new BitmapRandomBuilder(0);
 
                 @Override
                 public void onUpdate(@NotNull final TableUpdate upstream) {
-                    incrementalStateManager.beginUpdateCycle();
+                    incrementalStateManager.beginUpdateCycle(getUpdateGraph().clock().currentStep());
 
                     final TableUpdate upstreamToUse = isBlink ? adjustForBlinkTable(upstream) : upstream;
                     if (upstreamToUse.empty()) {
@@ -269,7 +309,7 @@ public class ChunkedOperatorAggregationHelper {
                     try (final KeyedUpdateContext kuc = new KeyedUpdateContext(ac, incrementalStateManager,
                             reinterpretedKeySources, permuteKernels, keysUpstreamModifiedColumnSet,
                             operatorInputModifiedColumnSets, stateChangeRecorder, upstreamToUse,
-                            outputPosition)) {
+                            outputPosition, modifiedStatesBuilder)) {
                         downstream = kuc.computeDownstreamIndicesAndCopyKeys(input.getRowSet(),
                                 keyColumnsRaw,
                                 keyColumnsCopied,
@@ -329,7 +369,30 @@ public class ChunkedOperatorAggregationHelper {
                         control.getTargetLoadFactor());
             }
         }
-        ac.supplyRowLookup(() -> stateManager::findPositionForKey);
+        final IncrementalOperatorAggregationStateManager incrementalStateManager =
+                stateManager instanceof IncrementalOperatorAggregationStateManager
+                        ? (IncrementalOperatorAggregationStateManager) stateManager
+                        : null;
+        ac.supplyRowLookup(() -> new AggregationRowLookup() {
+            @Override
+            public int get(@Nullable final Object key) {
+                return stateManager.findPositionForKey(key);
+            }
+
+            @Override
+            public void get(
+                    @NotNull final Chunk<? extends Values>[] keyChunks,
+                    @NotNull final WritableLongChunk<RowKeys> rowKeys) {
+                stateManager.findPositionsForKeys(keyChunks, rowKeys);
+            }
+
+            @Override
+            public long lastStateChangeStep() {
+                return incrementalStateManager == null
+                        ? QueryConstants.NULL_LONG
+                        : incrementalStateManager.lastStateChangeStep();
+            }
+        });
         return stateManager;
     }
 
@@ -363,7 +426,7 @@ public class ChunkedOperatorAggregationHelper {
 
         private final RowSetBuilderRandom reincarnatedStatesBuilder;
         private final RowSetBuilderRandom emptiedStatesBuilder;
-        private final RowSetBuilderRandom modifiedStatesBuilder;
+        private final BitmapRandomBuilder modifiedStatesBuilder;
         private final boolean[] modifiedOperators;
 
         private final SafeCloseableList toClose;
@@ -411,7 +474,8 @@ public class ChunkedOperatorAggregationHelper {
                 @NotNull final ModifiedColumnSet[] operatorInputUpstreamModifiedColumnSets,
                 @Nullable final StateChangeRecorder stateChangeRecorder,
                 @NotNull final TableUpdate upstream,
-                @NotNull final MutableInt outputPosition) {
+                @NotNull final MutableInt outputPosition,
+                @NotNull final BitmapRandomBuilder modifiedStatesBuilder) {
             this.ac = ac;
             this.incrementalStateManager = incrementalStateManager;
             this.reinterpretedKeySources = reinterpretedKeySources;
@@ -450,7 +514,8 @@ public class ChunkedOperatorAggregationHelper {
                 reincarnatedStatesBuilder = new EmptyRandomBuilder();
                 emptiedStatesBuilder = new EmptyRandomBuilder();
             }
-            modifiedStatesBuilder = new BitmapRandomBuilder(outputPosition.get());
+            this.modifiedStatesBuilder = modifiedStatesBuilder;
+            modifiedStatesBuilder.reset(outputPosition.get());
             modifiedOperators = new boolean[ac.size()];
 
             toClose = new SafeCloseableList();
@@ -530,7 +595,7 @@ public class ChunkedOperatorAggregationHelper {
                 @NotNull final ModifiedColumnSet resultModifiedColumnSet,
                 @NotNull final UnaryOperator<ModifiedColumnSet>[] resultModifiedColumnSetFactories) {
             final int firstStateToAdd = outputPosition.get();
-            ac.resetOperatorsForStep(upstream, firstStateToAdd);
+            ac.resetOperatorsForStep(upstream, firstStateToAdd, modifiedOperators);
 
             if (upstream.removed().isNonempty()) {
                 doRemoves(upstream.removed());
@@ -640,9 +705,7 @@ public class ChunkedOperatorAggregationHelper {
                         copyKeyColumns(keyColumnsRaw, keyColumnsCopied, newStates);
                     }
 
-                    downstream.modified = modifiedStatesBuilder.build();
-                    downstream.modified().writableCast().remove(downstream.added());
-                    downstream.modified().writableCast().remove(downstream.removed());
+                    downstream.modified = modifiedStatesBuilder.build(downstream.added(), downstream.removed());
                 }
 
                 ac.propagateChangesToOperators(downstream, newStates);
@@ -1661,7 +1724,25 @@ public class ChunkedOperatorAggregationHelper {
         ac.supplyRowLookup(() -> {
             final ToLongFunction<Object> lookupKeyToRowKey =
                     DataIndexUtils.buildRowKeyMappingFunction(indexKeyTable, dataIndexKeyNames);
-            return key -> (int) lookupKeyToRowKey.applyAsLong(key);
+            return new AggregationRowLookup() {
+                @Override
+                public int get(@Nullable final Object key) {
+                    return (int) lookupKeyToRowKey.applyAsLong(key);
+                }
+
+                @Override
+                public void get(
+                        @NotNull final Chunk<? extends Values>[] keyChunks,
+                        @NotNull final WritableLongChunk<RowKeys> rowKeys) {
+                    AggregationRowLookup.boxedGet(this, keyChunks, rowKeys);
+                }
+
+                @Override
+                public long lastStateChangeStep() {
+                    // the aggregation of a static source never changes
+                    return QueryConstants.NULL_LONG;
+                }
+            };
         });
 
         final QueryTable finalResult = ac.transformResult(result);
@@ -2078,7 +2159,9 @@ public class ChunkedOperatorAggregationHelper {
                 }
 
                 private void processNoKeyUpdate(@NotNull final TableUpdate upstream) {
-                    ac.resetOperatorsForStep(upstream, 1);
+                    final boolean[] modifiedOperators = new boolean[ac.size()];
+
+                    ac.resetOperatorsForStep(upstream, 1, modifiedOperators);
 
                     final ModifiedColumnSet upstreamModifiedColumnSet =
                             upstream.modified().isEmpty() ? ModifiedColumnSet.EMPTY
@@ -2092,7 +2175,6 @@ public class ChunkedOperatorAggregationHelper {
                         ac.initializeSingletonContexts(opContexts, upstream,
                                 od.operatorsWithModifiedInputColumns);
 
-                        final boolean[] modifiedOperators = new boolean[ac.size()];
                         // remove all the removals
                         if (upstream.removed().isNonempty()) {
                             doNoKeyRemoval(upstream.removed(), ac, opContexts, allColumns, modifiedOperators);
@@ -2216,7 +2298,26 @@ public class ChunkedOperatorAggregationHelper {
             snapshotControl.setListenerAndResult(listener, result);
         }
 
-        ac.supplyRowLookup(() -> key -> Arrays.equals((Object[]) key, EMPTY_KEY) ? 0 : DEFAULT_UNKNOWN_ROW);
+        ac.supplyRowLookup(() -> new AggregationRowLookup() {
+            @Override
+            public int get(@Nullable final Object key) {
+                return Arrays.equals((Object[]) key, EMPTY_KEY) ? 0 : DEFAULT_UNKNOWN_ROW;
+            }
+
+            @Override
+            public void get(
+                    @NotNull final Chunk<? extends Values>[] keyChunks,
+                    @NotNull final WritableLongChunk<RowKeys> rowKeys) {
+                throw new UnsupportedOperationException(
+                        "A chunked lookup needs a key column, and a no-key aggregation has none");
+            }
+
+            @Override
+            public long lastStateChangeStep() {
+                // the only key is always at row 0
+                return QueryConstants.NULL_LONG;
+            }
+        });
 
         final QueryTable finalResult = ac.transformResult(result);
         finalResult.setFlat();
@@ -2454,9 +2555,10 @@ public class ChunkedOperatorAggregationHelper {
                         previousValues = newValues = null;
                     } else {
                         if (workingPreChunks[inputSlot] == null) {
-                            workingPreChunks[inputSlot] = ac.inputColumns[ii].getPrevChunk(getContexts[ii], preChunkOk);
+                            workingPreChunks[inputSlot] =
+                                    ac.inputColumns[inputSlot].getPrevChunk(getContexts[inputSlot], preChunkOk);
                             workingPostChunks[inputSlot] =
-                                    ac.inputColumns[ii].getChunk(postGetContexts[ii], postChunkOk);
+                                    ac.inputColumns[inputSlot].getChunk(postGetContexts[inputSlot], postChunkOk);
                         }
                         previousValues = workingPreChunks[inputSlot];
                         newValues = workingPostChunks[inputSlot];

@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.sources;
 
@@ -24,8 +24,9 @@ import org.junit.Test;
 import java.util.Arrays;
 import java.util.Random;
 
+import static io.deephaven.base.testing.Asserts.assertEquals;
 import static io.deephaven.util.QueryConstants.NULL_CHAR;
-import static junit.framework.TestCase.*;
+import static org.junit.Assert.*;
 
 public abstract class AbstractCharacterColumnSourceTest {
 
@@ -242,7 +243,7 @@ public abstract class AbstractCharacterColumnSourceTest {
                 source.fillChunk(fillContext, dest, nextOk);
             }
             checkRangeResults(expectations, offset, nextOk, dest);
-            offset += nextOk.size();
+            offset += nextOk.intSize();
         }
     }
 
@@ -268,7 +269,7 @@ public abstract class AbstractCharacterColumnSourceTest {
                 assertTrue(DefaultGetContext.isMyResettableChunk(getContext, result));
             }
             // endregion samecheck
-            offset += nextOk.size();
+            offset += nextOk.intSize();
         }
     }
 

@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.web.client.api.subscription;
 
@@ -9,7 +9,11 @@ import elemental2.promise.IThenable;
 import elemental2.promise.Promise;
 import io.deephaven.web.client.api.AbstractAsyncGwtTestCase;
 import io.deephaven.web.client.api.Column;
+import io.deephaven.web.client.api.ConnectOptions;
+import io.deephaven.web.client.api.CoreClient;
 import io.deephaven.web.client.api.CustomColumn;
+import io.deephaven.web.client.api.CustomColumnOptions;
+import io.deephaven.web.client.api.CuttingTransportFactory;
 import io.deephaven.web.client.api.DateWrapper;
 import io.deephaven.web.client.api.Format;
 import io.deephaven.web.client.api.JsRangeSet;
@@ -20,12 +24,14 @@ import io.deephaven.web.client.api.event.Event;
 import io.deephaven.web.client.api.event.HasEventHandling;
 import io.deephaven.web.client.api.filter.FilterCondition;
 import io.deephaven.web.client.api.filter.FilterValue;
+import io.deephaven.web.client.ide.IdeConnection;
 import io.deephaven.web.shared.fu.JsConsumer;
 import io.deephaven.web.shared.fu.RemoverFn;
 import jsinterop.base.Any;
 import jsinterop.base.Js;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Supplier;
@@ -52,7 +58,392 @@ public class ViewportTestGwt extends AbstractAsyncGwtTestCase {
             .script("blinkOne",
                     "time_table(\"PT00:00:01\").update([\"I=i\", \"J=1\"]).last_by(by=\"J\").where(\"I%2 != 0\")")
             .script("big", "empty_table(1_000_000).update_view(['I=i', 'Str=``+I']).where('I % 2 == 0')")
-            .script("small", "big.head(100)");
+            .script("small", "big.head(100)")
+            .script("arrays", "small.update('A = I % 4').group_by('A').update('J = I.toArray()')")
+            .script("more_arrays",
+                    "empty_table(1).update([\"doublevector_int=i\", \"doublevector_string=``\"]).group_by()" +
+                            ".update([\"vector_int=i\", \"vector_string=``\"]).group_by()" +
+                            ".update([\"array_int=new int[]{i}\", \"doublearray_int=new int[][] {{i}}\",\"array_string=new String[]{``}\",\"doublearray_string=new String[][]{{``}}\"])")
+            // One row from the start, replaced twice a second, so updates carry data continuously
+            .script("ticking", "time_table(\"PT0.5S\", start_time=datetime.now() - timedelta(seconds=10))"
+                    + ".update([\"X = i\", \"Y = 0\"]).last_by(by=\"Y\")");
+
+    public void testViewportResumesAfterTransportCut() {
+        CuttingTransportFactory transport = new CuttingTransportFactory();
+        ConnectOptions options = new ConnectOptions();
+        options.transportFactory = transport;
+        connect(tables, options)
+                .then(session -> {
+                    delayTestFinish(20_001);
+                    return Promise.resolve(session);
+                })
+                .then(table("ticking"))
+                .then(table -> {
+                    table.setViewport(0, 0, null);
+                    IdeConnection ide = lastIdeConnection;
+                    // An unhandled disconnect event is logged as an error, which the harness treats as a failure
+                    ide.addEventListener(CoreClient.EVENT_DISCONNECT, e -> {
+                    });
+                    return assertUpdateReceived(table, 1, 5002)
+                            .then(ignore -> {
+                                // Every open stream dies, the viewport's Barrage stream included; the connection
+                                // sees a transport error and reconnects within the same session
+                                transport.cutAll();
+                                return waitForEvent(ide, CoreClient.EVENT_RECONNECT, 5003).onInvoke(ide);
+                            })
+                            .then(ignore -> Promise.race(
+                                    assertUpdateReceived(table, 1, 8004),
+                                    delay(8000).then(late -> Promise.reject(
+                                            "viewport did not resume after the transport was cut"))))
+                            .then(ignore -> {
+                                table.close();
+                                return Promise.resolve(table);
+                            });
+                })
+                .then(this::finish).catch_(this::report);
+    }
+
+    public void testViewportSubscriptionResumesAfterTransportCut() {
+        CuttingTransportFactory transport = new CuttingTransportFactory();
+        ConnectOptions options = new ConnectOptions();
+        options.transportFactory = transport;
+        connect(tables, options)
+                .then(session -> {
+                    delayTestFinish(20_005);
+                    return Promise.resolve(session);
+                })
+                .then(table("ticking"))
+                .then(table -> {
+                    // A standalone viewport subscription, as opposed to the table's own viewport
+                    DataOptions.ViewportSubscriptionOptions subOptions = new DataOptions.ViewportSubscriptionOptions();
+                    subOptions.columns = Js.cast(table.getColumns());
+                    subOptions.rows = Js.uncheckedCast(JsRangeSet.ofRange(0, 0));
+                    TableViewportSubscription sub = table.createViewportSubscription(subOptions);
+                    IdeConnection ide = lastIdeConnection;
+                    ide.addEventListener(CoreClient.EVENT_DISCONNECT, e -> {
+                    });
+                    return assertUpdateReceived(sub, viewport -> assertEquals(1, viewport.getRows().length), 5006)
+                            .then(ignore -> {
+                                transport.cutAll();
+                                return waitForEvent(ide, CoreClient.EVENT_RECONNECT, 5007).onInvoke(ide);
+                            })
+                            .then(ignore -> Promise.race(
+                                    assertUpdateReceived(sub,
+                                            viewport -> assertEquals(1, viewport.getRows().length), 8008),
+                                    delay(8000).then(late -> Promise.reject(
+                                            "viewport subscription did not resume after the transport was cut"))))
+                            .then(ignore -> {
+                                sub.close();
+                                table.close();
+                                return Promise.resolve(table);
+                            });
+                })
+                .then(this::finish).catch_(this::report);
+    }
+
+    /**
+     * A table, its own viewport subscription and a standalone full subscription each report the transport loss and the
+     * recovery, in that order, before data resumes.
+     */
+    public void testLifecycleEventsAcrossTransportCut() {
+        CuttingTransportFactory transport = new CuttingTransportFactory();
+        ConnectOptions options = new ConnectOptions();
+        options.transportFactory = transport;
+        connect(tables, options)
+                .then(session -> {
+                    delayTestFinish(20_033);
+                    return Promise.resolve(session);
+                })
+                .then(table("ticking"))
+                .then(table -> {
+                    IdeConnection ide = lastIdeConnection;
+                    // The connection itself reports the loss once, however many streams it had open
+                    int[] connectionDisconnects = {0};
+                    ide.addEventListener(CoreClient.EVENT_DISCONNECT, e -> connectionDisconnects[0]++);
+                    TableViewportSubscription viewport = table.setViewport(0, 0, null);
+                    DataOptions.SubscriptionOptions subOptions = new DataOptions.SubscriptionOptions();
+                    subOptions.columns = Js.cast(table.getColumns());
+                    TableSubscription full = table.createSubscription(subOptions);
+
+                    List<String> lifecycle = new ArrayList<>();
+                    recordLifecycle(table, "table", lifecycle);
+                    recordLifecycle(viewport, "viewport", lifecycle);
+                    recordLifecycle(full, "full", lifecycle);
+
+                    return assertUpdateReceived(table, 1, 5034)
+                            .then(ignore -> assertUpdateReceived(full, data -> assertEquals(1, data.getRows().length),
+                                    5035))
+                            .then(ignore -> {
+                                transport.cutAll();
+                                return waitForEvent(ide, CoreClient.EVENT_RECONNECT, 5036).onInvoke(ide);
+                            })
+                            .then(ignore -> Promise.race(
+                                    assertUpdateReceived(table, 1, 8037)
+                                            .then(t -> assertUpdateReceived(full,
+                                                    data -> assertEquals(1, data.getRows().length), 8038)),
+                                    delay(8000).then(late -> Promise.reject(
+                                            "data did not resume after the transport was cut"))))
+                            .then(ignore -> {
+                                for (String name : Arrays.asList("table", "viewport", "full")) {
+                                    assertEquals(name + " lifecycle, all events: " + lifecycle,
+                                            Arrays.asList(name + ":disconnect", name + ":reconnect"),
+                                            lifecycle.stream().filter(e -> e.startsWith(name + ":"))
+                                                    .collect(Collectors.toList()));
+                                }
+                                assertEquals("connection reports one disconnect per cut", 1, connectionDisconnects[0]);
+                                full.close();
+                                table.close();
+                                return Promise.resolve(table);
+                            });
+                })
+                .then(this::finish).catch_(this::report);
+    }
+
+    /**
+     * When a state cannot be re-established on reconnect, the table and the subscription over it report reconnectfailed
+     * instead of reconnect, and the subscription is closed.
+     */
+    public void testReconnectFailedWhenRevivalFails() {
+        CuttingTransportFactory transport = new CuttingTransportFactory();
+        ConnectOptions options = new ConnectOptions();
+        options.transportFactory = transport;
+        connect(tables, options)
+                .then(session -> {
+                    delayTestFinish(20_039);
+                    return Promise.resolve(session);
+                })
+                .then(table("ticking"))
+                .then(table -> {
+                    IdeConnection ide = lastIdeConnection;
+                    ide.addEventListener(CoreClient.EVENT_DISCONNECT, e -> {
+                    });
+                    TableViewportSubscription viewport = table.setViewport(0, 0, null);
+                    List<String> lifecycle = new ArrayList<>();
+                    recordLifecycle(table, "table", lifecycle);
+                    recordLifecycle(viewport, "viewport", lifecycle);
+                    // A failed state also reports requestfailed to its tables, which is logged if unhandled
+                    table.addEventListener(JsTable.EVENT_REQUEST_FAILED, e -> lifecycle.add("table:requestfailed"));
+                    viewport.addEventListener(JsTable.EVENT_REQUEST_FAILED,
+                            e -> lifecycle.add("viewport:requestfailed"));
+
+                    return assertUpdateReceived(table, 1, 5040)
+                            .then(ignore -> {
+                                // Within one session a running state is not re-fetched on reconnect; mark both states
+                                // as needing one, as a new session would. The re-fetch then fails, because the server
+                                // refuses a second export to the same id.
+                                table.state().getHandle().setConnected(false);
+                                viewport.state().getHandle().setConnected(false);
+                                transport.cutAll();
+                                return waitForEvent(ide, CoreClient.EVENT_RECONNECT, 5041).onInvoke(ide);
+                            })
+                            .then(ignore -> Promise.race(
+                                    waitFor(() -> lifecycle.contains("table:reconnectfailed")
+                                            && lifecycle.contains("viewport:reconnectfailed"), 100, 8042, table),
+                                    delay(8000).then(late -> Promise.reject(
+                                            "reconnectfailed did not fire on both, events: " + lifecycle))))
+                            .then(ignore -> {
+                                assertFalse("no reconnect after a failed revival: " + lifecycle,
+                                        lifecycle.contains("table:reconnect")
+                                                || lifecycle.contains("viewport:reconnect"));
+                                assertTrue("subscription is closed after reconnectfailed", viewport.isClosed());
+                                viewport.close();
+                                assertFalse("closing a failed subscription releases its state",
+                                        viewport.state().hasRetainer(viewport));
+                                table.close();
+                                return Promise.resolve(table);
+                            });
+                })
+                .then(this::finish).catch_(this::report);
+    }
+
+    /**
+     * A viewport created with an update interval and later moved without repeating it keeps that interval when it is
+     * re-sent after a reconnect.
+     */
+    public void testMovedViewportKeepsItsUpdateInterval() {
+        CuttingTransportFactory transport = new CuttingTransportFactory();
+        ConnectOptions options = new ConnectOptions();
+        options.transportFactory = transport;
+        connect(tables, options)
+                .then(session -> {
+                    delayTestFinish(20_076);
+                    return Promise.resolve(session);
+                })
+                .then(table("growingForward"))
+                .then(table -> {
+                    IdeConnection ide = lastIdeConnection;
+                    ide.addEventListener(CoreClient.EVENT_DISCONNECT, e -> {
+                    });
+                    TableViewportSubscription viewport = table.setViewport(0, 4, null, 2500.0, null);
+                    return assertUpdateReceived(table, 5, 5077)
+                            .then(t -> {
+                                assertEquals(2500, viewport.sentOptions().minUpdateIntervalMs());
+                                // Move without repeating the interval, which the docs allow
+                                table.setViewport(10, 14, null);
+                                return this.<JsTable, ViewportData>waitForEventWhere(table, JsTable.EVENT_UPDATED,
+                                        e -> e.getDetail().getOffset() == 10, 5078);
+                            })
+                            .then(t -> {
+                                transport.cutAll();
+                                return waitForEvent(ide, CoreClient.EVENT_RECONNECT, 5079).onInvoke(ide);
+                            })
+                            .then(ignore -> Promise.race(
+                                    assertUpdateReceived(table, 5, 8080),
+                                    delay(8000).then(late -> Promise.reject(
+                                            "viewport did not resume after the transport was cut"))))
+                            .then(ignore -> {
+                                assertEquals("interval re-sent after the reconnect", 2500,
+                                        viewport.sentOptions().minUpdateIntervalMs());
+                                table.close();
+                                return Promise.resolve(table);
+                            });
+                })
+                .then(this::finish).catch_(this::report);
+    }
+
+    /**
+     * A viewport moved while the connection is down, without repeating its update interval, comes back at the new rows
+     * with the interval it was created with.
+     */
+    public void testViewportMovedWhileDisconnectedKeepsItsUpdateInterval() {
+        CuttingTransportFactory transport = new CuttingTransportFactory();
+        ConnectOptions options = new ConnectOptions();
+        options.transportFactory = transport;
+        connect(tables, options)
+                .then(session -> {
+                    delayTestFinish(20_081);
+                    return Promise.resolve(session);
+                })
+                .then(table("growingForward"))
+                .then(table -> {
+                    IdeConnection ide = lastIdeConnection;
+                    ide.addEventListener(CoreClient.EVENT_DISCONNECT, e -> {
+                    });
+                    TableViewportSubscription viewport = table.setViewport(0, 4, null, 2500.0, null);
+                    return assertUpdateReceived(table, 5, 5082)
+                            .then(t -> {
+                                // The viewport reports the lost stream; from then until the reconnect it is waiting
+                                Promise<TableViewportSubscription> down =
+                                        this.<TableViewportSubscription, Object>waitForEvent(
+                                                viewport, TableViewportSubscription.EVENT_DISCONNECT, e -> {
+                                                }, 5083);
+                                transport.cutAll();
+                                return down;
+                            })
+                            .then(t -> {
+                                // Move while down, without repeating the interval
+                                table.setViewport(10, 14, null);
+                                return waitForEvent(ide, CoreClient.EVENT_RECONNECT, 5084).onInvoke(ide);
+                            })
+                            .then(ignore -> Promise.race(
+                                    this.<JsTable, ViewportData>waitForEventWhere(table, JsTable.EVENT_UPDATED,
+                                            e -> e.getDetail().getOffset() == 10, 8085),
+                                    delay(8000).then(late -> Promise.reject(
+                                            "viewport did not resume at the moved rows after the transport was cut"))))
+                            .then(ignore -> {
+                                assertEquals("interval re-sent after the reconnect", 2500,
+                                        viewport.sentOptions().minUpdateIntervalMs());
+                                table.close();
+                                return Promise.resolve(table);
+                            });
+                })
+                .then(this::finish).catch_(this::report);
+    }
+
+    /**
+     * A viewport moved after it was created comes back at the rows it had when the connection was lost.
+     */
+    public void testMovedViewportResumesWhereItWas() {
+        CuttingTransportFactory transport = new CuttingTransportFactory();
+        ConnectOptions options = new ConnectOptions();
+        options.transportFactory = transport;
+        connect(tables, options)
+                .then(session -> {
+                    delayTestFinish(20_049);
+                    return Promise.resolve(session);
+                })
+                .then(table("growingForward"))
+                .then(table -> {
+                    IdeConnection ide = lastIdeConnection;
+                    ide.addEventListener(CoreClient.EVENT_DISCONNECT, e -> {
+                    });
+                    table.setViewport(0, 4, null);
+                    return assertUpdateReceived(table, 5, 5050)
+                            .then(t -> {
+                                table.setViewport(10, 14, null);
+                                return this.<JsTable, ViewportData>waitForEventWhere(table, JsTable.EVENT_UPDATED,
+                                        e -> e.getDetail().getOffset() == 10, 5051);
+                            })
+                            .then(t -> {
+                                transport.cutAll();
+                                return waitForEvent(ide, CoreClient.EVENT_RECONNECT, 5052).onInvoke(ide);
+                            })
+                            .then(ignore -> Promise.race(
+                                    this.<JsTable, ViewportData>waitForEvent(table, JsTable.EVENT_UPDATED,
+                                            e -> assertEquals("viewport resumed at a different offset", 10d,
+                                                    e.getDetail().getOffset()),
+                                            8053),
+                                    delay(8000).then(late -> Promise.reject(
+                                            "viewport did not resume after the transport was cut"))))
+                            .then(ignore -> {
+                                table.close();
+                                return Promise.resolve(table);
+                            });
+                })
+                .then(this::finish).catch_(this::report);
+    }
+
+    /**
+     * A subscription whose own stream ends with a transport status while the connection is otherwise fine must be
+     * re-established, not left waiting for a reconnect that never comes.
+     */
+    public void testViewportResumesAfterItsStreamEndsUnavailable() {
+        CuttingTransportFactory transport = new CuttingTransportFactory();
+        ConnectOptions options = new ConnectOptions();
+        options.transportFactory = transport;
+        connect(tables, options)
+                .then(session -> {
+                    delayTestFinish(20_054);
+                    return Promise.resolve(session);
+                })
+                .then(table("ticking"))
+                .then(table -> {
+                    IdeConnection ide = lastIdeConnection;
+                    ide.addEventListener(CoreClient.EVENT_DISCONNECT, e -> {
+                    });
+                    table.setViewport(0, 0, null);
+                    int[] streamsBefore = {0};
+                    return assertUpdateReceived(table, 1, 5055)
+                            .then(t -> {
+                                streamsBefore[0] = transport.openStreams();
+                                // Only the viewport's stream ends, with UNAVAILABLE; every other stream stays up.
+                                // The connection treats it as a lost connection and reconnects within the session
+                                transport.failStreams("DoExchange", 14, "stream lost by test");
+                                return Promise.race(
+                                        waitForEvent(ide, CoreClient.EVENT_RECONNECT, 8056).onInvoke(ide)
+                                                .then(reconnected -> assertUpdateReceived(table, 1, 8057)),
+                                        delay(8000).then(late -> Promise.reject(
+                                                "viewport did not resume after its stream ended with UNAVAILABLE")));
+                            })
+                            // Every long-lived stream was replaced, none added: the count settles back to what it was
+                            .then(t -> Promise.race(
+                                    waitFor(() -> transport.openStreams() == streamsBefore[0], 50, 3058, table),
+                                    delay(3000).then(late -> Promise.reject(
+                                            "streams leaked across an isolated reconnect: " + streamsBefore[0]
+                                                    + " before, " + transport.openStreams() + " after"))))
+                            .then(ignore -> {
+                                table.close();
+                                return Promise.resolve(table);
+                            });
+                })
+                .then(this::finish).catch_(this::report);
+    }
+
+    private static void recordLifecycle(HasEventHandling target, String name, List<String> into) {
+        target.addEventListener(JsTable.EVENT_DISCONNECT, e -> into.add(name + ":disconnect"));
+        target.addEventListener(JsTable.EVENT_RECONNECT, e -> into.add(name + ":reconnect"));
+        target.addEventListener(JsTable.EVENT_RECONNECTFAILED, e -> into.add(name + ":reconnectfailed"));
+    }
 
     public void testViewportOnStaticTable() {
         connect(tables)
@@ -387,7 +778,7 @@ public class ViewportTestGwt extends AbstractAsyncGwtTestCase {
                             // assertEventFiresOnce(table, JsTable.EVENT_UPDATED, 1000)
                             waitForEvent(table, JsTable.EVENT_UPDATED, ignore -> {
                             }, 2011),
-                            assertEventFiresOnce(table, JsTable.EVENT_SIZECHANGED, 1005)
+                            assertEventFiresOnce(table, JsTable.EVENT_SIZECHANGED, 2005, 1005)
                     }).then(ignore -> Promise.resolve(table));
                 })
                 .then(table -> {
@@ -402,7 +793,7 @@ public class ViewportTestGwt extends AbstractAsyncGwtTestCase {
                     table.applyFilter(new FilterCondition[] {
                             FilterValue.ofBoolean(false).isTrue()
                     });
-                    return assertEventFiresOnce(table, JsTable.EVENT_SIZECHANGED, 1007);
+                    return assertEventFiresOnce(table, JsTable.EVENT_SIZECHANGED, 2007, 1007);
                 })
                 .then(table -> {
                     // set a viewport, assert that update fires and no size change
@@ -612,28 +1003,41 @@ public class ViewportTestGwt extends AbstractAsyncGwtTestCase {
                 });
     }
 
+    /**
+     * Waits up to {@code firstEventTimeoutInMilliseconds} for the event to fire, then resolves if it does not fire
+     * again within the following {@code quietPeriodInMilliseconds}.
+     */
     private <T extends HasEventHandling> Promise<T> assertEventFiresOnce(T eventSource, String eventName,
-            int intervalInMilliseconds) {
+            int firstEventTimeoutInMilliseconds, int quietPeriodInMilliseconds) {
         return new Promise<>((resolve, reject) -> {
             int[] runCount = {0};
+            RemoverFn[] unsub = new RemoverFn[1];
             console.log("adding " + eventName + " listener " + eventSource);
             // apparent compiler bug, review in gwt 2.9
-            RemoverFn unsub = Js.<HasEventHandling>uncheckedCast(eventSource)
+            unsub[0] = Js.<HasEventHandling>uncheckedCast(eventSource)
                     .addEventListener(eventName, e -> {
                         runCount[0]++;
                         console.log(eventName + " event observed " + eventSource + ", #" + runCount[0]);
-                        if (runCount[0] > 1) {
+                        if (runCount[0] == 1) {
+                            DomGlobal.setTimeout(p0 -> {
+                                unsub[0].remove();
+                                if (runCount[0] == 1) {
+                                    resolve.onInvoke(eventSource);
+                                } else {
+                                    reject.onInvoke("Event " + eventName + " fired " + runCount[0] + " times");
+                                }
+                            }, quietPeriodInMilliseconds);
+                        } else {
                             reject.onInvoke("Event " + eventName + " fired " + runCount[0] + " times");
                         }
                     });
             DomGlobal.setTimeout(p0 -> {
-                unsub.remove();
-                if (runCount[0] == 1) {
-                    resolve.onInvoke(eventSource);
-                } else {
-                    reject.onInvoke("Event " + eventName + " fired " + runCount[0] + " times");
+                if (runCount[0] == 0) {
+                    unsub[0].remove();
+                    reject.onInvoke("Event " + eventName + " did not fire within "
+                            + firstEventTimeoutInMilliseconds + "ms");
                 }
-            }, intervalInMilliseconds);
+            }, firstEventTimeoutInMilliseconds * TIMEOUT_SCALE);
         });
     }
 
@@ -650,19 +1054,22 @@ public class ViewportTestGwt extends AbstractAsyncGwtTestCase {
         connect(tables)
                 .then(table("small"))
                 .then(t -> {
-                    delayTestFinish(7876);
+                    delayTestFinish(20_876 * TIMEOUT_SCALE);
                     // Add a timestamp column, and format the number/timestamp, style the row and cells
                     t.applyCustomColumns(JsArray.of(
                             JsTable.CustomColumnArgUnionType
                                     .of("Timestamp=epochNanosToInstant((i + 1740000000) * 1_000_000_000)"),
                             JsTable.CustomColumnArgUnionType
-                                    .of(new CustomColumn("I", CustomColumn.TYPE_FORMAT_COLOR, "background(GREEN)")),
+                                    .of(new CustomColumn("I", CustomColumn.TYPE_FORMAT_COLOR, "background(GREEN)",
+                                            new CustomColumnOptions())),
                             JsTable.CustomColumnArgUnionType
-                                    .of(new CustomColumn("Str", CustomColumn.TYPE_FORMAT_NUMBER, "`$###,##0.00`")),
+                                    .of(new CustomColumn("Str", CustomColumn.TYPE_FORMAT_NUMBER, "`$###,##0.00`",
+                                            null)),
                             JsTable.CustomColumnArgUnionType.of(new CustomColumn("Timestamp",
-                                    CustomColumn.TYPE_FORMAT_DATE, "`HH-mm-ss-SSSSSSSSS`"))));
+                                    CustomColumn.TYPE_FORMAT_DATE, "`HH-mm-ss-SSSSSSSSS`",
+                                    null))));
                     // Wait for this to resolve, part of DH-18634 is that already running tables behave differently
-                    return assertEventFiresOnce(t, JsTable.EVENT_CUSTOMCOLUMNSCHANGED, 2025).then(table -> {
+                    return assertEventFiresOnce(t, JsTable.EVENT_CUSTOMCOLUMNSCHANGED, 10_025, 2025).then(table -> {
                         Column iColumn = table.findColumn("I");
                         Column strColumn = table.findColumn("Str");
                         Column timestampColumn = table.findColumn("Timestamp");
@@ -707,7 +1114,7 @@ public class ViewportTestGwt extends AbstractAsyncGwtTestCase {
                             table.applySort(new Sort[] {iColumn.sort().asc()});
                             TableViewportSubscription subscription = table.setViewport(0, 9, null);
 
-                            Promise<JsTable> viewportCheck = assertUpdateReceived(table, check::apply, 2508);
+                            Promise<JsTable> viewportCheck = assertUpdateReceived(table, check::apply, 2509);
                             Promise<Void> snapshotCheck =
                                     subscription.snapshot(JsRangeSet.ofRange(0, 9), Js.cast(table.getColumns()))
                                             .then(data -> {
@@ -719,20 +1126,24 @@ public class ViewportTestGwt extends AbstractAsyncGwtTestCase {
                     });
                 })
                 .then(t -> {
-                    delayTestFinish(7877);
+                    delayTestFinish(20_877 * TIMEOUT_SCALE);
                     // Repeat, this time also with a row style
                     t.applyCustomColumns(JsArray.of(
                             JsTable.CustomColumnArgUnionType
                                     .of("Timestamp=epochNanosToInstant((i + 1740000000) * 1_000_000_000)"),
                             JsTable.CustomColumnArgUnionType
-                                    .of(new CustomColumn("I", CustomColumn.TYPE_FORMAT_COLOR, "background(GREEN)")),
+                                    .of(new CustomColumn("I", CustomColumn.TYPE_FORMAT_COLOR, "background(GREEN)",
+                                            new CustomColumnOptions())),
                             JsTable.CustomColumnArgUnionType
-                                    .of(new CustomColumn("Str", CustomColumn.TYPE_FORMAT_NUMBER, "`$###,##0.00`")),
+                                    .of(new CustomColumn("Str", CustomColumn.TYPE_FORMAT_NUMBER, "`$###,##0.00`",
+                                            new CustomColumnOptions())),
                             JsTable.CustomColumnArgUnionType.of(new CustomColumn("Timestamp",
-                                    CustomColumn.TYPE_FORMAT_DATE, "`HH-mm-ss-SSSSSSSSS`")),
-                            JsTable.CustomColumnArgUnionType.of(Column.formatRowColor("background(RED)"))));
+                                    CustomColumn.TYPE_FORMAT_DATE, "`HH-mm-ss-SSSSSSSSS`",
+                                    new CustomColumnOptions())),
+                            JsTable.CustomColumnArgUnionType.of(
+                                    Column.formatRowColor("background(RED)", new CustomColumnOptions()))));
                     // Wait for this to resolve, part of DH-18634 is that already running tables behave differently
-                    return assertEventFiresOnce(t, JsTable.EVENT_CUSTOMCOLUMNSCHANGED, 2025).then(table -> {
+                    return assertEventFiresOnce(t, JsTable.EVENT_CUSTOMCOLUMNSCHANGED, 10_027, 2027).then(table -> {
                         Column iColumn = table.findColumn("I");
                         Column strColumn = table.findColumn("Str");
                         Column timestampColumn = table.findColumn("Timestamp");
@@ -765,7 +1176,7 @@ public class ViewportTestGwt extends AbstractAsyncGwtTestCase {
                         return Promise.resolve((Object) null).then(ignore -> {
                             TableViewportSubscription subscription = table.setViewport(0, 9, null);
 
-                            Promise<JsTable> viewportCheck = assertUpdateReceived(table, check::apply, 2507);
+                            Promise<JsTable> viewportCheck = assertUpdateReceived(table, check::apply, 2512);
                             Promise<Void> snapshotCheck =
                                     subscription.snapshot(JsRangeSet.ofRange(0, 9), Js.cast(table.getColumns()))
                                             .then(data -> {
@@ -777,7 +1188,7 @@ public class ViewportTestGwt extends AbstractAsyncGwtTestCase {
                             table.applySort(new Sort[] {iColumn.sort().asc()});
                             TableViewportSubscription subscription = table.setViewport(0, 9, null);
 
-                            Promise<JsTable> viewportCheck = assertUpdateReceived(table, check::apply, 2508);
+                            Promise<JsTable> viewportCheck = assertUpdateReceived(table, check::apply, 2513);
                             Promise<Void> snapshotCheck =
                                     subscription.snapshot(JsRangeSet.ofRange(0, 9), Js.cast(table.getColumns()))
                                             .then(data -> {
@@ -789,18 +1200,21 @@ public class ViewportTestGwt extends AbstractAsyncGwtTestCase {
                     });
                 })
                 .then(t -> {
-                    delayTestFinish(7878);
+                    delayTestFinish(20_878 * TIMEOUT_SCALE);
                     // Repeat, once more with a row style but no column style
                     t.applyCustomColumns(JsArray.of(
                             JsTable.CustomColumnArgUnionType
                                     .of("Timestamp=epochNanosToInstant((i + 1740000000) * 1_000_000_000)"),
                             JsTable.CustomColumnArgUnionType
-                                    .of(new CustomColumn("Str", CustomColumn.TYPE_FORMAT_NUMBER, "`$###,##0.00`")),
+                                    .of(new CustomColumn("Str", CustomColumn.TYPE_FORMAT_NUMBER, "`$###,##0.00`",
+                                            new CustomColumnOptions())),
                             JsTable.CustomColumnArgUnionType.of(new CustomColumn("Timestamp",
-                                    CustomColumn.TYPE_FORMAT_DATE, "`HH-mm-ss-SSSSSSSSS`")),
-                            JsTable.CustomColumnArgUnionType.of(Column.formatRowColor("background(RED)"))));
+                                    CustomColumn.TYPE_FORMAT_DATE, "`HH-mm-ss-SSSSSSSSS`",
+                                    new CustomColumnOptions())),
+                            JsTable.CustomColumnArgUnionType.of(
+                                    Column.formatRowColor("background(RED)", new CustomColumnOptions()))));
                     // Wait for this to resolve, part of DH-18634 is that already running tables behave differently
-                    return assertEventFiresOnce(t, JsTable.EVENT_CUSTOMCOLUMNSCHANGED, 2025).then(table -> {
+                    return assertEventFiresOnce(t, JsTable.EVENT_CUSTOMCOLUMNSCHANGED, 10_028, 2028).then(table -> {
                         Column iColumn = table.findColumn("I");
                         Column strColumn = table.findColumn("Str");
                         Column timestampColumn = table.findColumn("Timestamp");
@@ -833,7 +1247,7 @@ public class ViewportTestGwt extends AbstractAsyncGwtTestCase {
                         return Promise.resolve((Object) null).then(ignore -> {
                             TableViewportSubscription subscription = table.setViewport(0, 9, null);
 
-                            Promise<JsTable> viewportCheck = assertUpdateReceived(table, check::apply, 2507);
+                            Promise<JsTable> viewportCheck = assertUpdateReceived(table, check::apply, 2514);
                             Promise<Void> snapshotCheck =
                                     subscription.snapshot(JsRangeSet.ofRange(0, 9), Js.cast(table.getColumns()))
                                             .then(data -> {
@@ -845,7 +1259,7 @@ public class ViewportTestGwt extends AbstractAsyncGwtTestCase {
                             table.applySort(new Sort[] {iColumn.sort().asc()});
                             TableViewportSubscription subscription = table.setViewport(0, 9, null);
 
-                            Promise<JsTable> viewportCheck = assertUpdateReceived(table, check::apply, 2508);
+                            Promise<JsTable> viewportCheck = assertUpdateReceived(table, check::apply, 2515);
                             Promise<Void> snapshotCheck =
                                     subscription.snapshot(JsRangeSet.ofRange(0, 9), Js.cast(table.getColumns()))
                                             .then(data -> {
@@ -855,6 +1269,223 @@ public class ViewportTestGwt extends AbstractAsyncGwtTestCase {
                             return Promise.all(viewportCheck, snapshotCheck);
                         }).then(ignore -> Promise.resolve(table));
                     });
+                })
+                .then(this::finish).catch_(this::report);
+    }
+
+    public void testArrayPreviewLength() {
+        connect(tables)
+                .then(table("arrays"))
+                .then(t -> {
+                    delayTestFinish(8412);
+
+                    Column iColumn = t.findColumn("I");
+                    Column strColumn = t.findColumn("Str");
+                    Column jColumn = t.findColumn("J");
+
+                    DataOptions.SnapshotOptions snapshotOptions = new DataOptions.SnapshotOptions();
+                    snapshotOptions.columns = Js.cast(t.getColumns());
+                    snapshotOptions.rows = Js.uncheckedCast(JsRangeSet.ofRange(0, 1));
+                    snapshotOptions.previewOptions = new DataOptions.PreviewOptions();
+                    snapshotOptions.previewOptions.array = 3.;
+                    Promise<?> snapshotTest = t.createSnapshot(snapshotOptions).then(snapshot -> {
+                        assertEquals(2, snapshot.getRows().length);
+                        assertTrue(JsArray.isArray(snapshot.get(0).get(iColumn)));
+                        assertTrue(JsArray.isArray(snapshot.get(0).get(strColumn)));
+                        assertTrue(JsArray.isArray(snapshot.get(0).get(jColumn)));
+
+                        assertEquals(4, snapshot.get(0).get(iColumn).asArrayLike().getLength());
+                        assertEquals(4, snapshot.get(0).get(strColumn).asArrayLike().getLength());
+                        assertEquals(4, snapshot.get(0).get(jColumn).asArrayLike().getLength());
+
+                        assertEquals(Arrays.asList("0", "4", "8", "12"),
+                                snapshot.get(0).get(strColumn).asArrayLike().asList());
+                        assertEquals(Arrays.asList(0.0, 4.0, 8.0, 12.0),
+                                snapshot.get(0).get(iColumn).asArrayLike().asList());
+                        assertEquals(Arrays.asList(0.0, 4.0, 8.0, 12.0),
+                                snapshot.get(0).get(jColumn).asArrayLike().asList());
+                        return null;
+                    }).then(ignore -> {
+                        snapshotOptions.previewOptions.array = 300.;
+                        return t.createSnapshot(snapshotOptions);
+                    }).then(snapshot -> {
+                        assertEquals(2, snapshot.getRows().length);
+                        assertTrue(JsArray.isArray(snapshot.get(0).get(iColumn)));
+                        assertTrue(JsArray.isArray(snapshot.get(0).get(strColumn)));
+                        assertTrue(JsArray.isArray(snapshot.get(0).get(jColumn)));
+
+                        assertEquals(50, snapshot.get(0).get(iColumn).asArrayLike().getLength());
+                        assertEquals(50, snapshot.get(0).get(strColumn).asArrayLike().getLength());
+                        assertEquals(50, snapshot.get(0).get(jColumn).asArrayLike().getLength());
+                        return null;
+                    });
+                    DataOptions.SubscriptionOptions subscriptionOptions = new DataOptions.SubscriptionOptions();
+                    subscriptionOptions.columns = Js.cast(t.getColumns());
+                    subscriptionOptions.previewOptions = new DataOptions.PreviewOptions();
+                    subscriptionOptions.previewOptions.array = 3.;
+                    TableSubscription subscription1 = t.createSubscription(subscriptionOptions);
+                    Promise<?> subPromise = assertUpdateReceived(subscription1, data -> {
+                        assertEquals(2, data.getRows().length);
+                        assertTrue(JsArray.isArray(data.get(0).get(iColumn)));
+                        assertTrue(JsArray.isArray(data.get(0).get(strColumn)));
+                        assertTrue(JsArray.isArray(data.get(0).get(jColumn)));
+
+                        assertEquals(4, data.get(0).get(iColumn).asArrayLike().getLength());
+                        assertEquals(4, data.get(0).get(strColumn).asArrayLike().getLength());
+                        assertEquals(4, data.get(0).get(jColumn).asArrayLike().getLength());
+
+                        assertEquals(Arrays.asList("0", "4", "8", "12"),
+                                data.get(0).get(strColumn).asArrayLike().asList());
+                        assertEquals(Arrays.asList(0.0, 4.0, 8.0, 12.0),
+                                data.get(0).get(iColumn).asArrayLike().asList());
+                        assertEquals(Arrays.asList(0.0, 4.0, 8.0, 12.0),
+                                data.get(0).get(jColumn).asArrayLike().asList());
+                    }, 1234).then(ignore -> {
+                        subscriptionOptions.previewOptions.array = 300.;
+                        TableSubscription subscription2 = t.createSubscription(subscriptionOptions);
+                        return assertUpdateReceived(subscription2, data -> {
+                            assertEquals(2, data.getRows().length);
+                            assertTrue(JsArray.isArray(data.get(0).get(iColumn)));
+                            assertTrue(JsArray.isArray(data.get(0).get(strColumn)));
+                            assertTrue(JsArray.isArray(data.get(0).get(jColumn)));
+
+                            assertEquals(50, data.get(0).get(iColumn).asArrayLike().getLength());
+                            assertEquals(50, data.get(0).get(strColumn).asArrayLike().getLength());
+                            assertEquals(50, data.get(0).get(jColumn).asArrayLike().getLength());
+                        }, 1235);
+                    });
+
+                    DataOptions.ViewportSubscriptionOptions viewportSubOptions =
+                            new DataOptions.ViewportSubscriptionOptions();
+                    viewportSubOptions.columns = Js.cast(t.getColumns());
+                    viewportSubOptions.rows = Js.uncheckedCast(JsRangeSet.ofRange(0, 1));
+                    viewportSubOptions.previewOptions = new DataOptions.PreviewOptions();
+                    viewportSubOptions.previewOptions.array = 3.;
+                    TableViewportSubscription subscription3 = t.createViewportSubscription(viewportSubOptions);
+                    Promise<?> viewportSubPromise = assertUpdateReceived(subscription3, data -> {
+                        assertEquals(2, data.getRows().length);
+                        assertTrue(JsArray.isArray(data.get(0).get(iColumn)));
+                        assertTrue(JsArray.isArray(data.get(0).get(strColumn)));
+                        assertTrue(JsArray.isArray(data.get(0).get(jColumn)));
+
+                        assertEquals(4, data.get(0).get(iColumn).asArrayLike().getLength());
+                        assertEquals(4, data.get(0).get(strColumn).asArrayLike().getLength());
+                        assertEquals(4, data.get(0).get(jColumn).asArrayLike().getLength());
+
+                        assertEquals(Arrays.asList("0", "4", "8", "12"),
+                                data.get(0).get(strColumn).asArrayLike().asList());
+                        assertEquals(Arrays.asList(0.0, 4.0, 8.0, 12.0),
+                                data.get(0).get(iColumn).asArrayLike().asList());
+                        assertEquals(Arrays.asList(0.0, 4.0, 8.0, 12.0),
+                                data.get(0).get(jColumn).asArrayLike().asList());
+                    }, 1234).then(ignore -> {
+                        viewportSubOptions.previewOptions.array = 300.;
+                        TableViewportSubscription subscription4 = t.createViewportSubscription(viewportSubOptions);
+                        return assertUpdateReceived(subscription4, data -> {
+                            assertEquals(2, data.getRows().length);
+                            assertTrue(JsArray.isArray(data.get(0).get(iColumn)));
+                            assertTrue(JsArray.isArray(data.get(0).get(strColumn)));
+                            assertTrue(JsArray.isArray(data.get(0).get(jColumn)));
+
+                            assertEquals(50, data.get(0).get(iColumn).asArrayLike().getLength());
+                            assertEquals(50, data.get(0).get(strColumn).asArrayLike().getLength());
+                            assertEquals(50, data.get(0).get(jColumn).asArrayLike().getLength());
+                        }, 1235);
+                    });
+
+                    return Promise.all(
+                            snapshotTest,
+                            subPromise,
+                            viewportSubPromise);
+                })
+                .then(this::finish).catch_(this::report);
+    }
+
+    public void testNestedArrays() {
+        connect(tables)
+                .then(table("more_arrays"))
+                .then(t -> {
+                    delayTestFinish(8413);
+
+                    DataOptions.SnapshotOptions snapshotOptions = new DataOptions.SnapshotOptions();
+                    snapshotOptions.columns = Js.cast(t.getColumns());
+                    snapshotOptions.rows = Js.uncheckedCast(JsRangeSet.ofRange(0, 1));
+                    return t.createSnapshot(snapshotOptions).then(snapshot -> {
+                        for (int i = 0; i < t.getColumns().length; i++) {
+                            Column c = t.getColumns().getAt(i);
+                            Any data = snapshot.getData(0, c);
+                            assertNotNull(data);
+                            // single array/vector
+                            assertTrue(JsArray.isArray(data));
+                            assertEquals(1, data.asArrayLike().getLength());
+                            if (c.getName().startsWith("double") || c.getName().startsWith("triple")) {
+                                // double array/vector
+                                assertTrue(JsArray.isArray(data.asArray()[0]));
+                                if (c.getName().startsWith("triple")) {
+                                    // triple array/vector
+                                    assertTrue(JsArray.isArray(data.asArray()[0].asArray()[0]));
+                                }
+                            }
+                        }
+                        return Promise.resolve(snapshot);
+                    });
+                })
+                .then(this::finish).catch_(this::report);
+    }
+
+
+
+    public void testSubscriptionsOutlivingTables() {
+        // DH-20800 resulted in a logged error, but no exception. This test instruments the browser's log functionality
+        // so we can detect that an error was written out, and confirm through its absence that the bug was fixed.
+        errorLogsDontFail();
+
+        connect(tables)
+                .then(table("growingForward"))
+                .then(t -> {
+                    delayTestFinish(9001);
+
+                    DataOptions.ViewportSubscriptionOptions options = new DataOptions.ViewportSubscriptionOptions();
+                    options.columns = Js.cast(t.getColumns());
+                    options.rows = Js.uncheckedCast(JsRangeSet.ofRange(0, 1));
+                    TableViewportSubscription sub = t.createViewportSubscription(options);
+                    return waitForEvent(sub, TableSubscription.EVENT_UPDATED, 2000).onInvoke(sub)
+                            .then(s -> {
+                                t.close();
+                                // even though the table is closed, we should still get updates without errors
+                                return waitForEvent(s, TableSubscription.EVENT_UPDATED, 2000).onInvoke(sub);
+                            }).then(s -> {
+                                // The next event isn't quite sufficient, because handlers could go off out of order,
+                                // wait one more.
+                                return waitForEvent(s, TableSubscription.EVENT_UPDATED, 2000).onInvoke(sub);
+                            }).then(s -> {
+                                // close the subscription and end the test, confirming explicitly that we did not see
+                                // an error message
+                                s.close();
+                                assertTrue(errorLogsSeen.toString(), errorLogsSeen.isEmpty());
+                                return null;
+                            });
+                })
+                .then(this::finish).catch_(this::report);
+    }
+
+    public void testClosingSubscriptionTwice() {
+        connect(tables)
+                .then(table("staticTable"))
+                .then(t -> {
+                    delayTestFinish(5002);
+
+                    TableSubscription sub = t.subscribe(t.getColumns());
+                    return waitForEvent(sub, TableSubscription.EVENT_UPDATED, 2000).onInvoke(sub);
+                })
+                .then(sub -> {
+                    sub.close();
+                    try {
+                        sub.close();
+                    } catch (RuntimeException e) {
+                        fail("second close() of an already closed subscription threw: " + e);
+                    }
+                    return null;
                 })
                 .then(this::finish).catch_(this::report);
     }

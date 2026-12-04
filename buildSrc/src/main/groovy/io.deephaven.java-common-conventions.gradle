@@ -4,24 +4,41 @@ plugins {
     id 'io.deephaven.java-license-conventions'
     id 'io.deephaven.java-toolchain-conventions'
     id 'io.deephaven.java-jar-conventions'
+    id 'io.deephaven.java-resolution-conventions'
 }
 
 project.tasks.getByName('quick').dependsOn project.tasks.withType(JavaCompile)
 
-configurations.all({ c ->
-    // Make dynamic versions illegal.
-    c.dependencies.all({
-        Dependency dep ->
-            if (dep.version && dep.version.endsWith('+')) {
-                throw new GradleException("Dynamic versions not allowed ($dep found in $path)")
-            }
-    })
-    c.resolutionStrategy {
-        cacheChangingModulesFor 0, 'seconds'
-    }
-})
-
 tasks.named(LifecycleBasePlugin.CLEAN_TASK_NAME) {
     Delete d ->
         d.delete('out')
+}
+
+// Tools that import this build through the Gradle Tooling API's Eclipse model, whether IDEs (Eclipse Buildship, VS Code)
+// or coding agents (through an Eclipse JDT LS plugin), apply the eclipse plugin themselves and by default compile into
+// <project>/bin/. Keep that output under the build directory instead. Regular builds never apply the eclipse plugin, so
+// this has no effect on them.
+pluginManager.withPlugin('eclipse') {
+    eclipse.classpath.baseSourceOutputDir = layout.buildDirectory.dir('eclipse')
+    eclipse.classpath.defaultOutputDir = layout.buildDirectory.dir('eclipse/default').get().asFile
+}
+
+// Replicated (machine-generated, but checked in) sources live apart from hand-written sources, one directory per
+// replication task:
+//
+//   src/replicated/<task>/java       -> main source set
+//   src/replicatedTest/<task>/java   -> test source set
+//
+// <task> is the name of the Gradle task that regenerates the files (for example, replicateCachingSupplier). The
+// directories are discovered automatically, so migrating a replicator only requires pointing it at its new directory.
+// The files remain part of the regular source sets, so they share classpath, package-private access, and jar contents
+// with the hand-written code.
+[replicated: 'main', replicatedTest: 'test'].each { String dirName, String sourceSetName ->
+    def root = layout.projectDirectory.dir("src/${dirName}").asFile
+    def taskDirs = root.listFiles({ File f -> f.isDirectory() } as FileFilter)
+    if (taskDirs != null) {
+        taskDirs.sort().each { File taskDir ->
+            sourceSets.named(sourceSetName).configure { it.java.srcDir(new File(taskDir, 'java')) }
+        }
+    }
 }

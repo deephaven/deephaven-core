@@ -1,14 +1,15 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.sources.regioned;
 
-import junit.framework.TestCase;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+
+import static org.junit.Assert.*;
 
 /**
  * Tests for {@link RegionedColumnSourceObject} with simple strings.
@@ -45,8 +46,8 @@ public class TestRegionedColumnSourceObjectSimple extends TstRegionedColumnSourc
     public void setUp() throws Exception {
         super.setUp();
         // noinspection unchecked
-        SUT = new RegionedColumnSourceObject.AsValues<>(String.class);
-        TestCase.assertEquals(String.class, SUT.getType());
+        SUT = new RegionedColumnSourceObject.AsValues<>(manager, String.class);
+        assertEquals(String.class, SUT.getType());
     }
 
     private static byte[] objectToBytes(String inObject) {

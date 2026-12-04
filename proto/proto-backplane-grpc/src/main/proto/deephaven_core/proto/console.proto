@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2016-2022 Deephaven Data Labs and Patent Pending
+ * Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
  */
 syntax = "proto3";
 
@@ -121,6 +121,11 @@ message ExecuteCommandRequest {
 message ExecuteCommandResponse {
     string error_message = 1;
     io.deephaven.proto.backplane.grpc.FieldsChangeUpdate changes = 2;
+
+    // Start timestamp for command execution, in nanoseconds since the unix epoch.
+    int64 start_timestamp = 3 [jstype=JS_STRING];
+    // End timestamp for command execution, in nanoseconds since the unix epoch.
+    int64 end_timestamp = 4 [jstype=JS_STRING];
 }
 message BindTableToVariableRequest {
     io.deephaven.proto.backplane.grpc.Ticket console_id = 1;

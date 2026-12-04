@@ -1,9 +1,10 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.replication;
 
 import org.apache.commons.io.FileUtils;
+import org.apache.commons.text.WordUtils;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.File;
@@ -17,6 +18,62 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 public class ReplicationUtils {
+    private static final Pattern REPLICATED_REDIRECT = Pattern.compile("^(.*)/src/(main|test)/java/(.*)$");
+
+    /**
+     * The directory that holds the generated main sources of the replication task {@code task} in a project.
+     *
+     * @param project the project directory relative to the repository root, e.g. {@code "engine/table"}
+     * @param task the name of the Gradle task that runs the replicator
+     * @return {@code <project>/src/replicated/<task>/java}, without a trailing slash
+     */
+    public static String replicatedDir(@NotNull final String project, @NotNull final String task) {
+        return project + "/src/replicated/" + task + "/java";
+    }
+
+    /**
+     * The directory that holds the generated test sources of the replication task {@code task} in a project.
+     *
+     * @param project the project directory relative to the repository root, e.g. {@code "engine/table"}
+     * @param task the name of the Gradle task that runs the replicator
+     * @return {@code <project>/src/replicatedTest/<task>/java}, without a trailing slash
+     */
+    public static String replicatedTestDir(@NotNull final String project, @NotNull final String task) {
+        return project + "/src/replicatedTest/" + task + "/java";
+    }
+
+    /**
+     * Send the output of a replication task to its own directory instead of next to its inputs. Every output written
+     * through {@link ReplicatePrimitiveCode#replaceAll} is passed through here: a path under
+     * {@code <project>/src/main/java/} lands in {@code <project>/src/replicated/<task>/java/}, and one under
+     * {@code <project>/src/test/java/} in {@code <project>/src/replicatedTest/<task>/java/}. The Gradle build includes
+     * those directories in the main and test source sets respectively. A path that has already been redirected for this
+     * task is returned unchanged; the output of a replicator may be the input of a later step of the same replicator.
+     * <p>
+     * The output directory is not created; whoever adds or migrates a replicator creates it (and checks it in).
+     *
+     * @param task the task generating the file
+     * @param resultJavaPath the path the file would be written to without redirection
+     * @return the path to write to
+     * @throws IllegalArgumentException if the path is neither under a {@code src/main/java} or {@code src/test/java}
+     *         directory nor already redirected for this task
+     */
+    public static String replicatedOutputPath(@NotNull final String task, @NotNull final String resultJavaPath) {
+        if (resultJavaPath.contains("/src/replicated/" + task + "/java/")
+                || resultJavaPath.contains("/src/replicatedTest/" + task + "/java/")) {
+            return resultJavaPath;
+        }
+        final Matcher matcher = REPLICATED_REDIRECT.matcher(resultJavaPath);
+        if (!matcher.matches()) {
+            throw new IllegalArgumentException("Cannot redirect " + resultJavaPath + " for " + task
+                    + ": expected a path under <project>/src/main/java/ or <project>/src/test/java/");
+        }
+        final String project = matcher.group(1);
+        final String dir =
+                matcher.group(2).equals("main") ? replicatedDir(project, task) : replicatedTestDir(project, task);
+        return dir + "/" + matcher.group(3);
+    }
+
     /**
      * Take a list of lines; and apply a given fixup expressed as a code region, regular expression, then function from
      * the matcher to the replacement line.
@@ -304,6 +361,20 @@ public class ReplicationUtils {
     }
 
     /**
+     * Remove all of the specified imports -- Error if any are not found.
+     */
+    public static List<String> removeDuplicateImports(List<String> lines) {
+        final Set<String> importLines = new HashSet<>();
+        return lines.stream().filter(line -> {
+            if (line.startsWith("import ")) {
+                return importLines.add(line);
+            } else {
+                return true;
+            }
+        }).collect(Collectors.toList());
+    }
+
+    /**
      * Remove imports if they match any of the patterns.
      */
     public static List<String> removeAnyImports(List<String> lines, String... importRegex) {
@@ -346,7 +417,7 @@ public class ReplicationUtils {
 
     @NotNull
     public static List<String> fixupChunkAttributes(List<String> lines, final String genericType) {
-        lines = lines.stream().map(x -> x.replaceAll("ObjectChunk<([^>]*)>", "ObjectChunk<" + genericType + ", $1>"))
+        lines = lines.stream().map(x -> x.replaceAll("ObjectChunk<([^,>]*)>", "ObjectChunk<" + genericType + ", $1>"))
                 .collect(Collectors.toList());
         return lines;
     }
@@ -426,14 +497,59 @@ public class ReplicationUtils {
 
     public static Stream<String> fileHeaderStream(String gradleTask, String sourceClassJavaPath) {
         return Stream.of("//",
-                "// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending",
+                "// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending",
                 "//",
                 "// ****** AUTO-GENERATED CLASS - DO NOT EDIT MANUALLY",
                 "// ****** Edit " + sourceClassJavaPath + " and run \"./gradlew " + gradleTask
                         + "\" to regenerate",
                 "//",
                 "// @formatter:off",
-                "");
+                "").flatMap(ReplicationUtils::linewrap);
+    }
+
+    /**
+     * Replace the file header of a file that was replicated from another generated file, so that the header names the
+     * hand-written class at the start of the replication chain.
+     *
+     * @param gradleTask the task that generates the file
+     * @param generatedJavaPath the path of the generated file
+     * @param sourceClassName the name of the hand-written class the file is ultimately replicated from
+     */
+    public static void fixupChainedFileHeader(String gradleTask, String generatedJavaPath, String sourceClassName)
+            throws IOException {
+        final File file = new File(generatedJavaPath);
+        String body = FileUtils.readFileToString(file, Charset.defaultCharset());
+        while (body.startsWith("//")) {
+            body = body.substring(body.indexOf("\n", 2) + 1);
+        }
+        FileUtils.writeStringToFile(file, fileHeaderString(gradleTask, sourceClassName) + body,
+                Charset.defaultCharset());
+    }
+
+    public static Stream<String> linewrap(final String line) {
+        if (line.length() < 120) {
+            return Stream.of(line);
+        }
+        if (line.startsWith("// ")) {
+            return Arrays.stream(WordUtils.wrap(line.substring(3), 115, "\n", false).split("\n")).map(l -> "// " + l);
+        } else {
+            return Stream.of(WordUtils.wrap(line, 115, "\n", false));
+        }
+    }
+
+    /**
+     * Wraps each line of {@code javadoc} at spaces so that, once emitted as a javadoc comment on an element indented by
+     * {@code indent} spaces, no line extends past column 120. JavaPoet wraps code, but not javadoc.
+     *
+     * @param javadoc the javadoc text, with lines separated by newlines
+     * @param indent the indentation of the documented element
+     * @return the wrapped javadoc
+     */
+    public static String wrapJavadoc(final String javadoc, final int indent) {
+        final int width = 120 - indent - " * ".length();
+        return Arrays.stream(javadoc.split("\n", -1))
+                .map(line -> WordUtils.wrap(line, width, "\n", false))
+                .collect(Collectors.joining("\n"));
     }
 
     @NotNull

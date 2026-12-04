@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.replicators;
 
@@ -18,22 +18,27 @@ import java.util.stream.Stream;
 import static io.deephaven.replication.ReplicatePrimitiveCode.charToAllButBoolean;
 import static io.deephaven.replication.ReplicatePrimitiveCode.charToObject;
 import static io.deephaven.replication.ReplicationUtils.globalReplacements;
+import static io.deephaven.replication.ReplicationUtils.replicatedOutputPath;
 import static io.deephaven.replication.ReplicationUtils.simpleFixup;
 
 public class ReplicateSortCheck {
+    private static final String TASK = "replicateSortCheck";
+
     public static void main(String[] args) throws IOException {
         final List<String> invertList = new ArrayList<>();
 
         final String charSortCheckPath =
                 "engine/table/src/main/java/io/deephaven/engine/table/impl/sortcheck/CharSortCheck.java";
         invertList.add(charSortCheckPath);
-        invertList.addAll(charToAllButBoolean("replicateSortCheck", charSortCheckPath));
-        final String objectPath = charToObject("replicateSortCheck", charSortCheckPath);
+        invertList.addAll(charToAllButBoolean(TASK, charSortCheckPath));
+        final String objectPath = charToObject(TASK, charSortCheckPath);
         invertList.add(objectPath);
         ReplicationUtils.fixupChunkAttributes(objectPath);
 
         for (final String kernel : invertList) {
-            invertSense(kernel, ascendingNameToDescendingName(kernel));
+            final File kernelFile = new File(kernel);
+            invertSense(kernel, replicatedOutputPath(TASK,
+                    new File(kernelFile.getParent(), ascendingNameToDescendingName(kernelFile.getName())).getPath()));
         }
     }
 
@@ -54,12 +59,15 @@ public class ReplicateSortCheck {
         final String className = new File(path).getName().replaceAll(".java$", "");
         final String newName = ascendingNameToDescendingName(className);
 
-        // Skip, re-add file header
-        lines = Stream.concat(
-                ReplicationUtils.fileHeaderStream("replicateSortCheck", ReplicationUtils.className(path)),
-                lines.stream().dropWhile(line -> line.startsWith("//"))).collect(Collectors.toList());
+        lines = globalReplacements(
+                lines.stream().dropWhile(line -> line.startsWith("//")).collect(Collectors.toList()),
+                className, newName);
 
-        return globalReplacements(lines, className, newName);
+        // the header names the Char class that every variant is replicated from, and follows the class name
+        // replacements because their patterns also match the source class name
+        final String charClassName = className.replaceFirst("^(Byte|Short|Int|Long|Float|Double|Object)", "Char");
+        return Stream.concat(ReplicationUtils.fileHeaderStream(TASK, charClassName),
+                lines.stream()).collect(Collectors.toList());
     }
 
     @NotNull

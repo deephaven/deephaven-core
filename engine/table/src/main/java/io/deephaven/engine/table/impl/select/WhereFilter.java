@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.table.impl.select;
 
@@ -11,14 +11,17 @@ import io.deephaven.engine.rowset.WritableRowSet;
 import io.deephaven.engine.table.DataIndex;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableDefinition;
+import io.deephaven.engine.table.TableListener;
 import io.deephaven.engine.table.impl.BaseTable;
 import io.deephaven.engine.table.impl.QueryCompilerRequestProcessor;
 import io.deephaven.engine.table.impl.QueryTable;
 import io.deephaven.engine.table.impl.remote.ConstructSnapshot;
 import io.deephaven.util.SafeCloseable;
+import io.deephaven.util.SafeCloseableList;
 import io.deephaven.util.annotations.FinalDefault;
 import io.deephaven.util.annotations.InternalUseOnly;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Arrays;
 import java.util.Collection;
@@ -44,6 +47,27 @@ public interface WhereFilter extends Filter {
     @InternalUseOnly
     static WhereFilter[] fromInternal(Filter filter) {
         return from(FilterToListImpl.of(filter));
+    }
+
+    /**
+     * {@link #beginOperation(Table) Begin} the operation of each of {@code filters}, in order. If any filter throws,
+     * the operations already begun are closed before the exception propagates.
+     *
+     * @param sourceTable The {@link Table} that will be filtered with {@code filters}
+     * @param filters The filters whose operations to begin
+     * @return A {@link SafeCloseable} that closes every operation begun, attempting each even if an earlier one throws
+     */
+    static SafeCloseable beginOperations(@NotNull final Table sourceTable, @NotNull final WhereFilter... filters) {
+        final SafeCloseable[] operations = new SafeCloseable[filters.length];
+        try {
+            for (int fi = 0; fi < filters.length; ++fi) {
+                operations[fi] = filters[fi].beginOperation(sourceTable);
+            }
+        } catch (final RuntimeException | Error failure) {
+            SafeCloseable.closeAllDuringFailure(failure, operations);
+            throw failure;
+        }
+        return new SafeCloseableList(operations);
     }
 
     /**
@@ -76,9 +100,24 @@ public interface WhereFilter extends Filter {
         void requestRecompute(RowSet rowSet);
 
         /**
-         * Get the table underlying this listener.
+         * Notify that the filter's inputs have failed, so that the result must fail too.
+         * <p>
+         * Route the failure through whatever notifies {@link #getTable() the result}, rather than failing that table
+         * directly, so that it fails exactly once and from inside that notification, where the failure cannot collide
+         * with an update the same notifier might otherwise deliver for this step. Drop a request that arrives before
+         * there is anything to notify: there is no result to fail yet.
          *
-         * @return the underlying table
+         * @param error The error that the filter's inputs failed with
+         * @param sourceEntry The entry that the error is attributed to, if any
+         */
+        void requestFailure(@NotNull Throwable error, @Nullable TableListener.Entry sourceEntry);
+
+        /**
+         * Get the result table of the operation that installed this listener, which is the table that
+         * {@link #requestRecompute() recompute} and {@link #requestFailure failure} requests act on. It is never one of
+         * the filter's inputs; a filter reaches those through its own state.
+         *
+         * @return The operation's result table
          */
         @NotNull
         QueryTable getTable();
@@ -90,6 +129,21 @@ public interface WhereFilter extends Filter {
     }
 
     WhereFilter[] ZERO_LENGTH_WHERE_FILTER_ARRAY = new WhereFilter[0];
+
+    @Override
+    default WhereFilter withDeclaredBarriers(Object... declaredBarriers) {
+        return WhereFilterWithDeclaredBarriersImpl.of(this, declaredBarriers);
+    }
+
+    @Override
+    default WhereFilter withRespectedBarriers(Object... respectedBarriers) {
+        return WhereFilterWithRespectedBarriersImpl.of(this, respectedBarriers);
+    }
+
+    @Override
+    default WhereFilter withSerial() {
+        return WhereFilterSerialImpl.of(this);
+    }
 
     /**
      * Get the columns required by this select filter.
@@ -250,6 +304,10 @@ public interface WhereFilter extends Filter {
 
     /**
      * Is this filter refreshing?
+     * <p>
+     * Callers may ask this any time after {@link #init(TableDefinition)}, and before {@link #beginOperation(Table)}; an
+     * implementation that cannot yet know must answer {@code true}, because every caller uses a {@code true} answer to
+     * take the conservative and provably correct path.
      *
      * @return if this filter is refreshing
      */
@@ -258,10 +316,59 @@ public interface WhereFilter extends Filter {
     }
 
     /**
+     * Returns true if this filter permits parallelism.
+     *
+     * <p>
+     * No serial filters permit parallelization. A filter may not permit parallelism if the internal implementation does
+     * not support multiple {@link #filter(RowSet, RowSet, Table, boolean)} calls (e.g., some special filters that
+     * operate only on a rowset or have external state). {@link ConditionFilter}s automatically determine whether they
+     * permit parallelization based on whether filters are {@link QueryTable#STATELESS_FILTERS_BY_DEFAULT stateless by
+     * default}.
+     * </p>
+     *
      * @return if this filter can be applied in parallel
      */
     default boolean permitParallelization() {
         return true;
+    }
+
+    /**
+     * Returns true if this filter may be satisfied by pushdown rather than by its own
+     * {@link #filter(RowSet, RowSet, Table, boolean) filter()} call.
+     *
+     * <p>
+     * Pushdown treats a filter as a pure predicate over its columns, which lets a column source or data index answer it
+     * without ever calling {@code filter()}. A filter must return false when that assumption does not hold: when its
+     * {@code filter()} call carries state or side effects that later evaluation depends on, or when it performs its own
+     * index-based optimization that an external pushdown would duplicate or bypass.
+     * </p>
+     *
+     * <p>
+     * Wrappers and composed filters need not consult the filters they contain:
+     * {@link io.deephaven.engine.table.impl.PushdownFilterMatcher#canPushdownFilter(WhereFilter)} asks every filter in
+     * the tree for itself. A filter that delegates to an inner filter the tree does not expose, as {@link MatchFilter}
+     * and {@link RangeFilter} do, must answer for that inner filter.
+     * </p>
+     *
+     * @return if this filter may be pushed down
+     */
+    default boolean canPushdown() {
+        return true;
+    }
+
+    /**
+     * Return true if this filter is a {@link io.deephaven.api.ConcurrencyControl#withSerial() serial} filter.
+     *
+     * <p>
+     * A filter only returns true if the user explicitly marked the filter (or a filter that it wraps) as serial. A
+     * serial filter must <b>not</b> permit parallelism (as being executed in parallel would violate the contract of a
+     * serial filter).
+     * </p>
+     *
+     * @return true if this filter is a serial filter.
+     */
+    default boolean isSerial() {
+        return false;
     }
 
     /**
@@ -302,10 +409,30 @@ public interface WhereFilter extends Filter {
     }
 
     /**
-     * Returns true if this filter uses row virtual offset columns of {@code i}, {@code ii} or {@code k}.
+     * Returns true if this filter uses row virtual offset columns of {@code i}, {@code ii} or {@code k}, or selects
+     * rows by position as those variables do, as a release filter does.
      */
     default boolean hasVirtualRowVariables() {
         return false;
+    }
+
+    /**
+     * Whether this filter's result for a row depends on other rows, through a {@link #hasVirtualRowVariables() virtual
+     * row variable} ({@code i}, {@code ii} or {@code k}) or a {@link #getColumnArrays() column array} such as
+     * {@code A_}; a shift such as {@code A_[i - 1]} uses both. Such a filter must see every row its where receives, as
+     * on a {@link io.deephaven.engine.table.impl.QueryTable QueryTable}, so a table that defers, merges or reorders
+     * filters runs the whole where on the coalesced table.
+     * <p>
+     * A release filter, which selects rows by position, reports a virtual row variable. A downsampling filter, which
+     * depends on the rows that the filters before the downsampling filter pass, {@link #isSerial() is serial} instead.
+     * <p>
+     * This filter must already be initialized.
+     *
+     * @return whether this filter has cross-row dependencies
+     */
+    @FinalDefault
+    default boolean hasCrossRowDependencies() {
+        return hasVirtualRowVariables() || !getColumnArrays().isEmpty();
     }
 
     /**
@@ -333,7 +460,10 @@ public interface WhereFilter extends Filter {
 
     @Override
     default Filter invert() {
-        throw new UnsupportedOperationException("WhereFilters do not implement invert");
+        if (this instanceof WhereFilterInvertedImpl) {
+            return ((WhereFilterInvertedImpl) this).filter;
+        }
+        return WhereFilterInvertedImpl.of(this);
     }
 
     @Override
@@ -346,5 +476,50 @@ public interface WhereFilter extends Filter {
         throw new UnsupportedOperationException("WhereFilters do not implement walk");
     }
 
+    /**
+     * This method calls the appropriate {@code visitor} method based on the type of {@code this} {@link WhereFilter}.
+     * This will invoke the most specific {@link Visitor} method available.
+     *
+     * @param visitor the visitor
+     * @return the value
+     * @param <T> the return value type
+     */
+    default <T> T walk(Visitor<T> visitor) {
+        return visitor.visitOther(this);
+    }
+
     // endregion Filter impl
+
+    /**
+     * The visitor. Unlike other visitor patterns whose hierarchy is fully specified, only a subset of specific filter
+     * types are present in {@link Visitor}, with all non-specific cases being delegated to
+     * {@link Visitor#visitOther(WhereFilter)}.
+     * 
+     * @param <T> the return type
+     */
+    interface Visitor<T> {
+        T visit(WhereFilterInvertedImpl filter);
+
+        T visit(WhereFilterSerialImpl filter);
+
+        T visit(WhereFilterWithDeclaredBarriersImpl filter);
+
+        T visit(WhereFilterWithRespectedBarriersImpl filter);
+
+        T visit(DisjunctiveFilter filter);
+
+        T visit(ConjunctiveFilter filter);
+
+        // Can consider adding other common types here in the future. ConditionFilter, MatchFilter, etc. This should be
+        // based on how often we end up needing code in visitOther to handle these types.
+
+        /**
+         * Handling for all cases not covered by more specific {@link Visitor} methods. This should never be invoked
+         * with the a {@link WhereFilter} type that matches a more specific {@link Visitor} method.
+         *
+         * @param filter the filter
+         * @return the return value
+         */
+        T visitOther(WhereFilter filter);
+    }
 }

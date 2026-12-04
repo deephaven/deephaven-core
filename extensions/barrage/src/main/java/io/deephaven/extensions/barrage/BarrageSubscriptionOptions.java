@@ -1,17 +1,17 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.extensions.barrage;
 
 import com.google.flatbuffers.FlatBufferBuilder;
-import io.deephaven.annotations.BuildableStyle;
+import io.deephaven.annotations.CopyableStyle;
 import io.deephaven.barrage.flatbuf.BarrageSubscriptionRequest;
 import io.deephaven.util.annotations.FinalDefault;
 import org.immutables.value.Value.Default;
 import org.immutables.value.Value.Immutable;
 
 @Immutable
-@BuildableStyle
+@CopyableStyle
 public abstract class BarrageSubscriptionOptions implements BarrageOptions {
 
     public static Builder builder() {
@@ -56,7 +56,7 @@ public abstract class BarrageSubscriptionOptions implements BarrageOptions {
      * subscriptions to that table.
      * <p>
      * The default interval can be set on the server with the flag
-     * {@code io.deephaven.server.arrow.ArrowFlightUtil#DEFAULT_UPDATE_INTERVAL_MS}, or
+     * {@code io.deephaven.server.arrow.BarrageRequestHelpers#DEFAULT_MIN_UPDATE_INTERVAL_MS}, or
      * {@code -Dbarrage.minUpdateInterval=1000}.
      * <p>
      * Related, when shortening the minUpdateInterval, you typically want to shorten the server's UGP cycle enough to
@@ -76,6 +76,8 @@ public abstract class BarrageSubscriptionOptions implements BarrageOptions {
     public int batchSize() {
         return 0;
     }
+
+    public abstract BarrageSubscriptionOptions withBatchSize(int batchSize);
 
     @Override
     @Default

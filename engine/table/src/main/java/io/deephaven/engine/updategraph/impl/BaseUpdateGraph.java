@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.updategraph.impl;
 
@@ -23,6 +23,8 @@ import io.deephaven.io.log.LogEntry;
 import io.deephaven.io.log.impl.LogOutputStringImpl;
 import io.deephaven.io.logger.Logger;
 import io.deephaven.util.SafeCloseable;
+import io.deephaven.util.SoftRecyclerWindow;
+import io.deephaven.util.QueryConstants;
 import io.deephaven.util.annotations.TestUseOnly;
 import io.deephaven.util.datastructures.SimpleReferenceManager;
 import io.deephaven.util.datastructures.linked.IntrusiveDoublyLinkedNode;
@@ -33,6 +35,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.lang.ref.WeakReference;
+import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
@@ -57,16 +60,37 @@ public abstract class BaseUpdateGraph implements UpdateGraph, LogOutputAppendabl
     @Nullable
     public static PerformanceEntry createUpdatePerformanceEntry(
             @Nullable final UpdateGraph updateGraph,
-            @Nullable final String description) {
+            @Nullable final String description,
+            @Nullable final Supplier<long[]> ancestors) {
         if (updateGraph instanceof BaseUpdateGraph) {
             final BaseUpdateGraph bug = (BaseUpdateGraph) updateGraph;
             if (bug.updatePerformanceTracker != null) {
-                return bug.updatePerformanceTracker.getEntry(description);
+                final PerformanceEntry entry = bug.updatePerformanceTracker.getEntry(description);
+                if (ancestors != null && entry != null) {
+                    bug.updatePerformanceTracker.logAncestors(updateGraph.getName(), entry, ancestors);
+                }
+                return entry;
             }
             throw new IllegalStateException("Cannot create a performance entry for a BaseUpdateGraph that has "
                     + "not been completely constructed.");
         }
         return null;
+    }
+
+    public static void logPerformanceEntryAncestors(
+            @Nullable final UpdateGraph updateGraph,
+            @Nullable final PerformanceEntry performanceEntry,
+            @Nullable final Supplier<long[]> ancestors) {
+        if (performanceEntry == null || ancestors == null) {
+            return;
+        }
+        final BaseUpdateGraph bug = (BaseUpdateGraph) updateGraph;
+        if (bug.updatePerformanceTracker == null) {
+            throw new IllegalStateException("Cannot create a performance entry for a BaseUpdateGraph that has "
+                    + "not been completely constructed.");
+        }
+
+        bug.updatePerformanceTracker.logAncestors(updateGraph.getName(), performanceEntry, ancestors);
     }
 
     private static final KeyedObjectHashMap<String, UpdateGraph> INSTANCES = new KeyedObjectHashMap<>(
@@ -149,7 +173,7 @@ public abstract class BaseUpdateGraph implements UpdateGraph, LogOutputAppendabl
             if (onBudget) {
                 ++cyclesOnBudget;
             }
-            this.safePoints += safePoints;
+            this.safePoints += (int) safePoints;
             this.safePointPauseTimeMillis += safePointPauseTimeMillis;
             if (cycles >= cycleTimesMicros.length) {
                 final int newLen;
@@ -209,6 +233,16 @@ public abstract class BaseUpdateGraph implements UpdateGraph, LogOutputAppendabl
     final LogicalClockImpl logicalClock = new LogicalClockImpl();
 
     /**
+     * The {@link System#nanoTime()} value recorded at the start of the most recent refresh cycle.
+     */
+    private volatile long cycleStartNanoTime = QueryConstants.NULL_LONG;
+
+    /**
+     * The wall clock {@link Instant} recorded at the start of the most recent refresh cycle.
+     */
+    private volatile Instant cycleStartInstant;
+
+    /**
      * Encapsulates locking support.
      */
     private final UpdateGraphLock lock;
@@ -254,6 +288,16 @@ public abstract class BaseUpdateGraph implements UpdateGraph, LogOutputAppendabl
         return name;
     }
 
+    /**
+     * Report the start of an update cycle, so that the windows the {@link io.deephaven.util.SoftRecycler recyclers}
+     * shrink on span it, and end their window if it has lasted long enough. This reads no clock.
+     *
+     * @param startNanos when the cycle started, as already read from {@link System#nanoTime()}
+     */
+    void reportCycleStartToRecyclers(final long startNanos) {
+        SoftRecyclerWindow.reportCycleStart(name, startNanos);
+    }
+
     public UpdateGraph getUpdateGraph() {
         return this;
     }
@@ -267,6 +311,17 @@ public abstract class BaseUpdateGraph implements UpdateGraph, LogOutputAppendabl
     public LogicalClock clock() {
         return logicalClock;
     }
+
+    @Override
+    public long cycleStartNanoTime() {
+        return cycleStartNanoTime;
+    }
+
+    @Override
+    public Instant cycleStartTime() {
+        return cycleStartInstant;
+    }
+
     // region Accessors for the shared and exclusive locks
 
     /**
@@ -575,11 +630,12 @@ public abstract class BaseUpdateGraph implements UpdateGraph, LogOutputAppendabl
             if (outstandingCountAtStart == 0 && nothingBecameSatisfied) {
                 if (!printDependencyInformation) {
                     // Let's drop some breadcrumbs here, because this is a very bad state to be in and hard to debug.
-                    log.error().append(Thread.currentThread().getName())
+                    log.error().append(getName()).append(" ").append(Thread.currentThread().getName())
                             .append(": No outstanding notifications, yet notification queue size=")
                             .append(pendingToEvaluate.size()).endl();
                     for (final Notification notification : pendingToEvaluate) {
-                        log.error().append(Thread.currentThread().getName()).append(": Unmet dependencies for ")
+                        log.error().append(getName()).append(" ").append(Thread.currentThread().getName())
+                                .append(": Unmet dependencies for ")
                                 .append(notification).endl();
                     }
                 }
@@ -712,11 +768,11 @@ public abstract class BaseUpdateGraph implements UpdateGraph, LogOutputAppendabl
             logDependencies().append(Thread.currentThread().getName()).append(": Completed ").append(notification)
                     .endl();
         } catch (final Exception e) {
-            log.error().append(Thread.currentThread().getName())
+            log.error().append(getName()).append(" ").append(Thread.currentThread().getName())
                     .append(": Exception while executing UpdateGraph notification: ").append(notification)
                     .append(": ").append(e).endl();
             ProcessEnvironment.getGlobalFatalErrorReporter()
-                    .report("Exception while processing UpdateGraph notification", e);
+                    .report("Exception while processing UpdateGraph (" + getName() + ") notification", e);
         }
     }
 
@@ -853,7 +909,8 @@ public abstract class BaseUpdateGraph implements UpdateGraph, LogOutputAppendabl
 
     private void logSuppressedCycles() {
         LogEntry entry = log.info()
-                .append("Minimal Update Graph Processor cycle times: ")
+                .append(getName())
+                .append(": Minimal Update Graph Processor cycle times: ")
                 .appendDouble((double) (suppressedCyclesTotalNanos) / 1_000_000.0, 3).append("ms / ")
                 .append(suppressedCycles).append(" cycles = ")
                 .appendDouble(
@@ -878,7 +935,7 @@ public abstract class BaseUpdateGraph implements UpdateGraph, LogOutputAppendabl
             try {
                 updatePerformanceTracker.flush();
             } catch (Exception err) {
-                log.error().append("Error flushing UpdatePerformanceTracker: ").append(err).endl();
+                log.error().append(getName()).append(": Error flushing UpdatePerformanceTracker: ").append(err).endl();
             }
         }
     }
@@ -921,6 +978,8 @@ public abstract class BaseUpdateGraph implements UpdateGraph, LogOutputAppendabl
             Assert.eqNull(refreshScope, "refreshScope");
             refreshScope = new LivenessScope();
             final long updatingCycleValue = logicalClock.startUpdateCycle();
+            cycleStartNanoTime = System.nanoTime();
+            cycleStartInstant = Instant.now();
             logDependencies().append("Beginning UpdateGraph cycle step=")
                     .append(logicalClock.currentStep()).endl();
             try (final SafeCloseable ignored = LivenessScopeStack.open(refreshScope, true)) {
@@ -1042,6 +1101,7 @@ public abstract class BaseUpdateGraph implements UpdateGraph, LogOutputAppendabl
                 return false;
             }
         }
+        SoftRecyclerWindow.forgetGraph(name);
         graph.stop();
         return true;
     }

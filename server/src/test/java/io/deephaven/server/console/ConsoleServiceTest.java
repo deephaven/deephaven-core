@@ -1,13 +1,18 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.server.console;
 
+import io.deephaven.engine.context.ExecutionContext;
+import io.deephaven.engine.util.TableTools;
 import io.deephaven.io.log.LogLevel;
 import io.deephaven.io.logger.LogBufferRecord;
+import io.deephaven.proto.backplane.script.grpc.ConsoleServiceGrpc;
+import io.deephaven.proto.backplane.script.grpc.ExecuteCommandRequest;
 import io.deephaven.proto.backplane.script.grpc.LogSubscriptionData;
 import io.deephaven.proto.backplane.script.grpc.LogSubscriptionRequest;
 import io.deephaven.server.runner.DeephavenApiServerSingleAuthenticatedBase;
+import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import io.grpc.stub.ClientCallStreamObserver;
 import io.grpc.stub.ClientResponseObserver;
@@ -20,8 +25,11 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public class ConsoleServiceTest extends DeephavenApiServerSingleAuthenticatedBase {
+
+    private static final long DEADLINE_SECONDS = 30;
 
     private static class Observer implements ClientResponseObserver<LogSubscriptionRequest, LogSubscriptionData> {
         private final CountDownLatch latch;
@@ -89,6 +97,26 @@ public class ConsoleServiceTest extends DeephavenApiServerSingleAuthenticatedBas
         assertThat(observer.done.await(3, TimeUnit.SECONDS)).isTrue();
         assertThat(observer.error).isInstanceOf(StatusRuntimeException.class);
         assertThat(observer.error).hasMessage("CANCELLED: done");
+    }
+
+    @Test
+    public void executeCommandRejectsTable() {
+        ExecutionContext.getContext().getQueryScope().putParam("notAConsole", TableTools.emptyTable(1));
+        assertInvalidConsole(() -> consoleBlocking().executeCommand(ExecuteCommandRequest.newBuilder()
+                .setConsoleId(ScopeTicketResolver.ticketForName("notAConsole"))
+                .setCode("1 + 1")
+                .build()));
+    }
+
+    private ConsoleServiceGrpc.ConsoleServiceBlockingStub consoleBlocking() {
+        return channel().consoleBlocking().withDeadlineAfter(DEADLINE_SECONDS, TimeUnit.SECONDS);
+    }
+
+    private static void assertInvalidConsole(final Runnable call) {
+        assertThatThrownBy(call::run)
+                .isInstanceOfSatisfying(StatusRuntimeException.class,
+                        sre -> assertThat(sre.getStatus().getCode()).isEqualTo(Status.Code.INVALID_ARGUMENT))
+                .hasMessageContaining("consoleId does not refer to a console");
     }
 
     private static LogBufferRecord record(Instant timestamp, LogLevel level, String message) {

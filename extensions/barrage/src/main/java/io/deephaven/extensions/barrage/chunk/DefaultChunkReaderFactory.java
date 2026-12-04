@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.extensions.barrage.chunk;
 
@@ -35,7 +35,6 @@ import io.deephaven.vector.ByteVector;
 import io.deephaven.vector.ByteVectorDirect;
 import io.deephaven.vector.Vector;
 import org.apache.arrow.vector.PeriodDuration;
-import org.apache.arrow.vector.types.TimeUnit;
 import org.apache.arrow.vector.types.pojo.ArrowType;
 import org.apache.arrow.vector.types.pojo.Field;
 import org.apache.arrow.vector.types.pojo.Schema;
@@ -82,14 +81,18 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
             ArrowType.ArrowTypeID.ListView,
             ArrowType.ArrowTypeID.FixedSizeList,
             ArrowType.ArrowTypeID.Map,
+            ArrowType.ArrowTypeID.RunEndEncoded,
             ArrowType.ArrowTypeID.Struct,
             ArrowType.ArrowTypeID.Union,
             ArrowType.ArrowTypeID.Null);
 
     public static final Logger log = LoggerFactory.getLogger(DefaultChunkReaderFactory.class);
-    public static final ChunkReader.Factory INSTANCE = new DefaultChunkReaderFactory();
+    public static final DefaultChunkReaderFactory INSTANCE = new DefaultChunkReaderFactory();
 
-    protected interface ChunkReaderFactory {
+    /**
+     * Factory method to create a new {@link ChunkReader} for the given type and options.
+     */
+    public interface ChunkReaderFactory {
         ChunkReader<? extends WritableChunk<Values>> make(
                 final ArrowType arrowType,
                 final BarrageTypeInfo<Field> typeInfo,
@@ -178,17 +181,62 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
         return newReaderPojo(fieldTypeInfo, options, true);
     }
 
+    /** Like {@link #newReader} but also wires dictionary registry and values-reader collection. */
+    public <T extends WritableChunk<Values>> ChunkReader<T> newReader(
+            @NotNull final BarrageTypeInfo<org.apache.arrow.flatbuf.Field> typeInfo,
+            @NotNull final BarrageOptions options,
+            @Nullable final DictionaryReaderRegistry registry,
+            @Nullable final Map<Long, ChunkReader<? extends WritableChunk<Values>>> dictValuesReaders) {
+        final BarrageTypeInfo<Field> fieldTypeInfo = new BarrageTypeInfo<>(
+                typeInfo.type(),
+                typeInfo.componentType(),
+                Field.convertField(typeInfo.arrowField()));
+        return newReaderPojo(fieldTypeInfo, options, true, registry, dictValuesReaders);
+    }
 
+
+    /** Shim for internal (non-dict-aware) callers; delegates to the registry-aware overload with null registry. */
     public <T extends WritableChunk<Values>> ChunkReader<T> newReaderPojo(
             @NotNull final BarrageTypeInfo<Field> typeInfo,
             @NotNull final BarrageOptions options,
             final boolean isTopLevel) {
-        // TODO (deephaven/deephaven-core#6033): Run-End Support
-        // TODO (deephaven/deephaven-core#6034): Dictionary Support
+        return newReaderPojo(typeInfo, options, isTopLevel, null, null);
+    }
+
+    /**
+     * Creates a chunk reader for a schema field, supporting dictionary-encoded fields.
+     *
+     * @param typeInfo field metadata
+     * @param options barrage options
+     * @param isTopLevel whether this is a top-level column (as opposed to a nested child)
+     * @param registry per-stream dictionary registry; {@code null} means dictionary encoding is not supported and a
+     *        dict-encoded field will throw
+     * @param dictValuesReaders if non-null, populated with {@code (dictId -> valuesReader)} entries for each
+     *        dictionary-encoded field encountered; callers use these to decode DictionaryBatch bodies
+     */
+    public <T extends WritableChunk<Values>> ChunkReader<T> newReaderPojo(
+            @NotNull final BarrageTypeInfo<Field> typeInfo,
+            @NotNull final BarrageOptions options,
+            final boolean isTopLevel,
+            @Nullable final DictionaryReaderRegistry registry,
+            @Nullable final java.util.Map<Long, ChunkReader<? extends WritableChunk<Values>>> dictValuesReaders) {
+        final Field field = typeInfo.arrowField();
+
+        if (BarrageUtil.isDictionaryEncoded(field)) {
+            final org.apache.arrow.vector.types.pojo.DictionaryEncoding dictEncoding = field.getDictionary();
+            if (registry == null) {
+                throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
+                        "Dictionary-encoded field '" + field.getName()
+                                + "' requires a DictionaryReaderRegistry; none was provided");
+            }
+            // noinspection unchecked
+            return (ChunkReader<T>) makeDictionaryChunkReader(
+                    typeInfo, field, dictEncoding, options, registry, dictValuesReaders);
+        }
+
         // TODO (deephaven/deephaven-core#): Utf8View Support
         // TODO (deephaven/deephaven-core#): BinaryView Support
 
-        final Field field = typeInfo.arrowField();
 
         final ArrowType.ArrowTypeID typeId = field.getType().getTypeID();
         final boolean isSpecialType = SPECIAL_TYPES.contains(typeId);
@@ -220,6 +268,13 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
                 return reader;
             }
         } else if (!isSpecialType) {
+            if (field.getType().getTypeID() == ArrowType.ArrowTypeID.Utf8) {
+                // Server wants to send us utf8 for some column type, but we don't have a way to handle it, give a
+                // useful error
+                throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, String.format(
+                        "Column with type %s cannot be serialized directly. Consider an updateView() expression to convert to String or registering ChunkReaderFactory/ChunkWriterFactory types for custom serialization.",
+                        typeInfo.type().getCanonicalName()));
+            }
             throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, String.format(
                     "No known Barrage ChunkReader for arrow type %s to %s. \nSupported types: \n\t%s",
                     field.getType().toString(),
@@ -234,75 +289,20 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
         if (typeId == ArrowType.ArrowTypeID.List
                 || typeId == ArrowType.ArrowTypeID.ListView
                 || typeId == ArrowType.ArrowTypeID.FixedSizeList) {
-
-            int fixedSizeLength = 0;
-            final ListChunkReader.Mode mode;
-            if (typeId == ArrowType.ArrowTypeID.List) {
-                mode = ListChunkReader.Mode.VARIABLE;
-            } else if (typeId == ArrowType.ArrowTypeID.ListView) {
-                mode = ListChunkReader.Mode.VIEW;
-            } else {
-                mode = ListChunkReader.Mode.FIXED;
-                fixedSizeLength = ((ArrowType.FixedSizeList) field.getType()).getListSize();
-            }
-
-            final BarrageTypeInfo<Field> componentTypeInfo;
-            final boolean useVectorKernels = Vector.class.isAssignableFrom(typeInfo.type());
-            if (isTopLevel && options.columnsAsList()) {
-                // we'll check columns-as-list first; just in case they have an annotated type
-                final BarrageTypeInfo<Field> realTypeInfo = new BarrageTypeInfo<>(
-                        typeInfo.type(),
-                        typeInfo.componentType(),
-                        typeInfo.arrowField().getChildren().get(0));
-                final ChunkReader<WritableChunk<Values>> componentReader = newReaderPojo(realTypeInfo, options, false);
-                // noinspection unchecked
-                return (ChunkReader<T>) new SingleElementListHeaderReader<>(componentReader);
-            } else if (useVectorKernels) {
-                final Class<?> componentType =
-                        VectorExpansionKernel.getComponentType(typeInfo.type(), typeInfo.componentType());
-                componentTypeInfo = new BarrageTypeInfo<>(
-                        componentType,
-                        componentType.getComponentType(),
-                        typeInfo.arrowField().getChildren().get(0));
-            } else if (typeInfo.type().isArray()) {
-                final Class<?> componentType = typeInfo.componentType();
-                // noinspection DataFlowIssue
-                componentTypeInfo = new BarrageTypeInfo<>(
-                        componentType,
-                        componentType.getComponentType(),
-                        typeInfo.arrowField().getChildren().get(0));
-            } else {
-                throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, String.format(
-                        "No known Barrage ChunkReader for arrow type %s to %s. Expected destination type to be an array.",
-                        field.getType().toString(),
-                        typeInfo.type().getCanonicalName()));
-            }
-
-            final ChunkType chunkType = ListChunkReader.getChunkTypeFor(componentTypeInfo.type());
-            final ExpansionKernel<?> kernel;
-            if (useVectorKernels) {
-                kernel = VectorExpansionKernel.makeExpansionKernel(chunkType, componentTypeInfo.type());
-            } else {
-                kernel = ArrayExpansionKernel.makeExpansionKernel(chunkType, componentTypeInfo.type());
-            }
-            final ChunkReader<WritableChunk<Values>> componentReader = newReaderPojo(componentTypeInfo, options, false);
-
             // noinspection unchecked
-            return (ChunkReader<T>) new ListChunkReader<>(mode, fixedSizeLength, kernel, componentReader);
+            return (ChunkReader<T>) makeListChunkReader(typeInfo, field, typeId, options, isTopLevel, registry,
+                    dictValuesReaders);
         }
 
         if (typeId == ArrowType.ArrowTypeID.Map) {
-            // TODO (DH-18680): user controlled destination map type (such as immutable map)
-            // should we allow the user to supply the collector?
-            final Field structField = field.getChildren().get(0);
-            final BarrageTypeInfo<Field> keyTypeInfo = BarrageUtil.getDefaultType(structField.getChildren().get(0));
-            final BarrageTypeInfo<Field> valueTypeInfo = BarrageUtil.getDefaultType(structField.getChildren().get(1));
-
-            final ChunkReader<WritableChunk<Values>> keyReader = newReaderPojo(keyTypeInfo, options, false);
-            final ChunkReader<WritableChunk<Values>> valueReader = newReaderPojo(valueTypeInfo, options, false);
-
             // noinspection unchecked
-            return (ChunkReader<T>) new MapChunkReader<>(keyReader, valueReader);
+            return (ChunkReader<T>) makeMapChunkReader(field, options, registry, dictValuesReaders);
+        }
+
+        if (typeId == ArrowType.ArrowTypeID.RunEndEncoded) {
+            // noinspection unchecked
+            return (ChunkReader<T>) makeRunEndEncodedChunkReader(typeInfo, field, options, registry,
+                    dictValuesReaders);
         }
 
         // TODO (DH-18679): struct support
@@ -311,29 +311,8 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
         // if (typeId == ArrowType.ArrowTypeID.Struct) {
 
         if (typeId == ArrowType.ArrowTypeID.Union) {
-            final ArrowType.Union unionType = (ArrowType.Union) field.getType();
-            final List<ChunkReader<? extends WritableChunk<Values>>> innerReaders = new ArrayList<>();
-            final Map<Byte, Integer> typeToIndex = new HashMap<>();
-
-            final int[] typeIds = unionType.getTypeIds();
-            for (int ii = 0; ii < typeIds.length; ++ii) {
-                typeToIndex.put((byte) typeIds[ii], ii);
-            }
-
-            for (int ii = 0; ii < field.getChildren().size(); ++ii) {
-                final Field childField = field.getChildren().get(ii);
-                final BarrageTypeInfo<Field> childTypeInfo = BarrageUtil.getDefaultType(childField);
-                ChunkReader<? extends WritableChunk<Values>> childReader = newReaderPojo(childTypeInfo, options, false);
-                if ((childTypeInfo.type() == boolean.class || childTypeInfo.type() == Boolean.class)
-                        && childField.getType().getTypeID() == ArrowType.ArrowTypeID.Bool) {
-                    childReader = ((BooleanChunkReader) childReader).transform(BooleanUtils::byteAsBoolean);
-                }
-                innerReaders.add(childReader);
-            }
-
             // noinspection unchecked
-            return (ChunkReader<T>) new UnionChunkReader<T>(
-                    UnionChunkReader.mode(unionType.getMode()), innerReaders, typeToIndex);
+            return (ChunkReader<T>) makeUnionChunkReader(field, options, registry, dictValuesReaders);
         }
 
         throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, String.format(
@@ -346,8 +325,182 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
                                 .collect(Collectors.joining(",\n\t"))));
     }
 
+    private ChunkReader<? extends WritableChunk<Values>> makeListChunkReader(
+            @NotNull final BarrageTypeInfo<Field> typeInfo,
+            @NotNull final Field field,
+            @NotNull final ArrowType.ArrowTypeID typeId,
+            @NotNull final BarrageOptions options,
+            final boolean isTopLevel,
+            @Nullable final DictionaryReaderRegistry registry,
+            @Nullable final Map<Long, ChunkReader<? extends WritableChunk<Values>>> dictValuesReaders) {
+        int fixedSizeLength = 0;
+        final ListChunkReader.Mode mode;
+        if (typeId == ArrowType.ArrowTypeID.List) {
+            mode = ListChunkReader.Mode.VARIABLE;
+        } else if (typeId == ArrowType.ArrowTypeID.ListView) {
+            mode = ListChunkReader.Mode.VIEW;
+        } else {
+            mode = ListChunkReader.Mode.FIXED;
+            fixedSizeLength = ((ArrowType.FixedSizeList) field.getType()).getListSize();
+        }
+
+        final BarrageTypeInfo<Field> componentTypeInfo;
+        final boolean useVectorKernels = Vector.class.isAssignableFrom(typeInfo.type());
+        if (isTopLevel && options.columnsAsList()) {
+            // check columns-as-list first; just in case they have an annotated type
+            final BarrageTypeInfo<Field> realTypeInfo = new BarrageTypeInfo<>(
+                    typeInfo.type(),
+                    typeInfo.componentType(),
+                    typeInfo.arrowField().getChildren().get(0));
+            final ChunkReader<WritableChunk<Values>> componentReader =
+                    newReaderPojo(realTypeInfo, options, false, registry, dictValuesReaders);
+            // noinspection unchecked,rawtypes
+            return new SingleElementListHeaderReader(componentReader);
+        } else if (useVectorKernels) {
+            final Class<?> componentType =
+                    VectorExpansionKernel.getComponentType(typeInfo.type(), typeInfo.componentType());
+            componentTypeInfo = new BarrageTypeInfo<>(
+                    componentType,
+                    componentType.getComponentType(),
+                    typeInfo.arrowField().getChildren().get(0));
+        } else if (typeInfo.type().isArray()) {
+            final Class<?> componentType = typeInfo.componentType();
+            // noinspection DataFlowIssue
+            componentTypeInfo = new BarrageTypeInfo<>(
+                    componentType,
+                    componentType.getComponentType(),
+                    typeInfo.arrowField().getChildren().get(0));
+        } else {
+            throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, String.format(
+                    "No known Barrage ChunkReader for arrow type %s to %s. Expected destination type to be an array.",
+                    field.getType().toString(),
+                    typeInfo.type().getCanonicalName()));
+        }
+
+        final ChunkType chunkType = ListChunkReader.getChunkTypeFor(componentTypeInfo.type());
+        final ExpansionKernel<?> kernel;
+        if (useVectorKernels) {
+            kernel = VectorExpansionKernel.makeExpansionKernel(chunkType, componentTypeInfo.type());
+        } else {
+            kernel = ArrayExpansionKernel.makeExpansionKernel(chunkType, componentTypeInfo.type());
+        }
+        final ChunkReader<WritableChunk<Values>> componentReader =
+                newReaderPojo(componentTypeInfo, options, false, registry, dictValuesReaders);
+
+        return new ListChunkReader<>(mode, fixedSizeLength, kernel, componentReader);
+    }
+
+    private MapChunkReader<?> makeMapChunkReader(
+            @NotNull final Field field,
+            @NotNull final BarrageOptions options,
+            @Nullable final DictionaryReaderRegistry registry,
+            @Nullable final Map<Long, ChunkReader<? extends WritableChunk<Values>>> dictValuesReaders) {
+        // TODO (DH-18680): user controlled destination map type (such as immutable map)
+        final Field structField = field.getChildren().get(0);
+        final BarrageTypeInfo<Field> keyTypeInfo = BarrageUtil.getDefaultType(structField.getChildren().get(0));
+        final BarrageTypeInfo<Field> valueTypeInfo = BarrageUtil.getDefaultType(structField.getChildren().get(1));
+
+        final ChunkReader<WritableChunk<Values>> keyReader =
+                newReaderPojo(keyTypeInfo, options, false, registry, dictValuesReaders);
+        final ChunkReader<WritableChunk<Values>> valueReader =
+                newReaderPojo(valueTypeInfo, options, false, registry, dictValuesReaders);
+
+        return new MapChunkReader<>(keyReader, valueReader);
+    }
+
+    private RunEndEncodedChunkReader makeRunEndEncodedChunkReader(
+            @NotNull final BarrageTypeInfo<Field> typeInfo,
+            @NotNull final Field field,
+            @NotNull final BarrageOptions options,
+            @Nullable final DictionaryReaderRegistry registry,
+            @Nullable final Map<Long, ChunkReader<? extends WritableChunk<Values>>> dictValuesReaders) {
+        final BarrageTypeInfo<Field> runEndsTypeInfo = BarrageUtil.getDefaultType(field.getChildren().get(0));
+        // Like the writer, read the values child as the requested Deephaven type, which may be a reinterpreted type
+        // (e.g. long for an Instant column), and expand runs into that chunk type rather than the field's default type.
+        final BarrageTypeInfo<Field> valuesTypeInfo =
+                new BarrageTypeInfo<>(typeInfo.type(), typeInfo.componentType(), field.getChildren().get(1));
+
+        // run_ends is a plain integer child; the values child may be dictionary-encoded (REE<Dictionary<...>>), so it
+        // must receive the registry and values-reader collector.
+        final ChunkReader<WritableChunk<Values>> runEndsReader = newReaderPojo(runEndsTypeInfo, options, false);
+        final ChunkReader<WritableChunk<Values>> valuesReader =
+                newReaderPojo(valuesTypeInfo, options, false, registry, dictValuesReaders);
+
+        return new RunEndEncodedChunkReader(runEndsReader, valuesReader, valuesTypeInfo.chunkType());
+    }
+
+    private UnionChunkReader<?> makeUnionChunkReader(
+            @NotNull final Field field,
+            @NotNull final BarrageOptions options,
+            @Nullable final DictionaryReaderRegistry registry,
+            @Nullable final Map<Long, ChunkReader<? extends WritableChunk<Values>>> dictValuesReaders) {
+        final ArrowType.Union unionType = (ArrowType.Union) field.getType();
+        final List<ChunkReader<? extends WritableChunk<Values>>> innerReaders = new ArrayList<>();
+        final Map<Byte, Integer> typeToIndex = new HashMap<>();
+
+        final int[] typeIds = unionType.getTypeIds();
+        for (int ii = 0; ii < typeIds.length; ++ii) {
+            typeToIndex.put((byte) typeIds[ii], ii);
+        }
+
+        for (int ii = 0; ii < field.getChildren().size(); ++ii) {
+            final Field childField = field.getChildren().get(ii);
+            final BarrageTypeInfo<Field> childTypeInfo = BarrageUtil.getDefaultType(childField);
+            ChunkReader<? extends WritableChunk<Values>> childReader =
+                    newReaderPojo(childTypeInfo, options, false, registry, dictValuesReaders);
+            if ((childTypeInfo.type() == boolean.class || childTypeInfo.type() == Boolean.class)
+                    && childField.getType().getTypeID() == ArrowType.ArrowTypeID.Bool) {
+                childReader = ((BooleanChunkReader) childReader).transform(BooleanUtils::byteAsBoolean);
+            }
+            innerReaders.add(childReader);
+        }
+
+        return new UnionChunkReader<>(UnionChunkReader.mode(unionType.getMode()), innerReaders, typeToIndex);
+    }
+
+    private DictionaryChunkReader makeDictionaryChunkReader(
+            @NotNull final BarrageTypeInfo<Field> typeInfo,
+            @NotNull final Field field,
+            @NotNull final org.apache.arrow.vector.types.pojo.DictionaryEncoding dictEncoding,
+            @NotNull final BarrageOptions options,
+            @NotNull final DictionaryReaderRegistry registry,
+            @Nullable final java.util.Map<Long, ChunkReader<? extends WritableChunk<Values>>> dictValuesReaders) {
+        final long dictId = dictEncoding.getId();
+        final ArrowType.Int indexArrowType = dictEncoding.getIndexType();
+        final int indexBitWidth = indexArrowType.getBitWidth();
+        final Class<?> indexJavaType = switch (indexBitWidth) {
+            case 8 -> byte.class;
+            case 16 -> short.class;
+            case 64 -> long.class;
+            default -> int.class;
+        };
+        final Field indexField = new Field("",
+                new org.apache.arrow.vector.types.pojo.FieldType(
+                        true, new ArrowType.Int(indexBitWidth, true), null),
+                java.util.Collections.emptyList());
+        final ChunkReader<? extends WritableChunk<Values>> indexReader = newReaderPojo(
+                new BarrageTypeInfo<>(indexJavaType, null, indexField),
+                options, false, null, null);
+
+        final Field valuesField = new Field(field.getName(),
+                new org.apache.arrow.vector.types.pojo.FieldType(
+                        field.isNullable(), field.getType(), null, field.getMetadata()),
+                field.getChildren());
+        final BarrageTypeInfo<Field> valuesTypeInfo =
+                new BarrageTypeInfo<>(typeInfo.type(), typeInfo.componentType(), valuesField);
+        // The values reader produces chunks of the requested Deephaven type, which may be a reinterpreted type (e.g.
+        // long for an Instant column), so expand indices into that chunk type rather than the field's default type.
+        final ChunkType valuesChunkType = valuesTypeInfo.chunkType();
+        if (dictValuesReaders != null) {
+            dictValuesReaders.computeIfAbsent(dictId,
+                    id -> newReaderPojo(valuesTypeInfo, options, false, null, null));
+        }
+
+        return new DictionaryChunkReader(dictId, indexReader, valuesChunkType, registry);
+    }
+
     @SuppressWarnings("unchecked")
-    protected void register(
+    public void register(
             final ArrowType.ArrowTypeID arrowType,
             final Class<?> deephavenType,
             final ChunkReaderFactory chunkReaderFactory) {

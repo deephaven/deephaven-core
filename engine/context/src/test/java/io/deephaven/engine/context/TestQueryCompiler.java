@@ -1,5 +1,5 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.engine.context;
 
@@ -14,9 +14,7 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
-import org.junit.rules.TemporaryFolder;
 
-import java.io.IOException;
 import java.lang.reflect.Method;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -30,13 +28,12 @@ public class TestQueryCompiler {
     private final static long WAIT_BETWEEN_THREAD_START_MILLIS = 5;
     private final static long MINIMUM_DELAY_MILLIS = 100;
     private final static int NUM_COMPILE_TESTS = 10;
-    private static final String CLASS_CODE;
 
     private final static List<Throwable> raisedThrowables = new ArrayList<>();
 
     // Two nearly-identical classes, so we can get an idea of how long it takes to compile one of them
-    static {
-        final StringBuilder testClassCode1 = new StringBuilder("        public class $CLASSNAME$ {");
+    private static String generateClassBody(final String className) {
+        final StringBuilder testClassCode1 = new StringBuilder("        public class " + className + " {");
         testClassCode1.append("            final static String testString = \"Hello World\\n\";");
 
         // Simple static inner classes to generate two class files
@@ -55,24 +52,20 @@ public class TestQueryCompiler {
         }
 
         testClassCode1.append("        }");
-        CLASS_CODE = testClassCode1.toString();
+        return testClassCode1.toString();
     }
 
     @Rule
     public final EngineCleanup framework = new EngineCleanup();
 
-    @Rule
-    public TemporaryFolder folder = new TemporaryFolder();
-
     private SafeCloseable executionContextClosable;
 
     @Before
-    public void setUp() throws IOException {
+    public void setUp() {
         executionContextClosable = ExecutionContext.newBuilder()
                 .captureQueryLibrary()
                 .captureQueryScope()
-                .setQueryCompiler(QueryCompilerImpl.create(
-                        folder.newFolder(), TestQueryCompiler.class.getClassLoader()))
+                .setQueryCompiler(QueryCompilerImpl.create())
                 .build()
                 .open();
     }
@@ -181,7 +174,7 @@ public class TestQueryCompiler {
                 QueryCompilerRequest.builder()
                         .description("Test Compile")
                         .className(className)
-                        .classBody(CLASS_CODE)
+                        .classBody(generateClassBody(className))
                         .packageNameRoot("io.deephaven.temp")
                         .build());
         if (printDetails) {
@@ -201,7 +194,7 @@ public class TestQueryCompiler {
     public void testSimpleCompile() throws Exception {
         final String program1Text = String.join(
                 "\n",
-                "public class $CLASSNAME$ {",
+                "public class Test {",
                 "   public static void main (String [] args) {",
                 "      System.out.println (\"Hello, World?\");",
                 "      System.out.println (args.length);",
@@ -346,5 +339,74 @@ public class TestQueryCompiler {
         Assert.eqTrue(resolvers[1].getFuture().isDone(), "resolvers[0].getFuture().isDone()");
         Assert.eqTrue(resolvers[0].getFuture().isDone(), "resolvers[0].getFuture().isDone()");
         Assert.neqNull(resolvers[0].getFuture().get(), "resolvers[1].getFuture().get()");
+    }
+
+    /**
+     * In DH-19289 a customer's Javac error caused us to produce an NPE instead of the actual error because the
+     * diagnostic error did not include a source. We create a bad annotation processor argument to simulate a similar
+     * situation.
+     */
+    @Test
+    public void testBadCompile() {
+        final String goodProgram = String.join("\n",
+                "public class FineFormula {",
+                "   public static void main (String [] args) {",
+                "   }",
+                "}");
+
+        QueryCompilerRequest[] requests = new QueryCompilerRequest[] {
+                QueryCompilerRequest.builder()
+                        .description("Test Good Compile")
+                        .className("FineFormula")
+                        .classBody(goodProgram)
+                        .packageNameRoot("com.deephaven.test")
+                        .build(),
+        };
+
+        // noinspection unchecked
+        CompletionStageFuture.Resolver<Class<?>>[] resolvers =
+                (CompletionStageFuture.Resolver<Class<?>>[]) new CompletionStageFuture.Resolver[] {
+                        CompletionStageFuture.make(),
+                };
+
+        final QueryCompilerImpl badCompiler = QueryCompilerImpl.create();
+        badCompiler.setClassNamesForAnnotationProcessing(List.of("InvalidClassArgument"));
+
+        UncheckedDeephavenException e = org.junit.Assert.assertThrows(UncheckedDeephavenException.class,
+                () -> badCompiler.compile(requests, resolvers));
+        org.junit.Assert.assertEquals("Error Invoking Compiler, no source present in diagnostic:\n" +
+                "Class names, 'InvalidClassArgument', are only accepted if annotation processing is explicitly requested",
+                e.getMessage());
+
+    }
+
+    @Test
+    public void testVariableClassNameThrows() {
+        final String goodProgram = String.join("\n",
+                "public class $CLASSNAME$ {",
+                "   public static void main (String [] args) {",
+                "   }",
+                "}");
+
+        QueryCompilerRequest[] requests = new QueryCompilerRequest[] {
+                QueryCompilerRequest.builder()
+                        .description("Test Good Compile")
+                        .className("FineFormula")
+                        .classBody(goodProgram)
+                        .packageNameRoot("com.deephaven.test")
+                        .build(),
+        };
+
+        // noinspection unchecked
+        CompletionStageFuture.Resolver<Class<?>>[] resolvers =
+                (CompletionStageFuture.Resolver<Class<?>>[]) new CompletionStageFuture.Resolver[] {
+                        CompletionStageFuture.make(),
+                };
+
+        IllegalArgumentException e = org.junit.Assert.assertThrows(IllegalArgumentException.class,
+                () -> ExecutionContext.getContext().getQueryCompiler().compile(requests, resolvers));
+        org.junit.Assert.assertEquals("QueryCompiler's support of the $CLASSNAME$ variable has been removed " +
+                "as the final class name affects the compiled byte code and therefore cannot be dynamically " +
+                "replaced.", e.getMessage());
     }
 }

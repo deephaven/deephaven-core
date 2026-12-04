@@ -1,14 +1,17 @@
 //
-// Copyright (c) 2016-2025 Deephaven Data Labs and Patent Pending
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 //
 package io.deephaven.plot.axisformatters;
 
-import io.deephaven.base.testing.BaseArrayTestCase;
+import org.junit.Test;
 
 import java.text.FieldPosition;
 
-public class ScientificNumberFormatterTest extends BaseArrayTestCase {
+import static org.junit.Assert.*;
 
+public class ScientificNumberFormatterTest {
+
+    @Test
     public void testFormat() {
         final ScientificNumberFormatter formatter = new ScientificNumberFormatter(3, 1E-5, 1E5);
 

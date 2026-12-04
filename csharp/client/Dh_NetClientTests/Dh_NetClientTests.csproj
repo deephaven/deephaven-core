@@ -1,0 +1,27 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <!-- TUnit's package props set this anyway, but they are not loaded during a cold
+         restore; without it declared here, restore evaluates the project as a Library
+         and skips downloading the AppHost pack that the build then needs. -->
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <NoWarn>1701;1702;1591;612</NoWarn>
+    <RootNamespace>Deephaven.Dh_NetClientTests</RootNamespace>
+    <AssemblyName>Deephaven.CoreClientTests</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="TUnit" Version="1.56.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Dh_NetClient\Dh_NetClient.csproj" />
+  </ItemGroup>
+
+</Project>
