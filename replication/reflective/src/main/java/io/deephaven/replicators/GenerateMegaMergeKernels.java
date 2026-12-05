@@ -53,15 +53,6 @@ public class GenerateMegaMergeKernels {
         writeFile(MegaMergeKernelFactory.generateKernelType(objectChunkTypes, ascending, hasComparator, PACKAGE,
                 ReplicationUtils::wrapJavadoc),
                 MegaMergeKernelFactory.kernelName(objectChunkTypes, ascending, hasComparator));
-
-        // an exemplar of the multi-column kernels that MegaMergeKernelFactory compiles on demand, for comparison with
-        // the single-column kernels; the engine compiles its own kernel for this shape rather than using this one
-        final ChunkType[] exemplarChunkTypes = {ChunkType.Int, ChunkType.Object};
-        final SortingOrder[] exemplarOrder = {SortingOrder.Ascending, SortingOrder.Descending};
-        final boolean[] exemplarHasComparator = new boolean[2];
-        writeFile(MegaMergeKernelFactory.generateKernelType(exemplarChunkTypes, exemplarOrder, exemplarHasComparator,
-                PACKAGE, ReplicationUtils::wrapJavadoc),
-                MegaMergeKernelFactory.kernelName(exemplarChunkTypes, exemplarOrder, exemplarHasComparator));
     }
 
     private static void writeFile(final TypeSpec type, final String className) throws IOException {
