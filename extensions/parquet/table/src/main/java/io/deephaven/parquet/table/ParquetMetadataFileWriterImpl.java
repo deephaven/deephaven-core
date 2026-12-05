@@ -5,6 +5,7 @@ package io.deephaven.parquet.table;
 
 import com.google.common.io.CountingOutputStream;
 import io.deephaven.UncheckedDeephavenException;
+import io.deephaven.engine.table.TableDefinition;
 import io.deephaven.parquet.base.ParquetFileWriter;
 import io.deephaven.parquet.base.ParquetMetadataFileWriter;
 import io.deephaven.parquet.base.ParquetUtils;
@@ -55,6 +56,8 @@ final class ParquetMetadataFileWriterImpl implements ParquetMetadataFileWriter {
     private final URI metadataRootDir;
     private final List<ParquetFileMetadata> parquetFileMetadataList;
     private final MessageType partitioningColumnsSchema;
+    private final TableDefinition definition;
+    private final ParquetInstructions writeInstructions;
 
     // The following fields are used to accumulate metadata for all parquet files
     private MessageType mergedSchema;
@@ -72,14 +75,17 @@ final class ParquetMetadataFileWriterImpl implements ParquetMetadataFileWriter {
      * @param destinations The individual parquet file destinations, all of which must be contained in the metadata root
      * @param partitioningColumnsSchema The common schema for partitioning columns to be included in the
      *        {@value ParquetUtils#COMMON_METADATA_FILE_NAME} file, can be null if there are no partitioning columns.
+     * @param definition The definition of the parquet files, used for the schema of the metadata files when there are
+     *        no parquet files
+     * @param writeInstructions The write instructions for the parquet files, used for the schema of the metadata files
+     *        when there are no parquet files
      */
     ParquetMetadataFileWriterImpl(
             @NotNull final URI metadataRootDir,
             @NotNull final URI[] destinations,
-            @Nullable final MessageType partitioningColumnsSchema) {
-        if (destinations.length == 0) {
-            throw new IllegalArgumentException("No destinations provided");
-        }
+            @Nullable final MessageType partitioningColumnsSchema,
+            @NotNull final TableDefinition definition,
+            @NotNull final ParquetInstructions writeInstructions) {
         this.metadataRootDir = metadataRootDir;
         final String metadataRootDirStr = metadataRootDir.toString();
         for (final URI destination : destinations) {
@@ -90,6 +96,8 @@ final class ParquetMetadataFileWriterImpl implements ParquetMetadataFileWriter {
         }
         this.parquetFileMetadataList = new ArrayList<>(destinations.length);
         this.partitioningColumnsSchema = partitioningColumnsSchema;
+        this.definition = definition;
+        this.writeInstructions = writeInstructions;
 
         this.mergedSchema = null;
         this.mergedCreatedByString = null;
@@ -110,8 +118,9 @@ final class ParquetMetadataFileWriterImpl implements ParquetMetadataFileWriter {
     }
 
     /**
-     * Write the combined metadata to the provided streams and clear the metadata accumulated so far. The output streams
-     * are marked as {@link CompletableOutputStream#done()} after writing is finished.
+     * Write the combined metadata to the provided streams and clear the metadata accumulated so far. With no parquet
+     * files, the metadata files carry the schema and key-value metadata of a parquet file with no rows, and no row
+     * groups. The output streams are marked as {@link CompletableOutputStream#done()} after writing is finished.
      *
      * @param metadataOutputStream The output stream for the {@value ParquetUtils#METADATA_FILE_NAME} file
      * @param commonMetadataOutputStream The output stream for the {@value ParquetUtils#COMMON_METADATA_FILE_NAME} file
@@ -120,9 +129,14 @@ final class ParquetMetadataFileWriterImpl implements ParquetMetadataFileWriter {
             final CompletableOutputStream metadataOutputStream,
             final CompletableOutputStream commonMetadataOutputStream) throws IOException {
         if (parquetFileMetadataList.isEmpty()) {
-            throw new UncheckedDeephavenException("No parquet files to write metadata for");
+            final FileMetaData emptyTableFileMetaData =
+                    ParquetTableWriter.getFooterForEmptyTable(definition, writeInstructions).getFileMetaData();
+            mergedSchema = emptyTableFileMetaData.getSchema();
+            mergedKeyValueMetaData.putAll(emptyTableFileMetaData.getKeyValueMetaData());
+            mergedCreatedByString = emptyTableFileMetaData.getCreatedBy();
+        } else {
+            mergeMetadata();
         }
-        mergeMetadata();
         final ParquetMetadata metadataFooter = new ParquetMetadata(new FileMetaData(mergedSchema,
                 mergedKeyValueMetaData, mergedCreatedByString), mergedBlocks);
         writeMetadataFile(metadataFooter, metadataOutputStream);

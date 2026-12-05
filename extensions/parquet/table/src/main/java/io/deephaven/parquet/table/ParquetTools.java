@@ -58,9 +58,11 @@ import java.io.File;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.URI;
+import java.nio.file.NoSuchFileException;
 import java.util.*;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static io.deephaven.base.FileUtils.URI_SEPARATOR_CHAR;
 import static io.deephaven.base.FileUtils.convertToURI;
@@ -315,13 +317,20 @@ public class ParquetTools {
      * source table will be written as sidecar tables. To write only a subset of the indexes or add additional indexes
      * while writing, use {@link ParquetInstructions.Builder#addIndexColumns}.
      * <p>
-     * If the table has no rows, there are no partitions and no data files to write, so reading the destination back may
-     * require a {@link ParquetInstructions.Builder#setTableDefinition(TableDefinition) table definition} in the read
-     * instructions.
+     * If the table has no rows, there are no partitions and no data files to write. The key-value layout records the
+     * schema only in its data files, so reading such a destination back requires a
+     * {@link ParquetInstructions.Builder#setTableDefinition(TableDefinition) table definition} in the read
+     * instructions, unless {@link ParquetInstructions#generateMetadataFiles()} is set. With metadata files requested,
+     * the write produces {@value ParquetUtils#METADATA_FILE_NAME} and {@value ParquetUtils#COMMON_METADATA_FILE_NAME}
+     * files that carry the schema and no row groups, and a read of the destination infers the table definition from
+     * those files. The metadata files are written only when the destination directory is missing or empty, because a
+     * directory with a {@value ParquetUtils#METADATA_FILE_NAME} file is read through that file alone, and metadata
+     * files with no row groups would hide any data files already in the directory. Otherwise nothing is written, and
+     * the destination directory is not created.
      *
      * @param sourceTable The table to partition and write
      * @param destinationDir The path or URI to destination root directory to store partitioned data in nested format.
-     *        Non-existing directories are created as needed.
+     *        Non-existing directories are created when there is data or metadata to write.
      * @param writeInstructions Write instructions for customizations while writing
      */
     public static void writeKeyValuePartitionedTable(
@@ -366,13 +375,20 @@ public class ParquetTools {
      * method does not write any indexes as sidecar tables to disk. To write such indexes, use
      * {@link ParquetInstructions.Builder#addIndexColumns}.
      * <p>
-     * If the partitioned table has no constituents, there are no partitions and no data files to write, so reading the
-     * destination back may require a {@link ParquetInstructions.Builder#setTableDefinition(TableDefinition) table
-     * definition} in the read instructions.
+     * If the partitioned table has no constituents, there are no partitions and no data files to write. The key-value
+     * layout records the schema only in its data files, so reading such a destination back requires a
+     * {@link ParquetInstructions.Builder#setTableDefinition(TableDefinition) table definition} in the read
+     * instructions, unless {@link ParquetInstructions#generateMetadataFiles()} is set. With metadata files requested,
+     * the write produces {@value ParquetUtils#METADATA_FILE_NAME} and {@value ParquetUtils#COMMON_METADATA_FILE_NAME}
+     * files that carry the schema and no row groups, and a read of the destination infers the table definition from
+     * those files. The metadata files are written only when the destination directory is missing or empty, because a
+     * directory with a {@value ParquetUtils#METADATA_FILE_NAME} file is read through that file alone, and metadata
+     * files with no row groups would hide any data files already in the directory. Otherwise nothing is written, and
+     * the destination directory is not created.
      *
      * @param partitionedTable The partitioned table to write
      * @param destinationDir The path or URI to destination root directory to store partitioned data in nested format.
-     *        Non-existing directories are created as needed.
+     *        Non-existing directories are created when there is data or metadata to write.
      * @param writeInstructions Write instructions for customizations while writing
      */
     public static void writeKeyValuePartitionedTable(
@@ -510,9 +526,10 @@ public class ParquetTools {
                 row++;
             }
         }
-        if (destinations.isEmpty()) {
+        if (destinations.isEmpty() && !writeInstructions.generateMetadataFiles()) {
             // The partitioned table has no constituents (as for a source table with no rows), so there are no
-            // partitions and no data files to write.
+            // partitions and no data files to write. The key-value layout records the schema only in the data files and
+            // the metadata files, so without metadata files there is nothing to write.
             return;
         }
         final MessageType partitioningColumnsSchema;
@@ -538,6 +555,42 @@ public class ParquetTools {
                 dataIndexes.clear();
             }
         }
+    }
+
+    /**
+     * Whether the directory does not exist or holds no entries at any depth. Object stores have no directories, so a
+     * prefix with no objects under the prefix counts as empty.
+     */
+    private static boolean isMissingOrEmptyDirectory(
+            @NotNull final SeekableChannelsProvider channelsProvider,
+            @NotNull final URI directory) {
+        // A listing follows a local directory that is a symbolic link, which a walk does not. A listing of an object
+        // store prefix holds only the objects directly under the prefix, while the data files of a key-value
+        // partitioned table sit under nested partition prefixes, so an empty listing is confirmed with a walk.
+        try {
+            try (final Stream<URI> entries = channelsProvider.list(directory)) {
+                if (entries.findAny().isPresent()) {
+                    return false;
+                }
+            }
+            final String directoryPath = withoutTrailingSeparators(directory.getPath());
+            try (final Stream<URI> entries = channelsProvider.walk(directory)) {
+                // A file system walk starts with the directory itself
+                return entries.allMatch(entry -> withoutTrailingSeparators(entry.getPath()).equals(directoryPath));
+            }
+        } catch (final NoSuchFileException e) {
+            return true;
+        } catch (final IOException e) {
+            throw new UncheckedDeephavenException("Error reading directory " + directory, e);
+        }
+    }
+
+    private static String withoutTrailingSeparators(@NotNull final String path) {
+        int end = path.length();
+        while (end > 0 && path.charAt(end - 1) == URI_SEPARATOR_CHAR) {
+            end--;
+        }
+        return path.substring(0, end);
     }
 
     private static String concatenatePartitions(final List<String> partitions) {
@@ -635,7 +688,6 @@ public class ParquetTools {
             @Nullable final URI metadataRootDir,
             @NotNull final Map<String, Map<ParquetCacheTags, Object>> computedCache) {
         Require.eq(sources.length, "sources.length", destinations.length, "destinations.length");
-        Require.gtZero(destinations.length, "destinations.length");
         if (writeInstructions.getFileLayout().isPresent()) {
             throw new UnsupportedOperationException("File layout is not supported for writing parquet files, use the " +
                     "appropriate API");
@@ -643,19 +695,29 @@ public class ParquetTools {
         if (definition.numColumns() == 0) {
             throw new TableDataException("Cannot write a parquet table with zero columns");
         }
-        // Assuming all destination URIs have the same scheme, and will use the same channels provider instance
+        if (writeInstructions.generateMetadataFiles() && metadataRootDir == null) {
+            throw new IllegalArgumentException("Metadata root directory must be set when writing metadata files");
+        }
+        Require.requirement(destinations.length > 0 || writeInstructions.generateMetadataFiles(),
+                "destinations.length > 0 || writeInstructions.generateMetadataFiles()");
+        // Assuming all destination URIs and the metadata root directory have the same scheme, and will use the same
+        // channels provider instance
+        final URI firstDestination = destinations.length > 0 ? destinations[0] : metadataRootDir;
         final SeekableChannelsProvider channelsProvider =
                 writeInstructions.getSeekableChannelsProviderForWriting()
                         .orElseGet(() -> SeekableChannelsProviderLoader.getInstance()
-                                .load(destinations[0].getScheme(), writeInstructions.getSpecialInstructions()));
+                                .load(firstDestination.getScheme(), writeInstructions.getSpecialInstructions()));
+        if (destinations.length == 0 && !isMissingOrEmptyDirectory(channelsProvider, metadataRootDir)) {
+            // With no destinations, the metadata files carry no row groups. A directory with a _metadata file is read
+            // through that file alone, so metadata files with no row groups would hide any data files already in the
+            // directory, and nothing is written.
+            return;
+        }
 
         final ParquetMetadataFileWriter metadataFileWriter;
         if (writeInstructions.generateMetadataFiles()) {
-            if (metadataRootDir == null) {
-                throw new IllegalArgumentException("Metadata root directory must be set when writing metadata files");
-            }
-            metadataFileWriter =
-                    new ParquetMetadataFileWriterImpl(metadataRootDir, destinations, partitioningColumnsSchema);
+            metadataFileWriter = new ParquetMetadataFileWriterImpl(metadataRootDir, destinations,
+                    partitioningColumnsSchema, definition, writeInstructions);
         } else {
             metadataFileWriter = NullParquetMetadataFileWriter.INSTANCE;
         }
@@ -705,14 +767,17 @@ public class ParquetTools {
                 }
 
                 if (writeInstructions.generateMetadataFiles()) {
-                    final URI metadataDest = metadataRootDir.resolve(METADATA_FILE_NAME);
-                    final CompletableOutputStream metadataOutputStream = channelsProvider.getOutputStream(
-                            writeContext, metadataDest, PARQUET_OUTPUT_BUFFER_SIZE);
-                    outputStreams.add(metadataOutputStream);
+                    // Add the _common_metadata stream first, so completing the output streams in list order completes
+                    // the _common_metadata file first. A failure between the two completions then leaves no _metadata
+                    // file, rather than a _metadata file whose schema lacks the partitioning columns.
                     final URI commonMetadataDest = metadataRootDir.resolve(COMMON_METADATA_FILE_NAME);
                     final CompletableOutputStream commonMetadataOutputStream = channelsProvider.getOutputStream(
                             writeContext, commonMetadataDest, PARQUET_OUTPUT_BUFFER_SIZE);
                     outputStreams.add(commonMetadataOutputStream);
+                    final URI metadataDest = metadataRootDir.resolve(METADATA_FILE_NAME);
+                    final CompletableOutputStream metadataOutputStream = channelsProvider.getOutputStream(
+                            writeContext, metadataDest, PARQUET_OUTPUT_BUFFER_SIZE);
+                    outputStreams.add(metadataOutputStream);
                     metadataFileWriter.writeMetadataFiles(metadataOutputStream, commonMetadataOutputStream);
                 }
 
