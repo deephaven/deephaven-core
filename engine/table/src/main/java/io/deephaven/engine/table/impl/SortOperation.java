@@ -80,9 +80,12 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
             final String sortColumnName = sortColumnNames[ii] = sortSpecIn[ii].column().name();
 
             originalSortColumns[ii] = parent.getColumnSource(sortColumnName);
+            // a comparator orders the column's own values, so only a column in natural order is reinterpreted as the
+            // primitive its values order like (an Instant as a long, a Boolean as a byte)
             // noinspection unchecked
-            sortColumns[ii] =
-                    (ColumnSource<Comparable<?>>) ReinterpretUtils.maybeConvertToPrimitive(originalSortColumns[ii]);
+            sortColumns[ii] = ComparatorSortColumn.hasComparator(sortSpecIn[ii])
+                    ? originalSortColumns[ii]
+                    : (ColumnSource<Comparable<?>>) ReinterpretUtils.maybeConvertToPrimitive(originalSortColumns[ii]);
 
             final Class<?> columnType = sortColumns[ii].getType();
 
