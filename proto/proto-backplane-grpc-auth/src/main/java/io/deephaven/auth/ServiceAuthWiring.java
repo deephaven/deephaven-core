@@ -9,6 +9,7 @@ import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.internal.log.LoggerFactory;
 import io.deephaven.io.logger.Logger;
 import io.deephaven.proto.util.Exceptions;
+import io.deephaven.util.annotations.VisibleForTesting;
 import io.deephaven.util.function.ThrowingRunnable;
 import io.grpc.ForwardingServerCallListener;
 import io.grpc.Metadata;
@@ -22,6 +23,11 @@ import io.grpc.StatusRuntimeException;
 
 /**
  * This class is a marker interface for the generated service auth wiring classes.
+ * <p>
+ * A call that arrives without an {@link AuthContext}, because the client has not authenticated, is refused with
+ * {@link Status#UNAUTHENTICATED} before any authorization hook or the service implementation runs, unless its method's
+ * proto declares {@code allowed_before_authentication}. The hooks of such a method receive a null {@code AuthContext}
+ * for that call.
  */
 public interface ServiceAuthWiring<ServiceImplBase> {
     static void operationNotAllowed() {
@@ -60,15 +66,18 @@ public interface ServiceAuthWiring<ServiceImplBase> {
         private final MethodDescriptor.MethodType methodType;
         private final boolean mustHaveRequest;
         private final String fullMethodName;
+        private final boolean allowedBeforeAuthentication;
 
         public AuthorizingServerCallHandler(
                 final ServerCallHandler<ReqT, RespT> delegate,
                 final ServerMethodDefinition<ReqT, RespT> method,
                 final CallStartedCallback callStartedCallback,
-                final MessageReceivedCallback<ReqT> messageReceivedCallback) {
+                final MessageReceivedCallback<ReqT> messageReceivedCallback,
+                final boolean allowedBeforeAuthentication) {
             this.delegate = delegate;
             this.callStartedCallback = callStartedCallback;
             this.messageReceivedCallback = messageReceivedCallback;
+            this.allowedBeforeAuthentication = allowedBeforeAuthentication;
             methodType = method.getMethodDescriptor().getType();
             mustHaveRequest = methodType.clientSendsOneMessage();
             fullMethodName = method.getMethodDescriptor().getFullMethodName();
@@ -80,10 +89,20 @@ public interface ServiceAuthWiring<ServiceImplBase> {
         }
 
         /**
+         * @return whether the method's proto declares {@code allowed_before_authentication}, so it may be called before
+         *         authentication
+         */
+        @VisibleForTesting
+        boolean isAllowedBeforeAuthentication() {
+            return allowedBeforeAuthentication;
+        }
+
+        /**
          * Wraps another implementation of the method this handler authorizes with the same authorization callbacks.
          * <p>
          * The replacement must have the same full method name and method type as the method this handler was created
-         * for, and must deliver requests of the type the callbacks accept.
+         * for, and must deliver requests of the type the callbacks accept. It keeps whether this handler's method is
+         * allowed before authentication.
          *
          * @param method the replacement method definition
          * @return {@code method}, with its server call handler wrapped in this handler's authorization checks
@@ -100,12 +119,19 @@ public interface ServiceAuthWiring<ServiceImplBase> {
                         + methodType + ") to a " + descriptor.getType() + " method");
             }
             return method.withServerCallHandler(new AuthorizingServerCallHandler<>(
-                    method.getServerCallHandler(), method, callStartedCallback, messageReceivedCallback));
+                    method.getServerCallHandler(), method, callStartedCallback, messageReceivedCallback,
+                    allowedBeforeAuthentication));
         }
 
         @Override
         public ServerCall.Listener<ReqT> startCall(ServerCall<ReqT, RespT> call, Metadata headers) {
             final AuthContext authContext = ExecutionContext.getContext().getAuthContext();
+
+            if (authContext == null && !allowedBeforeAuthentication) {
+                log.debug().append(fullMethodName).append(": request unauthenticated").endl();
+                quietlyCloseCall(call, Status.UNAUTHENTICATED, new Metadata());
+                return new ServerCall.Listener<>() {};
+            }
 
             if (!mustHaveRequest && !validateAuth(call, () -> callStartedCallback.callStarted(authContext))) {
                 return new ServerCall.Listener<>() {};
@@ -189,13 +215,15 @@ public interface ServiceAuthWiring<ServiceImplBase> {
      * @param methodName the method name
      * @param callStartedCallback the callback to invoke when the call starts
      * @param messageReceivedCallback the callback to invoke when a message is received
+     * @param allowedBeforeAuthentication whether the method may be called before authentication
      * @return the wrapped server method definition
      */
     static <ReqT, RespT> ServerMethodDefinition<ReqT, RespT> intercept(
             final ServerServiceDefinition service,
             final String methodName,
             final CallStartedCallback callStartedCallback,
-            final MessageReceivedCallback<ReqT> messageReceivedCallback) {
+            final MessageReceivedCallback<ReqT> messageReceivedCallback,
+            final boolean allowedBeforeAuthentication) {
         final String fullMethodName = service.getServiceDescriptor().getName() + "/" + methodName;
         // noinspection unchecked
         final ServerMethodDefinition<ReqT, RespT> method =
@@ -205,7 +233,7 @@ public interface ServiceAuthWiring<ServiceImplBase> {
         }
         final ServerCallHandler<ReqT, RespT> delegate = method.getServerCallHandler();
         final ServerCallHandler<ReqT, RespT> authServerCallHandler = new AuthorizingServerCallHandler<>(
-                delegate, method, callStartedCallback, messageReceivedCallback);
+                delegate, method, callStartedCallback, messageReceivedCallback, allowedBeforeAuthentication);
         return method.withServerCallHandler(authServerCallHandler);
     }
 }
