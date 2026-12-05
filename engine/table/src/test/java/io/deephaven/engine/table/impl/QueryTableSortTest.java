@@ -502,8 +502,9 @@ public class QueryTableSortTest extends QueryTableTestBase {
     public void testSortColumnLimit() {
         // the widest method of the generated multi-column kernel takes one parameter per sort column
         checkSortColumnLimit(false, 250);
-        // a comparator column adds the comparator context to the comparison methods
-        checkSortColumnLimit(true, 249);
+        // a comparator column adds the comparator context to the comparison methods, and an Object column's galloping
+        // insertion continues its search with two more parameters
+        checkSortColumnLimit(true, 248);
     }
 
     private static void checkSortColumnLimit(final boolean withComparator, final int maximumColumns) {
