@@ -7,11 +7,13 @@ import io.deephaven.api.ColumnName;
 import io.deephaven.api.SortColumn;
 import io.deephaven.api.agg.Aggregation;
 import io.deephaven.api.object.UnionObject;
+import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.context.QueryScope;
 import io.deephaven.engine.rowset.*;
 import io.deephaven.engine.table.ColumnDefinition;
 import io.deephaven.engine.table.ModifiedColumnSet;
 import io.deephaven.engine.table.Table;
+import io.deephaven.engine.table.TableDefinition;
 import io.deephaven.engine.table.TableUpdate;
 import io.deephaven.engine.table.hierarchical.HierarchicalTable;
 import io.deephaven.engine.table.hierarchical.RollupTable;
@@ -31,6 +33,7 @@ import io.deephaven.engine.table.impl.select.InitInputsCountingSelectColumn;
 import io.deephaven.engine.table.impl.select.SelectColumnFactory;
 import io.deephaven.engine.table.impl.select.WhereFilterFactory;
 import io.deephaven.engine.testutil.testcase.RefreshingTableTestCase;
+import io.deephaven.engine.util.ColumnFormatting;
 import io.deephaven.engine.util.TableTools;
 import io.deephaven.test.types.OutOfBandTest;
 import io.deephaven.time.DateTimeUtils;
@@ -929,6 +932,251 @@ public class TestRollupTable extends RefreshingTableTestCase {
         assertTableEquals(hasGroup ? expected : expected.dropColumns("gqty"), snapshot);
 
         freeSnapshotTableChunks(snapshot);
+    }
+
+    @Test
+    public void testAccumulatedNodeOperations() {
+        final Table source = TableTools.newTable(
+                stringCol("Key", "A", "A", "B", "B", "B"),
+                intCol("I", 1, 2, 3, 4, 5));
+        final RollupTable rollup1 = source.rollup(List.of(AggSum("Total=I")), "Key");
+
+        final RollupTable rollup2 = rollup1.withNodeOperations(
+                rollup1.makeNodeOperationsRecorder(RollupTable.NodeType.Aggregated).updateView("Doubled=Total*2"));
+        final RollupTable rollup3 = rollup2.withNodeOperations(
+                rollup2.makeNodeOperationsRecorder(RollupTable.NodeType.Aggregated)
+                        .formatColumns("Doubled = Doubled > 10 ? `RED` : `GREEN`"));
+        final RollupTable rollup4 = rollup3.withNodeOperations(
+                rollup3.makeNodeOperationsRecorder(RollupTable.NodeType.Aggregated)
+                        .formatColumns("Total = Decimal(`0.00`)"));
+
+        assertTrue(rollup4.getNodeDefinition(RollupTable.NodeType.Aggregated).getColumnNameSet().containsAll(List.of(
+                "Doubled",
+                ColumnFormatting.getStyleFormatColumn("Doubled"),
+                ColumnFormatting.getNumberFormatColumn("Total"))));
+
+        // update views are applied before formats, so they cannot read formatting columns
+        Assert.assertThrows(RuntimeException.class,
+                () -> rollup4.makeNodeOperationsRecorder(RollupTable.NodeType.Aggregated).updateView(
+                        "X = " + ColumnFormatting.getStyleFormatColumn("Doubled") + " + 1L"));
+
+        // a recorder that adds a column and then sorts on it still applies to the table it was made from
+        final RollupTable rollup5 = rollup4.withNodeOperations(
+                rollup4.makeNodeOperationsRecorder(RollupTable.NodeType.Aggregated)
+                        .updateView("Tripled=Total*3")
+                        .sortDescending("Tripled"));
+        assertTrue(rollup5.getNodeDefinition(RollupTable.NodeType.Aggregated).getColumnNameSet().contains("Tripled"));
+
+        // a recorder made from a node definition without the update view does not apply to rollup2
+        Assert.assertThrows(IllegalArgumentException.class, () -> rollup2.withNodeOperations(
+                rollup1.makeNodeOperationsRecorder(RollupTable.NodeType.Aggregated)
+                        .formatColumns("Total = Decimal(`0.00`)")));
+        // nor does one made from rollup2 apply to rollup1, which has no node operations yet
+        Assert.assertThrows(IllegalArgumentException.class, () -> rollup1.withNodeOperations(
+                rollup2.makeNodeOperationsRecorder(RollupTable.NodeType.Aggregated).sortDescending("Total")));
+
+        final Table keyTable = newTable(
+                intCol(rollup4.getRowDepthColumn().name(), 0),
+                stringCol("Key", (String) null),
+                byteCol("Action", HierarchicalTable.KEY_TABLE_ACTION_EXPAND_ALL));
+        final HierarchicalTable.SnapshotState ss = rollup5.makeSnapshotState();
+        final Table snapshot =
+                snapshotToTable(rollup5, ss, keyTable, ColumnName.of("Action"), null, RowSetFactory.flat(30));
+        assertEquals(3, snapshot.size());
+        assertTableEquals(snapshot.view("Doubled=Total*2", "Tripled=Total*3"), snapshot.view("Doubled", "Tripled"));
+        // the base level is sorted descending by Tripled
+        assertTableEquals(newTable(stringCol("Key", "B", "A")),
+                snapshot.where(rollup5.getRowDepthColumn().name() + " == 2").view("Key"));
+        assertTableEquals(snapshot.view(ColumnFormatting.getStyleFormatColumn("Doubled")
+                + " = io.deephaven.engine.util.ColorUtil.toLong(Doubled > 10 ? `RED` : `GREEN`)"),
+                snapshot.view(ColumnFormatting.getStyleFormatColumn("Doubled")));
+        freeSnapshotTableChunks(snapshot);
+    }
+
+    @Test
+    public void testAccumulatedNodeOperationCombinations() {
+        // the source has its own formatting column, which constituent nodes have before their update views run
+        final Table source = TableTools.newTable(
+                stringCol("Key", "A", "A", "B", "B", "B"),
+                intCol("I", 1, 2, 3, 4, 5))
+                .formatColumns("I = I > 2 ? `RED` : `GREEN`");
+        final RollupTable rollup1 = source.rollup(List.of(AggSum("Total=I")), true, "Key");
+
+        final RollupTable rollup2 = rollup1.withNodeOperations(
+                rollup1.makeNodeOperationsRecorder(RollupTable.NodeType.Constituent)
+                        .updateView("X = " + ColumnFormatting.getStyleFormatColumn("I") + " + 1L"));
+        assertTrue(rollup2.getNodeDefinition(RollupTable.NodeType.Constituent).getColumnNameSet().contains("X"));
+
+        // two recorders from the same table may both format the same column in one call
+        final RollupTable rollup3 = rollup2.withNodeOperations(
+                rollup2.makeNodeOperationsRecorder(RollupTable.NodeType.Aggregated)
+                        .formatColumns("Total = `RED`"),
+                rollup2.makeNodeOperationsRecorder(RollupTable.NodeType.Aggregated)
+                        .formatColumns("Total = `GREEN`"));
+        assertTrue(rollup3.getNodeDefinition(RollupTable.NodeType.Aggregated).getColumnNameSet()
+                .contains(ColumnFormatting.getStyleFormatColumn("Total")));
+
+        // on a table with existing operations, a recorder may format a column that it adds
+        final RollupTable rollup4 = rollup3.withNodeOperations(
+                rollup3.makeNodeOperationsRecorder(RollupTable.NodeType.Aggregated).sortDescending("Total"));
+        final RollupTable rollup5 = rollup4.withNodeOperations(
+                rollup4.makeNodeOperationsRecorder(RollupTable.NodeType.Aggregated)
+                        .updateView("Doubled = Total * 2")
+                        .formatColumns("Doubled = Doubled > 10 ? `RED` : `GREEN`"));
+        assertTrue(rollup5.getNodeDefinition(RollupTable.NodeType.Aggregated).getColumnNameSet().containsAll(List.of(
+                "Doubled", ColumnFormatting.getStyleFormatColumn("Doubled"))));
+
+        final Table keyTable = newTable(
+                intCol(rollup5.getRowDepthColumn().name(), 0),
+                stringCol("Key", (String) null),
+                byteCol("Action", HierarchicalTable.KEY_TABLE_ACTION_EXPAND_ALL));
+        final HierarchicalTable.SnapshotState ss = rollup5.makeSnapshotState();
+        final Table snapshot =
+                snapshotToTable(rollup5, ss, keyTable, ColumnName.of("Action"), null, RowSetFactory.flat(30));
+        assertEquals(8, snapshot.size());
+        freeSnapshotTableChunks(snapshot);
+    }
+
+    @Test
+    public void testUpdateViewsBuildOnEarlierUpdateViews() {
+        final Table source = TableTools.newTable(
+                stringCol("Key", "A", "A", "B"),
+                intCol("I", 1, 2, 3));
+        final RollupTable rollup1 = source.rollup(List.of(AggSum("Total=I")), "Key");
+        final RollupTable rollup2 = rollup1.withNodeOperations(
+                rollup1.makeNodeOperationsRecorder(RollupTable.NodeType.Aggregated).updateView("X = `abc`"));
+
+        // X is a column of rollup2's aggregated nodes, so the query scope variable X does not apply
+        ExecutionContext.getContext().getQueryScope().putParam("X", new StringBuilder("abcdefg"));
+        final RollupTable rollup3 = rollup2.withNodeOperations(
+                rollup2.makeNodeOperationsRecorder(RollupTable.NodeType.Aggregated).updateView("Y = X.length()"));
+
+        final Table keyTable = newTable(
+                intCol(rollup3.getRowDepthColumn().name(), 0),
+                stringCol("Key", (String) null),
+                byteCol("Action", HierarchicalTable.KEY_TABLE_ACTION_EXPAND_ALL));
+        final HierarchicalTable.SnapshotState ss = rollup3.makeSnapshotState();
+        final Table snapshot =
+                snapshotToTable(rollup3, ss, keyTable, ColumnName.of("Action"), null, RowSetFactory.flat(30));
+        assertTableEquals(newTable(intCol("Y", 3, 3, 3)), snapshot.view("Y"));
+        freeSnapshotTableChunks(snapshot);
+    }
+
+    @Test
+    public void testUpdateViewsRedefineColumns() {
+        final Table source = TableTools.newTable(
+                stringCol("Key", "A", "A", "B"),
+                intCol("I", 1, 2, 3));
+        final RollupTable rollup1 = source.rollup(List.of(AggSum("Total=I")), "Key");
+        // as in updateView, a column may read an earlier column of the same name, and replaces it
+        final RollupTable rollup2 = rollup1.withNodeOperations(
+                rollup1.makeNodeOperationsRecorder(RollupTable.NodeType.Aggregated)
+                        .updateView("X = 1", "X = X + 1", "Z = `abc`", "Z = Z.length() + X"));
+        assertEquals(int.class,
+                rollup2.getNodeDefinition(RollupTable.NodeType.Aggregated).getColumn("Z").getDataType());
+
+        final Table keyTable = newTable(
+                intCol(rollup2.getRowDepthColumn().name(), 0),
+                stringCol("Key", (String) null),
+                byteCol("Action", HierarchicalTable.KEY_TABLE_ACTION_EXPAND_ALL));
+        final HierarchicalTable.SnapshotState ss = rollup2.makeSnapshotState();
+        final Table snapshot =
+                snapshotToTable(rollup2, ss, keyTable, ColumnName.of("Action"), null, RowSetFactory.flat(30));
+        assertTableEquals(newTable(intCol("X", 2, 2, 2), intCol("Z", 5, 5, 5)), snapshot.view("X", "Z"));
+        freeSnapshotTableChunks(snapshot);
+    }
+
+    @Test
+    public void testTranslateUpdateViewsInOrder() {
+        final Table source = TableTools.newTable(
+                stringCol("Key", "A", "A", "B"),
+                intCol("I", 1, 2, 3));
+        final RollupTable rollup1 = source.rollup(List.of(AggSum("Total=I")), true, "Key");
+
+        // each update view and format may read the columns of the update views before it
+        final RollupTable.NodeOperationsRecorder aggregated =
+                rollup1.makeNodeOperationsRecorder(RollupTable.NodeType.Aggregated)
+                        .updateView("X = 1", "X = X + 1", "Y = X * 10")
+                        .formatColumns("Key = Y > 0 ? `RED` : `GREEN`");
+        final RollupTable rollup2 = rollup1.withNodeOperations(
+                aggregated, rollup1.translateAggregatedNodeOperationsForConstituentNodes(aggregated));
+        assertTrue(rollup2.getNodeDefinition(RollupTable.NodeType.Constituent).getColumnNameSet().containsAll(List.of(
+                "X", "Y", ColumnFormatting.getStyleFormatColumn("Key"))));
+
+        final Table keyTable = newTable(
+                intCol(rollup2.getRowDepthColumn().name(), 0),
+                stringCol("Key", (String) null),
+                byteCol("Action", HierarchicalTable.KEY_TABLE_ACTION_EXPAND_ALL));
+        final HierarchicalTable.SnapshotState ss = rollup2.makeSnapshotState();
+        final Table snapshot =
+                snapshotToTable(rollup2, ss, keyTable, ColumnName.of("Action"), null, RowSetFactory.flat(30));
+        assertEquals(6, snapshot.size());
+        // snapshotToTable names the constituent node columns X0 and Y0; each row has either the aggregated node
+        // columns or the constituent node columns
+        assertTableEquals(TableTools.emptyTable(6).update("X = 2", "Y = 20"),
+                snapshot.view("X = isNull(X) ? X0 : X", "Y = isNull(Y) ? Y0 : Y"));
+        assertEquals(3, snapshot.where("!isNull(X0)").size());
+        freeSnapshotTableChunks(snapshot);
+    }
+
+    @Test
+    public void testTranslateUpdateViewsSkipsConstituentColumns() {
+        // J is a constituent node column only
+        final Table source = TableTools.newTable(
+                stringCol("Key", "A", "A", "B"),
+                intCol("I", 1, 2, 3),
+                intCol("J", 4, 5, 6));
+        final RollupTable rollup1 = source.rollup(List.of(AggSum("Total=I")), true, "Key");
+
+        // J is already a constituent node column, so neither definition of J is translated, nor is K, which reads J,
+        // nor the format that reads K
+        final RollupTable.NodeOperationsRecorder aggregated =
+                rollup1.makeNodeOperationsRecorder(RollupTable.NodeType.Aggregated)
+                        .updateView("J = 1", "J = J + 1", "K = J")
+                        .formatColumns("Key = K > 0 ? `RED` : `GREEN`");
+        final RollupTable rollup2 = rollup1.withNodeOperations(
+                aggregated, rollup1.translateAggregatedNodeOperationsForConstituentNodes(aggregated));
+        assertEquals(rollup1.getNodeDefinition(RollupTable.NodeType.Constituent),
+                rollup2.getNodeDefinition(RollupTable.NodeType.Constituent));
+    }
+
+    @Test
+    public void testTranslateUpdateViewsSkipsEveryDefinitionOfAColumn() {
+        final Table source = TableTools.newTable(
+                stringCol("Key", "A", "A", "B"),
+                intCol("I", 1, 2, 3));
+        final RollupTable rollup1 = source.rollup(List.of(AggSum("Total=I")), true, "Key");
+
+        // Total is an aggregated node column only, so the second definition of X is not translated; neither is the
+        // first, nor W, which reads it
+        final RollupTable.NodeOperationsRecorder aggregated =
+                rollup1.makeNodeOperationsRecorder(RollupTable.NodeType.Aggregated)
+                        .updateView("X = 1", "W = X * 10", "X = X + Total", "V = 7");
+        final RollupTable rollup2 = rollup1.withNodeOperations(
+                aggregated, rollup1.translateAggregatedNodeOperationsForConstituentNodes(aggregated));
+        final TableDefinition constituentDefinition = rollup2.getNodeDefinition(RollupTable.NodeType.Constituent);
+        assertFalse(constituentDefinition.getColumnNameSet().contains("X"));
+        assertFalse(constituentDefinition.getColumnNameSet().contains("W"));
+        assertEquals(int.class, constituentDefinition.getColumn("V").getDataType());
+    }
+
+    @Test
+    public void testFormatsRejectCrossRowDependencies() {
+        final Table source = TableTools.newTable(
+                stringCol("Key", "A", "A", "B"),
+                intCol("I", 1, 2, 3));
+        final RollupTable rollup = source.rollup(List.of(AggSum("Total=I")), true, "Key");
+        for (final RollupTable.NodeType nodeType : RollupTable.NodeType.values()) {
+            final String column = nodeType == RollupTable.NodeType.Aggregated ? "Total" : "I";
+            for (final String format : List.of(
+                    column + " = ii > 0 ? `RED` : `GREEN`",
+                    column + " = " + column + "_[i - 1] > 0 ? `RED` : `GREEN`",
+                    column + " = " + column + "_.size() > 1 ? `RED` : `GREEN`")) {
+                final IllegalArgumentException ex = Assert.assertThrows(IllegalArgumentException.class,
+                        () -> rollup.makeNodeOperationsRecorder(nodeType).formatColumns(format));
+                assertTrue(ex.getMessage(), ex.getMessage().contains("cross-row dependencies"));
+            }
+        }
     }
 
     @Test

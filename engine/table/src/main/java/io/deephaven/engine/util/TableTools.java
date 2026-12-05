@@ -740,12 +740,8 @@ public class TableTools {
      * @return an empty Deephaven Table
      */
     public static Table newTable(TableDefinition definition) {
-        Map<String, ColumnSource<?>> columns = new LinkedHashMap<>();
-        for (ColumnDefinition<?> columnDefinition : definition.getColumns()) {
-            columns.put(columnDefinition.getName(), NullValueColumnSource.getInstance(
-                    columnDefinition.getDataType(), columnDefinition.getComponentType()));
-        }
-        return new QueryTable(definition, RowSetFactory.empty().toTracking(), columns) {
+        return new QueryTable(definition, RowSetFactory.empty().toTracking(),
+                NullValueColumnSource.createColumnSourceMap(definition)) {
             {
                 setFlat();
             }

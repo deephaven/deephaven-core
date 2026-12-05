@@ -18,9 +18,11 @@ import io.deephaven.engine.primitive.iterator.CloseableIterator;
 import io.deephaven.engine.rowset.RowSequence;
 import io.deephaven.engine.rowset.RowSequenceFactory;
 import io.deephaven.engine.rowset.RowSet;
+import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeys;
 import io.deephaven.engine.rowset.chunkattributes.RowKeys;
 import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.table.DataIndex;
+import io.deephaven.engine.table.DataIndexOptions;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.WritableColumnSource;
 import io.deephaven.engine.table.impl.sort.MultiColumnMegaMergeKernel;
@@ -54,6 +56,7 @@ import io.deephaven.engine.table.impl.util.hash.NullableLongLongMaps;
 import io.deephaven.util.datastructures.SizeException;
 import io.deephaven.util.mutable.MutableInt;
 import io.deephaven.util.SafeCloseable;
+import io.deephaven.util.SafeCloseableArray;
 import io.deephaven.util.type.ArrayTypeUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -64,6 +67,7 @@ import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.function.IntFunction;
 import java.util.function.LongPredicate;
 import java.util.stream.IntStream;
 
@@ -149,6 +153,22 @@ public class SortHelpers {
         if (size > maximumSize) {
             throw new SizeException("Cannot sort a ticking table", size, maximumSize);
         }
+    }
+
+    /**
+     * The minimum average number of rows per group of a data index, on the leading sort columns or on all of them, for
+     * a sort to use the index. With smaller groups, the generated kernel sorts every column.
+     */
+    @VisibleForTesting
+    static int minimumIndexGroupSize =
+            Configuration.getInstance().getIntegerWithDefault("SortHelpers.minimumIndexGroupSize", 4);
+
+    /**
+     * Whether the groups of a data index with indexSize groups over rowCount rows average at least
+     * {@link #minimumIndexGroupSize} rows, so that the sort uses the index.
+     */
+    static boolean indexGroupsLargeEnough(final long indexSize, final long rowCount) {
+        return indexSize * minimumIndexGroupSize <= rowCount;
     }
 
     interface SortMapping extends LongSizedDataStructure {
@@ -330,11 +350,15 @@ public class SortHelpers {
     }
 
     /**
-     * Resolve (compiling on demand if necessary) the multi-column sort kernel that {@link #getSortedKeys} will use for
+     * Resolve (compiling on demand if necessary) the multi-column sort kernels that {@link #getSortedKeys} will use for
      * these sort columns, so that a later sort on a thread whose ExecutionContext cannot compile — an update graph
-     * thread — finds the kernel already cached. The row-key agnostic columns that getSortedKeys drops are dropped here
-     * too, so the shape prepared is the shape used.
+     * thread — finds the kernels already cached. The row-key agnostic columns that getSortedKeys drops are dropped here
+     * too, so the shape prepared is the shape used. When the sort may use a data index on its first indexedColumns
+     * effective columns, the kernel for the remaining columns, which sorts the rows of each index group, is prepared as
+     * well.
      *
+     * @param indexedColumns the number of leading effective sort columns keyed by the sort's data index, or 0 when the
+     *        sort has no data index
      * @param megaSortOnUpdate whether a later sort may sort {@link #megaSortSize} rows or more, as a blink table's sort
      *        does when an update adds that many rows; the multi-column merge kernel of a mega sort is then compiled too
      */
@@ -343,6 +367,7 @@ public class SortHelpers {
             final ColumnSource<Comparable<?>>[] columnsToSortBy,
             final Comparator[] comparators,
             final boolean[] comparatorsRespectEquality,
+            final int indexedColumns,
             final boolean megaSortOnUpdate) {
         final int[] survivors = effectiveSortColumns(columnsToSortBy, comparatorsRespectEquality);
         if (survivors.length == 0) {
@@ -358,6 +383,12 @@ public class SortHelpers {
             effectiveComparators[dst] = comparators[ii];
         }
         IndirectTimsortKernelFactory.prepareKernel(chunkTypes, effectiveOrder, effectiveComparators);
+        if (indexedColumns > 0) {
+            IndirectTimsortKernelFactory.prepareKernel(
+                    Arrays.copyOfRange(chunkTypes, indexedColumns, survivors.length),
+                    Arrays.copyOfRange(effectiveOrder, indexedColumns, survivors.length),
+                    Arrays.copyOfRange(effectiveComparators, indexedColumns, survivors.length));
+        }
         if (megaSortOnUpdate) {
             MegaMergeKernelFactory.prepareKernel(chunkTypes, effectiveOrder, effectiveComparators);
         }
@@ -446,11 +477,11 @@ public class SortHelpers {
             comparatorsRespectEquality = newComparatorsRespectEquality;
         }
 
-        // Don't use a full index if it is too large.
         if (dataIndex != null
                 && allTrue(comparatorsRespectEquality)
                 && dataIndex.keyColumnNames().size() == columnsToSortBy.length
-                && rowSetToSort.size() > dataIndex.table().size() * 2L) {
+                && indexGroupsLargeEnough(dataIndex.table(DataIndexOptions.USING_PARTIAL_TABLE).size(),
+                        rowSetToSort.size())) {
             return getSortMappingIndexed(order, originalColumnsToSortBy, comparators, comparatorsRespectEquality,
                     dataIndex, rowSetToSort, usePrev);
         }
@@ -927,21 +958,8 @@ public class SortHelpers {
 
         final Table indexTable = dataIndex.table();
         final RowSet indexRowSet = usePrev ? indexTable.getRowSet().prev() : indexTable.getRowSet();
-        // noinspection unchecked
-        final ColumnSource<Comparable<?>>[] originalIndexKeyColumns =
-                (ColumnSource<Comparable<?>>[]) dataIndex.keyColumns(columnSources);
-        // noinspection unchecked
-        final ColumnSource<Comparable<?>>[] indexKeyColumns =
-                (ColumnSource<Comparable<?>>[]) ReinterpretUtils.maybeConvertToPrimitive(originalIndexKeyColumns);
-        final SortMapping indexMapping =
-                getSortedKeys(order, originalIndexKeyColumns, indexKeyColumns, comparators, comparatorsRespectEquality,
-                        null, indexRowSet, usePrev, ALLOW_SYMBOL_TABLE);
-
-        final String rowSetColumnName = dataIndex.rowSetColumnName();
-        final ColumnSource<RowSet> rawRowSetColumn = dataIndex.table().getColumnSource(rowSetColumnName, RowSet.class);
-        final ColumnSource<RowSet> redirectedRowSetColumn = RedirectedColumnSource.alwaysRedirect(
-                indexMapping.makeHistoricalRowRedirection(),
-                usePrev ? rawRowSetColumn.getPrevSource() : rawRowSetColumn);
+        final ColumnSource<RowSet> redirectedRowSetColumn = indexGroupsInSortOrder(order, columnSources, comparators,
+                comparatorsRespectEquality, columnSources.length, dataIndex, indexRowSet, usePrev);
 
         final boolean fitsIntoArray = rowSet.size() < (long) Integer.MAX_VALUE;
         final long elementsPerGroup = rowSet.size() / indexRowSet.size();
@@ -976,6 +994,62 @@ public class SortHelpers {
         }
     }
 
+    /**
+     * Returns the number of leading sort columns that are exactly the key columns of dataIndex, so that each of the
+     * index's groups holds the rows of one combination of their values. Returns 0 when there is no index, when its key
+     * columns are not the leading sort columns, or when a leading column's comparator does not respect equality, since
+     * an index group holds equal values while such a comparator may order unequal values as ties.
+     */
+    private static int indexedColumnCount(
+            final DataIndex dataIndex,
+            final ColumnSource<Comparable<?>>[] originalColumnSources,
+            final boolean[] comparatorsRespectEquality) {
+        if (dataIndex == null) {
+            return 0;
+        }
+        final Map<ColumnSource<?>, String> keyColumnNames = dataIndex.keyColumnNamesByIndexedColumn();
+        final int indexedColumns = keyColumnNames.size();
+        if (indexedColumns > originalColumnSources.length) {
+            return 0;
+        }
+        for (int ci = 0; ci < indexedColumns; ++ci) {
+            if (!comparatorsRespectEquality[ci] || !keyColumnNames.containsKey(originalColumnSources[ci])) {
+                return 0;
+            }
+        }
+        return indexedColumns;
+    }
+
+    /**
+     * Returns the RowSet column of the index table, redirected so that its groups are in the order of the first
+     * indexedColumns sort columns, which are the index's key columns.
+     */
+    private static ColumnSource<RowSet> indexGroupsInSortOrder(
+            final SortingOrder[] order,
+            final ColumnSource<Comparable<?>>[] originalColumnSources,
+            final Comparator[] comparators,
+            final boolean[] comparatorsRespectEquality,
+            final int indexedColumns,
+            final DataIndex dataIndex,
+            final RowSet indexRowSet,
+            final boolean usePrev) {
+        // noinspection unchecked
+        final ColumnSource<Comparable<?>>[] originalIndexKeyColumns = (ColumnSource<Comparable<?>>[]) dataIndex
+                .keyColumns(Arrays.copyOf(originalColumnSources, indexedColumns));
+        // noinspection unchecked
+        final ColumnSource<Comparable<?>>[] indexKeyColumns =
+                (ColumnSource<Comparable<?>>[]) ReinterpretUtils.maybeConvertToPrimitive(originalIndexKeyColumns);
+        final SortMapping indexMapping = getSortedKeys(Arrays.copyOf(order, indexedColumns), originalIndexKeyColumns,
+                indexKeyColumns, Arrays.copyOf(comparators, indexedColumns),
+                Arrays.copyOf(comparatorsRespectEquality, indexedColumns), null, indexRowSet, usePrev,
+                ALLOW_SYMBOL_TABLE);
+
+        final ColumnSource<RowSet> rawRowSetColumn =
+                dataIndex.table().getColumnSource(dataIndex.rowSetColumnName(), RowSet.class);
+        return RedirectedColumnSource.alwaysRedirect(indexMapping.makeHistoricalRowRedirection(),
+                usePrev ? rawRowSetColumn.getPrevSource() : rawRowSetColumn);
+    }
+
     private static SortMapping getSortMappingMulti(
             final SortingOrder[] order,
             final ColumnSource<Comparable<?>>[] originalColumnSources,
@@ -995,7 +1069,26 @@ public class SortHelpers {
         final long[] rowKeysArray = new long[sortSize];
         final WritableLongChunk<RowKeys> rowKeys = WritableLongChunk.writableChunkWrap(rowKeysArray);
 
-        if (QueryTable.USE_INDIRECT_SORT_KERNELS && dataIndex == null) {
+        final boolean firstColumnIndexed = dataIndex != null
+                && comparatorsRespectEquality[0]
+                && dataIndex.keyColumnNames().size() == 1
+                && dataIndex.keyColumnNamesByIndexedColumn().containsKey(originalColumnSources[0]);
+
+        // An index whose groups average fewer than minimumIndexGroupSize rows is not used: getSortedKeys passes over
+        // such an index on all the sort columns, and tryIndexGroupSortMapping declines one on leading columns. The
+        // generated kernel then sorts every column.
+        final int indexedColumns = indexedColumnCount(dataIndex, originalColumnSources, comparatorsRespectEquality);
+        final boolean leadingColumnsIndexed = indexedColumns > 0 && indexedColumns < columnSources.length;
+
+        if (QueryTable.USE_INDIRECT_SORT_KERNELS) {
+            if (leadingColumnsIndexed) {
+                final SortMapping indexedMapping = tryIndexGroupSortMapping(order, originalColumnSources,
+                        columnSources, comparators, comparatorsRespectEquality, indexedColumns, dataIndex, rowSet,
+                        usePrev, sortSize, rowKeysArray);
+                if (indexedMapping != null) {
+                    return indexedMapping;
+                }
+            }
             final SortMapping multiColumnMapping = tryMultiColumnSortMapping(
                     order, columnSources, comparators, rowSet, usePrev, sortSize, rowKeysArray, rowKeys);
             if (multiColumnMapping != null) {
@@ -1008,11 +1101,9 @@ public class SortHelpers {
 
         ColumnSource<Comparable<?>> columnSource = columnSources[0];
 
-        // Can we utilize an existing index on the first column?
-        if (dataIndex != null
-                && comparatorsRespectEquality[0]
-                && dataIndex.keyColumnNames().size() == 1
-                && dataIndex.keyColumnNamesByIndexedColumn().containsKey(originalColumnSources[0])) {
+        // Without a generated kernel, sort one column at a time, grouping the first column by its data index when one
+        // applies.
+        if (firstColumnIndexed) {
             final Table indexTable = dataIndex.table();
             final RowSet indexRowSet = usePrev ? indexTable.getRowSet().prev() : indexTable.getRowSet();
             final ColumnSource<Comparable<?>> originalIndexKeyColumn = indexTable.getColumnSource(
@@ -1142,6 +1233,283 @@ public class SortHelpers {
         indicesToFetch.close();
 
         return new ArraySortMapping(rowKeysArray);
+    }
+
+    /**
+     * Attempt to sort with the groups of a data index on the leading indexedColumns sort columns. The index table is
+     * sorted by those columns, its groups are laid out in that order, and the rows of each group are sorted by the
+     * remaining columns; the indexed columns' values are never read. The remaining columns use the kernel that
+     * {@link IndirectTimsortKernelFactory} provides for them, as a sort without an index would: the remaining columns
+     * are filled once each in row set order, and each group's rows are sorted by their positions in the row set. One
+     * remaining primitive or boolean column, for which the factory provides no kernel, is sorted with a direct kernel
+     * instead: each group's values are filled in row key order and sorted with the group's row keys. Groups are sorted
+     * in parallel when the sort is large enough. Returns null, leaving rowKeysArray unused, when the index's groups are
+     * smaller on average than {@link #minimumIndexGroupSize} rows or no kernel is available for the remaining columns.
+     */
+    @Nullable
+    private static SortMapping tryIndexGroupSortMapping(
+            final SortingOrder[] order,
+            final ColumnSource<Comparable<?>>[] originalColumnSources,
+            final ColumnSource<Comparable<?>>[] columnSources,
+            @NotNull final Comparator[] comparators,
+            @NotNull final boolean[] comparatorsRespectEquality,
+            final int indexedColumns,
+            @NotNull final DataIndex dataIndex,
+            final RowSet rowSet,
+            final boolean usePrev,
+            final int sortSize,
+            final long[] rowKeysArray) {
+        final Table indexTable = dataIndex.table();
+        final RowSet indexRowSet = usePrev ? indexTable.getRowSet().prev() : indexTable.getRowSet();
+        final int groupCount = indexRowSet.intSize();
+        if (!indexGroupsLargeEnough(groupCount, sortSize)) {
+            return null;
+        }
+
+        final int remainingColumns = columnSources.length - indexedColumns;
+        final ChunkType[] remainingChunkTypes = new ChunkType[remainingColumns];
+        final SortingOrder[] remainingOrder = Arrays.copyOfRange(order, indexedColumns, columnSources.length);
+        final Comparator[] remainingComparators = Arrays.copyOfRange(comparators, indexedColumns, columnSources.length);
+        for (int ci = 0; ci < remainingColumns; ++ci) {
+            remainingChunkTypes[ci] = columnSources[indexedColumns + ci].getChunkType();
+        }
+        final IntFunction<MultiColumnSortKernel<Any>> contextFactory;
+        if (IndirectTimsortKernelFactory.hasKernel(remainingChunkTypes, remainingComparators)) {
+            contextFactory = size -> IndirectTimsortKernelFactory.makeContext(remainingChunkTypes, remainingOrder,
+                    remainingComparators, size);
+        } else if (remainingColumns == 1) {
+            contextFactory = null;
+        } else {
+            return null;
+        }
+
+        final ColumnSource<RowSet> redirectedRowSetColumn = indexGroupsInSortOrder(order, originalColumnSources,
+                comparators, comparatorsRespectEquality, indexedColumns, dataIndex, indexRowSet, usePrev);
+
+        // the groups in the order of the indexed columns, and the offset of each group's rows in the result
+        final RowSet[] groups = new RowSet[groupCount];
+        final int[] groupOffsets = new int[groupCount + 1];
+        final MutableInt nextGroup = new MutableInt(0);
+        try (final RowSequence flat = RowSequenceFactory.forRange(0, groupCount - 1);
+                final CloseableIterator<RowSet> groupIterator =
+                        ChunkedColumnIterator.make(redirectedRowSetColumn, flat)) {
+            groupIterator.forEachRemaining((final RowSet group) -> {
+                final int gi = nextGroup.getAndIncrement();
+                // No need to copy(): either static, or never used after the sort
+                groups[gi] = group;
+                groupOffsets[gi + 1] = groupOffsets[gi] + group.intSize();
+            });
+        }
+        Assert.eq(groupOffsets[groupCount], "groupOffsets[groupCount]", sortSize, "sortSize");
+
+        if (contextFactory == null) {
+            final IndexGroupSorter groupSorter = (firstGroup, endGroup, maximumGroupSize) -> sortIndexGroupsDirect(
+                    order[indexedColumns], columnSources[indexedColumns], comparators[indexedColumns], usePrev, groups,
+                    groupOffsets, rowKeysArray, firstGroup, endGroup, maximumGroupSize);
+            final int sortSegments = parallelSortSegments(sortSize);
+            if (sortSegments > 1) {
+                sortIndexGroupsParallel(groupSorter, groups, groupOffsets, rowKeysArray, groupCount, sortSize,
+                        sortSegments);
+            } else {
+                sortIndexGroupRange(groupSorter, groups, groupOffsets, rowKeysArray, 0, groupCount);
+            }
+            return new ArraySortMapping(rowKeysArray);
+        }
+
+        // the row key at each row set position, for mapping sorted positions back to row keys
+        final long[] rowKeysByPosition = new long[sortSize];
+        rowSet.fillRowKeyChunk(WritableLongChunk.writableChunkWrap(rowKeysByPosition));
+
+        // noinspection unchecked
+        final WritableChunk<Values>[] values = new WritableChunk[remainingColumns];
+        try (final SafeCloseableArray<WritableChunk<Values>> ignored = new SafeCloseableArray<>(values)) {
+            for (int ci = 0; ci < remainingColumns; ++ci) {
+                values[ci] = makeAndFillValues(usePrev, rowSet, columnSources[indexedColumns + ci]);
+            }
+            final IndexGroupSorter groupSorter =
+                    (firstGroup, endGroup, maximumGroupSize) -> sortIndexGroups(contextFactory, rowSet,
+                            groups, groupOffsets, rowKeysByPosition, values, rowKeysArray, firstGroup, endGroup,
+                            maximumGroupSize);
+            final int sortSegments = parallelSortSegments(sortSize);
+            if (sortSegments > 1) {
+                sortIndexGroupsParallel(groupSorter, groups, groupOffsets, rowKeysArray, groupCount, sortSize,
+                        sortSegments);
+            } else {
+                sortIndexGroupRange(groupSorter, groups, groupOffsets, rowKeysArray, 0, groupCount);
+            }
+        }
+        return new ArraySortMapping(rowKeysArray);
+    }
+
+    /**
+     * Write the row keys of groups [firstGroup, endGroup) into their ranges of rowKeysArray, each group's rows sorted
+     * by the one remaining sort column. Each group's values are filled in row key order and sorted with a direct kernel
+     * that carries the row keys along. The largest group has maximumGroupSize rows, at least 2.
+     */
+    private static void sortIndexGroupsDirect(
+            final SortingOrder order,
+            final ColumnSource<Comparable<?>> columnSource,
+            final Comparator comparator,
+            final boolean usePrev,
+            final RowSet[] groups,
+            final int[] groupOffsets,
+            final long[] rowKeysArray,
+            final int firstGroup,
+            final int endGroup,
+            final int maximumGroupSize) {
+        try (final LongSortKernel<Values, RowKeys> sortContext =
+                getSortContext(columnSource, order, maximumGroupSize, comparator, false);
+                final ColumnSource.FillContext fillContext = columnSource.makeFillContext(maximumGroupSize);
+                final WritableChunk<Values> values = columnSource.getChunkType().makeWritableChunk(maximumGroupSize);
+                final ResettableWritableLongChunk<RowKeys> groupKeys =
+                        ResettableWritableLongChunk.makeResettableChunk()) {
+            for (int gi = firstGroup; gi < endGroup; ++gi) {
+                final int offset = groupOffsets[gi];
+                final int length = groupOffsets[gi + 1] - offset;
+                groups[gi].fillRowKeyChunk(groupKeys.resetFromTypedArray(rowKeysArray, offset, length));
+                if (length == 1) {
+                    continue;
+                }
+                if (usePrev) {
+                    columnSource.fillPrevChunk(fillContext, values, groups[gi]);
+                } else {
+                    columnSource.fillChunk(fillContext, values, groups[gi]);
+                }
+                sortContext.sort(groupKeys, values);
+            }
+        }
+    }
+
+    /**
+     * Sorts the index groups [firstGroup, endGroup), which no other sorter shares. The largest group has
+     * maximumGroupSize rows, at least 2.
+     */
+    private interface IndexGroupSorter {
+        void sortGroups(int firstGroup, int endGroup, int maximumGroupSize);
+    }
+
+    /**
+     * Write the row keys of groups [firstGroup, endGroup) into their ranges of rowKeysArray in sorted order. A range in
+     * which every group has one row is written directly; any other range is sorted by groupSorter.
+     */
+    private static void sortIndexGroupRange(
+            final IndexGroupSorter groupSorter,
+            final RowSet[] groups,
+            final int[] groupOffsets,
+            final long[] rowKeysArray,
+            final int firstGroup,
+            final int endGroup) {
+        int maximumGroupSize = 0;
+        for (int gi = firstGroup; gi < endGroup; ++gi) {
+            maximumGroupSize = Math.max(maximumGroupSize, groupOffsets[gi + 1] - groupOffsets[gi]);
+        }
+        if (maximumGroupSize <= 1) {
+            for (int gi = firstGroup; gi < endGroup; ++gi) {
+                rowKeysArray[groupOffsets[gi]] = groups[gi].firstRowKey();
+            }
+            return;
+        }
+        groupSorter.sortGroups(firstGroup, endGroup, maximumGroupSize);
+    }
+
+    /**
+     * Write the row keys of groups [firstGroup, endGroup) into their ranges of rowKeysArray, each group's rows sorted
+     * by the remaining sort columns, whose values are in row set order. The largest group has maximumGroupSize rows, at
+     * least 2.
+     */
+    private static void sortIndexGroups(
+            final IntFunction<MultiColumnSortKernel<Any>> contextFactory,
+            final RowSet rowSet,
+            final RowSet[] groups,
+            final int[] groupOffsets,
+            final long[] rowKeysByPosition,
+            final WritableChunk<Values>[] values,
+            final long[] rowKeysArray,
+            final int firstGroup,
+            final int endGroup,
+            final int maximumGroupSize) {
+        try (final MultiColumnSortKernel<Any> sortContext = contextFactory.apply(maximumGroupSize);
+                final ResettableWritableLongChunk<OrderedRowKeys> groupKeys =
+                        ResettableWritableLongChunk.makeResettableChunk();
+                final WritableLongChunk<OrderedRowKeys> groupPositions =
+                        WritableLongChunk.makeWritableChunk(maximumGroupSize);
+                final WritableIntChunk<ChunkPositions> positions =
+                        WritableIntChunk.makeWritableChunk(maximumGroupSize)) {
+            for (int gi = firstGroup; gi < endGroup; ++gi) {
+                final int offset = groupOffsets[gi];
+                final int length = groupOffsets[gi + 1] - offset;
+                groups[gi].fillRowKeyChunk(groupKeys.resetFromTypedArray(rowKeysArray, offset, length));
+                if (length == 1) {
+                    continue;
+                }
+                rowSet.invert(groupKeys, groupPositions);
+                positions.setSize(length);
+                for (int ii = 0; ii < length; ++ii) {
+                    positions.set(ii, (int) groupPositions.get(ii));
+                }
+                sortContext.sortPositions(positions, values, 0, length);
+                for (int ii = 0; ii < length; ++ii) {
+                    rowKeysArray[offset + ii] = rowKeysByPosition[positions.get(ii)];
+                }
+            }
+        }
+    }
+
+    /**
+     * Sort the index groups in parallel tasks, each over a contiguous range of groups holding about the same number of
+     * rows. Blocks until every task is complete.
+     */
+    private static void sortIndexGroupsParallel(
+            final IndexGroupSorter groupSorter,
+            final RowSet[] groups,
+            final int[] groupOffsets,
+            final long[] rowKeysArray,
+            final int groupCount,
+            final int sortSize,
+            final int requestedTasks) {
+        // task tt sorts the groups that start in rows [tt * sortSize / tasks, (tt + 1) * sortSize / tasks)
+        final int[] taskFirstGroups = new int[requestedTasks + 1];
+        for (int tt = 1; tt < requestedTasks; ++tt) {
+            final int firstRow = (int) ((long) tt * sortSize / requestedTasks);
+            final int found = Arrays.binarySearch(groupOffsets, 0, groupCount, firstRow);
+            taskFirstGroups[tt] = Math.max(taskFirstGroups[tt - 1], found >= 0 ? found : -found - 1);
+        }
+        taskFirstGroups[requestedTasks] = groupCount;
+
+        // must be an operation initializer scheduler, not the update graph's: we block on the future; see
+        // ParallelTimsort.sortTree
+        final JobScheduler jobScheduler = new OperationInitializerJobScheduler();
+        final CompletableFuture<Void> waitForSort = new CompletableFuture<>();
+        // an Error starting the iteration is rethrown once the tasks already started have finished with the chunks
+        Error startError = null;
+        try {
+            jobScheduler.iterateParallel(
+                    ExecutionContext.getContext(),
+                    logOutput -> logOutput.append("SortHelpers.sortIndexGroupsParallel"),
+                    JobScheduler.DEFAULT_CONTEXT_FACTORY,
+                    0, requestedTasks,
+                    (context, task, nestedErrorConsumer) -> sortIndexGroupRange(groupSorter, groups, groupOffsets,
+                            rowKeysArray, taskFirstGroups[task], taskFirstGroups[task + 1]),
+                    () -> waitForSort.complete(null),
+                    () -> {
+                    },
+                    waitForSort::completeExceptionally);
+        } catch (final Error e) {
+            startError = e;
+            waitForSort.completeExceptionally(e);
+        }
+        try {
+            jobScheduler.awaitCompletion(waitForSort);
+        } catch (final InterruptedException e) {
+            throw new CancellationException("Interrupted while sorting index groups in parallel");
+        } catch (final ExecutionException e) {
+            if (startError != null) {
+                throw startError;
+            }
+            throw new UncheckedDeephavenException("Exception while sorting index groups in parallel", e.getCause());
+        } finally {
+            accumulateSchedulerPerformance(jobScheduler);
+        }
     }
 
     /**

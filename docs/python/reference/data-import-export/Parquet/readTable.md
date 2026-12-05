@@ -13,7 +13,7 @@ read(
     is_legacy_parquet: bool = False,
     is_refreshing: bool = False,
     file_layout: ParquetFileLayout | None = None,
-    table_definition: dict[str, DType] | list[Column] | None = None,
+    table_definition: TableDefinitionLike | None = None,
     special_instructions: s3.S3Instructions | None = None
 ) -> Table
 ```
@@ -46,9 +46,9 @@ Whether or not the Parquet data represents a refreshing source.
 The Parquet file layout. The default is `None`, which infers the layout.
 
 </Param>
-<Param name="table_definition" type="dict[str, DType] | list[Column] | None" optional>
+<Param name="table_definition" type="TableDefinitionLike | None" optional>
 
-The table definition. The default is `None`, which infers the table definition from the Parquet file(s).
+The table definition, as a [`TableDefinitionLike`](../../table-operations/create/TableDefinitionLike.md). The default is `None`, which infers the table definition from the Parquet file(s).
 
 </Param>
 <Param name="special_instructions" type="s3.S3Instructions | None" optional>
@@ -193,19 +193,21 @@ shutil.copyfile("/data/grades/part1.parquet", "/data/grades/part3.parquet")
 
 ### Read from a nonlocal filesystem
 
-Deephaven currently supports reading Parquet files from your local filesystem and [S3 storage](https://aws.amazon.com/s3/). The following code block uses special instructions to read a public Parquet dataset from an S3 bucket.
+Deephaven currently supports reading Parquet files from your local filesystem and [S3 storage](https://aws.amazon.com/s3/). The following code block uses special instructions to read a Parquet file from an S3-compatible bucket.
 
-```python docker-config=rustfs order=drivestats
+```python docker-config=rustfs order=grades_s3
 from deephaven import parquet
 from deephaven.experimental import s3
 from datetime import timedelta
 
-drivestats = parquet.read(
-    "s3://drivestats-parquet/drivestats/year=2023/month=02/2023-02-1.parquet",
+grades_s3 = parquet.read(
+    "s3://example-bucket/grades/grades.parquet",
     special_instructions=s3.S3Instructions(
-        region_name="us-west-004",
-        credentials=s3.Credentials.anonymous(),
-        endpoint_override="https://s3.us-west-004.backblazeb2.com",
+        region_name="us-east-1",
+        credentials=s3.Credentials.basic(
+            access_key_id="example_username", secret_access_key="example_password"
+        ),
+        endpoint_override="http://rustfs.example.com:9000",
         read_ahead_count=8,
         fragment_size=65536,
         read_timeout=timedelta(seconds=10),
@@ -236,5 +238,6 @@ Additionally, the `S3.maxFragmentSize` [configuration property](../../../how-to-
 - [Export Parquet files](../../../how-to-guides/data-import-export/parquet-export.md)
 - [`write_table`](./writeTable.md)
 - [Docker bind mounts](../../../conceptual/docker-data-volumes.md)
+- [`TableDefinitionLike`](../../table-operations/create/TableDefinitionLike.md)
 - [Javadoc](https://docs.deephaven.io/core/javadoc/io/deephaven/parquet/table/ParquetTools.html#readTable(java.lang.String))
 - [Pydoc](https://docs.deephaven.io/core/pydoc/code/deephaven.parquet.html#deephaven.parquet.read)

@@ -64,7 +64,8 @@ def produce(
             This should be the result of calling one of the functions simple_spec(), avro_spec() or json_spec() in this
             module, or the constant KeyValueSpec.IGNORE
         value_spec (KeyValueSpec): specifies how to map table column(s) to the Value field in produced Kafka messages.
-            This should be the result of calling one of the functions simple_spec(), avro_spec() or json_spec() in this,
+            This should be the result of calling one of the functions simple_spec(), avro_spec() or json_spec() in this
+            module,
             or the constant KeyValueSpec.IGNORE
         last_by_key_columns (bool): whether to publish only the last record for each unique key, Ignored if key_spec is
             KeyValueSpec.IGNORE. Otherwise, if last_by_key_columns is true this method will internally perform a last_by
@@ -72,15 +73,15 @@ def produce(
         publish_initial (bool): whether the initial data in table should be published. When False, table.is_refreshing
             must be True. By default, is True.
         partition (int | None): the default partition, None by default. See partition_col for partition behavior.
-        topic_col (str | None): the topic column, None by default. When set, uses the the given string column from
+        topic_col (str | None): the topic column, None by default. When set, uses the given string column from
             table as the first source for setting the Kafka record topic. When None, or if the column value is null, topic
             will be used.
-        partition_col (str | None): the partition column, None by default. When set, uses the the given int column
+        partition_col (str | None): the partition column, None by default. When set, uses the given int column
             from table as the first source for setting the Kafka record partition. When None, or if the column value is null,
             partition will be used if present. If a valid partition number is specified, that partition will be used
             when sending the record. Otherwise, Kafka will choose a partition using a hash of the key if the key is present;
             otherwise the Kafka producer's default partitioner chooses the partition.
-        timestamp_col (str | None): the timestamp column, None by default. When set, uses the the given timestamp
+        timestamp_col (str | None): the timestamp column, None by default. When set, uses the given timestamp
             column from table as the first source for setting the Kafka record timestamp. When None, or if the column value
             is null, the producer will stamp the record with its current time. The timestamp eventually used by Kafka
             depends on the timestamp type configured for the topic. If the topic is configured to use CreateTime, the
@@ -235,7 +236,7 @@ def json_spec(
         nested_delim (str | None): if nested JSON fields are desired, the field separator that is used for the field names
             parameter, or None for no nesting (default). For instance, if a particular column should be mapped
             to JSON field X nested inside field Y, the corresponding field name value for the column key
-            in the mapping dict can be the string "X.Y", in which case the value for nested_delim should be "."
+            in the mapping dict can be the string "Y__X", in which case the value for nested_delim should be "__"
         output_nulls (bool): when False (default), do not output a field for null column values
         timestamp_field (str | None): the name of an extra timestamp field to be included in the produced Kafka message body,
             it is used mostly for debugging slowdowns,  default is None.
