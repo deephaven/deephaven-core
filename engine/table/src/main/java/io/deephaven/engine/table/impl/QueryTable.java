@@ -1546,6 +1546,14 @@ public class QueryTable extends BaseTable<QueryTable> {
                         return (QueryTable) ShiftedColumnsFactory.where(this, Arrays.asList(extractedFilters));
                     }
 
+                    // validate after the shifted-column rewrite, which makes constant array offsets safe and returns
+                    // here with the rewritten filters
+                    if (isRefreshing()) {
+                        for (final WhereFilter filter : extractedFilters) {
+                            filter.validateSafeForRefresh(this);
+                        }
+                    }
+
                     return memoizeResult(MemoizedOperationKey.filter(extractedFilters), () -> {
                         try (final SafeCloseable ignored = WhereFilter.beginOperations(this, extractedFilters)) {
                             // Identify which data indexes we might use during this operation and create a map
