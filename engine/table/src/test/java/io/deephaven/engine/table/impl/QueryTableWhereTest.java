@@ -4054,4 +4054,52 @@ public abstract class QueryTableWhereTest {
         assertEquals("beginOperation failed", failure.getMessage());
         assertEquals(1, closed.get());
     }
+
+    /** A refreshing table that is neither append-only nor marked as a test source, so refresh validation applies. */
+    private static QueryTable unsafeForPositionalFormulas(final QueryTable source) {
+        return (QueryTable) source.withoutAttributes(List.of(BaseTable.TEST_SOURCE_TABLE_ATTRIBUTE));
+    }
+
+    @Test
+    public void testWhereRejectsFormulasUnsafeToRefresh() {
+        final QueryTable source = unsafeForPositionalFormulas(testRefreshingTable(i(10, 20, 30).toTracking(),
+                intCol("X", 2, 1, 0)));
+
+        final IllegalArgumentException updateFailure =
+                assertThrows(IllegalArgumentException.class, () -> source.update("Even = ii % 2 == 0"));
+        assertTrue(updateFailure.getMessage(), updateFailure.getMessage().contains("is not safe to refresh"));
+
+        final List<String> accepted = new ArrayList<>();
+        // abs() hides the constant offset from the shifted-column rewrite, so the last is a plain column array access
+        for (final String filter : List.of("ii % 2 == 0", "i % 2 == 0", "k % 2 == 0", "X_[ii] == X",
+                "abs(X_[i-1]) == X + 1")) {
+            try {
+                source.where(filter);
+                accepted.add(filter);
+            } catch (final IllegalArgumentException e) {
+                assertTrue(filter + ": " + e.getMessage(), e.getMessage().contains("is not safe to refresh"));
+            }
+        }
+        assertEquals("where must reject the filters that update rejects as unsafe to refresh", List.of(), accepted);
+    }
+
+    @Test
+    public void testWhereAcceptsConstantArrayOffsetOnRefreshingTable() {
+        // the shifted-column rewrite keeps X_[i-1] correct as rows move, so update and where both accept it
+        final QueryTable source = testRefreshingTable(i(10, 20, 30).toTracking(), intCol("X", 2, 1, 0));
+        final Table result = unsafeForPositionalFormulas(source).where("X_[i-1] == X + 1");
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        int nextX = 3;
+        for (long key = 5; key > 0; --key, ++nextX) {
+            final long addedKey = key;
+            final int addedX = nextX;
+            updateGraph.runWithinUnitTestCycle(() -> {
+                addToTable(source, i(addedKey), intCol("X", addedX));
+                source.notifyListeners(i(addedKey), i(), i());
+            });
+            // every row but the top one has the row above it at X + 1
+            assertEquals("after prepending X=" + addedX, source.size() - 1, result.size());
+        }
+    }
 }
