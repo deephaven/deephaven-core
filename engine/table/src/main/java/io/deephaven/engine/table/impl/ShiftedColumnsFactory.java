@@ -140,7 +140,7 @@ public class ShiftedColumnsFactory extends VoidVisitorAdapter<ShiftedColumnsFact
      * @return result table of expected where operation
      */
     public static Table where(
-            @NotNull Table source,
+            @NotNull QueryTable source,
             @NotNull List<WhereFilter> filters) {
         String nuggetName = "shiftedWhere(" +
                 filters.stream().map(Object::toString).collect(Collectors.joining(", ")) +
@@ -154,8 +154,22 @@ public class ShiftedColumnsFactory extends VoidVisitorAdapter<ShiftedColumnsFact
                     .map(ShiftedColumnDefinition::getResultColumnName)
                     .toArray(String[]::new);
 
-            return ShiftedColumnOperation
-                    .addShiftedColumns(source, shifted)
+            final QueryTable withShifts = (QueryTable) ShiftedColumnOperation.addShiftedColumns(source, shifted);
+            if (source.isRefreshing()) {
+                // The filters are validated as safe to refresh against withShifts, so give it the attributes update
+                // gives its shifted intermediate. A positive offset reads a later row, so an append modifies it.
+                if (source.isAppendOnly() && shifted.stream().noneMatch(s -> s.getShiftAmount() > 0)) {
+                    withShifts.setAttribute(Table.APPEND_ONLY_TABLE_ATTRIBUTE, true);
+                }
+                if (source.hasAttribute(Table.TEST_SOURCE_TABLE_ATTRIBUTE)) {
+                    withShifts.setAttribute(Table.TEST_SOURCE_TABLE_ATTRIBUTE, true);
+                }
+                if (source.isBlink()) {
+                    withShifts.setAttribute(Table.BLINK_TABLE_ATTRIBUTE, true);
+                }
+            }
+
+            return withShifts
                     .where(TransformToFinalFormula.of(aggFilter))
                     .dropColumns(columnsToDrop);
         });

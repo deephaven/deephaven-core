@@ -4085,7 +4085,7 @@ public abstract class QueryTableWhereTest {
 
     @Test
     public void testWhereAcceptsConstantArrayOffsetOnRefreshingTable() {
-        // the shifted-column rewrite keeps X_[i-1] correct as rows move, so update and where both accept it
+        // the shifted-column rewrite keeps X_[i-1] correct as rows move, so where accepts it
         final QueryTable source = testRefreshingTable(i(10, 20, 30).toTracking(), intCol("X", 2, 1, 0));
         final Table result = unsafeForPositionalFormulas(source).where("X_[i-1] == X + 1");
 

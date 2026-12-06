@@ -1546,8 +1546,8 @@ public class QueryTable extends BaseTable<QueryTable> {
                         return (QueryTable) ShiftedColumnsFactory.where(this, Arrays.asList(extractedFilters));
                     }
 
-                    // validate after the shifted-column rewrite, which makes constant array offsets safe and returns
-                    // here with the rewritten filters
+                    // validate after the shifted-column branch: it rewrites constant array offsets into shifted
+                    // columns, which are safe, and filters its intermediate table, where this check runs instead
                     if (isRefreshing()) {
                         for (final WhereFilter filter : extractedFilters) {
                             filter.validateSafeForRefresh(this);
