@@ -15,6 +15,7 @@ import io.deephaven.engine.table.impl.lang.QueryLanguageParser.QueryLanguagePars
 import io.deephaven.engine.testutil.ControlledUpdateGraph;
 import io.deephaven.engine.util.PropertySaver;
 import io.deephaven.engine.util.PyCallableWrapper;
+import io.deephaven.engine.util.TableTools;
 import io.deephaven.util.QueryConstants;
 import io.deephaven.util.SafeCloseable;
 import io.deephaven.util.type.TypeUtils;
@@ -2245,6 +2246,55 @@ public class TestQueryLanguageParser {
         expression = "myIntObj>2";
         resultExpression = "greater(myIntObj.intValue(), 2)";
         check(expression, resultExpression, boolean.class, new String[] {"myIntObj"});
+    }
+
+    @Test
+    public void testNegateBoxed() throws Exception {
+        String expression = "-myIntObj";
+        String resultExpression = "negate(myIntObj.intValue())";
+        check(expression, resultExpression, int.class, new String[] {"myIntObj"});
+
+        expression = "-myLongObj";
+        resultExpression = "negate(myLongObj.longValue())";
+        check(expression, resultExpression, long.class, new String[] {"myLongObj"});
+
+        expression = "-myDoubleObj";
+        resultExpression = "negate(myDoubleObj.doubleValue())";
+        check(expression, resultExpression, double.class, new String[] {"myDoubleObj"});
+
+        expression = "-(myIntObj)";
+        resultExpression = "negate((myIntObj).intValue())";
+        check(expression, resultExpression, int.class, new String[] {"myIntObj"});
+
+        expression = "-(Integer) myInt";
+        resultExpression = "negate(((Integer) myInt).intValue())";
+        check(expression, resultExpression, int.class, new String[] {"myInt"});
+    }
+
+    @Test
+    public void testNegateBoxedQueryScopeParam() {
+        final QueryScope scope = new StandaloneQueryScope();
+        scope.putParam("pi", 7);
+        scope.putParam("pl", 7L);
+        scope.putParam("pd", 7.5);
+        try (SafeCloseable ignored = TestExecutionContext.createForUnitTests().withQueryScope(scope).open()) {
+            final Table result = TableTools.emptyTable(1).update("RI = -pi", "RL = -pl", "RD = -pd", "RP = -(pi)");
+            assertEquals(-7, result.getColumnSource("RI", int.class).getInt(0));
+            assertEquals(-7L, result.getColumnSource("RL", long.class).getLong(0));
+            assertEquals(-7.5, result.getColumnSource("RD", double.class).getDouble(0), 0.0);
+            assertEquals(-7, result.getColumnSource("RP", int.class).getInt(0));
+        }
+    }
+
+    @Test
+    public void testUnboxBoxingCastArgument() throws Exception {
+        String expression = "(Integer) myInt + 1";
+        String resultExpression = "plus(((Integer) myInt).intValue(), 1)";
+        check(expression, resultExpression, int.class, new String[] {"myInt"});
+
+        expression = "Math.abs((Integer) 7)";
+        resultExpression = "Math.abs(((Integer) 7).intValue())";
+        check(expression, resultExpression, int.class, new String[] {});
     }
 
     @Test
