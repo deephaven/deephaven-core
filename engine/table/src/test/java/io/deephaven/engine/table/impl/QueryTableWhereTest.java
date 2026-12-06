@@ -4102,4 +4102,26 @@ public abstract class QueryTableWhereTest {
             assertEquals("after prepending X=" + addedX, source.size() - 1, result.size());
         }
     }
+
+    @Test
+    public void testWhereMixingConstantArrayOffsetAndIiAcceptedWhereSafe() {
+        final QueryTable source = unsafeForPositionalFormulas(testRefreshingTable(i(0, 1, 2).toTracking(),
+                intCol("X", 0, 1, 2)));
+        final Map<String, Table> safeSources = Map.of(
+                "append-only", source.assertAppendOnly(),
+                "blink", source.assertBlink());
+
+        final List<String> rejected = new ArrayList<>();
+        safeSources.forEach((kind, safe) -> {
+            // update accepts the same expressions as separate columns
+            safe.update("A = X_[i-1]", "B = ii % 2 == 0");
+            try {
+                safe.where("X_[i-1] == X - 1", "ii % 2 == 0");
+            } catch (final IllegalArgumentException e) {
+                rejected.add(kind + ": " + e.getMessage());
+            }
+        });
+        assertEquals("where must accept a shifted filter beside ii on a source where ii is safe", List.of(),
+                rejected);
+    }
 }
