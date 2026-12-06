@@ -14,7 +14,7 @@ import java.io.IOException;
  * Entries are logged for each snapshot request, such as an Arrow Flight {@code DoGet}, as the server writes the
  * response. A snapshot of a refreshing table is written as one message and produces one entry. A snapshot of a static
  * table is written in parts and produces one entry per part, each with the same {@code tableId} and
- * {@code requestTimeEpochNanos}; a snapshot of an empty static table produces no entry.
+ * {@code requestTimeEpochNanos}; a request for all of an empty static table, with no viewport, produces no entry.
  * <p>
  * All durations are nanoseconds and {@code bytesWritten} is a count of bytes, matching {@code UpdatePerformanceLog} and
  * the rest of the engine's performance streams. The in-memory table publishes these same values unscaled, so it and
