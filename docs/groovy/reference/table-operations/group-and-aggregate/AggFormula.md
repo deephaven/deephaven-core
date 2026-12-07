@@ -2,12 +2,16 @@
 title: AggFormula
 ---
 
-`AggFormula` returns an aggregator that computes a user-defined formula aggregation across specified columns. This allows you to apply custom formulas to groups of rows, leveraging built-in, mathematical, or user-defined functions.
+`AggFormula` returns an aggregation that applies a user-defined formula to each [aggregation group](../../../conceptual/aggregations.md#what-is-an-aggregation). Pass the aggregation to [`aggBy`](./aggBy.md), which groups the rows that share the same values in the key columns you pass to it. When you pass no key columns, the whole table is one group. The preferred forms take either a formula that names its output column, such as `"Out = min(X)"`, or an output column name and an expression, such as `"Out", "min(X)"`. The form that takes `paramToken` and `columnNames` is deprecated.
+
+> [!NOTE]
+> Formula aggregations are not supported on [blink tables](../../../conceptual/table-types.md#specialization-3-blink). To aggregate a blink table's full history, convert it with [`blinkToAppendOnly`](../create/blink-to-append-only.md) first.
 
 ## Syntax
 
-```
+```syntax
 AggFormula(formula)
+AggFormula(columnName, expression)
 AggFormula(formula, paramToken, columnNames...)
 ```
 
@@ -16,45 +20,61 @@ AggFormula(formula, paramToken, columnNames...)
 <ParamTable>
 <Param name="formula" type="String">
 
-The user-defined formula to apply to each group. This formula can contain:
+The user-defined [formula](../../../how-to-guides/formulas.md) to apply to each group. The [formula](../../../how-to-guides/formulas.md) can contain any combination of:
 
-- Built-in functions such as `min`, `max`, etc.
-- Mathematical operations such as `*`, `+`, `/`, etc.
-- [Groovy closures in queries](../../../how-to-guides/groovy-closures.md)
+- [Built-in functions](../../../how-to-guides/built-in-functions.md) such as `min` and `max`.
+- Arithmetic operators such as `*`, `+`, and `/`.
+- User-defined [Groovy closures](../../../how-to-guides/groovy-closures.md).
 
-The formula is typically specified as `OutputColumn = Expression` (when `paramToken` is `null`). The formula is applied to any column or literal value present in the formula. For example, `Out = KeyColumn * max(ValueColumn)`, produces an output column with the name `Out` and uses `KeyColumn` and `ValueColumn` as inputs.
+In the `AggFormula(formula)` form, the formula must name its output column in the form `OutputColumn = Expression`. For example, `Out = KeyColumn * max(ValueColumn)` produces an output column named `Out` by multiplying the group's key by the maximum of its `ValueColumn` values. The expression can use any column or literal value:
 
-If `paramToken` is not `null`, the formula can only be applied to one column at a time, and it is applied to the specified `paramToken`. In this case, the formula does not supply an output column, but rather it is derived from the `columnNames` parameter. The use of `paramToken` is deprecated.
+- A key column, one of the columns that [`aggBy`](./aggBy.md) or [`rollup`](../create/rollup.md) groups by, holds the group's single key value.
+- Every other input column holds the group's values as an [array](../../../how-to-guides/work-with-arrays.md).
 
-Key column(s) can be used as input to the formula. When this happens, key values are treated as scalars.
+In the deprecated `AggFormula(formula, paramToken, columnNames...)` form, the formula uses `paramToken` in place of a column name and does not name an output column. Instead, `columnNames` supplies the input and output columns. Each evaluation of the formula can read only the one input column that `paramToken` stands for.
+
+</Param>
+<Param name="columnName" type="String">
+
+The name of the output column. Used with `expression` in the `AggFormula(columnName, expression)` form.
+
+</Param>
+<Param name="expression" type="String">
+
+The expression that computes the output column, such as `min(X) + max(Y)`. It follows the same rules as the right-hand side of `formula`.
 
 </Param>
 <Param name="paramToken" type="String">
 
-The parameter name within the formula. If `paramToken` is `each`, then `formula` must contain `each`. For example, `max(each)`, `min(each)`, etc. Use of this parameter is deprecated. A non-null value is not permitted in [rollups](../create/rollup.md).
+The token in `formula` that stands for each input column. For example, with `paramToken` set to `"each"`, the formula `max(each)` computes the maximum of each column in `columnNames`. Use of this parameter is deprecated. The `paramToken` form is not supported in [rollups](../create/rollup.md).
 
 </Param>
 <Param name="columnNames" type="String...">
 
-The source column(s) for the calculations. The source column names are only used when `paramToken` is not `null`, and are thus similarly deprecated.
+The source column(s) for the calculations. Used only in the deprecated `paramToken` form.
 
-- `"X"` applies the formula to each value in the `X` column for each group.
-- `"Y = X"` applies the formula to each value in the `X` column for each group and renames it to `Y`.
-- `"X, A = B"` applies the formula to each value in the `X` column for each group and the formula to each value in the `B` column while renaming it to `A`.
+- `"X"` binds the formula parameter to each group's values in column `X`, and writes the result to column `X`.
+- `"Y = X"` binds the formula parameter to each group's values in column `X`, and writes the result to column `Y`.
+- `"X", "A = B"` binds the formula parameter to each group's values in columns `X` and `B`, and writes the results to columns `X` and `A`.
+
+Two aggregations that both list `"X"` without a rename produce two output columns named `X`, which results in an error.
 
 </Param>
 </ParamTable>
 
-> [!CAUTION]
-> If an aggregation does not rename the resulting column, the aggregation column will appear in the output table, not the input column. If multiple aggregations on the same column do not rename the resulting columns, an error will result, because the aggregations are trying to create multiple columns with the same name. For example, in `table.aggBy([agg.AggSum("X"), agg.AggAvg("X")])`, both the sum and the average aggregators produce column `X`, which results in a name conflict error.
-
 ## Returns
 
-An aggregator that computes a user-defined formula within an aggregation group, for each input column.
+An aggregation that evaluates the formula for each group. When the source table ticks, the formula is evaluated again for each group that changes. The `AggFormula(formula)` and `AggFormula(columnName, expression)` forms return a [`Formula`](/core/javadoc/io/deephaven/api/agg/Formula.html) that produces the single output column it names. The deprecated `paramToken` form produces one output column per input column.
+
+In a [rollup](../create/rollup.md), calling [`asReaggregating`](/core/javadoc/io/deephaven/api/agg/Formula.html#asReaggregating()) on the returned [`Formula`](/core/javadoc/io/deephaven/api/agg/Formula.html) applies the formula to the prior level of the rollup instead of to the source table's values. See [Formula reaggregation](../create/rollup.md#formula-reaggregation). Using a reaggregating formula outside a [rollup](../create/rollup.md) throws an error.
+
+## When to use `AggFormula`
+
+Use a formula aggregation for a calculation that no dedicated aggregation provides. When one does, such as [`AggMin`](./AggMin.md), prefer it: a formula aggregation keeps all of each group's values and evaluates the formula over the whole group every time the group changes, while a dedicated aggregation updates its result incrementally.
 
 ## Examples
 
-The following example uses `AggFormula` to calculate several formula aggregations by the `Letter` column. Since `paramToken` is `null`, the formulas are applied to any column or literal value present in the formula. The specified formulas operate on zero, one, two, and three different columns at a time.
+The following example uses `AggFormula` to calculate several formula aggregations by the `Letter` column. The formulas can read any column or literal value and operate on zero, one, two, and three different columns at a time. `OutA` through `OutD` each name their output column in the formula. `OutE` uses the two-argument form, which takes the output column name and the expression separately.
 
 ```groovy order=source,result
 source = emptyTable(20).update("X = i", "Y = 2 * i", "Z = 3 * i", "Letter = (X % 2 == 0) ? `A` : `B`")
@@ -64,65 +84,78 @@ result = source.aggBy([
     AggFormula("OutB = min(X)"),
     AggFormula("OutC = min(X) + max(Y)"),
     AggFormula("OutD = sum(X + Y + Z)"),
+    AggFormula("OutE", "max(Y) - min(Y)"),
 ], "Letter")
 ```
 
-The following example uses `AggFormula` to calculate the aggregate minimum across several columns by the `Letter` column. Since `paramToken` is not `null`, the formula is applied to the specified `paramToken`.
+In this example, the formula reads the key column `Group`. Inside the formula, `Group` holds the group's single key value, while `X` holds the group's values as an array, so `Scaled` is the group's key multiplied by its largest `X` value.
 
 ```groovy order=source,result
-import static io.deephaven.api.agg.Aggregation.AggFormula
+source = emptyTable(20).update("X = i", "Group = i % 2 + 1")
 
+result = source.aggBy([AggFormula("Scaled = Group * max(X)")], "Group")
+```
+
+The following example uses `AggFormula` to calculate the minimum of each of the `X`, `Y`, and `Z` columns by the `Letter` column. Each formula names its own output column. [`AggMin`](./AggMin.md) computes the same minimums directly. The last example on this page computes the same minimums with the deprecated `paramToken` form.
+
+```groovy order=source,result
+source = emptyTable(20).update("X = i", "Y = 2 * i", "Z = 3 * i", "Letter = (X % 2 == 0) ? `A` : `B`")
+
+result = source.aggBy([AggFormula("MinX = min(X)"), AggFormula("MinY = min(Y)"), AggFormula("MinZ = min(Z)")], "Letter")
+```
+
+This example uses `AggFormula` to calculate the [average](./AggAvg.md) of each of the `Y1`, `Y2`, and `Y3` columns by the `Letter` and `Color` columns.
+
+```groovy order=source,result
+colors = ["Red", "Blue", "Green"]
+
+source = emptyTable(40).update("X = 0.1 * i", "Y1 = Math.pow(X, 2)", "Y2 = Math.sin(X)", "Y3 = Math.cos(X)", "Letter = (i % 2 == 0) ? `A` : `B`", "Color = (String)colors[i % 3]")
+
+myAgg = [AggFormula("AvgY1 = avg(Y1)"), AggFormula("AvgY2 = avg(Y2)"), AggFormula("AvgY3 = avg(Y3)")]
+
+result = source.aggBy(myAgg, "Letter", "Color")
+```
+
+In this example, each formula calls a user-defined [closure](../../../how-to-guides/groovy-closures.md), `colRange`, to compute the range of the `X`, `Y`, and `Z` columns by the `Letter` column. The closure receives each group's values in the column as an array.
+
+> [!NOTE]
+> When the formula calls a closure, the result column is of type `java.lang.Object` unless the [formula string](../../../how-to-guides/formulas.md) includes an explicit typecast. This example casts the result to `int`.
+
+```groovy order=source,result
+source = emptyTable(20).update("X = i", "Y = 2 * i", "Z = 3 * i", "Letter = (X % 2 == 0) ? `A` : `B`")
+
+colRange = {x -> x.max() - x.min()}
+
+myAgg = [AggFormula("RangeX = (int)colRange(X)"), AggFormula("RangeY = (int)colRange(Y)"), AggFormula("RangeZ = (int)colRange(Z)")]
+
+result = source.aggBy(myAgg, "Letter")
+```
+
+The following example uses the deprecated `paramToken` form to calculate the same `MinX`, `MinY`, and `MinZ` columns as the `AggMin` comparison example above. Setting `paramToken` to `"each"` makes `each` stand for each group's values in an input column, and `columnNames` names the input and output columns.
+
+```groovy order=source,result
 source = emptyTable(20).update("X = i", "Y = 2 * i", "Z = 3 * i", "Letter = (X % 2 == 0) ? `A` : `B`")
 
 result = source.aggBy([AggFormula("min(each)", "each", "MinX = X", "MinY = Y", "MinZ = Z")], "Letter")
 ```
 
-In this example, `AggFormula` is used to calculate the aggregated average across several column by the `Letter` and `Color` columns. Since `paramToken` is not `null`, the formula is applied to the specified `paramToken`.
-
-```groovy order=source,result
-import static io.deephaven.api.agg.Aggregation.AggFormula
-
-colors = ["Red", "Green", "Blue"]
-
-source = emptyTable(40).update("X = 0.1 * i", "Y1 = Math.pow(X, 2)", "Y2 = Math.sin(X)", "Y3 = Math.cos(X)", "Letter = (i % 2 == 0) ? `A` : `B`", "Color = (String)colors[i % 3]")
-
-myAgg = [AggFormula("avg(k)", "k", "AvgY1 = Y1", "AvgY2 = Y2", "AvgY3 = Y3")]
-
-result = source.aggBy(myAgg, "Letter", "Color")
-```
-
-In this example, `AggFormula` is used to calculate the aggregate sum of squares across each of the `X`, `Y` and `Z` columns by the `Letter` column. Since `paramToken` is not `null`, the formula is applied to the specified `paramToken`.
-
-```groovy order=source,result
-import static io.deephaven.api.agg.Aggregation.AggFormula
-
-source = emptyTable(20).update("X = i", "Y = 2 * i", "Z = 3 * i", "Letter = (X % 2 == 0) ? `A` : `B`")
-
-myAgg = [AggFormula("sum(each * each)", "each", "SumSqrX = X", "SumSqrY = Y", "SumSqrZ = Z")]
-
-result = source.aggBy(myAgg, "Letter")
-```
-
-In this example, `AggFormula` calls a user-defined closure to compute the range of the `X`, `Y`, and `Z` columns by the `Letter` column. Since `paramToken` is not `null`, the formula is applied to the specified `paramToken`.
-
-> [!NOTE]
-> The output of an `AggFormula` is of type `java.lang.Object` unless an explicit typecast is made in the `formula` string.
-
-```groovy order=source,result
-import static io.deephaven.api.agg.Aggregation.AggFormula
-
-source = emptyTable(20).update("X = i", "Y = 2 * i", "Z = 3 * i", "Letter = (X % 2 == 0) ? `A` : `B`")
-
-rangeX = {x -> x.max() - x.min()}
-
-myAgg = [AggFormula("(int)rangeX(each)", "each", "RangeX = X", "RangeY = Y", "RangeZ = Z")]
-
-result = source.aggBy(myAgg, "Letter")
-```
-
 ## Related documentation
 
+- [Aggregations in Deephaven](../../../conceptual/aggregations.md)
+- [Deephaven's table types](../../../conceptual/table-types.md)
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [How to create multiple summary statistics for groups](../../../how-to-guides/combined-aggregations.md)
+- [Formulas](../../../how-to-guides/formulas.md)
+- [Groovy closures in queries](../../../how-to-guides/groovy-closures.md)
+- [Arrays](../../../how-to-guides/work-with-arrays.md)
+- [How to create a rollup table](../../../how-to-guides/rollup-table.md)
+- [Built-in query language functions](../../../how-to-guides/built-in-functions.md)
+- [`aggBy`](./aggBy.md)
+- [`AggAvg`](./AggAvg.md)
 - [`AggMin`](./AggMin.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/agg/Aggregation.html#AggFormula(java.lang.String,java.lang.String,java.lang.String...))
+- [`blinkToAppendOnly`](../create/blink-to-append-only.md)
+- [`emptyTable`](../create/emptyTable.md)
+- [`rollup`](../create/rollup.md)
+- [`update`](../select/update.md)
+- [`AggFormula` Javadoc](/core/javadoc/io/deephaven/api/agg/Aggregation.html#AggFormula(java.lang.String))
+- [`Formula` Javadoc](/core/javadoc/io/deephaven/api/agg/Formula.html)

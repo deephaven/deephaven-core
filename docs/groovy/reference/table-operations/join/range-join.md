@@ -64,7 +64,7 @@ For example:
 </Param>
 <Param name="aggregations" type="Collection<? extends Aggregation>">
 
-The aggregations to perform over the responsive ranges from `rightTable` for each row from this Table. Only [`group`](../group-and-aggregate/AggGroup.md) aggregations are supported.
+The aggregations to perform over the responsive ranges from `rightTable` for each row from this Table. Only [`AggGroup`](../group-and-aggregate/AggGroup.md) aggregations are supported.
 
 </Param>
 </ParamTable>
@@ -144,7 +144,7 @@ A Table.
 
 ## Examples
 
-The following example creates a left table (`lt`) and right table (`rt`), then calls `rangeJoin`. The right table is joined to the left table on the `Y` column, and the [range match expression](#range-match-expressions) specifies that matching rows should contain a value in the `RValue` column that is greater than the corresponding `LStartValue` row and less than the corresponding `LEndValue` row. The last argument calls the [`group`](../group-and-aggregate/AggGroup.md) aggregation to group the responsive `X` values from `rt` into a new `GroupedX` column. Naming the output `GroupedX` keeps it from replacing the left table's `X` column.
+The following example creates a left table (`lt`) and right table (`rt`), then calls `rangeJoin`. The right table is joined to the left table on the `Y` column, and the [range match expression](#range-match-expressions) specifies that matching rows should contain a value in the `RValue` column that is greater than the corresponding `LStartValue` row and less than the corresponding `LEndValue` row. The last argument calls the [`AggGroup`](../group-and-aggregate/AggGroup.md) aggregation to group the responsive `X` values from `rt` into a new `GroupedX` column. Naming the output `GroupedX` keeps it from replacing the left table's `X` column.
 
 ```groovy order=lt,rt,result
 lt = emptyTable(20).updateView("X=ii", "Y=X % 5", "LStartValue=ii / 0.7", "LEndValue=ii / 0.1")
@@ -170,5 +170,5 @@ The following breakdown explains why `X` values are grouped as they are.
 - [Time series and range joins](../../../how-to-guides/joins-timeseries-range.md)
 - [Create an empty table](../../../how-to-guides/new-and-empty-table.md#emptytable)
 - [`empty_table`](../create/emptyTable.md)
-- [`group`](../group-and-aggregate/AggGroup.md)
+- [`AggGroup`](../group-and-aggregate/AggGroup.md)
 - [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/TableOperations.html#rangeJoin(TABLE,java.util.Collection,java.util.Collection))
