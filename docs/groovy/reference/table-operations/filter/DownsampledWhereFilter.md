@@ -36,7 +36,7 @@ The size of each time bin, in nanoseconds. The value must be positive. Pass a [`
 Three-argument form only. Which row each bin keeps:
 
 - `DownsampledWhereFilter.SampleOrder.UPPERLAST` (default) — bins with [`upperBin`](../../time/datetime/upperBin.md) and keeps the last row of each bin, like [`lastBy`](../group-and-aggregate/lastBy.md).
-- `DownsampledWhereFilter.SampleOrder.LOWERFIRST` — bins with [`lowerBin`](../../time/datetime/lowerBin.md) and keeps the first row of each bin, like [`firstBy`](../group-and-aggregate/firstBy.md).
+- `DownsampledWhereFilter.SampleOrder.LOWERFIRST` — bins with [`lowerBin`](../../time/datetime/lowerBin.md) and keeps the first row of each bin, like [`firstBy`](../group-and-aggregate/firstBy.md). Unlike `firstBy`, it returns no rows when the filter receives only one row.
 
 </Param>
 </ParamTable>
