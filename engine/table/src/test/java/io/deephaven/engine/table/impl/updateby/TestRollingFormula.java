@@ -117,6 +117,18 @@ public class TestRollingFormula extends BaseUpdateByTest {
         }
     }
 
+    @Test
+    public void testTimedWithoutPairsSkipsTimestampColumn() {
+        final Table source = emptyTable(20).update(
+                "Timestamp = DateTimeUtils.epochNanosToInstant(ii * 1_000_000_000L)", "Value = (int) ii");
+        // without pairs, the formula applies to every column but the timestamp column
+        final Table actual = source.updateBy(
+                UpdateByOperation.RollingFormula("Timestamp", Duration.ofSeconds(5), "sum(x)", "x"));
+        final Table expected = source.updateBy(
+                UpdateByOperation.RollingFormula("Timestamp", Duration.ofSeconds(5), "sum(x)", "x", "Value"));
+        TstUtils.assertTableEquals(expected, actual);
+    }
+
     // region Static Zero Key Tests
 
     @Test

@@ -264,7 +264,7 @@ The [scikit-learn](./use-scikit-learn.md) and [TensorFlow](./use-tensorflow.md) 
 
 This first example uses a linear regression model from [scikit-learn](https://scikit-learn.org/stable/). This model predicts each customer's insurance charges from demographic and health factors such as age, BMI, and smoking status.
 
-The code uses the [insurance dataset](https://github.com/deephaven/examples/tree/main/Insurance) from [Deephaven's Examples repository](https://github.com/deephaven/examples), which was originally published on [Kaggle](https://www.kaggle.com/datasets/brandonyongys/insurance-charges).
+The code uses the [insurance dataset](https://github.com/deephaven/examples/tree/main/Insurance) from [Deephaven's Examples repository](https://github.com/deephaven/examples), which was originally published on [Kaggle](https://www.kaggle.com/).
 
 The example below:
 

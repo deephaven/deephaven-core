@@ -9,7 +9,7 @@ import grpc
 
 from deephaven_core.proto import session_pb2, session_pb2_grpc
 from pydeephaven.dherror import DHError
-from pydeephaven.ticket import ExportTicket, Ticket
+from pydeephaven.ticket import ExportTicket, ServerObject, Ticket
 
 if TYPE_CHECKING:
     from pydeephaven.session import Session
@@ -80,14 +80,14 @@ class SessionService:
         except Exception as e:
             raise DHError("failed to publish a ticket.") from e
 
-    def fetch(self, ticket: Ticket) -> ExportTicket:
-        """Fetches a typed ticket from a ticket.
+    def fetch(self, ticket: Ticket | ServerObject) -> ExportTicket:
+        """Fetches a server object by ticket into a new export ticket.
 
         Args:
-            ticket: The ticket to fetch from.
+            ticket: The ticket or server object to fetch from.
 
         Returns:
-            The typed ticket.
+            The new ExportTicket.
         """
         try:
             result_id = self.session.make_export_ticket()

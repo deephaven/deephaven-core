@@ -440,7 +440,7 @@ public class IcebergTableWriter {
     }
 
     /**
-     * Append the provided Deephaven {@link IcebergWriteInstructions#tables()} as new partitions to the existing Iceberg
+     * Append the provided Deephaven {@link IcebergWriteInstructions#tables()} as new data files to the existing Iceberg
      * table in a single snapshot. This method will not perform any compatibility checks between the existing schema and
      * the provided Deephaven tables.
      *
