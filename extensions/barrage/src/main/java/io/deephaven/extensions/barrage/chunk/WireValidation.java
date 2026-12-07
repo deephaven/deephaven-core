@@ -165,6 +165,101 @@ public final class WireValidation {
     }
 
     /**
+     * Checks the offsets of a variable-length column (a list, a map or a variable-width binary column): the first
+     * offset must not be negative, each offset must be at least the one before it, and the last must not pass the end
+     * of the child, so that every row's elements lie within the child.
+     *
+     * @param offsets the offsets, {@code numElements + 1} of them
+     * @param numElements the number of rows
+     * @param childSize the number of elements in the child (or bytes in the payload)
+     */
+    public static void checkOffsets(final IntChunk<?> offsets, final int numElements, final int childSize) {
+        // One branch-free pass ORs together every offset and every difference between consecutive offsets, so the
+        // result is negative only if an offset is negative or decreases. A difference can overflow only when an offset
+        // is negative, which already sets the sign. Only a failed check pays for the pass that names the bad row.
+        int signs = offsets.get(0);
+        for (int ii = 1; ii <= numElements; ++ii) {
+            final int offset = offsets.get(ii);
+            signs |= offset | (offset - offsets.get(ii - 1));
+        }
+        if (signs < 0 || offsets.get(numElements) > childSize) {
+            throwInvalidOffsets(offsets, numElements, childSize);
+        }
+    }
+
+    private static void throwInvalidOffsets(final IntChunk<?> offsets, final int numElements, final int childSize) {
+        int previous = offsets.get(0);
+        if (previous < 0) {
+            throw new InvalidWireDataException("first offset " + previous + " is negative");
+        }
+        for (int ii = 1; ii <= numElements; ++ii) {
+            final int offset = offsets.get(ii);
+            if (offset < previous) {
+                throw new InvalidWireDataException("offset " + offset + " of row " + (ii - 1)
+                        + " ends before the row starts at " + previous);
+            }
+            previous = offset;
+        }
+        if (previous > childSize) {
+            throw new InvalidWireDataException("last offset " + previous + " passes the end of the child, which has "
+                    + childSize + " elements");
+        }
+    }
+
+    /**
+     * Checks the offsets and sizes of a list-view column, so that every row's elements lie within the child. Every row
+     * is checked, null or not, since the expansion kernels copy every row before nulls are applied.
+     *
+     * @param offsets the offsets, one per row
+     * @param sizes the sizes, one per row
+     * @param numElements the number of rows
+     * @param childSize the number of elements in the child
+     */
+    public static void checkListViews(
+            final IntChunk<?> offsets,
+            final IntChunk<?> sizes,
+            final int numElements,
+            final int childSize) {
+        // One branch-free pass, as in checkOffsets: the result is negative only if some offset or size is negative or
+        // some row ends past the child. The sums are taken in long arithmetic, so no sum overflows.
+        long signs = 0;
+        for (int ii = 0; ii < numElements; ++ii) {
+            final int offset = offsets.get(ii);
+            final int size = sizes.get(ii);
+            signs |= offset | size | (childSize - ((long) offset + size));
+        }
+        if (signs >= 0) {
+            return;
+        }
+        for (int ii = 0; ii < numElements; ++ii) {
+            final int offset = offsets.get(ii);
+            final int size = sizes.get(ii);
+            if (offset < 0 || size < 0 || (long) offset + size > childSize) {
+                throw new InvalidWireDataException("list view row " + ii + " (offset " + offset + ", size " + size
+                        + ") does not lie within the child, which has " + childSize + " elements");
+            }
+        }
+    }
+
+    /**
+     * Checks a fixed-size list column: the list size must be positive and the child must hold exactly the elements the
+     * rows need, since the expansion kernels compute the row count from the child's size.
+     *
+     * @param listSize the list size the schema declares
+     * @param numElements the number of rows
+     * @param childSize the number of elements in the child
+     */
+    public static void checkFixedSizeList(final int listSize, final int numElements, final int childSize) {
+        if (listSize <= 0) {
+            throw new InvalidWireDataException("fixed-size list declares a list size of " + listSize);
+        }
+        if ((long) numElements * listSize != childSize) {
+            throw new InvalidWireDataException("fixed-size list of " + numElements + " rows of " + listSize
+                    + " elements has a child of " + childSize + " elements");
+        }
+    }
+
+    /**
      * Checks that a buffer is long enough for the elements its field node declares.
      *
      * @param readerName the reader, for the message

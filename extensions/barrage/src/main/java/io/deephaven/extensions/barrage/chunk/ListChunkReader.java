@@ -115,6 +115,15 @@ public class ListChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, V
 
             try (final WritableChunk<Values> inner =
                     componentReader.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0)) {
+                // every row's elements must lie within the child before the kernel copies them out of it
+                if (mode == Mode.FIXED) {
+                    WireValidation.checkFixedSizeList(fixedSizeLength, nodeInfo.numElements, inner.size());
+                } else if (mode == Mode.VARIABLE) {
+                    WireValidation.checkOffsets(offsets, nodeInfo.numElements, inner.size());
+                } else {
+                    WireValidation.checkListViews(offsets, lengths, nodeInfo.numElements, inner.size());
+                }
+
                 // the kernel allocates the result, if the caller supplied none, once the child bounds the row count
                 // noinspection unchecked
                 final WritableObjectChunk<T, Values> chunk = (WritableObjectChunk<T, Values>) kernel.contract(

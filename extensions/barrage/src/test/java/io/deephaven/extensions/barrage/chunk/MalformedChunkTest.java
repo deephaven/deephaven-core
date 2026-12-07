@@ -20,9 +20,12 @@ import org.junit.Test;
 import java.io.ByteArrayInputStream;
 import java.io.DataInput;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.LongStream;
 
 import static io.deephaven.util.QueryConstants.NULL_INT;
@@ -401,4 +404,106 @@ public class MalformedChunkTest {
     }
 
     // endregion WIRE-6
+
+    // region WIRE-7: list offsets and sizes must lie within the child
+
+    private static int[] concat(final int[]... arrays) {
+        return Arrays.stream(arrays).flatMapToInt(Arrays::stream).toArray();
+    }
+
+    /** Reads an int list column of variable-length lists. */
+    private static WritableObjectChunk<int[], Values> readLists(final int[] offsets, final int[] child)
+            throws IOException {
+        final ListChunkReader<int[]> reader = new ListChunkReader<>(ListChunkReader.Mode.VARIABLE, 0,
+                IntArrayExpansionKernel.INSTANCE, new IntChunkReader(OPTIONS));
+        return read(reader, List.of(node(offsets.length - 1), node(child.length)),
+                new long[] {0, offsets.length * 4L, 0, child.length * 4L}, intsOf(concat(offsets, child)), null, 0,
+                0);
+    }
+
+    @Test
+    public void listReaderContractsValidOffsets() throws IOException {
+        try (final WritableObjectChunk<int[], Values> chunk = readLists(new int[] {0, 1, 3}, new int[] {7, 8, 9})) {
+            assertThat(chunk.get(0)).containsExactly(7);
+            assertThat(chunk.get(1)).containsExactly(8, 9);
+        }
+    }
+
+    @Test
+    public void listReaderRejectsOffsetsOutsideTheChild() {
+        assertThatThrownBy(() -> readLists(new int[] {0, 1, 5}, new int[] {7, 8}))
+                .isInstanceOf(InvalidWireDataException.class)
+                .hasMessageContaining("last offset 5 passes the end of the child, which has 2 elements");
+        assertThatThrownBy(() -> readLists(new int[] {0, 2, 1}, new int[] {7, 8}))
+                .isInstanceOf(InvalidWireDataException.class)
+                .hasMessageContaining("ends before the row starts");
+        assertThatThrownBy(() -> readLists(new int[] {-1, 0, 1}, new int[] {7, 8}))
+                .isInstanceOf(InvalidWireDataException.class)
+                .hasMessageContaining("first offset -1 is negative");
+    }
+
+    @Test
+    public void listViewReaderRejectsViewsOutsideTheChild() {
+        final ListChunkReader<int[]> reader = new ListChunkReader<>(ListChunkReader.Mode.VIEW, 0,
+                IntArrayExpansionKernel.INSTANCE, new IntChunkReader(OPTIONS));
+        assertThatThrownBy(() -> read(reader, List.of(node(2), node(2)), new long[] {0, 8, 8, 0, 8},
+                intsOf(0, 1, 1, 5, 7, 8), null, 0, 0))
+                .isInstanceOf(InvalidWireDataException.class)
+                .hasMessageContaining("list view row 1 (offset 1, size 5) does not lie within the child");
+        assertThatThrownBy(() -> read(reader, List.of(node(1), node(2)), new long[] {0, 4, 4, 0, 8},
+                intsOf(1, -1, 7, 8), null, 0, 0))
+                .isInstanceOf(InvalidWireDataException.class);
+    }
+
+    @Test
+    public void fixedSizeListReaderRejectsAChildOfTheWrongSize() {
+        final ListChunkReader<int[]> reader = new ListChunkReader<>(ListChunkReader.Mode.FIXED, 3,
+                IntArrayExpansionKernel.INSTANCE, new IntChunkReader(OPTIONS));
+        assertThatThrownBy(() -> read(reader, List.of(node(2), node(4)), new long[] {0, 0, 16},
+                intsOf(1, 2, 3, 4), null, 0, 0))
+                .isInstanceOf(InvalidWireDataException.class)
+                .hasMessageContaining("fixed-size list of 2 rows of 3 elements has a child of 4 elements");
+
+        final ListChunkReader<int[]> zero = new ListChunkReader<>(ListChunkReader.Mode.FIXED, 0,
+                IntArrayExpansionKernel.INSTANCE, new IntChunkReader(OPTIONS));
+        assertThatThrownBy(() -> read(zero, List.of(node(2), node(0)), new long[] {0, 0, 0}, bodyOf(0), null, 0, 0))
+                .isInstanceOf(InvalidWireDataException.class)
+                .hasMessageContaining("list size of 0");
+    }
+
+    @Test
+    public void varBinaryReaderRejectsOffsetsOutsideThePayload() {
+        final VarBinaryChunkReader<String> reader = new VarBinaryChunkReader<>(
+                (buf, offset, length) -> new String(buf, offset, length, StandardCharsets.UTF_8));
+        // three offsets, then a payload of four bytes
+        assertRejectedReleasingChunks(() -> read(reader, List.of(node(2)), new long[] {0, 12, 4},
+                intsOf(0, 3, 2, 0), null, 0, 0));
+        assertRejectedReleasingChunks(() -> read(reader, List.of(node(1)), new long[] {0, 8, 4}, intsOf(0, 9, 0),
+                null, 0, 0))
+                .hasMessageContaining("row 0 runs from byte 0 to byte 9, outside the 4-byte payload");
+    }
+
+    @Test
+    public void mapReaderRejectsOffsetsOutsideTheEntries() {
+        final MapChunkReader<Object> reader =
+                new MapChunkReader<>(new IntChunkReader(OPTIONS), new IntChunkReader(OPTIONS));
+        // one map whose offsets claim three entries, then one key and one value
+        assertRejectedReleasingChunks(() -> read(reader, List.of(node(1), node(1), node(1), node(1)),
+                new long[] {0, 8, 0, 0, 4, 0, 4}, intsOf(0, 3, 7, 8), null, 0, 0))
+                .hasMessageContaining("passes the end of the child, which has 1");
+    }
+
+    @Test
+    public void unionReaderRejectsOffsetsOutsideTheChild() {
+        final UnionChunkReader<Object> reader = new UnionChunkReader<>(UnionChunkReader.Mode.Dense,
+                List.of(new IntChunkReader(OPTIONS)), Map.of((byte) 0, 0));
+        // one row of type 0 at offset 5, then a child of one int
+        final ByteBuffer body =
+                ByteBuffer.allocate(9).order(ByteOrder.LITTLE_ENDIAN).put((byte) 0).putInt(5).putInt(42);
+        assertRejectedReleasingChunks(() -> read(reader, List.of(node(1), node(1)), new long[] {1, 4, 0, 4},
+                new LittleEndianDataInputStream(new ByteArrayInputStream(body.array())), null, 0, 0))
+                .hasMessageContaining("union row 0 refers to element 5 of child 0, which has 1 elements");
+    }
+
+    // endregion WIRE-7
 }

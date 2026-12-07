@@ -3,7 +3,6 @@
 //
 package io.deephaven.extensions.barrage.chunk;
 
-import io.deephaven.base.verify.Assert;
 import io.deephaven.chunk.WritableChunk;
 import io.deephaven.chunk.WritableIntChunk;
 import io.deephaven.chunk.WritableLongChunk;
@@ -57,77 +56,87 @@ public class VarBinaryChunkReader<T> extends BaseChunkReader<WritableObjectChunk
                 WritableObjectChunk::makeWritableChunk,
                 WritableChunk::asWritableObjectChunk);
 
-        if (numElements == 0) {
+        try {
+            if (numElements == 0) {
+                return chunk;
+            }
+
+            final int numValidityWords = (numElements + 63) / 64;
+            try (final WritableLongChunk<Values> isValid = WritableLongChunk.makeWritableChunk(numValidityWords);
+                    final WritableIntChunk<Values> offsets = WritableIntChunk.makeWritableChunk(numElements + 1)) {
+                // Read validity buffer:
+                int jj = 0;
+                for (; jj < Math.min(numValidityWords, validityBuffer / 8); ++jj) {
+                    isValid.set(jj, is.readLong());
+                }
+                final long valBufRead = jj * 8L;
+                if (valBufRead < validityBuffer) {
+                    is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, validityBuffer - valBufRead));
+                }
+                // we support short validity buffers
+                for (; jj < numValidityWords; ++jj) {
+                    isValid.set(jj, -1); // -1 is bit-wise representation of all ones
+                }
+
+                // Read offsets:
+                readIntBuffer(is, offsets, numElements + 1);
+                if (offBufRead < offsetsBuffer) {
+                    is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, offsetsBuffer - offBufRead));
+                }
+
+                // Read data:
+                final int bytesRead = LongSizedDataStructure.intSize(DEBUG_NAME, payloadBuffer);
+                final byte[] serializedData = new byte[bytesRead];
+                is.readFully(serializedData);
+
+                // Deserialize:
+                int ei = 0;
+                int pendingSkips = 0;
+
+                for (int vi = 0; vi < numValidityWords; ++vi) {
+                    int bitsLeftInThisWord = Math.min(64, numElements - vi * 64);
+                    long validityWord = isValid.get(vi);
+                    do {
+                        if ((validityWord & 1) == 1) {
+                            if (pendingSkips > 0) {
+                                chunk.fillWithNullValue(outOffset + ei, pendingSkips);
+                                ei += pendingSkips;
+                                pendingSkips = 0;
+                            }
+                            // every element read must lie within the payload; checked here, in the decode loop, rather
+                            // than in a separate pass, since a null row's offsets are never read
+                            final int offset = offsets.get(ei);
+                            final int end = offsets.get(ei + 1);
+                            if (offset < 0 || end < offset || end > serializedData.length) {
+                                throw new InvalidWireDataException(
+                                        DEBUG_NAME + ": row " + ei + " runs from byte " + offset
+                                                + " to byte " + end + ", outside the " + serializedData.length
+                                                + "-byte payload");
+                            }
+                            chunk.set(outOffset + ei++, mapper.constructFrom(serializedData, offset, end - offset));
+                            validityWord >>= 1;
+                            bitsLeftInThisWord--;
+                        } else {
+                            final int skips = Math.min(Long.numberOfTrailingZeros(validityWord), bitsLeftInThisWord);
+                            pendingSkips += skips;
+                            validityWord >>= skips;
+                            bitsLeftInThisWord -= skips;
+                        }
+                    } while (bitsLeftInThisWord > 0);
+                }
+
+                if (pendingSkips > 0) {
+                    chunk.fillWithNullValue(outOffset + ei, pendingSkips);
+                }
+            }
+
             return chunk;
+        } catch (final Throwable t) {
+            // a rejected column returns no chunk, so release the output if this reader allocated it
+            if (outChunk == null) {
+                chunk.close();
+            }
+            throw t;
         }
-
-        final int numValidityWords = (numElements + 63) / 64;
-        try (final WritableLongChunk<Values> isValid = WritableLongChunk.makeWritableChunk(numValidityWords);
-                final WritableIntChunk<Values> offsets = WritableIntChunk.makeWritableChunk(numElements + 1)) {
-            // Read validity buffer:
-            int jj = 0;
-            for (; jj < Math.min(numValidityWords, validityBuffer / 8); ++jj) {
-                isValid.set(jj, is.readLong());
-            }
-            final long valBufRead = jj * 8L;
-            if (valBufRead < validityBuffer) {
-                is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, validityBuffer - valBufRead));
-            }
-            // we support short validity buffers
-            for (; jj < numValidityWords; ++jj) {
-                isValid.set(jj, -1); // -1 is bit-wise representation of all ones
-            }
-
-            // Read offsets:
-            readIntBuffer(is, offsets, numElements + 1);
-            if (offBufRead < offsetsBuffer) {
-                is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, offsetsBuffer - offBufRead));
-            }
-
-            // Read data:
-            final int bytesRead = LongSizedDataStructure.intSize(DEBUG_NAME, payloadBuffer);
-            final byte[] serializedData = new byte[bytesRead];
-            is.readFully(serializedData);
-
-            // Deserialize:
-            int ei = 0;
-            int pendingSkips = 0;
-
-            for (int vi = 0; vi < numValidityWords; ++vi) {
-                int bitsLeftInThisWord = Math.min(64, numElements - vi * 64);
-                long validityWord = isValid.get(vi);
-                do {
-                    if ((validityWord & 1) == 1) {
-                        if (pendingSkips > 0) {
-                            chunk.fillWithNullValue(outOffset + ei, pendingSkips);
-                            ei += pendingSkips;
-                            pendingSkips = 0;
-                        }
-                        final int offset = offsets.get(ei);
-                        final int length = offsets.get(ei + 1) - offset;
-                        Assert.geq(length, "length", 0);
-                        if (offset + length > serializedData.length) {
-                            throw new IllegalStateException("not enough data was serialized to parse this element: " +
-                                    "elementIndex=" + ei + " offset=" + offset + " length=" + length +
-                                    " serializedLen=" + serializedData.length);
-                        }
-                        chunk.set(outOffset + ei++, mapper.constructFrom(serializedData, offset, length));
-                        validityWord >>= 1;
-                        bitsLeftInThisWord--;
-                    } else {
-                        final int skips = Math.min(Long.numberOfTrailingZeros(validityWord), bitsLeftInThisWord);
-                        pendingSkips += skips;
-                        validityWord >>= skips;
-                        bitsLeftInThisWord -= skips;
-                    }
-                } while (bitsLeftInThisWord > 0);
-            }
-
-            if (pendingSkips > 0) {
-                chunk.fillWithNullValue(outOffset + ei, pendingSkips);
-            }
-        }
-
-        return chunk;
     }
 }
