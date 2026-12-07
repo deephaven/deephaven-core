@@ -9,9 +9,12 @@ import io.deephaven.chunk.WritableChunk;
 import io.deephaven.chunk.WritableIntChunk;
 import io.deephaven.chunk.WritableObjectChunk;
 import io.deephaven.chunk.attributes.Values;
+import io.deephaven.chunk.util.pools.ChunkPoolReleaseTracking;
 import io.deephaven.extensions.barrage.BarrageOptions;
 import io.deephaven.extensions.barrage.BarrageSubscriptionOptions;
 import io.deephaven.extensions.barrage.chunk.array.IntArrayExpansionKernel;
+import org.assertj.core.api.AbstractThrowableAssert;
+import org.assertj.core.api.ThrowableAssert;
 import org.junit.Test;
 
 import java.io.ByteArrayInputStream;
@@ -67,6 +70,20 @@ public class MalformedChunkTest {
         // reaches the end of a short body
         final long bodyLength = Math.min(Arrays.stream(bufferLengths).sum(), 1 << 16);
         return read(reader, nodes, bufferLengths, bodyOf((int) bodyLength), null, 0, 0);
+    }
+
+    /**
+     * Asserts that {@code read} rejects its message, and that every pooled chunk the reader took meanwhile was given
+     * back: a rejected column returns no chunk for the caller to release.
+     */
+    private static AbstractThrowableAssert<?, ? extends Throwable> assertRejectedReleasingChunks(
+            final ThrowableAssert.ThrowingCallable read) {
+        ChunkPoolReleaseTracking.enableStrict();
+        try {
+            return assertThatThrownBy(read).isInstanceOf(InvalidWireDataException.class);
+        } finally {
+            ChunkPoolReleaseTracking.checkAndDisable();
+        }
     }
 
     // region WIRE-1: declared counts must not size an allocation until the buffers are known to hold them
@@ -326,4 +343,62 @@ public class MalformedChunkTest {
     }
 
     // endregion WIRE-5
+
+    // region WIRE-6: dictionary indices must refer to a value of the dictionary
+
+    private static final long DICT_ID = 7;
+
+    /** A registry whose dictionary {@link #DICT_ID} holds 100, 200 and 300. */
+    private static DictionaryReaderRegistry registryOf100To300() {
+        final DictionaryReaderRegistry registry = new DictionaryReaderRegistry();
+        registry.update(DICT_ID, WritableIntChunk.writableChunkWrap(new int[] {100, 200, 300}), false);
+        return registry;
+    }
+
+    private static WritableChunk<Values> readIndices(
+            final DictionaryReaderRegistry registry,
+            final int... indices) throws IOException {
+        final DictionaryChunkReader reader =
+                new DictionaryChunkReader(DICT_ID, new IntChunkReader(OPTIONS), ChunkType.Int, registry);
+        return read(reader, List.of(node(indices.length)), new long[] {0, indices.length * 4L}, intsOf(indices),
+                null, 0, 0);
+    }
+
+    @Test
+    public void dictionaryReaderExpandsIndicesInRange() throws IOException {
+        try (final DictionaryReaderRegistry registry = registryOf100To300();
+                final WritableChunk<Values> chunk = readIndices(registry, 2, NULL_INT, 0)) {
+            assertThat(chunk.asIntChunk().get(0)).isEqualTo(300);
+            assertThat(chunk.asIntChunk().get(1)).isEqualTo(NULL_INT);
+            assertThat(chunk.asIntChunk().get(2)).isEqualTo(100);
+        }
+    }
+
+    @Test
+    public void dictionaryReaderRejectsIndicesOutOfRange() {
+        try (final DictionaryReaderRegistry registry = registryOf100To300()) {
+            // the dictionary's storage has spare pooled capacity past its three values
+            assertRejectedReleasingChunks(() -> readIndices(registry, 0, 3))
+                    .hasMessageContaining("row 1 refers to dictionary index 3, but the dictionary has 3 values");
+            assertRejectedReleasingChunks(() -> readIndices(registry, -1));
+        }
+    }
+
+    @Test
+    public void dictionaryReaderChecksLongIndicesBeforeNarrowingThem() {
+        try (final DictionaryReaderRegistry registry = registryOf100To300()) {
+            // 2^32 + 1 narrows to 1, which is in range
+            final DictionaryChunkReader reader =
+                    new DictionaryChunkReader(DICT_ID, new LongChunkReader(OPTIONS), ChunkType.Int, registry);
+            final byte[] body = new byte[8];
+            body[0] = 1;
+            body[4] = 1;
+            assertThatThrownBy(() -> read(reader, List.of(node(1)), new long[] {0, 8},
+                    new LittleEndianDataInputStream(new ByteArrayInputStream(body)), null, 0, 0))
+                    .isInstanceOf(InvalidWireDataException.class)
+                    .hasMessageContaining("dictionary index 4294967297");
+        }
+    }
+
+    // endregion WIRE-6
 }

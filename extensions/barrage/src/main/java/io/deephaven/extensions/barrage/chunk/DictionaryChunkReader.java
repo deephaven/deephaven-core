@@ -69,6 +69,20 @@ public class DictionaryChunkReader extends BaseChunkReader<WritableChunk<Values>
                 indexReader.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0)) {
 
             final int numRows = rawIndices.size();
+            final DictionaryReaderValues dict;
+            if (numRows == 0) {
+                dict = null;
+            } else {
+                dict = registry.get(dictId);
+                if (dict == null) {
+                    throw new IOException("No DictionaryBatch received for dictionary id " + dictId
+                            + " before RecordBatch that references it");
+                }
+                // an index past the dictionary's size would read the dictionary's spare pooled capacity; checked
+                // before the output is allocated, so a rejected column leaves nothing to release
+                WireValidation.checkDictionaryIndices(rawIndices, dict.size());
+            }
+
             final WritableChunk<Values> out = BaseChunkReader.castOrCreateChunk(
                     outChunk,
                     outOffset,
@@ -79,12 +93,6 @@ public class DictionaryChunkReader extends BaseChunkReader<WritableChunk<Values>
 
             if (numRows == 0) {
                 return out;
-            }
-
-            final DictionaryReaderValues dict = registry.get(dictId);
-            if (dict == null) {
-                throw new IOException("No DictionaryBatch received for dictionary id " + dictId
-                        + " before RecordBatch that references it");
             }
 
             final IntChunk<Values> intIndices = maybeCastToInt(rawIndices);

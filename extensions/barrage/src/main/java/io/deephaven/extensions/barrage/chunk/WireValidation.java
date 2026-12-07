@@ -3,10 +3,12 @@
 //
 package io.deephaven.extensions.barrage.chunk;
 
+import io.deephaven.chunk.ByteChunk;
 import io.deephaven.chunk.Chunk;
 import io.deephaven.chunk.IntChunk;
 import io.deephaven.chunk.LongChunk;
 import io.deephaven.chunk.ShortChunk;
+import io.deephaven.util.QueryConstants;
 
 /**
  * Checks the counts, lengths and offsets that an Arrow or Barrage message declares, before a reader allocates or copies
@@ -96,6 +98,70 @@ public final class WireValidation {
                     + ", which does not follow the previous run end " + previous);
         }
         return runEnd;
+    }
+
+    /**
+     * Checks that every non-null dictionary index refers to a value of the dictionary.
+     *
+     * @param indices the indices as read from the wire: a {@code Byte}, {@code Short}, {@code Int} or {@code Long}
+     *        chunk, checked before any narrowing cast; a null index is the chunk type's null sentinel
+     * @param dictionarySize the number of values in the dictionary
+     */
+    public static void checkDictionaryIndices(final Chunk<?> indices, final int dictionarySize) {
+        final int size = indices.size();
+        switch (indices.getChunkType()) {
+            case Byte: {
+                final ByteChunk<?> typed = indices.asByteChunk();
+                for (int ii = 0; ii < size; ++ii) {
+                    final byte index = typed.get(ii);
+                    if (index != QueryConstants.NULL_BYTE && (index < 0 || index >= dictionarySize)) {
+                        throw invalidDictionaryIndex(ii, index, dictionarySize);
+                    }
+                }
+                break;
+            }
+            case Short: {
+                final ShortChunk<?> typed = indices.asShortChunk();
+                for (int ii = 0; ii < size; ++ii) {
+                    final short index = typed.get(ii);
+                    if (index != QueryConstants.NULL_SHORT && (index < 0 || index >= dictionarySize)) {
+                        throw invalidDictionaryIndex(ii, index, dictionarySize);
+                    }
+                }
+                break;
+            }
+            case Int: {
+                final IntChunk<?> typed = indices.asIntChunk();
+                for (int ii = 0; ii < size; ++ii) {
+                    final int index = typed.get(ii);
+                    if (index != QueryConstants.NULL_INT && (index < 0 || index >= dictionarySize)) {
+                        throw invalidDictionaryIndex(ii, index, dictionarySize);
+                    }
+                }
+                break;
+            }
+            case Long: {
+                final LongChunk<?> typed = indices.asLongChunk();
+                for (int ii = 0; ii < size; ++ii) {
+                    final long index = typed.get(ii);
+                    if (index != QueryConstants.NULL_LONG && (index < 0 || index >= dictionarySize)) {
+                        throw invalidDictionaryIndex(ii, index, dictionarySize);
+                    }
+                }
+                break;
+            }
+            default:
+                throw new InvalidWireDataException(
+                        "dictionary indices must be 8, 16, 32 or 64 bit integers, not " + indices.getChunkType());
+        }
+    }
+
+    private static InvalidWireDataException invalidDictionaryIndex(
+            final int row,
+            final long index,
+            final int dictionarySize) {
+        return new InvalidWireDataException("row " + row + " refers to dictionary index " + index
+                + ", but the dictionary has " + dictionarySize + " values");
     }
 
     /**
