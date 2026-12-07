@@ -54,6 +54,10 @@ public class FixedWidthChunkReader<T> extends BaseChunkReader<WritableObjectChun
         final long validityBuffer = bufferInfoIter.nextLong();
         final long payloadBuffer = bufferInfoIter.nextLong();
 
+        // the payload must hold every declared element before the element count sizes any allocation
+        final long payloadRead = (long) nodeInfo.numElements * elementSize;
+        WireValidation.checkBufferHolds(DEBUG_NAME, "payload", payloadBuffer, payloadRead);
+
         final WritableObjectChunk<T, Values> chunk = castOrCreateChunk(
                 outChunk,
                 outOffset,
@@ -81,11 +85,6 @@ public class FixedWidthChunkReader<T> extends BaseChunkReader<WritableObjectChun
                 isValid.set(jj, -1); // -1 is bit-wise representation of all ones
             }
             // consumed entire validity buffer by here
-
-            final long payloadRead = (long) nodeInfo.numElements * elementSize;
-            if (payloadBuffer < payloadRead) {
-                throw new IllegalStateException("payload buffer is too short for expected number of elements");
-            }
 
             if (useDeephavenNulls) {
                 for (int ii = 0; ii < nodeInfo.numElements; ++ii) {

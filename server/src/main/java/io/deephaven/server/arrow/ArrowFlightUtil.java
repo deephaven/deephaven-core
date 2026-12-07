@@ -23,6 +23,7 @@ import io.deephaven.engine.table.impl.util.BarrageMessage;
 import io.deephaven.extensions.barrage.BarragePerformanceLog;
 import io.deephaven.extensions.barrage.BarrageMessageWriter;
 import io.deephaven.extensions.barrage.BarrageSubscriptionOptions;
+import io.deephaven.extensions.barrage.chunk.InvalidWireDataException;
 import io.deephaven.extensions.barrage.table.BarrageTable;
 import io.deephaven.extensions.barrage.util.ArrowToTableConverter;
 import io.deephaven.extensions.barrage.util.BarrageProtoUtil;
@@ -53,6 +54,14 @@ import java.util.*;
 
 public class ArrowFlightUtil {
     private static final Logger log = LoggerFactory.getLogger(ArrowFlightUtil.class);
+
+    /**
+     * Reports a message whose framing declares impossible sizes as {@code INVALID_ARGUMENT}, the status the converter
+     * gives the record batches and dictionary batches inside a well-framed message.
+     */
+    private static StatusRuntimeException invalidMessage(final InvalidWireDataException err) {
+        return Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, "Invalid message: " + err.getMessage());
+    }
 
     /**
      * Writes each message's streams to the call. Every method locks this adapter and then the delegate. That is the
@@ -219,6 +228,8 @@ public class ArrowFlightUtil {
                 mi = BarrageProtoUtil.parseProtoMessage(request);
             } catch (final IOException err) {
                 throw errorTransformer.transform(err);
+            } catch (final InvalidWireDataException err) {
+                throw invalidMessage(err);
             }
 
             if (mi.descriptor != null) {
@@ -521,6 +532,8 @@ public class ArrowFlightUtil {
                 message = BarrageProtoUtil.parseProtoMessage(request);
             } catch (final IOException err) {
                 throw errorTransformer.transform(err);
+            } catch (final InvalidWireDataException err) {
+                throw invalidMessage(err);
             }
 
             final Handler handler;

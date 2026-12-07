@@ -51,6 +51,13 @@ public class MapChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, Va
         final long offsetsBufferLength = bufferInfoIter.nextLong();
         final long structValidityBufferLength = bufferInfoIter.nextLong();
 
+        // the offsets must cover every declared element before the element count sizes any allocation
+        // count in long arithmetic: an element count of Integer.MAX_VALUE would overflow an int offset count
+        final long offsetCount = nodeInfo.numElements + 1L;
+        final long offBufRead = nodeInfo.numElements == 0 ? 0 : offsetCount * Integer.BYTES;
+        WireValidation.checkBufferHolds(DEBUG_NAME, "offsets", offsetsBufferLength, offBufRead);
+        final int numOffsets = LongSizedDataStructure.intSize(DEBUG_NAME, offsetCount);
+
         final WritableObjectChunk<T, Values> chunk = BaseChunkReader.castOrCreateChunk(
                 outChunk,
                 outOffset,
@@ -71,18 +78,12 @@ public class MapChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, Va
         }
 
         final int numValidityLongs = (nodeInfo.numElements + 63) / 64;
-        final int numOffsets = nodeInfo.numElements + 1;
         try (final WritableLongChunk<Values> isValid = WritableLongChunk.makeWritableChunk(numValidityLongs);
                 final WritableIntChunk<ChunkPositions> offsets = WritableIntChunk.makeWritableChunk(numOffsets)) {
 
             readValidityBuffer(is, numValidityLongs, validityBufferLength, isValid, DEBUG_NAME);
 
             // Read offsets:
-            final long offBufRead = (long) numOffsets * Integer.BYTES;
-            if (offsetsBufferLength < offBufRead) {
-                throw new IllegalStateException(
-                        "map offset buffer is too short for the expected number of elements");
-            }
             readIntBuffer(is, offsets, numOffsets);
             if (offBufRead < offsetsBufferLength) {
                 is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, offsetsBufferLength - offBufRead));

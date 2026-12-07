@@ -45,6 +45,10 @@ public class VarBinaryChunkReader<T> extends BaseChunkReader<WritableObjectChunk
         final long payloadBuffer = bufferInfoIter.nextLong();
 
         final int numElements = nodeInfo.numElements;
+        // the offsets must cover every declared element before the element count sizes any allocation
+        final long offBufRead = numElements == 0 ? 0 : (numElements + 1L) * Integer.BYTES;
+        WireValidation.checkBufferHolds(DEBUG_NAME, "offsets", offsetsBuffer, offBufRead);
+
         final WritableObjectChunk<T, Values> chunk = castOrCreateChunk(
                 outChunk,
                 outOffset,
@@ -74,10 +78,6 @@ public class VarBinaryChunkReader<T> extends BaseChunkReader<WritableObjectChunk
             }
 
             // Read offsets:
-            final long offBufRead = (numElements + 1L) * Integer.BYTES;
-            if (offsetsBuffer < offBufRead) {
-                throw new IllegalStateException("offset buffer is too short for the expected number of elements");
-            }
             readIntBuffer(is, offsets, numElements + 1);
             if (offBufRead < offsetsBuffer) {
                 is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, offsetsBuffer - offBufRead));

@@ -58,25 +58,34 @@ public class ListChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, V
         // have a lengths buffer if ListView instead of List
         final long lengthsBufferLength = mode != Mode.VIEW ? 0 : bufferInfoIter.nextLong();
 
-        WritableObjectChunk<T, Values> chunk = BaseChunkReader.castOrCreateChunk(
-                outChunk,
-                outOffset,
-                Math.max(totalRows, nodeInfo.numElements),
-                WritableObjectChunk::makeWritableChunk,
-                WritableChunk::asWritableObjectChunk);
-
         if (nodeInfo.numElements == 0) {
             // must consume any advertised inner payload even though there "aren't any rows"
             is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME,
                     validityBufferLength + offsetsBufferLength + lengthsBufferLength));
             try (final WritableChunk<Values> ignored =
                     componentReader.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0)) {
-                return chunk;
+                return BaseChunkReader.castOrCreateChunk(
+                        outChunk,
+                        outOffset,
+                        totalRows,
+                        WritableObjectChunk::makeWritableChunk,
+                        WritableChunk::asWritableObjectChunk);
             }
         }
 
+        // the offsets and lengths must cover every declared element before the element count sizes any allocation
         final int numValidityLongs = (nodeInfo.numElements + 63) / 64;
-        final int numOffsets = nodeInfo.numElements + (mode == Mode.VARIABLE ? 1 : 0);
+        // count in long arithmetic: an element count of Integer.MAX_VALUE would overflow an int offset count
+        final long offsetCount = nodeInfo.numElements + (mode == Mode.VARIABLE ? 1L : 0L);
+        final long offBufRead = offsetCount * Integer.BYTES;
+        final long lenBufRead = ((long) nodeInfo.numElements) * Integer.BYTES;
+        if (mode != Mode.FIXED) {
+            WireValidation.checkBufferHolds(DEBUG_NAME, "offsets", offsetsBufferLength, offBufRead);
+        }
+        if (mode == Mode.VIEW) {
+            WireValidation.checkBufferHolds(DEBUG_NAME, "sizes", lengthsBufferLength, lenBufRead);
+        }
+        final int numOffsets = LongSizedDataStructure.intSize(DEBUG_NAME, offsetCount);
         try (final WritableLongChunk<Values> isValid = WritableLongChunk.makeWritableChunk(numValidityLongs);
                 final WritableIntChunk<ChunkPositions> offsets = mode == Mode.FIXED
                         ? null
@@ -89,11 +98,6 @@ public class ListChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, V
 
             // Read offsets:
             if (offsets != null) {
-                final long offBufRead = (long) numOffsets * Integer.BYTES;
-                if (offsetsBufferLength < offBufRead) {
-                    throw new IllegalStateException(
-                            "list offset buffer is too short for the expected number of elements");
-                }
                 readIntBuffer(is, offsets, numOffsets);
                 if (offBufRead < offsetsBufferLength) {
                     is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, offsetsBufferLength - offBufRead));
@@ -102,11 +106,6 @@ public class ListChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, V
 
             // Read lengths:
             if (lengths != null) {
-                final long lenBufRead = ((long) nodeInfo.numElements) * Integer.BYTES;
-                if (lengthsBufferLength < lenBufRead) {
-                    throw new IllegalStateException(
-                            "list sizes buffer is too short for the expected number of elements");
-                }
                 readIntBuffer(is, lengths, nodeInfo.numElements);
                 if (lenBufRead < lengthsBufferLength) {
                     is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, lengthsBufferLength - lenBufRead));
@@ -115,9 +114,10 @@ public class ListChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, V
 
             try (final WritableChunk<Values> inner =
                     componentReader.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0)) {
+                // the kernel allocates the result, if the caller supplied none, once the child bounds the row count
                 // noinspection unchecked
-                chunk = (WritableObjectChunk<T, Values>) kernel.contract(
-                        inner, fixedSizeLength, offsets, lengths, chunk, outOffset, totalRows);
+                final WritableObjectChunk<T, Values> chunk = (WritableObjectChunk<T, Values>) kernel.contract(
+                        inner, fixedSizeLength, offsets, lengths, outChunk, outOffset, totalRows);
                 if (outChunk != null) {
                     // expect our kernel to have returned the same chunk
                     Assert.eq(chunk, "chunk", outChunk, "outChunk");
@@ -137,9 +137,8 @@ public class ListChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, V
                     nextValid >>= numToSkip;
                     ii += numToSkip;
                 }
+                return chunk;
             }
         }
-
-        return chunk;
     }
 }

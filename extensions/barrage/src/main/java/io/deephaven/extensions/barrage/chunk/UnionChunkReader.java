@@ -66,6 +66,14 @@ public class UnionChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, 
         // if Dense we also have an offset buffer
         final long offsetsBufferLength = mode == Mode.Dense ? bufferInfoIter.nextLong() : 0;
 
+        // the type ids and offsets must cover every declared element before the element count sizes any allocation
+        final long coiBufRead = (long) nodeInfo.numElements * Byte.BYTES;
+        final long offBufRead = (long) nodeInfo.numElements * Integer.BYTES;
+        WireValidation.checkBufferHolds(DEBUG_NAME, "type ids", coiBufferLength, coiBufRead);
+        if (mode == Mode.Dense) {
+            WireValidation.checkBufferHolds(DEBUG_NAME, "offsets", offsetsBufferLength, offBufRead);
+        }
+
         final WritableObjectChunk<T, Values> result = castOrCreateChunk(
                 outChunk,
                 outOffset,
@@ -94,11 +102,6 @@ public class UnionChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, 
                 final SafeCloseableList closeableList = new SafeCloseableList()) {
 
             // Read columns of interest:
-            final long coiBufRead = (long) numRows * Byte.BYTES;
-            if (coiBufferLength < coiBufRead) {
-                throw new IllegalStateException(
-                        "column of interest buffer is too short for the expected number of elements");
-            }
             for (int ii = 0; ii < numRows; ++ii) {
                 columnsOfInterest.set(ii, is.readByte());
             }
@@ -109,11 +112,6 @@ public class UnionChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, 
 
             // Read offsets:
             if (offsets != null) {
-                final long offBufRead = (long) numRows * Integer.BYTES;
-                if (offsetsBufferLength < offBufRead) {
-                    throw new IllegalStateException(
-                            "union offset buffer is too short for the expected number of elements");
-                }
                 for (int ii = 0; ii < numRows; ++ii) {
                     offsets.set(ii, is.readInt());
                 }

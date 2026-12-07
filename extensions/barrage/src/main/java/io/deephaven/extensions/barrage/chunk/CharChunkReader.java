@@ -3,7 +3,6 @@
 //
 package io.deephaven.extensions.barrage.chunk;
 
-import io.deephaven.base.verify.Assert;
 import io.deephaven.chunk.WritableCharChunk;
 import io.deephaven.chunk.WritableChunk;
 import io.deephaven.chunk.WritableLongChunk;
@@ -53,6 +52,10 @@ public class CharChunkReader extends BaseChunkReader<WritableCharChunk<Values>> 
         final long validityBuffer = bufferInfoIter.nextLong();
         final long payloadBuffer = bufferInfoIter.nextLong();
 
+        // the payload must hold every declared element before the element count sizes any allocation
+        final long payloadRead = (long) nodeInfo.numElements * Character.BYTES;
+        WireValidation.checkBufferHolds(DEBUG_NAME, "payload", payloadBuffer, payloadRead);
+
         final WritableCharChunk<Values> chunk = castOrCreateChunk(
                 outChunk,
                 outOffset,
@@ -67,9 +70,6 @@ public class CharChunkReader extends BaseChunkReader<WritableCharChunk<Values>> 
         final int numValidityLongs = options.useDeephavenNulls() ? 0 : (nodeInfo.numElements + 63) / 64;
         try (final WritableLongChunk<Values> isValid = WritableLongChunk.makeWritableChunk(numValidityLongs)) {
             readValidityBuffer(is, numValidityLongs, validityBuffer, isValid, DEBUG_NAME);
-
-            final long payloadRead = (long) nodeInfo.numElements * Character.BYTES;
-            Assert.geq(payloadBuffer, "payloadBuffer", payloadRead, "payloadRead");
 
             if (options.useDeephavenNulls()) {
                 useDeephavenNulls(is, nodeInfo, chunk, outOffset);
