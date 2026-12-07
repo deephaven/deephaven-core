@@ -151,9 +151,11 @@ public interface TableOperations<TOPS extends TableOperations<TOPS, TABLE>, TABL
      * Filters {@code this} table based on the set of values in the {@code rightTable}.
      *
      * <p>
-     * Note that rows of {@code this} table are re-evaluated only when the set of values in the {@code rightTable}
-     * changes, and only the rows whose result can change. The intention is that the set of values in the
-     * {@code rightTable} changes infrequently compared with {@code this} table.
+     * Note that when the set of values in the {@code rightTable} changes, rows of {@code this} table are re-evaluated:
+     * adding values re-evaluates the rows not currently in the result, and removing values re-evaluates the rows
+     * currently in the result. A {@code rightTable} update that leaves its set of values unchanged re-evaluates no
+     * rows. The intention is that the set of values in the {@code rightTable} changes infrequently compared with
+     * {@code this} table.
      *
      * @param rightTable the filtering table.
      * @param columnsToMatch the columns to match between the two tables
@@ -179,9 +181,11 @@ public interface TableOperations<TOPS extends TableOperations<TOPS, TABLE>, TABL
      * Filters {@code this} table based on the set of values <b>not</b> in the {@code rightTable}.
      *
      * <p>
-     * Note that rows of {@code this} table are re-evaluated only when the set of values in the {@code rightTable}
-     * changes, and only the rows whose result can change. The intention is that the set of values in the
-     * {@code rightTable} changes infrequently compared with {@code this} table.
+     * Note that when the set of values in the {@code rightTable} changes, rows of {@code this} table are re-evaluated:
+     * adding values re-evaluates the rows currently in the result, and removing values re-evaluates the rows not
+     * currently in the result. A {@code rightTable} update that leaves its set of values unchanged re-evaluates no
+     * rows. The intention is that the set of values in the {@code rightTable} changes infrequently compared with
+     * {@code this} table.
      *
      * @param rightTable the filtering table.
      * @param columnsToMatch the columns to match between the two tables
