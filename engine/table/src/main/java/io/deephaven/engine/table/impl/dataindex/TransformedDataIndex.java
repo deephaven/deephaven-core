@@ -46,6 +46,10 @@ public class TransformedDataIndex extends LivenessArtifact implements BasicDataI
         this.parentIndex = parentIndex;
         isRefreshing = !transformer.snapshotResult() && parentIndex.isRefreshing();
         this.transformer = transformer;
+        if (parentIndex.isRefreshing()) {
+            // The parent's table is read when this index's table is first built; until then, the parent must stay live.
+            manage(parentIndex);
+        }
     }
 
     @Override
@@ -87,6 +91,10 @@ public class TransformedDataIndex extends LivenessArtifact implements BasicDataI
             // Don't hold onto the transformer after the index table is computed, we don't need to maintain
             // reachability for its RowSets anymore.
             transformer = null;
+            if (parentIndex.isRefreshing()) {
+                // The built table retains what it needs of the parent's table; the parent index may now be released.
+                tryUnmanage(parentIndex);
+            }
             return localIndexTable;
         }
     }

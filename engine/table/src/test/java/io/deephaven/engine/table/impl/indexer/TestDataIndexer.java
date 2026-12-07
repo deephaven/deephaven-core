@@ -9,8 +9,10 @@ import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.liveness.LivenessScope;
 import io.deephaven.engine.liveness.LivenessScopeStack;
 import io.deephaven.engine.rowset.RowSequence;
+import io.deephaven.engine.table.BasicDataIndex;
 import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.table.DataIndex;
+import io.deephaven.engine.table.DataIndexTransformer;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableUpdate;
 import io.deephaven.engine.table.impl.*;
@@ -305,6 +307,41 @@ public class TestDataIndexer extends RefreshingTableTestCase {
         assertEquals(expected, sameOrder.apply(new Object[] {1, 11}, false));
         assertEquals(expected, reordered.apply(new Object[] {11, 1}, false));
         assertEquals(sameOrder.lastStateChangeStep(), reordered.lastStateChangeStep());
+    }
+
+    /**
+     * A transform of a refreshing index keeps its parent live until the transform's table is built, so the table can be
+     * built after the scope that created the parent is released. Once built, the transformed table keeps updating
+     * without the parent index.
+     */
+    @Test
+    public void testTransformOutlivesReleasedParent() {
+        final QueryTable source = TstUtils.testRefreshingTable(i(0, 1, 2).toTracking(), intCol("Key", 3, 1, 3));
+        final LivenessScope parentScope = new LivenessScope();
+        final TableBackedDataIndex parent;
+        try (final SafeCloseable ignored = LivenessScopeStack.open(parentScope, false)) {
+            parent = (TableBackedDataIndex) DataIndexer.getOrCreateDataIndex(source, "Key");
+        }
+        final LivenessScope transformScope = new LivenessScope();
+        final BasicDataIndex transformed;
+        try (final SafeCloseable ignored = LivenessScopeStack.open(transformScope, false)) {
+            transformed = parent.transform(DataIndexTransformer.builder().sortByFirstRowKey(true).build());
+        }
+
+        parentScope.release();
+        assertTrue(parent.isValid());
+        assertFalse(transformed.tableIsCached());
+        final Table transformedTable = transformed.table();
+        assertEquals(2, transformedTable.size());
+        assertFalse(parent.isValid());
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            TstUtils.addToTable(source, i(3), intCol("Key", 2));
+            source.notifyListeners(i(3), i(), i());
+        });
+        assertEquals(3, transformedTable.size());
+        transformScope.release();
     }
 
     private static WeakReference<DataIndex> createIndexInScope(final QueryTable source, final LivenessScope scope) {
