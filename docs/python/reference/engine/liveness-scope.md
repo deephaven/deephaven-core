@@ -29,7 +29,7 @@ A context manager that can also be used as a function decorator. Entering it in 
 
 ## Examples
 
-The following example uses a `with` statement. It creates a [function-generated table](../table-operations/create/function_generated_table.md), an intermediate [`last_by`](../table-operations/group-and-aggregate/lastBy.md) aggregation, and two [filtered](../table-operations/filter/where.md) tables inside the scope, and preserves only the final `result`. `preserve` keeps `result` live in the enclosing scope, the scope below this one on the [stack of open scopes](../../conceptual/liveness-scope-concept.md#how-liveness-scopes-work), which here is typically the console's liveness scope.
+The following example uses a `with` statement. It creates a [function-generated table](../table-operations/create/function_generated_table.md), an intermediate [`last_by`](../table-operations/group-and-aggregate/lastBy.md) aggregation, and two [filtered](../table-operations/filter/where.md) tables inside the scope, and preserves only the final `result`. [`preserve`](./LivenessScope.md#methods) keeps `result` live in the enclosing scope, the scope below this one on the [stack of open scopes](../../conceptual/liveness-scope-concept.md#how-liveness-scopes-work), which here is typically the console's liveness scope.
 
 `source` and `aggregated` stay live after the scope is released because `result` depends on them. `big_x` is not preserved and nothing depends on it, so it stops updating when the block exits. For a longer example, see [Release a query's intermediate tables](../../conceptual/liveness-scope-concept.md#example-release-a-querys-intermediate-tables).
 
