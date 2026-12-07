@@ -561,6 +561,41 @@ def _parse_np_ufunc_signature(fn: numpy.ufunc) -> _ParsedSignature:
     return p_sig
 
 
+def _hint_globals(fn: Callable) -> dict[str, Any]:
+    """Returns the globals of the function that defines fn's type hints, or an empty dict when none is found.
+
+    It peels decorators that set __wrapped__, functools.partial and partialmethod objects, bound methods and callable
+    objects, stacked in any order. It stops at a layer with a __signature__, as inspect.signature does.
+    """
+    # The outer layer's globals are often wrong. A decorator's wrapper has the decorator's module globals, which may
+    # lack names a hint uses, like Optional, and a partial or a callable object has no __globals__ at all.
+    obj: Any = fn
+    seen: set[int] = set()
+    while id(obj) not in seen:
+        seen.add(id(obj))
+        # inspect.signature takes the hints from the first layer with a __signature__ and does not unwrap past it.
+        # Peeling further would evaluate those hints in an inner function's module, which may lack their names.
+        if getattr(obj, "__signature__", None) is not None:
+            obj_globals = getattr(obj, "__globals__", None)
+            return obj_globals if isinstance(obj_globals, dict) else {}
+        if hasattr(obj, "__wrapped__"):
+            obj = obj.__wrapped__
+        elif isinstance(obj, partial):
+            obj = obj.func
+        elif isinstance(obj, types.MethodType):
+            obj = obj.__func__
+        # Not only types.FunctionType: a Cython function is a different type but has __globals__ too.
+        elif isinstance(obj_globals := getattr(obj, "__globals__", None), dict):
+            return obj_globals
+        elif isinstance(
+            call := getattr(type(obj), "__call__", None), types.FunctionType
+        ):
+            obj = call
+        else:
+            break
+    return {}
+
+
 def _parse_signature(fn: Callable) -> _ParsedSignature | None:
     """Parse the signature of a function"""
 
@@ -581,16 +616,17 @@ def _parse_signature(fn: Callable) -> _ParsedSignature | None:
         # eval_str evaluates one layer of strings. Under `from __future__ import annotations`, a hint quoted by hand,
         # like "int | None", is a string inside a string and stays a string. Evaluate it again, or the parsers see a
         # str and lose null handling and array return types.
+        fn_globals = _hint_globals(fn)
         for n, p in sig.parameters.items():
             t = (
-                eval(p.annotation, fn.__globals__)
+                eval(p.annotation, fn_globals)
                 if isinstance(p.annotation, str)
                 else p.annotation
             )
             p_sig.params.append(_parse_param(n, t))
 
         t = (
-            eval(sig.return_annotation, fn.__globals__)
+            eval(sig.return_annotation, fn_globals)
             if isinstance(sig.return_annotation, str)
             else sig.return_annotation
         )
