@@ -277,8 +277,13 @@ table = timeTableBuilder().period("PT0.1s").blinkTable(true).build().update("X =
 partitionedBlinkTable =
     table.removeBlink()
     .partitionBy("Group")
-    .transform(t -> t.assertBlink())
+    .transform(t -> t.isRefreshing() ? t.assertBlink() : t)
 ```
+
+<!--(Temporary workaround for DH-24663. When that fix ships, change the transform back to `.transform(t -> t.assertBlink())` and delete this comment and the note below. Tracked in DOC-2438.)-->
+
+> [!NOTE]
+> The `isRefreshing` check is a temporary workaround. In Deephaven 43.0, `transform` also applies its function to a static, empty table to determine the result's columns, and `assertBlink` throws an error on a static table. The check skips `assertBlink` for that table only; every constituent of the partitioned table is refreshing, so each one still gets the blink attribute. Once this is fixed, `.transform(t -> t.assertBlink())` will work on its own.
 
 ### Create an append-only table from a blink table
 
