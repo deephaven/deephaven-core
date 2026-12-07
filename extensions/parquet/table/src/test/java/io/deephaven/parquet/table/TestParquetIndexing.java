@@ -8,6 +8,7 @@ import io.deephaven.base.verify.Assert;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.table.*;
+import io.deephaven.engine.table.impl.UncoalescedTable;
 import io.deephaven.engine.table.impl.indexer.DataIndexer;
 import io.deephaven.engine.testutil.testcase.RefreshingTableTestCase;
 import io.deephaven.engine.util.TableTools;
@@ -98,6 +99,26 @@ public class TestParquetIndexing extends RefreshingTableTestCase {
 
             assertThrows(IllegalArgumentException.class, () -> DataIndexer.removeDataIndex(tableR, "v"));
             assertSame(dataIndex, DataIndexer.getDataIndex(tableR, "v"));
+        } finally {
+            FileUtils.deleteRecursively(directory);
+        }
+    }
+
+    /**
+     * removeDataIndex does not coalesce an uncoalesced table, which has no DataIndexer until it is coalesced.
+     */
+    @Test
+    public void testRemoveDoesNotCoalesce() throws IOException {
+        final File directory = Files.createTempDirectory("testRemoveDoesNotCoalesce").toFile();
+        try {
+            final Table table = TableTools.newTable(TableTools.intCol("v", 0, 1, 0, 2));
+            final File dest = new File(directory, "plain.parquet");
+            ParquetTools.writeTable(table, dest.getPath());
+
+            final Table tableR = ParquetTools.readTable(dest.getPath());
+            assertTrue(tableR instanceof UncoalescedTable);
+            assertFalse(DataIndexer.removeDataIndex(tableR, "v"));
+            assertTrue(((UncoalescedTable<?>) tableR).coalescedIfAvailable().isEmpty());
         } finally {
             FileUtils.deleteRecursively(directory);
         }

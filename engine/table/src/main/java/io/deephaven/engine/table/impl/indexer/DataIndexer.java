@@ -14,6 +14,7 @@ import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.table.DataIndex;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.impl.QueryTable;
+import io.deephaven.engine.table.impl.UncoalescedTable;
 import io.deephaven.engine.table.impl.dataindex.AbstractDataIndex;
 import io.deephaven.engine.table.impl.dataindex.TableBackedDataIndex;
 import io.deephaven.engine.table.impl.util.FieldUtils;
@@ -299,11 +300,12 @@ public class DataIndexer implements TrackingRowSet.Indexer {
         final DataIndex dataIndex = dataIndexer.rootCache.computeIfAbsent(keyColumns,
                 () -> new TableBackedDataIndex(tableToUse, keyColumnNames.toArray(String[]::new)));
         if (!RetainableDataIndex.shouldRetain(dataIndex)) {
-            // where uses an index only once its table exists. The cache's lock is not held here, since creating a
-            // refreshing index's table may wait for the update graph.
+            // where uses an index only once its table exists. An index that its source retains creates its table when
+            // an operation first needs it, since creating a merged index's table reads every location's index. The
+            // cache's lock is not held here, since creating a refreshing index's table may wait for the update graph.
             dataIndex.table();
-            dataIndexer.rootCache.retain(keyColumns, dataIndex);
         }
+        dataIndexer.rootCache.retain(keyColumns, dataIndex);
         return dataIndex;
     }
 
@@ -324,7 +326,8 @@ public class DataIndexer implements TrackingRowSet.Indexer {
     }
 
     /**
-     * Remove the {@link DataIndex} for the given key columns from {@code table}'s DataIndexer, if it has one.
+     * Remove the {@link DataIndex} for the given key columns from {@code table}'s DataIndexer, if it has one. An
+     * uncoalesced table has a DataIndexer only once it has been coalesced; this method does not coalesce it.
      *
      * @param table The {@link Table} whose index to remove
      * @param keyColumnNames The key column names of the index to remove
@@ -337,7 +340,8 @@ public class DataIndexer implements TrackingRowSet.Indexer {
     }
 
     /**
-     * Remove the {@link DataIndex} for the given key columns from {@code table}'s DataIndexer, if it has one.
+     * Remove the {@link DataIndex} for the given key columns from {@code table}'s DataIndexer, if it has one. An
+     * uncoalesced table has a DataIndexer only once it has been coalesced; this method does not coalesce it.
      *
      * @param table The {@link Table} whose index to remove
      * @param keyColumnNames The key column names of the index to remove
@@ -351,7 +355,17 @@ public class DataIndexer implements TrackingRowSet.Indexer {
         if (keyColumnNames.isEmpty()) {
             return false;
         }
-        final Table tableToUse = table.coalesce();
+        final Table tableToUse;
+        if (table instanceof UncoalescedTable) {
+            // Only a coalesced table has a row set, and so a DataIndexer; this does not coalesce a table to find one.
+            final Optional<Table> coalesced = ((UncoalescedTable<?>) table).coalescedIfAvailable();
+            if (coalesced.isEmpty()) {
+                return false;
+            }
+            tableToUse = coalesced.get();
+        } else {
+            tableToUse = table.coalesce();
+        }
         final DataIndexer indexer = DataIndexer.existingOf(tableToUse.getRowSet());
         if (indexer == null) {
             return false;
@@ -635,7 +649,7 @@ public class DataIndexer implements TrackingRowSet.Indexer {
                     synchronized (cache) {
                         if (!isValidAndLive(cache.dataIndexReference.get())) {
                             cache.dataIndexReference = RetainableDataIndex.shouldRetain(dataIndex)
-                                    ? new HardSimpleReference<>(dataIndex)
+                                    ? strongReference(dataIndex)
                                     : new WeakSimpleReference<>(dataIndex);
                             return true;
                         }
@@ -646,12 +660,9 @@ public class DataIndexer implements TrackingRowSet.Indexer {
         }
 
         /**
-         * Hold {@code dataIndex} strongly, if it is this cache's index for {@code keyColumns}. A static index is held
-         * with a hard reference, for as long as this cache is reachable, since liveness does not apply to static
-         * objects. A refreshing {@link AbstractDataIndex} is held through its
-         * {@link AbstractDataIndex#referenceWhileLive() live reference}, which references nothing but the index, and
-         * which the index clears when it is destroyed, leaving this cache empty for {@code keyColumns}. Any other
-         * refreshing index stays weakly held.
+         * Hold {@code dataIndex} strongly, if it is this cache's index for {@code keyColumns}, with the
+         * {@link #strongReference(DataIndex) strong reference} that {@link #add(List, DataIndex) add} uses for an index
+         * that its source retains. An index already held with a hard reference is left as it is.
          *
          * @param keyColumns The key columns
          * @param dataIndex The {@link DataIndex} to hold
@@ -662,23 +673,39 @@ public class DataIndexer implements TrackingRowSet.Indexer {
             traverse(keyColumns, 0, false, cache -> {
                 // noinspection SynchronizationOnLocalVariableOrMethodParameter
                 synchronized (cache) {
-                    if (cache.dataIndexReference.get() != dataIndex) {
+                    if (cache.dataIndexReference.get() != dataIndex
+                            || cache.dataIndexReference instanceof HardSimpleReference) {
                         return true;
                     }
-                    if (!dataIndex.isRefreshing()) {
-                        if (!(cache.dataIndexReference instanceof HardSimpleReference)) {
-                            cache.dataIndexReference = new HardSimpleReference<>(dataIndex);
-                        }
-                    } else if (dataIndex instanceof AbstractDataIndex) {
-                        final SimpleReference<DataIndex> liveReference =
-                                ((AbstractDataIndex) dataIndex).referenceWhileLive();
-                        if (liveReference != null) {
-                            cache.dataIndexReference = liveReference;
-                        }
+                    final SimpleReference<DataIndex> strongReference = strongReference(dataIndex);
+                    if (strongReference != null) {
+                        cache.dataIndexReference = strongReference;
                     }
                 }
                 return true;
             });
+        }
+
+        /**
+         * The reference with which a cache holds {@code dataIndex} strongly. An index that its source retains is held
+         * with a hard reference, for as long as the cache is reachable, as is a static index, since liveness does not
+         * apply to static objects. Any other refreshing {@link AbstractDataIndex} is held through its
+         * {@link AbstractDataIndex#referenceWhileLive() live reference}, which references nothing but the index, and
+         * which the index clears when it is destroyed, leaving the cache empty.
+         *
+         * @param dataIndex The {@link DataIndex} to hold
+         * @return The strong reference, or {@code null} if {@code dataIndex} is a destroyed refreshing index, or a
+         *         refreshing index that is not an {@link AbstractDataIndex}, which stays weakly held
+         */
+        @Nullable
+        private static SimpleReference<DataIndex> strongReference(@NotNull final DataIndex dataIndex) {
+            if (RetainableDataIndex.shouldRetain(dataIndex) || !dataIndex.isRefreshing()) {
+                return new HardSimpleReference<>(dataIndex);
+            }
+            if (dataIndex instanceof AbstractDataIndex) {
+                return ((AbstractDataIndex) dataIndex).referenceWhileLive();
+            }
+            return null;
         }
 
         /**
