@@ -77,15 +77,17 @@ def data_index(
     When the DataIndex doesn't already exist, if create_if_absent is True, creates the DataIndex first then returns it;
     otherwise returns None.
 
-    Operations such as where use only data indexes whose backing tables already exist, and do not create them. When
-    create_if_absent is True, the returned DataIndex's backing table is created before it is returned, unless the
-    DataIndex is one that the table's source provides (such as the index of an indexed Parquet column), which creates
-    its backing table when an operation first needs it. When create_if_absent is False, the backing table may not have
-    been created; accessing the DataIndex's table property creates it. A DataIndex returned with create_if_absent True
-    remains available to other operations whether or not a reference to it is kept. On a refreshing table, it remains
-    available, with its backing table kept up to date, for as long as the DataIndex is live; create it within a
-    liveness scope to control how long it is maintained. On a static table, it remains available for as long as the
-    table does, unless remove_data_index removes it.
+    Operations such as where use a DataIndex only once its backing table exists. When create_if_absent is True, the
+    backing table is created before the DataIndex is returned, so operations can use it right away. The exception is a
+    DataIndex that the table's source provides, such as the index of an indexed Parquet column: its backing table is
+    created when an operation first needs it. When create_if_absent is False, the returned DataIndex may not have a
+    backing table yet; reading its table property creates one.
+
+    The table keeps every DataIndex that data_index creates, so the caller does not need to hold a reference to it. On
+    a refreshing table, the DataIndex and its backing table are kept up to date until the liveness scope that manages
+    the DataIndex is released. To limit how long that is, create the DataIndex within a liveness scope; one created in
+    the console's top-level scope is kept for the life of the table. On a static table, the DataIndex is kept for the
+    life of the table, or until remove_data_index removes it.
 
     Args:
         table (Table): the table to index

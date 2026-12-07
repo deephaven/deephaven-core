@@ -246,15 +246,17 @@ public class DataIndexer implements TrackingRowSet.Indexer {
      * Create a {@link DataIndex} for {@code table} indexing {@code keyColumns}, if no valid, live data index already
      * exists for these inputs.
      * <p>
-     * Some operations, such as {@link Table#where(io.deephaven.api.filter.Filter) where}, use only data indexes whose
-     * {@link DataIndex#table() tables} are {@link DataIndex#tableIsCached() cached}, and do not create them. This
-     * method creates the returned index's table before returning it, unless the index is one that its source retains
-     * (such as the index of an indexed parquet column), which creates its table when an operation first requests it.
-     * Other operations can then use the index whether or not the caller keeps a reference to it. This DataIndexer holds
-     * a refreshing index strongly, with its table kept up to date, until the liveness managers that manage the index
-     * release the index; the index then releases its table, and other operations no longer use it. Liveness does not
-     * apply to a static index, which this DataIndexer holds strongly, as it does the indexes that a source table
-     * attaches to itself, until the indexed table's row set is unreachable or
+     * Operations such as {@link Table#where(io.deephaven.api.filter.Filter) where} use a data index only once its
+     * {@link DataIndex#table() table} is {@link DataIndex#tableIsCached() cached}. This method creates the returned
+     * index's table before returning it, so operations can use the index right away. The exception is an index that its
+     * source retains, such as the index of an indexed parquet column: its table is created when an operation first
+     * requests it.
+     * <p>
+     * This DataIndexer holds every index that this method returns, so the caller does not need to hold a reference to
+     * it. A refreshing index and its table are kept up to date until the liveness managers that manage the index
+     * release the index; the index then releases its table, and other operations no longer use it. To limit how long
+     * that is, create the index within a {@link io.deephaven.engine.liveness.LivenessScope LivenessScope}. A static
+     * index is held for as long as the indexed table's row set is reachable, or until
      * {@link #removeDataIndex(Table, Collection) removeDataIndex} removes the index.
      *
      * @param table The {@link Table} to index
@@ -272,15 +274,17 @@ public class DataIndexer implements TrackingRowSet.Indexer {
      * Create a {@link DataIndex} for {@code table} indexing {@code keyColumns}, if no valid, live data index already
      * exists for these inputs.
      * <p>
-     * Some operations, such as {@link Table#where(io.deephaven.api.filter.Filter) where}, use only data indexes whose
-     * {@link DataIndex#table() tables} are {@link DataIndex#tableIsCached() cached}, and do not create them. This
-     * method creates the returned index's table before returning it, unless the index is one that its source retains
-     * (such as the index of an indexed parquet column), which creates its table when an operation first requests it.
-     * Other operations can then use the index whether or not the caller keeps a reference to it. This DataIndexer holds
-     * a refreshing index strongly, with its table kept up to date, until the liveness managers that manage the index
-     * release the index; the index then releases its table, and other operations no longer use it. Liveness does not
-     * apply to a static index, which this DataIndexer holds strongly, as it does the indexes that a source table
-     * attaches to itself, until the indexed table's row set is unreachable or
+     * Operations such as {@link Table#where(io.deephaven.api.filter.Filter) where} use a data index only once its
+     * {@link DataIndex#table() table} is {@link DataIndex#tableIsCached() cached}. This method creates the returned
+     * index's table before returning it, so operations can use the index right away. The exception is an index that its
+     * source retains, such as the index of an indexed parquet column: its table is created when an operation first
+     * requests it.
+     * <p>
+     * This DataIndexer holds every index that this method returns, so the caller does not need to hold a reference to
+     * it. A refreshing index and its table are kept up to date until the liveness managers that manage the index
+     * release the index; the index then releases its table, and other operations no longer use it. To limit how long
+     * that is, create the index within a {@link io.deephaven.engine.liveness.LivenessScope LivenessScope}. A static
+     * index is held for as long as the indexed table's row set is reachable, or until
      * {@link #removeDataIndex(Table, Collection) removeDataIndex} removes the index.
      *
      * @param table The {@link Table} to index
