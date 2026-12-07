@@ -81,7 +81,7 @@ The base name for the individual partitioned files. If not specified, defaults t
 
 - `{uuid}` — Replaced with a random UUID. For example, `table-{uuid}` results in `table-8e8ab6b2-62f2-40d1-8191-1c5b70c5f330.parquet`.
 - `{partitions}` — Replaced with the partition's `key=value` strings joined by underscores. For example, for `{partitions}-table` with columns `PC1` and `PC2`, the result is `PC1=pc1_PC2=pc2-table.parquet`.
-- `{i}` — Replaced with an integer that starts at 0 and increments for each file written to the same partition directory. A directory holds more than one file only when the partitioned table has more than one constituent for that key. For example, `table-{i}` results in `PC=partition1/table-0.parquet`, `PC=partition1/table-1.parquet`, etc.
+- `{i}` — Replaced with an integer that starts at 0 and increments for each file that one `write_partitioned` call writes to the same partition directory. The count does not continue from files already in the directory. For example, `table-{i}` results in `PC=partition1/table-0.parquet`, `PC=partition1/table-1.parquet`, etc.
 
 If the partitioned table can have more than one constituent table for a key, `base_name` must include `{i}` or `{uuid}`, or `write_partitioned` raises an error. A constituent table is the subtable that holds one key's rows. A partitioned table created with [`partition_by`](../../table-operations/group-and-aggregate/partitionBy.md) has one constituent per key.
 

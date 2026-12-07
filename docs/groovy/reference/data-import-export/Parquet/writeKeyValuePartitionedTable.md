@@ -42,7 +42,7 @@ Instructions that customize the write. Create them with the [`ParquetInstruction
 - [`setBaseNameForPartitionedParquetData(String)`](/core/javadoc/io/deephaven/parquet/table/ParquetInstructions.Builder.html#setBaseNameForPartitionedParquetData(java.lang.String)) — Sets the base name for individual partitioned files. Defaults to `{uuid}`. Supports tokens:
   - `{uuid}` — Replaced with a random UUID. For example, `table-{uuid}` produces `table-8e8ab6b2-62f2-40d1-8191-1c5b70c5f330.parquet`.
   - `{partitions}` — Replaced with the partition's `key=value` strings joined by underscores (for example, `X=A`, or `PC1=a_PC2=b` for two partitioning columns).
-  - `{i}` — Replaced with an integer that starts at 0 and increments for each file written to the same partition directory. A directory holds more than one file only when the partitioned table has more than one constituent for that key. For example, `table-{i}` produces `PC=partition1/table-0.parquet`, `PC=partition1/table-1.parquet`, etc.
+  - `{i}` — Replaced with an integer that starts at 0 and increments for each file that one `writeKeyValuePartitionedTable` call writes to the same partition directory. The count does not continue from files already in the directory. For example, `table-{i}` produces `PC=partition1/table-0.parquet`, `PC=partition1/table-1.parquet`, etc.
 
   If the partitioned table can have more than one constituent table for a key, the base name must include `{i}` or `{uuid}`, or `writeKeyValuePartitionedTable` throws an `IllegalArgumentException`. A constituent table is the subtable that holds one key's rows. A partitioned table created with [`partitionBy`](../../table-operations/group-and-aggregate/partitionBy.md) has one constituent per key.
 

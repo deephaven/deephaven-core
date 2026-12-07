@@ -48,7 +48,7 @@ The layout of the Parquet data, as a [`ParquetFileLayout`](/core/pydoc/code/deep
 </Param>
 <Param name="table_definition" type="TableDefinitionLike | None" optional>
 
-The table definition, as a [`TableDefinitionLike`](../../table-operations/create/TableDefinitionLike.md). The default is `None`, which infers the table definition from the Parquet file(s). Pass a definition to read only a subset of the columns, or to read a directory that has no Parquet files yet with `is_refreshing=True`, since Deephaven cannot infer a definition without at least one file.
+The table definition, as a [`TableDefinitionLike`](../../table-operations/create/TableDefinitionLike.md). The default is `None`, which infers the table definition from the Parquet file(s). Pass a definition to read only a subset of the columns, or to read a directory that has no Parquet files yet with `is_refreshing=True`, since Deephaven cannot infer a definition without at least one file. For a key-value partitioned directory, the definition must still include every partition key column, created with `column_type=ColumnType.PARTITIONING`. Data columns can be left out.
 
 </Param>
 <Param name="special_instructions" type="s3.S3Instructions | None" optional>
