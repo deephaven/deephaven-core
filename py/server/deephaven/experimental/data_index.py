@@ -85,9 +85,8 @@ def data_index(
 
     The table keeps every DataIndex that data_index creates, so the caller does not need to hold a reference to it. On
     a refreshing table, the DataIndex and its backing table are kept up to date until the liveness scope that manages
-    the DataIndex is released. To limit how long that is, create the DataIndex within a liveness scope; one created in
-    the console's top-level scope is kept for the life of the table. On a static table, the DataIndex is kept for the
-    life of the table, or until remove_data_index removes it.
+    the DataIndex is released. To limit how long that is, create the DataIndex within a liveness scope. On a static
+    table, the DataIndex is kept for the life of the table, or until remove_data_index removes it.
 
     Args:
         table (Table): the table to index
