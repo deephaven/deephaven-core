@@ -147,6 +147,13 @@ required searches, not optional style intuition:
   block (e.g. `` `with_serial()` `` in prose) — flag it; empty parentheses add no value in prose.
   However, parentheses *with* arguments (e.g. `` `isNaN(value)` ``) are acceptable when the
   argument conveys useful information to the reader. See **Method names in prose** above.
+- Run these three searches on every changed file, Python and Groovy together, before the first
+  push. **Narration:** search reference pages for "we ", " I ", and "let's"; reference examples use
+  the third person ("The following example adds"). **Front matter:** if a `title:` or
+  `sidebar_label:` value contains ": ", quote the whole value, and keep the page title and the
+  sidebar label for the same page in the same case. **Terms:** for each hyphenated technical term
+  you touch ("dictionary-encoded", "run-end encoded"), grep `docs/` for the unhyphenated variants
+  and fix them or list them.
 - Search for the literal *markdown link label* `[here]`, `[click here]`, or `[this page]`
   (case-insensitive — the brackets matter: this targets link syntax, not ordinary prose like
   "This page explains...") — the **Link wording** rule above bans non-descriptive link text; flag
