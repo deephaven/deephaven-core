@@ -2,12 +2,12 @@
 title: median
 ---
 
-`agg.median` returns an aggregator that computes the median value, within an aggregation group, for each input column.
+`agg.median` returns an aggregation that computes the median value of each input column. Pass the aggregation to [`agg_by`](./aggBy.md), which computes one median for each [aggregation group](../../../conceptual/aggregations.md#what-is-an-aggregation): the set of rows that share the same values in the key columns named in its `by` argument. When you pass no key columns, the whole table is one group. `agg.median` does not work in [rollup tables](../../../how-to-guides/rollup-table.md).
 
 ## Syntax
 
-```
-median(cols: str | Sequence[str] | None = None, average_evenly_divided = True) -> Aggregation
+```python syntax
+median(cols: str | Sequence[str] | None = None, average_evenly_divided: bool = True) -> Aggregation
 ```
 
 ## Parameters
@@ -15,19 +15,19 @@ median(cols: str | Sequence[str] | None = None, average_evenly_divided = True) -
 <ParamTable>
 <Param name="cols" type="str | Sequence[str] | None" optional>
 
-The source column(s) for the calculations. Leave it out only when you pass this aggregation to [`agg_all_by`](./AggAllBy.md), which applies it to every non-key column.
+The source column(s) for the calculations. Leave it out only when you pass this aggregation to [`agg_all_by`](./AggAllBy.md), which applies it to every column that isn't a key column.
 
-- `["X"]` will output the median value in the `X` column for each group.
-- `["Y = X"]` will output the median value in the `X` column for each group and rename it to `Y`.
-- `["X, A = B"]` will output the median value in the `X` column for each group and the median value in the `B` column while renaming it to `A`.
+- `["X"]` outputs the median value in the `X` column for each group.
+- `["Y = X"]` outputs the median value in the `X` column for each group and renames it to `Y`.
+- `["X", "A = B"]` outputs the median value in the `X` column for each group and the median value in the `B` column, renamed to `A`.
 
 </Param>
-<Param name="average_evenly_divided" type="bool">
+<Param name="average_evenly_divided" type="bool" optional>
 
-When the group size is an even number, whether to average the two middle values for the output value.
+Whether to average the two middle values when a group has an even number of non-null values. The default is `True`.
 
-- When set to `True`, the two middle values are averaged, and `int`, `long`, and `double` columns produce `double` results. The default is `True`.
-- When set to `False`, the higher of the two middle values is used, and the result keeps the column's type.
+- When set to `True`, the aggregation averages the two middle values. `int` and `long` columns produce `double` results, and `float` and `double` columns keep their type.
+- When set to `False`, the aggregation uses the higher of the two middle values, and the result keeps the column's type.
 
 The flag affects only `int`, `long`, `float`, and `double` columns. Other column types always use the higher of the two middle values.
 
@@ -35,11 +35,20 @@ The flag affects only `int`, `long`, `float`, and `double` columns. Other column
 </ParamTable>
 
 > [!CAUTION]
-> If an aggregation does not rename the resulting column, the aggregation column will appear in the output table, not the input column. If multiple aggregations on the same column do not rename the resulting columns, an error will result, because the aggregations are trying to create multiple columns with the same name. For example, in `table.agg_by([agg.sum_(cols=[“X”]), agg.avg(cols=["X"])`, both the sum and the average aggregators produce column `X`, which results in an error.
+> An aggregation that does not rename its result writes it to a column with the input column's name. Two aggregations on the same column therefore need different output names, or [`agg_by`](./aggBy.md) raises an error. For example, `table.agg_by([agg.median(cols=["X"]), agg.max_(cols=["X"])])` raises an error, because both `agg.median` and the [maximum](./AggMax.md) aggregation write column `X`. The example under [Examples](#examples) that pairs `agg.median` with `agg.max_` renames both outputs to avoid this.
 
 ## Returns
 
-An aggregator that computes the median value, within an aggregation group, for each input column.
+An aggregation that computes the median value of each input column for each group.
+
+- **Null values:** `agg.median` ignores null values. A group whose values are all null has a null median.
+- **NaN values:** a `NaN` in a `float` or `double` column makes that group's median `NaN`.
+
+When the source table is refreshing, the result updates as rows are added, removed, or modified. On a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables), the result covers every row received since the operation started.
+
+## When to use `agg.median`
+
+Use `agg.median` in [`agg_by`](./aggBy.md) when the median is one of several [aggregations](../../../how-to-guides/combined-aggregations.md) computed for the same groups. When the median is the only aggregation you need and you want it for every column that isn't a key column, use [`median_by`](./medianBy.md), which needs no aggregation object.
 
 ## Examples
 
@@ -47,8 +56,8 @@ In this example, `agg.median` returns the median `Number` value as grouped by `X
 
 ```python order=source,result
 from deephaven import new_table
-from deephaven.column import string_col, int_col, double_col
-from deephaven import agg as agg
+from deephaven.column import string_col, int_col
+from deephaven import agg
 
 source = new_table(
     [
@@ -61,12 +70,12 @@ source = new_table(
 result = source.agg_by([agg.median(cols=["Number"])], by=["X"])
 ```
 
-In this example, `agg.median` returns the median `Number` value (renamed to `Z`), as grouped by `X`.
+In this example, `agg.median` returns the median `Number` value, renamed to `Z`, as grouped by `X`.
 
 ```python order=source,result
 from deephaven import new_table
-from deephaven.column import string_col, int_col, double_col
-from deephaven import agg as agg
+from deephaven.column import string_col, int_col
+from deephaven import agg
 
 source = new_table(
     [
@@ -79,12 +88,12 @@ source = new_table(
 result = source.agg_by([agg.median(cols=["Z = Number"])], by=["X"])
 ```
 
-In this example, `agg.median` returns the median `Number`, as grouped by `X` and `Y`.
+In this example, `agg.median` returns the median `Number` value as grouped by `X` and `Y`.
 
 ```python order=source,result
 from deephaven import new_table
-from deephaven.column import string_col, int_col, double_col
-from deephaven import agg as agg
+from deephaven.column import string_col, int_col
+from deephaven import agg
 
 source = new_table(
     [
@@ -97,12 +106,12 @@ source = new_table(
 result = source.agg_by([agg.median(cols=["Number"])], by=["X", "Y"])
 ```
 
-In this example, `agg.median` returns the median `Number`, and `agg.max_` returns the maximum `Number`, as grouped by `X`.
+In this example, `agg.median` returns the median `Number` value and [`agg.max_`](./AggMax.md) returns the maximum `Number` value as grouped by `X`.
 
 ```python order=source,result
 from deephaven import new_table
-from deephaven.column import string_col, int_col, double_col
-from deephaven import agg as agg
+from deephaven.column import string_col, int_col
+from deephaven import agg
 
 source = new_table(
     [
@@ -118,12 +127,12 @@ result = source.agg_by(
 )
 ```
 
-This example demonstrates the effect of the `average_evenly_divided` parameter. The first table returns the median `Number` with `average_evenly_divided` set to `False`; the second table shows the default behavior.
+This example demonstrates the effect of the `average_evenly_divided` parameter. `result` computes the median `Number` with `average_evenly_divided` set to `False`, and `result1` computes it with the default, `True`.
 
-```python order=source,result
+```python order=source,result,result1
 from deephaven import new_table
-from deephaven.column import string_col, int_col, double_col
-from deephaven import agg as agg
+from deephaven.column import string_col, int_col
+from deephaven import agg
 
 source = new_table(
     [
@@ -139,11 +148,27 @@ result = source.agg_by(
 result1 = source.agg_by([agg.median(cols=["MedNumber = Number"])], by=["X"])
 ```
 
+Groups `B` and `C` have an even number of values, so the two tables differ for them. For group `B` (`73`, `76`, `137`, `230`):
+
+- `result` gives `137`, the higher of the two middle values, and `MedNumber` stays an `int` column.
+- `result1` gives `106.5`, the average of `76` and `137`, and `MedNumber` is a `double` column.
+
+Group `A` has three values, so both tables give it the middle value, `50`.
+
 ## Related documentation
 
+- [Aggregations in Deephaven](../../../conceptual/aggregations.md)
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [How to create multiple summary statistics for groups](../../../how-to-guides/combined-aggregations.md)
+- [How to create a rollup table](../../../how-to-guides/rollup-table.md)
+- [`agg_all_by`](./AggAllBy.md)
 - [`agg_by`](./aggBy.md)
+- [`avg`](./AggAvg.md)
+- [`int_col`](../create/intCol.md)
+- [`max_`](./AggMax.md)
 - [`median_by`](./medianBy.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/agg/Aggregation.html#AggMed(java.lang.String...))
+- [`new_table`](../create/newTable.md)
+- [`pct`](./AggPct.md)
+- [`string_col`](../create/stringCol.md)
+- [`sum_`](./AggSum.md)
 - [Pydoc](/core/pydoc/code/deephaven.agg.html#deephaven.agg.median)

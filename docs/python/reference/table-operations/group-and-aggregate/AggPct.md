@@ -2,12 +2,15 @@
 title: pct
 ---
 
-`agg.pct` returns an aggregator that computes the designated percentile of values, within an aggregation group, for each input column.
+`agg.pct` returns an aggregation that computes the requested percentile of each input column. Pass the aggregation to [`agg_by`](./aggBy.md), which computes one percentile for each [aggregation group](../../../conceptual/aggregations.md#what-is-an-aggregation): the set of rows that share the same values in the key columns named in its `by` argument. When you pass no key columns, the whole table is one group.
+
+- **Null values:** `agg.pct` ignores null values. A group with no non-null values produces null.
+- **NaN values:** a `NaN` in a `float` or `double` group makes that group's result `NaN`.
 
 ## Syntax
 
-```
-pct(percentile: float, cols: str | Sequence[str] | None = None, average_evenly_divided = False) -> Aggregation
+```python syntax
+pct(percentile: float, cols: str | Sequence[str] | None = None, average_evenly_divided: bool = False) -> Aggregation
 ```
 
 ## Parameters
@@ -15,45 +18,53 @@ pct(percentile: float, cols: str | Sequence[str] | None = None, average_evenly_d
 <ParamTable>
 <Param name="percentile" type="float">
 
-The percentile to calculate.
+The percentile to calculate, as a fraction from 0.0 to 1.0, inclusive (for example, 0.68 for the 68th percentile). A value outside that range raises an error.
 
 </Param>
 <Param name="cols" type="str | Sequence[str] | None" optional>
 
-The source column(s) for the calculations. Leave it out only when you pass this aggregation to [`agg_all_by`](./AggAllBy.md), which applies it to every non-key column.
+The source column(s) for the calculations. Leave it out only when you pass this aggregation to [`agg_all_by`](./AggAllBy.md), which applies it to every column that isn't a key column.
 
-- `["X"]` will output the designated percentile value in the `X` column for each group.
-- `["Y = X"]` will output the designated percentile value in the `X` column for each group and rename it to `Y`.
-- `["X, A = B"]` will output the designated percentile value in the `X` column for each group and the designated percentile value in the `B` value column renaming it to `A`.
+- `["X"]` outputs the requested percentile of `X` for each group.
+- `["Y = X"]` outputs the requested percentile of `X` for each group and renames it to `Y`.
+- `["X", "A = B"]` outputs the requested percentile of `X` for each group, and the requested percentile of `B` for each group, renamed to `A`.
 
 </Param>
-<Param name="average_evenly_divided" type="bool">
+<Param name="average_evenly_divided" type="bool" optional>
 
-Whether to average the two values on either side of the percentile's position.
+Whether to average the two values on either side of the percentile's position. The percentile's position is `percentile * (n - 1)`, where `n` is the number of non-null values in the group, and positions count from 0 in ascending order. `agg.pct` does not interpolate: the result is always a value from the group, or the average of two adjacent values when `average_evenly_divided` is `True`.
 
-- When set to `True`, `int`, `long`, `float`, and `double` columns round the percentile's position down instead of to the nearest value. When exactly half of the group's values fall at or below that position, the result is the average of the two values on either side of it. For example, for any percentile below 1.0, a group of two values returns their average. The result column is a `double` (a `float` for `float` columns).
-- When set to `False`, the result is the value nearest the percentile's position in the sorted group, rounding up at the halfway point, with no averaging. The default is `False`.
+- When set to `False`, the result is the value nearest the percentile's position in the sorted group, rounding up at the halfway point, with no averaging. This is the default.
+- When set to `True`, the percentile's position rounds down instead of to the nearest value. When exactly half of the group's values fall at or below that position, the result is the average of the two values on either side of it. For example, for any percentile below 1.0, a group of two values returns their average.
 
-The flag affects only `int`, `long`, `float`, and `double` columns. Other column types always use the `False` behavior.
+The flag applies only to `int`, `long`, `float`, and `double` columns. Other column types always use the `False` behavior. For those four types, setting the flag to `True` makes the result column a `double`, or a `float` for `float` columns.
 
 </Param>
 </ParamTable>
 
 > [!CAUTION]
-> If an aggregation does not rename the resulting column, the aggregation column will appear in the output table, not the input column. If multiple aggregations on the same column do not rename the resulting columns, an error will result, because the aggregations are trying to create multiple columns with the same name. For example, in `table.agg_by([agg.sum_(cols=[“X”]), agg.avg(cols=["X"])`, both the sum and the average aggregators produce column `X`, which results in an error.
+> An aggregation that does not rename its result writes it to a column with the input column's name. Two aggregations on the same column therefore need different output names, or [`agg_by`](./aggBy.md) raises an error. For example, `table.agg_by([agg.pct(percentile=0.25, cols=["X"]), agg.pct(percentile=0.75, cols=["X"])])` raises an error, because both `agg.pct` aggregations write column `X`. The example under [Examples](#examples) that computes the 68th and 99th percentiles renames both outputs to avoid this.
 
 ## Returns
 
-An aggregator that computes the designated percentile value, within an aggregation group, for each input column.
+An aggregation that computes the requested percentile of each input column for each group.
+
+Each output column has the input column's type, except that an `int` or `long` column produces a `double` column when `average_evenly_divided` is `True`.
+
+When the source table is refreshing, the result updates as rows are added, removed, or modified. On a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables), the result covers every row received since the operation started.
+
+## When to use `agg.pct`
+
+Use `agg.pct` with [`agg_by`](./aggBy.md) to compute one or more exact percentiles of some columns, or to combine percentiles with [other aggregations](../../../how-to-guides/combined-aggregations.md) in one operation. For the median, use [`agg.median`](./AggMed.md), or [`median_by`](./medianBy.md) to compute the median of every column that isn't a key column. `agg.pct` does not work as one of the aggregations passed to [`rollup`](../create/rollup.md), which raises an error.
 
 ## Examples
 
-In this example, `agg.pct` returns the 68th percentile value `Number` as grouped by `X`.
+In this example, `agg.pct` returns the 68th percentile of `Number` for each group in `X`.
 
 ```python order=source,result
 from deephaven import new_table
-from deephaven.column import string_col, int_col, double_col
-from deephaven import agg as agg
+from deephaven.column import string_col, int_col
+from deephaven import agg
 
 source = new_table(
     [
@@ -68,12 +79,12 @@ result = source.agg_by(
 )
 ```
 
-In this example, `agg.pct` returns the 68th percentile value `Number` and the 99th percentile value `Number` as grouped by `X`.
+In this example, `agg.pct` returns the 68th percentile and the 99th percentile of `Number` for each group in `X`.
 
 ```python order=source,result
 from deephaven import new_table
-from deephaven.column import string_col, int_col, double_col
-from deephaven import agg as agg
+from deephaven.column import string_col, int_col
+from deephaven import agg
 
 source = new_table(
     [
@@ -92,29 +103,32 @@ result = source.agg_by(
 )
 ```
 
-In this example, `agg.pct` returns the 97th percentile value `Number`, and `agg.median` returns the median `Number`, as grouped by `X`. A second `result` table is then created to show the difference in output when `average_evenly_divided` is set to `True`.
+In this example, `agg.pct` returns the 97th percentile of `Number` for each group in `X`, alongside [`agg.median`](./AggMed.md) for comparison. The two result tables differ only in `average_evenly_divided`:
 
-```python order=source,result
+- `result_default` uses the default, `False`.
+- `result_averaged` sets it to `True`, which rounds the percentile's position down.
+
+```python order=source,result_default,result_averaged
 from deephaven import new_table
-from deephaven.column import string_col, int_col, double_col
-from deephaven import agg as agg
+from deephaven.column import string_col, int_col
+from deephaven import agg
 
 source = new_table(
     [
         string_col("X", ["A", "B", "A", "C", "B", "A", "B", "B", "C"]),
-        string_col("Y", ["M", "P", "O", "N", "P", "M", "O", "P", "N"]),
+        string_col("Y", ["M", "N", "O", "N", "P", "M", "O", "P", "M"]),
         int_col("Number", [55, 76, 20, 130, 230, 50, 73, 137, 214]),
     ]
 )
 
-result = source.agg_by(
+result_default = source.agg_by(
     [
         agg.pct(percentile=0.97, cols=["Pct97Number = Number"]),
         agg.median(cols=["MedNumber = Number"]),
     ],
     by=["X"],
 )
-result = source.agg_by(
+result_averaged = source.agg_by(
     [
         agg.pct(
             percentile=0.97, cols=["Pct97Number = Number"], average_evenly_divided=True
@@ -125,10 +139,23 @@ result = source.agg_by(
 )
 ```
 
+In `result_averaged`, each group's position rounds down instead of to the nearest value. Group `A` has three values, so its position is `0.97 * (3 - 1)`, or 1.94: the default rounds it up to 2 and returns 55, while `True` rounds it down to 1 and returns 50. Group `B`'s position, 2.91, gives 230 by default and 137 with `True`. Group `C` has two values, so its rounded-down position leaves exactly one value on each side, and the result is their average, 172.0, instead of 214.
+
+The `MedNumber` column is the same in both tables, because the [`agg.median`](./AggMed.md) call does not change. By default, [`agg.median`](./AggMed.md) averages the two middle values of an even-sized group, which is the same calculation as `agg.pct(percentile=0.5, average_evenly_divided=True)`. At any percentile, `agg.pct` with `average_evenly_divided=True` averages only when the rounded-down position leaves exactly half of the group's values at or below it. At 0.5 that is every even-sized group. At 0.97 in this example, it is only group `C`.
+
 ## Related documentation
 
+- [Aggregations in Deephaven](../../../conceptual/aggregations.md)
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [How to create multiple summary statistics for groups](../../../how-to-guides/combined-aggregations.md)
+- [`agg_all_by`](./AggAllBy.md)
 - [`agg_by`](./aggBy.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/agg/Aggregation.html#AggPct(double,java.lang.String...))
+- [`agg.avg`](./AggAvg.md)
+- [`agg.median`](./AggMed.md)
+- [`agg.sum_`](./AggSum.md)
+- [`int_col`](../create/intCol.md)
+- [`median_by`](./medianBy.md)
+- [`new_table`](../create/newTable.md)
+- [`rollup`](../create/rollup.md)
+- [`string_col`](../create/stringCol.md)
 - [Pydoc](/core/pydoc/code/deephaven.agg.html#deephaven.agg.pct)

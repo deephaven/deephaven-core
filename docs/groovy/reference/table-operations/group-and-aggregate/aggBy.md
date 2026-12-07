@@ -109,7 +109,7 @@ If `initialGroups == null`, the result will be the same as if a table with no ro
 > In Python queries, `as_list` is needed to convert the Python list of aggregations to a Java compatible list.
 
 > [!CAUTION]
-> If an aggregation does not rename the resulting column, the aggregation column will appear in the output table, not the input column. If multiple aggregations on the same column do not rename the resulting columns, an error will result, because the aggregations are trying to create multiple columns with the same name. For example, in `table.aggBy([agg.AggSum(“X”), agg.AggAvg(“X”)])`, both the sum and the average aggregators produce column `X`, which results in an error.
+> An aggregation that does not rename its result writes it to a column with the input column's name. Two aggregations on the same column therefore need different output names, or `aggBy` throws an error. For example, `table.aggBy([AggSum("X"), AggAvg("X")])` throws an error, because both the [sum](./AggSum.md) and the [average](./AggAvg.md) aggregations write column `X`.
 
 ## Returns
 
