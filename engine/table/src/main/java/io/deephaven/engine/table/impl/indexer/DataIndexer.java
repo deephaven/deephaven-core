@@ -254,10 +254,11 @@ public class DataIndexer implements TrackingRowSet.Indexer {
      * <p>
      * This DataIndexer holds every index that this method returns, so the caller does not need to hold a reference to
      * it. A refreshing index and its table are kept up to date until the liveness managers that manage the index
-     * release the index; the index then releases its table, and other operations no longer use it. To limit how long
-     * that is, create the index within a {@link io.deephaven.engine.liveness.LivenessScope LivenessScope}. A static
-     * index is held for as long as the indexed table's row set is reachable, or until
-     * {@link #removeDataIndex(Table, Collection) removeDataIndex} removes the index.
+     * release the index; the index then releases its internal {@link DataIndex#table() table}, and other operations no
+     * longer use it. To limit how long that is, create the index within a
+     * {@link io.deephaven.engine.liveness.LivenessScope LivenessScope}. A static index is held for as long as the
+     * indexed table's row set is reachable, or until {@link #removeDataIndex(Table, Collection) removeDataIndex}
+     * removes the index.
      *
      * @param table The {@link Table} to index
      * @param keyColumnNames The key column names to include
@@ -282,10 +283,11 @@ public class DataIndexer implements TrackingRowSet.Indexer {
      * <p>
      * This DataIndexer holds every index that this method returns, so the caller does not need to hold a reference to
      * it. A refreshing index and its table are kept up to date until the liveness managers that manage the index
-     * release the index; the index then releases its table, and other operations no longer use it. To limit how long
-     * that is, create the index within a {@link io.deephaven.engine.liveness.LivenessScope LivenessScope}. A static
-     * index is held for as long as the indexed table's row set is reachable, or until
-     * {@link #removeDataIndex(Table, Collection) removeDataIndex} removes the index.
+     * release the index; the index then releases its internal {@link DataIndex#table() table}, and other operations no
+     * longer use it. To limit how long that is, create the index within a
+     * {@link io.deephaven.engine.liveness.LivenessScope LivenessScope}. A static index is held for as long as the
+     * indexed table's row set is reachable, or until {@link #removeDataIndex(Table, Collection) removeDataIndex}
+     * removes the index.
      *
      * @param table The {@link Table} to index
      * @param keyColumnNames The key column names to include
