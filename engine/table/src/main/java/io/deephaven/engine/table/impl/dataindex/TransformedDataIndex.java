@@ -27,8 +27,17 @@ import java.util.function.Function;
 public class TransformedDataIndex extends LivenessArtifact implements BasicDataIndex {
 
     @NotNull
-    private final DataIndex parentIndex;
+    private final List<String> keyColumnNames;
+    @NotNull
+    private final Map<ColumnSource<?>, String> keyColumnNamesByIndexedColumn;
+    @NotNull
+    private final String rowSetColumnName;
     private final boolean isRefreshing;
+
+    /**
+     * The index this transforms, which is released once this index's table is built.
+     */
+    private DataIndex parentIndex;
 
     private DataIndexTransformer transformer;
 
@@ -43,6 +52,9 @@ public class TransformedDataIndex extends LivenessArtifact implements BasicDataI
     private TransformedDataIndex(
             @NotNull final DataIndex parentIndex,
             @NotNull final DataIndexTransformer transformer) {
+        keyColumnNames = parentIndex.keyColumnNames();
+        keyColumnNamesByIndexedColumn = parentIndex.keyColumnNamesByIndexedColumn();
+        rowSetColumnName = parentIndex.rowSetColumnName();
         this.parentIndex = parentIndex;
         isRefreshing = !transformer.snapshotResult() && parentIndex.isRefreshing();
         this.transformer = transformer;
@@ -55,19 +67,19 @@ public class TransformedDataIndex extends LivenessArtifact implements BasicDataI
     @Override
     @NotNull
     public List<String> keyColumnNames() {
-        return parentIndex.keyColumnNames();
+        return keyColumnNames;
     }
 
     @Override
     @NotNull
     public Map<ColumnSource<?>, String> keyColumnNamesByIndexedColumn() {
-        return parentIndex.keyColumnNamesByIndexedColumn();
+        return keyColumnNamesByIndexedColumn;
     }
 
     @Override
     @NotNull
     public String rowSetColumnName() {
-        return parentIndex.rowSetColumnName();
+        return rowSetColumnName;
     }
 
     @Override
@@ -91,10 +103,11 @@ public class TransformedDataIndex extends LivenessArtifact implements BasicDataI
             // Don't hold onto the transformer after the index table is computed, we don't need to maintain
             // reachability for its RowSets anymore.
             transformer = null;
+            // The built table retains what it needs of the parent's table; the parent index may now be released.
             if (parentIndex.isRefreshing()) {
-                // The built table retains what it needs of the parent's table; the parent index may now be released.
                 tryUnmanage(parentIndex);
             }
+            parentIndex = null;
             return localIndexTable;
         }
     }
@@ -169,11 +182,11 @@ public class TransformedDataIndex extends LivenessArtifact implements BasicDataI
                 getMutator(transformer.intersectRowSet().orElse(null), transformer.invertRowSet().orElse(null));
         final Table mutated = indexTable
                 .update(List.of(SelectColumn.ofStateless(new FunctionalColumn<>(
-                        parentIndex.rowSetColumnName(), RowSet.class,
-                        parentIndex.rowSetColumnName(), RowSet.class,
+                        rowSetColumnName, RowSet.class,
+                        rowSetColumnName, RowSet.class,
                         mutator))));
         if (transformer.intersectRowSet().isPresent()) {
-            return mutated.where(Filter.isNotNull(ColumnName.of(parentIndex.rowSetColumnName())));
+            return mutated.where(Filter.isNotNull(ColumnName.of(rowSetColumnName)));
         }
         return mutated;
     }
@@ -191,7 +204,7 @@ public class TransformedDataIndex extends LivenessArtifact implements BasicDataI
         }
         return indexTable
                 .updateView(List.of(new FunctionalColumnLong<>(
-                        parentIndex.rowSetColumnName(), RowSet.class,
+                        rowSetColumnName, RowSet.class,
                         "__FRK__", RowSet::firstRowKey)))
                 .sort("__FRK__")
                 .dropColumns("__FRK__");

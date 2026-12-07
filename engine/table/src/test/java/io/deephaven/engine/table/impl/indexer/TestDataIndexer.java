@@ -344,6 +344,64 @@ public class TestDataIndexer extends RefreshingTableTestCase {
         transformScope.release();
     }
 
+    /**
+     * A transform that never builds its table releases a refreshing parent index when the transform itself is released.
+     */
+    @Test
+    public void testUnbuiltTransformReleasesParent() {
+        final QueryTable source = TstUtils.testRefreshingTable(i(0, 1, 2).toTracking(), intCol("Key", 3, 1, 3));
+        final LivenessScope parentScope = new LivenessScope();
+        final TableBackedDataIndex parent;
+        try (final SafeCloseable ignored = LivenessScopeStack.open(parentScope, false)) {
+            parent = (TableBackedDataIndex) DataIndexer.getOrCreateDataIndex(source, "Key");
+        }
+        final LivenessScope transformScope = new LivenessScope();
+        try (final SafeCloseable ignored = LivenessScopeStack.open(transformScope, false)) {
+            parent.transform(DataIndexTransformer.builder().sortByFirstRowKey(true).build());
+        }
+
+        parentScope.release();
+        assertTrue(parent.isValid());
+        transformScope.release();
+        assertFalse(parent.isValid());
+    }
+
+    /**
+     * Once a transform has built its table, it no longer references its parent index, which can then be collected.
+     */
+    @Test
+    public void testBuiltTransformDropsParent() throws InterruptedException {
+        final QueryTable source = TstUtils.testRefreshingTable(i(0, 1, 2).toTracking(), intCol("Key", 3, 1, 3));
+        final LivenessScope transformScope = new LivenessScope();
+        final MutableObject<BasicDataIndex> transformed = new MutableObject<>();
+        final WeakReference<DataIndex> parentRef = createTransformInScope(source, transformScope, transformed);
+
+        assertEquals(2, transformed.getValue().table().size());
+        collectGarbageUntil(() -> parentRef.get() == null);
+        assertNull(parentRef.get());
+        transformScope.release();
+    }
+
+    /**
+     * Creates an index of {@code source} in a scope that is released before returning, and a transform of it in
+     * {@code transformScope}.
+     */
+    private static WeakReference<DataIndex> createTransformInScope(
+            final QueryTable source,
+            final LivenessScope transformScope,
+            final MutableObject<BasicDataIndex> transformed) {
+        final LivenessScope parentScope = new LivenessScope();
+        final DataIndex parent;
+        try (final SafeCloseable ignored = LivenessScopeStack.open(parentScope, false)) {
+            parent = DataIndexer.getOrCreateDataIndex(source, "Key");
+        }
+        try (final SafeCloseable ignored = LivenessScopeStack.open(transformScope, false)) {
+            transformed.setValue(parent.transform(DataIndexTransformer.builder().sortByFirstRowKey(true).build()));
+        }
+        parentScope.release();
+        return new WeakReference<>(parent);
+    }
+
     private static WeakReference<DataIndex> createIndexInScope(final QueryTable source, final LivenessScope scope) {
         try (final SafeCloseable ignored = LivenessScopeStack.open(scope, false)) {
             return new WeakReference<>(DataIndexer.getOrCreateDataIndex(source, "Key"));
