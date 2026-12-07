@@ -43,7 +43,7 @@ parquet.write(source, "/data/output_GZIP.parquet", compression_codec_name="GZIP"
 # Write a partitioned table to a key-value partitioned directory (X=A/, X=B/, ...)
 # base_name="data" names each file data.parquet, so a rerun overwrites the files instead of adding more
 parquet.write_partitioned(
-    source.partition_by("X"), "/data/partitioned_output", base_name="data"
+    source.partition_by("X"), "/data/cheat_sheet_partitioned", base_name="data"
 )
 ```
 
@@ -76,7 +76,7 @@ source_read_gzip = parquet.read("/data/output_GZIP.parquet")
 pems = parquet.read("/data/examples/Pems/parquet/pems")
 
 # Read a key-value partitioned directory
-partitioned = parquet.read("/data/partitioned_output")
+partitioned = parquet.read("/data/cheat_sheet_partitioned")
 ```
 
 [`read`](../data-import-export/Parquet/readTable.md) detects the codec from the file, so reading `/data/output_GZIP.parquet` needs no codec argument.
@@ -95,7 +95,7 @@ Without a `_metadata` file:
 
 - [`read`](../data-import-export/Parquet/readTable.md) loads every `.parquet` file under the directory and skips names that start with `.`.
 - It takes the schema from one of those files, so all the files should share a schema.
-- Each `key=value` subdirectory becomes a partitioning column, and every subdirectory that holds Parquet files must use a `key=value` name. Reading `/data/partitioned_output` adds the partitioning column `X` from the `X=A/`, `X=B/`, and `X=C/` directories that [`write_partitioned`](../data-import-export/Parquet/writePartitioned.md) created.
+- Each `key=value` subdirectory becomes a partitioning column, and every subdirectory that holds Parquet files must use a `key=value` name. Reading `/data/cheat_sheet_partitioned` adds the partitioning column `X` from the `X=A/`, `X=B/`, and `X=C/` directories that [`write_partitioned`](../data-import-export/Parquet/writePartitioned.md) created.
 
 ### Read a directory that receives new files
 
@@ -104,7 +104,7 @@ Pass `is_refreshing=True` to [`read`](../data-import-export/Parquet/readTable.md
 ```python test-set=1 order=refreshing
 from deephaven import parquet
 
-refreshing = parquet.read("/data/partitioned_output", is_refreshing=True)
+refreshing = parquet.read("/data/cheat_sheet_partitioned", is_refreshing=True)
 ```
 
 ### Read legacy string columns
