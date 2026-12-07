@@ -4125,10 +4125,10 @@ public abstract class QueryTableWhereTest {
                 rejected);
     }
 
-    /** True if where throws the not-safe-to-refresh error for this filter; other failures propagate. */
-    private static boolean whereRejectsAsUnsafe(final Table source, final Filter filter) {
+    /** True if the where call throws the not-safe-to-refresh error; other failures propagate. */
+    private static boolean whereRejectsAsUnsafe(final Runnable where) {
         try {
-            source.where(filter);
+            where.run();
             return false;
         } catch (final IllegalArgumentException e) {
             if (e.getMessage() == null || !e.getMessage().contains("is not safe to refresh")) {
@@ -4157,8 +4157,35 @@ public abstract class QueryTableWhereTest {
         final List<String> mismatches = new ArrayList<>();
         rejectedOn.forEach((filter, expectedRejecting) -> sources.forEach((kind, source) -> {
             final boolean expected = expectedRejecting.contains(kind);
-            if (whereRejectsAsUnsafe(source, RawString.of(filter)) != expected) {
+            if (whereRejectsAsUnsafe(() -> source.where(filter)) != expected) {
                 mismatches.add(kind + " " + (expected ? "accepted " : "rejected ") + filter);
+            }
+        }));
+        assertEquals(List.of(), mismatches);
+    }
+
+    @Test
+    public void testWhereJudgesRowVariablesBesideShiftedFilterBySource() {
+        // shifted columns keep the source's rows, so ii and k beside one are as safe as on the source
+        final QueryTable plain = unsafeForPositionalFormulas(testRefreshingTable(i(10, 20, 30).toTracking(),
+                intCol("X", 2, 1, 0)));
+        final Map<String, Table> sources = Map.of(
+                "plain", plain,
+                "append-only", plain.assertAppendOnly(),
+                "add-only", plain.assertAddOnly(),
+                "blink", plain.assertBlink());
+        // filters -> source kinds that reject them
+        final Map<List<String>, Set<String>> rejectedOn = Map.of(
+                List.of("X_[i+1] > X", "ii % 2 == 0"), Set.of("plain", "add-only"),
+                List.of("X_[i-1] > X", "k % 2 == 0"), Set.of("plain"),
+                List.of("X_[i] == X", "k % 2 == 0"), Set.of("plain"),
+                List.of("X_[i-1] > X", "X_[X] == X"), Set.of("plain", "append-only", "add-only"));
+
+        final List<String> mismatches = new ArrayList<>();
+        rejectedOn.forEach((filters, expectedRejecting) -> sources.forEach((kind, source) -> {
+            final boolean expected = expectedRejecting.contains(kind);
+            if (whereRejectsAsUnsafe(() -> source.where(filters.toArray(String[]::new))) != expected) {
+                mismatches.add(kind + " " + (expected ? "accepted " : "rejected ") + filters);
             }
         }));
         assertEquals(List.of(), mismatches);
@@ -4177,7 +4204,7 @@ public abstract class QueryTableWhereTest {
 
         final List<String> accepted = new ArrayList<>();
         wrapped.forEach((kind, filter) -> {
-            if (!whereRejectsAsUnsafe(source, filter)) {
+            if (!whereRejectsAsUnsafe(() -> source.where(filter))) {
                 accepted.add(kind);
             }
         });
