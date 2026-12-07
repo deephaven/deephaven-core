@@ -66,8 +66,8 @@ public abstract class IcebergUpdateMode {
     }
 
     /**
-     * When the update type is {@link IcebergUpdateType#AUTO_REFRESHING}, this value specifies the minimum interval in
-     * milliseconds between automatic refreshes of the table.
+     * When the update type is {@link IcebergUpdateType#AUTO_REFRESHING}, this value specifies the interval in
+     * milliseconds between automatic checks for a new snapshot.
      */
     @Value.Default
     public long autoRefreshMs() {

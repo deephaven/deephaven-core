@@ -356,6 +356,10 @@
                 "label": "Hierarchical tables",
                 "items": [
                   {
+                    "label": "Overview",
+                    "path": "conceptual/hierarchical-tables.md"
+                  },
+                  {
                     "label": "Rollup tables",
                     "path": "how-to-guides/rollup-table.md"
                   },
@@ -631,7 +635,7 @@
             "label": "Plot",
             "items": [
               {
-                "label": "How to plot real-time data",
+                "label": "Plotting overview",
                 "path": "how-to-guides/plotting/overview.md"
               },
               {
@@ -964,7 +968,7 @@
                     "path": "how-to-guides/performance/garbage-collection.md"
                   },
                   {
-                    "label": "Barrage metrics",
+                    "label": "Monitor and tune Barrage performance",
                     "path": "how-to-guides/performance/barrage-performance.md"
                   },
                   {

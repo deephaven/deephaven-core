@@ -20,6 +20,7 @@ import io.deephaven.engine.testutil.generator.IntGenerator;
 import io.deephaven.engine.testutil.generator.UniqueIntGenerator;
 import io.deephaven.engine.testutil.sources.IntTestSource;
 import io.deephaven.engine.testutil.testcase.RefreshingTableTestCase;
+import io.deephaven.engine.util.ColumnFormatting;
 import io.deephaven.engine.util.TableTools;
 import io.deephaven.test.types.OutOfBandTest;
 import io.deephaven.util.SafeCloseable;
@@ -117,6 +118,53 @@ public class TestTreeTable extends RefreshingTableTestCase {
         // a filter that decides each row alone keeps the matching rows and their ancestors
         assertTableEquals(source.where("ID in 1, 2, 4"),
                 tree.withFilter(WhereFilterFactory.getExpression("ID == 4")).getSource());
+    }
+
+    @Test
+    public void testAccumulatedFormats() {
+        final Table source = TableTools.newTable(intCol("ID", 1, 2, 3),
+                intCol("Parent", NULL_INT, 1, 1),
+                intCol("Sentinel", 101, 102, 103));
+
+        final TreeTable tree1 = source.tree("ID", "Parent");
+        final TreeTable tree2 = tree1.withNodeOperations(
+                tree1.makeNodeOperationsRecorder().formatColumns("Sentinel = Sentinel > 101 ? `RED` : `GREEN`"));
+        final TreeTable tree3 = tree2.withNodeOperations(
+                tree2.makeNodeOperationsRecorder().formatColumns("ID = Decimal(`0`)"));
+
+        assertTrue(tree3.getNodeDefinition().getColumnNameSet().containsAll(List.of(
+                ColumnFormatting.getStyleFormatColumn("Sentinel"),
+                ColumnFormatting.getNumberFormatColumn("ID"))));
+
+        // a recorder that adds a column and then sorts still applies to the table it was made from
+        final TreeTable tree4 = tree3.withNodeOperations(tree3.makeNodeOperationsRecorder()
+                .formatColumns("Parent = `RED`")
+                .sortDescending("Sentinel"));
+        assertTrue(tree4.getNodeDefinition().getColumnNameSet()
+                .contains(ColumnFormatting.getStyleFormatColumn("Parent")));
+
+        // a recorder made from a node definition without the first format does not apply to tree2
+        Assert.assertThrows(IllegalArgumentException.class, () -> tree2.withNodeOperations(
+                tree1.makeNodeOperationsRecorder().formatColumns("ID = Decimal(`0`)")));
+        // nor does one made from tree2 apply to tree1, which has no node operations yet
+        Assert.assertThrows(IllegalArgumentException.class, () -> tree1.withNodeOperations(
+                tree2.makeNodeOperationsRecorder().sortDescending("Sentinel")));
+    }
+
+    @Test
+    public void testFormatsRejectCrossRowDependencies() {
+        final Table source = TableTools.newTable(intCol("ID", 1, 2, 3),
+                intCol("Parent", NULL_INT, 1, 1),
+                intCol("Sentinel", 101, 102, 103));
+        final TreeTable tree = source.tree("ID", "Parent");
+        for (final String format : List.of(
+                "Sentinel = ii > 0 ? `RED` : `GREEN`",
+                "Sentinel = Sentinel_[i - 1] > 101 ? `RED` : `GREEN`",
+                "Sentinel = Sentinel_.size() > 1 ? `RED` : `GREEN`")) {
+            final IllegalArgumentException ex = Assert.assertThrows(IllegalArgumentException.class,
+                    () -> tree.makeNodeOperationsRecorder().formatColumns(format));
+            assertTrue(ex.getMessage(), ex.getMessage().contains("cross-row dependencies"));
+        }
     }
 
     @Test

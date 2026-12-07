@@ -751,7 +751,7 @@ class Session:
     def publish(self, source_ticket: Ticket, result_ticket: Ticket) -> None:
         """Publishes a source ticket to the result ticket.
 
-        This is low-level method that can be used to publish non-Table server objects that are previously
+        This is a low-level method that can be used to publish non-Table server objects that are previously
         fetched from the server. The source ticket represents the previously fetched server object to be published, and
         the result ticket, which should normally be a SharedTicket, is the ticket to publish to. The result ticket can
         then be fetched by other sessions to access the object as long as the object is not released. This method is
@@ -768,15 +768,17 @@ class Session:
             raise DHError("session service is not available")
         self._session_service.publish(source_ticket, result_ticket)
 
-    def fetch(self, ticket: Ticket) -> ExportTicket:
+    def fetch(self, ticket: Ticket | ServerObject) -> ExportTicket:
         """Fetches a server object by ticket.
 
-        This is low-level method that can be used to fetch non-Table server objects. The ticket represents a
-        fetchable server object, e.g :class:`~.plugin_client.PluginClient`, :class:`~.plugin_client.Fetchable`.
-        This method is used together with the :meth:`.publish` method to share server objects between sessions.
+        This is a low-level method that can be used to fetch non-Table server objects.
+        The ticket can be any Ticket, or a ServerObject such as a
+        :class:`~.plugin_client.PluginClient` or :class:`~.plugin_client.Fetchable`.
+        This method is used together with the :meth:`.publish` method to share server
+        objects between sessions.
 
         Args:
-            ticket (Ticket): a ticket
+            ticket (Ticket | ServerObject): the ticket or server object to fetch
 
         Returns:
             an ExportTicket object
@@ -806,11 +808,16 @@ class Session:
         """
         self.publish(table.ticket, ticket)
 
-    def fetch_table(self, ticket: SharedTicket) -> Table:
+    def fetch_table(self, ticket: Ticket) -> Table:
         """Fetches a table by ticket.
 
+        The returned Table refers to the table through the given ticket. If the ticket
+        is a SharedTicket, the Table stops working when the publishing session releases
+        the table.
+
         Args:
-            ticket (SharedTicket): a ticket
+            ticket (Ticket): a ticket that refers to a table, typically a SharedTicket
+                published by another session
 
         Returns:
             a Table object
