@@ -79,7 +79,7 @@ public class TestParquetIndexing extends RefreshingTableTestCase {
 
     /**
      * getOrCreateDataIndex returns the index of an indexed parquet column without creating its table, which is left for
-     * the first operation that needs it, as for a lookup.
+     * the first operation that needs it, as for a lookup. removeDataIndex refuses to remove it.
      */
     @Test
     public void testGetOrCreateLeavesParquetIndexTableUncreated() throws IOException {
@@ -95,6 +95,9 @@ public class TestParquetIndexing extends RefreshingTableTestCase {
             assertSame(dataIndex, DataIndexer.getDataIndex(tableR, "v"));
             assertFalse(dataIndex.tableIsCached());
             assertEquals(3, dataIndex.table().size());
+
+            assertThrows(IllegalArgumentException.class, () -> DataIndexer.removeDataIndex(tableR, "v"));
+            assertSame(dataIndex, DataIndexer.getDataIndex(tableR, "v"));
         } finally {
             FileUtils.deleteRecursively(directory);
         }

@@ -85,7 +85,7 @@ def data_index(
     remains available to other operations whether or not a reference to it is kept. On a refreshing table, it remains
     available, with its backing table kept up to date, for as long as the DataIndex is live; create it within a
     liveness scope to control how long it is maintained. On a static table, it remains available for as long as the
-    table does.
+    table does, unless remove_data_index removes it.
 
     Args:
         table (Table): the table to index
@@ -104,3 +104,28 @@ def data_index(
         return DataIndex(_JDataIndexer.getOrCreateDataIndex(table.j_table, key_cols))
     except Exception as e:
         raise DHError(e, "failed to create DataIndex.") from e
+
+
+def remove_data_index(table: Table, key_cols: Sequence[str]) -> bool:
+    """Removes the DataIndex for the given key columns from the provided table, if it has one. Operations no longer
+    find the removed DataIndex, and data_index creates a new one. Operations that already use the removed DataIndex
+    continue to use it. On a static table, the removed DataIndex is reclaimed once nothing else references it. On a
+    refreshing table, it remains live, with its backing table kept up to date, until the liveness scopes that manage it
+    release it.
+
+    A DataIndex that the table's source provides (such as the index of an indexed Parquet column) cannot be removed.
+
+    Args:
+        table (Table): the table whose DataIndex to remove
+        key_cols (Sequence[str]): the names of the key columns indexed
+
+    Returns:
+        bool: True if the table had a DataIndex for the key columns, False otherwise
+
+    Raises:
+        DHError
+    """
+    try:
+        return _JDataIndexer.removeDataIndex(table.j_table, key_cols)
+    except Exception as e:
+        raise DHError(e, "failed to remove DataIndex.") from e

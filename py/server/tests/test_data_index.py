@@ -5,7 +5,11 @@
 import unittest
 
 from deephaven import DHError, empty_table
-from deephaven.experimental.data_index import data_index, has_data_index
+from deephaven.experimental.data_index import (
+    data_index,
+    has_data_index,
+    remove_data_index,
+)
 from tests.testbase import BaseTestCase
 
 
@@ -57,6 +61,17 @@ class DataIndexTestCase(BaseTestCase):
         self.assertFalse(has_data_index(self.table_nodi, ["X", "Y"]))
         self.assertFalse(has_data_index(self.table_nodi, ["X"]))
         self.assertFalse(has_data_index(self.table_nodi, ["X", "Z"]))
+
+    def test_remove_data_index(self):
+        self.assertTrue(remove_data_index(self.table, ["X", "Y"]))
+        self.assertFalse(has_data_index(self.table, ["X", "Y"]))
+        self.assertFalse(remove_data_index(self.table, ["X", "Y"]))
+        self.assertFalse(remove_data_index(self.table_nodi, ["X", "Y"]))
+
+        # The removed index remains usable through an existing reference
+        self.assertEqual(10, self.data_index.table.size)
+        di = data_index(self.table, ["X", "Y"])
+        self.assertFalse(di.j_object.equals(self.data_index.j_object))
 
     def test_keys(self):
         self.assertEqual(["X", "Y"], self.data_index.keys)

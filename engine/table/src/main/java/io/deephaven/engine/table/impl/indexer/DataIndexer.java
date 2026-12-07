@@ -252,8 +252,9 @@ public class DataIndexer implements TrackingRowSet.Indexer {
      * Other operations can then use the index whether or not the caller keeps a reference to it. This DataIndexer holds
      * a refreshing index strongly, with its table kept up to date, until the liveness managers that manage the index
      * release it; the index then releases its table, and other operations no longer use it. Liveness does not apply to
-     * a static index, which this DataIndexer holds strongly for as long as the indexed table's row set is reachable, as
-     * it does the indexes that a source table attaches to itself.
+     * a static index, which this DataIndexer holds strongly, as it does the indexes that a source table attaches to
+     * itself, until the indexed table's row set is unreachable or {@link #removeDataIndex(Table, Collection)
+     * removeDataIndex} removes the index.
      *
      * @param table The {@link Table} to index
      * @param keyColumnNames The key column names to include
@@ -277,8 +278,9 @@ public class DataIndexer implements TrackingRowSet.Indexer {
      * Other operations can then use the index whether or not the caller keeps a reference to it. This DataIndexer holds
      * a refreshing index strongly, with its table kept up to date, until the liveness managers that manage the index
      * release it; the index then releases its table, and other operations no longer use it. Liveness does not apply to
-     * a static index, which this DataIndexer holds strongly for as long as the indexed table's row set is reachable, as
-     * it does the indexes that a source table attaches to itself.
+     * a static index, which this DataIndexer holds strongly, as it does the indexes that a source table attaches to
+     * itself, until the indexed table's row set is unreachable or {@link #removeDataIndex(Table, Collection)
+     * removeDataIndex} removes the index.
      *
      * @param table The {@link Table} to index
      * @param keyColumnNames The key column names to include
@@ -319,6 +321,61 @@ public class DataIndexer implements TrackingRowSet.Indexer {
             throw new IllegalStateException(String.format("Attempted to add a duplicate index %s for key columns %s",
                     dataIndex, dataIndex.keyColumnNamesByIndexedColumn().values()));
         }
+    }
+
+    /**
+     * Remove the {@link DataIndex} for the given key columns from {@code table}'s DataIndexer, if it has one.
+     *
+     * @param table The {@link Table} whose index to remove
+     * @param keyColumnNames The key column names of the index to remove
+     * @return Whether {@code table} had a DataIndexer with a usable {@link DataIndex} for the given key columns
+     * @throws IllegalArgumentException If the index is one that its source retains
+     * @see #removeDataIndex(Collection)
+     */
+    public static boolean removeDataIndex(@NotNull final Table table, @NotNull final String... keyColumnNames) {
+        return removeDataIndex(table, Arrays.asList(keyColumnNames));
+    }
+
+    /**
+     * Remove the {@link DataIndex} for the given key columns from {@code table}'s DataIndexer, if it has one.
+     *
+     * @param table The {@link Table} whose index to remove
+     * @param keyColumnNames The key column names of the index to remove
+     * @return Whether {@code table} had a DataIndexer with a usable {@link DataIndex} for the given key columns
+     * @throws IllegalArgumentException If the index is one that its source retains
+     * @see #removeDataIndex(Collection)
+     */
+    public static boolean removeDataIndex(
+            @NotNull final Table table,
+            @NotNull final Collection<String> keyColumnNames) {
+        if (keyColumnNames.isEmpty()) {
+            return false;
+        }
+        final Table tableToUse = table.coalesce();
+        final DataIndexer indexer = DataIndexer.existingOf(tableToUse.getRowSet());
+        if (indexer == null) {
+            return false;
+        }
+        return indexer.removeDataIndex(getColumnSources(tableToUse, keyColumnNames));
+    }
+
+    /**
+     * Remove the {@link DataIndex} for the given key columns from this DataIndexer, if it has one. Lookups no longer
+     * find the removed index, and {@link #getOrCreateDataIndex(Table, Collection) getOrCreateDataIndex} creates a new
+     * one. Operations that already use the removed index continue to use it. This DataIndexer no longer holds the
+     * removed index: a static index is reclaimed once nothing else references it, and a refreshing index remains live,
+     * with its table kept up to date, until the liveness managers that manage it release it.
+     *
+     * @param keyColumns The key columns of the index to remove
+     * @return Whether this DataIndexer had a usable {@link DataIndex} for the given key columns
+     * @throws IllegalArgumentException If the index is one that its source retains, such as the index of an indexed
+     *         parquet column
+     */
+    public boolean removeDataIndex(@NotNull final Collection<ColumnSource<?>> keyColumns) {
+        if (keyColumns.isEmpty()) {
+            return false;
+        }
+        return rootCache.remove(pathFor(keyColumns));
     }
 
     /**
@@ -622,6 +679,32 @@ public class DataIndexer implements TrackingRowSet.Indexer {
                 }
                 return true;
             });
+        }
+
+        /**
+         * Remove this cache's index for {@code keyColumns}, unless it is one that its source retains.
+         *
+         * @param keyColumns The key columns
+         * @return Whether a valid, live {@link DataIndex} was removed
+         * @throws IllegalArgumentException If the index is one that its source retains
+         */
+        private boolean remove(@NotNull final List<ColumnSource<?>> keyColumns) {
+            final MutableObject<DataIndex> removedHolder = new MutableObject<>();
+            traverse(keyColumns, 0, false, cache -> {
+                // noinspection SynchronizationOnLocalVariableOrMethodParameter
+                synchronized (cache) {
+                    final DataIndex dataIndex = cache.dataIndexReference.get();
+                    if (dataIndex != null && RetainableDataIndex.shouldRetain(dataIndex)) {
+                        throw new IllegalArgumentException(String.format(
+                                "Cannot remove index %s for key columns %s, which its source retains",
+                                dataIndex, dataIndex.keyColumnNamesByIndexedColumn().values()));
+                    }
+                    cache.dataIndexReference = MISSING_INDEX_REFERENCE;
+                    removedHolder.setValue(dataIndex);
+                }
+                return true;
+            });
+            return isValidAndLive(removedHolder.get());
         }
 
         /**

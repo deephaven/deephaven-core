@@ -1138,8 +1138,13 @@ public class QueryTableTest extends QueryTableTestBase {
             // Explicitly release the references.
             retained.clear();
         }
-        // After a GC, the child table should not have the indexes.
+        // The DataIndexer, which the child table shares, holds the static indexes through a GC until they are removed.
         System.gc();
+        Assert.assertTrue(DataIndexer.hasDataIndex(childTable, "S1"));
+        Assert.assertTrue(DataIndexer.hasDataIndex(childTable, "S2"));
+
+        Assert.assertTrue(DataIndexer.removeDataIndex(childTable, "S1"));
+        Assert.assertTrue(DataIndexer.removeDataIndex(childTable, "S2"));
         Assert.assertFalse(DataIndexer.hasDataIndex(childTable, "S1"));
         Assert.assertFalse(DataIndexer.hasDataIndex(childTable, "S2"));
     }

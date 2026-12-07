@@ -213,6 +213,72 @@ public class TestDataIndexer extends RefreshingTableTestCase {
         assertEquals(2, retained.table().size());
     }
 
+    /**
+     * A removed static index is no longer found, and a whereIn that used it, and a reference to it, can still use it.
+     * getOrCreateDataIndex then creates a new index.
+     */
+    @Test
+    public void testRemovedStaticIndexRemainsUsable() {
+        final QueryTable staticSource = TstUtils.testTable(i(0, 1, 2).toTracking(), intCol("Key", 0, 1, 0));
+        final QueryTable setTable = TstUtils.testRefreshingTable(i(0).toTracking(), intCol("Key", 1));
+        final DataIndex removed = DataIndexer.getOrCreateDataIndex(staticSource, "Key");
+        final Table result = staticSource.whereIn(setTable, "Key");
+        assertEquals(1, result.size());
+
+        assertTrue(DataIndexer.removeDataIndex(staticSource, "Key"));
+        assertFalse(DataIndexer.hasDataIndex(staticSource, "Key"));
+        assertFalse(DataIndexer.removeDataIndex(staticSource, "Key"));
+        assertEquals(2, removed.table().size());
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            TstUtils.addToTable(setTable, i(1), intCol("Key", 0));
+            setTable.notifyListeners(i(1), i(), i());
+        });
+        assertEquals(3, result.size());
+
+        final DataIndex replacement = DataIndexer.getOrCreateDataIndex(staticSource, "Key");
+        assertNotSame(removed, replacement);
+        assertSame(replacement, DataIndexer.getDataIndex(staticSource, "Key"));
+    }
+
+    /**
+     * The source's DataIndexer no longer holds a removed static index, so it is reclaimed once nothing else references
+     * it.
+     */
+    @Test
+    public void testRemovedStaticIndexIsReclaimed() throws InterruptedException {
+        final QueryTable staticSource = TstUtils.testTable(i(0, 1, 2).toTracking(), intCol("Key", 0, 1, 0));
+        final LivenessScope indexScope = new LivenessScope();
+        final WeakReference<DataIndex> indexReference = createIndexInScope(staticSource, indexScope);
+        indexScope.release();
+
+        assertTrue(DataIndexer.removeDataIndex(staticSource, "Key"));
+        collectGarbageUntil(() -> indexReference.get() == null);
+        assertNull(indexReference.get());
+    }
+
+    /**
+     * A removed refreshing index is no longer found, but remains live and up to date while its scope is.
+     */
+    @Test
+    public void testRemovedRefreshingIndexRemainsLive() {
+        final QueryTable source = TstUtils.testRefreshingTable(i(0, 1, 2).toTracking(), intCol("Key", 0, 1, 0));
+        final DataIndex removed = DataIndexer.getOrCreateDataIndex(source, "Key");
+
+        assertTrue(DataIndexer.removeDataIndex(source, "Key"));
+        assertFalse(DataIndexer.hasDataIndex(source, "Key"));
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            TstUtils.addToTable(source, i(3), intCol("Key", 2));
+            source.notifyListeners(i(3), i(), i());
+        });
+        assertTrue(removed.tableIsCached());
+        assertEquals(3, removed.table().size());
+        assertNotSame(removed, DataIndexer.getOrCreateDataIndex(source, "Key"));
+    }
+
     private static WeakReference<DataIndex> createIndexInScope(final QueryTable source, final LivenessScope scope) {
         try (final SafeCloseable ignored = LivenessScopeStack.open(scope, false)) {
             return new WeakReference<>(DataIndexer.getOrCreateDataIndex(source, "Key"));
