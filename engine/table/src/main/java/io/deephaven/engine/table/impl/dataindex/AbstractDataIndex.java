@@ -46,15 +46,15 @@ public abstract class AbstractDataIndex extends LivenessArtifact implements Data
                     "liveReference");
 
     /**
-     * The reference to this index that is strong until this index is destroyed, if one has been requested, or
+     * The reference to this index that this index clears when it is destroyed, if one has been requested, or
      * {@link #DESTROYED}.
      */
     @SuppressWarnings("unused")
     private volatile LiveDataIndexReference liveReference;
 
     /**
-     * Get a reference to this index that is strong until this index is destroyed, and weak afterward. Every call before
-     * this index is destroyed returns the same reference.
+     * Get a strong reference to this index that this index clears when it is destroyed. Every call before this index is
+     * destroyed returns the same reference.
      *
      * @return The reference, or {@code null} if this index has already been destroyed
      */
@@ -75,7 +75,7 @@ public abstract class AbstractDataIndex extends LivenessArtifact implements Data
         super.destroy();
         final LiveDataIndexReference previous = LIVE_REFERENCE_UPDATER.getAndSet(this, DESTROYED);
         if (previous != null) {
-            previous.release();
+            previous.clear();
         }
     }
 

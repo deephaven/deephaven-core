@@ -7,39 +7,25 @@ import io.deephaven.base.reference.SimpleReference;
 import io.deephaven.engine.table.DataIndex;
 import org.jetbrains.annotations.Nullable;
 
-import java.lang.ref.WeakReference;
-
 /**
- * A reference to an {@link AbstractDataIndex} that is strong until the index is destroyed, and weak afterward. It
- * references nothing but its index, so holding it retains only the index.
+ * A strong reference to an {@link AbstractDataIndex} that the index clears when it is destroyed. It references nothing
+ * but its index, so holding it retains only the index, and only until the index is destroyed.
  */
 public final class LiveDataIndexReference implements SimpleReference<DataIndex> {
 
-    private final WeakReference<DataIndex> weakReference;
-
-    private volatile DataIndex strongReference;
+    private volatile DataIndex dataIndex;
 
     LiveDataIndexReference(@Nullable final AbstractDataIndex dataIndex) {
-        weakReference = new WeakReference<>(dataIndex);
-        strongReference = dataIndex;
+        this.dataIndex = dataIndex;
     }
 
     @Override
     public DataIndex get() {
-        final DataIndex localStrongReference = strongReference;
-        return localStrongReference != null ? localStrongReference : weakReference.get();
+        return dataIndex;
     }
 
     @Override
     public void clear() {
-        strongReference = null;
-        weakReference.clear();
-    }
-
-    /**
-     * Drop the strong reference, leaving the index reachable only through its other references.
-     */
-    void release() {
-        strongReference = null;
+        dataIndex = null;
     }
 }

@@ -593,7 +593,8 @@ public class DataIndexer implements TrackingRowSet.Indexer {
          * with a hard reference, for as long as this cache is reachable, since liveness does not apply to static
          * objects. A refreshing {@link AbstractDataIndex} is held through its
          * {@link AbstractDataIndex#referenceWhileLive() live reference}, which references nothing but the index, and
-         * which the index weakens when it is destroyed. Any other refreshing index stays weakly held.
+         * which the index clears when it is destroyed, leaving this cache empty for {@code keyColumns}. Any other
+         * refreshing index stays weakly held.
          *
          * @param keyColumns The key columns
          * @param dataIndex The {@link DataIndex} to hold
