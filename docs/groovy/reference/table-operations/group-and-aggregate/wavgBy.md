@@ -6,7 +6,7 @@ title: wavgBy
 
 - Each weighted-average column in the result is a `double`.
 - For each column, `wavgBy` skips rows where that column's value or the weight is null. If every row in a group has a null value or weight for a column, that column's weighted average for the group is null.
-- If a value or its weight in a group is NaN or infinite, that column's weighted average for the group is NaN.
+- If a value or its weight in a group is NaN or infinite, that column's weighted average for the group is NaN, even when the other one in that row is null.
 
 > [!CAUTION]
 > The weight column and every column being averaged must be numeric (`byte`, `short`, `int`, `long`, `float`, or `double`) or `char`. A column of any other type, such as a string, `BigInteger`, or `BigDecimal` column, throws an error. Key columns can be of any type.
