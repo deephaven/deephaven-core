@@ -17,6 +17,7 @@ import io.deephaven.engine.table.DataIndex;
 import io.deephaven.engine.table.DataIndexOptions;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.impl.dataindex.AbstractDataIndex;
+import io.deephaven.engine.table.impl.dataindex.TableBackedDataIndex;
 import io.deephaven.engine.table.impl.indexer.DataIndexer;
 import io.deephaven.engine.table.impl.sources.InMemoryColumnSource;
 import io.deephaven.engine.table.impl.sources.NullValueColumnSource;
@@ -112,13 +113,13 @@ public class MultiColumnSortTest {
         Set<Set<String>> keyColumnPowerSet = Sets.powerSet(new HashSet<>(columnNames));
 
         if (indexType == IndexType.FULL) {
-            // Create full indexes for every possible column subset.
+            // Create full indexes for every possible column subset, leaving their tables to the sorts that use them.
             for (Set<String> keyColumnSubset : keyColumnPowerSet) {
                 if (keyColumnSubset.isEmpty() || keyColumnSubset.size() == columnNames.size()) {
                     // Won't consider the empty or full set.
                     continue;
                 }
-                DataIndexer.getOrCreateDataIndex(table, keyColumnSubset.toArray(String[]::new));
+                addIndexWithoutTable(table, keyColumnSubset.toArray(String[]::new));
             }
         } else if (indexType == IndexType.PARTIAL) {
             // Only create single-column indexes
@@ -554,7 +555,8 @@ public class MultiColumnSortTest {
         final Table table = TableTools.newTable(TableTools.col("BD", amounts), TableTools.col("Path", paths),
                 TableTools.intCol("N", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11));
         DataIndexer.getOrCreateDataIndex(table, "BD");
-        DataIndexer.getOrCreateDataIndex(table, "Path");
+        // getOrCreateDataIndex would create the index's table, which cannot exist
+        addIndexWithoutTable(table, "Path");
         final int[] rowKeyOrder = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
         assertArrayEquals(rowKeyOrder, ColumnVectors.ofInt(table.sort("BD"), "N").toArray());
         assertArrayEquals(rowKeyOrder, ColumnVectors.ofInt(table.sort("Path"), "N").toArray());
@@ -586,6 +588,15 @@ public class MultiColumnSortTest {
         assertArrayEquals(new int[] {0, 3, 6, 9, 1, 4, 7, 10, 2, 5, 8, 11},
                 ColumnVectors.ofInt(table.sort("A", "BD"), "N").toArray());
         assertTrue(firstColumnIndex.tableRequests.get() > 0);
+    }
+
+    /**
+     * Add a data index on {@code keyColumnNames} to {@code table} without creating the index's table, which
+     * {@link DataIndexer#getOrCreateDataIndex(Table, String...)} would create.
+     */
+    private static void addIndexWithoutTable(final Table table, final String... keyColumnNames) {
+        final QueryTable queryTable = (QueryTable) table.coalesce();
+        DataIndexer.of(queryTable.getRowSet()).addDataIndex(new TableBackedDataIndex(queryTable, keyColumnNames));
     }
 
     /** A data index on one column that delegates to another index and counts the requests for its table. */

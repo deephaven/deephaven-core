@@ -77,10 +77,14 @@ def data_index(
     When the DataIndex doesn't already exist, if create_if_absent is True, creates the DataIndex first then returns it;
     otherwise returns None.
 
-    The returned DataIndex's backing table may not have been created yet; it is created when first accessed through
-    the DataIndex's table property. Operations such as where use only data indexes whose backing tables already exist,
-    and do not create them. To have such operations use the returned DataIndex, access its table property, and keep a
-    reference to the DataIndex for as long as they should use it.
+    Operations such as where use only data indexes whose backing tables already exist, and do not create them. When
+    create_if_absent is True, the returned DataIndex's backing table is created before it is returned, unless the
+    DataIndex is one that the table's source provides (such as the index of an indexed Parquet column), which creates
+    its backing table when an operation first needs it. When create_if_absent is False, the backing table may not have
+    been created; accessing the DataIndex's table property creates it. A DataIndex returned with create_if_absent True
+    remains available to other operations, with its backing table kept up to date, for as long as the DataIndex is
+    live, whether or not a reference to it is kept; create it within a liveness scope to control how long it is
+    maintained.
 
     Args:
         table (Table): the table to index

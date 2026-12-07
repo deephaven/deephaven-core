@@ -18,9 +18,11 @@ import io.deephaven.util.SafeCloseable;
 import org.apache.commons.lang3.mutable.Mutable;
 import org.apache.commons.lang3.mutable.MutableObject;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 
 /**
  * Abstract base implementation of {@link DataIndex} that provides common functionality.
@@ -32,6 +34,50 @@ public abstract class AbstractDataIndex extends LivenessArtifact implements Data
      * instances.
      */
     protected static final String ROW_SET_COLUMN_NAME = "dh_row_set";
+
+    /**
+     * The value of {@link #liveReference} once this index is destroyed.
+     */
+    private static final LiveDataIndexReference DESTROYED = new LiveDataIndexReference(null);
+
+    @SuppressWarnings("rawtypes")
+    private static final AtomicReferenceFieldUpdater<AbstractDataIndex, LiveDataIndexReference> LIVE_REFERENCE_UPDATER =
+            AtomicReferenceFieldUpdater.newUpdater(AbstractDataIndex.class, LiveDataIndexReference.class,
+                    "liveReference");
+
+    /**
+     * The reference to this index that is strong until this index is destroyed, if one has been requested, or
+     * {@link #DESTROYED}.
+     */
+    @SuppressWarnings("unused")
+    private volatile LiveDataIndexReference liveReference;
+
+    /**
+     * Get a reference to this index that is strong until this index is destroyed, and weak afterward. Every call before
+     * this index is destroyed returns the same reference.
+     *
+     * @return The reference, or {@code null} if this index has already been destroyed
+     */
+    @Nullable
+    public final LiveDataIndexReference referenceWhileLive() {
+        LiveDataIndexReference current;
+        while ((current = liveReference) == null) {
+            final LiveDataIndexReference created = new LiveDataIndexReference(this);
+            if (LIVE_REFERENCE_UPDATER.compareAndSet(this, null, created)) {
+                return created;
+            }
+        }
+        return current == DESTROYED ? null : current;
+    }
+
+    @Override
+    protected void destroy() {
+        super.destroy();
+        final LiveDataIndexReference previous = LIVE_REFERENCE_UPDATER.getAndSet(this, DESTROYED);
+        if (previous != null) {
+            previous.release();
+        }
+    }
 
     @Override
     @NotNull

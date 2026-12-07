@@ -76,4 +76,27 @@ public class TestParquetIndexing extends RefreshingTableTestCase {
             FileUtils.deleteRecursively(directory);
         }
     }
+
+    /**
+     * getOrCreateDataIndex returns the index of an indexed parquet column without creating its table, which is left for
+     * the first operation that needs it, as for a lookup.
+     */
+    @Test
+    public void testGetOrCreateLeavesParquetIndexTableUncreated() throws IOException {
+        final File directory = Files.createTempDirectory("testGetOrCreateLeavesParquetIndexTableUncreated").toFile();
+        try {
+            final Table table = TableTools.newTable(TableTools.intCol("v", 0, 1, 0, 2));
+            DataIndexer.getOrCreateDataIndex(table, "v");
+            final File dest = new File(directory, "indexed.parquet");
+            ParquetTools.writeTable(table, dest.getPath());
+
+            final Table tableR = ParquetTools.readTable(dest.getPath());
+            final DataIndex dataIndex = DataIndexer.getOrCreateDataIndex(tableR, "v");
+            assertSame(dataIndex, DataIndexer.getDataIndex(tableR, "v"));
+            assertFalse(dataIndex.tableIsCached());
+            assertEquals(3, dataIndex.table().size());
+        } finally {
+            FileUtils.deleteRecursively(directory);
+        }
+    }
 }

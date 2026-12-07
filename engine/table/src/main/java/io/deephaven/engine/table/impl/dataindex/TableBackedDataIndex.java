@@ -68,6 +68,12 @@ public class TableBackedDataIndex extends AbstractDataIndex {
      */
     private volatile Table indexTable;
 
+    /**
+     * Whether this index has been destroyed. A destroyed index holds neither its source table nor its index table, and
+     * cannot create its index table.
+     */
+    private volatile boolean destroyed;
+
     public TableBackedDataIndex(
             @NotNull final QueryTable sourceTable,
             @NotNull final String... keyColumnNames) {
@@ -161,24 +167,29 @@ public class TableBackedDataIndex extends AbstractDataIndex {
      * @return The newly-computed index table
      */
     private Table computeTable() {
+        final QueryTable localSourceTable = sourceTable;
+        if (localSourceTable == null) {
+            // only a destroyed index has neither its source table nor its index table
+            throw destroyedException();
+        }
         final MutableObject<AggregationRowLookup> resultLookupFunction = new MutableObject<>();
         final Table resultIndexTable = QueryPerformanceRecorder.withNugget(String.format(
                 "Build table-backed DataIndex for %s on [%s]",
-                sourceTable.getDescription(), String.join(", ", keyColumnNames)), () -> {
+                localSourceTable.getDescription(), String.join(", ", keyColumnNames)), () -> {
                     try (final SafeCloseable ignored1 =
-                            ExecutionContext.getContext().withUpdateGraph(sourceTable.getUpdateGraph()).open();
+                            ExecutionContext.getContext().withUpdateGraph(localSourceTable.getUpdateGraph()).open();
                             final SafeCloseable ignored2 = isRefreshing() ? LivenessScopeStack.open() : null) {
                         final QueryTable groupedTable = ChunkedOperatorAggregationHelper.aggregation(
                                 AggregationControl.IGNORE_INDEXING, AggregationProcessor.forExposeGroupRowSets(),
-                                sourceTable, false, null, ColumnName.from(keyColumnNames));
+                                localSourceTable, false, null, ColumnName.from(keyColumnNames));
 
                         resultLookupFunction.setValue(AggregationProcessor.getRowLookup(groupedTable));
                         Assert.neqNull(resultLookupFunction.get(), "AggregationRowLookup");
 
                         final Table withWrappedRowSetSource =
                                 indexTableWrapper(groupedTable, EXPOSED_GROUP_ROW_SETS.name(), ROW_SET_COLUMN_NAME);
-                        if (isRefreshing()) {
-                            manage(withWrappedRowSetSource);
+                        if (isRefreshing() && !tryManage(withWrappedRowSetSource)) {
+                            throw destroyedException();
                         }
                         return withWrappedRowSetSource;
                     }
@@ -186,22 +197,49 @@ public class TableBackedDataIndex extends AbstractDataIndex {
         lookupFunction = resultLookupFunction.get();
         indexTable = resultIndexTable;
         if (isRefreshing) {
-            unmanage(sourceTable);
+            // fails only once this index is destroyed, which drops its reference to the source table anyway
+            tryUnmanage(localSourceTable);
         }
         sourceTable = null;
+        if (destroyed) {
+            // destroy() may have run before the index table was published
+            lookupFunction = null;
+            indexTable = null;
+            throw destroyedException();
+        }
         return resultIndexTable;
+    }
+
+    private IllegalStateException destroyedException() {
+        return new IllegalStateException(String.format("Table-backed DataIndex on [%s] is no longer live",
+                String.join(", ", keyColumnNames)));
+    }
+
+    @Override
+    protected void destroy() {
+        super.destroy();
+        destroyed = true;
+        // A destroyed index releases its tables, so that a reference to it retains as little as possible.
+        sourceTable = null;
+        lookupFunction = null;
+        indexTable = null;
     }
 
     @Override
     @NotNull
     public RowKeyLookup rowKeyLookup(final DataIndexOptions options) {
         table(options);
+        final AggregationRowLookup localLookupFunction = lookupFunction;
+        if (localLookupFunction == null) {
+            throw destroyedException();
+        }
+        final boolean localIsRefreshing = isRefreshing;
         // A key's row never moves, so the aggregation's hash-based lookup answers in prev or current space alike, as
         // long as no update cycle changes the hash table during the lookups.
         return new RowKeyLookup() {
             @Override
             public long apply(@Nullable final Object key, final boolean usePrev) {
-                return lookupFunction.get(key);
+                return localLookupFunction.get(key);
             }
 
             @Override
@@ -209,17 +247,17 @@ public class TableBackedDataIndex extends AbstractDataIndex {
                     @NotNull final Chunk<? extends Values>[] keyChunks,
                     @NotNull final WritableLongChunk<RowKeys> rowKeys,
                     final boolean usePrev) {
-                lookupFunction.get(keyChunks, rowKeys);
+                localLookupFunction.get(keyChunks, rowKeys);
             }
 
             @Override
             public long lastStateChangeStep() {
-                if (!isRefreshing) {
+                if (!localIsRefreshing) {
                     return QueryConstants.NULL_LONG;
                 }
                 // a volatile read does not keep the hash table reads before it from happening after it
                 VarHandle.acquireFence();
-                return lookupFunction.lastStateChangeStep();
+                return localLookupFunction.lastStateChangeStep();
             }
         };
     }
@@ -231,6 +269,6 @@ public class TableBackedDataIndex extends AbstractDataIndex {
 
     @Override
     public boolean isValid() {
-        return true;
+        return !destroyed;
     }
 }

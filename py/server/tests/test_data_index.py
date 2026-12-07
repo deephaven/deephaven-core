@@ -35,6 +35,7 @@ class DataIndexTestCase(BaseTestCase):
         di = data_index(self.table, ["X", "Z"])
         self.assertTrue(has_data_index(self.table, ["X", "Z"]))
         self.assertIsNotNone(di)
+        self.assertTrue(di.j_object.tableIsCached())
         self.assertEqual(2, len(di.keys))
         self.assertEqual(10, di.table.size)
 

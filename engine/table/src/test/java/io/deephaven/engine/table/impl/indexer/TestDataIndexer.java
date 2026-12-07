@@ -6,11 +6,14 @@ package io.deephaven.engine.table.impl.indexer;
 import com.google.common.collect.Sets;
 import io.deephaven.base.verify.Require;
 import io.deephaven.engine.context.ExecutionContext;
+import io.deephaven.engine.liveness.LivenessScope;
+import io.deephaven.engine.liveness.LivenessScopeStack;
 import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.table.DataIndex;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableUpdate;
 import io.deephaven.engine.table.impl.*;
+import io.deephaven.engine.table.impl.dataindex.TableBackedDataIndex;
 import io.deephaven.engine.table.impl.remote.ConstructSnapshot;
 import io.deephaven.engine.testutil.ColumnInfo;
 import io.deephaven.engine.testutil.ControlledUpdateGraph;
@@ -26,6 +29,7 @@ import io.deephaven.util.mutable.MutableInt;
 
 import org.apache.commons.lang3.mutable.MutableObject;
 
+import java.lang.ref.WeakReference;
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadInfo;
 import java.lang.management.ThreadMXBean;
@@ -33,6 +37,7 @@ import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.BooleanSupplier;
 
 import org.junit.Test;
 import org.junit.experimental.categories.Category;
@@ -63,20 +68,118 @@ public class TestDataIndexer extends RefreshingTableTestCase {
     }
 
     /**
-     * Looking up a refreshing data index whose table has not been created does not create it.
+     * Add a {@link TableBackedDataIndex} to {@code source}'s DataIndexer without creating its table, as
+     * {@link DataIndexer#getOrCreateDataIndex(Table, String...)} would.
+     */
+    private static DataIndex addIndexWithoutTable(final QueryTable source, final String... keyColumnNames) {
+        final DataIndex dataIndex = new TableBackedDataIndex(source, keyColumnNames);
+        DataIndexer.of(source.getRowSet()).addDataIndex(dataIndex);
+        assertFalse(dataIndex.tableIsCached());
+        return dataIndex;
+    }
+
+    /**
+     * Looking up a refreshing data index whose table has not been created does not create it, but getting it with
+     * getOrCreateDataIndex does.
      */
     @Test
     public void testLookupDoesNotCreateIndexTable() {
         final QueryTable source = TstUtils.testRefreshingTable(i(0, 1, 2, 3).toTracking(), intCol("Key", 0, 1, 0, 1));
-        final DataIndex created = DataIndexer.getOrCreateDataIndex(source, "Key");
-        assertFalse(created.tableIsCached());
+        final DataIndex added = addIndexWithoutTable(source, "Key");
 
         assertTrue(DataIndexer.hasDataIndex(source, "Key"));
-        assertSame(created, DataIndexer.getDataIndex(source, "Key"));
-        assertSame(created, DataIndexer.getOrCreateDataIndex(source, "Key"));
-        assertFalse(created.tableIsCached());
+        assertSame(added, DataIndexer.getDataIndex(source, "Key"));
+        assertFalse(added.tableIsCached());
 
-        assertEquals(2, created.table().size());
+        assertSame(added, DataIndexer.getOrCreateDataIndex(source, "Key"));
+        assertTrue(added.tableIsCached());
+        assertEquals(2, added.table().size());
+    }
+
+    /**
+     * getOrCreateDataIndex creates the table of the index it creates, and the index keeps that table up to date.
+     */
+    @Test
+    public void testGetOrCreateCreatesIndexTable() {
+        final QueryTable source = TstUtils.testRefreshingTable(i(0, 1, 2, 3).toTracking(), intCol("Key", 0, 1, 0, 1));
+        final DataIndex created = DataIndexer.getOrCreateDataIndex(source, "Key");
+        assertTrue(created.tableIsCached());
+        final Table indexTable = created.table();
+        assertEquals(2, indexTable.size());
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            TstUtils.addToTable(source, i(4), intCol("Key", 2));
+            source.notifyListeners(i(4), i(), i());
+        });
+        assertSame(indexTable, created.table());
+        assertEquals(3, indexTable.size());
+
+        final QueryTable staticSource = TstUtils.testTable(i(0, 1, 2).toTracking(), intCol("Key", 0, 1, 0));
+        final DataIndex staticIndex = DataIndexer.getOrCreateDataIndex(staticSource, "Key");
+        assertTrue(staticIndex.tableIsCached());
+        assertEquals(2, staticIndex.table().size());
+    }
+
+    /**
+     * The source's DataIndexer holds an index from getOrCreateDataIndex until the index is released, whether or not the
+     * caller keeps a reference to it; once released, the index can be collected.
+     */
+    @Test
+    public void testGetOrCreateRetainsIndexWhileLive() throws InterruptedException {
+        final QueryTable source = TstUtils.testRefreshingTable(i(0, 1, 2, 3).toTracking(), intCol("Key", 0, 1, 0, 1));
+        final LivenessScope indexScope = new LivenessScope();
+        final WeakReference<DataIndex> indexReference = createIndexInScope(source, indexScope);
+
+        collectGarbageUntil(() -> indexReference.get() == null);
+        assertNotNull(indexReference.get());
+        assertTrue(DataIndexer.hasDataIndex(source, "Key"));
+
+        indexScope.release();
+        assertFalse(DataIndexer.hasDataIndex(source, "Key"));
+        collectGarbageUntil(() -> indexReference.get() == null);
+        assertNull(indexReference.get());
+    }
+
+    /**
+     * Releasing an index from getOrCreateDataIndex destroys it, whether its source is refreshing or static. A destroyed
+     * index holds no table and cannot create one, and getOrCreateDataIndex then creates a new index.
+     */
+    @Test
+    public void testReleasedIndexHoldsNoTable() {
+        final QueryTable refreshingSource =
+                TstUtils.testRefreshingTable(i(0, 1, 2, 3).toTracking(), intCol("Key", 0, 1, 0, 1));
+        final QueryTable staticSource = TstUtils.testTable(i(0, 1, 2).toTracking(), intCol("Key", 0, 1, 0));
+        for (final QueryTable source : List.of(refreshingSource, staticSource)) {
+            final LivenessScope indexScope = new LivenessScope();
+            final DataIndex released;
+            try (final SafeCloseable ignored = LivenessScopeStack.open(indexScope, false)) {
+                released = DataIndexer.getOrCreateDataIndex(source, "Key");
+            }
+            assertTrue(released.tableIsCached());
+
+            indexScope.release();
+            assertFalse(released.tableIsCached());
+            assertFalse(DataIndexer.hasDataIndex(source, "Key"));
+            assertThrows(IllegalStateException.class, released::table);
+
+            final DataIndex replacement = DataIndexer.getOrCreateDataIndex(source, "Key");
+            assertNotSame(released, replacement);
+            assertEquals(2, replacement.table().size());
+        }
+    }
+
+    private static WeakReference<DataIndex> createIndexInScope(final QueryTable source, final LivenessScope scope) {
+        try (final SafeCloseable ignored = LivenessScopeStack.open(scope, false)) {
+            return new WeakReference<>(DataIndexer.getOrCreateDataIndex(source, "Key"));
+        }
+    }
+
+    private static void collectGarbageUntil(final BooleanSupplier done) throws InterruptedException {
+        for (int ii = 0; ii < 20 && !done.getAsBoolean(); ++ii) {
+            System.gc();
+            Thread.sleep(10);
+        }
     }
 
     /**
@@ -88,8 +191,7 @@ public class TestDataIndexer extends RefreshingTableTestCase {
     public void testSortOnUpdateThreadCreatesSatisfiedIndexTable() {
         final QueryTable source = TstUtils.testRefreshingTable(i(0, 1, 2, 3).toTracking(),
                 intCol("Key", 3, 1, 3, 1), intCol("Sentinel", 0, 1, 2, 3));
-        final DataIndex dataIndex = DataIndexer.getOrCreateDataIndex(source, "Key");
-        assertFalse(dataIndex.tableIsCached());
+        final DataIndex dataIndex = addIndexWithoutTable(source, "Key");
 
         final ExecutionContext executionContext = ExecutionContext.getContext();
         final MutableObject<Table> sorted = new MutableObject<>();
@@ -124,8 +226,7 @@ public class TestDataIndexer extends RefreshingTableTestCase {
         final QueryTable source = new QueryTable(i(0, 1, 2, 3).toTracking(),
                 Collections.singletonMap("Key", new PrevRejectingIntSource()));
         source.setRefreshing(true);
-        final DataIndex dataIndex = DataIndexer.getOrCreateDataIndex(source, "Key");
-        assertFalse(dataIndex.tableIsCached());
+        final DataIndex dataIndex = addIndexWithoutTable(source, "Key");
 
         final ExecutionContext executionContext = ExecutionContext.getContext();
         final ControlledUpdateGraph updateGraph = executionContext.getUpdateGraph().cast();

@@ -245,12 +245,14 @@ public class DataIndexer implements TrackingRowSet.Indexer {
      * Create a {@link DataIndex} for {@code table} indexing {@code keyColumns}, if no valid, live data index already
      * exists for these inputs.
      * <p>
-     * The returned index's {@link DataIndex#table() table} may not be {@link DataIndex#tableIsCached() cached}; it is
-     * created when first requested. Some operations, such as {@link Table#where(io.deephaven.api.filter.Filter) where},
-     * use only data indexes whose tables are cached, and do not create them. To ensure that the table is cached, the
-     * caller must call {@link DataIndex#table()} on the returned index. The index retains its table once created, but
-     * this DataIndexer may reference the index only weakly, so the caller must keep the index reachable and live for as
-     * long as other operations should find it with its table cached.
+     * Some operations, such as {@link Table#where(io.deephaven.api.filter.Filter) where}, use only data indexes whose
+     * {@link DataIndex#table() tables} are {@link DataIndex#tableIsCached() cached}, and do not create them. This
+     * method creates the returned index's table before returning it, unless the index is one that its source retains
+     * (such as the index of an indexed parquet column), which creates its table when an operation first requests it.
+     * The index keeps its table, and keeps it up to date if refreshing, for as long as the index is live. This
+     * DataIndexer holds the index strongly until it is destroyed, so other operations can use it for as long as it is
+     * live, whether or not the caller keeps a reference to it. Releasing the index from the liveness managers that
+     * manage it destroys it: the index releases its table, and other operations no longer use it.
      *
      * @param table The {@link Table} to index
      * @param keyColumnNames The key column names to include
@@ -267,12 +269,14 @@ public class DataIndexer implements TrackingRowSet.Indexer {
      * Create a {@link DataIndex} for {@code table} indexing {@code keyColumns}, if no valid, live data index already
      * exists for these inputs.
      * <p>
-     * The returned index's {@link DataIndex#table() table} may not be {@link DataIndex#tableIsCached() cached}; it is
-     * created when first requested. Some operations, such as {@link Table#where(io.deephaven.api.filter.Filter) where},
-     * use only data indexes whose tables are cached, and do not create them. To ensure that the table is cached, the
-     * caller must call {@link DataIndex#table()} on the returned index. The index retains its table once created, but
-     * this DataIndexer may reference the index only weakly, so the caller must keep the index reachable and live for as
-     * long as other operations should find it with its table cached.
+     * Some operations, such as {@link Table#where(io.deephaven.api.filter.Filter) where}, use only data indexes whose
+     * {@link DataIndex#table() tables} are {@link DataIndex#tableIsCached() cached}, and do not create them. This
+     * method creates the returned index's table before returning it, unless the index is one that its source retains
+     * (such as the index of an indexed parquet column), which creates its table when an operation first requests it.
+     * The index keeps its table, and keeps it up to date if refreshing, for as long as the index is live. This
+     * DataIndexer holds the index strongly until it is destroyed, so other operations can use it for as long as it is
+     * live, whether or not the caller keeps a reference to it. Releasing the index from the liveness managers that
+     * manage it destroys it: the index releases its table, and other operations no longer use it.
      *
      * @param table The {@link Table} to index
      * @param keyColumnNames The key column names to include
@@ -287,8 +291,18 @@ public class DataIndexer implements TrackingRowSet.Indexer {
         }
         final QueryTable tableToUse = (QueryTable) table.coalesce();
         final DataIndexer dataIndexer = DataIndexer.of(tableToUse.getRowSet());
-        return dataIndexer.rootCache.computeIfAbsent(dataIndexer.pathFor(getColumnSources(tableToUse, keyColumnNames)),
+        final List<ColumnSource<?>> keyColumns = dataIndexer.pathFor(getColumnSources(tableToUse, keyColumnNames));
+        final DataIndex dataIndex = dataIndexer.rootCache.computeIfAbsent(keyColumns,
                 () -> new TableBackedDataIndex(tableToUse, keyColumnNames.toArray(String[]::new)));
+        if (!RetainableDataIndex.shouldRetain(dataIndex)) {
+            // where uses an index only once its table exists. The cache's lock is not held here, since creating a
+            // refreshing index's table may wait for the update graph.
+            dataIndex.table();
+            if (dataIndex instanceof AbstractDataIndex) {
+                dataIndexer.rootCache.retainWhileLive(keyColumns, (AbstractDataIndex) dataIndex);
+            }
+        }
+        return dataIndex;
     }
 
     /**
@@ -543,6 +557,31 @@ public class DataIndexer implements TrackingRowSet.Indexer {
                     }
                 }
                 return false;
+            });
+        }
+
+        /**
+         * Hold {@code dataIndex} strongly until it is destroyed, if it is this cache's index for {@code keyColumns}.
+         * The cache then holds only the index's {@link AbstractDataIndex#referenceWhileLive() live reference}, which
+         * references nothing but the index, and which the index weakens when it is destroyed.
+         *
+         * @param keyColumns The key columns
+         * @param dataIndex The {@link DataIndex} to hold
+         */
+        private void retainWhileLive(
+                @NotNull final List<ColumnSource<?>> keyColumns,
+                @NotNull final AbstractDataIndex dataIndex) {
+            traverse(keyColumns, 0, false, cache -> {
+                // noinspection SynchronizationOnLocalVariableOrMethodParameter
+                synchronized (cache) {
+                    if (cache.dataIndexReference.get() == dataIndex) {
+                        final SimpleReference<DataIndex> liveReference = dataIndex.referenceWhileLive();
+                        if (liveReference != null) {
+                            cache.dataIndexReference = liveReference;
+                        }
+                    }
+                }
+                return true;
             });
         }
 
