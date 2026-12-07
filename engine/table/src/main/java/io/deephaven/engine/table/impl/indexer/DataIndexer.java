@@ -251,10 +251,10 @@ public class DataIndexer implements TrackingRowSet.Indexer {
      * (such as the index of an indexed parquet column), which creates its table when an operation first requests it.
      * Other operations can then use the index whether or not the caller keeps a reference to it. This DataIndexer holds
      * a refreshing index strongly, with its table kept up to date, until the liveness managers that manage the index
-     * release it; the index then releases its table, and other operations no longer use it. Liveness does not apply to
-     * a static index, which this DataIndexer holds strongly, as it does the indexes that a source table attaches to
-     * itself, until the indexed table's row set is unreachable or {@link #removeDataIndex(Table, Collection)
-     * removeDataIndex} removes the index.
+     * release the index; the index then releases its table, and other operations no longer use it. Liveness does not
+     * apply to a static index, which this DataIndexer holds strongly, as it does the indexes that a source table
+     * attaches to itself, until the indexed table's row set is unreachable or
+     * {@link #removeDataIndex(Table, Collection) removeDataIndex} removes the index.
      *
      * @param table The {@link Table} to index
      * @param keyColumnNames The key column names to include
@@ -277,10 +277,10 @@ public class DataIndexer implements TrackingRowSet.Indexer {
      * (such as the index of an indexed parquet column), which creates its table when an operation first requests it.
      * Other operations can then use the index whether or not the caller keeps a reference to it. This DataIndexer holds
      * a refreshing index strongly, with its table kept up to date, until the liveness managers that manage the index
-     * release it; the index then releases its table, and other operations no longer use it. Liveness does not apply to
-     * a static index, which this DataIndexer holds strongly, as it does the indexes that a source table attaches to
-     * itself, until the indexed table's row set is unreachable or {@link #removeDataIndex(Table, Collection)
-     * removeDataIndex} removes the index.
+     * release the index; the index then releases its table, and other operations no longer use it. Liveness does not
+     * apply to a static index, which this DataIndexer holds strongly, as it does the indexes that a source table
+     * attaches to itself, until the indexed table's row set is unreachable or
+     * {@link #removeDataIndex(Table, Collection) removeDataIndex} removes the index.
      *
      * @param table The {@link Table} to index
      * @param keyColumnNames The key column names to include
@@ -364,7 +364,7 @@ public class DataIndexer implements TrackingRowSet.Indexer {
      * find the removed index, and {@link #getOrCreateDataIndex(Table, Collection) getOrCreateDataIndex} creates a new
      * one. Operations that already use the removed index continue to use it. This DataIndexer no longer holds the
      * removed index: a static index is reclaimed once nothing else references it, and a refreshing index remains live,
-     * with its table kept up to date, until the liveness managers that manage it release it.
+     * with its table kept up to date, until the liveness managers that manage it release the index.
      *
      * @param keyColumns The key columns of the index to remove
      * @return Whether this DataIndexer had a usable {@link DataIndex} for the given key columns
