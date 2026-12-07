@@ -155,14 +155,16 @@ public class ShiftedColumnsFactory extends VoidVisitorAdapter<ShiftedColumnsFact
                     .toArray(String[]::new);
 
             final QueryTable withShifts = (QueryTable) ShiftedColumnOperation.addShiftedColumns(source, shifted);
+            final WhereFilter finalFilter = TransformToFinalFormula.of(aggFilter);
             if (source.isRefreshing()) {
-                // The filters are validated as safe to refresh against withShifts, so give it the attributes update
-                // gives its shifted intermediate. A positive offset reads a later row, so an append modifies it.
+                // withShifts has the source's rows, so i, ii, k and column arrays left in the rewritten filter are as
+                // safe as on the source; shifted columns modify rows but never move them
+                finalFilter.init(withShifts.getDefinition());
+                finalFilter.validateSafeForRefresh(source);
+                // give withShifts the attributes update gives its shifted intermediate; a positive offset reads a
+                // later row, so an append modifies it
                 if (source.isAppendOnly() && shifted.stream().noneMatch(s -> s.getShiftAmount() > 0)) {
                     withShifts.setAttribute(Table.APPEND_ONLY_TABLE_ATTRIBUTE, true);
-                }
-                if (source.hasAttribute(Table.TEST_SOURCE_TABLE_ATTRIBUTE)) {
-                    withShifts.setAttribute(Table.TEST_SOURCE_TABLE_ATTRIBUTE, true);
                 }
                 if (source.isBlink()) {
                     withShifts.setAttribute(Table.BLINK_TABLE_ATTRIBUTE, true);
@@ -170,7 +172,7 @@ public class ShiftedColumnsFactory extends VoidVisitorAdapter<ShiftedColumnsFact
             }
 
             return withShifts
-                    .where(TransformToFinalFormula.of(aggFilter))
+                    .whereSkippingRefreshValidation(finalFilter)
                     .dropColumns(columnsToDrop);
         });
     }
