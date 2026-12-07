@@ -256,6 +256,8 @@ Each propagation phase makes one write for each group of identical full-table su
 - The phase has more than one write.
 - `BarrageMessageProducer.propagationThreads` is greater than `1`.
 
+The server finishes every viewport subscriber's write before it starts any full-table subscriber's write. A viewport subscriber's message is small and usually feeds a UI that someone is watching, while a full-table subscriber's message grows with the table.
+
 The following property sets the thread count:
 
 - `-DBarrageMessageProducer.propagationThreads`: The maximum number of threads that write one update to a table's subscribers at once. The count includes the propagation thread, which runs the background job that `UpdateJobNanos` times. Default: the number of available processors.

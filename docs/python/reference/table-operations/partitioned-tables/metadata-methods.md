@@ -2,7 +2,7 @@
 title: PartitionedTable's metadata methods
 ---
 
-The `PartitionedTable` class has a handful of methods that return metadata about the `PartitionedTable`.
+The `PartitionedTable` class has a handful of properties that return metadata about the `PartitionedTable`.
 
 Examples on this page rely on the following code block:
 
@@ -15,7 +15,7 @@ partitioned_table = source.partition_by(["IntCol"])
 
 ## `constituent_changes_permitted`
 
-The `constituent_changes_permitted` method returns a boolean indicating whether the constituent tables can be changed.
+The `constituent_changes_permitted` property returns a boolean indicating whether the constituent tables can be changed.
 
 ```python syntax
 PartitionedTable.constituent_changes_permitted -> bool
@@ -29,7 +29,7 @@ print(partitioned_table.constituent_changes_permitted)
 
 ## `constituent_column`
 
-The `constituent_column` method returns the name of the column containing the constituent tables - `__CONSTITUENT__`.
+The `constituent_column` property returns the name of the column containing the constituent tables, `__CONSTITUENT__`.
 
 ```python syntax
 PartitionedTable.constituent_column -> str
@@ -46,7 +46,7 @@ print(partitioned_table.constituent_column)
 The `constituent_tables` property returns a `PartitionedTable`'s current constituent tables as a list of `Table` objects.
 
 ```python syntax
-PartitionedTable.constituent_tables -> list[Table]
+PartitionedTable.constituent_tables -> Sequence[Table]
 ```
 
 Here is an example:
@@ -57,13 +57,13 @@ print(partitioned_table.constituent_tables)
 
 ## `constituent_table_columns`
 
-The `constituent_table_columns` method returns the column definitions of the constituent tables.
+The `constituent_table_columns` property returns the column definitions of the constituent tables.
 
 > [!NOTE]
 > All constituent tables in a `PartitionedTable` have the same column definitions.
 
 ```python syntax
-PartitionedTable.constituent_table_columns -> list[Column]
+PartitionedTable.constituent_table_columns -> Sequence[ColumnDefinition]
 ```
 
 Here is an example:
@@ -91,7 +91,7 @@ print(partitioned_table.constituent_table_definition)
 
 ## `is_refreshing`
 
-The `is_refreshing` method returns whether the `PartitionedTable` is refreshing.
+The `is_refreshing` property returns whether the `PartitionedTable` is refreshing.
 
 ```python syntax
 PartitionedTable.is_refreshing -> bool
@@ -105,10 +105,10 @@ print(partitioned_table.is_refreshing)
 
 ## `key_columns`
 
-The `key_columns` method returns the `PartitionedTable`'s key column names.
+The `key_columns` property returns the `PartitionedTable`'s key column names.
 
 ```python syntax
-PartitionedTable.key_columns -> list[str]
+PartitionedTable.key_columns -> Sequence[str]
 ```
 
 Here is an example:
@@ -133,7 +133,7 @@ print(partitioned_table.table)
 
 ## `unique_keys`
 
-The `unique_keys` method returns whether the `PartitionedTable`'s keys are guaranteed to be unique.
+The `unique_keys` property returns whether the `PartitionedTable`'s keys are guaranteed to be unique.
 
 ```python syntax
 PartitionedTable.unique_keys -> bool
@@ -147,7 +147,7 @@ print(partitioned_table.unique_keys)
 
 ## `update_graph`
 
-The `update_graph` method returns the `PartitionedTable`'s update graph.
+The [`update_graph`](../metadata/update_graph.md) property returns the `PartitionedTable`'s update graph.
 
 ```python syntax
 PartitionedTable.update_graph -> UpdateGraph
@@ -161,4 +161,5 @@ print(partitioned_table.update_graph)
 
 ## Related documentation
 
+- [`update_graph`](../metadata/update_graph.md)
 - [Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.PartitionedTable)
