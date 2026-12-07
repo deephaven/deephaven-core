@@ -247,7 +247,6 @@ public class TableBackedDataIndex extends AbstractDataIndex {
         if (localLookupFunction == null) {
             throw destroyedException();
         }
-        final boolean localIsRefreshing = isRefreshing;
         // A key's row never moves, so the aggregation's hash-based lookup answers in prev or current space alike, as
         // long as no update cycle changes the hash table during the lookups.
         return new RowKeyLookup() {
@@ -266,7 +265,7 @@ public class TableBackedDataIndex extends AbstractDataIndex {
 
             @Override
             public long lastStateChangeStep() {
-                if (!localIsRefreshing) {
+                if (!isRefreshing) {
                     return QueryConstants.NULL_LONG;
                 }
                 // a volatile read does not keep the hash table reads before it from happening after it
