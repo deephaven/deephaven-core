@@ -8,6 +8,7 @@ import io.deephaven.base.verify.Require;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.liveness.LivenessScope;
 import io.deephaven.engine.liveness.LivenessScopeStack;
+import io.deephaven.engine.rowset.RowSequence;
 import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.table.DataIndex;
 import io.deephaven.engine.table.Table;
@@ -277,6 +278,33 @@ public class TestDataIndexer extends RefreshingTableTestCase {
         assertTrue(removed.tableIsCached());
         assertEquals(3, removed.table().size());
         assertNotSame(removed, DataIndexer.getOrCreateDataIndex(source, "Key"));
+    }
+
+    /**
+     * A lookup obtained before a refreshing index is released keeps working afterward, whether or not its lookup
+     * columns are in the index's order.
+     */
+    @Test
+    public void testLookupOutlivesReleasedIndex() {
+        final QueryTable source = TstUtils.testRefreshingTable(i(0, 1, 2).toTracking(),
+                intCol("A", 0, 1, 0), intCol("B", 10, 11, 12));
+        final ColumnSource<?> aSource = source.getColumnSource("A");
+        final ColumnSource<?> bSource = source.getColumnSource("B");
+        final LivenessScope indexScope = new LivenessScope();
+        final DataIndex.RowKeyLookup sameOrder;
+        final DataIndex.RowKeyLookup reordered;
+        try (final SafeCloseable ignored = LivenessScopeStack.open(indexScope, false)) {
+            final DataIndex dataIndex = DataIndexer.getOrCreateDataIndex(source, "A", "B");
+            sameOrder = dataIndex.rowKeyLookup(new ColumnSource<?>[] {aSource, bSource});
+            reordered = dataIndex.rowKeyLookup(new ColumnSource<?>[] {bSource, aSource});
+        }
+        final long expected = sameOrder.apply(new Object[] {1, 11}, false);
+        assertNotEquals(RowSequence.NULL_ROW_KEY, expected);
+
+        indexScope.release();
+        assertEquals(expected, sameOrder.apply(new Object[] {1, 11}, false));
+        assertEquals(expected, reordered.apply(new Object[] {11, 1}, false));
+        assertEquals(sameOrder.lastStateChangeStep(), reordered.lastStateChangeStep());
     }
 
     private static WeakReference<DataIndex> createIndexInScope(final QueryTable source, final LivenessScope scope) {
