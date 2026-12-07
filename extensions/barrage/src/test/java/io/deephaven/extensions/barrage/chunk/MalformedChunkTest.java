@@ -506,4 +506,68 @@ public class MalformedChunkTest {
     }
 
     // endregion WIRE-7
+
+    // region WIRE-8: the columns-as-list header's row count must match the column it wraps
+
+    /** Reads an int column wrapped in a columns-as-list header whose list runs from {@code start} to {@code end}. */
+    private static WritableChunk<Values> readListWrapped(
+            final int numLists,
+            final int start,
+            final int end,
+            final int... values) throws IOException {
+        final SingleElementListHeaderReader<WritableIntChunk<Values>> reader =
+                new SingleElementListHeaderReader<>(new IntChunkReader(OPTIONS));
+        return read(reader, List.of(node(numLists), node(values.length)),
+                new long[] {0, 8, 0, values.length * 4L}, intsOf(concat(new int[] {start, end}, values)), null, 0,
+                0);
+    }
+
+    @Test
+    public void listHeaderReaderReadsTheWrappedColumn() throws IOException {
+        try (final WritableChunk<Values> chunk = readListWrapped(1, 0, 2, 5, 6)) {
+            assertThat(chunk.size()).isEqualTo(2);
+            assertThat(chunk.asIntChunk().get(0)).isEqualTo(5);
+            assertThat(chunk.asIntChunk().get(1)).isEqualTo(6);
+        }
+    }
+
+    @Test
+    public void listHeaderReaderRejectsARowCountTheColumnDoesNotHave() {
+        // the header declares a billion rows for a column of two; the header's count must not size the chunk
+        assertThatThrownBy(() -> readListWrapped(1, 0, HUGE, 5, 6))
+                .isInstanceOf(InvalidWireDataException.class)
+                .hasMessageContaining("the header declares " + HUGE + " rows, but the column declares 2");
+        assertThatThrownBy(() -> readListWrapped(1, 0, 3, 5, 6))
+                .isInstanceOf(InvalidWireDataException.class);
+    }
+
+    @Test
+    public void listHeaderReaderRejectsAMalformedHeader() {
+        assertThatThrownBy(() -> readListWrapped(1, 2, 0, 5, 6))
+                .isInstanceOf(InvalidWireDataException.class)
+                .hasMessageContaining("runs from offset 2 to offset 0");
+        assertThatThrownBy(() -> readListWrapped(1, -2, 0, 5, 6))
+                .isInstanceOf(InvalidWireDataException.class);
+        // the component is read whole, so a list that starts past the component's first row cannot be honored
+        assertThatThrownBy(() -> readListWrapped(1, 1, 3, 5, 6))
+                .isInstanceOf(InvalidWireDataException.class)
+                .hasMessageContaining("runs from offset 1 to offset 3");
+        assertThatThrownBy(() -> readListWrapped(2, 0, 2, 5, 6))
+                .isInstanceOf(InvalidWireDataException.class)
+                .hasMessageContaining("declares 2 lists instead of one");
+
+        // the writer always sends both offsets, so a header without them is malformed, not an unwrapped column
+        final SingleElementListHeaderReader<WritableIntChunk<Values>> reader =
+                new SingleElementListHeaderReader<>(new IntChunkReader(OPTIONS));
+        assertThatThrownBy(() -> read(reader, List.of(node(2), node(2)), new long[] {0, 0, 0, 8}, intsOf(5, 6), null,
+                0, 0))
+                .isInstanceOf(InvalidWireDataException.class)
+                .hasMessageContaining("declares 2 lists instead of one");
+        assertThatThrownBy(() -> read(reader, List.of(node(1), node(2)), new long[] {0, 0, 0, 8}, intsOf(5, 6), null,
+                0, 0))
+                .isInstanceOf(InvalidWireDataException.class)
+                .hasMessageContaining("offsets buffer holds 0 bytes");
+    }
+
+    // endregion WIRE-8
 }

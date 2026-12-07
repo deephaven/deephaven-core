@@ -16,6 +16,7 @@ import io.grpc.StatusRuntimeException;
 import org.apache.arrow.flight.impl.Flight;
 import org.apache.arrow.vector.types.pojo.ArrowType;
 import org.apache.arrow.vector.types.pojo.Field;
+import org.apache.arrow.vector.types.pojo.FieldType;
 import org.apache.arrow.vector.types.pojo.Schema;
 import org.junit.Rule;
 import org.junit.Test;
@@ -200,6 +201,24 @@ public class MalformedMessageTest {
             assertThat(msg.addColumnData[0].data.get(0).asIntChunk().get(0)).isEqualTo(7);
             assertThat(msg.addColumnData[0].data.get(0).asIntChunk().get(1)).isEqualTo(9);
         }
+    }
+
+    @Test
+    public void converterChecksTheColumnsAsListHeaderAgainstTheColumn() {
+        final ArrowToTableConverter converter = new ArrowToTableConverter();
+        converter.options = BarrageSubscriptionOptions.builder().columnsAsList(true).build();
+        converter.setSchema(WireMessages.ipc(WireMessages.schemaMetadata(new Schema(List.of(new Field("x",
+                FieldType.nullable(ArrowType.List.INSTANCE),
+                List.of(Field.nullable("item", new ArrowType.Int(32, true))))))), new byte[0]));
+
+        // the header's offsets run from 0 to 2^30, a billion rows, for a column of two; byte 7 is the high byte of
+        // the little-endian end offset
+        final byte[] body = new byte[16];
+        body[7] = 0x40;
+        assertInvalidArgument(() -> converter.addRecordBatch(WireMessages.ipc(
+                WireMessages.recordBatchMetadata(1, new long[][] {node(1, 0), node(2, 0)},
+                        new long[][] {buffer(0, 0), buffer(0, 8), buffer(8, 0), buffer(8, 8)}, 16),
+                body)), "the header declares 1073741824 rows, but the column declares 2");
     }
 
     // endregion ArrowToTableConverter
