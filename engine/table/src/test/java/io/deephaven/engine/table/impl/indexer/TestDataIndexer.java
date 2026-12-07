@@ -194,6 +194,25 @@ public class TestDataIndexer extends RefreshingTableTestCase {
         assertEquals(3, result.size());
     }
 
+    /**
+     * The source's DataIndexer holds a static index from getOrCreateDataIndex for as long as the source is reachable,
+     * after the scope that created the index is released and with no other reference to it.
+     */
+    @Test
+    public void testStaticIndexRetainedAfterRelease() throws InterruptedException {
+        final QueryTable staticSource = TstUtils.testTable(i(0, 1, 2).toTracking(), intCol("Key", 0, 1, 0));
+        final LivenessScope indexScope = new LivenessScope();
+        final WeakReference<DataIndex> indexReference = createIndexInScope(staticSource, indexScope);
+
+        indexScope.release();
+        collectGarbageUntil(() -> indexReference.get() == null);
+        final DataIndex retained = indexReference.get();
+        assertNotNull(retained);
+        assertTrue(retained.tableIsCached());
+        assertSame(retained, DataIndexer.getDataIndex(staticSource, "Key"));
+        assertEquals(2, retained.table().size());
+    }
+
     private static WeakReference<DataIndex> createIndexInScope(final QueryTable source, final LivenessScope scope) {
         try (final SafeCloseable ignored = LivenessScopeStack.open(scope, false)) {
             return new WeakReference<>(DataIndexer.getOrCreateDataIndex(source, "Key"));

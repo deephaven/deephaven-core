@@ -249,11 +249,11 @@ public class DataIndexer implements TrackingRowSet.Indexer {
      * {@link DataIndex#table() tables} are {@link DataIndex#tableIsCached() cached}, and do not create them. This
      * method creates the returned index's table before returning it, unless the index is one that its source retains
      * (such as the index of an indexed parquet column), which creates its table when an operation first requests it.
-     * The index keeps its table, and keeps it up to date if refreshing, for as long as the index is live. This
-     * DataIndexer holds the index strongly until it is destroyed, so other operations can use it for as long as it is
-     * live, whether or not the caller keeps a reference to it. Once the liveness managers that manage the index release
-     * it, a refreshing index releases its table and other operations no longer use it, and a static index remains
-     * usable for as long as something else references it.
+     * Other operations can then use the index whether or not the caller keeps a reference to it. This DataIndexer holds
+     * a refreshing index strongly, with its table kept up to date, until the liveness managers that manage the index
+     * release it; the index then releases its table, and other operations no longer use it. Liveness does not apply to
+     * a static index, which this DataIndexer holds strongly for as long as the indexed table's row set is reachable, as
+     * it does the indexes that a source table attaches to itself.
      *
      * @param table The {@link Table} to index
      * @param keyColumnNames The key column names to include
@@ -274,11 +274,11 @@ public class DataIndexer implements TrackingRowSet.Indexer {
      * {@link DataIndex#table() tables} are {@link DataIndex#tableIsCached() cached}, and do not create them. This
      * method creates the returned index's table before returning it, unless the index is one that its source retains
      * (such as the index of an indexed parquet column), which creates its table when an operation first requests it.
-     * The index keeps its table, and keeps it up to date if refreshing, for as long as the index is live. This
-     * DataIndexer holds the index strongly until it is destroyed, so other operations can use it for as long as it is
-     * live, whether or not the caller keeps a reference to it. Once the liveness managers that manage the index release
-     * it, a refreshing index releases its table and other operations no longer use it, and a static index remains
-     * usable for as long as something else references it.
+     * Other operations can then use the index whether or not the caller keeps a reference to it. This DataIndexer holds
+     * a refreshing index strongly, with its table kept up to date, until the liveness managers that manage the index
+     * release it; the index then releases its table, and other operations no longer use it. Liveness does not apply to
+     * a static index, which this DataIndexer holds strongly for as long as the indexed table's row set is reachable, as
+     * it does the indexes that a source table attaches to itself.
      *
      * @param table The {@link Table} to index
      * @param keyColumnNames The key column names to include
@@ -300,9 +300,7 @@ public class DataIndexer implements TrackingRowSet.Indexer {
             // where uses an index only once its table exists. The cache's lock is not held here, since creating a
             // refreshing index's table may wait for the update graph.
             dataIndex.table();
-            if (dataIndex instanceof AbstractDataIndex) {
-                dataIndexer.rootCache.retainWhileLive(keyColumns, (AbstractDataIndex) dataIndex);
-            }
+            dataIndexer.rootCache.retain(keyColumns, dataIndex);
         }
         return dataIndex;
     }
@@ -591,21 +589,31 @@ public class DataIndexer implements TrackingRowSet.Indexer {
         }
 
         /**
-         * Hold {@code dataIndex} strongly until it is destroyed, if it is this cache's index for {@code keyColumns}.
-         * The cache then holds only the index's {@link AbstractDataIndex#referenceWhileLive() live reference}, which
-         * references nothing but the index, and which the index weakens when it is destroyed.
+         * Hold {@code dataIndex} strongly, if it is this cache's index for {@code keyColumns}. A static index is held
+         * with a hard reference, for as long as this cache is reachable, since liveness does not apply to static
+         * objects. A refreshing {@link AbstractDataIndex} is held through its
+         * {@link AbstractDataIndex#referenceWhileLive() live reference}, which references nothing but the index, and
+         * which the index weakens when it is destroyed. Any other refreshing index stays weakly held.
          *
          * @param keyColumns The key columns
          * @param dataIndex The {@link DataIndex} to hold
          */
-        private void retainWhileLive(
+        private void retain(
                 @NotNull final List<ColumnSource<?>> keyColumns,
-                @NotNull final AbstractDataIndex dataIndex) {
+                @NotNull final DataIndex dataIndex) {
             traverse(keyColumns, 0, false, cache -> {
                 // noinspection SynchronizationOnLocalVariableOrMethodParameter
                 synchronized (cache) {
-                    if (cache.dataIndexReference.get() == dataIndex) {
-                        final SimpleReference<DataIndex> liveReference = dataIndex.referenceWhileLive();
+                    if (cache.dataIndexReference.get() != dataIndex) {
+                        return true;
+                    }
+                    if (!dataIndex.isRefreshing()) {
+                        if (!(cache.dataIndexReference instanceof HardSimpleReference)) {
+                            cache.dataIndexReference = new HardSimpleReference<>(dataIndex);
+                        }
+                    } else if (dataIndex instanceof AbstractDataIndex) {
+                        final SimpleReference<DataIndex> liveReference =
+                                ((AbstractDataIndex) dataIndex).referenceWhileLive();
                         if (liveReference != null) {
                             cache.dataIndexReference = liveReference;
                         }

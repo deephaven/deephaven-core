@@ -82,9 +82,10 @@ def data_index(
     DataIndex is one that the table's source provides (such as the index of an indexed Parquet column), which creates
     its backing table when an operation first needs it. When create_if_absent is False, the backing table may not have
     been created; accessing the DataIndex's table property creates it. A DataIndex returned with create_if_absent True
-    remains available to other operations, with its backing table kept up to date, for as long as the DataIndex is
-    live, whether or not a reference to it is kept; create it within a liveness scope to control how long it is
-    maintained.
+    remains available to other operations whether or not a reference to it is kept. On a refreshing table, it remains
+    available, with its backing table kept up to date, for as long as the DataIndex is live; create it within a
+    liveness scope to control how long it is maintained. On a static table, it remains available for as long as the
+    table does.
 
     Args:
         table (Table): the table to index
