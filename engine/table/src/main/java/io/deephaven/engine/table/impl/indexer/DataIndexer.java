@@ -251,8 +251,9 @@ public class DataIndexer implements TrackingRowSet.Indexer {
      * (such as the index of an indexed parquet column), which creates its table when an operation first requests it.
      * The index keeps its table, and keeps it up to date if refreshing, for as long as the index is live. This
      * DataIndexer holds the index strongly until it is destroyed, so other operations can use it for as long as it is
-     * live, whether or not the caller keeps a reference to it. Releasing the index from the liveness managers that
-     * manage it destroys it: the index releases its table, and other operations no longer use it.
+     * live, whether or not the caller keeps a reference to it. Once the liveness managers that manage the index release
+     * it, a refreshing index releases its table and other operations no longer use it, and a static index remains
+     * usable for as long as something else references it.
      *
      * @param table The {@link Table} to index
      * @param keyColumnNames The key column names to include
@@ -275,8 +276,9 @@ public class DataIndexer implements TrackingRowSet.Indexer {
      * (such as the index of an indexed parquet column), which creates its table when an operation first requests it.
      * The index keeps its table, and keeps it up to date if refreshing, for as long as the index is live. This
      * DataIndexer holds the index strongly until it is destroyed, so other operations can use it for as long as it is
-     * live, whether or not the caller keeps a reference to it. Releasing the index from the liveness managers that
-     * manage it destroys it: the index releases its table, and other operations no longer use it.
+     * live, whether or not the caller keeps a reference to it. Once the liveness managers that manage the index release
+     * it, a refreshing index releases its table and other operations no longer use it, and a static index remains
+     * usable for as long as something else references it.
      *
      * @param table The {@link Table} to index
      * @param keyColumnNames The key column names to include
@@ -333,7 +335,8 @@ public class DataIndexer implements TrackingRowSet.Indexer {
 
     /**
      * Test whether {@code dataIndex} is {@code null} or invalid for use. This test does not evaluate liveness, and does
-     * not create the index's table; a refreshing index whose table has not been created cannot yet have failed.
+     * not create the index's table; a refreshing index whose table has not been created cannot yet have failed. The
+     * caller must retain a refreshing index, so that it is not destroyed while its table is read.
      *
      * @param dataIndex The {@link DataIndex} to test
      * @return Whether {@code dataIndex} is {@code null} or invalid for use
@@ -355,16 +358,20 @@ public class DataIndexer implements TrackingRowSet.Indexer {
      * @return Whether {@code dataIndex} is valid and live for use
      */
     private static boolean isValidAndLive(@Nullable final DataIndex dataIndex) {
-        if (isInvalid(dataIndex)) {
+        if (dataIndex == null) {
             return false;
         }
-        boolean retained = false;
+        if (!dataIndex.isRefreshing()) {
+            return !isInvalid(dataIndex);
+        }
+        // Retained so that it is not destroyed, releasing its table, while its table is checked
+        if (!dataIndex.tryRetainReference()) {
+            return false;
+        }
         try {
-            return !dataIndex.isRefreshing() || (retained = dataIndex.tryRetainReference());
+            return !isInvalid(dataIndex);
         } finally {
-            if (retained) {
-                dataIndex.dropReference();
-            }
+            dataIndex.dropReference();
         }
     }
 
@@ -378,11 +385,34 @@ public class DataIndexer implements TrackingRowSet.Indexer {
      *         {@code null}
      */
     private static DataIndex validateAndManageCachedDataIndex(@Nullable final DataIndex dataIndex) {
-        if (isInvalid(dataIndex)) {
+        if (dataIndex == null) {
             return null;
         }
         if (!dataIndex.isRefreshing()) {
-            return dataIndex;
+            return isInvalid(dataIndex) ? null : dataIndex;
+        }
+        // Retained so that it is not destroyed, releasing its table, while its table is checked
+        if (!dataIndex.tryRetainReference()) {
+            return null;
+        }
+        try {
+            return validateAndManageRetainedRefreshingDataIndex(dataIndex);
+        } finally {
+            dataIndex.dropReference();
+        }
+    }
+
+    /**
+     * The part of {@link #validateAndManageCachedDataIndex(DataIndex)} for a refreshing index that the caller has
+     * retained.
+     *
+     * @param dataIndex The refreshing {@link DataIndex} to validate and manage
+     * @return {@code dataIndex}, if it can be used and is now managed by the enclosing
+     *         {@link io.deephaven.engine.liveness.LivenessManager}, else {@code null}
+     */
+    private static DataIndex validateAndManageRetainedRefreshingDataIndex(@NotNull final DataIndex dataIndex) {
+        if (isInvalid(dataIndex)) {
+            return null;
         }
         /*
          * If we're looking up a data index from an update graph thread, this means we're almost certainly in a listener

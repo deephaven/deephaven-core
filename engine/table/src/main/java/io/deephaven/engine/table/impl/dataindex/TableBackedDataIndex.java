@@ -69,8 +69,8 @@ public class TableBackedDataIndex extends AbstractDataIndex {
     private volatile Table indexTable;
 
     /**
-     * Whether this index has been destroyed. A destroyed index holds neither its source table nor its index table, and
-     * cannot create its index table.
+     * Whether this refreshing index has been destroyed. A destroyed index holds neither its source table nor its index
+     * table, and cannot create its index table. A static index is never marked destroyed.
      */
     private volatile boolean destroyed;
 
@@ -108,14 +108,24 @@ public class TableBackedDataIndex extends AbstractDataIndex {
 
     @Override
     public boolean tableIsCached() {
-        return indexTable != null;
+        return cachedTable() != null;
+    }
+
+    /**
+     * @return The index table, or {@code null} if it has not been created or this index has been destroyed
+     */
+    @Nullable
+    private Table cachedTable() {
+        final Table localIndexTable = indexTable;
+        // Read after the table, so that a table published by a build that raced destroy() is not returned
+        return destroyed ? null : localIndexTable;
     }
 
     @Override
     @NotNull
     public Table table(final DataIndexOptions unused) {
         Table localIndexTable;
-        if ((localIndexTable = indexTable) != null) {
+        if ((localIndexTable = cachedTable()) != null) {
             return localIndexTable;
         }
         if (!isRefreshing
@@ -124,14 +134,14 @@ public class TableBackedDataIndex extends AbstractDataIndex {
                         ExecutionContext.getContext().getUpdateGraph())) {
             // the thread computing the index table never waits for the update graph, so this thread may wait for it
             synchronized (this) {
-                if ((localIndexTable = indexTable) != null) {
+                if ((localIndexTable = cachedTable()) != null) {
                     return localIndexTable;
                 }
                 return computeTable();
             }
         }
         synchronized (this) {
-            if ((localIndexTable = indexTable) != null) {
+            if ((localIndexTable = cachedTable()) != null) {
                 return localIndexTable;
             }
             localIndexTable = computeTableWithoutWaitingForUpdateGraph();
@@ -218,6 +228,10 @@ public class TableBackedDataIndex extends AbstractDataIndex {
     @Override
     protected void destroy() {
         super.destroy();
+        if (!isRefreshing) {
+            // Operations that use a static index do not manage it, so it stays usable for as long as it is reachable
+            return;
+        }
         destroyed = true;
         // A destroyed index releases its tables, so that a reference to it retains as little as possible.
         sourceTable = null;

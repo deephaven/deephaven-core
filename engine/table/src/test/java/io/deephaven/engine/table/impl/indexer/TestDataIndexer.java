@@ -142,31 +142,56 @@ public class TestDataIndexer extends RefreshingTableTestCase {
     }
 
     /**
-     * Releasing an index from getOrCreateDataIndex destroys it, whether its source is refreshing or static. A destroyed
-     * index holds no table and cannot create one, and getOrCreateDataIndex then creates a new index.
+     * Releasing a refreshing index from getOrCreateDataIndex destroys it. A destroyed index holds no table and cannot
+     * create one, and getOrCreateDataIndex then creates a new index.
      */
     @Test
     public void testReleasedIndexHoldsNoTable() {
-        final QueryTable refreshingSource =
-                TstUtils.testRefreshingTable(i(0, 1, 2, 3).toTracking(), intCol("Key", 0, 1, 0, 1));
-        final QueryTable staticSource = TstUtils.testTable(i(0, 1, 2).toTracking(), intCol("Key", 0, 1, 0));
-        for (final QueryTable source : List.of(refreshingSource, staticSource)) {
-            final LivenessScope indexScope = new LivenessScope();
-            final DataIndex released;
-            try (final SafeCloseable ignored = LivenessScopeStack.open(indexScope, false)) {
-                released = DataIndexer.getOrCreateDataIndex(source, "Key");
-            }
-            assertTrue(released.tableIsCached());
-
-            indexScope.release();
-            assertFalse(released.tableIsCached());
-            assertFalse(DataIndexer.hasDataIndex(source, "Key"));
-            assertThrows(IllegalStateException.class, released::table);
-
-            final DataIndex replacement = DataIndexer.getOrCreateDataIndex(source, "Key");
-            assertNotSame(released, replacement);
-            assertEquals(2, replacement.table().size());
+        final QueryTable source = TstUtils.testRefreshingTable(i(0, 1, 2, 3).toTracking(), intCol("Key", 0, 1, 0, 1));
+        final LivenessScope indexScope = new LivenessScope();
+        final DataIndex released;
+        try (final SafeCloseable ignored = LivenessScopeStack.open(indexScope, false)) {
+            released = DataIndexer.getOrCreateDataIndex(source, "Key");
         }
+        assertTrue(released.tableIsCached());
+
+        indexScope.release();
+        assertFalse(released.tableIsCached());
+        assertFalse(DataIndexer.hasDataIndex(source, "Key"));
+        assertThrows(IllegalStateException.class, released::table);
+
+        final DataIndex replacement = DataIndexer.getOrCreateDataIndex(source, "Key");
+        assertNotSame(released, replacement);
+        assertEquals(2, replacement.table().size());
+    }
+
+    /**
+     * Operations that use a static index do not manage it, so releasing the scope that created a static index leaves it
+     * usable, both directly and by a whereIn that used it while the scope was live.
+     */
+    @Test
+    public void testReleasedStaticIndexRemainsUsable() {
+        final QueryTable staticSource = TstUtils.testTable(i(0, 1, 2).toTracking(), intCol("Key", 0, 1, 0));
+        final QueryTable setTable = TstUtils.testRefreshingTable(i(0).toTracking(), intCol("Key", 1));
+        final LivenessScope indexScope = new LivenessScope();
+        final DataIndex released;
+        try (final SafeCloseable ignored = LivenessScopeStack.open(indexScope, false)) {
+            released = DataIndexer.getOrCreateDataIndex(staticSource, "Key");
+        }
+        final Table result = staticSource.whereIn(setTable, "Key");
+        assertEquals(1, result.size());
+
+        indexScope.release();
+        assertTrue(released.tableIsCached());
+        assertSame(released, DataIndexer.getDataIndex(staticSource, "Key"));
+        assertEquals(2, released.table().size());
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            TstUtils.addToTable(setTable, i(1), intCol("Key", 0));
+            setTable.notifyListeners(i(1), i(), i());
+        });
+        assertEquals(3, result.size());
     }
 
     private static WeakReference<DataIndex> createIndexInScope(final QueryTable source, final LivenessScope scope) {
