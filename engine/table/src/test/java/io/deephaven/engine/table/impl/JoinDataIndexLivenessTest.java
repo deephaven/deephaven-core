@@ -4,6 +4,7 @@
 package io.deephaven.engine.table.impl;
 
 import io.deephaven.api.NaturalJoinType;
+import io.deephaven.engine.exceptions.MismatchedJoinKeyException;
 import io.deephaven.engine.liveness.LivenessManager;
 import io.deephaven.engine.liveness.LivenessScope;
 import io.deephaven.engine.liveness.LivenessScopeStack;
@@ -22,7 +23,9 @@ import org.junit.experimental.categories.Category;
 
 import static io.deephaven.engine.testutil.TstUtils.i;
 import static io.deephaven.engine.util.TableTools.intCol;
+import static io.deephaven.engine.util.TableTools.longCol;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -66,6 +69,27 @@ public class JoinDataIndexLivenessTest extends RefreshingTableTestCase {
         assertFalse(leftIndex.tableIsCached());
         TstUtils.assertTableEquals(TableTools.newTable(intCol("Key", 0, 1, 0, 1), intCol("Stamp", 1, 1, 3, 3),
                 intCol("R", 10, 11, 12, 11)), joined);
+    }
+
+    /**
+     * A natural join that fails after selecting its data index releases the index, so the index is destroyed when its
+     * other owner releases it.
+     */
+    @Test
+    public void testFailedNaturalJoinReleasesIndex() {
+        final QueryTable left = TstUtils.testRefreshingTable(i(0, 1).toTracking(),
+                intCol("Key", 0, 1), intCol("L", 0, 1));
+        final QueryTable right = TstUtils.testRefreshingTable(i(0, 1).toTracking(),
+                longCol("Key", 0, 1), intCol("R", 10, 11));
+        final LivenessScope indexScope = new LivenessScope();
+        final DataIndex leftIndex = createIndexInScope(left, indexScope);
+
+        assertThrows(MismatchedJoinKeyException.class, () -> NaturalJoinHelper.naturalJoin(left, right,
+                MatchPairFactory.getExpressions("Key"), MatchPairFactory.getExpressions("R"),
+                NaturalJoinType.ERROR_ON_DUPLICATE, new JoinControl()));
+
+        indexScope.release();
+        assertFalse(leftIndex.tableIsCached());
     }
 
     private static DataIndex createIndexInScope(final QueryTable source, final LivenessScope scope) {

@@ -43,7 +43,7 @@ class BucketingContext implements SafeCloseable {
     /**
      * Keeps the data indexes this context uses live until it is closed, once the join's initialization is complete.
      */
-    private final LivenessScope dataIndexOwner = new LivenessScope();
+    private final LivenessScope dataIndexOwner;
 
     final Table leftDataIndexTable;
     final ColumnSource<?>[] leftDataIndexSources;
@@ -63,7 +63,11 @@ class BucketingContext implements SafeCloseable {
     final ChunkType uniqueChunkType;
     final int uniqueOffset;
 
-    BucketingContext(
+    /**
+     * Make a BucketingContext, which the caller must {@link #close()}. If making it fails, the data indexes it selected
+     * are released.
+     */
+    static BucketingContext open(
             @NotNull final String listenerPrefix,
             @NotNull final QueryTable leftTable,
             @NotNull final QueryTable rightTable,
@@ -72,6 +76,27 @@ class BucketingContext implements SafeCloseable {
             @NotNull final JoinControl control,
             final boolean uniqueRightValues,
             final boolean useDataIndexes) {
+        final LivenessScope dataIndexOwner = new LivenessScope();
+        try {
+            return new BucketingContext(dataIndexOwner, listenerPrefix, leftTable, rightTable, columnsToMatch,
+                    columnsToAdd, control, uniqueRightValues, useDataIndexes);
+        } catch (final RuntimeException | Error failure) {
+            dataIndexOwner.release();
+            throw failure;
+        }
+    }
+
+    private BucketingContext(
+            @NotNull final LivenessScope dataIndexOwner,
+            @NotNull final String listenerPrefix,
+            @NotNull final QueryTable leftTable,
+            @NotNull final QueryTable rightTable,
+            @NotNull final MatchPair[] columnsToMatch,
+            @NotNull final MatchPair[] columnsToAdd,
+            @NotNull final JoinControl control,
+            final boolean uniqueRightValues,
+            final boolean useDataIndexes) {
+        this.dataIndexOwner = dataIndexOwner;
 
         final Set<String> leftColumnNames = leftTable.getDefinition().getColumnNameSet();
         final List<String> conflicts = Arrays.stream(columnsToAdd)
