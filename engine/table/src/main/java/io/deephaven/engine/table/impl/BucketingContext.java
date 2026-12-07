@@ -6,6 +6,7 @@ package io.deephaven.engine.table.impl;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.chunk.attributes.Values;
 import io.deephaven.engine.exceptions.MismatchedJoinKeyException;
+import io.deephaven.engine.liveness.LivenessScope;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.table.DataIndex;
 import io.deephaven.engine.table.Table;
@@ -38,6 +39,11 @@ class BucketingContext implements SafeCloseable {
     final ColumnSource<?>[] originalRightSources;
 
     final int keyColumnCount;
+
+    /**
+     * Keeps the data indexes this context uses live until it is closed, once the join's initialization is complete.
+     */
+    private final LivenessScope dataIndexOwner = new LivenessScope();
 
     final Table leftDataIndexTable;
     final ColumnSource<?>[] leftDataIndexSources;
@@ -90,7 +96,8 @@ class BucketingContext implements SafeCloseable {
 
         keyColumnCount = leftSources.length;
 
-        final DataIndex leftDataIndex = useDataIndexes ? control.dataIndexToUse(leftTable, originalLeftSources) : null;
+        final DataIndex leftDataIndex =
+                useDataIndexes ? control.dataIndexToUse(leftTable, originalLeftSources, dataIndexOwner) : null;
         leftDataIndexTable = leftDataIndex == null ? null : leftDataIndex.table();
         final DataIndex rightDataIndex;
 
@@ -99,7 +106,8 @@ class BucketingContext implements SafeCloseable {
             rightDataIndexTable = null;
             buildParameters = control.buildParametersForUniqueRights(leftTable, leftDataIndexTable, rightTable);
         } else {
-            rightDataIndex = useDataIndexes ? control.dataIndexToUse(rightTable, originalRightSources) : null;
+            rightDataIndex =
+                    useDataIndexes ? control.dataIndexToUse(rightTable, originalRightSources, dataIndexOwner) : null;
             rightDataIndexTable = rightDataIndex == null ? null : rightDataIndex.table();
             buildParameters = control.buildParameters(leftTable, leftDataIndexTable, rightTable, rightDataIndexTable);
         }
@@ -277,7 +285,8 @@ class BucketingContext implements SafeCloseable {
 
     @Override
     public void close() {
-        // The sources and data index tables gathered here are owned by their tables; there is nothing to release.
+        // The sources gathered here are owned by their tables; only the data indexes are held by this context.
+        dataIndexOwner.release();
     }
 
     int uniqueValuesRange() {
