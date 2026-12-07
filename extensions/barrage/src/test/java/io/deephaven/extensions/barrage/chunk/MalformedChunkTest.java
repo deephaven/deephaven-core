@@ -4,6 +4,7 @@
 package io.deephaven.extensions.barrage.chunk;
 
 import com.google.common.io.LittleEndianDataInputStream;
+import io.deephaven.chunk.ChunkType;
 import io.deephaven.chunk.WritableChunk;
 import io.deephaven.chunk.WritableIntChunk;
 import io.deephaven.chunk.WritableObjectChunk;
@@ -254,4 +255,75 @@ public class MalformedChunkTest {
     }
 
     // endregion WIRE-2
+
+    // region WIRE-5: run ends must cover every row exactly once
+
+    private static final RunEndEncodedChunkReader INT_RUNS = new RunEndEncodedChunkReader(
+            new IntChunkReader(OPTIONS), new IntChunkReader(OPTIONS), ChunkType.Int);
+
+    /** Reads a run-end-encoded int column of {@code numRows} rows with Int32 run ends. */
+    private static WritableChunk<Values> readIntRuns(final int numRows, final int[] runEnds, final int[] values)
+            throws IOException {
+        final int[] body = new int[runEnds.length + values.length];
+        System.arraycopy(runEnds, 0, body, 0, runEnds.length);
+        System.arraycopy(values, 0, body, runEnds.length, values.length);
+        return read(INT_RUNS, List.of(node(numRows), node(runEnds.length), node(values.length)),
+                new long[] {0, runEnds.length * 4L, 0, values.length * 4L}, intsOf(body), null, 0, 0);
+    }
+
+    @Test
+    public void runEndEncodedReaderExpandsValidRuns() throws IOException {
+        try (final WritableChunk<Values> chunk = readIntRuns(5, new int[] {2, 5}, new int[] {10, 20})) {
+            assertThat(chunk.size()).isEqualTo(5);
+            for (int ii = 0; ii < 5; ++ii) {
+                assertThat(chunk.asIntChunk().get(ii)).as("row " + ii).isEqualTo(ii < 2 ? 10 : 20);
+            }
+        }
+    }
+
+    @Test
+    public void runEndEncodedReaderRejectsRunsThatStopShort() {
+        // the runs end at row 3 of 5, which would leave rows 3 and 4 unwritten
+        assertThatThrownBy(() -> readIntRuns(5, new int[] {2, 3}, new int[] {10, 20}))
+                .isInstanceOf(InvalidWireDataException.class)
+                .hasMessageContaining("runs end at row 3, but the column has 5 rows");
+    }
+
+    @Test
+    public void runEndEncodedReaderRejectsRunEndsThatDoNotIncrease() {
+        assertThatThrownBy(() -> readIntRuns(5, new int[] {3, 2, 5}, new int[] {10, 20, 30}))
+                .isInstanceOf(InvalidWireDataException.class)
+                .hasMessageContaining("does not follow the previous run end 3");
+        assertThatThrownBy(() -> readIntRuns(5, new int[] {0, 5}, new int[] {10, 20}))
+                .isInstanceOf(InvalidWireDataException.class);
+        // a null run end is the int null sentinel, which is negative
+        assertThatThrownBy(() -> readIntRuns(5, new int[] {NULL_INT, 5}, new int[] {10, 20}))
+                .isInstanceOf(InvalidWireDataException.class);
+    }
+
+    @Test
+    public void runEndEncodedReaderRejectsRunEndsThatDoNotMatchTheValues() {
+        assertThatThrownBy(() -> readIntRuns(5, new int[] {2, 5}, new int[] {10}))
+                .isInstanceOf(InvalidWireDataException.class)
+                .hasMessageContaining("2 run ends but 1 run values");
+    }
+
+    @Test
+    public void runEndEncodedReaderChecksLongRunEndsBeforeNarrowingThem() {
+        // 2^32 + 5 narrows to 5, which would match the row count
+        final RunEndEncodedChunkReader longRuns = new RunEndEncodedChunkReader(
+                new LongChunkReader(OPTIONS), new IntChunkReader(OPTIONS), ChunkType.Int);
+        final byte[] body = new byte[12];
+        final long runEnd = (1L << 32) + 5;
+        for (int bb = 0; bb < Long.BYTES; ++bb) {
+            body[bb] = (byte) (runEnd >>> (8 * bb));
+        }
+        body[8] = 10;
+        assertThatThrownBy(() -> read(longRuns, List.of(node(5), node(1), node(1)), new long[] {0, 8, 0, 4},
+                new LittleEndianDataInputStream(new ByteArrayInputStream(body)), null, 0, 0))
+                .isInstanceOf(InvalidWireDataException.class)
+                .hasMessageContaining("runs end at row 4294967301");
+    }
+
+    // endregion WIRE-5
 }

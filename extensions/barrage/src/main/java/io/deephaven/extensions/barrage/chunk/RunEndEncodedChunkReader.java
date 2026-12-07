@@ -56,32 +56,24 @@ public class RunEndEncodedChunkReader extends BaseChunkReader<WritableChunk<Valu
         // Consume the parent REE field node (logical length numRows, null_count 0).
         final ChunkWriter.FieldNodeInfo nodeInfo = fieldNodeIter.next();
         // REE parent has ZERO buffers — do NOT consume any entries from bufferInfoIter here.
-
         final int numRows = nodeInfo.numElements;
-        final WritableChunk<Values> chunk = BaseChunkReader.castOrCreateChunk(
-                outChunk,
-                outOffset,
-                numRows,
-                totalRows,
-                valuesChunkType::makeWritableChunk,
-                c -> c);
 
-        if (numRows == 0) {
-            // Still drain the children to keep the field-node and buffer iterators aligned.
-            try (final WritableChunk<Values> ignored =
-                    runEndsReader.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0);
-                    final WritableChunk<Values> ignored2 =
-                            valuesReader.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0)) {
-                return chunk;
-            }
-        }
-
-        // Read the run_ends (numRuns entries, cumulative end indices) and values (numRuns entries, one per run).
+        // Read the run_ends (numRuns entries, cumulative end indices) and values (numRuns entries, one per run). The
+        // parent has no buffers to bound numRows, so the children are read and checked before numRows sizes anything.
         try (final WritableChunk<Values> rawRunEnds =
                 runEndsReader.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0);
                 final WritableChunk<Values> runValues =
                         valuesReader.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0)) {
+            if (numRows == 0) {
+                return BaseChunkReader.castOrCreateChunk(
+                        outChunk, outOffset, 0, totalRows, valuesChunkType::makeWritableChunk, c -> c);
+            }
 
+            // every row must fall in exactly one run before the kernel fills the chunk by run
+            WireValidation.checkRunEnds(rawRunEnds, runValues.size(), numRows);
+
+            final WritableChunk<Values> chunk = BaseChunkReader.castOrCreateChunk(
+                    outChunk, outOffset, numRows, totalRows, valuesChunkType::makeWritableChunk, c -> c);
             final BarrageRunKernel kernel = BarrageRunKernel.makeBarrageRunKernel(valuesChunkType);
             final IntChunk<Values> intRunEnds = maybeCastToInt(rawRunEnds);
             try {
@@ -92,9 +84,8 @@ public class RunEndEncodedChunkReader extends BaseChunkReader<WritableChunk<Valu
                     ((WritableIntChunk<Values>) intRunEnds).close();
                 }
             }
+            return chunk;
         }
-
-        return chunk;
     }
 
     /**
@@ -107,7 +98,7 @@ public class RunEndEncodedChunkReader extends BaseChunkReader<WritableChunk<Valu
             // No need to allocate a new chunk.
             return runEnds.asWritableIntChunk();
         }
-        // Not worried about overflow. These are chunk offsets, never > Integer.MAX_VALUE
+        // WireValidation#checkRunEnds has bounded every run end by the row count, so none overflows an int
         final WritableIntChunk<Values> dst = WritableIntChunk.makeWritableChunk(runEnds.size());
         ToIntegerCast.castInto(runEnds, dst);
         return dst;

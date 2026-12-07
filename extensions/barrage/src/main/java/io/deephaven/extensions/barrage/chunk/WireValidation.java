@@ -3,6 +3,11 @@
 //
 package io.deephaven.extensions.barrage.chunk;
 
+import io.deephaven.chunk.Chunk;
+import io.deephaven.chunk.IntChunk;
+import io.deephaven.chunk.LongChunk;
+import io.deephaven.chunk.ShortChunk;
+
 /**
  * Checks the counts, lengths and offsets that an Arrow or Barrage message declares, before a reader allocates or copies
  * anything sized by them. Every check throws {@link InvalidWireDataException}.
@@ -30,6 +35,67 @@ public final class WireValidation {
             throw new InvalidWireDataException("field node declares an invalid null count of " + nullCount);
         }
         return (int) length;
+    }
+
+    /**
+     * Checks a run-end-encoded column's run ends, so that the runs cover every row exactly once: there must be one run
+     * end per run value, each run end must be greater than the one before it (and the first greater than zero), and the
+     * last must equal the row count. A null run end fails the check, since every null sentinel is negative.
+     *
+     * @param runEnds the run ends as read from the wire: a {@code Short}, {@code Int} or {@code Long} chunk, checked
+     *        before any narrowing cast
+     * @param numRunValues the number of run values
+     * @param numRows the row count the run-end-encoded field node declares
+     */
+    public static void checkRunEnds(final Chunk<?> runEnds, final int numRunValues, final int numRows) {
+        if (runEnds.size() != numRunValues) {
+            throw new InvalidWireDataException("run-end-encoded column has " + runEnds.size() + " run ends but "
+                    + numRunValues + " run values");
+        }
+        // dispatch on the chunk type once, outside the per-run loop
+        final int size = runEnds.size();
+        long previous = 0;
+        switch (runEnds.getChunkType()) {
+            case Short: {
+                final ShortChunk<?> typed = runEnds.asShortChunk();
+                for (int ii = 0; ii < size; ++ii) {
+                    previous = checkRunEnd(typed.get(ii), previous, ii);
+                }
+                break;
+            }
+            case Int: {
+                final IntChunk<?> typed = runEnds.asIntChunk();
+                for (int ii = 0; ii < size; ++ii) {
+                    previous = checkRunEnd(typed.get(ii), previous, ii);
+                }
+                break;
+            }
+            case Long: {
+                final LongChunk<?> typed = runEnds.asLongChunk();
+                for (int ii = 0; ii < size; ++ii) {
+                    previous = checkRunEnd(typed.get(ii), previous, ii);
+                }
+                break;
+            }
+            default:
+                throw new InvalidWireDataException(
+                        "run ends must be 16, 32 or 64 bit integers, not " + runEnds.getChunkType());
+        }
+        if (previous != numRows) {
+            throw new InvalidWireDataException("run-end-encoded column's runs end at row " + previous + ", but the "
+                    + "column has " + numRows + " rows");
+        }
+    }
+
+    /**
+     * Checks that a run end follows the run end before it, and returns the run end.
+     */
+    private static long checkRunEnd(final long runEnd, final long previous, final int run) {
+        if (runEnd <= previous) {
+            throw new InvalidWireDataException("run-end-encoded column has run end " + runEnd + " at run " + run
+                    + ", which does not follow the previous run end " + previous);
+        }
+        return runEnd;
     }
 
     /**
