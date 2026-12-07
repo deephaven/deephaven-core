@@ -2,7 +2,7 @@
 title: UnboundResolver
 ---
 
-The `UnboundResolver` class is a [`ResolverProvider`](/core/javadoc/io/deephaven/iceberg/util/ResolverProvider.html) passed as the `resolver` of [`LoadTableOptions`](./load-table-options.md). Use it when the Deephaven table definition to load is known in advance and an explicit mapping from Deephaven columns to Iceberg fields can be provided.
+The `UnboundResolver` class is a [`ResolverProvider`](/core/javadoc/io/deephaven/iceberg/util/ResolverProvider.html) passed as the `resolver` of [`LoadTableOptions`](./load-table-options.md). Use it when you know the Deephaven table definition to load in advance and can provide an explicit mapping from Deephaven columns to Iceberg fields.
 
 ## Constructors
 

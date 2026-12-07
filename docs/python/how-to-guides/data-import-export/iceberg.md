@@ -23,7 +23,7 @@ Deephaven's Iceberg integration works with many types of catalogs, including:
 - BigQuery
 
 > [!NOTE]
-> Deephaven does not include the Iceberg catalog modules for Hive, Nessie, and BigQuery catalogs. To use one of them, add its module (`iceberg-hive-metastore`, `iceberg-nessie`, or `iceberg-bigquery`) and the libraries that module requires to the server classpath. A JDBC catalog requires a JDBC driver for its database on the server classpath. See [Install and use Java packages](../install-and-use-java-packages.md).
+> Deephaven does not include the Iceberg catalog modules for Hive, Nessie, or BigQuery catalogs. To use one of them, add its module (`iceberg-hive-metastore`, `iceberg-nessie`, or `iceberg-bigquery`) and the libraries that module requires to the server classpath. A JDBC catalog requires a JDBC driver for its database on the server classpath. See [Install and use Java packages](../install-and-use-java-packages.md).
 
 ## Deephaven's Iceberg module
 

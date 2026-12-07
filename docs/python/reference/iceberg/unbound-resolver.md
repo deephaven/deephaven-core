@@ -2,7 +2,7 @@
 title: UnboundResolver
 ---
 
-The `UnboundResolver` class provides options for explicitly mapping Deephaven columns to Iceberg fields when loading an Iceberg table. Use this class when the desired Deephaven table definition is known and the mapping of columns to Iceberg fields should be explicit. Mappings by field ID stay valid when the Iceberg schema changes over time (schema evolution). Pass an `UnboundResolver` to the `resolver` parameter of [`IcebergCatalogAdapter.load_table`](./iceberg-catalog-adapter.md#methods).
+The `UnboundResolver` class provides options for explicitly mapping Deephaven columns to Iceberg fields when loading an Iceberg table. Use this class when you know the Deephaven table definition you want and can map its columns to Iceberg fields explicitly. Mappings by field ID stay valid when the Iceberg schema changes over time (schema evolution). Pass an `UnboundResolver` to the `resolver` parameter of [`IcebergCatalogAdapter.load_table`](./iceberg-catalog-adapter.md#methods).
 
 ## Syntax
 
