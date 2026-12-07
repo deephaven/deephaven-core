@@ -61,7 +61,8 @@ public class MapChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, Va
         final WritableObjectChunk<T, Values> chunk = BaseChunkReader.castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, nodeInfo.numElements),
+                nodeInfo.numElements,
+                totalRows,
                 WritableObjectChunk::makeWritableChunk,
                 WritableChunk::asWritableObjectChunk);
 

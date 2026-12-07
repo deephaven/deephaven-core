@@ -62,7 +62,8 @@ public class LongChunkReader extends BaseChunkReader<WritableLongChunk<Values>> 
         final WritableLongChunk<Values> chunk = castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, nodeInfo.numElements),
+                nodeInfo.numElements,
+                totalRows,
                 WritableLongChunk::makeWritableChunk,
                 WritableChunk::asWritableLongChunk);
 

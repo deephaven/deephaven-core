@@ -63,7 +63,8 @@ public class FloatChunkReader extends BaseChunkReader<WritableFloatChunk<Values>
         final WritableFloatChunk<Values> chunk = castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, nodeInfo.numElements),
+                nodeInfo.numElements,
+                totalRows,
                 WritableFloatChunk::makeWritableChunk,
                 WritableChunk::asWritableFloatChunk);
 

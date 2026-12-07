@@ -5,6 +5,8 @@ package io.deephaven.extensions.barrage.chunk;
 
 import com.google.common.io.LittleEndianDataInputStream;
 import io.deephaven.chunk.WritableChunk;
+import io.deephaven.chunk.WritableIntChunk;
+import io.deephaven.chunk.WritableObjectChunk;
 import io.deephaven.chunk.attributes.Values;
 import io.deephaven.extensions.barrage.BarrageOptions;
 import io.deephaven.extensions.barrage.BarrageSubscriptionOptions;
@@ -18,6 +20,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
 import java.util.stream.LongStream;
+
+import static io.deephaven.util.QueryConstants.NULL_INT;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -150,4 +154,104 @@ public class MalformedChunkTest {
     }
 
     // endregion WIRE-1
+
+    // region WIRE-2: rows the wire data does not cover must not expose a pooled chunk's earlier contents
+
+    private static DataInput intsOf(final int... values) {
+        final byte[] bytes = new byte[values.length * Integer.BYTES];
+        for (int ii = 0; ii < values.length; ++ii) {
+            for (int bb = 0; bb < Integer.BYTES; ++bb) {
+                bytes[ii * Integer.BYTES + bb] = (byte) (values[ii] >>> (8 * bb));
+            }
+        }
+        return new LittleEndianDataInputStream(new ByteArrayInputStream(bytes));
+    }
+
+    /** Returns a chunk of {@code size} to the pool with every row set to {@code value}. */
+    private static void poisonPool(final int size, final int value) {
+        try (final WritableIntChunk<Values> dirty = WritableIntChunk.makeWritableChunk(size)) {
+            dirty.fillWithValue(0, size, value);
+        }
+    }
+
+    @Test
+    public void rowsPastTheWireDataAreNullInANewChunk() throws IOException {
+        poisonPool(8, 42);
+        try (final WritableIntChunk<Values> chunk = read(new IntChunkReader(OPTIONS), List.of(node(2)),
+                new long[] {0, 8}, intsOf(1, 2), null, 0, 8)) {
+            assertThat(chunk.size()).isEqualTo(8);
+            assertThat(chunk.get(0)).isEqualTo(1);
+            assertThat(chunk.get(1)).isEqualTo(2);
+            for (int ii = 2; ii < 8; ++ii) {
+                assertThat(chunk.get(ii)).as("row " + ii).isEqualTo(NULL_INT);
+            }
+        }
+    }
+
+    @Test
+    public void rowsOfAnEmptyColumnAreNullInTheCallersChunk() throws IOException {
+        // the writer sends an empty column for a column the view leaves out; the reader appends the batch's rows
+        try (final WritableIntChunk<Values> out = WritableIntChunk.makeWritableChunk(10)) {
+            out.fillWithValue(0, 10, 42);
+            out.setSize(3);
+            read(new IntChunkReader(OPTIONS), List.of(node(0)), new long[] {0, 0}, bodyOf(0), out, 3, 4);
+            assertThat(out.size()).isEqualTo(7);
+            for (int ii = 0; ii < 3; ++ii) {
+                assertThat(out.get(ii)).as("row " + ii).isEqualTo(42);
+            }
+            for (int ii = 3; ii < 7; ++ii) {
+                assertThat(out.get(ii)).as("row " + ii).isEqualTo(NULL_INT);
+            }
+        }
+    }
+
+    @Test
+    public void rowsPastTheWireDataAreNullForObjectColumns() throws IOException {
+        final VarBinaryChunkReader<String> strings = new VarBinaryChunkReader<>(
+                (buf, offset, length) -> new String(buf, offset, length, StandardCharsets.UTF_8));
+        try (final WritableObjectChunk<String, Values> out = WritableObjectChunk.makeWritableChunk(4)) {
+            out.fillWithValue(0, 4, "stale");
+            out.setSize(0);
+            read(strings, List.of(node(0)), new long[] {0, 0, 0}, bodyOf(0), out, 0, 4);
+            for (int ii = 0; ii < 4; ++ii) {
+                assertThat(out.get(ii)).as("row " + ii).isNull();
+            }
+        }
+
+        final ListChunkReader<int[]> lists = new ListChunkReader<>(ListChunkReader.Mode.VARIABLE, 0,
+                IntArrayExpansionKernel.INSTANCE, new IntChunkReader(OPTIONS));
+        try (final WritableObjectChunk<int[], Values> out = WritableObjectChunk.makeWritableChunk(4)) {
+            out.fillWithValue(0, 4, new int[] {42});
+            out.setSize(0);
+            read(lists, List.of(node(0), node(0)), new long[] {0, 0, 0, 0}, bodyOf(0), out, 0, 4);
+            for (int ii = 0; ii < 4; ++ii) {
+                assertThat(out.get(ii)).as("row " + ii).isNull();
+            }
+        }
+    }
+
+    @Test
+    public void readersRejectMoreElementsThanTheMessageHasRows() {
+        assertThatThrownBy(() -> read(new IntChunkReader(OPTIONS), List.of(node(4)), new long[] {0, 16},
+                intsOf(1, 2, 3, 4), null, 0, 2))
+                .isInstanceOf(InvalidWireDataException.class)
+                .hasMessageContaining("carries 4 elements, but the message has 2 rows");
+    }
+
+    @Test
+    public void nullReaderWritesAtTheCallersOffset() throws IOException {
+        try (final WritableIntChunk<Values> out = WritableIntChunk.makeWritableChunk(10)) {
+            out.fillWithValue(0, 10, 42);
+            out.setSize(3);
+            read(new NullChunkReader<>(int.class), List.of(node(2)), new long[0], bodyOf(0), out, 3, 2);
+            assertThat(out.size()).isEqualTo(5);
+            for (int ii = 0; ii < 3; ++ii) {
+                assertThat(out.get(ii)).as("row " + ii).isEqualTo(42);
+            }
+            assertThat(out.get(3)).isEqualTo(NULL_INT);
+            assertThat(out.get(4)).isEqualTo(NULL_INT);
+        }
+    }
+
+    // endregion WIRE-2
 }

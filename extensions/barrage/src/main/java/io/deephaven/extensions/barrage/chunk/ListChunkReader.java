@@ -67,6 +67,7 @@ public class ListChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, V
                 return BaseChunkReader.castOrCreateChunk(
                         outChunk,
                         outOffset,
+                        0,
                         totalRows,
                         WritableObjectChunk::makeWritableChunk,
                         WritableChunk::asWritableObjectChunk);

@@ -52,7 +52,8 @@ public class VarBinaryChunkReader<T> extends BaseChunkReader<WritableObjectChunk
         final WritableObjectChunk<T, Values> chunk = castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, nodeInfo.numElements),
+                nodeInfo.numElements,
+                totalRows,
                 WritableObjectChunk::makeWritableChunk,
                 WritableChunk::asWritableObjectChunk);
 

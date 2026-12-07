@@ -79,6 +79,41 @@ public abstract class BaseChunkReader<READ_CHUNK_TYPE extends WritableChunk<Valu
         return chunkFactory.apply(numRows);
     }
 
+    /**
+     * Returns the chunk to read {@code numElements} wire elements into, starting at {@code outOffset}: {@code outChunk}
+     * if the caller supplied one, and otherwise a new chunk. The chunk holds at least
+     * {@code max(numElements, totalRows)} rows from {@code outOffset}. The rows from {@code numElements} up to
+     * {@code totalRows}, which no wire data covers, are filled with nulls, so that a pooled chunk never exposes its
+     * earlier contents.
+     *
+     * @param outChunk the caller's chunk, or {@code null} to create one
+     * @param outOffset the position in the chunk of the first element
+     * @param numElements the elements the wire data carries
+     * @param totalRows the rows the caller expects, or 0 if the caller expects as many as the wire data carries
+     * @param chunkFactory creates a chunk of a given size
+     * @param castFunction casts the caller's chunk to the result type
+     * @return the chunk to read into
+     * @throws InvalidWireDataException if the wire data carries more elements than the caller expects
+     */
+    public static <ATTR extends Any, T extends WritableChunk<ATTR>> T castOrCreateChunk(
+            final WritableChunk<ATTR> outChunk,
+            final int outOffset,
+            final int numElements,
+            final int totalRows,
+            final IntFunction<T> chunkFactory,
+            final Function<WritableChunk<ATTR>, T> castFunction) {
+        if (totalRows > 0 && numElements > totalRows) {
+            throw new InvalidWireDataException("column carries " + numElements + " elements, but the message has "
+                    + totalRows + " rows");
+        }
+        final T chunk = castOrCreateChunk(outChunk, outOffset, Math.max(numElements, totalRows), chunkFactory,
+                castFunction);
+        if (totalRows > numElements) {
+            chunk.fillWithNullValue(outOffset + numElements, totalRows - numElements);
+        }
+        return chunk;
+    }
+
     public static ChunkType getChunkTypeFor(final Class<?> dest) {
         if (dest == boolean.class || dest == Boolean.class) {
             // Note: Internally booleans are passed around as bytes, but the wire format is packed bits.

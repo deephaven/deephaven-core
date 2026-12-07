@@ -63,7 +63,8 @@ public class DoubleChunkReader extends BaseChunkReader<WritableDoubleChunk<Value
         final WritableDoubleChunk<Values> chunk = castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, nodeInfo.numElements),
+                nodeInfo.numElements,
+                totalRows,
                 WritableDoubleChunk::makeWritableChunk,
                 WritableChunk::asWritableDoubleChunk);
 

@@ -59,7 +59,10 @@ public class RunEndEncodedChunkReader extends BaseChunkReader<WritableChunk<Valu
 
         final int numRows = nodeInfo.numElements;
         final WritableChunk<Values> chunk = BaseChunkReader.castOrCreateChunk(
-                outChunk, outOffset, Math.max(totalRows, numRows),
+                outChunk,
+                outOffset,
+                numRows,
+                totalRows,
                 valuesChunkType::makeWritableChunk,
                 c -> c);
 

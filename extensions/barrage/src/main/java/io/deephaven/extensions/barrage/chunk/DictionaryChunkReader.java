@@ -70,7 +70,10 @@ public class DictionaryChunkReader extends BaseChunkReader<WritableChunk<Values>
 
             final int numRows = rawIndices.size();
             final WritableChunk<Values> out = BaseChunkReader.castOrCreateChunk(
-                    outChunk, outOffset, Math.max(totalRows, numRows),
+                    outChunk,
+                    outOffset,
+                    numRows,
+                    totalRows,
                     valuesChunkType::makeWritableChunk,
                     c -> c);
 
@@ -136,7 +139,6 @@ public class DictionaryChunkReader extends BaseChunkReader<WritableChunk<Values>
                     typedOut.set(outOffset + i,
                             idx == QueryConstants.NULL_INT ? QueryConstants.NULL_BYTE : dict.getByte(idx));
                 }
-                typedOut.setSize(outOffset + n);
                 break;
             }
             case Char: {
@@ -146,7 +148,6 @@ public class DictionaryChunkReader extends BaseChunkReader<WritableChunk<Values>
                     typedOut.set(outOffset + i,
                             idx == QueryConstants.NULL_INT ? QueryConstants.NULL_CHAR : dict.getChar(idx));
                 }
-                typedOut.setSize(outOffset + n);
                 break;
             }
             case Short: {
@@ -156,7 +157,6 @@ public class DictionaryChunkReader extends BaseChunkReader<WritableChunk<Values>
                     typedOut.set(outOffset + i,
                             idx == QueryConstants.NULL_INT ? QueryConstants.NULL_SHORT : dict.getShort(idx));
                 }
-                typedOut.setSize(outOffset + n);
                 break;
             }
             case Int: {
@@ -166,7 +166,6 @@ public class DictionaryChunkReader extends BaseChunkReader<WritableChunk<Values>
                     typedOut.set(outOffset + i,
                             idx == QueryConstants.NULL_INT ? QueryConstants.NULL_INT : dict.getInt(idx));
                 }
-                typedOut.setSize(outOffset + n);
                 break;
             }
             case Long: {
@@ -176,7 +175,6 @@ public class DictionaryChunkReader extends BaseChunkReader<WritableChunk<Values>
                     typedOut.set(outOffset + i,
                             idx == QueryConstants.NULL_INT ? QueryConstants.NULL_LONG : dict.getLong(idx));
                 }
-                typedOut.setSize(outOffset + n);
                 break;
             }
             case Float: {
@@ -186,7 +184,6 @@ public class DictionaryChunkReader extends BaseChunkReader<WritableChunk<Values>
                     typedOut.set(outOffset + i,
                             idx == QueryConstants.NULL_INT ? QueryConstants.NULL_FLOAT : dict.getFloat(idx));
                 }
-                typedOut.setSize(outOffset + n);
                 break;
             }
             case Double: {
@@ -196,7 +193,6 @@ public class DictionaryChunkReader extends BaseChunkReader<WritableChunk<Values>
                     typedOut.set(outOffset + i,
                             idx == QueryConstants.NULL_INT ? QueryConstants.NULL_DOUBLE : dict.getDouble(idx));
                 }
-                typedOut.setSize(outOffset + n);
                 break;
             }
             case Object: {
@@ -205,7 +201,6 @@ public class DictionaryChunkReader extends BaseChunkReader<WritableChunk<Values>
                     final int idx = indices.get(i);
                     typedOut.set(outOffset + i, idx == QueryConstants.NULL_INT ? null : dict.getObject(idx));
                 }
-                typedOut.setSize(outOffset + n);
                 break;
             }
             default:

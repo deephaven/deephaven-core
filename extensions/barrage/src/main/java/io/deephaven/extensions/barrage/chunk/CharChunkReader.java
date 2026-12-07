@@ -59,7 +59,8 @@ public class CharChunkReader extends BaseChunkReader<WritableCharChunk<Values>> 
         final WritableCharChunk<Values> chunk = castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, nodeInfo.numElements),
+                nodeInfo.numElements,
+                totalRows,
                 WritableCharChunk::makeWritableChunk,
                 WritableChunk::asWritableCharChunk);
 

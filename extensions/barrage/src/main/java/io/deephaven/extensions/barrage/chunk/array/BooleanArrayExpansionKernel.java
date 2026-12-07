@@ -110,7 +110,8 @@ public class BooleanArrayExpansionKernel implements ArrayExpansionKernel<boolean
         final WritableObjectChunk<boolean[], A> result = BaseChunkReader.castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, itemsInBatch),
+                itemsInBatch,
+                totalRows,
                 WritableObjectChunk::makeWritableChunk,
                 WritableChunk::asWritableObjectChunk);
 

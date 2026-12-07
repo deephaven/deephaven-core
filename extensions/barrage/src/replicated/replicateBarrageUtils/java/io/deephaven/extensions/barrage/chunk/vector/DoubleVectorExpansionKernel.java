@@ -111,7 +111,8 @@ public class DoubleVectorExpansionKernel implements VectorExpansionKernel<Double
         final WritableObjectChunk<DoubleVector, A> result = BaseChunkReader.castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, itemsInBatch),
+                itemsInBatch,
+                totalRows,
                 WritableObjectChunk::makeWritableChunk,
                 WritableChunk::asWritableObjectChunk);
 

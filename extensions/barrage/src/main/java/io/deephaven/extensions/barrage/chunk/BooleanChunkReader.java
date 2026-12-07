@@ -50,7 +50,8 @@ public class BooleanChunkReader extends BaseChunkReader<WritableByteChunk<Values
                 final WritableObjectChunk<T, Values> chunk = castOrCreateChunk(
                         outChunk,
                         outOffset,
-                        Math.max(totalRows, inner.size()),
+                        inner.size(),
+                        totalRows,
                         WritableObjectChunk::makeWritableChunk,
                         WritableChunk::asWritableObjectChunk);
 
@@ -87,7 +88,8 @@ public class BooleanChunkReader extends BaseChunkReader<WritableByteChunk<Values
         final WritableByteChunk<Values> chunk = castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, nodeInfo.numElements),
+                nodeInfo.numElements,
+                totalRows,
                 WritableByteChunk::makeWritableChunk,
                 WritableChunk::asWritableByteChunk);
 

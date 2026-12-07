@@ -63,7 +63,8 @@ public class ByteChunkReader extends BaseChunkReader<WritableByteChunk<Values>> 
         final WritableByteChunk<Values> chunk = castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, nodeInfo.numElements),
+                nodeInfo.numElements,
+                totalRows,
                 WritableByteChunk::makeWritableChunk,
                 WritableChunk::asWritableByteChunk);
 

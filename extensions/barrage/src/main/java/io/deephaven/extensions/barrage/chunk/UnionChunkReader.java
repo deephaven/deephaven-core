@@ -77,7 +77,8 @@ public class UnionChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, 
         final WritableObjectChunk<T, Values> result = castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, nodeInfo.numElements),
+                nodeInfo.numElements,
+                totalRows,
                 WritableObjectChunk::makeWritableChunk,
                 WritableChunk::asWritableObjectChunk);
 
@@ -150,7 +151,6 @@ public class UnionChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, 
 
                 result.set(outOffset + ii, chunks[mappedIndex].get(offset));
             }
-            result.setSize(outOffset + columnsOfInterest.size());
 
             return result;
         }

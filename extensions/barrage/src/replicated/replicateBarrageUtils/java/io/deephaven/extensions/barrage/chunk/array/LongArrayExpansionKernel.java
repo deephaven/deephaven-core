@@ -108,7 +108,8 @@ public class LongArrayExpansionKernel implements ArrayExpansionKernel<long[]> {
         final WritableObjectChunk<long[], A> result = BaseChunkReader.castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, itemsInBatch),
+                itemsInBatch,
+                totalRows,
                 WritableObjectChunk::makeWritableChunk,
                 WritableChunk::asWritableObjectChunk);
 

@@ -61,7 +61,8 @@ public class FixedWidthChunkReader<T> extends BaseChunkReader<WritableObjectChun
         final WritableObjectChunk<T, Values> chunk = castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, nodeInfo.numElements),
+                nodeInfo.numElements,
+                totalRows,
                 WritableObjectChunk::makeWritableChunk,
                 WritableChunk::asWritableObjectChunk);
 
