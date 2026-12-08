@@ -23,4 +23,9 @@ public class PoisonedQueryCompiler implements QueryCompiler {
             @NotNull final CompletionStageFuture.Resolver<Class<?>>[] resolvers) {
         fail();
     }
+
+    @Override
+    public boolean canCompile() {
+        return false;
+    }
 }

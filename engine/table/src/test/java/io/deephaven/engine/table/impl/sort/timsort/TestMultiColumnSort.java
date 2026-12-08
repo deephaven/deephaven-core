@@ -15,6 +15,7 @@ import io.deephaven.engine.table.impl.ComparatorSortColumn;
 import io.deephaven.engine.table.impl.QueryTable;
 import io.deephaven.engine.table.impl.SortHelpers;
 import io.deephaven.engine.table.impl.SortingOrder;
+import io.deephaven.engine.table.impl.indexer.DataIndexer;
 import io.deephaven.engine.table.impl.sort.MultiColumnSortKernel;
 import io.deephaven.api.ColumnName;
 import io.deephaven.api.SortColumn;
@@ -507,15 +508,8 @@ public class TestMultiColumnSort {
         final String[] objB = {"b", "a", "c", "a", "b", "c"};
 
         // the first rows arrive under a context with no QueryCompiler, as they would on an update graph thread
-        final ExecutionContext context = ExecutionContext.getContext();
-        final ExecutionContext noCompiler = ExecutionContext.newBuilder()
-                .captureQueryScope()
-                .captureQueryLibrary()
-                .setUpdateGraph(context.getUpdateGraph())
-                .setOperationInitializer(context.getOperationInitializer())
-                .build();
-        final ControlledUpdateGraph updateGraph = context.getUpdateGraph().cast();
-        try (final SafeCloseable ignored = noCompiler.open()) {
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        try (final SafeCloseable ignored = contextWithoutQueryCompiler().open()) {
             updateGraph.runWithinUnitTestCycle(() -> {
                 final RowSet added = RowSetFactory.fromRange(0, intA.length - 1);
                 TstUtils.addToTable(source, added, intCol("IntA", intA), longCol("LongB", longB),
@@ -531,6 +525,64 @@ public class TestMultiColumnSort {
                 intCol("IntA", intA), longCol("LongB", longB), col("ObjB", objB), intCol("Const", constValues))
                 .sort(sortColumns);
         assertTableEquals(expected, sorted);
+    }
+
+    /**
+     * A sort may be constructed and run under a context with no QueryCompiler: a rollup or tree node sort runs during a
+     * hierarchical table snapshot, whose context has none. When no earlier sort compiled the kernel for its shape, it
+     * sorts one column at a time, in the same order as the kernel.
+     */
+    @Test
+    public void testMultiColumnSortWithoutQueryCompiler() {
+        final Table table = makeTable(new Random(8675309), 10000);
+        // a shape that no other test compiles, so the kernel cache cannot already hold it
+        final List<SortColumn> sortColumns = List.of(
+                SortColumn.desc(ColumnName.of("ShortA")),
+                SortColumn.asc(ColumnName.of("CharB")),
+                SortColumn.desc(ColumnName.of("FloatB")));
+
+        final Table sorted;
+        try (final SafeCloseable ignored = contextWithoutQueryCompiler().open()) {
+            sorted = table.sort(sortColumns);
+        }
+
+        // compiles the kernel
+        assertTableEquals(table.sort(sortColumns), sorted);
+    }
+
+    /**
+     * As {@link #testMultiColumnSortWithoutQueryCompiler}, for a sort that can use a data index on its first column,
+     * which sorts the rows of each index group with the kernel for the remaining columns.
+     */
+    @Test
+    public void testIndexedMultiColumnSortWithoutQueryCompiler() {
+        final Table table = makeTable(new Random(5551212), 10000);
+        DataIndexer.getOrCreateDataIndex(table, "IntA");
+        // shapes, with and without the indexed column, that no other test compiles
+        final List<SortColumn> sortColumns = List.of(
+                SortColumn.asc(ColumnName.of("IntA")),
+                SortColumn.desc(ColumnName.of("DoubleB")),
+                SortColumn.asc(ColumnName.of("ByteB")),
+                SortColumn.desc(ColumnName.of("LongA")));
+
+        final Table sorted;
+        try (final SafeCloseable ignored = contextWithoutQueryCompiler().open()) {
+            sorted = table.sort(sortColumns);
+        }
+
+        // compiles the kernels
+        assertTableEquals(table.sort(sortColumns), sorted);
+    }
+
+    /** The current context, without a QueryCompiler. */
+    private static ExecutionContext contextWithoutQueryCompiler() {
+        final ExecutionContext context = ExecutionContext.getContext();
+        return ExecutionContext.newBuilder()
+                .captureQueryScope()
+                .captureQueryLibrary()
+                .setUpdateGraph(context.getUpdateGraph())
+                .setOperationInitializer(context.getOperationInitializer())
+                .build();
     }
 
     /**

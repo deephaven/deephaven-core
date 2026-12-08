@@ -67,4 +67,14 @@ public interface QueryCompiler {
     void compile(
             @NotNull QueryCompilerRequest[] requests,
             @NotNull CompletionStageFuture.Resolver<Class<?>>[] resolvers);
+
+    /**
+     * Whether this compiler can compile at all. Callers with an alternative to generated code check this before they
+     * compile, rather than fail on an ExecutionContext whose QueryCompiler cannot.
+     *
+     * @return false if every {@link #compile} call fails
+     */
+    default boolean canCompile() {
+        return true;
+    }
 }

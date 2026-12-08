@@ -1185,7 +1185,7 @@ public class SortHelpers {
             remainingChunkTypes[ci] = columnSources[indexedColumns + ci].getChunkType();
         }
         final IntFunction<MultiColumnSortKernel<Any>> contextFactory;
-        if (IndirectTimsortKernelFactory.hasKernel(remainingChunkTypes, remainingComparators)) {
+        if (IndirectTimsortKernelFactory.hasKernel(remainingChunkTypes, remainingOrder, remainingComparators)) {
             contextFactory = size -> IndirectTimsortKernelFactory.makeContext(remainingChunkTypes, remainingOrder,
                     remainingComparators, size);
         } else if (remainingColumns == 1) {
@@ -1427,8 +1427,9 @@ public class SortHelpers {
      * Attempt to sort all of the key columns in a single pass with a generated multi-column timsort kernel that
      * compares each column in turn (using each column's comparator, when present, in place of the natural ordering),
      * rather than sorting one column at a time with run finding in between. Returns null only when no kernel is
-     * available for the column types (e.g., a boolean chunk); the caller then falls back to the one-column-at-a-time
-     * path.
+     * available for the column types (e.g., a boolean chunk), or when the kernel for this shape is not compiled yet and
+     * the current ExecutionContext cannot compile it (e.g., a rollup node sort during a hierarchical table snapshot);
+     * the caller then falls back to the one-column-at-a-time path.
      */
     @Nullable
     private static SortMapping tryMultiColumnSortMapping(
@@ -1442,7 +1443,7 @@ public class SortHelpers {
             final WritableLongChunk<RowKeys> rowKeys) {
         final ChunkType[] chunkTypes =
                 Arrays.stream(columnSources).map(ColumnSource::getChunkType).toArray(ChunkType[]::new);
-        if (!IndirectTimsortKernelFactory.hasKernel(chunkTypes, comparators)) {
+        if (!IndirectTimsortKernelFactory.hasKernel(chunkTypes, order, comparators)) {
             return null;
         }
         rowSet.fillRowKeyChunk(rowKeys);
