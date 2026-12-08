@@ -208,6 +208,17 @@ public class TestTimeLiteralReplacedExpression {
     }
 
     @Test
+    public void testOddApostropheInStringLiteralThenTimeLiteral() throws Exception {
+        final TimeLiteralReplacedExpression tlre =
+                TimeLiteralReplacedExpression.convertExpression("S.startsWith(`it's`) && T > '2024-01-02'");
+        assertEquals("S.startsWith(`it's`) && T > _localDate0", tlre.getConvertedFormula());
+
+        final HashMap<String, Class<?>> newVars = new HashMap<>();
+        newVars.put("_localDate0", LocalDate.class);
+        assertEquals(newVars, tlre.getNewVariables());
+    }
+
+    @Test
     public void testBacktickInsideOtherLiteralDoesNotOpenString() throws Exception {
         assertEquals("\"a`b\" + _duration0",
                 TimeLiteralReplacedExpression.convertExpression("\"a`b\" + 'PT1s'").getConvertedFormula());
