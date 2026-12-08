@@ -226,4 +226,35 @@ public class TestTimeLiteralReplacedExpression {
                 TimeLiteralReplacedExpression.convertExpression("c == '`' && T > 'PT1s'").getConvertedFormula());
     }
 
+    @Test
+    public void testEscapedCharLiteralsUnchanged() {
+        final List<String> changed = new ArrayList<>();
+        for (final String expression : new String[] {
+                "c == '\\n'",
+                "c == '\\t'",
+                "c == '\\\\'",
+                "c == '\\''",
+                "c == '\\\"'",
+                "c == '\\u0041'",
+        }) {
+            try {
+                final TimeLiteralReplacedExpression tlre = TimeLiteralReplacedExpression.convertExpression(expression);
+                if (!expression.equals(tlre.getConvertedFormula()) || !tlre.getNewVariables().isEmpty()) {
+                    changed.add(expression + " -> " + tlre.getConvertedFormula());
+                }
+            } catch (Exception e) {
+                changed.add(expression + " -> " + e.getMessage());
+            }
+        }
+        assertEquals("char literals changed by conversion", Collections.emptyList(), changed);
+    }
+
+    @Test
+    public void testEscapedQuoteCharLiteralThenTimeLiteral() throws Exception {
+        assertEquals("c == '\\'' && T > _duration0",
+                TimeLiteralReplacedExpression.convertExpression("c == '\\'' && T > 'PT1s'").getConvertedFormula());
+        assertEquals("c == '\\'' && S == `it's`",
+                TimeLiteralReplacedExpression.convertExpression("c == '\\'' && S == `it's`").getConvertedFormula());
+    }
+
 }

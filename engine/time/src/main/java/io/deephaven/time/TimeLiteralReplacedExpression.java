@@ -80,24 +80,27 @@ public class TimeLiteralReplacedExpression {
         int pos = 0;
         while (pos < len) {
             final char c = expression.charAt(pos);
-            if (c == '`' || c == '"') {
-                final int end = endOfStringLiteral(expression, pos);
-                convertedFormula.append(expression, pos, end);
-                pos = end;
-                continue;
-            }
-            final int close = c == '\'' ? expression.indexOf('\'', pos + 1) : -1;
-            if (close < 0) {
+            if (c != '`' && c != '"' && c != '\'') {
                 convertedFormula.append(c);
                 pos++;
                 continue;
             }
+            final int end = endOfLiteral(expression, pos);
+            if (end < 0) {
+                convertedFormula.append(expression, pos, len);
+                break;
+            }
+            if (c != '\'') {
+                convertedFormula.append(expression, pos, end);
+                pos = end;
+                continue;
+            }
 
-            final String s = expression.substring(pos + 1, close);
-            pos = close + 1;
+            final String s = expression.substring(pos + 1, end - 1);
+            pos = end;
 
-            if (s.length() <= 1) {
-                // leave chars and also bad empty ones alone
+            if (s.length() <= 1 || s.charAt(0) == '\\') {
+                // leave chars, escaped chars, and also bad empty ones alone
                 convertedFormula.append('\'').append(s).append('\'');
             } else if (DateTimeUtils.parseInstantQuiet(s) != null) {
                 convertedFormula.append("_instant").append(dateTimeIndex);
@@ -149,11 +152,11 @@ public class TimeLiteralReplacedExpression {
     }
 
     /**
-     * Returns the index just past the backtick or double-quoted string literal that opens at {@code start}, or the
-     * expression's length if it is unterminated. A backslash escapes the next character, as in
+     * Returns the index just past the backtick, double-quoted, or single-quoted literal that opens at {@code start}, or
+     * -1 if it is unterminated. A backslash escapes the next character, as in
      * {@code QueryLanguageParser.convertBackticks}.
      */
-    private static int endOfStringLiteral(final String expression, final int start) {
+    private static int endOfLiteral(final String expression, final int start) {
         final char quote = expression.charAt(start);
         for (int i = start + 1; i < expression.length(); i++) {
             final char c = expression.charAt(i);
@@ -163,7 +166,7 @@ public class TimeLiteralReplacedExpression {
                 return i + 1;
             }
         }
-        return expression.length();
+        return -1;
     }
 
 }

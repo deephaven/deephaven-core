@@ -2165,6 +2165,21 @@ public class QueryTableSelectUpdateTest {
         assertTableEquals(newTable(stringCol("R", "it's Bob's")), result);
     }
 
+    @Test
+    public void testEscapedCharLiterals() {
+        final Table result = emptyTable(1).update(
+                "N = '\\n'", "T = '\\t'", "B = '\\\\'", "Q = '\\''", "D = '\\\"'", "U = '\\u0041'");
+        assertTableEquals(newTable(
+                charCol("N", '\n'), charCol("T", '\t'), charCol("B", '\\'), charCol("Q", '\''),
+                charCol("D", '"'), charCol("U", 'A')), result);
+    }
+
+    @Test
+    public void testEscapedQuoteCharLiteralThenTimeLiteral() {
+        final Table result = emptyTable(1).update("R = '\\'' == '\\'' && 'PT1s' == 'PT1s'");
+        assertTableEquals(newTable(booleanCol("R", true)), result);
+    }
+
     private static void waitForNextSample(final long sampleTime) throws InterruptedException {
         final int minDuration = RuntimeMemory.getInstance().getCacheIntervalMillis() + 1;
         final long now = System.currentTimeMillis();
