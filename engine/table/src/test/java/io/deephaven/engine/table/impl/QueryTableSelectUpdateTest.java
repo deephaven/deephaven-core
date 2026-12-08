@@ -2189,6 +2189,12 @@ public class QueryTableSelectUpdateTest {
         assertTableEquals(newTable(booleanCol("D", true), booleanCol("B", true), booleanCol("A", true)), result);
     }
 
+    @Test
+    public void testLineCommentToEndOfFormula() {
+        final Table result = emptyTable(1).update("X = 1 // Bob's 'x'", "Y = 'PT1s' == 'PT1s' // it's 'x'");
+        assertTableEquals(newTable(intCol("X", 1), booleanCol("Y", true)), result);
+    }
+
     private static void waitForNextSample(final long sampleTime) throws InterruptedException {
         final int minDuration = RuntimeMemory.getInstance().getCacheIntervalMillis() + 1;
         final long now = System.currentTimeMillis();

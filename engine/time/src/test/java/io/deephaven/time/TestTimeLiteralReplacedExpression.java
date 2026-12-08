@@ -127,7 +127,7 @@ public class TestTimeLiteralReplacedExpression {
     }
 
     @Test
-    public void testConvertExpressionUnknown() throws Exception {
+    public void testConvertExpressionCharLiteral() throws Exception {
         final TimeLiteralReplacedExpression tlre = TimeLiteralReplacedExpression.convertExpression("'g'");
         assertEquals("'g'", tlre.getConvertedFormula());
 
@@ -135,6 +135,14 @@ public class TestTimeLiteralReplacedExpression {
         assertEquals(newVars, tlre.getNewVariables());
 
         assertEquals("", tlre.getInstanceVariablesString());
+    }
+
+    @Test
+    public void testConvertExpressionUnknownThrows() {
+        final Exception e =
+                assertThrows(Exception.class, () -> TimeLiteralReplacedExpression.convertExpression("'gg'"));
+        assertEquals("Cannot parse literal as a datetime, date, time, duration, period, or timezone: gg",
+                e.getMessage());
     }
 
     @Test
@@ -253,34 +261,45 @@ public class TestTimeLiteralReplacedExpression {
     public void testEscapedQuoteCharLiteralThenTimeLiteral() throws Exception {
         assertEquals("c == '\\'' && T > _duration0",
                 TimeLiteralReplacedExpression.convertExpression("c == '\\'' && T > 'PT1s'").getConvertedFormula());
+    }
+
+    @Test
+    public void testEscapedQuoteCharLiteralThenStringLiteral() throws Exception {
         assertEquals("c == '\\'' && S == `it's`",
                 TimeLiteralReplacedExpression.convertExpression("c == '\\'' && S == `it's`").getConvertedFormula());
     }
 
     @Test
-    public void testQuotesInsideCommentsIgnored() throws Exception {
-        final String[][] cases = {
+    public void testQuotesInsideCommentsIgnored() {
+        assertConversions("comments not skipped", new String[][] {
                 {"/* \" */ 'PT1s'", "/* \" */ _duration0"},
                 {"/* ` */ 'PT1s'", "/* ` */ _duration0"},
                 {"/* it's */ 'PT1s'", "/* it's */ _duration0"},
                 {"/* 'PT1s' */ 1", "/* 'PT1s' */ 1"},
+                {"1 // Bob's 'x'", "1 // Bob's 'x'"},
+                {"1 // 'PT1s'", "1 // 'PT1s'"},
+                {"'PT1s' // it's", "_duration0 // it's"},
+        });
+    }
+
+    @Test
+    public void testLineCommentEndsAtLineTerminator() {
+        assertConversions("line comment not ended at its terminator", new String[][] {
                 {"1 // \"\n + 'PT1s'", "1 // \"\n + _duration0"},
                 {"1 // it's\n + 'PT1s'", "1 // it's\n + _duration0"},
                 {"1 // it's\r + 'PT1s'", "1 // it's\r + _duration0"},
                 {"1 // \"\r\n + 'PT1s'", "1 // \"\r\n + _duration0"},
-        };
-        final List<String> wrong = new ArrayList<>();
-        for (final String[] c : cases) {
-            try {
-                final String converted = TimeLiteralReplacedExpression.convertExpression(c[0]).getConvertedFormula();
-                if (!c[1].equals(converted)) {
-                    wrong.add(c[0] + " -> " + converted);
-                }
-            } catch (Exception e) {
-                wrong.add(c[0] + " -> " + e.getMessage());
-            }
-        }
-        assertEquals("comments not skipped", Collections.emptyList(), wrong);
+        });
+    }
+
+    @Test
+    public void testUnterminatedLiteralOrCommentCopiedUnchanged() {
+        assertConversions("unterminated text changed", new String[][] {
+                {"\"abc 'PT1s'", "\"abc 'PT1s'"},
+                {"`abc 'PT1s'", "`abc 'PT1s'"},
+                {"'PT1s' + '", "_duration0 + '"},
+                {"1 /* it's 'PT1s'", "1 /* it's 'PT1s'"},
+        });
     }
 
     @Test
@@ -291,6 +310,26 @@ public class TestTimeLiteralReplacedExpression {
                 TimeLiteralReplacedExpression.convertExpression("\"//\" + 'PT1s'").getConvertedFormula());
         assertEquals("'/' + _duration0",
                 TimeLiteralReplacedExpression.convertExpression("'/' + 'PT1s'").getConvertedFormula());
+    }
+
+    // Converts each case's input and fails listing every mismatch, with line terminators shown as \r and \n.
+    private static void assertConversions(final String message, final String[][] cases) {
+        final List<String> wrong = new ArrayList<>();
+        for (final String[] c : cases) {
+            try {
+                final String converted = TimeLiteralReplacedExpression.convertExpression(c[0]).getConvertedFormula();
+                if (!c[1].equals(converted)) {
+                    wrong.add(visible(c[0]) + " -> " + visible(converted));
+                }
+            } catch (Exception e) {
+                wrong.add(visible(c[0]) + " -> " + visible(e.getMessage()));
+            }
+        }
+        assertEquals(message, Collections.emptyList(), wrong);
+    }
+
+    private static String visible(final String s) {
+        return s.replace("\r", "\\r").replace("\n", "\\n");
     }
 
 }
