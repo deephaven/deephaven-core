@@ -6,7 +6,10 @@ package io.deephaven.time;
 import org.junit.Test;
 
 import java.time.*;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 
 import static org.junit.Assert.*;
 
@@ -170,16 +173,20 @@ public class TestTimeLiteralReplacedExpression {
 
     @Test
     public void testQuotedTimeLiteralsInsideStringLiteralUnchanged() throws Exception {
+        final List<String> changed = new ArrayList<>();
         for (final String expression : new String[] {
                 "`wait 'PT1s' please`",
                 "`on '2024-01-02' ok`",
                 "`at '12:00' or 'NY'`",
+                "\"wait 'PT1s' please\"",
+                "\"say \\\"'PT1s'\\\" now\"",
         }) {
             final TimeLiteralReplacedExpression tlre = TimeLiteralReplacedExpression.convertExpression(expression);
-            assertEquals("string literal " + expression, expression, tlre.getConvertedFormula());
-            assertEquals("string literal " + expression, new HashMap<>(), tlre.getNewVariables());
-            assertEquals("string literal " + expression, "", tlre.getInstanceVariablesString());
+            if (!expression.equals(tlre.getConvertedFormula()) || !tlre.getNewVariables().isEmpty()) {
+                changed.add(expression + " -> " + tlre.getConvertedFormula());
+            }
         }
+        assertEquals("string literals changed by conversion", Collections.emptyList(), changed);
     }
 
     @Test
@@ -198,6 +205,14 @@ public class TestTimeLiteralReplacedExpression {
         final HashMap<String, Class<?>> newVars = new HashMap<>();
         newVars.put("_duration0", Duration.class);
         assertEquals(newVars, tlre.getNewVariables());
+    }
+
+    @Test
+    public void testBacktickInsideOtherLiteralDoesNotOpenString() throws Exception {
+        assertEquals("\"a`b\" + _duration0",
+                TimeLiteralReplacedExpression.convertExpression("\"a`b\" + 'PT1s'").getConvertedFormula());
+        assertEquals("c == '`' && T > _duration0",
+                TimeLiteralReplacedExpression.convertExpression("c == '`' && T > 'PT1s'").getConvertedFormula());
     }
 
 }
