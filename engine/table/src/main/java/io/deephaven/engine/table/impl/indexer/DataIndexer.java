@@ -25,6 +25,7 @@ import org.apache.commons.lang3.mutable.MutableObject;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.lang.ref.WeakReference;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 import java.util.function.Predicate;
@@ -825,6 +826,10 @@ public class DataIndexer implements TrackingRowSet.Indexer {
      * The index does not reference those tables once its table is built, so they can be collected while it is held.
      * This reference is cleared when its cache stops holding it, whether because the index was removed or because its
      * tables were collected.
+     * <p>
+     * Only this reference holds the weak references to the tables, so nothing outside the row set's DataIndexer keeps
+     * it, or the index, reachable. An index whose key column sources reference the indexed table, as a merged table's
+     * do, can then be collected along with that table, and a removed index's weak references are collected with it.
      */
     private static final class TableHeldReference implements SimpleReference<DataIndex> {
 
@@ -832,10 +837,10 @@ public class DataIndexer implements TrackingRowSet.Indexer {
         private final DataIndexCache cache;
 
         /**
-         * Weak references to the tables for which the index was retained, registered to call {@link #tableCollected()}
-         * when they are collected.
+         * Weak references to the tables for which the index was retained, which call {@link #tableCollected()} when
+         * they are collected.
          */
-        private final List<CleanupReference<Table>> tableReferences = new ArrayList<>(1);
+        private final List<TableReference> tableReferences = new ArrayList<>(1);
 
         private volatile DataIndex dataIndex;
 
@@ -860,12 +865,12 @@ public class DataIndexer implements TrackingRowSet.Indexer {
          * @param table The table
          */
         private void holdFor(@NotNull final Table table) {
-            for (final CleanupReference<Table> tableReference : tableReferences) {
+            for (final TableReference tableReference : tableReferences) {
                 if (tableReference.get() == table) {
                     return;
                 }
             }
-            tableReferences.add(CleanupReferenceProcessor.getDefault().registerWeak(table, this::tableCollected));
+            tableReferences.add(new TableReference(table, this));
         }
 
         /**
@@ -884,6 +889,26 @@ public class DataIndexer implements TrackingRowSet.Indexer {
                     cache.dataIndexReference = new WeakSimpleReference<>(localDataIndex);
                 }
             }
+        }
+    }
+
+    /**
+     * A weak reference to a table for which a {@link TableHeldReference} holds its index, enqueued for the default
+     * {@link CleanupReferenceProcessor} when the table is collected. It is reachable only through its holder, so it is
+     * not enqueued once the holder is unreachable.
+     */
+    private static final class TableReference extends WeakReference<Table> implements CleanupReference<Table> {
+
+        private final TableHeldReference holder;
+
+        private TableReference(@NotNull final Table table, @NotNull final TableHeldReference holder) {
+            super(table, CleanupReferenceProcessor.getDefault().getReferenceQueue());
+            this.holder = holder;
+        }
+
+        @Override
+        public void cleanup() {
+            holder.tableCollected();
         }
     }
 }

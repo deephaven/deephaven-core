@@ -324,6 +324,39 @@ public class TestDataIndexer extends RefreshingTableTestCase {
     }
 
     /**
+     * A static index whose key column sources reference the indexed table, as a merged table's do, does not keep that
+     * table reachable.
+     */
+    @Test
+    public void testStaticIndexOfMergedTableIsReclaimed() throws InterruptedException {
+        final List<WeakReference<?>> references = createMergedIndex();
+        collectGarbageUntil(() -> references.stream().allMatch(reference -> reference.get() == null));
+        for (final WeakReference<?> reference : references) {
+            assertNull(reference.get());
+        }
+    }
+
+    /**
+     * Creates, in a scope that is released before returning, a merged table and an index of it on {@code Key}.
+     *
+     * @return Weak references to the merged table and the index
+     */
+    private static List<WeakReference<?>> createMergedIndex() {
+        final LivenessScope mergedScope = new LivenessScope();
+        final List<WeakReference<?>> references;
+        try (final SafeCloseable ignored = LivenessScopeStack.open(mergedScope, false)) {
+            final Table merged = TableTools.merge(
+                    TstUtils.testTable(i(0, 1).toTracking(), intCol("Key", 0, 1)),
+                    TstUtils.testTable(i(0, 1).toTracking(), intCol("Key", 1, 2)));
+            final DataIndex dataIndex = DataIndexer.getOrCreateDataIndex(merged, "Key");
+            assertTrue(dataIndex.tableIsCached());
+            references = List.of(new WeakReference<>(merged), new WeakReference<>(dataIndex));
+        }
+        mergedScope.release();
+        return references;
+    }
+
+    /**
      * Removing an index through a derived table that shares its parent's row set removes it for the parent too.
      */
     @Test
