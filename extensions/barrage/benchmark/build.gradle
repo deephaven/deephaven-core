@@ -66,6 +66,13 @@ def createJmhTask = {
 
 createJmhTask('jmhRunBarrageRoundTrip', 'BarrageMessageRoundTripBenchmark')
 
+// Decoding a multi-batch snapshot through the Java client's reader and the server's DoPut converter, for each kind of
+// column reader: fixed-width, string, list, dictionary-encoded and run-end-encoded.
+createJmhTask('jmhRunBarrageDecode', 'BarrageDecodeBenchmark')
+
+// A check that every arm of the decode benchmark sets up and decodes every row, in about a minute.
+createJmhTask('jmhRunBarrageDecodeSmoke', ['BarrageDecodeBenchmark', '-wi', '0', '-i', '1', '-r', '1'])
+
 // One propagation phase's writes to N subscribers, fanned out over T threads (T=1 is the sequential loop).
 createJmhTask('jmhRunBarrageFanOut', 'BarrageSubscriberFanOutBenchmark')
 
