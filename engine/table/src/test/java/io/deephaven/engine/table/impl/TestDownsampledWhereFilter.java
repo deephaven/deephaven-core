@@ -13,7 +13,10 @@ import org.junit.Rule;
 import io.deephaven.engine.testutil.generator.SortedInstantGenerator;
 import org.junit.Test;
 
+import java.time.Instant;
+import java.util.Arrays;
 import java.util.Random;
+import java.util.stream.IntStream;
 
 import static io.deephaven.engine.testutil.TstUtils.*;
 
@@ -60,5 +63,35 @@ public class TestDownsampledWhereFilter {
         TableTools.showWithRowSet(standardWay);
 
         assertTableEquals(downsampled, standardWay);
+    }
+
+    @Test
+    public void testDownsampledWhereSmallTables() {
+        final Instant start = DateTimeUtils.parseInstant("2024-01-01T00:00:00 NY");
+        final Instant[] timestamps = {
+                start,
+                DateTimeUtils.plus(start, DateTimeUtils.SECOND),
+                DateTimeUtils.plus(start, 45 * DateTimeUtils.SECOND),
+        };
+        for (int size = 0; size <= timestamps.length; ++size) {
+            final Instant[] prefix = Arrays.copyOf(timestamps, size);
+            final int[] ids = IntStream.range(0, size).toArray();
+            final Table table = TableTools.newTable(TableTools.instantCol("Timestamp", prefix),
+                    TableTools.intCol("Id", ids));
+
+            final Table upperLast = table.where(new DownsampledWhereFilter("Timestamp", 30 * DateTimeUtils.SECOND,
+                    DownsampledWhereFilter.SampleOrder.UPPERLAST));
+            assertTableEquals(
+                    table.updateView("TimeBin=upperBin(Timestamp, 30 * SECOND)").lastBy("TimeBin")
+                            .dropColumns("TimeBin"),
+                    upperLast);
+
+            final Table lowerFirst = table.where(new DownsampledWhereFilter("Timestamp", 30 * DateTimeUtils.SECOND,
+                    DownsampledWhereFilter.SampleOrder.LOWERFIRST));
+            assertTableEquals(
+                    table.updateView("TimeBin=lowerBin(Timestamp, 30 * SECOND)").firstBy("TimeBin")
+                            .dropColumns("TimeBin"),
+                    lowerFirst);
+        }
     }
 }
