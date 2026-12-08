@@ -2180,6 +2180,15 @@ public class QueryTableSelectUpdateTest {
         assertTableEquals(newTable(booleanCol("R", true)), result);
     }
 
+    @Test
+    public void testQuotesInsideCommentsBeforeTimeLiteral() {
+        final Table result = emptyTable(1).update(
+                "D = /* \" */ 'PT1s' == 'PT1s'",
+                "B = /* ` */ 'PT1s' == 'PT1s'",
+                "A = /* it's */ 'PT1s' == 'PT1s'");
+        assertTableEquals(newTable(booleanCol("D", true), booleanCol("B", true), booleanCol("A", true)), result);
+    }
+
     private static void waitForNextSample(final long sampleTime) throws InterruptedException {
         final int minDuration = RuntimeMemory.getInstance().getCacheIntervalMillis() + 1;
         final long now = System.currentTimeMillis();

@@ -54,8 +54,8 @@ public class TimeLiteralReplacedExpression {
 
     /**
      * Converts a query expression to a {@link TimeLiteralReplacedExpression}, where the time, period, and datetime
-     * literals are replaced by instance variables. Single-quoted text inside a backtick or double-quoted string literal
-     * is left unchanged.
+     * literals are replaced by instance variables. Single-quoted text inside a backtick or double-quoted string
+     * literal, or inside a comment, is left unchanged.
      *
      * @param expression query expression to convert.
      * @return a {@link TimeLiteralReplacedExpression} where time, period, and datetime literals have been replaced by
@@ -80,6 +80,12 @@ public class TimeLiteralReplacedExpression {
         int pos = 0;
         while (pos < len) {
             final char c = expression.charAt(pos);
+            if (c == '/' && pos + 1 < len && (expression.charAt(pos + 1) == '*' || expression.charAt(pos + 1) == '/')) {
+                final int commentEnd = endOfComment(expression, pos);
+                convertedFormula.append(expression, pos, commentEnd);
+                pos = commentEnd;
+                continue;
+            }
             if (c != '`' && c != '"' && c != '\'') {
                 convertedFormula.append(c);
                 pos++;
@@ -149,6 +155,19 @@ public class TimeLiteralReplacedExpression {
 
         return new TimeLiteralReplacedExpression(
                 convertedFormula.toString(), instanceVariablesString.toString(), newVariables);
+    }
+
+    /**
+     * Returns the index just past the {@code /*} or {@code //} comment that opens at {@code start}, or the expression's
+     * length if it is unterminated. A line comment ends before its newline.
+     */
+    private static int endOfComment(final String expression, final int start) {
+        final boolean block = expression.charAt(start + 1) == '*';
+        final int close = block ? expression.indexOf("*/", start + 2) : expression.indexOf('\n', start + 2);
+        if (close < 0) {
+            return expression.length();
+        }
+        return block ? close + 2 : close;
     }
 
     /**

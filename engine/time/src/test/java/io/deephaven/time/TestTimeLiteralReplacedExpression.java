@@ -257,4 +257,38 @@ public class TestTimeLiteralReplacedExpression {
                 TimeLiteralReplacedExpression.convertExpression("c == '\\'' && S == `it's`").getConvertedFormula());
     }
 
+    @Test
+    public void testQuotesInsideCommentsIgnored() throws Exception {
+        final String[][] cases = {
+                {"/* \" */ 'PT1s'", "/* \" */ _duration0"},
+                {"/* ` */ 'PT1s'", "/* ` */ _duration0"},
+                {"/* it's */ 'PT1s'", "/* it's */ _duration0"},
+                {"/* 'PT1s' */ 1", "/* 'PT1s' */ 1"},
+                {"1 // \"\n + 'PT1s'", "1 // \"\n + _duration0"},
+                {"1 // it's\n + 'PT1s'", "1 // it's\n + _duration0"},
+        };
+        final List<String> wrong = new ArrayList<>();
+        for (final String[] c : cases) {
+            try {
+                final String converted = TimeLiteralReplacedExpression.convertExpression(c[0]).getConvertedFormula();
+                if (!c[1].equals(converted)) {
+                    wrong.add(c[0] + " -> " + converted);
+                }
+            } catch (Exception e) {
+                wrong.add(c[0] + " -> " + e.getMessage());
+            }
+        }
+        assertEquals("comments not skipped", Collections.emptyList(), wrong);
+    }
+
+    @Test
+    public void testCommentMarkersInsideLiteralsAreNotComments() throws Exception {
+        assertEquals("`/*` + _duration0 + `*/`",
+                TimeLiteralReplacedExpression.convertExpression("`/*` + 'PT1s' + `*/`").getConvertedFormula());
+        assertEquals("\"//\" + _duration0",
+                TimeLiteralReplacedExpression.convertExpression("\"//\" + 'PT1s'").getConvertedFormula());
+        assertEquals("'/' + _duration0",
+                TimeLiteralReplacedExpression.convertExpression("'/' + 'PT1s'").getConvertedFormula());
+    }
+
 }
