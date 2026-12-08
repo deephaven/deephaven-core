@@ -8,6 +8,7 @@ import dagger.Provides;
 import dagger.multibindings.ElementsIntoSet;
 import io.deephaven.base.clock.Clock;
 import io.deephaven.chunk.util.pools.MultiChunkPool;
+import io.deephaven.configuration.Configuration;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.table.impl.util.ExecutorJobScheduler;
 import io.deephaven.engine.table.impl.util.ImmediateJobScheduler;
@@ -44,6 +45,21 @@ import java.util.function.Supplier;
  */
 @Module
 public class SchedulerModule {
+
+    /**
+     * Whether each thread of the scheduler's concurrent executor takes chunks from a dedicated {@link MultiChunkPool}.
+     * When {@code false}, those threads take chunks from the pool shared by all threads without a dedicated pool.
+     */
+    private static final boolean CONCURRENT_DEDICATED_CHUNK_POOLS = Configuration.getInstance()
+            .getBooleanWithDefault("scheduler.concurrentDedicatedChunkPools", true);
+
+    /**
+     * Whether the scheduler's serial executor thread takes chunks from a dedicated {@link MultiChunkPool}. When
+     * {@code false}, it takes chunks from the pool shared by all threads without a dedicated pool.
+     */
+    private static final boolean SERIAL_DEDICATED_CHUNK_POOLS = Configuration.getInstance()
+            .getBooleanWithDefault("scheduler.serialDedicatedChunkPools", true);
+
     @Provides
     @ElementsIntoSet
     static Set<ThreadInitializationFactory> primeThreadInitializers() {
@@ -62,7 +78,8 @@ public class SchedulerModule {
             final @Named("scheduler.poolSize") int poolSize,
             final ThreadInitializationFactory initializationFactory) {
         final ThreadFactory concurrentThreadFactory =
-                new ThreadFactory("Scheduler-Concurrent", updateGraph, initializationFactory, true);
+                new ThreadFactory("Scheduler-Concurrent", updateGraph, initializationFactory,
+                        CONCURRENT_DEDICATED_CHUNK_POOLS);
         final ScheduledExecutorService concurrentExecutor =
                 new ScheduledThreadPoolExecutor(poolSize, concurrentThreadFactory) {
                     @Override
@@ -73,7 +90,8 @@ public class SchedulerModule {
                 };
 
         final ThreadFactory serialThreadFactory =
-                new ThreadFactory("Scheduler-Serial", updateGraph, initializationFactory, true);
+                new ThreadFactory("Scheduler-Serial", updateGraph, initializationFactory,
+                        SERIAL_DEDICATED_CHUNK_POOLS);
         final ExecutorService serialExecutor = new ThreadPoolExecutor(1, 1, 0L,
                 TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(), serialThreadFactory) {
 
