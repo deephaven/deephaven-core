@@ -35,7 +35,7 @@ dependencies {
     runtimeOnly 'org.slf4j:slf4j-simple:2.0.9'
     // Align with the Groovy version Deephaven itself uses to avoid a
     // conflicting Groovy runtime on the classpath.
-    implementation "org.apache.groovy:groovy:6.0.1"
+    implementation "org.apache.groovy:groovy:VAR::GROOVY_VERSION"
 }
 ```
 
@@ -94,7 +94,7 @@ Add dependencies to your `pom.xml`:
     <dependency>
         <groupId>org.apache.groovy</groupId>
         <artifactId>groovy</artifactId>
-        <version>6.0.1</version>
+        <version>VAR::GROOVY_VERSION</version>
     </dependency>
 </dependencies>
 ```
