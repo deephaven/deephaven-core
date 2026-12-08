@@ -2,11 +2,10 @@
 title: garbage_collect
 ---
 
-The `garbage_collect` method runs full garbage collection in Python first. It then requests that the JVM run its garbage collector twice, because Python and Java objects in Deephaven can hold references to each other.
+The `garbage_collect` function runs a full Python garbage collection, then requests that the JVM run its garbage collector twice. It requests two JVM collections because Python and Java objects in Deephaven can hold references to each other.
 
 > [!NOTE]
 > Since there is no way to force the Java garbage collector to run, the effect of calling this function is non-deterministic.
-> Users should also be mindful of the overhead that running garbage collection generally incurs.
 
 ## Syntax
 
@@ -16,41 +15,39 @@ garbage_collect()
 
 ## Parameters
 
-This method takes no arguments.
+This function takes no arguments.
+
+## Returns
+
+`None`. Raises a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError) if garbage collection cannot be initiated.
+
+## When to use
+
+The JVM runs its garbage collector on its own when it needs space, so `garbage_collect` is not required for Deephaven to free memory. Call `garbage_collect` to request that unused memory be reclaimed now instead of when the JVM next needs space, for example before measuring how much memory the remaining objects use. It can also help when table columns that hold Python objects are not being freed, as described in [The Python-Java boundary](../conceptual/python-java-boundary.md#memory-considerations). [When to run garbage collection](../how-to-guides/performance/garbage-collection.md#when-to-run-garbage-collection) describes more cases.
+
+Running garbage collection has overhead. It uses CPU time, and a full JVM collection can pause other processing while it runs.
 
 ## Example
 
-The following example prints the JVM's used memory at each step: at the start, after each table is created, after the reference is deleted, and after `garbage_collect` is called. It also creates the `mem` table with the [`server_state`](/core/pydoc/code/deephaven.perfmon.html#deephaven.perfmon.server_state) method of Deephaven's [`perfmon`](/core/pydoc/code/deephaven.perfmon.html) (performance monitor) module. The `UsedMemMiB` column in `mem` tracks how much memory is in use over time.
+The following example creates a table, deletes the only reference to it, and then calls `garbage_collect` to request that the JVM reclaim the unused memory.
 
-```python order=mem
-# Segment 1
-from deephaven.perfmon import server_state
+```python order=null
 from deephaven import empty_table, garbage_collect
-import jpy
 
-rt = jpy.get_type("java.lang.Runtime").getRuntime()
-mem = server_state().view(["IntervalStart", "UsedMemMiB"]).reverse()
-print(f"START {(rt.totalMemory() - rt.freeMemory()) / 1024 / 1024}")
+t = empty_table(1_000_000).update("X = sqrt(i)")
+del t
 
-x = [0]
-
-# Segment 2
-x[0] = empty_table(100_000_000).update("X = sqrt(i)")
-print(f"CREATE {(rt.totalMemory() - rt.freeMemory()) / 1024 / 1024}")
-
-# Segment 3
-x[0] = empty_table(100_000_000).update("X = sqrt(i)")
-print(f"CREATE {(rt.totalMemory() - rt.freeMemory()) / 1024 / 1024}")
-del x
-print(f"DELETE {(rt.totalMemory() - rt.freeMemory()) / 1024 / 1024}")
 garbage_collect()
-print(f"GC {(rt.totalMemory() - rt.freeMemory()) / 1024 / 1024}")
 ```
 
-For a step-by-step version of this example, with the printed output and what it shows, see [How to run full garbage collection](../how-to-guides/performance/garbage-collection.md).
+[How to run full garbage collection](../how-to-guides/performance/garbage-collection.md) shows an example that prints JVM memory use before and after garbage collection.
 
 ## Related documentation
 
+- [The Python-Java boundary](../conceptual/python-java-boundary.md)
 - [How to run full garbage collection](../how-to-guides/performance/garbage-collection.md)
 - [How does memory work in the JVM?](./community-questions/memory-jvm.md)
-- [Pydoc](/core/pydoc/code/deephaven.html#deephaven.garbage_collect)
+- [`empty_table`](./table-operations/create/emptyTable.md)
+- [`update`](./table-operations/select/update.md)
+- [`DHError` Pydoc](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError)
+- [`garbage_collect` Pydoc](/core/pydoc/code/deephaven.html#deephaven.garbage_collect)
