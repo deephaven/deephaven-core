@@ -168,4 +168,36 @@ public class TestTimeLiteralReplacedExpression {
                 tlre.getInstanceVariablesString());
     }
 
+    @Test
+    public void testQuotedTimeLiteralsInsideStringLiteralUnchanged() throws Exception {
+        for (final String expression : new String[] {
+                "`wait 'PT1s' please`",
+                "`on '2024-01-02' ok`",
+                "`at '12:00' or 'NY'`",
+        }) {
+            final TimeLiteralReplacedExpression tlre = TimeLiteralReplacedExpression.convertExpression(expression);
+            assertEquals("string literal " + expression, expression, tlre.getConvertedFormula());
+            assertEquals("string literal " + expression, new HashMap<>(), tlre.getNewVariables());
+            assertEquals("string literal " + expression, "", tlre.getInstanceVariablesString());
+        }
+    }
+
+    @Test
+    public void testNonTimeQuotesInsideStringLiteralDoNotThrow() throws Exception {
+        final TimeLiteralReplacedExpression tlre = TimeLiteralReplacedExpression.convertExpression("`it's Bob's`");
+        assertEquals("`it's Bob's`", tlre.getConvertedFormula());
+        assertEquals(new HashMap<>(), tlre.getNewVariables());
+    }
+
+    @Test
+    public void testTimeLiteralOutsideStringLiteralStillReplaced() throws Exception {
+        final TimeLiteralReplacedExpression tlre =
+                TimeLiteralReplacedExpression.convertExpression("S.contains(`'PT1s'`) && T > 'PT1s'");
+        assertEquals("S.contains(`'PT1s'`) && T > _duration0", tlre.getConvertedFormula());
+
+        final HashMap<String, Class<?>> newVars = new HashMap<>();
+        newVars.put("_duration0", Duration.class);
+        assertEquals(newVars, tlre.getNewVariables());
+    }
+
 }

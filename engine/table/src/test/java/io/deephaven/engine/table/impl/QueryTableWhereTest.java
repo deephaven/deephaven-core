@@ -4054,4 +4054,14 @@ public abstract class QueryTableWhereTest {
         assertEquals("beginOperation failed", failure.getMessage());
         assertEquals(1, closed.get());
     }
+
+    @Test
+    public void testQuotedTimeLiteralInsideStringLiteral() {
+        final Table src = newTable(stringCol("S", "wait 'PT1s' please", "x"));
+        final Table expected = src.head(1);
+        // A whole-column match takes the MatchFilter path, which already skips the replacement.
+        assertTableEquals(expected, src.where("S == `wait 'PT1s' please`"));
+        assertTableEquals(expected, src.where("S.contains(`'PT1s'`)"));
+        assertTableEquals(expected, src.where("S.equals(`wait 'PT1s' please`)"));
+    }
 }

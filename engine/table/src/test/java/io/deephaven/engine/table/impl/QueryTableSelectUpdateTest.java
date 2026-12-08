@@ -2147,6 +2147,24 @@ public class QueryTableSelectUpdateTest {
         System.out.println(msg);
     }
 
+    @Test
+    public void testQuotedTimeLiteralsInsideStringLiteral() {
+        final Table result = emptyTable(1).update(
+                "Apostrophe = `it's`",
+                "Duration = `wait 'PT1s' please`",
+                "Date = `on '2024-01-02' ok`");
+        assertTableEquals(newTable(
+                stringCol("Apostrophe", "it's"),
+                stringCol("Duration", "wait 'PT1s' please"),
+                stringCol("Date", "on '2024-01-02' ok")), result);
+    }
+
+    @Test
+    public void testNonTimeQuotesInsideStringLiteral() {
+        final Table result = emptyTable(1).update("R = `it's Bob's`");
+        assertTableEquals(newTable(stringCol("R", "it's Bob's")), result);
+    }
+
     private static void waitForNextSample(final long sampleTime) throws InterruptedException {
         final int minDuration = RuntimeMemory.getInstance().getCacheIntervalMillis() + 1;
         final long now = System.currentTimeMillis();
