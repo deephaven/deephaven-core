@@ -31,7 +31,7 @@ An aggregation that computes the number of rows in each group. On a refreshing t
 
 Use `agg.count_` when you need row counts alongside [other aggregations](../../../how-to-guides/combined-aggregations.md) in a single [`agg_by`](./aggBy.md) call. When the count is the only result you need, [`count_by`](./countBy.md) produces the same per-group count without building an aggregation list. `agg.count_` also works as one of the aggregations passed to [`rollup`](../create/rollup.md).
 
-[`agg_all_by`](./AggAllBy.md) does not accept `agg.count_`, because it takes only aggregations that can be built without column names. Pass `agg.count_` to [`agg_by`](./aggBy.md) instead.
+[`agg_all_by`](./AggAllBy.md) applies one column aggregation to every non-key column. `agg.count_` counts the rows in each group instead of aggregating a column's values, so `agg_all_by` raises an error if you pass it `agg.count_`. Pass `agg.count_` to [`agg_by`](./aggBy.md) instead.
 
 ## Examples
 
