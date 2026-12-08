@@ -63,8 +63,9 @@ public class AsOfJoinHelper {
     static Table asOfJoin(JoinControl control, QueryTable leftTable, QueryTable rightTable, MatchPair[] columnsToMatch,
             MatchPair[] columnsToAdd, SortingOrder order, boolean disallowExactMatch) {
         final QueryTable result;
-        // Keeps the data indexes the join uses live until its initialization is complete
-        final LivenessScope dataIndexOwner = new LivenessScope();
+        // Keeps the data indexes the join uses live, and strongly reachable, until its initialization is complete,
+        // since the join references only their tables, and an index that is collected releases its table
+        final LivenessScope dataIndexOwner = new LivenessScope(true);
         try {
             result = asOfJoinInternal(control, dataIndexOwner, leftTable, rightTable, columnsToMatch, columnsToAdd,
                     order, disallowExactMatch);

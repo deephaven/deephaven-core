@@ -76,7 +76,9 @@ class BucketingContext implements SafeCloseable {
             @NotNull final JoinControl control,
             final boolean uniqueRightValues,
             final boolean useDataIndexes) {
-        final LivenessScope dataIndexOwner = new LivenessScope();
+        // Holds the data indexes the join uses strongly, since the join references only their tables, and an index
+        // that is collected releases its table
+        final LivenessScope dataIndexOwner = new LivenessScope(true);
         try {
             return new BucketingContext(dataIndexOwner, listenerPrefix, leftTable, rightTable, columnsToMatch,
                     columnsToAdd, control, uniqueRightValues, useDataIndexes);
