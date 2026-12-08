@@ -22,7 +22,7 @@ The columns to read. The default is `None`, which reads all columns. An empty li
 </Param>
 <Param name="chunk_size" type="int" Optional>
 
-The number of rows Deephaven reads internally at a time. The default is 2048. This parameter is keyword-only. Use a positive value. A negative value raises a `ValueError` when iteration starts. A value of `0` makes iteration over a non-empty table run forever without returning a row. The loop runs while an update graph lock is held, either the shared lock the generator acquired or the exclusive lock held by the console command or script that called it (see [Refreshing tables](#refreshing-tables)), so no refreshing table on that update graph can update until the loop is stopped.
+The number of rows Deephaven reads internally at a time. The default is 2048. This parameter is keyword-only. Use a positive value. A negative value raises a `ValueError` when iteration starts. A value of `0` makes iteration over a non-empty table run forever without returning a row. If the loop runs while an update graph lock is held, either the shared lock the generator acquired or the exclusive lock held by the console command or script that called it (see [Refreshing tables](#refreshing-tables)), no refreshing table on that update graph can update until the loop is stopped.
 
 </Param>
 </ParamTable>

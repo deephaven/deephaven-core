@@ -8,7 +8,7 @@ The `set_calendar` method sets the default [business calendar](../../../how-to-g
 - The [calendar functions built into the query language](../../query-language/query-library/auto-imported/time.md), such as [`businessDates`](../../query-language/query-library/auto-imported/time.md).
 - The [`axis`](/core/pydoc/code/deephaven.plot.figure.html#deephaven.plot.figure.Figure.axis), [`x_axis`](/core/pydoc/code/deephaven.plot.figure.html#deephaven.plot.figure.Figure.x_axis), and [`y_axis`](/core/pydoc/code/deephaven.plot.figure.html#deephaven.plot.figure.Figure.y_axis) methods of the [built-in plotting API](../../../how-to-guides/plotting/api-plotting.md), when called with `business_time=True` and no `calendar` argument.
 
-The change applies to every session on the server and lasts until the server restarts or code calls `set_calendar` again. Formulas that call the query language's calendar functions use the new calendar the next time they are evaluated. A plot axis keeps the calendar that was the default when the axis was created.
+The change applies to every session on the server and lasts until the server restarts or code calls `set_calendar` again. Formulas that call the query language's calendar functions use the new calendar the next time they are evaluated. A plot axis uses the calendar that was the default when `business_time=True` was applied to it.
 
 When the server starts, the default calendar comes from the `Calendar.default` [configuration property](../../../how-to-guides/configuration/configuration-properties.md#calendar-and-time-zone), which is `UTC` unless you change it. To change the startup default, see [Set the default calendar at startup](#set-the-default-calendar-at-startup).
 
