@@ -62,7 +62,7 @@ public class SchedulerModule {
             final @Named("scheduler.poolSize") int poolSize,
             final ThreadInitializationFactory initializationFactory) {
         final ThreadFactory concurrentThreadFactory =
-                new ThreadFactory("Scheduler-Concurrent", updateGraph, initializationFactory);
+                new ThreadFactory("Scheduler-Concurrent", updateGraph, initializationFactory, true);
         final ScheduledExecutorService concurrentExecutor =
                 new ScheduledThreadPoolExecutor(poolSize, concurrentThreadFactory) {
                     @Override
@@ -73,7 +73,7 @@ public class SchedulerModule {
                 };
 
         final ThreadFactory serialThreadFactory =
-                new ThreadFactory("Scheduler-Serial", updateGraph, initializationFactory);
+                new ThreadFactory("Scheduler-Serial", updateGraph, initializationFactory, true);
         final ExecutorService serialExecutor = new ThreadPoolExecutor(1, 1, 0L,
                 TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(), serialThreadFactory) {
 
@@ -105,25 +105,34 @@ public class SchedulerModule {
             return ImmediateJobScheduler::new;
         }
         final Executor helperPool = ExecutorJobScheduler.newHelperPool(threads - 1,
-                new ThreadFactory("Barrage-Propagation", updateGraph, initializationFactory));
+                new ThreadFactory("Barrage-Propagation", updateGraph, initializationFactory,
+                        BarrageMessageProducer.PROPAGATION_DEDICATED_CHUNK_POOLS));
         return () -> new ExecutorJobScheduler(helperPool, threads);
     }
 
     private static class ThreadFactory extends NamingThreadFactory {
         private final UpdateGraph updateGraph;
         private final ThreadInitializationFactory initializationFactory;
+        private final boolean dedicatedChunkPool;
 
+        /**
+         * @param dedicatedChunkPool Whether each thread takes chunks from a dedicated {@link MultiChunkPool} rather
+         *        than the shared one
+         */
         public ThreadFactory(final String name, final UpdateGraph updateGraph,
-                ThreadInitializationFactory initializationFactory) {
+                final ThreadInitializationFactory initializationFactory, final boolean dedicatedChunkPool) {
             super(DeephavenApiServer.class, name);
             this.updateGraph = updateGraph;
             this.initializationFactory = initializationFactory;
+            this.dedicatedChunkPool = dedicatedChunkPool;
         }
 
         @Override
         public Thread newThread(@NotNull final Runnable r) {
             return super.newThread(initializationFactory.createInitializer(() -> {
-                MultiChunkPool.enableDedicatedPoolForThisThread();
+                if (dedicatedChunkPool) {
+                    MultiChunkPool.enableDedicatedPoolForThisThread();
+                }
                 // noinspection resource
                 ExecutionContext.getContext().withUpdateGraph(updateGraph).open();
                 r.run();
