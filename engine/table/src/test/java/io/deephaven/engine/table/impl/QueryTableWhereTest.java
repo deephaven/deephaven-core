@@ -6,7 +6,10 @@ package io.deephaven.engine.table.impl;
 import com.google.common.collect.Lists;
 import it.unimi.dsi.fastutil.longs.LongList;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import io.deephaven.api.ColumnName;
 import io.deephaven.api.RawString;
+import io.deephaven.api.expression.Method;
+import io.deephaven.api.literal.Literal;
 import io.deephaven.api.filter.Filter;
 import io.deephaven.base.FileUtils;
 import io.deephaven.base.verify.Assert;
@@ -4053,6 +4056,25 @@ public abstract class QueryTableWhereTest {
                 assertThrows(IllegalStateException.class, () -> operation.accept(begun, failing));
         assertEquals("beginOperation failed", failure.getMessage());
         assertEquals(1, closed.get());
+    }
+
+    @Test
+    public void testQuotedTimeLiteralInsideStringLiteral() {
+        final Table src = newTable(stringCol("S", "wait 'PT1s' please", "x"));
+        final Table expected = src.head(1);
+        // A whole-column match takes the MatchFilter path, which already skips the replacement.
+        assertTableEquals(expected, src.where("S == `wait 'PT1s' please`"));
+        assertTableEquals(expected, src.where("S.contains(`'PT1s'`)"));
+        assertTableEquals(expected, src.where("S.equals(`wait 'PT1s' please`)"));
+    }
+
+    @Test
+    public void testQuotedTimeLiteralInsideTypedApiStringLiteral() {
+        // The typed API renders string literals with double quotes.
+        final Table src = newTable(stringCol("S", "wait 'PT1s' please", "say \"'PT1s'\"", "x"));
+        final ColumnName s = ColumnName.of("S");
+        assertTableEquals(src.head(2), src.where(Method.of(s, "contains", Literal.of("'PT1s'"))));
+        assertTableEquals(src.slice(1, 2), src.where(Method.of(s, "equals", Literal.of("say \"'PT1s'\""))));
     }
 
     /** A refreshing table that is neither append-only nor marked as a test source, so refresh validation applies. */
