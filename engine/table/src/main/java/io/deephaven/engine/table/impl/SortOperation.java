@@ -142,7 +142,7 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
                 SortHelpers.prepareSortKernel(sortOrder, sortColumns, comparators, comparatorsRespectEquality,
                         dataIndex == null ? 0 : dataIndex.keyColumnNames().size());
             }
-        } catch (final RuntimeException | Error failure) {
+        } catch (final RuntimeException failure) {
             dataIndexOwner.release();
             throw failure;
         }

@@ -82,7 +82,7 @@ class BucketingContext implements SafeCloseable {
         try {
             return new BucketingContext(dataIndexOwner, listenerPrefix, leftTable, rightTable, columnsToMatch,
                     columnsToAdd, control, uniqueRightValues, useDataIndexes);
-        } catch (final RuntimeException | Error failure) {
+        } catch (final RuntimeException failure) {
             dataIndexOwner.release();
             throw failure;
         }
