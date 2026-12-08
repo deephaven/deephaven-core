@@ -658,11 +658,15 @@ public interface Table extends
      * </p>
      *
      * <p>
-     * A static table never removes its rows, so it cannot be a blink table.
+     * A static table never removes its rows, so it cannot be a blink table. An empty static table is accepted and
+     * returned unchanged, without the blink attribute, so that a function such as {@code t -> t.assertBlink()} can be
+     * applied to the empty static table that {@code PartitionedTable.transform} uses to determine the result's
+     * constituent definition.
      * </p>
      *
-     * @return A child table with the blink attribute set, or this table if already a blink table.
-     * @throws IllegalArgumentException if this table is not {@link #isRefreshing() refreshing}
+     * @return A child table with the blink attribute set, this table if already a blink table, or this table if it is
+     *         static and empty.
+     * @throws IllegalArgumentException if this table is neither {@link #isRefreshing() refreshing} nor empty
      */
     @ConcurrentMethod
     Table assertBlink();
