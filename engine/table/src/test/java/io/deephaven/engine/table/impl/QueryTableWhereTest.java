@@ -4054,4 +4054,160 @@ public abstract class QueryTableWhereTest {
         assertEquals("beginOperation failed", failure.getMessage());
         assertEquals(1, closed.get());
     }
+
+    /** A refreshing table that is neither append-only nor marked as a test source, so refresh validation applies. */
+    private static QueryTable unsafeForPositionalFormulas(final QueryTable source) {
+        return (QueryTable) source.withoutAttributes(List.of(BaseTable.TEST_SOURCE_TABLE_ATTRIBUTE));
+    }
+
+    @Test
+    public void testWhereRejectsFormulasUnsafeToRefresh() {
+        final QueryTable source = unsafeForPositionalFormulas(testRefreshingTable(i(10, 20, 30).toTracking(),
+                intCol("X", 2, 1, 0)));
+
+        final IllegalArgumentException updateFailure =
+                assertThrows(IllegalArgumentException.class, () -> source.update("Even = ii % 2 == 0"));
+        assertTrue(updateFailure.getMessage(), updateFailure.getMessage().contains("is not safe to refresh"));
+
+        final List<String> accepted = new ArrayList<>();
+        // X_[ii] would be a constant offset (0) and safe; abs() hides the offset from the shifted-column rewrite
+        for (final String filter : List.of("ii % 2 == 0", "i % 2 == 0", "k % 2 == 0", "X_[X] == X",
+                "abs(X_[i-1]) == X + 1")) {
+            try {
+                source.where(filter);
+                accepted.add(filter);
+            } catch (final IllegalArgumentException e) {
+                assertTrue(filter + ": " + e.getMessage(), e.getMessage().contains("is not safe to refresh"));
+            }
+        }
+        assertEquals("where must reject the filters that update rejects as unsafe to refresh", List.of(), accepted);
+    }
+
+    @Test
+    public void testWhereAcceptsConstantArrayOffsetOnRefreshingTable() {
+        // the shifted-column rewrite keeps X_[i-1] correct as rows move, so where accepts it
+        final QueryTable source = testRefreshingTable(i(10, 20, 30).toTracking(), intCol("X", 2, 1, 0));
+        final Table result = unsafeForPositionalFormulas(source).where("X_[i-1] == X + 1");
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        int nextX = 3;
+        for (long key = 5; key > 0; --key, ++nextX) {
+            final long addedKey = key;
+            final int addedX = nextX;
+            updateGraph.runWithinUnitTestCycle(() -> {
+                addToTable(source, i(addedKey), intCol("X", addedX));
+                source.notifyListeners(i(addedKey), i(), i());
+            });
+            // every row but the top one has the row above it at X + 1
+            assertEquals("after prepending X=" + addedX, source.size() - 1, result.size());
+        }
+    }
+
+    @Test
+    public void testWhereMixingConstantArrayOffsetAndIiAcceptedWhereSafe() {
+        final QueryTable source = unsafeForPositionalFormulas(testRefreshingTable(i(0, 1, 2).toTracking(),
+                intCol("X", 0, 1, 2)));
+        final Map<String, Table> safeSources = Map.of(
+                "append-only", source.assertAppendOnly(),
+                "blink", source.assertBlink());
+
+        final List<String> rejected = new ArrayList<>();
+        safeSources.forEach((kind, safe) -> {
+            // update accepts the same expressions as separate columns
+            safe.update("A = X_[i-1]", "B = ii % 2 == 0");
+            try {
+                safe.where("X_[i-1] == X - 1", "ii % 2 == 0");
+            } catch (final IllegalArgumentException e) {
+                rejected.add(kind + ": " + e.getMessage());
+            }
+        });
+        assertEquals("where must accept a shifted filter beside ii on a source where ii is safe", List.of(),
+                rejected);
+    }
+
+    /** True if the where call throws the not-safe-to-refresh error; other failures propagate. */
+    private static boolean whereRejectsAsUnsafe(final Runnable where) {
+        try {
+            where.run();
+            return false;
+        } catch (final IllegalArgumentException e) {
+            if (e.getMessage() == null || !e.getMessage().contains("is not safe to refresh")) {
+                throw e;
+            }
+            return true;
+        }
+    }
+
+    @Test
+    public void testWhereRefreshSafetyFollowsSourceKind() {
+        // non-flat row keys, so asserting add-only does not also make the table append-only
+        final QueryTable plain = unsafeForPositionalFormulas(testRefreshingTable(i(10, 20, 30).toTracking(),
+                intCol("X", 2, 1, 0)));
+        final Map<String, Table> sources = Map.of(
+                "append-only", plain.assertAppendOnly(),
+                "add-only", plain.assertAddOnly(),
+                "blink", plain.assertBlink());
+        // filter -> source kinds that reject it
+        final Map<String, Set<String>> rejectedOn = Map.of(
+                "ii % 2 == 0", Set.of("add-only"),
+                "i % 2 == 0", Set.of("add-only"),
+                "k % 2 == 0", Set.of(),
+                "X_[X] == X", Set.of("append-only", "add-only"));
+
+        final List<String> mismatches = new ArrayList<>();
+        rejectedOn.forEach((filter, expectedRejecting) -> sources.forEach((kind, source) -> {
+            final boolean expected = expectedRejecting.contains(kind);
+            if (whereRejectsAsUnsafe(() -> source.where(filter)) != expected) {
+                mismatches.add(kind + " " + (expected ? "accepted " : "rejected ") + filter);
+            }
+        }));
+        assertEquals(List.of(), mismatches);
+    }
+
+    @Test
+    public void testWhereJudgesRowVariablesBesideShiftedFilterBySource() {
+        // shifted columns keep the source's rows, so ii and k beside one are as safe as on the source
+        final QueryTable plain = unsafeForPositionalFormulas(testRefreshingTable(i(10, 20, 30).toTracking(),
+                intCol("X", 2, 1, 0)));
+        final Map<String, Table> sources = Map.of(
+                "plain", plain,
+                "append-only", plain.assertAppendOnly(),
+                "add-only", plain.assertAddOnly(),
+                "blink", plain.assertBlink());
+        // filters -> source kinds that reject them
+        final Map<List<String>, Set<String>> rejectedOn = Map.of(
+                List.of("X_[i+1] > X", "ii % 2 == 0"), Set.of("plain", "add-only"),
+                List.of("X_[i-1] > X", "k % 2 == 0"), Set.of("plain"),
+                List.of("X_[i] == X", "k % 2 == 0"), Set.of("plain"),
+                List.of("X_[i-1] > X", "X_[X] == X"), Set.of("plain", "append-only", "add-only"));
+
+        final List<String> mismatches = new ArrayList<>();
+        rejectedOn.forEach((filters, expectedRejecting) -> sources.forEach((kind, source) -> {
+            final boolean expected = expectedRejecting.contains(kind);
+            if (whereRejectsAsUnsafe(() -> source.where(filters.toArray(String[]::new))) != expected) {
+                mismatches.add(kind + " " + (expected ? "accepted " : "rejected ") + filters);
+            }
+        }));
+        assertEquals(List.of(), mismatches);
+    }
+
+    @Test
+    public void testWhereRejectsUnsafeFilterInsideFilterObjects() {
+        final QueryTable source = unsafeForPositionalFormulas(testRefreshingTable(i(10, 20, 30).toTracking(),
+                intCol("X", 2, 1, 0)));
+        final Filter unsafe = RawString.of("ii % 2 == 0");
+        final Map<String, Filter> wrapped = Map.of(
+                "or", Filter.or(RawString.of("X > 0"), unsafe),
+                "and", Filter.and(RawString.of("X > 0"), unsafe),
+                "not", Filter.not(unsafe),
+                "serial", unsafe.withSerial());
+
+        final List<String> accepted = new ArrayList<>();
+        wrapped.forEach((kind, filter) -> {
+            if (!whereRejectsAsUnsafe(() -> source.where(filter))) {
+                accepted.add(kind);
+            }
+        });
+        assertEquals("where must reject an unsafe filter wrapped in these", List.of(), accepted);
+    }
 }
