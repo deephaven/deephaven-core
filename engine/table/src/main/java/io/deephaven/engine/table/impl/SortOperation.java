@@ -120,12 +120,14 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
 
         if (QueryTable.USE_INDIRECT_SORT_KERNELS) {
             // Resolve (compiling on demand if necessary) the multi-column sort kernel for this sort now, while we
-            // are on a thread whose ExecutionContext has a QueryCompiler; the sort listener may otherwise be the
-            // first to need it, on an update graph thread that cannot compile. This is required even when this sort
-            // has a data index: the index accelerates the initial sort, but the listener's incremental sorts of
+            // are usually on a thread whose ExecutionContext has a QueryCompiler; the sort listener may otherwise be
+            // the first to need it, on an update graph thread that cannot compile. This is required even when this
+            // sort has a data index: the index accelerates the initial sort, but the listener's incremental sorts of
             // added and modified rows do not use it. For an initially empty table (a refreshing blink table, for
             // instance) the listener is always first. A data index on the leading sort columns sorts the rows of each
-            // of its groups by the remaining columns, with their own kernel.
+            // of its groups by the remaining columns, with their own kernel. A sort constructed where nothing can
+            // compile (a rollup or tree node sort during a hierarchical table snapshot) prepares nothing, and sorts
+            // one column at a time until some other sort compiles its kernel.
             SortHelpers.prepareSortKernel(sortOrder, sortColumns, comparators, comparatorsRespectEquality,
                     dataIndex == null ? 0 : dataIndex.keyColumnNames().size());
         }

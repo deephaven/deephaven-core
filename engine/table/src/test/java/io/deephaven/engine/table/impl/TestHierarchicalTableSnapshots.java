@@ -4,6 +4,7 @@
 package io.deephaven.engine.table.impl;
 
 import io.deephaven.api.ColumnName;
+import io.deephaven.api.SortColumn;
 import io.deephaven.api.agg.Aggregation;
 import io.deephaven.api.agg.spec.AggSpec;
 import io.deephaven.chunk.WritableChunk;
@@ -28,6 +29,7 @@ import io.deephaven.engine.testutil.TstUtils;
 import io.deephaven.engine.testutil.junit4.EngineCleanup;
 import io.deephaven.engine.util.TableTools;
 import io.deephaven.test.types.OutOfBandTest;
+import io.deephaven.util.SafeCloseable;
 
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -57,6 +59,7 @@ import static io.deephaven.engine.table.impl.sources.ReinterpretUtils.maybeConve
 import static io.deephaven.engine.testutil.TstUtils.*;
 import static io.deephaven.engine.util.TableTools.*;
 import static io.deephaven.util.QueryConstants.NULL_INT;
+import static io.deephaven.util.QueryConstants.NULL_LONG;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.Assert.*;
 
@@ -657,6 +660,71 @@ public class TestHierarchicalTableSnapshots {
                         null, null, null, "m", "n", null, "m", null, null, "m", null, "m"),
                 intCol("MaxV",
                         5, 3, 2, 1, 2, 3, 3, 5, 4, 4, 5, 5));
+        assertTableEquals(expected, snapshot);
+
+        freeSnapshotTableChunks(snapshot);
+    }
+
+    /**
+     * Node operations run during the snapshot, under the server's snapshot context, which has no QueryCompiler. A node
+     * sort by several columns whose kernel no earlier sort compiled must still sort.
+     */
+    @Test
+    public void testRollupMultiColumnNodeSortWithoutQueryCompiler() {
+        final Table source = newTable(
+                stringCol("Side", "L", "L", "L", "L", "S", "S"),
+                stringCol("Bucket", "EUR", "EUR", "EUR", "USD", "EUR", "EUR"),
+                longCol("Account", 1, 1, 1, 1, 1, 2),
+                stringCol("Isin", "I1", "I2", "I3", "I1", "I1", "I2"),
+                doubleCol("Notional", 10, 30, 20, 5, 7, 8));
+        final RollupTable rollupTable =
+                source.rollup(List.of(AggSum("Notional")), "Side", "Bucket", "Account", "Isin");
+        // shapes that no other test compiles; each depth sorts by its own shape, as the parent's key columns are
+        // constant within a node and dropped from the sort
+        final RollupTable sortedRollup = rollupTable.withNodeOperations(
+                rollupTable.makeNodeOperationsRecorder(RollupTable.NodeType.Aggregated).sort(List.of(
+                        SortColumn.asc(ColumnName.of("Side")),
+                        SortColumn.asc(ColumnName.of("Bucket")),
+                        SortColumn.asc(ColumnName.of("Account")),
+                        SortColumn.desc(ColumnName.of("Notional")))));
+        final SnapshotState ss = sortedRollup.makeSnapshotState();
+
+        final String[] arrayWithNull = new String[1];
+        final Table expandAllKeys = newTable(
+                intCol(sortedRollup.getRowDepthColumn().name(), 0),
+                stringCol("Side", arrayWithNull),
+                stringCol("Bucket", arrayWithNull),
+                longCol("Account", NULL_LONG),
+                stringCol("Isin", arrayWithNull),
+                byteCol("Action", HierarchicalTable.KEY_TABLE_ACTION_EXPAND_ALL));
+
+        final Table snapshot;
+        // the context HierarchicalTableViewSubscription snapshots under
+        try (final SafeCloseable ignored = ExecutionContext.newBuilder().build().open()) {
+            snapshot = snapshotToTable(sortedRollup, ss, expandAllKeys,
+                    ColumnName.of("Action"), null, RowSetFactory.flat(30));
+        }
+
+        // each account's ISINs come by Notional descending
+        final Table expected = newTable(
+                intCol(sortedRollup.getRowDepthColumn().name(),
+                        1, 2, 3, 4, 5, 5, 5, 3, 4, 5, 2, 3, 4, 5, 4, 5),
+                booleanCol(sortedRollup.getRowExpandedColumn().name(),
+                        true, true, true, true, null, null, null, true, true, null, true, true, true, null, true,
+                        null),
+                stringCol("Side",
+                        null, "L", "L", "L", "L", "L", "L", "L", "L", "L", "S", "S", "S", "S", "S", "S"),
+                stringCol("Bucket",
+                        null, null, "EUR", "EUR", "EUR", "EUR", "EUR", "USD", "USD", "USD", null, "EUR", "EUR", "EUR",
+                        "EUR", "EUR"),
+                longCol("Account",
+                        NULL_LONG, NULL_LONG, NULL_LONG, 1, 1, 1, 1, NULL_LONG, 1, 1, NULL_LONG, NULL_LONG, 1, 1, 2,
+                        2),
+                stringCol("Isin",
+                        null, null, null, null, "I2", "I3", "I1", null, null, "I1", null, null, null, "I1", null,
+                        "I2"),
+                doubleCol("Notional",
+                        80, 65, 60, 60, 30, 20, 10, 5, 5, 5, 15, 15, 7, 7, 8, 8));
         assertTableEquals(expected, snapshot);
 
         freeSnapshotTableChunks(snapshot);

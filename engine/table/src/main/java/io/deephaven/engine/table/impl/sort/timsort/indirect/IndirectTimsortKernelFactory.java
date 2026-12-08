@@ -175,8 +175,10 @@ public class IndirectTimsortKernelFactory {
      * <p>
      * Multi-column sorts are always handled: the single-column indirect kernels are pregenerated, and every
      * multi-column shape — any mix of column types, directions, and comparators — is compiled on demand and cached.
-     * Comparator columns compare with the supplied comparator (reversed for descending columns); ties under the
-     * comparator are broken by the subsequent sort columns.
+     * Compiling needs a QueryCompiler; a caller that may run without one checks
+     * {@link #hasKernel(ChunkType[], SortingOrder[], Comparator[])} first. Comparator columns compare with the supplied
+     * comparator (reversed for descending columns); ties under the comparator are broken by the subsequent sort
+     * columns.
      */
     public static <PERMUTE_VALUES_ATTR extends Any> MultiColumnSortKernel<PERMUTE_VALUES_ATTR> makeContext(
             final ChunkType[] chunkTypes, final SortingOrder[] order, final Comparator[] comparators, final int size) {
@@ -192,7 +194,8 @@ public class IndirectTimsortKernelFactory {
     /**
      * Whether {@link #makeContext} provides a kernel for the given column chunk types and comparators; callers use the
      * existing single-column kernels when it does not. This is the same policy makeContext applies, without creating a
-     * context: single-column sorts of primitive types are declined, as are boolean chunks and empty shapes.
+     * context: single-column sorts of primitive types are declined, as are boolean chunks and empty shapes. It does not
+     * ask whether a multi-column kernel can be compiled on this thread; the overload that takes the sort order does.
      */
     public static boolean hasKernel(final ChunkType[] chunkTypes, final Comparator[] comparators) {
         if (chunkTypes.length == 0) {
@@ -214,14 +217,39 @@ public class IndirectTimsortKernelFactory {
     }
 
     /**
+     * Whether {@link #makeContext} can provide a kernel for the given shape on this thread: the shape is supported, and
+     * its kernel is pregenerated, already compiled, or can be compiled by the current ExecutionContext's QueryCompiler.
+     * A sort on a thread that cannot compile, such as a rollup or tree node sort during a hierarchical table snapshot,
+     * uses the one-column-at-a-time path when this returns false.
+     */
+    public static boolean hasKernel(final ChunkType[] chunkTypes, final SortingOrder[] order,
+            final Comparator[] comparators) {
+        if (!hasKernel(chunkTypes, comparators)) {
+            return false;
+        }
+        return chunkTypes.length == 1 || isCompiled(chunkTypes, order, comparators)
+                || ExecutionContext.getContext().getQueryCompiler().canCompile();
+    }
+
+    private static boolean isCompiled(final ChunkType[] chunkTypes, final SortingOrder[] order,
+            final Comparator[] comparators) {
+        final boolean[] hasComparator = new boolean[comparators.length];
+        for (int ii = 0; ii < comparators.length; ++ii) {
+            hasComparator[ii] = comparators[ii] != null;
+        }
+        return COMPILED_KERNELS.containsKey(kernelName(chunkTypes, order, hasComparator));
+    }
+
+    /**
      * Resolve — compiling on demand if necessary — the kernel that {@link #makeContext} would use for the given shape,
-     * without creating a context. Sort operations call this when they are constructed, on a thread whose
-     * ExecutionContext has a QueryCompiler, so that later sorts on update graph threads (whose contexts cannot compile)
-     * find the kernel already cached.
+     * without creating a context. Sort operations call this when they are constructed, so that later sorts on update
+     * graph threads (whose contexts cannot compile) find the kernel already cached. When the current ExecutionContext
+     * cannot compile either, this does nothing, and {@link #hasKernel(ChunkType[], SortingOrder[], Comparator[])}
+     * declines the shape until some other sort compiles it.
      */
     public static void prepareKernel(final ChunkType[] chunkTypes, final SortingOrder[] order,
             final Comparator[] comparators) {
-        if (!hasKernel(chunkTypes, comparators) || chunkTypes.length == 1) {
+        if (!hasKernel(chunkTypes, order, comparators) || chunkTypes.length == 1) {
             // unsupported shapes use the single-column kernels, and the single-column indirect kernels — including
             // the comparator kernel — are pregenerated
             return;
