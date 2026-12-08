@@ -330,7 +330,7 @@ ends_with_example = static_source_1.where(["String2.endsWith(`M`)"])
 
 ### Number examples
 
-The `mod_example_1` filter condition uses the row-position variable [`i`](../query-language/variables/special-variables.md). See [Get the row number](#get-the-row-number) for when [`i` and `ii`](../query-language/variables/special-variables.md) are allowed in formulas. The engine doesn't check `where` filters, so a filter that uses [`i`](../query-language/variables/special-variables.md) on a ticking table runs, but its results can go stale as rows change.
+The `mod_example_1` filter condition uses the row-position variable [`i`](../query-language/variables/special-variables.md). See [Get the row number](#get-the-row-number) for when [`i` and `ii`](../query-language/variables/special-variables.md) are allowed in formulas and [filters](../../how-to-guides/filters.md).
 
 ```python test-set=1 order=null
 equals_example = static_source_2.where(["Int2 = 44"])
@@ -539,7 +539,7 @@ lazy_update_example = static_source_2.lazy_update(["Int2Sqrt = sqrt(Int2)"])
 [`i` and `ii`](../query-language/variables/special-variables.md) are built-in variables that hold a row's position in the table. [`i`](../query-language/variables/special-variables.md) is an `int` and [`ii`](../query-language/variables/special-variables.md) is a `long`.
 
 > [!CAUTION]
-> A row's position can change as rows are added or removed. By default, the engine allows [`i` and `ii`](../query-language/variables/special-variables.md) in a formula on a ticking table only if the table is [append-only](../../conceptual/table-types.md#specialization-1-append-only) or a [blink table](../../conceptual/table-types.md#specialization-3-blink). An [add-only table](../../conceptual/table-types.md#specialization-2-add-only) whose row keys match its row positions also qualifies. The engine doesn't check `where` filters, so a filter that uses [`i` or `ii`](../query-language/variables/special-variables.md) on a ticking table runs, but its results can go stale as rows change.
+> A row's position can change as rows are added or removed. By default, the engine allows [`i` and `ii`](../query-language/variables/special-variables.md) in a formula or [filter](../../how-to-guides/filters.md) on a ticking table only if the table is [append-only](../../conceptual/table-types.md#specialization-1-append-only) or a [blink table](../../conceptual/table-types.md#specialization-3-blink). A flat [add-only table](../../conceptual/table-types.md#specialization-2-add-only) also qualifies.
 
 ```python test-set=1 order=null
 get_row_num = static_source_2.update_view(["RowNumInt = i", "RowNumLong = ii"])
