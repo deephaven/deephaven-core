@@ -262,6 +262,101 @@ public class TestDataIndexer extends RefreshingTableTestCase {
     }
 
     /**
+     * A static index of a derived table that shares its parent's row set, and so its parent's DataIndexer, is reclaimed
+     * once the derived table is, and leaves nothing in the parent's DataIndexer.
+     */
+    @Test
+    public void testDerivedStaticIndexIsReclaimed() throws InterruptedException {
+        final QueryTable parent = TstUtils.testTable(i(0, 1, 2).toTracking(), intCol("Key", 0, 1, 0));
+        final WeakReference<DataIndex> indexReference = createDerivedIndex(parent, "X");
+        collectGarbageUntil(() -> indexReference.get() == null);
+        assertNull(indexReference.get());
+        collectGarbageUntil(() -> DataIndexer.of(parent.getRowSet()).dataIndexes(false).isEmpty());
+        assertTrue(DataIndexer.of(parent.getRowSet()).dataIndexes(false).isEmpty());
+    }
+
+    /**
+     * A static index retained for two derived tables that share their parent's row set remains held while either is
+     * reachable, and is reclaimed once neither is, even though the parent, and so the DataIndexer, remains reachable.
+     */
+    @Test
+    public void testStaticIndexHeldWhileAnyTableReachable() throws InterruptedException {
+        final QueryTable parent = TstUtils.testTable(i(0, 1, 2).toTracking(), intCol("Key", 0, 1, 0));
+        final List<Table> derivedTables = new ArrayList<>();
+        final WeakReference<DataIndex> indexReference = createIndexForDerivedTables(parent, derivedTables);
+
+        final WeakReference<Table> firstReference = new WeakReference<>(derivedTables.remove(0));
+        collectGarbageUntil(() -> firstReference.get() == null && indexReference.get() == null);
+        assertNull(firstReference.get());
+        assertNotNull(indexReference.get());
+        assertSame(indexReference.get(), DataIndexer.getDataIndex(parent, "Key"));
+
+        final WeakReference<Table> secondReference = new WeakReference<>(derivedTables.remove(0));
+        collectGarbageUntil(() -> secondReference.get() == null && indexReference.get() == null);
+        assertNull(secondReference.get());
+        assertNull(indexReference.get());
+        collectGarbageUntil(() -> DataIndexer.of(parent.getRowSet()).dataIndexes(false).isEmpty());
+        assertTrue(DataIndexer.of(parent.getRowSet()).dataIndexes(false).isEmpty());
+    }
+
+    /**
+     * Creates, in a scope that is released before returning, two derived tables of {@code parent} that share its row
+     * set, adds them to {@code derivedTables}, and retains an index on {@code Key} for both.
+     */
+    private static WeakReference<DataIndex> createIndexForDerivedTables(
+            final QueryTable parent,
+            final List<Table> derivedTables) {
+        final LivenessScope derivedScope = new LivenessScope();
+        final WeakReference<DataIndex> indexReference;
+        try (final SafeCloseable ignored = LivenessScopeStack.open(derivedScope, false)) {
+            final Table first = parent.update("X = Key * 2");
+            final Table second = parent.update("Y = Key * 3");
+            assertSame(parent.getRowSet(), first.getRowSet());
+            assertSame(parent.getRowSet(), second.getRowSet());
+            final DataIndex dataIndex = DataIndexer.getOrCreateDataIndex(first, "Key");
+            assertSame(dataIndex, DataIndexer.getOrCreateDataIndex(second, "Key"));
+            derivedTables.add(first);
+            derivedTables.add(second);
+            indexReference = new WeakReference<>(dataIndex);
+        }
+        derivedScope.release();
+        return indexReference;
+    }
+
+    /**
+     * Removing an index through a derived table that shares its parent's row set removes it for the parent too.
+     */
+    @Test
+    public void testRemoveThroughDerivedTableRemovesForParent() {
+        final QueryTable parent = TstUtils.testTable(i(0, 1, 2).toTracking(), intCol("Key", 0, 1, 0));
+        final DataIndex dataIndex = DataIndexer.getOrCreateDataIndex(parent, "Key");
+        final Table derived = parent.update("X = Key * 2");
+        assertSame(dataIndex, DataIndexer.getOrCreateDataIndex(derived, "Key"));
+
+        assertTrue(DataIndexer.removeDataIndex(derived, "Key"));
+        assertFalse(DataIndexer.hasDataIndex(parent, "Key"));
+        assertFalse(DataIndexer.hasDataIndex(derived, "Key"));
+    }
+
+    /**
+     * Creates, in a scope that is released before returning, a derived table of {@code parent} that shares its row set,
+     * and an index of the derived table on {@code keyColumn}.
+     */
+    private static WeakReference<DataIndex> createDerivedIndex(final QueryTable parent, final String keyColumn) {
+        final LivenessScope derivedScope = new LivenessScope();
+        final WeakReference<DataIndex> indexReference;
+        try (final SafeCloseable ignored = LivenessScopeStack.open(derivedScope, false)) {
+            final Table derived = parent.update("X = Key * 2");
+            assertSame(parent.getRowSet(), derived.getRowSet());
+            final DataIndex dataIndex = DataIndexer.getOrCreateDataIndex(derived, keyColumn);
+            assertTrue(dataIndex.tableIsCached());
+            indexReference = new WeakReference<>(dataIndex);
+        }
+        derivedScope.release();
+        return indexReference;
+    }
+
+    /**
      * A removed refreshing index is no longer found, but remains live and up to date while its scope is.
      */
     @Test

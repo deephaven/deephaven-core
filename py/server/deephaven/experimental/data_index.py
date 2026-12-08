@@ -108,7 +108,9 @@ def data_index(
 
 
 def remove_data_index(table: Table, key_cols: Sequence[str]) -> bool:
-    """Removes the DataIndex for the given key columns from the provided table, if it has one. Operations no longer
+    """Removes the DataIndex for the given key columns from the provided table, if it has one. Some derived tables, such
+    as the results of update and view, share their parent's data indexes, so the DataIndex is removed for every such
+    table, not only for the provided table, including every table for which data_index returned it. Operations no longer
     find the removed DataIndex, and data_index creates a new one. Operations that already use the removed DataIndex
     continue to use it. On a static table, the removed DataIndex is reclaimed once nothing else references it. On a
     refreshing table, it remains live, with its backing table kept up to date, until the liveness scopes that manage it
