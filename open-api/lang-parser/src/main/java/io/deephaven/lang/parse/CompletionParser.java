@@ -10,19 +10,97 @@ import io.deephaven.lang.generated.ChunkerDocument;
 import io.deephaven.lang.generated.ParseException;
 import io.deephaven.proto.backplane.script.grpc.ChangeDocumentRequest;
 import io.deephaven.proto.backplane.script.grpc.DocumentRange;
+import io.deephaven.util.thread.NamingThreadFactory;
 
 import java.io.Closeable;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * A specialized parser for autocompletion; maybe better to call it a chunker than a parser...
+ *
+ * Open documents are parsed in the background, on an executor whose bounded set of threads is shared by every document.
+ * A document longer than the maximum length is not parsed, and a document that the parser fails on, by throwing
+ * anything at all (such as a {@link StackOverflowError} for deeply nested input), is not parsed again; either way the
+ * document gets no parsed completions until it changes.
  */
 public class CompletionParser implements Closeable {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(CompletionParser.class);
+
+    /**
+     * The longest document, in characters, that is parsed by default.
+     */
+    public static final int DEFAULT_MAX_DOCUMENT_LENGTH = 1_000_000;
+
+    /**
+     * The number of threads in the executor that a {@link CompletionParser} created with no arguments uses.
+     */
+    public static final int DEFAULT_PARSE_THREADS =
+            Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors()));
+
+    private static final class DefaultExecutorHolder {
+        private static final ExecutorService EXECUTOR = newParseExecutor(DEFAULT_PARSE_THREADS);
+    }
+
+    /**
+     * Turns the text of a document into a {@link ParsedDocument}.
+     */
+    @FunctionalInterface
+    interface DocumentParser {
+        ParsedDocument parse(String text) throws ParseException;
+    }
+
     private final Map<String, PendingParse> docs = new ConcurrentHashMap<>();
+    private final Executor executor;
+    private final DocumentParser documentParser;
+    private final int maxDocumentLength;
+
+    /**
+     * Create a parser that parses on an executor shared by every such parser, with the default limits.
+     */
+    public CompletionParser() {
+        this(DefaultExecutorHolder.EXECUTOR, DEFAULT_MAX_DOCUMENT_LENGTH);
+    }
+
+    /**
+     * Create a parser.
+     *
+     * @param executor runs the parses of open documents, on threads of its own rather than the caller's
+     * @param maxDocumentLength the longest document, in characters, to parse
+     */
+    public CompletionParser(final Executor executor, final int maxDocumentLength) {
+        this(executor, maxDocumentLength, text -> new ParsedDocument(new Chunker(text).Document(), text));
+    }
+
+    CompletionParser(final Executor executor, final int maxDocumentLength, final DocumentParser documentParser) {
+        if (maxDocumentLength < 0) {
+            throw new IllegalArgumentException("maxDocumentLength must not be negative, not " + maxDocumentLength);
+        }
+        this.executor = executor;
+        this.maxDocumentLength = maxDocumentLength;
+        this.documentParser = documentParser;
+    }
+
+    /**
+     * Create an executor for parsing documents, with a fixed number of daemon threads. Idle threads exit, and are
+     * created again when there is work.
+     *
+     * @param threads the most threads that parse at once
+     * @return a new executor
+     */
+    public static ExecutorService newParseExecutor(final int threads) {
+        final ThreadPoolExecutor executor = new ThreadPoolExecutor(threads, threads, 60, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>(), new NamingThreadFactory(CompletionParser.class, "parser"));
+        executor.allowCoreThreadTimeOut(true);
+        return executor;
+    }
 
     public static String updateDocumentChanges(final String uri, final int version, String document,
             final List<ChangeDocumentRequest.TextDocumentContentChangeEvent> changes) {
@@ -76,7 +154,7 @@ public class CompletionParser implements Closeable {
     }
 
     private PendingParse startParse(String uri) {
-        return docs.computeIfAbsent(uri, k -> new PendingParse(uri));
+        return docs.computeIfAbsent(uri, k -> new PendingParse(uri, executor, documentParser, maxDocumentLength));
     }
 
     public void update(final String uri, final int version,
