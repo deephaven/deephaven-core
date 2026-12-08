@@ -159,15 +159,20 @@ public class TimeLiteralReplacedExpression {
 
     /**
      * Returns the index just past the {@code /*} or {@code //} comment that opens at {@code start}, or the expression's
-     * length if it is unterminated. A line comment ends before its newline.
+     * length if it is unterminated. A line comment ends before its line terminator ({@code \n} or {@code \r}).
      */
     private static int endOfComment(final String expression, final int start) {
-        final boolean block = expression.charAt(start + 1) == '*';
-        final int close = block ? expression.indexOf("*/", start + 2) : expression.indexOf('\n', start + 2);
-        if (close < 0) {
-            return expression.length();
+        if (expression.charAt(start + 1) == '*') {
+            final int close = expression.indexOf("*/", start + 2);
+            return close < 0 ? expression.length() : close + 2;
         }
-        return block ? close + 2 : close;
+        for (int i = start + 2; i < expression.length(); i++) {
+            final char c = expression.charAt(i);
+            if (c == '\n' || c == '\r') {
+                return i;
+            }
+        }
+        return expression.length();
     }
 
     /**

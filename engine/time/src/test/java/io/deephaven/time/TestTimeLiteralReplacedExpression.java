@@ -266,6 +266,8 @@ public class TestTimeLiteralReplacedExpression {
                 {"/* 'PT1s' */ 1", "/* 'PT1s' */ 1"},
                 {"1 // \"\n + 'PT1s'", "1 // \"\n + _duration0"},
                 {"1 // it's\n + 'PT1s'", "1 // it's\n + _duration0"},
+                {"1 // it's\r + 'PT1s'", "1 // it's\r + _duration0"},
+                {"1 // \"\r\n + 'PT1s'", "1 // \"\r\n + _duration0"},
         };
         final List<String> wrong = new ArrayList<>();
         for (final String[] c : cases) {
