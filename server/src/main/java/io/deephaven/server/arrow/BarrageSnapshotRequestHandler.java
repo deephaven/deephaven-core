@@ -37,6 +37,12 @@ public class BarrageSnapshotRequestHandler implements ArrowFlightUtil.DoExchange
     private final StreamObserver<BarrageMessageWriter.MessageView> listener;
     private final BarrageMessageWriter.Factory streamGeneratorFactory;
 
+    /**
+     * Whether this stream has received its snapshot request. A stream carries exactly one request; gRPC delivers a
+     * call's messages one at a time, so no further synchronization is needed.
+     */
+    private boolean receivedRequest = false;
+
     public BarrageSnapshotRequestHandler(final ArrowFlightUtil.DoExchangeMarshaller marshaller,
             final TicketRouter ticketRouter,
             final SessionState session,
@@ -51,6 +57,12 @@ public class BarrageSnapshotRequestHandler implements ArrowFlightUtil.DoExchange
 
     @Override
     public void handleMessage(@NotNull final BarrageProtoUtil.MessageInfo message) {
+        if (receivedRequest) {
+            throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
+                    "A snapshot DoExchange stream accepts only one BarrageSnapshotRequest");
+        }
+        receivedRequest = true;
+
         validateMessage(message);
 
         final BarrageSnapshotRequest snapshotRequest = BarrageSnapshotRequest
