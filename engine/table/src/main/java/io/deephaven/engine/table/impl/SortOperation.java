@@ -6,6 +6,8 @@ package io.deephaven.engine.table.impl;
 import io.deephaven.api.SortSpec;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.chunk.LongChunk;
+import io.deephaven.engine.liveness.LivenessScope;
+import io.deephaven.engine.liveness.LivenessScopeStack;
 import io.deephaven.engine.table.ChunkSource;
 import io.deephaven.engine.table.DataIndexOptions;
 import io.deephaven.chunk.WritableLongChunk;
@@ -21,6 +23,7 @@ import io.deephaven.engine.table.impl.sources.SwitchColumnSource;
 import io.deephaven.engine.table.impl.sources.chunkcolumnsource.LongChunkColumnSource;
 import io.deephaven.engine.table.impl.util.LongColumnSourceRowRedirection;
 import io.deephaven.engine.table.impl.util.RowRedirection;
+import io.deephaven.util.SafeCloseable;
 import io.deephaven.util.SafeCloseableList;
 import io.deephaven.engine.table.impl.util.hash.NullableLongLongMap;
 import io.deephaven.engine.table.impl.util.hash.NullableLongLongMaps;
@@ -62,7 +65,8 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
     /** Stores reinterpreted column sources. */
     private final ColumnSource<Comparable<?>>[] sortColumns;
 
-    private final DataIndex dataIndex;
+    /** The data index this sort uses, if any, chosen by {@link #beginOperation(QueryTable)}. */
+    private DataIndex dataIndex;
 
     public SortOperation(final QueryTable parent, final SortSpec[] sortSpecIn) {
         this.parent = parent;
@@ -114,21 +118,35 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
         }
 
         parent.assertSortable(sortColumnNames);
+    }
 
-        // This sort operation might leverage a data index.
-        dataIndex = optimalIndex(parent);
+    /**
+     * Chooses the data index this sort uses, if any, and prepares the sort kernel. A refreshing index is kept live, and
+     * strongly reachable, until the sort's initialization is complete; the sort's listener does not use it, so the sort
+     * does not extend its life afterward. A memoized sort that is not computed neither chooses nor holds an index.
+     */
+    @Override
+    public SafeCloseable beginOperation(@NotNull final QueryTable parent) {
+        final LivenessScope dataIndexOwner = new LivenessScope(true);
+        try (final SafeCloseable ignored = LivenessScopeStack.open(dataIndexOwner, false)) {
+            dataIndex = optimalIndex(parent);
 
-        if (QueryTable.USE_INDIRECT_SORT_KERNELS) {
-            // Resolve (compiling on demand if necessary) the multi-column sort kernel for this sort now, while we
-            // are on a thread whose ExecutionContext has a QueryCompiler; the sort listener may otherwise be the
-            // first to need it, on an update graph thread that cannot compile. This is required even when this sort
-            // has a data index: the index accelerates the initial sort, but the listener's incremental sorts of
-            // added and modified rows do not use it. For an initially empty table (a refreshing blink table, for
-            // instance) the listener is always first. A data index on the leading sort columns sorts the rows of each
-            // of its groups by the remaining columns, with their own kernel.
-            SortHelpers.prepareSortKernel(sortOrder, sortColumns, comparators, comparatorsRespectEquality,
-                    dataIndex == null ? 0 : dataIndex.keyColumnNames().size());
+            if (QueryTable.USE_INDIRECT_SORT_KERNELS) {
+                // Resolve (compiling on demand if necessary) the multi-column sort kernel for this sort now, while we
+                // are on a thread whose ExecutionContext has a QueryCompiler; the sort listener may otherwise be the
+                // first to need it, on an update graph thread that cannot compile. This is required even when this
+                // sort has a data index: the index accelerates the initial sort, but the listener's incremental sorts
+                // of added and modified rows do not use it. For an initially empty table (a refreshing blink table,
+                // for instance) the listener is always first. A data index on the leading sort columns sorts the rows
+                // of each of its groups by the remaining columns, with their own kernel.
+                SortHelpers.prepareSortKernel(sortOrder, sortColumns, comparators, comparatorsRespectEquality,
+                        dataIndex == null ? 0 : dataIndex.keyColumnNames().size());
+            }
+        } catch (final RuntimeException | Error failure) {
+            dataIndexOwner.release();
+            throw failure;
         }
+        return dataIndexOwner::release;
     }
 
     @Override
