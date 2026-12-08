@@ -2272,6 +2272,27 @@ public class TestQueryLanguageParser {
     }
 
     @Test
+    public void testNegatePromotesToInt() {
+        final String[][] cases = {
+                {"-myByte", "negate(myByte)", "myByte"},
+                {"-myShort", "negate(myShort)", "myShort"},
+                {"-myChar", "negate(myChar)", "myChar"},
+                {"-myByteObj", "negate(myByteObj.byteValue())", "myByteObj"},
+                {"-myShortObj", "negate(myShortObj.shortValue())", "myShortObj"},
+                {"-myCharObj", "negate(myCharObj.charValue())", "myCharObj"},
+        };
+        final List<String> failures = new ArrayList<>();
+        for (final String[] c : cases) {
+            try {
+                check(c[0], c[1], int.class, new String[] {c[2]});
+            } catch (Exception | AssertionError e) {
+                failures.add(c[0] + ": " + e.getMessage());
+            }
+        }
+        assertTrue(String.join("\n", failures), failures.isEmpty());
+    }
+
+    @Test
     public void testNegateBoxedQueryScopeParam() {
         final QueryScope scope = new StandaloneQueryScope();
         scope.putParam("pi", 7);
