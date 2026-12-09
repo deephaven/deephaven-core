@@ -1280,6 +1280,50 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
         }
     }
 
+    /**
+     * Partition only the current update's rows of a blink table, then restore the blink attribute on each constituent.
+     * {@code transform} applies its function to an empty static table to find the result's constituent definition, so
+     * {@code assertBlink} must accept that table.
+     */
+    @Test
+    public void testTransformAssertBlink() {
+        final QueryTable source = testRefreshingTable(i(0, 1).toTracking(),
+                intCol("X", 0, 1), stringCol("Group", "A", "B"));
+        source.setAttribute(Table.BLINK_TABLE_ATTRIBUTE, true);
+
+        final PartitionedTable partitioned = source.removeBlink().partitionBy("Group");
+        final PartitionedTable transformed = partitioned.transform(Table::assertBlink);
+        assertTrue(transformed.table().isRefreshing());
+        assertEquals(source.getDefinition(), transformed.constituentDefinition());
+        assertEquals(2, transformed.constituents().length);
+        for (final Table constituent : transformed.constituents()) {
+            assertTrue(BlinkTableTools.isBlink(constituent));
+        }
+
+        final PartitionedTable proxied = transformed.proxy().update("Y = X * 2").target();
+        assertEquals(2, proxied.constituents().length);
+        for (final Table constituent : proxied.constituents()) {
+            assertTrue(BlinkTableTools.isBlink(constituent));
+        }
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            removeRows(source, i(0, 1));
+            addToTable(source, i(2, 3), intCol("X", 2, 3), stringCol("Group", "B", "C"));
+            source.notifyListeners(i(2, 3), i(0, 1), i());
+        });
+
+        final Table merged = transformed.merge();
+        assertTableEquals(source, merged.sort("X"));
+        // Group A emptied and was removed; group C is a new constituent
+        assertEquals(2, transformed.constituents().length);
+        for (final Table constituent : transformed.constituents()) {
+            assertTrue(BlinkTableTools.isBlink(constituent));
+            assertFalse(((BaseTable<?>) constituent).isFailed());
+        }
+        assertTableEquals(source.update("Y = X * 2"), proxied.merge().sort("X"));
+    }
+
     @Test
     public void testPartitionedTableSort() throws IOException {
         final File tmpDir = Files.createTempDirectory("PartitionedTableTest-").toFile();

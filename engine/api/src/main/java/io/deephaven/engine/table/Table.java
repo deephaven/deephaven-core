@@ -658,11 +658,14 @@ public interface Table extends
      * </p>
      *
      * <p>
-     * A static table never removes its rows, so it cannot be a blink table.
+     * A static table never removes its rows, so it cannot be a blink table. An empty static table is accepted and
+     * returned unchanged, without the blink attribute. An empty static table never contains rows that span more than
+     * one update cycle, therefore it does not violate the blink contract as other static tables do.
      * </p>
      *
-     * @return A child table with the blink attribute set, or this table if already a blink table.
-     * @throws IllegalArgumentException if this table is not {@link #isRefreshing() refreshing}
+     * @return A child table with the blink attribute set, this table if already a blink table, or this table if it is
+     *         static and empty.
+     * @throws IllegalArgumentException if this table is neither {@link #isRefreshing() refreshing} nor empty
      */
     @ConcurrentMethod
     Table assertBlink();
