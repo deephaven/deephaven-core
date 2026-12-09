@@ -27,7 +27,7 @@ The percentage of rows to return, given as a floating-point number from 0 (0%) t
 
 A new table containing the first `percent` of the source table's rows, where `percent` is a fraction (`0.4` means 40%).
 
-`headPct` rounds the number of rows up to the nearest whole row. Because the calculation uses floating-point arithmetic, a percentage that should give a whole number of rows can return one extra row. For example, `headPct(0.07)` on a 100-row table returns 8 rows, because `0.07 * 100` evaluates to `7.000000000000001`.
+`headPct` rounds the number of rows up to the nearest whole row. Because the calculation uses floating-point arithmetic, a percentage that should give a whole number of rows can return one extra row. For example, `headPct(0.07)` on a 100-row table returns 8 rows, because `0.07d * 100` evaluates to `7.000000000000001`.
 
 If the source table is [refreshing](../../../conceptual/table-types.md), the result updates to always contain the first `percent` of the source's current rows, recalculating the number of rows from the source's current size.
 
