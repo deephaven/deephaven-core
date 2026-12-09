@@ -2251,11 +2251,11 @@ public class TestQueryLanguageParser {
     @Test
     public void testNegateBoxed() {
         checkCases(new Object[][] {
-                {"-myIntObj", "negate(myIntObj)", int.class, "myIntObj"},
-                {"-myLongObj", "negate(myLongObj)", long.class, "myLongObj"},
-                {"-myDoubleObj", "negate(myDoubleObj)", double.class, "myDoubleObj"},
-                {"-(myIntObj)", "negate((myIntObj))", int.class, "myIntObj"},
-                {"-(Integer) myInt", "negate((Integer) myInt)", int.class, "myInt"},
+                {"-myIntObj", "negate(myIntObj.intValue())", int.class, "myIntObj"},
+                {"-myLongObj", "negate(myLongObj.longValue())", long.class, "myLongObj"},
+                {"-myDoubleObj", "negate(myDoubleObj.doubleValue())", double.class, "myDoubleObj"},
+                {"-(myIntObj)", "negate((myIntObj).intValue())", int.class, "myIntObj"},
+                {"-(Integer) myInt", "negate(((Integer) myInt).intValue())", int.class, "myInt"},
         });
     }
 
@@ -2265,9 +2265,9 @@ public class TestQueryLanguageParser {
                 {"-myByte", "negate(myByte)", int.class, "myByte"},
                 {"-myShort", "negate(myShort)", int.class, "myShort"},
                 {"-myChar", "negate(myChar)", int.class, "myChar"},
-                {"-myByteObj", "negate(myByteObj)", int.class, "myByteObj"},
-                {"-myShortObj", "negate(myShortObj)", int.class, "myShortObj"},
-                {"-myCharObj", "negate(myCharObj)", int.class, "myCharObj"},
+                {"-myByteObj", "negate(myByteObj.byteValue())", int.class, "myByteObj"},
+                {"-myShortObj", "negate(myShortObj.shortValue())", int.class, "myShortObj"},
+                {"-myCharObj", "negate(myCharObj.charValue())", int.class, "myCharObj"},
         });
     }
 

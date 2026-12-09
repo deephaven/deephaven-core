@@ -1721,12 +1721,12 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
         }
 
         final Node origParent = n.getParentNode().orElseThrow();
-        final MethodCallExpr unaryOpOverloadMethod = new MethodCallExpr(opName, n.getExpression());
-        if (TypeUtils.isBoxedType(ret)) {
-            // leave a boxed operand to javac, which unboxes it to the overload for its own primitive type - our own
-            // overload selection is broken for unboxing here
-            unaryOpOverloadMethod.setData(QueryLanguageParserDataKeys.NO_PARAMETER_REWRITING_FLAG, true);
+        Expression operand = n.getExpression();
+        if (n.getOperator() == UnaryExpr.Operator.MINUS && TypeUtils.isBoxedType(ret)) {
+            // unbox to the operand's own primitive type, so that we and javac resolve the same overload
+            operand = new MethodCallExpr(operand, TypeUtils.getUnboxedType(ret).getName() + "Value");
         }
+        final MethodCallExpr unaryOpOverloadMethod = new MethodCallExpr(opName, operand);
         replaceChildExpression(origParent, n, unaryOpOverloadMethod);
 
         nothingPrintedAssertion.run();
