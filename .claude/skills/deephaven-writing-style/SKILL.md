@@ -149,7 +149,7 @@ required searches, not optional style intuition:
   argument conveys useful information to the reader. See **Method names in prose** above.
 - Run these three searches on every changed file, Python and Groovy together, before the first
   push. **Narration:** search reference pages, excluding individual `reference/community-questions/*` Q&A pages (the Tone rule
-  allows conversational narration there) but keeping `cq-index.md`, for "we ", " I ", and "let's"; reference examples use
+  allows conversational narration there) but keeping `cq-index.md`, for "we ", "our ", "us ", " I ", and "let's"; reference examples use
   the third person ("The following example adds"). **Front matter:** if a `title:` value
   contains ": ", quote the whole value. Never add `sidebar_label:`; `docs/tools/sidebar-check`
   fails any page that sets it. The displayed label is the `label` in `sidebar.json`: when you
