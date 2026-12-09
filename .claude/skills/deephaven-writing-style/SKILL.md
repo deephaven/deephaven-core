@@ -148,7 +148,8 @@ required searches, not optional style intuition:
   However, parentheses *with* arguments (e.g. `` `isNaN(value)` ``) are acceptable when the
   argument conveys useful information to the reader. See **Method names in prose** above.
 - Run these three searches on every changed file, Python and Groovy together, before the first
-  push. **Narration:** search reference pages for "we ", " I ", and "let's"; reference examples use
+  push. **Narration:** search reference pages, excluding individual `reference/community-questions/*` Q&A pages (the Tone rule
+  allows conversational narration there) but keeping `cq-index.md`, for "we ", " I ", and "let's"; reference examples use
   the third person ("The following example adds"). **Front matter:** if a `title:` or
   `sidebar_label:` value contains ": ", quote the whole value, and keep the page title and the
   sidebar label for the same page in the same case. **Terms:** for each hyphenated technical term
