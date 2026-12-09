@@ -96,7 +96,7 @@ The `conv_null` argument of [`to_pandas`](../reference/pandas/to-pandas.md) cont
 With `conv_null=False`, each column gets a plain [NumPy](./use-numpy.md) dtype:
 
 - Numeric columns get dtypes such as `int32` and `float64`, and `char` columns get `uint16`. Sentinel values stay in the DataFrame as ordinary numbers instead of becoming `pandas.NA`.
-- Boolean columns get the [NumPy](./use-numpy.md) `bool` dtype, and a null Boolean value reads as `True`.
+- Boolean columns get the [NumPy](./use-numpy.md) `bool` dtype. A null in a Boolean or String column raises an error, because [NumPy](./use-numpy.md) `bool` and `str` arrays have no null value.
 
 The following example converts the `source` table from [Convert a table to a DataFrame and back](#convert-a-table-to-a-dataframe-and-back) with `conv_null=False` and prints the resulting dtypes:
 

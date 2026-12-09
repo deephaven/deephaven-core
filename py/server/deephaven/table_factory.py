@@ -178,6 +178,23 @@ def _new_table_from_mapping(cols: Mapping[str, Sequence]) -> Table:
         field.type != pa.null() and arrow.is_deephaven_compatible(field.type)
         for field in pa_table.schema
     ):
+        # The Arrow import reads the bits of these types as a signed or half-float value and takes Deephaven's null
+        # constant for a null. Without the wider type, 128 in a uint8 column, 2**31 in a uint32 column and -0.0 in a
+        # float16 column become nulls. The column types stay short, long and float.
+        widened = {
+            pa.uint8(): pa.int16(),
+            pa.uint32(): pa.int64(),
+            pa.float16(): pa.float32(),
+        }
+        if any(field.type in widened for field in pa_table.schema):
+            pa_table = pa_table.cast(
+                pa.schema(
+                    [
+                        field.with_type(widened.get(field.type, field.type))
+                        for field in pa_table.schema
+                    ]
+                )
+            )
         return arrow.to_table(pa_table)
 
     # pyarrow can't type some columns, such as a list that mixes ints and strings.

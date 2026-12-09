@@ -42,8 +42,6 @@ def _column_to_numpy_array(col_def: ColumnDefinition, j_array: jpy.JType) -> np.
     """
     try:
         return _j_array_to_numpy_array(col_def.data_type, j_array)
-    except DHError:
-        raise
     except Exception as e:
         raise DHError(
             e, f"failed to create a numpy array for the column {col_def.name}"
@@ -97,8 +95,9 @@ def to_numpy(table: Table, cols: Sequence[str] | None = None) -> np.ndarray:
     Returns:
         a numpy ndarray
 
-    Raise:
-        DHError
+    Raises:
+        DHError: if the columns have different types, or a Boolean or String column holds a null, which a NumPy bool
+            or str array can't hold
     """
 
     try:

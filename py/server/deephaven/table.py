@@ -2462,8 +2462,9 @@ class Table(_TableOperations["Table"]):
         Returns:
             A generator that yields a dictionary of column names to numpy arrays.
 
-        Raises
+        Raises:
             ValueError
+            DHError: if a Boolean or String column holds a null, which a NumPy bool or str array can't hold
         """
         from deephaven._table_reader import (
             _table_reader_chunk_dict,
@@ -2507,6 +2508,7 @@ class Table(_TableOperations["Table"]):
 
         Raises:
             ValueError
+            DHError: if a Boolean or String column holds a null, which a NumPy bool or str array can't hold
         """
         from deephaven._table_reader import (
             _table_reader_chunk_tuple,

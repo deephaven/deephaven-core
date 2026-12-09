@@ -230,6 +230,8 @@ handle = listen(source, listener_function)
 
 ![`source` updates while the listener prints added rows](../assets/how-to/listen-added-chunks.gif)
 
+NumPy `bool` and `str` arrays have no null value. A [`TableUpdate`](https://deephaven.io/core/pydoc/code/deephaven.table_listener.html#deephaven.table_listener.TableUpdate) accessor, such as `added` or `added_chunks`, raises an error when it reads a null in a Boolean or String column. If such a column can contain nulls, filter them out with [`where`](../reference/table-operations/filter/where.md) before you listen, or pass `cols` to leave the column out.
+
 ## Error handling
 
 You can give a table listener an error handler. Deephaven calls the handler when the listener function or class raises an exception, or when a table the listener listens to fails. It passes the handler a [`RuntimeError`](https://docs.python.org/3/library/exceptions.html#RuntimeError) whose message contains the stack trace of the original error.

@@ -300,6 +300,28 @@ class TableFactoryTestCase(BaseTestCase):
         self.assertTrue(math.isnan(nan_none[1]))
         self.assertEqual(NULL_DOUBLE, nan_none[2])
 
+    def test_new_table_dict_unsigned_and_half_float(self) -> None:
+        # These values have the same bits as a Deephaven null constant of a narrower signed type. They must stay
+        # values, not become nulls.
+        t = new_table(
+            {
+                "U8": np.array([0, 127, 128, 255], dtype=np.uint8),
+                "U32": np.array([0, 2**31 - 1, 2**31, 2**32 - 1], dtype=np.uint32),
+                "F16": np.array([-0.0, 0.0, 1.5, np.nan], dtype=np.float16),
+            }
+        )
+        self.assertEqual(
+            [dtypes.short, dtypes.long, dtypes.float32],
+            [col.data_type for col in t.columns],
+        )
+        rows = list(t.update(["F16Null = isNull(F16)"]).iter_dict())
+        self.assertEqual([0, 127, 128, 255], [r["U8"] for r in rows])
+        self.assertEqual([0, 2**31 - 1, 2**31, 2**32 - 1], [r["U32"] for r in rows])
+        self.assertEqual([False] * 4, [r["F16Null"] for r in rows])
+        self.assertEqual(-1.0, math.copysign(1.0, rows[0]["F16"]))
+        self.assertEqual(1.5, rows[2]["F16"])
+        self.assertTrue(math.isnan(rows[3]["F16"]))
+
     def test_new_table_dict_column_names(self) -> None:
         t = new_table({"A.B": [1.5], "A_B": [2.5]})
         self.assertEqual(["AB", "A_B"], [c.name for c in t.columns])

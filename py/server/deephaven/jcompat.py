@@ -338,6 +338,12 @@ def _j_array_to_sequence(j_array: jpy.JType) -> Sequence[Any]:
     return tuple(wrap_j_object(j_array[i]) for i in range(len(j_array)))
 
 
+_NULL_IN_NUMPY_ARRAY_MSG = (
+    "the {} data has a null, which a NumPy {} array can't hold. Filter out the nulls first, or read the data in a "
+    "way that keeps nulls, such as to_pandas, iter_dict or iter_tuple."
+)
+
+
 def _j_array_to_numpy_array(dtype: DType, j_array: jpy.JType) -> np.ndarray:
     """Produces a numpy array from the DType and given Java array.
 
@@ -349,7 +355,7 @@ def _j_array_to_numpy_array(dtype: DType, j_array: jpy.JType) -> np.ndarray:
         np.ndarray: The numpy array or None if the Java array is None
 
     Raises:
-        DHError
+        DHError: if a Boolean or String array holds a null
     """
 
     if dtype.is_primitive:
@@ -359,11 +365,17 @@ def _j_array_to_numpy_array(dtype: DType, j_array: jpy.JType) -> np.ndarray:
         np_long_array = np.frombuffer(longs, np.int64)
         np_array = np_long_array.view(np.dtype(dtype.np_type))
     elif dtype == dtypes.bool_:
-        # dh nulls will be preserved and show up as True b/c the underlying byte array isn't modified
         bytes_ = _JPrimitiveArrayConversionUtility.translateArrayBooleanToByte(j_array)
+        # A NumPy bool array can't hold a null. Without this check a null reads as True, because its byte isn't 0.
+        if (np.frombuffer(bytes_, np.int8) == _NULL_BOOLEAN_AS_BYTE).any():
+            raise DHError(message=_NULL_IN_NUMPY_ARRAY_MSG.format("Boolean", "bool"))
         np_array = np.frombuffer(bytes_, dtype.np_type)
     elif dtype == dtypes.string:
-        np_array = np.array(j_array, dtypes.string.np_type)
+        # jpy turns a null String into None. Without this check it reads as the string 'None'.
+        np_obj_array = np.array(j_array, np.object_)
+        if np.equal(np_obj_array, None).any():  # type: ignore[call-overload]
+            raise DHError(message=_NULL_IN_NUMPY_ARRAY_MSG.format("String", "str"))
+        np_array = np_obj_array.astype(dtypes.string.np_type)
     elif dtype.np_type is not np.object_:
         try:
             np_array = np.frombuffer(j_array, dtype.np_type)

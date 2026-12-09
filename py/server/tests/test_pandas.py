@@ -523,9 +523,10 @@ class PandasTestCase(BaseTestCase):
         self.assertIs(pd.NA, df["S"][1])
         self.assert_table_equals(t, to_table(df))
 
-        # Without null conversion, NumPy has no null for a str array.
-        df = to_pandas(t, dtype_backend=None, conv_null=False)
-        self.assertEqual(["a", "None"], df["S"].tolist())
+        # Without null conversion, the column is a NumPy str array, which has no null.
+        with self.assertRaises(DHError) as cm:
+            to_pandas(t, dtype_backend=None, conv_null=False)
+        self.assertIn("the String data has a null", str(cm.exception))
 
     def test_to_table_nullable_float_missing(self) -> None:
         for pd_dtype, dh_dtype in [

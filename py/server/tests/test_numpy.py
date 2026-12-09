@@ -105,6 +105,22 @@ class NumpyTestCase(BaseTestCase):
             np_array = to_numpy(tmp_table, tmp_table.column_names)
             self.assertEqual((2, 5), np_array.shape)
 
+    def test_to_numpy_bool_str_null_raises(self) -> None:
+        t = new_table(
+            [bool_col("B", [True, None, False]), string_col("S", ["a", None, "None"])]
+        )
+        # NumPy bool and str arrays have no null. A null must not read as True or 'None'.
+        for col, type_name in [("B", "Boolean"), ("S", "String")]:
+            with self.subTest(col=col):
+                with self.assertRaises(DHError) as cm:
+                    to_numpy(t, [col])
+                self.assertIn(f"the {type_name} data has a null", str(cm.exception))
+                self.assertIn(f"column {col}", str(cm.exception))
+
+        no_nulls = t.where("!isNull(B)")
+        self.assertEqual([[True], [False]], to_numpy(no_nulls, ["B"]).tolist())
+        self.assertEqual([["a"], ["None"]], to_numpy(no_nulls, ["S"]).tolist())
+
     def test_to_numpy_remap(self):
         for col_name in self.test_table.definition:
             with self.subTest(f"test single column to numpy - {col_name}"):

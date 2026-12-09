@@ -177,9 +177,19 @@ def test_udf(x, y: np.ndarray[{_J_TYPE_NP_DTYPE_MAP[j_dtype]}]) -> np.bool_:
             def test_udf(p1: np.ndarray[str], *, p2=None) -> bool:
                 return bool(len(p1))
 
+            # A NumPy str array has no null, so a null String raises.
             t = (
                 empty_table(10)
                 .update(["X = i % 3", "Y = i % 2 == 0? `deephaven`: null"])
+                .group_by("X")
+            )
+            with self.assertRaises(DHError) as cm:
+                t.update(["X1 = test_udf(Y)"])
+            self.assertIn("the String data has a null", str(cm.exception))
+
+            t = (
+                empty_table(10)
+                .update(["X = i % 3", "Y = i % 2 == 0? `deephaven`: `core`"])
                 .group_by("X")
             )
             t1 = t.update(["X1 = test_udf(Y)"])
@@ -227,13 +237,15 @@ def test_udf(x, y: np.ndarray[{_J_TYPE_NP_DTYPE_MAP[j_dtype]}]) -> np.bool_:
             def test_udf(p1: np.ndarray[np.bool_], p2=None) -> bool:
                 return bool(len(p1))
 
+            # A NumPy bool array has no null, so a null Boolean raises.
             t = (
                 empty_table(10)
                 .update(["X = i % 3", "Y = i % 2 == 0? true : null"])
                 .group_by("X")
             )
-            t1 = t.update(["X1 = test_udf(Y)"])
-            self.assertEqual(t1.columns[2].data_type, dtypes.bool_)
+            with self.assertRaises(DHError) as cm:
+                t.update(["X1 = test_udf(Y)"])
+            self.assertIn("the Boolean data has a null", str(cm.exception))
             t = (
                 empty_table(10)
                 .update(["X = i % 3", "Y = i % 2 == 0? true : false"])
@@ -345,14 +357,17 @@ def test_udf(x, y: np.ndarray[{_J_TYPE_NP_DTYPE_MAP[j_dtype]}]) -> bool:
                 z = dh_null_to_nan(p1, type_promotion=tp)
                 return z.dtype.type == np.float64 and np.any(np.isnan(z))
 
+            # A null Boolean raises before the UDF runs, so dh_null_to_nan never sees it.
             t = (
                 empty_table(100)
                 .update(["X = i % 10", "Y = i % 3 == 0? true : null"])
                 .group_by("X")
             )
-            rest = t.update(["X1 = test_udf(Y)"])
-            self.assertEqual(17, rest.to_string().count("true"))
+            with self.assertRaises(DHError) as cm:
+                t.update(["X1 = test_udf(Y)"])
+            self.assertIn("the Boolean data has a null", str(cm.exception))
 
+            t = empty_table(100).update(["X = i % 10", "Y = i % 3 == 0"]).group_by("X")
             with self.assertRaises(DHError) as cm:
                 t.update(["X1 = test_udf(Y, null, false)"])
             self.assertRegex(
