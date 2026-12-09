@@ -357,7 +357,7 @@ def _j_array_to_numpy_array(
         DHError
     """
 
-    if bool_str_null_as_none and dtype in (dtypes.bool_, dtypes.string):
+    if bool_str_null_as_none and dtype == dtypes.string:
         return np.array(j_array, dtype=np.object_)
 
     if dtype.is_primitive:
@@ -367,9 +367,16 @@ def _j_array_to_numpy_array(
         np_long_array = np.frombuffer(longs, np.int64)
         np_array = np_long_array.view(np.dtype(dtype.np_type))
     elif dtype == dtypes.bool_:
-        # dh nulls will be preserved and show up as True b/c the underlying byte array isn't modified
         bytes_ = _JPrimitiveArrayConversionUtility.translateArrayBooleanToByte(j_array)
-        np_array = np.frombuffer(bytes_, dtype.np_type)
+        if bool_str_null_as_none:
+            # Built from the bytes in NumPy. Building it from the Java Boolean[] reads one element at a time
+            # through jpy, which took about 355 ms for a million rows against about 5 ms this way.
+            np_bytes = np.frombuffer(bytes_, np.int8)
+            np_array = (np_bytes == 1).astype(np.object_)
+            np_array[np_bytes == _NULL_BOOLEAN_AS_BYTE] = None
+        else:
+            # dh nulls will be preserved and show up as True b/c the underlying byte array isn't modified
+            np_array = np.frombuffer(bytes_, dtype.np_type)
     elif dtype == dtypes.string:
         np_array = np.array(j_array, dtypes.string.np_type)
     elif dtype.np_type is not np.object_:
