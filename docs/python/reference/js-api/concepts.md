@@ -2,48 +2,60 @@
 title: JavaScript API concepts
 ---
 
-Ticking tables are the core feature of Deephaven. The [Deephaven JS API](/core/client-api/javascript/modules/dh.html) provides the means to create or discover tables in a format that is familiar to JS developers. It generally works through asynchronous tools like promises and events.
+Ticking tables are the core feature of Deephaven. A [ticking table](../../conceptual/table-types.md#standard-streaming-tables) is a table whose rows are added, modified, or removed in real time as its data changes. The [Deephaven JS API](/core/client-api/javascript/modules/dh.html) lets JavaScript clients create or discover tables. Calls that need the server are asynchronous: they return promises or deliver results through events. This page explains how JS API tables, [viewport subscriptions](#viewport-subscriptions), [full-table subscriptions](#full-table-subscriptions), and [snapshots](#snapshots) relate.
 
-The configuration of a Deephaven table is immutable, but new tables can easily be created. Sorting, filtering, or adjusting the columns of a table are all performed by passing the original table back to the server with one or more of those operations. The server then sends back a new table, and the client can request data based on the results of the operation.
+## Tables
 
-A table subscription consists of the client specifying which rows or columns it wants data from. The server then sends updates as needed. These updates can take the form of:
+The configuration of a Deephaven table is immutable, but the client can derive new tables from it. To sort, filter, or change the columns of a table, the client sends the original table and those operations to the server. The server then sends back a new table, and the client can request data from it.
 
-- A snapshot: the data for all rows and columns that were requested.
-- A delta: only the added, modified, and removed rows and columns.
+The JS API provides [`Table`](/core/client-api/javascript/classes/dh.Table.html) objects that behave as if they were mutable. A UI component can keep a single [`Table`](/core/client-api/javascript/classes/dh.Table.html) instance while these methods change it:
 
-The client can cancel its subscription to a table. It can also request a snapshot without any subscription.
+- [`applySort`](/core/client-api/javascript/classes/dh.Table.html#applysort) changes the sort.
+- [`applyFilter`](/core/client-api/javascript/classes/dh.Table.html#applyfilter) changes the filters.
+- [`applyCustomColumns`](/core/client-api/javascript/classes/dh.Table.html#applycustomcolumns) changes the columns.
 
-While the server's table is immutable, the JS API provides [`Table`](/core/client-api/javascript/classes/dh.Table.html) objects that seem to be mutable. A given UI component can therefore keep a single `Table` instance while its sort, filter, or columns change. If something goes wrong while applying a change, the table reverts to the previously working configuration. It then emits a `"requestfailed"` event to indicate that something went wrong.
+If one of these changes fails on the server, the table reverts to its previous working configuration and emits a `"requestfailed"` event.
 
-## Table subscriptions
+## Reading table data
 
-Data can be obtained from tables in two basic ways: a subscription to the entire table, or a subscription to a specific viewport. A viewport is a range of rows and a set of columns. Recall that Deephaven table data is column-oriented, so both kinds of subscription let you specify the columns. Only a viewport subscription lets you specify the rows.
+A viewport is a chosen set of rows and a chosen set of columns in a table, such as the rows a UI grid currently displays. A client can read data from a table in three ways: a [viewport subscription](#viewport-subscriptions), a [full-table subscription](#full-table-subscriptions), or a one-time [snapshot](#snapshots). Each mode takes an options object whose `columns` property picks the columns. The viewport subscription and the snapshot also take a `rows` property that picks the row positions to include. For the optional properties, such as `updateIntervalMs`, see [`ViewportSubscriptionOptions`](/core/client-api/javascript/interfaces/dh.ViewportSubscriptionOptions.html), [`SubscriptionOptions`](/core/client-api/javascript/interfaces/dh.SubscriptionOptions.html), and [`SnapshotOptions`](/core/client-api/javascript/interfaces/dh.SnapshotOptions.html).
 
-In either case, a subscription fires an `"updated"` event each time its data changes. The event data implements the [`TableData`](/core/client-api/javascript/interfaces/dh.TableData.html) interface, which provides access to all data currently available.
+| Mode                                                 | Method                                                                                                             | Returns                                                                                                                                                                                             | Selects rows | Receives updates | Use it to                                        |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ | ---------------- | ------------------------------------------------ |
+| [Viewport subscription](#viewport-subscriptions)     | [`Table.createViewportSubscription`](/core/client-api/javascript/classes/dh.Table.html#createviewportsubscription) | [`TableViewportSubscription`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html); event data is [`ViewportData`](/core/client-api/javascript/interfaces/dh.ViewportData.html)   | Yes          | Yes              | Display the part of a table a user is looking at |
+| [Full-table subscription](#full-table-subscriptions) | [`Table.createSubscription`](/core/client-api/javascript/classes/dh.Table.html#createsubscription)                 | [`TableSubscription`](/core/client-api/javascript/classes/dh.TableSubscription.html); event data is [`SubscriptionTableData`](/core/client-api/javascript/interfaces/dh.SubscriptionTableData.html) | No           | Yes              | Work with every row, for example in a chart      |
+| [Snapshot](#snapshots)                               | [`Table.createSnapshot`](/core/client-api/javascript/classes/dh.Table.html#createsnapshot)                         | Promise of [`TableData`](/core/client-api/javascript/interfaces/dh.TableData.html)                                                                                                                  | Yes          | No               | Read data once without receiving updates         |
 
-Viewports are generally small enough that it is safe to walk all of their values. Use this API with care on full-table subscriptions. Since the data is column-oriented (even on the client), it is generally more efficient to iterate over all data within a column than to read by row. However, that is not always realistic when it comes to rendering data.
+Both kinds of subscription fire an `"updated"` event each time their data changes. The event data:
 
-A `TableData` instance offers several ways to read values:
+- Implements the [`TableData`](/core/client-api/javascript/interfaces/dh.TableData.html) interface, which provides access to all data currently in the subscription.
+- For a full-table subscription, also reports which rows were added, removed, and modified since the previous update, as described in [Full-table subscriptions](#full-table-subscriptions).
 
-- The `rows` property exposes `Row` instances. Read a value from a row with either `row.get(column)` or `column.get(row)`, where `column` is one of the `Table`'s columns.
-- If the desired row is known, `TableData.get(index)` reads a `Row`.
-- `TableData.getData(index, column)` reads the value itself.
+Both kinds of subscription also fire these events:
 
-### Viewports
+- `"requestfailed"`: the server ended the subscription with an error. The subscription is closed and receives no more data, so create a new one.
+- `"disconnect"`: the connection to the server was lost. No `"updated"` events fire until the connection is back, and the subscription is re-sent automatically.
+- `"reconnect"`: the connection is back and the subscription has been re-sent. Data follows in `"updated"` events.
+- `"reconnectfailed"`: the subscription could not be re-established after a reconnect. The subscription is closed, so create a new one from a live table.
 
-The usual mode of operation is to subscribe to a viewport and display it in a UI. To create a viewport subscription, call [`Table.createViewportSubscription()`](/core/client-api/javascript/classes/dh.Table.html#createviewportsubscription) with an options object:
+A subscription reads the table as it was when the subscription was created. When the [table's sort, filter, or columns change](#tables), neither a [viewport subscription](#viewport-subscriptions) nor a [full-table subscription](#full-table-subscriptions) closes or changes automatically. To view the table's new configuration, close the old subscription and create a new one.
 
-- The `rows` property sets the rows to include. It is either a [`RangeSet`](/core/client-api/javascript/classes/dh.RangeSet.html) or an object with `first` and `last` properties.
+### Viewport subscriptions
+
+The usual mode of operation is to subscribe to a viewport and display it in a UI. To create a viewport subscription, call [`Table.createViewportSubscription`](/core/client-api/javascript/classes/dh.Table.html#createviewportsubscription) with an options object:
+
+- The `rows` property sets the rows to include. It is either a [`RangeSet`](/core/client-api/javascript/classes/dh.RangeSet.html) of row positions or an object with `first` and `last` properties. Positions count from 0 at the first row of the table, or from the last row if the options object sets `isReverseViewport` to `true`.
 - The `columns` property sets the columns to include.
 
-Both properties are required. The method returns a [`TableViewportSubscription`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html). This object is the source of the viewport's data:
+Both properties are required. Each call returns a new, independent [`TableViewportSubscription`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html), so a [`Table`](/core/client-api/javascript/classes/dh.Table.html) can have several open at once. This object is the source of the viewport's data:
 
-- It fires the `"updated"` event whenever data from the server arrives. The `Table` instance does not fire this event for the subscription.
-- Its [`getViewportData()`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html#getviewportdata) method returns a promise of the most recent data available. The data is a [`ViewportData`](/core/client-api/javascript/interfaces/dh.ViewportData.html) instance. It also has an `offset` property, which is the position of its first row within the table.
-- Its [`update()`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html#update) method changes the rows and columns of the viewport. It takes the same `rows` and `columns` properties.
-- Its [`close()`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html#close) method stops the subscription and releases its resources.
+- It fires the `"updated"` event whenever data from the server arrives. The [`Table`](/core/client-api/javascript/classes/dh.Table.html) instance does not fire this subscription's `"updated"` event.
+- Its `"updated"` event data is a [`ViewportData`](/core/client-api/javascript/interfaces/dh.ViewportData.html) instance, whose [`offset`](/core/client-api/javascript/interfaces/dh.ViewportData.html#offset) property is the position of its first row within the table.
+- Its [`getViewportData`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html#getviewportdata) method returns a promise of the most recent [`ViewportData`](/core/client-api/javascript/interfaces/dh.ViewportData.html).
+- Its [`update`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html#update) method changes the rows and columns of the viewport. It takes the same `rows` and `columns` properties as [`createViewportSubscription`](/core/client-api/javascript/classes/dh.Table.html#createviewportsubscription). It cannot change the update interval or the preview options.
+- Its [`close`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html#close) method stops the subscription and releases its resources. Call it on every viewport subscription when it is no longer needed.
 
-The following example subscribes to the first 10 rows of every column. Each time the data changes, it logs the offset and the number of rows received:
+The examples on this page assume `table` is a [`Table`](/core/client-api/javascript/classes/dh.Table.html) that the client has already fetched, as shown in [Use the JS API](../../how-to-guides/use-jsapi.md). The following example subscribes to the first 10 rows of every column. Each time the data changes, it logs the offset and the number of rows received:
 
 ```javascript
 const subscription = table.createViewportSubscription({
@@ -63,23 +75,28 @@ When the viewport is no longer needed, close it:
 subscription.close();
 ```
 
-Each call to `createViewportSubscription()` creates a new, independent subscription. A `Table` can have several viewport subscriptions open at once. Every `TableViewportSubscription` must have `close()` called on it to release its resources.
-
-A viewport subscription reads the table as it was when the subscription was created. It does not close or change automatically when the table's sort, filter, or columns change. To view the table's new configuration, close the old subscription and create a new one.
-
-> [!NOTE]
-> Older code may call `Table.setViewport()`, `Table.getViewportData()`, or `Table.subscribe()`. These methods are deprecated. Use `Table.createViewportSubscription()` and `Table.createSubscription()` instead.
-
 ### Full-table subscriptions
 
-For some applications, it does not make sense to subscribe to only a limited range of rows, because the entire table is needed. In a browser-based JS application, charts are probably the most common example of this. Take care to avoid inundating the client with data. JS is a singly threaded language, and millions of rows could pause it for seconds, depending on how many columns are being read.
+Some features, such as charts, need every row of the table rather than a limited range of rows.
 
-To create a full-table subscription, call [`Table.createSubscription()`](/core/client-api/javascript/classes/dh.Table.html#createsubscription) with an options object. Its `columns` property is required and sets the columns to include. The method returns a [`TableSubscription`](/core/client-api/javascript/classes/dh.TableSubscription.html), which has:
+To create a full-table subscription, call [`Table.createSubscription`](/core/client-api/javascript/classes/dh.Table.html#createsubscription) with an options object. Its `columns` property is required and sets the columns to include. The method returns a [`TableSubscription`](/core/client-api/javascript/classes/dh.TableSubscription.html), which has:
 
-- An `"updated"` event that fires when data is available.
-- A [`close()`](/core/client-api/javascript/classes/dh.TableSubscription.html#close) method that stops the subscription.
+- An `"updated"` event that fires when data is available. As with viewport subscriptions, the subscription instance fires its `"updated"` event, not the [`Table`](/core/client-api/javascript/classes/dh.Table.html) instance.
+- A [`close`](/core/client-api/javascript/classes/dh.TableSubscription.html#close) method that stops the subscription. Call it on every full-table subscription when it is no longer needed.
 
-Like viewport subscriptions, full-table subscriptions fire their events from the subscription instance, not from the `Table` instance.
+Full-table subscriptions tend to be larger than viewports, so their event data implements [`SubscriptionTableData`](/core/client-api/javascript/interfaces/dh.SubscriptionTableData.html), which tells the client what changed and not only what is there. Its [`RangeSet`](/core/client-api/javascript/classes/dh.RangeSet.html) properties hold [row keys](../../conceptual/table-update-model.md#describing-table-updates). A row key identifies a row independently of its position in the table.
+
+- [`added`](/core/client-api/javascript/interfaces/dh.SubscriptionTableData.html#added), [`removed`](/core/client-api/javascript/interfaces/dh.SubscriptionTableData.html#removed), and [`modified`](/core/client-api/javascript/interfaces/dh.SubscriptionTableData.html#modified) hold the rows that changed since the last update.
+- [`fullIndex`](/core/client-api/javascript/interfaces/dh.SubscriptionTableData.html#fullindex) holds every row in the subscription.
+
+These [`RangeSet`](/core/client-api/javascript/classes/dh.RangeSet.html) objects and the row keys in them are valid only for the update that delivered them, because the API can rearrange them between updates. Read them inside the `"updated"` listener, and do not keep them or their row keys for a later update.
+
+JavaScript is single-threaded, so reading a large table can pause the page, and each extra column adds to the pause. To keep the page responsive:
+
+- Subscribe only to the columns the application needs.
+- For a very large table with only a few changes, read [`added`](/core/client-api/javascript/interfaces/dh.SubscriptionTableData.html#added), [`removed`](/core/client-api/javascript/interfaces/dh.SubscriptionTableData.html#removed), and [`modified`](/core/client-api/javascript/interfaces/dh.SubscriptionTableData.html#modified) instead of every row.
+
+The following example logs how many rows changed in each update:
 
 ```javascript
 const subscription = table.createSubscription({ columns: table.columns });
@@ -92,9 +109,57 @@ subscription.addEventListener("updated", (event) => {
 });
 ```
 
-Since full-table subscriptions tend to be larger than viewports, their event data implements [`SubscriptionTableData`](/core/client-api/javascript/interfaces/dh.SubscriptionTableData.html). This specialized API finds only the added, modified, and removed rows. The full set of rows is still available. However, for very large tables, avoid reading every row when only a few have changed. Instead, use the `added`, `removed`, and `modified` range sets. Do not reuse values in these range sets or in the `fullIndex` range set between updates, because values may be rearranged internally.
+When the subscription is no longer needed, close it:
+
+```javascript
+subscription.close();
+```
+
+### Snapshots
+
+A snapshot reads the table's data once, without a subscription. To request one, call [`Table.createSnapshot`](/core/client-api/javascript/classes/dh.Table.html#createsnapshot) with an options object. The options object takes the same required `rows` and `columns` properties as [`createViewportSubscription`](/core/client-api/javascript/classes/dh.Table.html#createviewportsubscription), and the same optional `isReverseViewport` property. The method returns a promise that resolves to a [`TableData`](/core/client-api/javascript/interfaces/dh.TableData.html) instance.
+
+The following example reads the first 10 rows of every column once. Run it inside an `async` function or an ES module:
+
+```javascript
+const data = await table.createSnapshot({
+  rows: { first: 0, last: 9 },
+  columns: table.columns,
+});
+console.log(`${data.rows.length} rows`);
+```
+
+### Reading values from table data
+
+Like the server, the client stores data by column, so iterating over one column at a time is more efficient than reading row by row. A UI that renders rows can still read by row. A [`TableData`](/core/client-api/javascript/interfaces/dh.TableData.html) instance offers several ways to read values:
+
+- The [`rows`](/core/client-api/javascript/interfaces/dh.TableData.html#rows) property exposes [`Row`](/core/client-api/javascript/interfaces/dh.Row.html) instances. Read a value from a row with either [`row.get(column)`](/core/client-api/javascript/interfaces/dh.Row.html#get) or [`column.get(row)`](/core/client-api/javascript/classes/dh.Column.html#get), where `column` is one of the [`Table`](/core/client-api/javascript/classes/dh.Table.html)'s columns.
+- The [`get(index)`](/core/client-api/javascript/interfaces/dh.TableData.html#get) method reads one [`Row`](/core/client-api/javascript/interfaces/dh.Row.html).
+- The [`getData(index, column)`](/core/client-api/javascript/interfaces/dh.TableData.html#getdata) method reads a single value.
+
+What `index` means depends on the kind of data:
+
+- For viewport subscriptions, [`get(index)`](/core/client-api/javascript/interfaces/dh.TableData.html#get) takes the row's position in the table, counting from 0 at the table's first row. A row's [`index`](/core/client-api/javascript/interfaces/dh.Row.html#index) property holds the same position.
+- For viewport subscriptions, [`getData(index, column)`](/core/client-api/javascript/interfaces/dh.TableData.html#getdata) takes the row's position within the viewport, counting from 0 at the viewport's first row. For a viewport whose [`offset`](/core/client-api/javascript/interfaces/dh.ViewportData.html#offset) is 100, `get(100)` and `getData(0, column)` read the same row.
+- For full-table subscriptions, `index` is a row key, as described in [Full-table subscriptions](#full-table-subscriptions). Row keys come from a row's [`index`](/core/client-api/javascript/interfaces/dh.Row.html#index) property or from the [`added`](/core/client-api/javascript/interfaces/dh.SubscriptionTableData.html#added), [`modified`](/core/client-api/javascript/interfaces/dh.SubscriptionTableData.html#modified), and [`fullIndex`](/core/client-api/javascript/interfaces/dh.SubscriptionTableData.html#fullindex) [`RangeSet`](/core/client-api/javascript/classes/dh.RangeSet.html) properties.
+- For snapshots, `index` counts from 0 at the first row the snapshot returned. A row's [`index`](/core/client-api/javascript/interfaces/dh.Row.html#index) property holds the same value.
+
+### Deprecated methods
+
+These methods are deprecated. Use the alternative listed for each:
+
+- [`Table.setViewport`](/core/client-api/javascript/classes/dh.Table.html#setviewport): use [`Table.createViewportSubscription`](/core/client-api/javascript/classes/dh.Table.html#createviewportsubscription).
+- [`Table.getViewportData`](/core/client-api/javascript/classes/dh.Table.html#getviewportdata): use [`TableViewportSubscription.getViewportData`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html#getviewportdata).
+- [`TableViewportSubscription.setViewport`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html#setviewport): use [`TableViewportSubscription.update`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html#update).
+- [`Table.subscribe`](/core/client-api/javascript/classes/dh.Table.html#subscribe): use [`Table.createSubscription`](/core/client-api/javascript/classes/dh.Table.html#createsubscription).
+- [`TableViewportSubscription.snapshot`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html#snapshot): use [`Table.createSnapshot`](/core/client-api/javascript/classes/dh.Table.html#createsnapshot).
+- [`TableSubscription.update`](/core/client-api/javascript/classes/dh.TableSubscription.html#update): always throws, because a full-table subscription cannot change. Close the subscription and call [`Table.createSubscription`](/core/client-api/javascript/classes/dh.Table.html#createsubscription) again.
+- [`TableSubscription.changeSubscription`](/core/client-api/javascript/classes/dh.TableSubscription.html#changesubscription): always throws, for the same reason. Close the subscription and call [`Table.createSubscription`](/core/client-api/javascript/classes/dh.Table.html#createsubscription) again.
 
 ## Related documentation
 
+- [Incremental update model](../../conceptual/table-update-model.md)
+- [Table types](../../conceptual/table-types.md)
+- [What is Barrage?](../../conceptual/what-is-barrage.md)
 - [Use the JS API](../../how-to-guides/use-jsapi.md)
 - [JS API reference (TypeDoc)](/core/client-api/javascript/modules/dh.html)
