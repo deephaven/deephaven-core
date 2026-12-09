@@ -2396,8 +2396,17 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
 
         final VisitArgs scopePrinter = VisitArgs.create();
 
-        // a cast binds less tightly than member access, so as a scope it needs parentheses
-        n.getScope().filter(sc -> sc instanceof CastExpr).ifPresent(sc -> n.setScope(new EnclosedExpr(sc)));
+        if (n.getScope().filter(sc -> sc instanceof CastExpr).isPresent()) {
+            // resolving a cast may rewrite it into a method call; a cast that remains binds less tightly than member
+            // access, so as a scope it needs parentheses
+            getTypeWithCaching(n.getScope().get());
+            final Expression scope = n.getScope().get();
+            if (scope instanceof CastExpr) {
+                final EnclosedExpr enclosedScope = new EnclosedExpr(scope);
+                n.setScope(enclosedScope);
+                scope.setParentNode(enclosedScope);
+            }
+        }
 
         final Class<?> scopeType = n.getScope().map(sc -> {
             Class<?> result = sc.accept(this, scopePrinter);
