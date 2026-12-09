@@ -600,9 +600,9 @@ public interface Table extends
      * Extracts a subset of a table by row percentages.
      * <p>
      * Returns a subset of table in the range [floor(startPercentInclusive * sizeOfTable), floor(endPercentExclusive *
-     * sizeOfTable)). For example, for a table of size 10, slicePct(0.1, 0.7) will return a subset from the second row
-     * to the seventh row. Similarly, slicePct(0, 1) would return the entire table (because row positions run from 0 to
-     * size-1). The percentage arguments must be in range [0,1], otherwise the function returns an error.
+     * sizeOfTable)). For example, for a table of size 10, slicePct(0.1, 0.7) returns the second through seventh rows,
+     * and slicePct(0, 1) returns the entire table. A percentage outside [0, 1] throws an
+     * {@link IllegalArgumentException}.
      *
      * @param startPercentInclusive the starting percentage point for rows to include in the result, range [0, 1]
      * @param endPercentExclusive the ending percentage point for rows to include in the result, range [0, 1]
@@ -1025,10 +1025,11 @@ public interface Table extends
 
     /**
      * <p>
-     * Wait for updates to this Table. Should not be invoked from a {@link TableListener} or other
+     * Wait for updates to this Table. Must not be invoked from a {@link TableListener} or other
      * {@link io.deephaven.engine.updategraph.NotificationQueue.Notification notification} on this Table's
-     * {@link #getUpdateGraph() update graph}. It may be suitable to wait from another update graph if doing so does not
-     * introduce any cycles.
+     * {@link #getUpdateGraph() update graph}, or while holding that update graph's shared lock; standard tables throw
+     * an {@link UnsupportedOperationException} in either case. It may be suitable to wait from another update graph if
+     * doing so does not introduce any cycles.
      * <p>
      * In some implementations, this call may also terminate in case of interrupt or spurious wakeup.
      *
@@ -1039,10 +1040,11 @@ public interface Table extends
 
     /**
      * <p>
-     * Wait for updates to this Table. Should not be invoked from a {@link TableListener} or other
+     * Wait for updates to this Table. Must not be invoked from a {@link TableListener} or other
      * {@link io.deephaven.engine.updategraph.NotificationQueue.Notification notification} on this Table's
-     * {@link #getUpdateGraph() update graph}. It may be suitable to wait from another update graph if doing so does not
-     * introduce any cycles.
+     * {@link #getUpdateGraph() update graph}, or while holding that update graph's shared lock; standard tables throw
+     * an {@link UnsupportedOperationException} in either case. It may be suitable to wait from another update graph if
+     * doing so does not introduce any cycles.
      * <p>
      * In some implementations, this call may also terminate in case of interrupt or spurious wakeup.
      *

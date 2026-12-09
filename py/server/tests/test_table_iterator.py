@@ -460,6 +460,11 @@ class TableIteratorTestCase(BaseTestCase):
             for t in test_table.iter_chunk_tuple(chunk_size=-1):
                 pass
 
+        with self.assertRaises(ValueError) as cm:
+            for t in test_table.iter_dict(chunk_size=0):
+                pass
+        self.assertIn("chunk_size must be positive", str(cm.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

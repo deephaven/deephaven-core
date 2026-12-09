@@ -52,13 +52,14 @@ def add_calendar(cal: BusinessCalendar | str) -> None:
 
 
 def set_calendar(name: str) -> None:
-    """Sets the default calendar.
+    """Sets the default business calendar for the server. The name is not case-sensitive. The name is not checked
+    when it is set: if no calendar has this name, functions that use the default calendar raise an error.
 
     Args:
         name (str): the name of the calendar
 
     Raises:
-        DHError
+        DHError: if name is None
     """
     try:
         _JCalendars.setCalendar(name)
@@ -110,7 +111,7 @@ def calendar(name: str | None = None) -> BusinessCalendar:
         name (str | None): the name of the calendar.  If not specified, the default calendar is returned.
 
     Returns:
-        the calendar with the given name or the defalt calendar if name is not specified.
+        the calendar with the given name or the default calendar if name is not specified.
 
     Raises:
         DHError

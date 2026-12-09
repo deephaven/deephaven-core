@@ -13,7 +13,9 @@ import jsinterop.annotations.JsType;
  * Extends {@link TableData}, but only contains data in the current viewport. The only API change from {@link TableData}
  * is that ViewportData also contains the offset to this data, so that the actual row number may be determined.
  * <p>
- * For viewport subscriptions, it is not necessary to read with the key, only with the position.
+ * For viewport subscriptions, it is not necessary to read with the key, only with the position. {@link #get} takes a
+ * row's position in the table. {@code getData(index, column)} and {@code getFormat(index, column)} instead take the
+ * row's position within this viewport, counting from 0 at the viewport's first row.
  * <p>
  * Do not assume that the first row in {@link #getRows()} is the first visible row, because extra rows may be provided
  * for easier scrolling without going to the server.
