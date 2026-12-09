@@ -2297,11 +2297,12 @@ public class TestQueryLanguageParser {
         try (SafeCloseable ignored = TestExecutionContext.createForUnitTests().withQueryScope(scope).open()) {
             final Table result = TableTools.emptyTable(1).update(
                     "RI = -pi", "RL = -pl", "RD = -pd", "RP = -(pi)", "RB = -pb");
-            assertEquals(-7, result.getColumnSource("RI", int.class).getInt(0));
-            assertEquals(-7L, result.getColumnSource("RL", long.class).getLong(0));
-            assertEquals(-7.5, result.getColumnSource("RD", double.class).getDouble(0), 0.0);
-            assertEquals(-7, result.getColumnSource("RP", int.class).getInt(0));
-            assertEquals(QueryConstants.NULL_INT, result.getColumnSource("RB", int.class).getInt(0));
+            final long rowKey = result.getRowSet().firstRowKey();
+            assertEquals(-7, result.getColumnSource("RI", int.class).getInt(rowKey));
+            assertEquals(-7L, result.getColumnSource("RL", long.class).getLong(rowKey));
+            assertEquals(-7.5, result.getColumnSource("RD", double.class).getDouble(rowKey), 0.0);
+            assertEquals(-7, result.getColumnSource("RP", int.class).getInt(rowKey));
+            assertEquals(QueryConstants.NULL_INT, result.getColumnSource("RB", int.class).getInt(rowKey));
         }
     }
 
