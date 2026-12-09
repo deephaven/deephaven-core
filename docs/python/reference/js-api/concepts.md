@@ -33,7 +33,7 @@ Both kinds of subscription fire an `"updated"` event each time their data change
 
 Both kinds of subscription also fire these events:
 
-- `"requestfailed"`: the server ended the subscription with an error. The subscription is closed and receives no more data, so create a new one.
+- `"requestfailed"`: a request failed. Usually the server has ended the subscription with an error: the subscription is closed and receives no more data, so create a new one. The exception is a [viewport subscription](#viewport-subscriptions) whose request names a column the table does not have. That subscription stays open, and a later [`update`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html#update) with columns that exist resumes it.
 - `"disconnect"`: the connection to the server was lost. No `"updated"` events fire until the connection is back, and the subscription is re-sent automatically.
 - `"reconnect"`: the connection is back and the subscription has been re-sent. Data follows in `"updated"` events.
 - `"reconnectfailed"`: the subscription could not be re-established after a reconnect. The subscription is closed, so create a new one from a live table.
@@ -44,7 +44,7 @@ A subscription reads the table as it was when the subscription was created. When
 
 The usual mode of operation is to subscribe to a viewport and display it in a UI. To create a viewport subscription, call [`Table.createViewportSubscription`](/core/client-api/javascript/classes/dh.Table.html#createviewportsubscription) with an options object:
 
-- The `rows` property sets the rows to include. It is either a [`RangeSet`](/core/client-api/javascript/classes/dh.RangeSet.html) of row positions or an object with `first` and `last` properties. Positions count from 0 at the first row of the table, or from the last row if the options object sets `isReverseViewport` to `true`.
+- The `rows` property sets the rows to include. It is either a [`RangeSet`](/core/client-api/javascript/classes/dh.RangeSet.html) of row positions or an object with `first` and `last` properties. Positions count from 0 at the first row of the table. The options object also accepts an `isReverseViewport` property, but the JavaScript API does not support reverse viewports yet, so leave it unset.
 - The `columns` property sets the columns to include.
 
 Both properties are required. Each call returns a new, independent [`TableViewportSubscription`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html), so a [`Table`](/core/client-api/javascript/classes/dh.Table.html) can have several open at once. This object is the source of the viewport's data:
@@ -117,7 +117,7 @@ subscription.close();
 
 ### Snapshots
 
-A snapshot reads the table's data once, without a subscription. To request one, call [`Table.createSnapshot`](/core/client-api/javascript/classes/dh.Table.html#createsnapshot) with an options object. The options object takes the same required `rows` and `columns` properties as [`createViewportSubscription`](/core/client-api/javascript/classes/dh.Table.html#createviewportsubscription), and the same optional `isReverseViewport` property. The method returns a promise that resolves to a [`TableData`](/core/client-api/javascript/interfaces/dh.TableData.html) instance.
+A snapshot reads the table's data once, without a subscription. To request one, call [`Table.createSnapshot`](/core/client-api/javascript/classes/dh.Table.html#createsnapshot) with an options object. The options object takes the same required `rows` and `columns` properties as [`createViewportSubscription`](/core/client-api/javascript/classes/dh.Table.html#createviewportsubscription). A snapshot ignores the `isReverseViewport` property. The method returns a promise that resolves to a [`TableData`](/core/client-api/javascript/interfaces/dh.TableData.html) instance.
 
 The following example reads the first 10 rows of every column once. Run it inside an `async` function or an ES module:
 
