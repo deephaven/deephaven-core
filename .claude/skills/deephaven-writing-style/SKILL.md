@@ -150,9 +150,12 @@ required searches, not optional style intuition:
 - Run these three searches on every changed file, Python and Groovy together, before the first
   push. **Narration:** search reference pages, excluding individual `reference/community-questions/*` Q&A pages (the Tone rule
   allows conversational narration there) but keeping `cq-index.md`, for "we ", " I ", and "let's"; reference examples use
-  the third person ("The following example adds"). **Front matter:** if a `title:` or
-  `sidebar_label:` value contains ": ", quote the whole value, and keep the page title and the
-  sidebar label for the same page in the same case. **Terms:** for each hyphenated technical term
+  the third person ("The following example adds"). **Front matter:** if a `title:` value
+  contains ": ", quote the whole value. Never add `sidebar_label:`; `docs/tools/sidebar-check`
+  fails any page that sets it. The displayed label is the `label` in `sidebar.json`: when you
+  change a page's title case or wording, check that label separately (sentence case, enforced by
+  sidebar-check, exceptions in its `allowlist.json`). The title may stay longer than the label on
+  purpose. **Terms:** for each hyphenated technical term
   you touch ("dictionary-encoded", "run-end encoded"), grep `docs/` for the unhyphenated variants
   and fix them or list them.
 - Search for the literal *markdown link label* `[here]`, `[click here]`, or `[this page]`
