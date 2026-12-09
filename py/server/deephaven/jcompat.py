@@ -338,17 +338,12 @@ def _j_array_to_sequence(j_array: jpy.JType) -> Sequence[Any]:
     return tuple(wrap_j_object(j_array[i]) for i in range(len(j_array)))
 
 
-def _j_array_to_numpy_array(
-    dtype: DType, j_array: jpy.JType, bool_str_null_as_none: bool = False
-) -> np.ndarray:
+def _j_array_to_numpy_array(dtype: DType, j_array: jpy.JType) -> np.ndarray:
     """Produces a numpy array from the DType and given Java array.
 
     Args:
         dtype (DType): The dtype of the Java array
         j_array (jpy.JType): The Java array to convert
-        bool_str_null_as_none (bool): whether Boolean and String arrays become object arrays that hold None for a
-            null. Default is False, meaning a null Boolean reads as True and a null String reads as 'None'. Other
-            arrays aren't affected.
 
     Returns:
         np.ndarray: The numpy array or None if the Java array is None
@@ -357,9 +352,6 @@ def _j_array_to_numpy_array(
         DHError
     """
 
-    if bool_str_null_as_none and dtype == dtypes.string:
-        return np.array(j_array, dtype=np.object_)
-
     if dtype.is_primitive:
         np_array = np.frombuffer(j_array, dtype.np_type)
     elif dtype == dtypes.Instant:
@@ -367,16 +359,9 @@ def _j_array_to_numpy_array(
         np_long_array = np.frombuffer(longs, np.int64)
         np_array = np_long_array.view(np.dtype(dtype.np_type))
     elif dtype == dtypes.bool_:
+        # dh nulls will be preserved and show up as True b/c the underlying byte array isn't modified
         bytes_ = _JPrimitiveArrayConversionUtility.translateArrayBooleanToByte(j_array)
-        if bool_str_null_as_none:
-            # Built from the bytes in NumPy. Building it from the Java Boolean[] reads one element at a time
-            # through jpy, which took about 355 ms for a million rows against about 5 ms this way.
-            np_bytes = np.frombuffer(bytes_, np.int8)
-            np_array = (np_bytes == 1).astype(np.object_)
-            np_array[np_bytes == _NULL_BOOLEAN_AS_BYTE] = None
-        else:
-            # dh nulls will be preserved and show up as True b/c the underlying byte array isn't modified
-            np_array = np.frombuffer(bytes_, dtype.np_type)
+        np_array = np.frombuffer(bytes_, dtype.np_type)
     elif dtype == dtypes.string:
         np_array = np.array(j_array, dtypes.string.np_type)
     elif dtype.np_type is not np.object_:
@@ -457,11 +442,13 @@ def _j_array_to_series(dtype: DType, j_array: jpy.JType, conv_null: bool) -> pd.
         s.mask(s == _NULL_BOOLEAN_AS_BYTE, inplace=True)
         return s.astype(pd.BooleanDtype())
 
-    np_array = _j_array_to_numpy_array(dtype, j_array, bool_str_null_as_none=conv_null)
     if conv_null and dtype == dtypes.string:
-        # The object array holds None for a null, and the string dtype turns it into pd.NA.
-        return pd.Series(data=np_array, dtype=pd.StringDtype())
+        # jpy turns a null String into None, and the string dtype turns None into pd.NA.
+        return pd.Series(
+            data=np.array(j_array, dtype=np.object_), dtype=pd.StringDtype()
+        )
 
+    np_array = _j_array_to_numpy_array(dtype, j_array)
     if (
         conv_null
         and (nv := _PRIMITIVE_DTYPE_NULL_MAP.get(dtype)) is not None

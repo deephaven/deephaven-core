@@ -41,9 +41,7 @@ def _column_to_numpy_array(col_def: ColumnDefinition, j_array: jpy.JType) -> np.
         DHError
     """
     try:
-        return _j_array_to_numpy_array(
-            col_def.data_type, j_array, conv_null=False, type_promotion=False
-        )
+        return _j_array_to_numpy_array(col_def.data_type, j_array)
     except DHError:
         raise
     except Exception as e:
