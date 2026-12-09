@@ -137,7 +137,7 @@ Like the server, the client stores data by column, so iterating over one column 
 - The [`get(index)`](/core/client-api/javascript/interfaces/dh.TableData.html#get) method reads one [`Row`](/core/client-api/javascript/interfaces/dh.Row.html).
 - The [`getData(index, column)`](/core/client-api/javascript/interfaces/dh.TableData.html#getdata) method reads a single value.
 
-What `index` means depends on the kind of data:
+What `index` means depends on the kind of data. These rules apply to tables other than [blink tables](../../conceptual/table-types.md#specialized-semantics-for-blink-tables). For a viewport subscription to a blink table, `get` and `getData` return the viewport's data only when the viewport starts at the table's first row.
 
 - For viewport subscriptions, [`get(index)`](/core/client-api/javascript/interfaces/dh.TableData.html#get) takes the row's position in the table, counting from 0 at the table's first row. A row's [`index`](/core/client-api/javascript/interfaces/dh.Row.html#index) property holds the same position.
 - For viewport subscriptions, [`getData(index, column)`](/core/client-api/javascript/interfaces/dh.TableData.html#getdata) takes the row's position within the viewport, counting from 0 at the viewport's first row. For a viewport whose [`offset`](/core/client-api/javascript/interfaces/dh.ViewportData.html#offset) is 100, `get(100)` and `getData(0, column)` read the same row.
