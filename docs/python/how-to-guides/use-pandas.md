@@ -85,7 +85,7 @@ print("None backend:")
 print(df_numpy.dtypes)
 ```
 
-The `pyarrow` DataFrame uses `[pyarrow]` dtypes for every column. The `None` DataFrame has the same nullable dtypes as the default for `Ints`, `Booleans`, `Doubles`, and `Chars`, because null conversion is still on. Only `Strings` differs: it is built from a [NumPy](./use-numpy.md) array instead of getting the pandas nullable `string` dtype.
+The `pyarrow` DataFrame uses `[pyarrow]` dtypes for every column. The `None` DataFrame has the same nullable dtypes as the default for every column, because null conversion is still on.
 
 ### Keep null sentinel values
 
@@ -123,7 +123,7 @@ With the default, the null is `<NA>` in an `Int32` column. With `conv_null=False
 
 ## Convert missing values back to Deephaven nulls
 
-In the other direction, [`to_table`](../reference/pandas/to-table.md) turns each missing value in a nullable column into a Deephaven [null](../reference/query-language/types/nulls.md). Nullable columns are the pandas extension dtypes, such as `Int32`, `Float64`, `boolean`, and `string`, and [PyArrow](./pyarrow.md)-backed columns. In a nullable float column, both `None` and `np.nan` count as missing. A plain [NumPy](./use-numpy.md) `float64` column has no missing marker, so its `NaN` stays [`NaN`](../reference/query-language/types/NaNs.md). See [Null, infinity, and NaN values](./null-inf-nan.md) for how Deephaven treats each.
+In the other direction, [`to_table`](../reference/pandas/to-table.md) turns each missing value in a nullable column into a Deephaven [null](../reference/query-language/types/nulls.md). Nullable columns are the pandas extension dtypes, such as `Int32`, `Float64`, `boolean`, and `string`, and [PyArrow](./pyarrow.md)-backed columns. A value is missing when pandas [`isna`](https://pandas.pydata.org/docs/reference/api/pandas.isna.html) reports it as missing. `None` always is. `np.nan` is missing in a `Float32` or `Float64` column, because pandas stores it as `pandas.NA` there. A `NaN` that a PyArrow-backed column holds as a real value is not missing, so it stays [`NaN`](../reference/query-language/types/NaNs.md). A plain [NumPy](./use-numpy.md) `float64` column has no missing marker, so its `NaN` stays [`NaN`](../reference/query-language/types/NaNs.md). See [Null, infinity, and NaN values](./null-inf-nan.md) for how Deephaven treats each.
 
 The following example converts a DataFrame with a nullable `Int32` column, a nullable `Float64` column, and a plain `float64` column, each with one missing value. It then uses [`update`](../reference/table-operations/select/update.md) to check the missing values with the built-in [`isNull`](../reference/query-language/types/nulls.md) and [`isNaN`](../reference/query-language/types/NaNs.md) functions:
 
