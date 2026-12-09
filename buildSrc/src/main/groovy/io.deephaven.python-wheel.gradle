@@ -33,10 +33,10 @@ def buildWheel = Docker.registerDockerTask(project, 'buildWheel') { config ->
             copy.into 'src'
         }
     }
-    config.imageName = "deephaven/${project.name}:local-build"
+    config.imageName = "deephaven.localhost/deephaven/${project.name}:local-build"
     config.dockerfile { action ->
         // set up the container, env vars - things that aren't likely to change
-        action.from 'deephaven/python:local-build as sources'
+        action.from 'deephaven.localhost/deephaven/python:local-build as sources'
         action.arg 'DEEPHAVEN_VERSION'
         // -PnightlyWheels replaces the snapshot version with a dev release made from the commit.
         action.environmentVariable 'DEEPHAVEN_VERSION',

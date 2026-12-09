@@ -1,4 +1,4 @@
-FROM deephaven/protoc-base:local-build
+FROM deephaven.localhost/deephaven/protoc-base:local-build
 
 COPY src/main/proto /includes
 

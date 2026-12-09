@@ -2,12 +2,12 @@
 
 ## docker-server-slim
 
-The `docker-server-slim` project produces the image `deephaven/server-slim-netty:local-build`.
+The `docker-server-slim` project produces the image `deephaven.localhost/deephaven/server-slim-netty:local-build`.
 
 ## docker-server
 
 The `docker-server` project produces the images:
-* `deephaven/server-netty:local-build`
+* `deephaven.localhost/deephaven/server-netty:local-build`
 
 When the `server-base` registry image is updated, the requirements.txt files
 (`docker/server/src/main/server-netty/requirements.txt` and `docker/server-jetty/src/main/server-jetty/requirements.txt`)
@@ -25,7 +25,7 @@ docker run --rm "$(./gradlew -q docker-server-base:showImageId)" \
 
 ## runtime-base
 
-The `docker-runtime-base` project produces the image `deephaven/runtime-base:local-build`.
+The `docker-runtime-base` project produces the image `deephaven.localhost/deephaven/runtime-base:local-build`.
 
 ## Docker Registry
 
