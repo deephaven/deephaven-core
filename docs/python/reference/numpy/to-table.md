@@ -2,36 +2,62 @@
 title: to_table
 ---
 
-The `to_table` method creates a new table from a NumPy [NDArray](https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html).
+The `to_table` method creates a new table from a two-dimensional NumPy [`ndarray`](https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html).
 
 ## Syntax
 
 ```python syntax
-to_table(np_array: numpy.ndarray, cols: list[str]) -> Table
+to_table(np_array: numpy.ndarray, cols: Sequence[str]) -> Table
 ```
 
 ## Parameters
 
 <ParamTable>
-<Param name="table" type="Table">
+<Param name="np_array" type="numpy.ndarray">
 
-The source table to convert to a `numpy.ndarray`.
+The two-dimensional NumPy array to convert to a table. Each column of the array becomes a column in the result.
 
 </Param>
-<Param name="cols" type="list[str]">
+<Param name="cols" type="Sequence[str]">
 
-Defines the names of the columns in the resulting table. This parameter _must_ have exactly as many column names as there are columns in the source NumPy [NDArray](https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html).
+The names of the columns in the resulting table. This parameter _must_ have exactly as many column names as there are columns in the source NumPy array. If the counts differ, `to_table` raises a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError).
+
+`to_table` sanitizes each name, treating any character that is not a letter, digit, or underscore as invalid. It replaces each run of invalid characters inside the name with a single underscore, and drops invalid characters at the start or end of the name. For example, `Col 1` becomes `Col_1`. Sanitizing does not make every name valid. If a sanitized name starts with a digit, is empty, or is a reserved word such as `in` or `i`, `to_table` raises a `DHError`.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-A Deephaven Table from the given NumPy [NDArray](https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html) and the column names.
+A new table containing the data from the NumPy array, with the sanitized column names from `cols`.
+
+Every column gets the same type, which `to_table` takes from the array's `dtype` as follows:
+
+| NumPy `dtype`                              | Column type                                                         |
+| ------------------------------------------ | ------------------------------------------------------------------- |
+| `int64`                                    | `long`                                                              |
+| `int32`                                    | `int`                                                               |
+| `int16`                                    | `short`                                                             |
+| `int8`                                     | `byte`                                                              |
+| `float64`                                  | `double`                                                            |
+| `float32`                                  | `float`                                                             |
+| `bool`                                     | `java.lang.Boolean`                                                 |
+| `uint16`                                   | `char`                                                              |
+| `str_`                                     | [`java.lang.String`](../query-language/types/strings.md)            |
+| `datetime64`                               | [`java.time.Instant`](../query-language/types/date-time.md#instant) |
+| Other dtypes, such as `uint32` or `object` | [`org.jpy.PyObject`](../../how-to-guides/pyobjects.md)              |
+
+A `bytes_` array cannot be converted, and `to_table` raises a `DHError`.
+
+`to_table` does not convert `NaN` to null, so a `NaN` in a `float32` or `float64` array stays `NaN` in the table. In any numeric column, a value equal to Deephaven's [null constant](../query-language/types/nulls.md) for that type, such as `NULL_LONG` in an `int64` array, becomes a null.
+
+To create a table whose columns have different types, use the [pandas `to_table`](../pandas/to-table.md) on a DataFrame instead.
+
+For more about these Java types, see [Data types in Deephaven and Python](../../how-to-guides/data-types.md#java-data-types).
 
 ## Examples
 
-In the following example, we create a NumPy [NDArray](https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html) and convert it to a Deephaven table using `to_table`.
+The following example creates a NumPy array and converts it to a table with `to_table`.
 
 ```python order=result
 import numpy as np
@@ -39,21 +65,40 @@ from deephaven.numpy import to_table
 
 source = np.array([[0, 1, 2], [3, 4, 5]])
 
-result = to_table(source, cols=["col1", "col2", "col3"])
+result = to_table(source, cols=["Col1", "Col2", "Col3"])
 ```
 
-In many cases, NumPy arrays are too large to manually enumerate all of the column names. In such cases, you may prefer to set column names programmatically, like so:
+For arrays with many columns, generate the column names programmatically. The following example names the columns `X0` through `X3`:
 
 ```python order=result
 import numpy as np
 from deephaven.numpy import to_table
 
-source = np.arange(10000).reshape(100, 100)
+source = np.arange(12).reshape(3, 4)
 
-# programmatically name columns
 result = to_table(source, cols=[f"X{i}" for i in range(source.shape[1])])
+```
+
+The following example converts a `float32` array. Every column gets the `float` type, which the [`meta_table`](../table-operations/metadata/meta_table.md) shows, and `to_table` sanitizes the names `Col 1` and `Col 2` to `Col_1` and `Col_2`.
+
+```python order=result,result_meta
+import numpy as np
+from deephaven.numpy import to_table
+
+source = np.array([[0.5, 1.5], [2.5, 3.5]], dtype=np.float32)
+
+result = to_table(source, cols=["Col 1", "Col 2"])
+result_meta = result.meta_table
 ```
 
 ## Related documentation
 
-- [Pydoc](https://docs.deephaven.io/core/pydoc/code/deephaven.numpy.html#deephaven.numpy.to_table)
+- [Use NumPy in Deephaven queries](../../how-to-guides/use-numpy.md)
+- [Data types in Deephaven and Python](../../how-to-guides/data-types.md)
+- [Handle PyObjects in tables](../../how-to-guides/pyobjects.md)
+- [Nulls](../query-language/types/nulls.md)
+- [`meta_table`](../table-operations/metadata/meta_table.md)
+- [`to_numpy`](./to-numpy.md)
+- [`to_table` (pandas)](../pandas/to-table.md)
+- [`DHError` Pydoc](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError)
+- [`to_table` Pydoc](/core/pydoc/code/deephaven.numpy.html#deephaven.numpy.to_table)
