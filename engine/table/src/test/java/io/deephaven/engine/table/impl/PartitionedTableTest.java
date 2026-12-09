@@ -1993,4 +1993,61 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
             }
         }
     }
+
+    /**
+     * A transform called from a systemic context, such as a console, records no ExecutionContext. A sort by two or more
+     * columns compiles its kernel the first time the JVM sees the sort's shape, so the transform of the initial
+     * constituents must be able to compile. No other test sorts by this shape.
+     */
+    @Test
+    public void testStaticTransformMultiColumnSortFromSystemicContext() {
+        final Table source = newTable(
+                intCol("K", 1, 1, 1, 2),
+                shortCol("S", (short) 1, (short) 2, (short) 2, (short) 3),
+                byteCol("Y", (byte) 4, (byte) 5, (byte) 6, (byte) 7),
+                charCol("C", 'a', 'b', 'c', 'd'));
+        final PartitionedTable transformed;
+        try (final SafeCloseable ignored = ExecutionContext.getContext().withSystemic(true).open()) {
+            transformed = source.partitionBy("K").transform(t -> t.sortDescending("S", "Y", "C"));
+        }
+        assertTableEquals(
+                newTable(intCol("K", 1, 1, 1),
+                        shortCol("S", (short) 2, (short) 2, (short) 1),
+                        byteCol("Y", (byte) 6, (byte) 5, (byte) 4),
+                        charCol("C", 'c', 'b', 'a')),
+                transformed.constituentFor(1));
+    }
+
+    /**
+     * A transform called from a systemic context, such as a console, records no ExecutionContext. A sort by two or more
+     * columns compiles its kernel the first time the JVM sees the sort's shape, so the transform of a constituent that
+     * appears in a later update graph cycle must be able to compile. The source starts empty so that the update graph
+     * cycle is the first to sort by this shape; no other test sorts by it.
+     */
+    @Test
+    public void testRefreshingTransformMultiColumnSortFromSystemicContext() {
+        final QueryTable source = testRefreshingTable(i().toTracking(),
+                intCol("K"), shortCol("S"), byteCol("Y"), charCol("C"));
+        final PartitionedTable transformed;
+        try (final SafeCloseable ignored = ExecutionContext.getContext().withSystemic(true).open()) {
+            transformed = source.partitionBy("K").transform(t -> t.sortDescending("Y", "C", "S"));
+        }
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            addToTable(source, i(0, 1, 2),
+                    intCol("K", 1, 1, 1),
+                    shortCol("S", (short) 1, (short) 2, (short) 3),
+                    byteCol("Y", (byte) 4, (byte) 4, (byte) 5),
+                    charCol("C", 'a', 'b', 'b'));
+            source.notifyListeners(i(0, 1, 2), i(), i());
+        });
+
+        assertTableEquals(
+                newTable(intCol("K", 1, 1, 1),
+                        shortCol("S", (short) 3, (short) 2, (short) 1),
+                        byteCol("Y", (byte) 5, (byte) 4, (byte) 4),
+                        charCol("C", 'b', 'b', 'a')),
+                transformed.constituentFor(1));
+    }
 }
