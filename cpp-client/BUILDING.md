@@ -25,7 +25,7 @@ below. From the repository root:
 ./gradlew :cpp-client:cppClient
 ```
 
-builds the client into a Docker image (`deephaven.localhost/deephaven/cpp-client:local-build`)
+builds the client into a Docker image (`dh.invalid/deephaven/cpp-client:local-build`)
 on top of a prebuilt dependencies image that is pulled anonymously from
 `ghcr.io/deephaven/deephaven-core-cpp-deps`. The dependencies image is
 content-addressed: its tag is a hash of `deephaven/vcpkg.json` (which pins
@@ -60,7 +60,7 @@ pull; nothing waits silently. If you need to dig after the fact:
 * Client compile: streamed live during the build, and the full ninja log is
   kept (plain text) inside the image:
   ```
-  docker run --rm deephaven.localhost/deephaven/cpp-client:local-build cat /opt/deephaven/log/ninja-install.log
+  docker run --rm dh.invalid/deephaven/cpp-client:local-build cat /opt/deephaven/log/ninja-install.log
   ```
 
 ## Clearing the caches

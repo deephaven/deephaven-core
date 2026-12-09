@@ -28,7 +28,14 @@ import org.gradle.api.tasks.TaskProvider
  */
 @CompileStatic
 class Docker {
-    private static final String LOCAL_REPO = 'deephaven.localhost'
+
+    /**
+     * Attaching an explicit, non-docker.io registry to our image names to ensure that Docker and Podman return the same
+     * string. There are setups where Podman may return docker.io/ prefixed names, causing potential issues with
+     * up-to-date task checking logic. The registry name is also using the .invalid top-level domain, which is an IANA
+     * special-use domain never meant to be resolved (that is, it should not be possible to push or pull these images).
+     */
+    private static final String LOCAL_REPO = 'dh.invalid'
     private static final String LOCAL_BUILD_TAG = 'local-build'
 
     /**

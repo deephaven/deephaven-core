@@ -1,4 +1,4 @@
-FROM deephaven.localhost/deephaven/node:local-build
+FROM dh.invalid/deephaven/node:local-build
 WORKDIR /usr/src/app
 # Note: we are setting CI=true, even for local development, otherwise commands may run in dev-mode (ie,
 # `npm run test` watches the filesystem for changes)
