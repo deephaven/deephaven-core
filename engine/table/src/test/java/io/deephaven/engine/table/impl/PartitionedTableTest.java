@@ -2021,8 +2021,9 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
     /**
      * A transform called from a systemic context, such as a console, records no ExecutionContext. A sort by two or more
      * columns compiles its kernel the first time the JVM sees the sort's shape, so the transform of a constituent that
-     * appears in a later update graph cycle must be able to compile. The source starts empty so that the update graph
-     * cycle is the first to sort by this shape; no other test sorts by it.
+     * appears in a later update graph cycle must be able to compile. The source starts empty, and the transformer does
+     * not sort an empty constituent such as the one transform uses to find the result definition, so that the update
+     * graph cycle is the first to sort by this shape; no other test sorts by it.
      */
     @Test
     public void testRefreshingTransformMultiColumnSortFromSystemicContext() {
@@ -2030,7 +2031,7 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
                 intCol("K"), shortCol("S"), byteCol("Y"), charCol("C"));
         final PartitionedTable transformed;
         try (final SafeCloseable ignored = ExecutionContext.getContext().withSystemic(true).open()) {
-            transformed = source.partitionBy("K").transform(t -> t.sortDescending("Y", "C", "S"));
+            transformed = source.partitionBy("K").transform(t -> t.isEmpty() ? t : t.sortDescending("Y", "C", "S"));
         }
 
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
