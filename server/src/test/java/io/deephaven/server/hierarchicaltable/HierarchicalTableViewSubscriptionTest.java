@@ -21,6 +21,9 @@ import io.grpc.stub.StreamObserver;
 import org.junit.Rule;
 import org.junit.Test;
 
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.List;
@@ -114,19 +117,34 @@ public class HierarchicalTableViewSubscriptionTest {
 
             assertThat(listener.errors).isEmpty();
             // the schema, then the snapshot
-            assertThat(listener.messages).hasSize(2);
+            assertThat(listener.messages).isEqualTo(2);
         } finally {
             subscription.completed();
         }
     }
 
+    /**
+     * Records the messages and errors sent to the listener. Each message is drained and closed as it arrives, which
+     * releases the row sets that its view holds.
+     */
     private static class RecordingObserver implements StreamObserver<BarrageMessageWriter.MessageView> {
-        private final List<BarrageMessageWriter.MessageView> messages = new ArrayList<>();
+        private int messages;
         private final List<Throwable> errors = new ArrayList<>();
 
         @Override
         public void onNext(final BarrageMessageWriter.MessageView value) {
-            messages.add(value);
+            ++messages;
+            try {
+                value.forEachStream(stream -> {
+                    try (stream) {
+                        stream.drainTo(OutputStream.nullOutputStream());
+                    } catch (final IOException e) {
+                        throw new UncheckedIOException(e);
+                    }
+                });
+            } catch (final IOException e) {
+                throw new UncheckedIOException(e);
+            }
         }
 
         @Override
