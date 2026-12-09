@@ -19,9 +19,9 @@ source = emptyTable(1).update("CharLiteralOne = 'a'", "CharLiteralTwo = 'A'")
 sourceMeta = source.meta()
 ```
 
-Unlike in Groovy, you can't put a [string](../reference/query-language/types/strings.md) in single quotes in a [query string](./query-string-overview.md). Deephaven reads single-quoted text longer than one character as a [date-time literal](./date-time-literals.md), and the query fails if the text isn't a valid date-time value. Use backticks for [strings](../reference/query-language/types/strings.md), as described in [String literals](#string-literals).
+Unlike in Groovy, you can't put a [string](../reference/query-language/types/strings.md) in single quotes in a [query string](./query-string-overview.md). Deephaven reads single-quoted text longer than one character as a [date-time literal](./date-time-literals.md), and the query fails if the text isn't a valid date-time value. The exception is text that starts with a backslash, which is a char literal with an escape sequence. Use backticks for [strings](../reference/query-language/types/strings.md), as described in [String literals](#string-literals).
 
-Char literals in query strings can't hold Java escape sequences such as `\t`. The backslash reaches the query language when you write `'\\t'`. Then `'\t'` is two characters between the quotes, so Deephaven reads it as a [date-time literal](./date-time-literals.md) and the query fails. To get a tab or newline, use an escape sequence in a [string literal](#string-literals) instead.
+Char literals can hold Java escape sequences such as `'\t'`, as long as the backslash reaches the query language: write `'\\t'`.
 
 ## String literals
 
@@ -40,7 +40,7 @@ In Groovy, a double-quoted string is a GString, so `$` starts interpolation. To 
 
 A backtick literal can contain double quotes. Deephaven escapes them when it converts the backticks. In Groovy, though, a double quote would end a double-quoted [query string](./query-string-overview.md). Put such a query string in Groovy single quotes, as `StringWithQuotesColumn` does in the example below.
 
-String literals can contain Java escape sequences such as `\t` (tab) and `\n` (newline). Because the [query string](./query-string-overview.md) is itself a Groovy string, Groovy turns `\n` into a real line break before Deephaven sees it. A Java string literal can't contain a line break, so the query fails. Escape the backslash (`\\n`) so the escape sequence reaches the query language.
+In [formulas](./formulas.md), string literals can contain Java escape sequences such as `\t` (tab) and `\n` (newline). A [match filter](./filters.md#match-filters) takes the text between the backticks as written and does not process escape sequences. Because the [query string](./query-string-overview.md) is itself a Groovy string, Groovy turns `\n` into a real line break before Deephaven sees it. A Java string literal can't contain a line break, so the query fails. Escape the backslash (`\\n`) so the escape sequence reaches the query language.
 
 The following query creates three string columns in the `source` table:
 
@@ -59,19 +59,12 @@ sourceMeta = source.meta()
 
 ### Apostrophes in a string literal
 
-Deephaven looks for [date-time literals](./date-time-literals.md) before it reads backticks, and it doesn't skip string literals while it looks. It reads any two apostrophes in a [formula](./formulas.md) with two or more characters between them as a [date-time literal](./date-time-literals.md). As a result:
+A string literal can contain apostrophes, such as `` `Bob's and Al's` ``. Deephaven does not look for [date-time literals](./date-time-literals.md) inside string literals, so text between two apostrophes in a string literal stays as written.
 
-- A string literal with one apostrophe, such as `` `It's` ``, works only when no other apostrophe appears in the same [formula](./formulas.md).
-- A string literal with two apostrophes, such as `` `Bob's and Al's` ``, fails, because Deephaven tries to parse `s and Al` as a date-time value.
-- A string literal that puts a valid date-time value between apostrophes, such as `` `Meet at '10:00' today` ``, runs, but the string holds a generated name such as `_localTime0` in place of `'10:00'`.
-
-To use text with apostrophes, store it in a [Groovy variable](./groovy-variables.md) and refer to the variable in the [query string](./query-string-overview.md).
-
-In the following example, the `text` variable holds two apostrophes. The apostrophes are in the value of `text`, not in the [query string](./query-string-overview.md), so the search for [date-time literals](./date-time-literals.md) never sees them. `Message` holds `Bob's and Al's`:
+In the following example, `Message` holds `Bob's and Al's`:
 
 ```groovy order=source
-text = "Bob's and Al's"
-source = emptyTable(1).update("Message = text")
+source = emptyTable(1).update("Message = `Bob's and Al's`")
 ```
 
 ## Concatenate string and char literals

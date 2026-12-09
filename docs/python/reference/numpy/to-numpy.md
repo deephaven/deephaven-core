@@ -33,7 +33,7 @@ The names of columns in the source table to be included in the result. The defau
 
 ## Returns
 
-A `numpy.ndarray` from the given Java array and the Table column definition.
+A `numpy.ndarray` with one column per selected table column. Null values are not converted; see [`dh_null_to_nan`](./dh-null-to-nan.md).
 
 ## Examples
 
@@ -52,4 +52,5 @@ print(np_result)
 
 ## Related documentation
 
+- [`dh_null_to_nan`](./dh-null-to-nan.md)
 - [Pydoc](https://docs.deephaven.io/core/pydoc/code/deephaven.numpy.html#deephaven.numpy.to_numpy)

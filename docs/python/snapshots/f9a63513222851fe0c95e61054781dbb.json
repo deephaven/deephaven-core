@@ -1,0 +1,1 @@
+{"file":"reference/numpy/dh-null-to-nan.md","objects":{"source":{"type":"Table","data":{"columns":[{"name":"Flag","type":"java.lang.Boolean"}],"rows":[[{"value":"true"}],[{"value":""}],[{"value":"false"}]]}},":log":{"type":"Log","data":"[[ True]\n [ True]\n [False]]\n[ 1. nan  0.]\n"}}}

@@ -39,7 +39,7 @@ Any columns that contain scalar values or string values can be converted to a [S
 
 Python and Java arrays share similarities, but are not equal. The query language has a much easier time dealing with Java arrays than it does with Python arrays (lists, NumPy arrays, etc.). Thus, when a Python method would return one of these types, it's typically worthwhile to cast the output to an array type better handled by Deephaven's query engine.
 
-Deephaven's [dtypes](../../python/deephaven-python-types.md) module contains many utilities for converting Python arrays to Java arrays.
+The [`deephaven.dtypes`](../../python/deephaven-python-types.md) module's [`array`](/core/pydoc/code/deephaven.dtypes.html#deephaven.dtypes.array) function converts a Python sequence to a Java array.
 
 ## Examples
 
@@ -222,6 +222,7 @@ The `source` table can now be ungrouped.
 - [Built-in query language variables](../../../how-to-guides/built-in-variables.md)
 - [Built-in query language functions](../../../how-to-guides/built-in-functions.md)
 - [Create an empty table](../../../how-to-guides/new-and-empty-table.md#empty_table)
+- [Data types in the Deephaven Python dtypes module](../../python/deephaven-python-types.md)
 - [Filters in query strings](../../../how-to-guides/filters.md)
 - [Formulas in query strings](../../../how-to-guides/formulas.md)
 - [How to use filters](../../../how-to-guides/use-filters.md)
@@ -229,3 +230,4 @@ The `source` table can now be ungrouped.
 - [Operators in query strings](../../../how-to-guides/operators.md)
 - [Query language functions](../query-library/auto-imported/index.md)
 - [`update`](../../table-operations/select/update.md)
+- [`dtypes.array` Pydoc](/core/pydoc/code/deephaven.dtypes.html#deephaven.dtypes.array)
