@@ -307,6 +307,38 @@ public class SqlAdapterTest {
                 "Cannot apply '+' to arguments of type '<JAVATYPE(CLASS IO.DEEPHAVEN.SQL.TYPEADAPTER$SQLTODOCUSTOMTYPE)> + <INTEGER>'");
     }
 
+    @Test
+    void sql40() throws IOException, URISyntaxException {
+        final Scope scope = scope(
+                "authors", AUTHORS,
+                "books", BOOKS);
+        checkError(scope, 40, UnsupportedSqlOperation.class, "LEFT joins are not supported");
+    }
+
+    @Test
+    void sql41() throws IOException, URISyntaxException {
+        final Scope scope = scope(
+                "authors", AUTHORS,
+                "books", BOOKS);
+        checkError(scope, 41, UnsupportedSqlOperation.class, "RIGHT joins are not supported");
+    }
+
+    @Test
+    void sql42() throws IOException, URISyntaxException {
+        final Scope scope = scope(
+                "authors", AUTHORS,
+                "books", BOOKS);
+        checkError(scope, 42, UnsupportedSqlOperation.class, "FULL joins are not supported");
+    }
+
+    @Test
+    void sql43() throws IOException, URISyntaxException {
+        final Scope scope = scope(
+                "authors", AUTHORS,
+                "books", BOOKS);
+        check(scope, 43);
+    }
+
     private static void check(Scope scope, int index) throws IOException, URISyntaxException {
         check(scope, String.format("query-%d.sql", index), String.format("qst-%d.dot", index));
     }
