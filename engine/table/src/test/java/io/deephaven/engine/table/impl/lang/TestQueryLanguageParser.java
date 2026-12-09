@@ -2249,42 +2249,36 @@ public class TestQueryLanguageParser {
     }
 
     @Test
-    public void testNegateBoxed() throws Exception {
-        String expression = "-myIntObj";
-        String resultExpression = "negate(myIntObj.intValue())";
-        check(expression, resultExpression, int.class, new String[] {"myIntObj"});
-
-        expression = "-myLongObj";
-        resultExpression = "negate(myLongObj.longValue())";
-        check(expression, resultExpression, long.class, new String[] {"myLongObj"});
-
-        expression = "-myDoubleObj";
-        resultExpression = "negate(myDoubleObj.doubleValue())";
-        check(expression, resultExpression, double.class, new String[] {"myDoubleObj"});
-
-        expression = "-(myIntObj)";
-        resultExpression = "negate((myIntObj).intValue())";
-        check(expression, resultExpression, int.class, new String[] {"myIntObj"});
-
-        expression = "-(Integer) myInt";
-        resultExpression = "negate(((Integer) myInt).intValue())";
-        check(expression, resultExpression, int.class, new String[] {"myInt"});
+    public void testNegateBoxed() {
+        checkCases(new Object[][] {
+                {"-myIntObj", "negate(myIntObj)", int.class, "myIntObj"},
+                {"-myLongObj", "negate(myLongObj)", long.class, "myLongObj"},
+                {"-myDoubleObj", "negate(myDoubleObj)", double.class, "myDoubleObj"},
+                {"-(myIntObj)", "negate((myIntObj))", int.class, "myIntObj"},
+                {"-(Integer) myInt", "negate((Integer) myInt)", int.class, "myInt"},
+        });
     }
 
     @Test
     public void testNegatePromotesToInt() {
-        final String[][] cases = {
-                {"-myByte", "negate(myByte)", "myByte"},
-                {"-myShort", "negate(myShort)", "myShort"},
-                {"-myChar", "negate(myChar)", "myChar"},
-                {"-myByteObj", "negate(myByteObj.byteValue())", "myByteObj"},
-                {"-myShortObj", "negate(myShortObj.shortValue())", "myShortObj"},
-                {"-myCharObj", "negate(myCharObj.charValue())", "myCharObj"},
-        };
+        checkCases(new Object[][] {
+                {"-myByte", "negate(myByte)", int.class, "myByte"},
+                {"-myShort", "negate(myShort)", int.class, "myShort"},
+                {"-myChar", "negate(myChar)", int.class, "myChar"},
+                {"-myByteObj", "negate(myByteObj)", int.class, "myByteObj"},
+                {"-myShortObj", "negate(myShortObj)", int.class, "myShortObj"},
+                {"-myCharObj", "negate(myCharObj)", int.class, "myCharObj"},
+        });
+    }
+
+    /**
+     * Checks each {expression, result expression, result type, variable used} case, failing once with every mismatch.
+     */
+    private void checkCases(final Object[][] cases) {
         final List<String> failures = new ArrayList<>();
-        for (final String[] c : cases) {
+        for (final Object[] c : cases) {
             try {
-                check(c[0], c[1], int.class, new String[] {c[2]});
+                check((String) c[0], (String) c[1], (Class<?>) c[2], new String[] {(String) c[3]});
             } catch (Exception | AssertionError e) {
                 failures.add(c[0] + ": " + e.getMessage());
             }
@@ -2298,12 +2292,16 @@ public class TestQueryLanguageParser {
         scope.putParam("pi", 7);
         scope.putParam("pl", 7L);
         scope.putParam("pd", 7.5);
+        // NULL_BYTE: only negate(byte) maps it to NULL_INT
+        scope.putParam("pb", QueryConstants.NULL_BYTE);
         try (SafeCloseable ignored = TestExecutionContext.createForUnitTests().withQueryScope(scope).open()) {
-            final Table result = TableTools.emptyTable(1).update("RI = -pi", "RL = -pl", "RD = -pd", "RP = -(pi)");
+            final Table result = TableTools.emptyTable(1).update(
+                    "RI = -pi", "RL = -pl", "RD = -pd", "RP = -(pi)", "RB = -pb");
             assertEquals(-7, result.getColumnSource("RI", int.class).getInt(0));
             assertEquals(-7L, result.getColumnSource("RL", long.class).getLong(0));
             assertEquals(-7.5, result.getColumnSource("RD", double.class).getDouble(0), 0.0);
             assertEquals(-7, result.getColumnSource("RP", int.class).getInt(0));
+            assertEquals(QueryConstants.NULL_INT, result.getColumnSource("RB", int.class).getInt(0));
         }
     }
 
