@@ -2272,13 +2272,15 @@ public class TestQueryLanguageParser {
     }
 
     /**
-     * Checks each {expression, result expression, result type, variable used} case, failing once with every mismatch.
+     * Checks each {expression, result expression, result type, variable used or null} case, failing once with every
+     * mismatch.
      */
     private void checkCases(final Object[][] cases) {
         final List<String> failures = new ArrayList<>();
         for (final Object[] c : cases) {
             try {
-                check((String) c[0], (String) c[1], (Class<?>) c[2], new String[] {(String) c[3]});
+                check((String) c[0], (String) c[1], (Class<?>) c[2],
+                        c[3] == null ? new String[0] : new String[] {(String) c[3]});
             } catch (Exception | AssertionError e) {
                 failures.add(c[0] + ": " + e.getMessage());
             }
@@ -2306,15 +2308,34 @@ public class TestQueryLanguageParser {
         }
     }
 
-    @Test
-    public void testUnboxBoxingCastArgument() throws Exception {
-        String expression = "(Integer) myInt + 1";
-        String resultExpression = "plus(((Integer) myInt).intValue(), 1)";
-        check(expression, resultExpression, int.class, new String[] {"myInt"});
+    /** A reference-typed {@code negate} that javac prefers over the primitive overloads for a boxed argument. */
+    public static class NumberNegate {
+        public static String negate(final Number n) {
+            return "negated";
+        }
+    }
 
-        expression = "Math.abs((Integer) 7)";
-        resultExpression = "Math.abs(((Integer) 7).intValue())";
-        check(expression, resultExpression, int.class, new String[] {});
+    @Test
+    public void testNegateBoxedWithImportedReferenceOverload() {
+        final QueryScope scope = new StandaloneQueryScope();
+        scope.putParam("pi", 7);
+        try (SafeCloseable ignored = TestExecutionContext.createForUnitTests().withQueryScope(scope).open()) {
+            ExecutionContext.getContext().getQueryLibrary().importStatic(NumberNegate.class);
+            final Table result = TableTools.emptyTable(1).update("RI = -pi");
+            assertEquals(-7, result.getColumnSource("RI", int.class).getInt(result.getRowSet().firstRowKey()));
+        }
+    }
+
+    @Test
+    public void testUnboxBoxingCastArgument() {
+        checkCases(new Object[][] {
+                {"(Integer) myInt + 1", "plus(((Integer) myInt).intValue(), 1)", int.class, "myInt"},
+                {"Math.abs((Integer) 7)", "Math.abs(((Integer) 7).intValue())", int.class, null},
+                // the cast rewrites itself into a method call, which needs its parent
+                {"Boolean.logicalAnd((Boolean) myPyObject, true)",
+                        "Boolean.logicalAnd(doBooleanPyCast(myPyObject).booleanValue(), true)", boolean.class,
+                        "myPyObject"},
+        });
     }
 
     @Test
