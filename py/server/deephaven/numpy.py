@@ -137,8 +137,9 @@ def to_table(np_array: np.ndarray, cols: Sequence[str]) -> Table:
 
     Args:
         np_array (np.ndarray): a two-dimensional numpy array
-        cols (Sequence[str]): the column names, one for each array column. Characters that are not valid in a column
-            name are replaced with underscores.
+        cols (Sequence[str]): the column names, one for each array column. Each name is normalized: every run of
+            characters other than letters, digits, and underscores becomes one underscore, and such characters at the
+            start or end of the name are removed. For example, "A--B" becomes "A_B" and "!A!" becomes "A".
 
     Returns:
         a Deephaven table

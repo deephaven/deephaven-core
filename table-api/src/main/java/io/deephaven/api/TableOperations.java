@@ -26,7 +26,9 @@ public interface TableOperations<TOPS extends TableOperations<TOPS, TABLE>, TABL
     // -------------------------------------------------------------------------------------------
 
     /**
-     * Returns a table containing the first {@code size} rows of this table, or all rows if it has fewer.
+     * Returns a table containing the first {@code size} rows of this table, or all rows if it has fewer. On a blink
+     * table, the result keeps the first {@code size} rows added since the operation started, so it can contain rows
+     * that are no longer in this table.
      *
      * @param size the number of rows; must be non-negative
      * @return a new table containing the first {@code size} rows
@@ -35,7 +37,9 @@ public interface TableOperations<TOPS extends TableOperations<TOPS, TABLE>, TABL
     TOPS head(long size);
 
     /**
-     * Returns a table containing the last {@code size} rows of this table, or all rows if it has fewer.
+     * Returns a table containing the last {@code size} rows of this table, or all rows if it has fewer. On a blink
+     * table, the result keeps the last {@code size} rows added across update cycles, so it can contain rows that are no
+     * longer in this table.
      *
      * @param size the number of rows; must be non-negative
      * @return a new table containing the last {@code size} rows
