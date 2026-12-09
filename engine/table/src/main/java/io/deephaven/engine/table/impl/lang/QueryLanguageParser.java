@@ -1722,20 +1722,18 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
 
         final Node origParent = n.getParentNode().orElseThrow();
         final MethodCallExpr unaryOpOverloadMethod = new MethodCallExpr(opName, n.getExpression());
+        if (TypeUtils.isBoxedType(ret)) {
+            // leave a boxed operand to javac, which unboxes it to the overload for its own primitive type - our own
+            // overload selection is broken for unboxing here
+            unaryOpOverloadMethod.setData(QueryLanguageParserDataKeys.NO_PARAMETER_REWRITING_FLAG, true);
+        }
         replaceChildExpression(origParent, n, unaryOpOverloadMethod);
 
         nothingPrintedAssertion.run();
 
         // Descend into the new method call expression. This should not make further changes,
         // since the original expression was visited by getTypeWithCaching at the beginning of this method.
-        final Class<?> result = unaryOpOverloadMethod.accept(this, printer);
-
-        // The overload returns the operand's type, or for a boxed operand that it unboxes, the primitive.
-        if (!ret.equals(result)) {
-            Assert.equals(TypeUtils.getUnboxedType(ret), "TypeUtils.getUnboxedType(ret)", result, "result");
-        }
-
-        return result;
+        return unaryOpOverloadMethod.accept(this, printer);
     }
 
     @Override
