@@ -21,7 +21,7 @@ sourceMeta = source.meta()
 
 Unlike in Groovy, you can't put a [string](../reference/query-language/types/strings.md) in single quotes in a [query string](./query-string-overview.md). Deephaven reads single-quoted text longer than one character as a [date-time literal](./date-time-literals.md), and the query fails if the text isn't a valid date-time value. The exception is text that starts with a backslash, which is a char literal with an escape sequence. Use backticks for [strings](../reference/query-language/types/strings.md), as described in [String literals](#string-literals).
 
-Char literals can hold Java escape sequences such as `'\t'`, as long as the backslash reaches the query language: write `'\\t'`.
+In [formulas](./formulas.md), char literals can hold Java escape sequences such as `'\t'`, as long as the backslash reaches the query language: write `'\\t'`. A [match filter](./filters.md#match-filters) on a `char` column does not process escape sequences. To match a character such as a tab, give its code point instead, for example `C in 9`.
 
 ## String literals
 
