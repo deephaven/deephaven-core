@@ -1,0 +1,1 @@
+{"file":"reference/table-operations/metadata/update_graph.md","objects":{"source":{"type":"Table","data":{"columns":[{"name":"IntCol","type":"int"}],"rows":[[{"value":"0"}],[{"value":"1"}],[{"value":"2"}],[{"value":"3"}],[{"value":"4"}]]}},":log":{"type":"Log","data":"True False\nTrue\n"}}}
