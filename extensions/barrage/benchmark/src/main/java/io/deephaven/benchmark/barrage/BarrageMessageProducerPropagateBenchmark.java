@@ -204,7 +204,7 @@ public class BarrageMessageProducerPropagateBenchmark {
         /** The natural schema of {@code source}, with every column dictionary encoded under its own id. */
         private static Schema dictionaryEncodedSchema(final QueryTable source) {
             final BarrageSchemaBuilder builder = BarrageSchemaBuilder.from(source.getDefinition());
-            for (final String name : builder.columnNames()) {
+            for (final String name : builder.getColumnNames()) {
                 builder.putEncoding(name, ColumnEncoding.DICTIONARY_ENCODED_INT32);
             }
             return builder.build();

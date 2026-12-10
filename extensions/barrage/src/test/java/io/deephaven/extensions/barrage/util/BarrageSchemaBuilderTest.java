@@ -268,7 +268,7 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
     public void testFromSchemaAppendsNewColumns() {
         final Schema schema = BarrageSchemaBuilder.empty().putColumn("A", ArrowType.Utf8.INSTANCE).build();
         final BarrageSchemaBuilder builder = BarrageSchemaBuilder.from(schema).putColumn("B", MILLIS);
-        assertThat(builder.columnNames()).containsExactly("A", "B");
+        assertThat(builder.getColumnNames()).containsExactly("A", "B");
     }
 
     @Test
@@ -399,6 +399,39 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
     }
 
     @Test
+    public void testRemoveColumn() {
+        final BarrageSchemaBuilder builder = BarrageSchemaBuilder.from(DEFINITION)
+                .putEncoding("S", ColumnEncoding.DICTIONARY_ENCODED_INT32)
+                .removeColumn("S")
+                .removeColumn("M");
+        assertThat(builder.getColumnNames()).containsExactly("I", "T", "L", "A", "V", "O");
+        assertThat(builder.hasColumn("S")).isFalse();
+        final Schema built = builder.build();
+        assertThat(built.getFields()).extracting(Field::getName).containsExactly("I", "T", "L", "A", "V", "O");
+        assertThat(encodings(built)).isEmpty();
+
+        // a removed column put again goes at the end, with no encoding
+        builder.putColumn("S", ArrowType.Utf8.INSTANCE);
+        assertThat(builder.getColumnNames()).endsWith("O", "S");
+        assertThat(builder.getEncoding("S")).isEmpty();
+
+        assertThatThrownBy(() -> builder.removeColumn("M"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("No column M");
+    }
+
+    @Test
+    public void testRemoveColumnTheTableLacksPassesCompatibilityCheck() {
+        final Table table = emptyTable(1).update("I = (int) ii", "S = `s`");
+        final BarrageSchemaBuilder builder = BarrageSchemaBuilder.from(table)
+                .putColumn("Extra", ArrowType.Utf8.INSTANCE);
+        assertThatThrownBy(() -> builder.checkCompatibility(table))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Extra");
+        builder.removeColumn("Extra").checkCompatibility(table);
+    }
+
+    @Test
     public void testNewColumnOnTableBuilderIsAddedAndFailsCompatibilityCheck() {
         final BarrageSchemaBuilder builder = BarrageSchemaBuilder.from(DEFINITION);
         assertThatThrownBy(() -> builder.putEncoding("Nope", ColumnEncoding.RUN_END_ENCODED_INT32))
@@ -409,7 +442,7 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
 
         // a starting point only seeds the columns: a new name is added at the end, and build() does not object
         builder.putColumn("Nope", MILLIS).putField(new Field("Nope2", FieldType.nullable(MILLIS), null));
-        assertThat(builder.columnNames()).endsWith("Nope", "Nope2");
+        assertThat(builder.getColumnNames()).endsWith("Nope", "Nope2");
         assertThat(builder.build().getFields()).hasSize(DEFINITION.numColumns() + 2);
 
         assertThatThrownBy(() -> builder.checkCompatibility(DEFINITION))
@@ -487,6 +520,95 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
     }
 
     // endregion putColumn and putEncoding
+
+    // region reads
+
+    @Test
+    public void testGetColumnNamesIsACopyInOrder() {
+        final BarrageSchemaBuilder builder = BarrageSchemaBuilder.from(DEFINITION);
+        final List<String> names = builder.getColumnNames();
+        assertThat(names).containsExactly("I", "S", "T", "L", "A", "V", "O", "M");
+        assertThatThrownBy(() -> names.add("X")).isInstanceOf(UnsupportedOperationException.class);
+        builder.putColumn("X", ArrowType.Utf8.INSTANCE);
+        assertThat(names).doesNotContain("X");
+        assertThat(BarrageSchemaBuilder.empty().getColumnNames()).isEmpty();
+    }
+
+    @Test
+    public void testHasColumn() {
+        final BarrageSchemaBuilder builder = BarrageSchemaBuilder.from(DEFINITION);
+        assertThat(builder.hasColumn("S")).isTrue();
+        assertThat(builder.hasColumn("s")).isFalse();
+        assertThat(builder.hasColumn("Nope")).isFalse();
+        assertThatThrownBy(() -> builder.hasColumn(null)).isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
+    public void testGetEncoding() {
+        final BarrageSchemaBuilder builder = BarrageSchemaBuilder.from(DEFINITION)
+                .putEncoding("S", ColumnEncoding.DICTIONARY_ENCODED_INT16)
+                .putEncoding("L", ColumnEncoding.RUN_END_ENCODED_INT32);
+        assertThat(builder.getEncoding("S")).contains(ColumnEncoding.DICTIONARY_ENCODED_INT16);
+        assertThat(builder.getEncoding("L")).contains(ColumnEncoding.RUN_END_ENCODED_INT32);
+        assertThat(builder.getEncoding("I")).isEmpty();
+
+        builder.clearEncoding("S");
+        assertThat(builder.getEncoding("S")).isEmpty();
+        builder.putColumn("L", MILLIS);
+        assertThat(builder.getEncoding("L")).isEmpty();
+
+        // an encoding read from a schema
+        final Schema encoded = BarrageSchemaBuilder.empty()
+                .putColumn("S", ArrowType.Utf8.INSTANCE)
+                .putEncoding("S", ColumnEncoding.DICTIONARY_ENCODED_INT32)
+                .build();
+        assertThat(BarrageSchemaBuilder.from(encoded).getEncoding("S"))
+                .contains(ColumnEncoding.DICTIONARY_ENCODED_INT32);
+
+        assertThatThrownBy(() -> builder.getEncoding("Nope"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("No column Nope");
+    }
+
+    @Test
+    public void testGetWireFieldIsUnencoded() {
+        final BarrageSchemaBuilder builder = BarrageSchemaBuilder.from(DEFINITION)
+                .putColumn("L", MILLIS)
+                .putEncoding("L", ColumnEncoding.RUN_END_ENCODED_INT32)
+                .putEncoding("S", ColumnEncoding.DICTIONARY_ENCODED_INT32);
+
+        final Field wireL = builder.getWireField("L");
+        assertThat(wireL.getName()).isEqualTo("L");
+        assertThat(wireL.getType()).isEqualTo(MILLIS);
+        assertThat(wireL.getDictionary()).isNull();
+
+        final Field wireS = builder.getWireField("S");
+        assertThat(wireS.getType()).isEqualTo(ArrowType.Utf8.INSTANCE);
+        assertThat(wireS.getDictionary()).isNull();
+
+        // a column read from a schema keeps the field's deephaven:type metadata
+        final Schema received = BarrageUtil.schemaFromTable(emptyTable(1).update("I = (int) ii"));
+        assertThat(BarrageSchemaBuilder.from(received).getWireField("I").getMetadata())
+                .containsEntry(DH_TYPE, "int");
+
+        // build applies the encoding to the same wire type
+        final Schema built = builder.build();
+        assertThat(built.findField("L").getType()).isEqualTo(ArrowType.RunEndEncoded.INSTANCE);
+        assertThat(built.findField("L").getChildren().get(1).getType()).isEqualTo(wireL.getType());
+        assertThat(built.findField("S").getDictionary()).isNotNull();
+        assertThat(built.findField("S").getType()).isEqualTo(wireS.getType());
+
+        // a complex wire type keeps its children
+        final Field wireA = builder.getWireField("A");
+        assertThat(wireA.getType()).isInstanceOf(ArrowType.List.class);
+        assertThat(wireA.getChildren()).hasSize(1);
+
+        assertThatThrownBy(() -> builder.getWireField("Nope"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("No column Nope");
+    }
+
+    // endregion reads
 
     // region build
 

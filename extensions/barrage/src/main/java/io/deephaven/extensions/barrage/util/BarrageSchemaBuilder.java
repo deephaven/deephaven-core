@@ -30,6 +30,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -289,6 +290,19 @@ public final class BarrageSchemaBuilder {
         return this;
     }
 
+    /**
+     * Removes column {@code name}, for example a column the table the schema is for does not have.
+     *
+     * @param name the column name
+     * @return this builder
+     * @throws IllegalArgumentException if the builder has no column {@code name}
+     */
+    public BarrageSchemaBuilder removeColumn(@NotNull final String name) {
+        existingColumn(name);
+        columns.remove(name);
+        return this;
+    }
+
     // endregion wire types
 
     // region encodings
@@ -324,16 +338,56 @@ public final class BarrageSchemaBuilder {
 
     // endregion encodings
 
-    // region output
+    // region reads
 
     /**
      * Returns the names of the builder's columns, in schema order.
      *
      * @return the column names
      */
-    public List<String> columnNames() {
+    public List<String> getColumnNames() {
         return List.copyOf(columns.keySet());
     }
+
+    /**
+     * Returns whether the builder has column {@code name}: whether {@code putColumn} would replace a column or add one.
+     *
+     * @param name the column name
+     * @return whether the builder has the column
+     */
+    public boolean hasColumn(@NotNull final String name) {
+        return columns.containsKey(Objects.requireNonNull(name, "name"));
+    }
+
+    /**
+     * Returns column {@code name}'s encoding, as set by the starting point,
+     * {@link #putEncoding(String, ColumnEncoding)}, or {@link #putField(Field)}.
+     *
+     * @param name the column name
+     * @return the encoding, or empty when the column is not encoded
+     * @throws IllegalArgumentException if the builder has no column {@code name}
+     */
+    public Optional<ColumnEncoding> getEncoding(@NotNull final String name) {
+        return Optional.ofNullable(existingColumn(name).encoding);
+    }
+
+    /**
+     * Returns column {@code name}'s unencoded field: the wire type, with children, nullability, and metadata, as set by
+     * the starting point, {@code putColumn}, or {@link #putField(Field)}. The field carries no run-end or top-level
+     * dictionary encoding; {@link #getEncoding(String)} returns that. For the field {@link #build()} emits, with the
+     * encoding applied and dictionary ids numbered across the schema, use {@code build().findField(name)}.
+     *
+     * @param name the column name
+     * @return the unencoded field
+     * @throws IllegalArgumentException if the builder has no column {@code name}
+     */
+    public Field getWireField(@NotNull final String name) {
+        return existingColumn(name).logical;
+    }
+
+    // endregion reads
+
+    // region output
 
     /**
      * Checks the schema {@link #build()} would return against {@code table}'s definition. Same as

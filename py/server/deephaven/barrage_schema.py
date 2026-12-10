@@ -57,6 +57,8 @@ _JArrowIpcUtil = jpy.get_type("io.deephaven.extensions.barrage.util.ArrowIpcUtil
 _JSchema = jpy.get_type("org.apache.arrow.vector.types.pojo.Schema")
 _JField = jpy.get_type("org.apache.arrow.vector.types.pojo.Field")
 _JArrowTypeID = jpy.get_type("org.apache.arrow.vector.types.pojo.ArrowType$ArrowTypeID")
+_JByteArrayOutputStream = jpy.get_type("java.io.ByteArrayOutputStream")
+_JList = jpy.get_type("java.util.List")
 
 # "from" is a Python keyword, so the static factories are looked up by name.
 _j_from = getattr(_JBarrageSchemaBuilder, "from")
@@ -134,6 +136,21 @@ def _j_schema_from_pa(schema: pa.Schema) -> jpy.JType:
     return _JArrowIpcUtil.deserialize(jpy.byte_buffer(schema.serialize()))
 
 
+def _pa_schema_from_j(j_schema: jpy.JType) -> pa.Schema:
+    j_out = _JByteArrayOutputStream()
+    _JArrowIpcUtil.serialize(j_out, j_schema)
+    return pa.ipc.read_schema(pa.py_buffer(memoryview(j_out.toByteArray()).cast("B")))
+
+
+def _column_encoding_from_j(j_encoding: jpy.JType) -> ColumnEncoding:
+    j_run_end = j_encoding.runEndWidth()
+    j_dictionary = j_encoding.dictWidth()
+    return ColumnEncoding(
+        run_end=RunEndWidth[j_run_end.name()] if j_run_end is not None else None,
+        dictionary=DictWidth[j_dictionary.name()] if j_dictionary is not None else None,
+    )
+
+
 class BarrageSchemaBuilder(JObjectWrapper):
     """Builds the Arrow schema for ``BARRAGE_SCHEMA_ATTRIBUTE``.
 
@@ -202,7 +219,74 @@ class BarrageSchemaBuilder(JObjectWrapper):
     @property
     def column_names(self) -> list[str]:
         """The names of the builder's columns, in schema order."""
-        return list(self.j_builder.columnNames().toArray())
+        return list(self.j_builder.getColumnNames().toArray())
+
+    def __contains__(self, name: object) -> bool:
+        """Whether the builder has a column named name: whether put_column would replace a column or add one."""
+        return isinstance(name, str) and bool(self.j_builder.hasColumn(name))
+
+    def __repr__(self) -> str:
+        return str(self.j_builder.toString())
+
+    def get_encoding(self, name: str) -> ColumnEncoding | None:
+        """Returns a column's encoding, as set by the starting point, put_encoding, or an encoded put_column type.
+
+        Args:
+            name (str): the column name
+
+        Returns:
+            the encoding, or None when the column is not encoded
+
+        Raises:
+            DHError: if the builder has no column name
+        """
+        try:
+            j_optional = self.j_builder.getEncoding(name)
+        except Exception as e:
+            raise DHError(e, f"failed to get the encoding of column {name}.") from e
+        return (
+            _column_encoding_from_j(j_optional.get())
+            if j_optional.isPresent()
+            else None
+        )
+
+    def get_wire_field(self, name: str) -> pa.Field:
+        """Returns a column's unencoded field: the wire type, with children, nullability, and metadata, as set by the
+        starting point or put_column. The field carries no run-end or top-level dictionary encoding; get_encoding returns
+        that. For the field build emits, with the encoding applied, use ``build_pyarrow().field(name)``.
+
+        Args:
+            name (str): the column name
+
+        Returns:
+            the unencoded field
+
+        Raises:
+            DHError: if the builder has no column name
+        """
+        try:
+            j_field = self.j_builder.getWireField(name)
+            return _pa_schema_from_j(_JSchema(_JList.of(j_field))).field(0)
+        except Exception as e:
+            raise DHError(e, f"failed to get the wire field of column {name}.") from e
+
+    def remove_column(self, name: str) -> BarrageSchemaBuilder:
+        """Removes a column, for example a column the table the schema is for does not have.
+
+        Args:
+            name (str): the column name
+
+        Returns:
+            this builder
+
+        Raises:
+            DHError: if the builder has no column name
+        """
+        try:
+            self.j_builder.removeColumn(name)
+            return self
+        except Exception as e:
+            raise DHError(e, f"failed to remove column {name}.") from e
 
     def put_column(
         self, name: str, data_type: pa.DataType | pa.Field
@@ -335,8 +419,8 @@ class BarrageSchemaBuilder(JObjectWrapper):
 
     def build(self) -> jpy.JType:
         """Builds the schema: one field per column, in order, with each column's encoding applied and every dictionary
-        numbered from 0. Checks only what needs no table; call check_compatibility first to check the schema against the table
-        the schema is for.
+        numbered from 0. Checks only what needs no table; call check_compatibility first to check the schema against
+        the table the schema is for.
 
         Returns:
             the Java Arrow Schema, ready for ``table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})``
@@ -346,5 +430,20 @@ class BarrageSchemaBuilder(JObjectWrapper):
         """
         try:
             return self.j_builder.build()
+        except Exception as e:
+            raise DHError(e, "failed to build the Barrage schema.") from e
+
+    def build_pyarrow(self) -> pa.Schema:
+        """Builds the schema, as build does, and returns the schema as a pyarrow Schema, for inspection. Attach the
+        result of build, not this pyarrow Schema, to a table.
+
+        Returns:
+            the pyarrow Schema
+
+        Raises:
+            DHError
+        """
+        try:
+            return _pa_schema_from_j(self.j_builder.build())
         except Exception as e:
             raise DHError(e, "failed to build the Barrage schema.") from e
