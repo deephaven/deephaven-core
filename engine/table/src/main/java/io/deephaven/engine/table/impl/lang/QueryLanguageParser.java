@@ -207,7 +207,6 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
      * @param variableTypeArguments A map of the names of scope variables to their type arguments
      * @param queryScopeVariables A map of the names of query scope variables to their values
      * @param columnVariables A set of column variable names
-     * @param unboxArguments If true it will unbox the query scope arguments
      * @param timeConversionResult The result of converting time literals in the expression
      * @throws QueryLanguageParseException If any exception or error is encountered
      */
@@ -220,7 +219,6 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
             Map<String, Class<?>[]> variableTypeArguments,
             @Nullable Map<String, Object> queryScopeVariables,
             @Nullable Set<String> columnVariables,
-            boolean unboxArguments,
             @Nullable TimeLiteralReplacedExpression timeConversionResult) throws QueryLanguageParseException {
         this(
                 expression,
@@ -231,7 +229,6 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
                 variableTypeArguments,
                 queryScopeVariables,
                 columnVariables,
-                unboxArguments,
                 false,
                 PyCallableWrapperJpyImpl.class.getName(),
                 timeConversionResult);
@@ -262,7 +259,7 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
             Map<String, Class<?>> variables,
             Map<String, Class<?>[]> variableTypeArguments) throws QueryLanguageParseException {
         this(expression, packageImports, classImports, staticImports, variables,
-                variableTypeArguments, null, null, true, null);
+                variableTypeArguments, null, null, null);
     }
 
     /**
@@ -281,7 +278,6 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
      * @param variableTypeArguments A map of the names of scope variables to their type arguments
      * @param queryScopeVariables A map of the names of query scope variables to their values
      * @param columnVariables A set of column variable names
-     * @param unboxArguments If true it will unbox the query scope arguments
      * @param verifyIdempotence If true, the parser will verify that the result expression will not mutate when parsed
      * @param pyCallableWrapperImplName The name of the PyCallableWrapper implementation to use
      * @param timeConversionResult The result of converting time literals in the expression
@@ -297,10 +293,33 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
             final Map<String, Class<?>[]> variableTypeArguments,
             @Nullable final Map<String, Object> queryScopeVariables,
             @Nullable final Set<String> columnVariables,
-            final boolean unboxArguments,
             final boolean verifyIdempotence,
             @NotNull final String pyCallableWrapperImplName,
             @Nullable final TimeLiteralReplacedExpression timeConversionResult) throws QueryLanguageParseException {
+        this(expression, packageImports, classImports, staticImports, variables, variableTypeArguments,
+                queryScopeVariables, columnVariables, verifyIdempotence, true, pyCallableWrapperImplName,
+                timeConversionResult);
+    }
+
+    /**
+     * As above. {@code unboxArguments} is false only for the idempotence reparse: a cast prints as, for example,
+     * {@code byteCast(myByteObj)} so that javac binds the null-safe {@code byteCast(Object)}, and unboxing that
+     * argument on reparse would change it.
+     */
+    private QueryLanguageParser(
+            String expression,
+            final Collection<Package> packageImports,
+            final Collection<Class<?>> classImports,
+            final Collection<Class<?>> staticImports,
+            final Map<String, Class<?>> variables,
+            final Map<String, Class<?>[]> variableTypeArguments,
+            @Nullable final Map<String, Object> queryScopeVariables,
+            @Nullable final Set<String> columnVariables,
+            final boolean verifyIdempotence,
+            final boolean unboxArguments,
+            @NotNull final String pyCallableWrapperImplName,
+            @Nullable final TimeLiteralReplacedExpression timeConversionResult) throws QueryLanguageParseException {
+        this.unboxArguments = unboxArguments;
         this.packageImports = packageImports == null ? Collections.emptySet() : Set.copyOf(packageImports);
         this.classImports = classImports == null ? Collections.emptySet() : Set.copyOf(classImports);
         this.staticImports = staticImports == null ? Collections.emptySet() : Set.copyOf(staticImports);
@@ -308,7 +327,6 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
         this.variableTypeArguments = variableTypeArguments == null ? Collections.emptyMap() : variableTypeArguments;
         this.queryScopeVariables = queryScopeVariables == null ? new HashMap<>() : queryScopeVariables;
         this.columnVariables = columnVariables == null ? Collections.emptySet() : columnVariables;
-        this.unboxArguments = unboxArguments;
 
         Assert.nonempty(pyCallableWrapperImplName, "pyCallableWrapperImplName");
         this.pyCallableWrapperImplName = pyCallableWrapperImplName;

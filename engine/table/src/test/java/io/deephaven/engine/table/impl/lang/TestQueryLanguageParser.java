@@ -3359,7 +3359,6 @@ public class TestQueryLanguageParser {
         final QueryLanguageParser.Result result =
                 new QueryLanguageParser(expression, packageImports, classImports, staticImports,
                         variables, variableParameterizedTypes, possibleParams, null,
-                        true,
                         verifyIdempotence,
                         PyCallableWrapperDummyImpl.class.getName(), null).getResult();
 

@@ -140,27 +140,6 @@ public class FormulaAnalyzer {
             @NotNull final Map<String, ColumnDefinition<?>> availableColumns,
             @NotNull final Map<String, String> columnRenames,
             @NotNull final Imports imports) throws Exception {
-        return parseFormula(formulaString, availableColumns, columnRenames, imports, true);
-    }
-
-    /**
-     * Get the compiled formula for a given formula string.
-     *
-     * @param formulaString The raw formula string
-     * @param availableColumns The columns available for use in the formula
-     * @param columnRenames Outer to inner column name mapping
-     * @param imports The query scope variables, package, class, and static imports
-     * @param unboxArguments If true it will unbox the query scope arguments
-     * @return The parsed formula {@link QueryLanguageParser.Result result}
-     * @throws Exception If the formula cannot be parsed
-     */
-    public static QueryLanguageParser.Result parseFormula(
-            @NotNull final String formulaString,
-            @NotNull final Map<String, ColumnDefinition<?>> availableColumns,
-            @NotNull final Map<String, String> columnRenames,
-            @NotNull final Imports imports,
-            final boolean unboxArguments) throws Exception {
-
         final TimeLiteralReplacedExpression timeConversionResult =
                 TimeLiteralReplacedExpression.convertExpression(formulaString);
 
@@ -258,7 +237,7 @@ public class FormulaAnalyzer {
 
         return new QueryLanguageParser(timeConversionResult.getConvertedFormula(), imports.getPackageImports(),
                 imports.getClassImports(), imports.getStaticImports(), possibleVariables,
-                possibleVariableParameterizedTypes, imports.getQueryScopeVariables(), columnVariables, unboxArguments,
+                possibleVariableParameterizedTypes, imports.getQueryScopeVariables(), columnVariables,
                 timeConversionResult).getResult();
     }
 
