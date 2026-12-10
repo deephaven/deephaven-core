@@ -11,10 +11,10 @@ Aggregations on blink tables are defined to act as if you had full history from 
 To get around these restrictions, you can use [`removeBlink`](../table-operations/create/remove-blink.md) to opt out of special semantics. Then, you can use [`partitionBy`](../table-operations/group-and-aggregate/partitionBy.md) to get a result with constituents that will blink in and out of existence.
 
 ```groovy order=null
-import io.deephaven.engine.table.impl.TimeTable.Builder
+import io.deephaven.engine.table.impl.TimeTable
 import io.deephaven.engine.table.Table
 
-builder = new Builder().period("PT0.1s").blinkTable(true)
+builder = new TimeTable.Builder().period("PT0.1s").blinkTable(true)
 
 tBlink = builder.build().update("X = ii", "Group = ii % 2 == 0 ? `A` : `B`")
 

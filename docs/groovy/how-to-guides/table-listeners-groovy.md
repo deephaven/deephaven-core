@@ -365,23 +365,26 @@ sourceB = timeTable("PT2S")
     .dropColumns("Timestamp")
     .lastBy("Letter")
 
+// The anonymous listener class below cannot read script variables, so copy the tables into local variables
+def tableA = sourceA
+def tableB = sourceB
 
-listener = new InstrumentedTableUpdateListenerAdapter("listener", sourceA, false) {
+listener = new InstrumentedTableUpdateListenerAdapter("listener", tableA, false) {
 
     @Override
     boolean canExecute(long step) {
         // Wait until sourceB has finished processing the current update cycle
-        return super.canExecute(step) && sourceB.satisfied(step)
+        return super.canExecute(step) && tableB.satisfied(step)
     }
 
     @Override
     void onUpdate(TableUpdate upstream) {
-        def x = sourceA.getColumnSource("X", long.class)
+        def x = tableA.getColumnSource("X", long.class)
         upstream.added().forAllRowKeys { long rowKey ->
             println "From Source A: ${x.getLong(rowKey)}"
         }
 
-        def iterator = sourceB.columnIterator("Y")
+        def iterator = tableB.columnIterator("Y")
         def sourceBdata = ""
 
         try {
