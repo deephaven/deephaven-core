@@ -33,7 +33,7 @@ The names of columns in the source table to be included in the result. The defau
 
 ## Returns
 
-A `numpy.ndarray` with one column per selected table column. Nulls in numeric, `char`, and Boolean columns keep their [Deephaven null](../query-language/types/nulls.md) values; to convert them to `numpy.nan`, use [`dh_null_to_nan`](./dh-null-to-nan.md). A null `String` becomes the text `"None"`, and a null `Instant` becomes `NaT`.
+A `numpy.ndarray` with one column per selected table column. Nulls in primitive numeric (`byte`, `short`, `int`, `long`, `float`, and `double`), `char`, and Boolean columns keep their [Deephaven null](../query-language/types/nulls.md) values; to convert them to `numpy.nan`, use [`dh_null_to_nan`](./dh-null-to-nan.md). A null `String` becomes the text `"None"`, a null `Instant` becomes `NaT`, and a null in an object column, such as a `BigDecimal` column, becomes `None`.
 
 ## Examples
 
