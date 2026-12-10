@@ -205,8 +205,9 @@ exported = table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})
 
 - The constructor takes a `Table`, a `TableDefinition`, a `pa.Schema`, a Java `Schema`, or nothing, plus
   `auto_detect_encoding`, accepted only with a `Table`.
-- `put_column` takes any pyarrow type or field and crosses to Java as Arrow IPC bytes, so union and map types come
-  from pyarrow's own constructors. A `pa.Field` also keeps the field's nullability and metadata, as `putField` does,
+- `put_column` takes any pyarrow type or field and crosses to Java as Arrow IPC bytes, as `deephaven.arrow.to_table`
+  already passes a pyarrow schema, so union and map types come from pyarrow's own constructors and no Python-side
+  mapping of Arrow types to Java classes is needed. A `pa.Field` also keeps the field's nullability and metadata, as `putField` does,
   which is how a Python caller sets a top-level `deephaven:type`. A `pa.run_end_encoded` or `pa.dictionary` type sets the wire type and the encoding
   in one call, with the dictionary id reassigned. A run-end or index type Deephaven does not write (an unsigned index,
   for example) is rejected.

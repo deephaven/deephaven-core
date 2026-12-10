@@ -133,6 +133,8 @@ class ColumnEncoding:
 
 
 def _j_schema_from_pa(schema: pa.Schema) -> jpy.JType:
+    # The schema crosses to Java as an Arrow IPC schema message, as deephaven.arrow.to_table passes a pyarrow schema,
+    # so every pyarrow type arrives intact (children, nullability, metadata, encodings) with no per-type mapping.
     return _JArrowIpcUtil.deserialize(jpy.byte_buffer(schema.serialize()))
 
 
