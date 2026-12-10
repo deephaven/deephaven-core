@@ -2436,6 +2436,15 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
 
         Class<?>[] expressionTypes = printArguments(argExpressions, VisitArgs.WITHOUT_STRING_BUILDER);
 
+        // A null test on a numeric or Character box is a reference test: casting it to Object binds isNull(T) rather
+        // than unboxing into isNull(int), which would throw on a null box. Boolean has no primitive isNull.
+        if (n.getScope().isEmpty() && "isNull".equals(n.getNameAsString()) && argExpressions.length == 1
+                && TypeUtils.isBoxedType(expressionTypes[0]) && expressionTypes[0] != Boolean.class) {
+            argExpressions[0].replace(new DummyExpr());
+            argExpressions[0] = new CastExpr(new ClassOrInterfaceType(null, "Object"), argExpressions[0]);
+            expressionTypes[0] = Object.class;
+        }
+
         final Class<?>[][] typeArguments = getTypeArguments(argExpressions);
 
         final String methodName = n.getNameAsString();
