@@ -561,7 +561,7 @@ public class ParquetTools {
         final List<DataIndex> dataIndexes = new ArrayList<>(indexColumns.size() * tables.length);
         for (final Table table : tables) {
             for (final List<String> indexCols : indexColumns) {
-                dataIndexes.add(DataIndexer.getOrCreateDataIndex(table, indexCols));
+                dataIndexes.add(DataIndexer.getOrCreateTransientDataIndex(table, indexCols));
             }
         }
         return dataIndexes;

@@ -164,9 +164,10 @@ public class ParquetTableWriter {
             final URI destDir = dest.resolve(".");
             for (final ParquetTableWriter.IndexWritingInfo info : indexInfoList) {
                 try (final SafeCloseable ignored = t.isRefreshing() ? LivenessScopeStack.open() : null) {
-                    // This will retrieve an existing index if one exists, or create a new one if not
+                    // This will retrieve an existing index if one exists, or create a new one if not. The table's
+                    // DataIndexer does not hold an index created only to write it.
                     final BasicDataIndex dataIndex = DataIndexer
-                            .getOrCreateDataIndex(t, info.indexColumnNames)
+                            .getOrCreateTransientDataIndex(t, info.indexColumnNames)
                             .transform(DataIndexTransformer.builder().invertRowSet(t.getRowSet()).build());
                     final Table indexTable = dataIndex.table().sort(info.indexColumnNames.toArray(new String[0]));
                     // Like the rest of the footer metadata, sorting columns are recorded by parquet column name; the

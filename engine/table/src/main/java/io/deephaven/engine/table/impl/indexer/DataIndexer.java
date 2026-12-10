@@ -255,10 +255,10 @@ public class DataIndexer implements TrackingRowSet.Indexer {
      * source retains, such as the index of an indexed parquet column: its table is created when an operation first
      * requests it.
      * <p>
-     * This DataIndexer holds every index that this method returns, so the caller does not need to hold a reference to
-     * it. A refreshing index and its table are kept up to date until the liveness managers that manage the index
-     * release the index; the index then releases its internal {@link DataIndex#table() table}, and other operations no
-     * longer use it. To limit how long that is, create the index within a
+     * The DataIndexer of {@code table}'s row set holds every index that this method returns, so the caller does not
+     * need to hold a reference to it. A refreshing index and its table are kept up to date until the liveness managers
+     * that manage the index release the index; the index then releases its internal {@link DataIndex#table() table},
+     * and other operations no longer use it. To limit how long that is, create the index within a
      * {@link io.deephaven.engine.liveness.LivenessScope LivenessScope}. A static index is held for as long as
      * {@code table}, or another table for which this method returned the index, is reachable, or until
      * {@link #removeDataIndex(Table, Collection) removeDataIndex} removes the index.
@@ -289,10 +289,10 @@ public class DataIndexer implements TrackingRowSet.Indexer {
      * source retains, such as the index of an indexed parquet column: its table is created when an operation first
      * requests it.
      * <p>
-     * This DataIndexer holds every index that this method returns, so the caller does not need to hold a reference to
-     * it. A refreshing index and its table are kept up to date until the liveness managers that manage the index
-     * release the index; the index then releases its internal {@link DataIndex#table() table}, and other operations no
-     * longer use it. To limit how long that is, create the index within a
+     * The DataIndexer of {@code table}'s row set holds every index that this method returns, so the caller does not
+     * need to hold a reference to it. A refreshing index and its table are kept up to date until the liveness managers
+     * that manage the index release the index; the index then releases its internal {@link DataIndex#table() table},
+     * and other operations no longer use it. To limit how long that is, create the index within a
      * {@link io.deephaven.engine.liveness.LivenessScope LivenessScope}. A static index is held for as long as
      * {@code table}, or another table for which this method returned the index, is reachable, or until
      * {@link #removeDataIndex(Table, Collection) removeDataIndex} removes the index.
@@ -310,6 +310,35 @@ public class DataIndexer implements TrackingRowSet.Indexer {
     public static DataIndex getOrCreateDataIndex(
             @NotNull final Table table,
             @NotNull final Collection<String> keyColumnNames) {
+        return getOrCreateDataIndex(table, keyColumnNames, true);
+    }
+
+    /**
+     * Get the {@link DataIndex} for {@code table} indexing {@code keyColumns}, creating it if no valid, live data index
+     * already exists for these inputs, for a caller that needs the index only while it references it, such as an
+     * operation that reads the index once.
+     * <p>
+     * Unlike {@link #getOrCreateDataIndex(Table, Collection) getOrCreateDataIndex}, this method does not create the
+     * index's table, and the DataIndexer does not hold an index that this method creates: a static index can be
+     * reclaimed once the caller no longer references it, and a refreshing index remains live until the liveness
+     * managers that manage it release it. Other operations may use the index while it remains reachable. An index that
+     * already exists is returned without changing how long the DataIndexer holds it.
+     *
+     * @param table The {@link Table} to index
+     * @param keyColumnNames The key column names to include
+     * @return The existing or newly created {@link DataIndex}
+     * @apiNote This method causes the returned {@link DataIndex} to be managed by the enclosing liveness manager.
+     */
+    public static DataIndex getOrCreateTransientDataIndex(
+            @NotNull final Table table,
+            @NotNull final Collection<String> keyColumnNames) {
+        return getOrCreateDataIndex(table, keyColumnNames, false);
+    }
+
+    private static DataIndex getOrCreateDataIndex(
+            @NotNull final Table table,
+            @NotNull final Collection<String> keyColumnNames,
+            final boolean hold) {
         if (keyColumnNames.isEmpty()) {
             throw new IllegalArgumentException("Cannot create a DataIndex without any key columns");
         }
@@ -318,6 +347,9 @@ public class DataIndexer implements TrackingRowSet.Indexer {
         final List<ColumnSource<?>> keyColumns = dataIndexer.pathFor(getColumnSources(tableToUse, keyColumnNames));
         final DataIndex dataIndex = dataIndexer.rootCache.computeIfAbsent(keyColumns,
                 () -> new TableBackedDataIndex(tableToUse, keyColumnNames.toArray(String[]::new)));
+        if (!hold) {
+            return dataIndex;
+        }
         if (!RetainableDataIndex.shouldRetain(dataIndex)) {
             // where uses an index only once its table exists. An index that its source retains creates its table when
             // an operation first needs it, since creating a merged index's table reads every location's index. The
