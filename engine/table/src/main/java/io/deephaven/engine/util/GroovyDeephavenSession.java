@@ -41,9 +41,14 @@ import io.deephaven.util.SafeCloseable;
 import io.deephaven.util.annotations.VisibleForTesting;
 import io.deephaven.util.type.ArrayTypeUtils;
 import io.deephaven.util.type.TypeUtils;
+import org.codehaus.groovy.ast.ClassNode;
+import org.codehaus.groovy.classgen.GeneratorContext;
 import org.codehaus.groovy.control.CompilationUnit;
+import org.codehaus.groovy.control.CompilePhase;
 import org.codehaus.groovy.control.CompilerConfiguration;
 import org.codehaus.groovy.control.Phases;
+import org.codehaus.groovy.control.SourceUnit;
+import org.codehaus.groovy.control.customizers.CompilationCustomizer;
 import org.codehaus.groovy.control.customizers.ImportCustomizer;
 import org.codehaus.groovy.tools.GroovyClass;
 import org.jetbrains.annotations.NotNull;
@@ -65,6 +70,7 @@ import java.time.ZonedDateTime;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -124,7 +130,7 @@ public class GroovyDeephavenSession extends AbstractScriptSession<GroovySnapshot
     private final ScriptFinder scriptFinder;
 
     /** Contains imports to be applied to commands run in the console */
-    private final ImportCustomizer consoleImports;
+    private final ConsoleImports consoleImports;
     /** Contains imports to be applied to .groovy files loaded from the classpath */
     private final ImportCustomizer loadedGroovyScriptImports;
 
@@ -177,10 +183,9 @@ public class GroovyDeephavenSession extends AbstractScriptSession<GroovySnapshot
             @Nullable final Listener changeListener,
             final RunScripts runScripts) throws IOException {
 
-        final ImportCustomizer consoleImports = new ImportCustomizer();
+        final ConsoleImports consoleImports = new ConsoleImports();
         final ImportCustomizer loadedGroovyScriptImports = new ImportCustomizer();
 
-        addDefaultImports(consoleImports);
         if (INCLUDE_DEFAULT_IMPORTS_IN_LOADED_GROOVY) {
             addDefaultImports(loadedGroovyScriptImports);
         }
@@ -215,7 +220,7 @@ public class GroovyDeephavenSession extends AbstractScriptSession<GroovySnapshot
             @Nullable final Listener changeListener,
             final RunScripts runScripts,
             final File classCacheDirectory,
-            final ImportCustomizer consoleImports,
+            final ConsoleImports consoleImports,
             final ImportCustomizer loadedGroovyScriptImports,
             final Map<String, Object> bindingBackingMap,
             final DeephavenGroovyShell groovyShell)
@@ -243,52 +248,94 @@ public class GroovyDeephavenSession extends AbstractScriptSession<GroovySnapshot
         }
     }
 
+    // TODO (core#230): Remove large list of manual text-based consoleImports
+    // NOTE: Don't add to this list without a compelling reason!!! Use the user script import if possible.
+    private static final String[] DEFAULT_CLASS_IMPORTS = {
+            ColumnSource.class.getName(),
+            RowSet.class.getName(),
+            TrackingRowSet.class.getName(),
+            Table.class.getName(),
+            TableFactory.class.getName(),
+            PartitionedTable.class.getName(),
+            PartitionedTableFactory.class.getName(),
+            Array.class.getName(),
+            TypeUtils.class.getName(),
+            ArrayTypeUtils.class.getName(),
+            DateTimeUtils.class.getName(),
+            Instant.class.getName(),
+            LocalDate.class.getName(),
+            LocalTime.class.getName(),
+            ZoneId.class.getName(),
+            ZonedDateTime.class.getName(),
+            QueryScopeParam.class.getName(),
+            QueryScope.class.getName(),
+            UpdateByControl.class.getName(),
+            OperationControl.class.getName(),
+            DeltaControl.class.getName(),
+            BadDataBehavior.class.getName(),
+            ExecutionContext.class.getName()
+    };
+    private static final String[] DEFAULT_STAR_IMPORTS = {
+            "io.deephaven.api",
+            "io.deephaven.api.filter",
+            "java.util",
+            "java.lang"
+    };
+    private static final String[] DEFAULT_STATIC_STAR_IMPORTS = {
+            TableTools.class.getName(),
+            TableLoggers.class.getName(),
+            QueryConstants.class.getName(),
+            GroovyStaticImports.class.getName(),
+            DateTimeUtils.class.getName(),
+            QueryLanguageFunctionUtils.class.getName(),
+            Aggregation.class.getName(),
+            UpdateByOperation.class.getName(),
+            io.deephaven.time.calendar.Calendars.class.getName(),
+            StaticCalendarMethods.class.getName()
+    };
+
     /**
      * Adds the default imports that Groovy users assume to be present.
      */
     private static void addDefaultImports(ImportCustomizer imports) {
-        // TODO (core#230): Remove large list of manual text-based consoleImports
-        // NOTE: Don't add to this list without a compelling reason!!! Use the user script import if possible.
-        imports.addImports(
-                ColumnSource.class.getName(),
-                RowSet.class.getName(),
-                TrackingRowSet.class.getName(),
-                Table.class.getName(),
-                TableFactory.class.getName(),
-                PartitionedTable.class.getName(),
-                PartitionedTableFactory.class.getName(),
-                Array.class.getName(),
-                TypeUtils.class.getName(),
-                ArrayTypeUtils.class.getName(),
-                DateTimeUtils.class.getName(),
-                Instant.class.getName(),
-                LocalDate.class.getName(),
-                LocalTime.class.getName(),
-                ZoneId.class.getName(),
-                ZonedDateTime.class.getName(),
-                QueryScopeParam.class.getName(),
-                QueryScope.class.getName(),
-                UpdateByControl.class.getName(),
-                OperationControl.class.getName(),
-                DeltaControl.class.getName(),
-                BadDataBehavior.class.getName(),
-                ExecutionContext.class.getName());
-        imports.addStarImports(
-                "io.deephaven.api",
-                "io.deephaven.api.filter",
-                "java.util",
-                "java.lang");
-        imports.addStaticStars(
-                TableTools.class.getName(),
-                TableLoggers.class.getName(),
-                QueryConstants.class.getName(),
-                GroovyStaticImports.class.getName(),
-                DateTimeUtils.class.getName(),
-                QueryLanguageFunctionUtils.class.getName(),
-                Aggregation.class.getName(),
-                UpdateByOperation.class.getName(),
-                io.deephaven.time.calendar.Calendars.class.getName(),
-                StaticCalendarMethods.class.getName());
+        imports.addImports(DEFAULT_CLASS_IMPORTS);
+        imports.addStarImports(DEFAULT_STAR_IMPORTS);
+        imports.addStaticStars(DEFAULT_STATIC_STAR_IMPORTS);
+    }
+
+    private static final class ConsoleImports extends CompilationCustomizer {
+        private final Map<String, GroovyImport> imports = new LinkedHashMap<>();
+
+        private ConsoleImports() {
+            super(CompilePhase.CONVERSION);
+            for (final String className : DEFAULT_CLASS_IMPORTS) {
+                add(new ImportEntry(simpleName(className), customizer -> customizer.addImports(className)));
+            }
+            for (final String packageName : DEFAULT_STAR_IMPORTS) {
+                add(new ImportEntry(packageName + ".*", customizer -> customizer.addStarImports(packageName)));
+            }
+            for (final String className : DEFAULT_STATIC_STAR_IMPORTS) {
+                add(new ImportEntry("static " + className + ".*", customizer -> customizer.addStaticStars(className)));
+            }
+        }
+
+        private synchronized void add(final GroovyImport groovyImport) {
+            imports.remove(groovyImport.name());
+            imports.put(groovyImport.name(), groovyImport);
+        }
+
+        @Override
+        public void call(final SourceUnit source, final GeneratorContext context, final ClassNode classNode) {
+            final ImportCustomizer customizer = new ImportCustomizer();
+            synchronized (this) {
+                imports.values().forEach(groovyImport -> groovyImport.appendTo(customizer));
+            }
+            customizer.call(source, context, classNode);
+        }
+    }
+
+    private static String simpleName(final String className) {
+        return className.substring(className.lastIndexOf('.') + 1);
     }
 
     public static InputStream findScript(String relativePath) throws IOException {
@@ -473,7 +520,16 @@ public class GroovyDeephavenSession extends AbstractScriptSession<GroovySnapshot
      */
     @VisibleForTesting
     public interface GroovyImport {
+        String name();
+
         void appendTo(ImportCustomizer imports);
+    }
+
+    private record ImportEntry(String name, Consumer<ImportCustomizer> appender) implements GroovyImport {
+        @Override
+        public void appendTo(final ImportCustomizer imports) {
+            appender.accept(imports);
+        }
     }
 
     /**
@@ -520,7 +576,7 @@ public class GroovyDeephavenSession extends AbstractScriptSession<GroovySnapshot
             if (!classExists(body)) {
                 return Optional.empty();
             }
-            return Optional.of(imports -> imports.addStaticStars(body));
+            return Optional.of(new ImportEntry("static " + body + ".*", imports -> imports.addStaticStars(body)));
         }
         // import static package.class.class
         // import static package.class[.class].method
@@ -544,16 +600,18 @@ public class GroovyDeephavenSession extends AbstractScriptSession<GroovySnapshot
             memberName = null;
         }
         if (alias == null) {
-            return Optional.of(imports -> imports.addStaticImport(typeName, memberName));
+            return Optional.of(new ImportEntry("static " + body,
+                    imports -> imports.addStaticImport(typeName, memberName)));
         }
-        return Optional.of(imports -> imports.addStaticImport(alias, typeName, memberName));
+        return Optional.of(new ImportEntry("static " + body + " as " + alias,
+                imports -> imports.addStaticImport(alias, typeName, memberName)));
     }
 
     private Optional<GroovyImport> createClassImport(boolean isWildcard, String body, @Nullable String alias) {
         if (isWildcard) {
             if (classExists(body) || (groovyShell.getClassLoader().getDefinedPackage(body) != null)
                     || packageExists(body)) {
-                return Optional.of(imports -> imports.addStarImports(body));
+                return Optional.of(new ImportEntry(body + ".*", imports -> imports.addStarImports(body)));
             }
             if (ALLOW_UNKNOWN_GROOVY_PACKAGE_IMPORTS) {
                 // Check for proper form of a package. Pass a package star import that is plausible. Groovy is
@@ -564,7 +622,7 @@ public class GroovyDeephavenSession extends AbstractScriptSession<GroovySnapshot
                     log.info().append("Package or class \"").append(body)
                             .append("\" could not be verified.")
                             .endl();
-                    return Optional.of(imports -> imports.addStarImports(body));
+                    return Optional.of(new ImportEntry(body + ".*", imports -> imports.addStarImports(body)));
                 }
                 log.warn().append("Package or class \"").append(body)
                         .append("\" could not be verified and does not appear to be a valid java identifier.")
@@ -580,9 +638,9 @@ public class GroovyDeephavenSession extends AbstractScriptSession<GroovySnapshot
                 return Optional.empty();
             }
             if (alias == null) {
-                return Optional.of(imports -> imports.addImports(body));
+                return Optional.of(new ImportEntry(simpleName(body), imports -> imports.addImports(body)));
             }
-            return Optional.of(imports -> imports.addImport(alias, body));
+            return Optional.of(new ImportEntry(alias, imports -> imports.addImport(alias, body)));
         }
     }
 
@@ -615,7 +673,7 @@ public class GroovyDeephavenSession extends AbstractScriptSession<GroovySnapshot
         Optional<GroovyImport> validated = createImport(importString);
         if (validated.isPresent()) {
             log.info().append("Adding persistent import \"").append(importString).append("\"").endl();
-            validated.get().appendTo(consoleImports);
+            consoleImports.add(validated.get());
         } else {
             throw new RuntimeException("Attempting to import a path that does not exist: " + importString);
         }

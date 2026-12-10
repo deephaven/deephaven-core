@@ -326,7 +326,11 @@ public abstract class InstrumentedTableListenerBase extends LivenessArtifact
 
         @Override
         public boolean canExecute(final long step) {
-            return InstrumentedTableListenerBase.this.canExecute(step);
+            try {
+                return InstrumentedTableListenerBase.this.canExecute(step);
+            } catch (Exception e) {
+                return true;
+            }
         }
 
         @Override
@@ -339,6 +343,7 @@ public abstract class InstrumentedTableListenerBase extends LivenessArtifact
     protected abstract class NotificationBase extends AbstractNotification implements LogOutputAppendable {
 
         final TableUpdate update;
+        private volatile Exception canExecuteFailure;
 
         NotificationBase(final TableUpdate update) {
             super(terminalListener);
@@ -368,7 +373,12 @@ public abstract class InstrumentedTableListenerBase extends LivenessArtifact
 
         @Override
         public final boolean canExecute(final long step) {
-            return InstrumentedTableListenerBase.this.canExecute(step);
+            try {
+                return InstrumentedTableListenerBase.this.canExecute(step);
+            } catch (Exception e) {
+                canExecuteFailure = e;
+                return true;
+            }
         }
 
         void doRun(final Runnable invokeOnUpdate) {
@@ -391,6 +401,9 @@ public abstract class InstrumentedTableListenerBase extends LivenessArtifact
             final long currentStep = getUpdateGraph().clock().currentStep();
             try {
                 beforeRunNotification(currentStep);
+                if (canExecuteFailure != null) {
+                    throw canExecuteFailure;
+                }
                 invokeOnUpdate.run();
             } catch (Exception e) {
                 logUncaughtException(e, update);

@@ -17,6 +17,7 @@ import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.util.systemicmarking.SystemicObjectTracker;
 import org.junit.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -69,6 +70,48 @@ public class TestListenerFailure extends RefreshingTableTestCase {
         } catch (TableAlreadyFailedException tafe) {
             assertEquals("Can not listen to failed table QueryTable", tafe.getMessage());
         }
+    }
+
+    @Test
+    public void testCanExecuteFailureFailsListener() {
+        final QueryTable source = TstUtils.testRefreshingTable(col("Str", "A", "B"));
+        final RuntimeException expected = new RuntimeException("canExecute failed");
+        final AtomicInteger updates = new AtomicInteger();
+        final List<Throwable> failures = new ArrayList<>();
+        final InstrumentedTableUpdateListenerAdapter listener =
+                new InstrumentedTableUpdateListenerAdapter("canExecute thrower", source, false) {
+                    @Override
+                    public boolean canExecute(final long step) {
+                        throw expected;
+                    }
+
+                    @Override
+                    public void onUpdate(final TableUpdate upstream) {
+                        updates.incrementAndGet();
+                    }
+
+                    @Override
+                    public void onFailureInternal(final Throwable originalException, final Entry sourceEntry) {
+                        failures.add(originalException);
+                    }
+                };
+        source.addUpdateListener(listener);
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        allowingError(() -> updateGraph.runWithinUnitTestCycle(() -> {
+            TstUtils.addToTable(source, i(2), col("Str", "C"));
+            source.notifyListeners(i(2), i(), i());
+        }), errors -> errors.size() == 1 && errors.get(0) == expected);
+
+        assertEquals(0, updates.get());
+        assertEquals(List.of(expected), failures);
+
+        updateGraph.runWithinUnitTestCycle(() -> {
+            TstUtils.addToTable(source, i(3), col("Str", "D"));
+            source.notifyListeners(i(3), i(), i());
+        });
+        assertEquals(0, updates.get());
+        assertEquals(1, failures.size());
     }
 
     private static boolean isNpe(List<Throwable> throwables) {
