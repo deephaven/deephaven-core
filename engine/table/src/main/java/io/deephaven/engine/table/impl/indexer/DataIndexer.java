@@ -403,7 +403,6 @@ public class DataIndexer implements TrackingRowSet.Indexer {
      * @return Whether {@code table} had a usable {@link DataIndex} for the given key columns that is no longer held for
      *         it: either one held for {@code table}, or one held for no table, which this method removes
      * @throws IllegalArgumentException If the index is one that its source retains
-     * @see #removeDataIndex(Collection)
      */
     public static boolean removeDataIndex(@NotNull final Table table, @NotNull final String... keyColumnNames) {
         return removeDataIndex(table, Arrays.asList(keyColumnNames));
@@ -429,7 +428,6 @@ public class DataIndexer implements TrackingRowSet.Indexer {
      * @return Whether {@code table} had a usable {@link DataIndex} for the given key columns that is no longer held for
      *         it: either one held for {@code table}, or one held for no table, which this method removes
      * @throws IllegalArgumentException If the index is one that its source retains
-     * @see #removeDataIndex(Collection)
      */
     public static boolean removeDataIndex(
             @NotNull final Table table,
@@ -454,26 +452,6 @@ public class DataIndexer implements TrackingRowSet.Indexer {
         }
         final Collection<ColumnSource<?>> keyColumns = getColumnSources(tableToUse, keyColumnNames);
         return indexer.rootCache.remove(indexer.pathFor(keyColumns), (QueryTable) tableToUse);
-    }
-
-    /**
-     * Remove the {@link DataIndex} for the given key columns from this DataIndexer, if it has one, for every table for
-     * which it is held. Lookups no longer find the removed index, and {@link #getOrCreateDataIndex(Table, Collection)
-     * getOrCreateDataIndex} creates a new one. Operations that already use the removed index continue to use it. A
-     * removed static index is reclaimed once nothing else references it, and a removed refreshing index remains live,
-     * with its table kept up to date, while it is referenced, until the liveness managers that manage it release it.
-     *
-     * @param keyColumns The key columns of the index to remove
-     * @return Whether this DataIndexer had a usable {@link DataIndex} for the given key columns
-     * @throws IllegalArgumentException If the index is one that its source retains, such as the index of an indexed
-     *         parquet column
-     * @see #removeDataIndex(Table, Collection)
-     */
-    public boolean removeDataIndex(@NotNull final Collection<ColumnSource<?>> keyColumns) {
-        if (keyColumns.isEmpty()) {
-            return false;
-        }
-        return rootCache.remove(pathFor(keyColumns), null);
     }
 
     /**
@@ -836,17 +814,16 @@ public class DataIndexer implements TrackingRowSet.Indexer {
         }
 
         /**
-         * Remove this cache's index for {@code keyColumns}, unless it is one that its source retains, either for one
-         * table or for every table. Removing it for {@code table} stops holding it for {@code table}; the index is
-         * removed from this cache only if it is no longer held for any other table.
+         * Remove this cache's index for {@code keyColumns} for {@code table}, unless it is one that its source retains:
+         * stop holding it for {@code table}, and remove it from this cache if it is no longer held for any other table.
          *
          * @param keyColumns The key columns
-         * @param table The table for which to remove the index, or {@code null} to remove it for every table
-         * @return Whether a valid, live {@link DataIndex} was removed for {@code table}, or from this cache if
-         *         {@code table} is {@code null}
+         * @param table The table for which to remove the index
+         * @return Whether a valid, live {@link DataIndex} was removed for {@code table}: either one held for
+         *         {@code table}, or one held for no table, which this method removes from this cache
          * @throws IllegalArgumentException If the index is one that its source retains
          */
-        private boolean remove(@NotNull final List<ColumnSource<?>> keyColumns, @Nullable final QueryTable table) {
+        private boolean remove(@NotNull final List<ColumnSource<?>> keyColumns, @NotNull final QueryTable table) {
             final MutableObject<DataIndex> removedHolder = new MutableObject<>();
             traverse(keyColumns, 0, false, cache -> {
                 // noinspection SynchronizationOnLocalVariableOrMethodParameter
@@ -863,17 +840,13 @@ public class DataIndexer implements TrackingRowSet.Indexer {
                     if (cache.dataIndexReference instanceof RetainedIndexReference) {
                         final RetainedIndexReference retainedIndexReference =
                                 (RetainedIndexReference) cache.dataIndexReference;
-                        if (table == null) {
-                            retainedIndexReference.releaseForAllTables(dataIndex);
-                        } else {
-                            final boolean heldForTable = retainedIndexReference.releaseFor(table, dataIndex);
-                            if (retainedIndexReference.isHeld()) {
-                                // Still held for another table, which shares this cache's row set.
-                                if (heldForTable) {
-                                    removedHolder.setValue(dataIndex);
-                                }
-                                return true;
+                        final boolean heldForTable = retainedIndexReference.releaseFor(table, dataIndex);
+                        if (retainedIndexReference.isHeld()) {
+                            // Still held for another table, which shares this cache's row set.
+                            if (heldForTable) {
+                                removedHolder.setValue(dataIndex);
                             }
+                            return true;
                         }
                     }
                     cache.dataIndexReference = MISSING_INDEX_REFERENCE;
@@ -961,7 +934,7 @@ public class DataIndexer implements TrackingRowSet.Indexer {
         @Override
         public void clear() {
             throw new UnsupportedOperationException(
-                    "A retained index is released for its tables with releaseFor or releaseForAllTables");
+                    "A retained index is released for each of its tables with releaseFor");
         }
 
         /**
@@ -1001,21 +974,6 @@ public class DataIndexer implements TrackingRowSet.Indexer {
                 }
             }
             return false;
-        }
-
-        /**
-         * Stop holding the index for every table for which it is held.
-         *
-         * @param dataIndex The index, which this reference references
-         */
-        private void releaseForAllTables(@NotNull final DataIndex dataIndex) {
-            for (final WeakReference<QueryTable> tableReference : tables) {
-                final QueryTable table = tableReference.get();
-                if (table != null && liveReference == null) {
-                    table.releaseReferent(dataIndex);
-                }
-            }
-            tables.clear();
         }
 
         /**
