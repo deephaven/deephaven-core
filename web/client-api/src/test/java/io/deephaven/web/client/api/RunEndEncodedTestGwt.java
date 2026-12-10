@@ -16,13 +16,15 @@ import jsinterop.base.Js;
 @DoNotRunWith(Platform.HtmlUnitBug)
 public class RunEndEncodedTestGwt extends AbstractAsyncGwtTestCase {
 
-    // Complicated JPY mess that creates a table and assigns the BARRAGE_SCHEMA_ATTRIBUTE to trigger REE encoding on
-    // the server. The table has two columns:
+    // Scripts that build run-end encoded tables, requesting the encoding through BarrageSchema.
+    // ree_table_annotated has two columns:
     // 1) RepInt: runs of 0, 1, and 2
     // 2) RepStr: runs of "hello" and "world"
     private final TableSourceBuilder tables = new TableSourceBuilder()
-            // imports
-            .script("from deephaven import empty_table\nimport jpy")
+            .script("from deephaven import empty_table\n"
+                    + "from deephaven.barrage_schema import BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder, "
+                    + "ColumnEncoding, DictWidth, RunEndWidth")
+            .script("_ree32 = ColumnEncoding(run_end=RunEndWidth.INT32)")
             // flat source tables
             .script("_flat_ree",
                     "empty_table(6).update(["
@@ -30,74 +32,31 @@ public class RunEndEncodedTestGwt extends AbstractAsyncGwtTestCase {
                             + "\"RepStr=(String)(i<3?`hello`:`world`)\"])")
             .script("_flat_null",
                     "empty_table(6).update([\"RepNullInt=i<3?null:42\"])")
-            // jpy Arrow type handles
-            .script("_JIntCls = jpy.get_type('org.apache.arrow.vector.types.pojo.ArrowType$Int')",
-                    "_JUtf8Cls = jpy.get_type('org.apache.arrow.vector.types.pojo.ArrowType$Utf8')",
-                    "_JREECls = jpy.get_type('org.apache.arrow.vector.types.pojo.ArrowType$RunEndEncoded')",
-                    "_JField = jpy.get_type('org.apache.arrow.vector.types.pojo.Field')",
-                    "_JFieldType = jpy.get_type('org.apache.arrow.vector.types.pojo.FieldType')",
-                    "_JSchema = jpy.get_type('org.apache.arrow.vector.types.pojo.Schema')",
-                    "_JHashMap = jpy.get_type('java.util.HashMap')",
-                    "_JArrayList = jpy.get_type('java.util.ArrayList')",
-                    "_JInt32 = _JIntCls(32, True)",
-                    "_JUtf8 = _JUtf8Cls()",
-                    "_JREE = _JREECls.INSTANCE")
-            // helper: build one REE-typed Arrow field
-            .script("def _make_ree_field(col_name, val_type, dh_type_str):\n"
-                    + "    run_ends = _JField.notNullable('run_ends', _JInt32)\n"
-                    + "    attrs = _JHashMap()\n"
-                    + "    attrs.put('deephaven:type', dh_type_str)\n"
-                    + "    val_children = _JArrayList()\n"
-                    + "    val_f = _JField('values', _JFieldType(True, val_type, None, attrs), val_children)\n"
-                    + "    children = _JArrayList()\n"
-                    + "    children.add(run_ends)\n"
-                    + "    children.add(val_f)\n"
-                    + "    return _JField(col_name, _JFieldType(True, _JREE, None, None), children)")
-            // REE schema for the int+str table
-            .script("_ree_fields = _JArrayList()\n"
-                    + "_ree_fields.add(_make_ree_field('RepInt', _JInt32, 'int'))\n"
-                    + "_ree_fields.add(_make_ree_field('RepStr', _JUtf8, 'java.lang.String'))\n"
-                    + "_ree_schema = _JSchema(_ree_fields)")
-            // REE schema for the null table
-            .script("_null_fields = _JArrayList()\n"
-                    + "_null_fields.add(_make_ree_field('RepNullInt', _JInt32, 'int'))\n"
-                    + "_null_schema = _JSchema(_null_fields)")
-            // annotated tables: attach BARRAGE_SCHEMA_ATTRIBUTE so server encodes as REE
-            .script("ree_table_annotated = _flat_ree.with_attributes({'BarrageSchema': _ree_schema})")
-            .script("ree_null_table_annotated = _flat_null.with_attributes({'BarrageSchema': _null_schema})")
-            // doubly-encoded RunEndEncoded<Dictionary<...>>: REE parent whose values child also carries a
-            // DictionaryEncoding. Exercises the reader's nested dictionary registration for a REE<Dict> column.
-            .script("_JDictEncCls = jpy.get_type('org.apache.arrow.vector.types.pojo.DictionaryEncoding')")
-            .script("def _make_ree_dict_field(col_name, val_type, dh_type_str, dict_id):\n"
-                    + "    run_ends = _JField.notNullable('run_ends', _JInt32)\n"
-                    + "    attrs = _JHashMap()\n"
-                    + "    attrs.put('deephaven:type', dh_type_str)\n"
-                    + "    dict_enc = _JDictEncCls(dict_id, False, _JInt32)\n"
-                    + "    val_children = _JArrayList()\n"
-                    + "    val_f = _JField('values', _JFieldType(True, val_type, dict_enc, attrs), val_children)\n"
-                    + "    children = _JArrayList()\n"
-                    + "    children.add(run_ends)\n"
-                    + "    children.add(val_f)\n"
-                    + "    return _JField(col_name, _JFieldType(True, _JREE, None, None), children)")
+            // annotated tables: the BarrageSchema attribute asks the server for run-end encoding
+            .script("ree_table_annotated",
+                    "_flat_ree.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: BarrageSchemaBuilder(_flat_ree)"
+                            + ".put_encoding('RepInt', _ree32).put_encoding('RepStr', _ree32).build()})")
+            .script("ree_null_table_annotated",
+                    "_flat_null.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: BarrageSchemaBuilder(_flat_null)"
+                            + ".put_encoding('RepNullInt', _ree32).build()})")
+            // doubly-encoded RunEndEncoded<Dictionary<...>>: exercises the reader's nested dictionary registration
+            // for a REE<Dict> column
             .script("_flat_reedict",
                     "empty_table(6).update([\"RepStr=(String)(i<3?`hello`:`world`)\"])")
-            .script("_reedict_fields = _JArrayList()\n"
-                    + "_reedict_fields.add(_make_ree_dict_field('RepStr', _JUtf8, 'java.lang.String', 0))\n"
-                    + "_reedict_schema = _JSchema(_reedict_fields)")
-            .script("reedict_table_annotated = _flat_reedict.with_attributes({'BarrageSchema': _reedict_schema})")
+            .script("reedict_table_annotated",
+                    "_flat_reedict.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: BarrageSchemaBuilder(_flat_reedict)"
+                            + ".put_encoding('RepStr', ColumnEncoding(run_end=RunEndWidth.INT32, "
+                            + "dictionary=DictWidth.INT32)).build()})")
             // tree table source: 11 rows, all children share Parent=0, Category has two runs
             .script("_flat_tree_ree",
                     "empty_table(11).update(["
                             + "\"ID=i\","
                             + "\"Parent=i==0 ? null : (int)0\","
                             + "\"Category=(String)(i<6?`A`:`B`)\"])")
-            // REE schema covering the Category column
-            .script("_tree_ree_fields = _JArrayList()\n"
-                    + "_tree_ree_fields.add(_make_ree_field('Category', _JUtf8, 'java.lang.String'))\n"
-                    + "_tree_ree_schema = _JSchema(_tree_ree_fields)")
             // annotate the source before building the tree so the attribute is inherited
             .script("ree_tree_table",
-                    "_flat_tree_ree.with_attributes({'BarrageSchema': _tree_ree_schema}).tree('ID', 'Parent')");
+                    "_flat_tree_ree.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: BarrageSchemaBuilder(_flat_tree_ree)"
+                            + ".put_encoding('Category', _ree32).build()}).tree('ID', 'Parent')");
 
     public void testReeColumnTypes() {
         connect(tables)

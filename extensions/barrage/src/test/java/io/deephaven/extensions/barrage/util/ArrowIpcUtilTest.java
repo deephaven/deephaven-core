@@ -11,6 +11,7 @@ import org.junit.Test;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Map;
 
@@ -40,5 +41,11 @@ public class ArrowIpcUtilTest {
         assertThat(length).isEqualTo(baos.size());
         Schema deserialized = ArrowIpcUtil.deserialize(baos.toByteArray(), 0, (int) length);
         assertThat(deserialized).isEqualTo(schema);
+
+        // a direct buffer, as jpy.byte_buffer passes from Python; the buffer's position is not moved
+        final ByteBuffer direct = ByteBuffer.allocateDirect(baos.size());
+        direct.put(baos.toByteArray()).flip();
+        assertThat(ArrowIpcUtil.deserialize(direct)).isEqualTo(schema);
+        assertThat(direct.position()).isZero();
     }
 }

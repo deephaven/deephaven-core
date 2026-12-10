@@ -566,7 +566,9 @@ public class BarrageUtil {
         final Map<String, ColumnEncoding> encodings;
         final boolean encodingsFromAttribute = table.hasAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE);
         if (encodingsFromAttribute) {
-            encodings = encodingsFromSchema((Schema) table.getAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE));
+            final Schema attributeSchema = (Schema) table.getAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE);
+            checkSchemaAttributeMatchesDefinition(attributeSchema, table.getDefinition());
+            encodings = encodingsFromSchema(attributeSchema);
         } else if (REE_AUTO_DETECT_ENABLED || DICT_AUTO_DETECT_ENABLED) {
             encodings = inferEncodings(table);
         } else {
@@ -651,37 +653,176 @@ public class BarrageUtil {
     private static Map<String, ColumnEncoding> encodingsFromSchema(final Schema schema) {
         final Map<String, ColumnEncoding> encodings = new HashMap<>();
         for (final Field field : schema.getFields()) {
-            ColumnEncoding encoding = null;
-            // Run-end encoding is expressed on the parent field; the dictionary (if any) lives on the REE values child.
-            // For a plain dictionary column the dictionary is on the field itself.
-            final Field dictBearingField;
-            if (field.getType().getTypeID() == ArrowType.ArrowTypeID.RunEndEncoded) {
-                final List<Field> children = field.getChildren();
-                final int bitWidth = (!children.isEmpty() && children.get(0).getType() instanceof ArrowType.Int)
-                        ? ((ArrowType.Int) children.get(0).getType()).getBitWidth()
-                        : 32; // 32 bit if not specified
-                encoding = ColumnEncoding.of(ColumnEncoding.RunEndWidth.fromBitWidth(bitWidth), null);
-                dictBearingField = children.size() > 1 ? children.get(1) : null;
-            } else {
-                dictBearingField = field;
-            }
-
-            if (dictBearingField != null && isDictionaryEncoded(dictBearingField)) {
-                final org.apache.arrow.vector.types.pojo.DictionaryEncoding dict = dictBearingField.getDictionary();
-                final int bitWidth = (dict.getIndexType() instanceof ArrowType.Int)
-                        ? dict.getIndexType().getBitWidth()
-                        : 32; // 32 bit if not specified
-                final ColumnEncoding.DictWidth dictWidth = ColumnEncoding.DictWidth.fromBitWidth(bitWidth);
-                encoding = encoding == null
-                        ? ColumnEncoding.of(null, dictWidth)
-                        : encoding.withDictionary(dictWidth);
-            }
-
+            final ColumnEncoding encoding = encodingOf(field);
             if (encoding != null) {
                 encodings.put(field.getName(), encoding);
             }
         }
         return encodings;
+    }
+
+    /**
+     * Returns the encoding {@code field} carries, or {@code null} when the field is neither run-end nor dictionary
+     * encoded. Run-end encoding is expressed on the field itself; the dictionary, if any, lives on the run-end encoded
+     * field's values child, or on the field itself for a column that is only dictionary encoded.
+     *
+     * @param field a top-level schema field
+     * @return the field's encoding, or {@code null} for none
+     */
+    @Nullable
+    private static ColumnEncoding encodingOf(@NotNull final Field field) {
+        ColumnEncoding encoding = null;
+        final Field dictBearingField;
+        if (field.getType().getTypeID() == ArrowType.ArrowTypeID.RunEndEncoded) {
+            final List<Field> children = field.getChildren();
+            final int bitWidth = (!children.isEmpty() && children.get(0).getType() instanceof ArrowType.Int)
+                    ? ((ArrowType.Int) children.get(0).getType()).getBitWidth()
+                    : 32; // 32 bit if not specified
+            encoding = ColumnEncoding.of(ColumnEncoding.RunEndWidth.fromBitWidth(bitWidth), null);
+            dictBearingField = children.size() > 1 ? children.get(1) : null;
+        } else {
+            dictBearingField = field;
+        }
+
+        if (dictBearingField != null && isDictionaryEncoded(dictBearingField)) {
+            final org.apache.arrow.vector.types.pojo.DictionaryEncoding dict = dictBearingField.getDictionary();
+            final int bitWidth = (dict.getIndexType() instanceof ArrowType.Int)
+                    ? dict.getIndexType().getBitWidth()
+                    : 32; // 32 bit if not specified
+            final ColumnEncoding.DictWidth dictWidth = ColumnEncoding.DictWidth.fromBitWidth(bitWidth);
+            encoding = encoding == null
+                    ? ColumnEncoding.of(null, dictWidth)
+                    : encoding.withDictionary(dictWidth);
+        }
+        return encoding;
+    }
+
+    /**
+     * A top-level schema field split into the unencoded field and the encoding applied to the unencoded field; see
+     * {@link #decodeField(Field)}.
+     */
+    static final class DecodedField {
+        /** The field without run-end or dictionary encoding, named after the column. */
+        final Field logical;
+        /** The encoding of the original field, or {@code null} for none. */
+        @Nullable
+        final ColumnEncoding encoding;
+
+        DecodedField(@NotNull final Field logical, @Nullable final ColumnEncoding encoding) {
+            this.logical = logical;
+            this.encoding = encoding;
+        }
+    }
+
+    /**
+     * Splits a top-level schema field into the unencoded field and the field's encoding; the inverse of
+     * {@link #applyEncoding(Field, ColumnEncoding, AtomicInteger)}. A run-end encoded field is replaced by the
+     * {@code values} child, renamed after the column, and a {@code DictionaryEncoding} is removed. The dictionary id is
+     * not kept: the field gets a new id when the encoding is applied again.
+     * <p>
+     * The unencoded field of a run-end encoded field takes the run-end field's metadata merged with the {@code values}
+     * child's, the child's keys winning, as the export merges them.
+     *
+     * @param field a top-level schema field
+     * @return the unencoded field and the encoding
+     * @throws IllegalArgumentException if {@code field} is run-end encoded but has no {@code values} child
+     */
+    static DecodedField decodeField(@NotNull final Field field) {
+        final ColumnEncoding encoding = encodingOf(field);
+        Field values = field;
+        if (field.getType().getTypeID() == ArrowType.ArrowTypeID.RunEndEncoded) {
+            if (field.getChildren().size() != 2) {
+                throw new IllegalArgumentException("Run-end encoded field " + field.getName()
+                        + " must have two children, run_ends and values, but has " + field.getChildren().size());
+            }
+            values = field.getChildren().get(1);
+        }
+        final Map<String, String> metadata;
+        if (values == field) {
+            metadata = field.getMetadata();
+        } else {
+            metadata = new HashMap<>(field.getMetadata());
+            metadata.putAll(values.getMetadata());
+        }
+        final Field logical = new Field(field.getName(),
+                new FieldType(values.isNullable(), values.getType(), null, metadata),
+                values.getChildren());
+        return new DecodedField(logical, encoding);
+    }
+
+    /**
+     * Checks that an explicit {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} holds exactly one field per column of
+     * {@code definition}, in the definition's order. The export pairs a subscription's column sources with the
+     * attribute's fields by position, so any other attribute sends a column with another column's field.
+     *
+     * @param schema the attribute's schema
+     * @param definition the definition of the table carrying the attribute
+     * @throws io.grpc.StatusRuntimeException with {@code INVALID_ARGUMENT}, naming the columns that differ
+     */
+    static void checkSchemaAttributeMatchesDefinition(
+            @NotNull final Schema schema,
+            @NotNull final TableDefinition definition) {
+        final List<String> columnNames = definition.getColumnNames();
+        final String mismatch = describeCoverageMismatch(
+                schema.getFields().stream().map(Field::getName).collect(Collectors.toList()), columnNames);
+        if (mismatch == null) {
+            return;
+        }
+        throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, Table.BARRAGE_SCHEMA_ATTRIBUTE
+                + " must hold one field per table column, in table order; " + mismatch + ". Table columns: "
+                + columnNames + ". Build the attribute with BarrageSchemaBuilder.from(table) to keep the two in step.");
+    }
+
+    /**
+     * Describes how {@code fieldNames} differs from {@code columnNames}: the columns with no field, the fields that
+     * match no column, the field names used more than once, or, when the names match as sets, the first position where
+     * the order differs. Shared by the export's attribute check and {@link BarrageSchemaBuilder#checkCompatibility}.
+     *
+     * @param fieldNames the schema's field names, in schema order
+     * @param columnNames the table's column names, in table order
+     * @return the differences, joined with {@code "; "}, or {@code null} when the two lists are equal
+     */
+    @Nullable
+    static String describeCoverageMismatch(
+            @NotNull final List<String> fieldNames,
+            @NotNull final List<String> columnNames) {
+        if (fieldNames.equals(columnNames)) {
+            return null;
+        }
+
+        final Set<String> fieldNameSet = new HashSet<>(fieldNames);
+        final Set<String> columnNameSet = new HashSet<>(columnNames);
+        final List<String> missing = columnNames.stream()
+                .filter(name -> !fieldNameSet.contains(name))
+                .collect(Collectors.toList());
+        final List<String> extra = fieldNames.stream()
+                .filter(name -> !columnNameSet.contains(name))
+                .collect(Collectors.toList());
+        final Set<String> seen = new HashSet<>();
+        final List<String> duplicates = fieldNames.stream()
+                .filter(name -> !seen.add(name))
+                .distinct()
+                .collect(Collectors.toList());
+
+        final List<String> differences = new ArrayList<>();
+        if (!missing.isEmpty()) {
+            differences.add("no field for columns " + missing);
+        }
+        if (!extra.isEmpty()) {
+            differences.add("fields that match no column " + extra);
+        }
+        if (!duplicates.isEmpty()) {
+            differences.add("fields named more than once " + duplicates);
+        }
+        if (differences.isEmpty()) {
+            int position = 0;
+            while (fieldNames.get(position).equals(columnNames.get(position))) {
+                ++position;
+            }
+            differences.add("at position " + position + " the table has column " + columnNames.get(position)
+                    + " but the schema has field " + fieldNames.get(position));
+        }
+        return String.join("; ", differences);
     }
 
     public static ByteString schemaBytes(@NotNull final ToIntFunction<FlatBufferBuilder> schemaPayloadWriter) {
@@ -908,8 +1049,11 @@ public class BarrageUtil {
                 putMetadata(metadata, "dateFormatColumn", dateFormatName);
             }
 
-            // Add type information
-            if (wireFormatSpecified || isTypeNativelySupported(dataType)) {
+            // Add type information. The tags follow from the column's type alone, not from whether the table carries a
+            // BARRAGE_SCHEMA_ATTRIBUTE, so an attribute holding the default fields exports exactly what no attribute
+            // does. A caller who sends a different component type puts the tag on the attribute's field, and that
+            // metadata wins below.
+            if (isTypeNativelySupported(dataType)) {
                 putMetadata(metadata, ATTR_TYPE_TAG, dataType.getCanonicalName());
                 if (componentType != null) {
                     if (isTypeNativelySupported(componentType)) {
@@ -957,13 +1101,26 @@ public class BarrageUtil {
                 metadata.putAll(field.getMetadata());
                 final FieldType newType =
                         new FieldType(origType.isNullable(), origType.getType(), origType.getDictionary(), metadata);
-                field = new Field(field.getName(), newType, field.getChildren());
-            } else if (Vector.class.isAssignableFrom(dataType)) {
-                field = arrowFieldForVectorType(name, dataType, componentType, metadata);
+                List<Field> children = field.getChildren();
+                if (origType.getType().getTypeID() == ArrowType.ArrowTypeID.RunEndEncoded && children.size() == 2) {
+                    // Readers take a run-end encoded column's type from the values child, so the values child gets
+                    // the same generated metadata toReeField gives an auto-detected column; the values child's own
+                    // metadata still wins.
+                    final Field values = children.get(1);
+                    final Map<String, String> valuesMetadata = new HashMap<>(metadata);
+                    valuesMetadata.putAll(values.getMetadata());
+                    children = List.of(children.get(0), new Field(values.getName(),
+                            new FieldType(values.isNullable(), values.getType(), values.getDictionary(),
+                                    valuesMetadata),
+                            values.getChildren()));
+                }
+                field = new Field(field.getName(), newType, children);
             } else {
-                field = arrowFieldFor(name, dataType, componentType, metadata, columnsAsList);
+                field = defaultField(name, dataType, componentType, metadata);
             }
 
+            // columnsAsList only adds the outer list: the column's own field is the same as without it, as in the
+            // subscription schema (schemaWithColumnsAsList) and in an attribute built by BarrageSchemaBuilder.
             if (columnsAsList) {
                 final boolean nullable = false;
                 final FieldType wrappedType =
@@ -995,6 +1152,28 @@ public class BarrageUtil {
 
         // Build metadata for columns and add the fields
         return columnDefinitions.stream().map(fieldFor);
+    }
+
+    /**
+     * Returns the field a default export sends for a column of {@code dataType}: the default Arrow type for the Java
+     * type, with children for array and {@code Vector} types, and no encoding. A {@code columnsAsList} export wraps
+     * this field in a list; the field itself does not change.
+     *
+     * @param name the field name
+     * @param dataType the column's Java type
+     * @param componentType the column's component type, or {@code null}
+     * @param metadata the field metadata
+     * @return the default field
+     */
+    static Field defaultField(
+            @NotNull final String name,
+            @NotNull final Class<?> dataType,
+            @Nullable final Class<?> componentType,
+            @NotNull final Map<String, String> metadata) {
+        if (Vector.class.isAssignableFrom(dataType)) {
+            return arrowFieldForVectorType(name, dataType, componentType, metadata);
+        }
+        return arrowFieldFor(name, dataType, componentType, metadata, false);
     }
 
     public static void putMetadata(final Map<String, String> metadata, final String key, final String value) {
@@ -1431,7 +1610,7 @@ public class BarrageUtil {
      * {@code RunEndEncoded<Dictionary<values>>} when both facets are present, a single layer when only one is present,
      * or the field unchanged when neither is.
      */
-    private static Field applyEncoding(final Field field, final ColumnEncoding encoding,
+    static Field applyEncoding(final Field field, final ColumnEncoding encoding,
             final AtomicInteger nextDictId) {
         // The base field may already carry the full encoding when it was derived from an explicit
         // BARRAGE_SCHEMA_ATTRIBUTE (columnDefinitionsToFields honours it). In that case the field is already

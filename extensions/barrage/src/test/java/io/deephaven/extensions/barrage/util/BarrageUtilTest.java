@@ -30,6 +30,8 @@ import io.deephaven.proto.flight.util.MessageHelper;
 import io.deephaven.proto.flight.util.SchemaHelper;
 import io.deephaven.vector.IntVector;
 import io.deephaven.vector.IntVectorDirect;
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
 import io.grpc.stub.StreamObserver;
 import org.apache.arrow.flatbuf.MessageHeader;
 import org.apache.arrow.vector.types.Types;
@@ -859,6 +861,43 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
 
         assertFieldIsREE(schema, "Symbol");
         assertFieldIsNotREE(schema, "Exchange");
+    }
+
+    @Test
+    public void testSchemaAttributeMustMatchTableColumns() {
+        final Table base = newTable(intCol("A", 1), stringCol("B", "x"), doubleCol("C", 1.0));
+        final List<Field> fields = BarrageUtil.schemaFromTable(base).getFields();
+        final Field a = fields.get(0);
+        final Field b = fields.get(1);
+        final Field c = fields.get(2);
+
+        // one field per column, in order, passes
+        final Schema matching = new Schema(List.of(a, b, c));
+        assertThat(BarrageUtil.schemaFromTable(
+                base.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, matching))).getFields())
+                .extracting(Field::getName).containsExactly("A", "B", "C");
+
+        assertAttributeRejected(base, new Schema(List.of(a, c)), "no field for columns [B]");
+        assertAttributeRejected(base,
+                new Schema(List.of(a, b, c, new Field("D", FieldType.nullable(new ArrowType.Int(32, true)), null))),
+                "fields that match no column [D]");
+        assertAttributeRejected(base, new Schema(List.of(a, c, b)),
+                "at position 1 the table has column B but the schema has field C");
+        assertAttributeRejected(base,
+                new Schema(List.of(a, new Field("Bee", b.getFieldType(), b.getChildren()), c)),
+                "no field for columns [B]", "fields that match no column [Bee]");
+        assertAttributeRejected(base, new Schema(List.of(a, b, b, c)), "fields named more than once [B]");
+    }
+
+    private static void assertAttributeRejected(final Table base, final Schema schema, final String... messages) {
+        final Table annotated = base.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, schema));
+        final StatusRuntimeException error = org.junit.Assert.assertThrows(StatusRuntimeException.class,
+                () -> BarrageUtil.schemaFromTable(annotated));
+        assertThat(error.getStatus().getCode()).isEqualTo(Status.Code.INVALID_ARGUMENT);
+        assertThat(error.getStatus().getDescription())
+                .contains(messages)
+                .contains("Table columns: [A, B, C]")
+                .contains("BarrageSchemaBuilder.from(table)");
     }
 
     private static void assertFieldIsREE(final Schema schema, final String columnName) {
