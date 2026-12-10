@@ -563,6 +563,29 @@ public class TestDataIndexer extends RefreshingTableTestCase {
     }
 
     /**
+     * Releasing the scope that created a static index does not destroy it, so the index that the table holds can be
+     * managed again when it is returned.
+     */
+    @Test
+    public void testStaticIndexCanBeManagedAfterItsCreatingScopeIsReleased() {
+        final QueryTable staticSource = TstUtils.testTable(i(0, 1, 2).toTracking(), intCol("Key", 0, 1, 0));
+        final LivenessScope createScope = new LivenessScope();
+        final DataIndex created;
+        try (final SafeCloseable ignored = LivenessScopeStack.open(createScope, false)) {
+            created = DataIndexer.getOrCreateDataIndex(staticSource, "Key");
+        }
+        createScope.release();
+
+        final DataIndex returned = DataIndexer.getOrCreateDataIndex(staticSource, "Key");
+        assertSame(created, returned);
+        final LivenessScope useScope = new LivenessScope();
+        useScope.manage(returned);
+        useScope.release();
+        assertSame(returned, DataIndexer.getDataIndex(staticSource, "Key"));
+        assertEquals(2, returned.table().size());
+    }
+
+    /**
      * A transform of a refreshing index keeps its parent live until the transform's table is built, so the table can be
      * built after the scope that created the parent is released. Once built, the transformed table keeps updating
      * without the parent index.

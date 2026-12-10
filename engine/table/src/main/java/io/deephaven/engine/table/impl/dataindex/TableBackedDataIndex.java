@@ -70,7 +70,7 @@ public class TableBackedDataIndex extends AbstractDataIndex {
 
     /**
      * Whether this refreshing index has been destroyed. A destroyed index holds neither its source table nor its index
-     * table, and cannot create its index table. A static index is never marked destroyed.
+     * table, and cannot create its index table. A static index is never destroyed.
      */
     private volatile boolean destroyed;
 
@@ -92,6 +92,7 @@ public class TableBackedDataIndex extends AbstractDataIndex {
         if (isRefreshing) {
             manage(sourceTable);
         }
+        retainReferenceIfStatic();
     }
 
     @Override
@@ -228,10 +229,6 @@ public class TableBackedDataIndex extends AbstractDataIndex {
     @Override
     protected void destroy() {
         super.destroy();
-        if (!isRefreshing) {
-            // Operations that use a static index do not manage it, so it stays usable for as long as it is reachable
-            return;
-        }
         destroyed = true;
         // A destroyed index releases its tables, so that a reference to it retains as little as possible.
         sourceTable = null;

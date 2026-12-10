@@ -268,7 +268,9 @@ public class DataIndexer implements TrackingRowSet.Indexer {
      * @param table The {@link Table} to index
      * @param keyColumnNames The key column names to include
      * @return The existing or newly created {@link DataIndex}
-     * @apiNote This method causes the returned {@link DataIndex} to be managed by the enclosing liveness manager.
+     * @apiNote This method causes the returned {@link DataIndex} to be managed by the enclosing liveness manager if it
+     *          is {@link DataIndex#isRefreshing() refreshing}. Releasing liveness managers never destroys a static
+     *          index, which remains usable, and can be managed, for as long as it is reachable.
      */
     public static DataIndex getOrCreateDataIndex(
             @NotNull final Table table,
@@ -301,7 +303,9 @@ public class DataIndexer implements TrackingRowSet.Indexer {
      * @param table The {@link Table} to index
      * @param keyColumnNames The key column names to include
      * @return The existing or newly created {@link DataIndex}
-     * @apiNote This method causes the returned {@link DataIndex} to be managed by the enclosing liveness manager.
+     * @apiNote This method causes the returned {@link DataIndex} to be managed by the enclosing liveness manager if it
+     *          is {@link DataIndex#isRefreshing() refreshing}. Releasing liveness managers never destroys a static
+     *          index, which remains usable, and can be managed, for as long as it is reachable.
      */
     public static DataIndex getOrCreateDataIndex(
             @NotNull final Table table,
@@ -323,7 +327,9 @@ public class DataIndexer implements TrackingRowSet.Indexer {
      * @param table The {@link Table} to index
      * @param keyColumnNames The key column names to include
      * @return The existing or newly created {@link DataIndex}
-     * @apiNote This method causes the returned {@link DataIndex} to be managed by the enclosing liveness manager.
+     * @apiNote This method causes the returned {@link DataIndex} to be managed by the enclosing liveness manager if it
+     *          is {@link DataIndex#isRefreshing() refreshing}. Releasing liveness managers never destroys a static
+     *          index, which remains usable, and can be managed, for as long as it is reachable.
      */
     public static DataIndex getOrCreateTransientDataIndex(
             @NotNull final Table table,

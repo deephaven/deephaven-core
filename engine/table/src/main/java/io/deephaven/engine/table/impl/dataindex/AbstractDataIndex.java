@@ -70,6 +70,18 @@ public abstract class AbstractDataIndex extends LivenessArtifact implements Data
         return current == DESTROYED ? null : current;
     }
 
+    /**
+     * Keep this index from being destroyed if it is static. A static index stays usable for as long as it is reachable:
+     * liveness managers may manage it, as its construction does, but releasing them never destroys it, so a cached
+     * static index can always be managed again. A static index must therefore not manage any referent. Subclass
+     * constructors call this once {@link #isRefreshing()} is known.
+     */
+    protected final void retainReferenceIfStatic() {
+        if (!isRefreshing()) {
+            retainReference();
+        }
+    }
+
     @Override
     protected void destroy() {
         super.destroy();
