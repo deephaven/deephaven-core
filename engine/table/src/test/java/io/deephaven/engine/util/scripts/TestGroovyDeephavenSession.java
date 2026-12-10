@@ -153,7 +153,7 @@ public class TestGroovyDeephavenSession {
         // package in the current source set - each with a class to use by its simple name after the import
         final Map<String, String> packageToClass = Map.of(
                 "javax.sql.rowset", "RowSetMetaDataImpl",
-                "groovy.time", "TimeDuration",
+                "groovy.inspect", "Inspector",
                 "io.deephaven.engine.util.scripts.wontbeused", "WontBeUsed");
         for (final Map.Entry<String, String> entry : packageToClass.entrySet()) {
             final String packageString = entry.getKey();

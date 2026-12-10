@@ -121,7 +121,7 @@ public class SortHelpers {
      * back off to Integer.MAX_VALUE - 32 safely. We're being very conservative with 1 << 30 instead.
      */
     @VisibleForTesting
-    static int megaSortSize = Configuration.getInstance().getIntegerWithDefault("QueryTable.sortChunkSize", 1 << 30);
+    static int megaSortSize = Configuration.getInstance().getIntegerWithDefault("QueryTable.megaSortSize", 1 << 30);
     /**
      * The size of each chunk of a sort in a mega-merge based sort.
      */
@@ -555,13 +555,11 @@ public class SortHelpers {
             // figure out what the maximum region is, and determine how many bits of it there are
             int maxUpperPart = 0;
             int minTrailing = 32;
-            int maxSymbol = 0;
             for (int ii = 0; ii < originalSymbol.size(); ++ii) {
                 final long symTabId = originalSymbol.get(ii);
                 final long upperPart = (symTabId >> 32);
                 maxUpperPart = Math.max(maxUpperPart, (int) upperPart);
                 minTrailing = Math.min(minTrailing, Integer.numberOfTrailingZeros((int) upperPart));
-                maxSymbol = Math.max(maxSymbol, (int) symTabId);
             }
             final int maxShiftedRegion = maxUpperPart >> minTrailing;
             if (minTrailing == 32) {
@@ -571,7 +569,21 @@ public class SortHelpers {
                 minTrailing = 0;
             }
 
-            final int[][] lookupTable = new int[maxShiftedRegion + 1][maxSymbol + 1];
+            // each region that holds symbols gets a row of its own largest dictionary position plus one; a region that
+            // holds none gets no row
+            final int[] maxSymbolByRegion = new int[maxShiftedRegion + 1];
+            Arrays.fill(maxSymbolByRegion, -1);
+            for (int ii = 0; ii < originalSymbol.size(); ++ii) {
+                final long symTabId = originalSymbol.get(ii);
+                final int region = (int) (symTabId >> (32 + minTrailing));
+                maxSymbolByRegion[region] = Math.max(maxSymbolByRegion[region], (int) symTabId);
+            }
+            final int[][] lookupTable = new int[maxShiftedRegion + 1][];
+            for (int region = 0; region <= maxShiftedRegion; ++region) {
+                if (maxSymbolByRegion[region] >= 0) {
+                    lookupTable[region] = new int[maxSymbolByRegion[region] + 1];
+                }
+            }
 
             // maxMapping ends up being the largest rank, at most the number of unique values that we have. We compute
             // it so that we can map symbol IDs to these unique integers using the narrowest primitive sorting kernel
@@ -916,9 +928,8 @@ public class SortHelpers {
             }
 
             final int sortSegments = parallelSortSegments(chunkSize);
-            if (sortSegments > 1 && values.getChunkType() != ChunkType.Boolean) {
-                // the direct kernels sort segments of the values and row keys in place, merging pairwise; the
-                // boolean radix kernel has no segment primitives (and radix sorts of three-valued data are cheap)
+            if (sortSegments > 1) {
+                // the direct kernels sort segments of the values and row keys in place, merging pairwise
                 ParallelTimsort.sortDirect(
                         taskSize -> getSortContext(columnSource, order, taskSize, comparator, false),
                         rowKeys, values, sortSegments);
@@ -1036,9 +1047,17 @@ public class SortHelpers {
         // noinspection unchecked
         final ColumnSource<Comparable<?>>[] originalIndexKeyColumns = (ColumnSource<Comparable<?>>[]) dataIndex
                 .keyColumns(Arrays.copyOf(originalColumnSources, indexedColumns));
+        // as in the sort itself, a comparator orders the key column's own values; only a key column in natural order
+        // is reinterpreted as the primitive its values order like
         // noinspection unchecked
-        final ColumnSource<Comparable<?>>[] indexKeyColumns =
-                (ColumnSource<Comparable<?>>[]) ReinterpretUtils.maybeConvertToPrimitive(originalIndexKeyColumns);
+        final ColumnSource<Comparable<?>>[] indexKeyColumns = new ColumnSource[indexedColumns];
+        for (int ii = 0; ii < indexedColumns; ++ii) {
+            // noinspection unchecked
+            indexKeyColumns[ii] = comparators[ii] == null
+                    ? (ColumnSource<Comparable<?>>) ReinterpretUtils
+                            .maybeConvertToPrimitive(originalIndexKeyColumns[ii])
+                    : originalIndexKeyColumns[ii];
+        }
         final SortMapping indexMapping = getSortedKeys(Arrays.copyOf(order, indexedColumns), originalIndexKeyColumns,
                 indexKeyColumns, Arrays.copyOf(comparators, indexedColumns),
                 Arrays.copyOf(comparatorsRespectEquality, indexedColumns), null, indexRowSet, usePrev,
@@ -1109,9 +1128,11 @@ public class SortHelpers {
             final ColumnSource<Comparable<?>> originalIndexKeyColumn = indexTable.getColumnSource(
                     dataIndex.keyColumnNamesByIndexedColumn().get(originalColumnSources[0]),
                     originalColumnSources[0].getType());
+            // a comparator orders the key column's own values
             // noinspection unchecked
-            final ColumnSource<Comparable<?>> indexColumn =
-                    (ColumnSource<Comparable<?>>) ReinterpretUtils.maybeConvertToPrimitive(originalIndexKeyColumn);
+            final ColumnSource<Comparable<?>> indexColumn = comparators[0] == null
+                    ? (ColumnSource<Comparable<?>>) ReinterpretUtils.maybeConvertToPrimitive(originalIndexKeyColumn)
+                    : originalIndexKeyColumn;
 
             final SortMapping indexMapping =
                     getSortMappingOne(order[0], indexColumn, comparators[0], indexRowSet, usePrev);
