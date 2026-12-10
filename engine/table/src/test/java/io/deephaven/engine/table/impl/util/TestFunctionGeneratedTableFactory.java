@@ -819,4 +819,57 @@ public class TestFunctionGeneratedTableFactory extends RefreshingTableTestCase {
             this.originalException = originalException;
         }
     }
+
+    /**
+     * A function generated table created from a systemic context, such as a console, records no ExecutionContext. A
+     * sort by two or more columns compiles its kernel the first time the JVM sees the sort's shape, so the initial
+     * generation must be able to compile. No other test sorts by this shape.
+     */
+    @Test
+    public void testInitialMultiColumnSortFromSystemicContext() {
+        final QueryTable source = testRefreshingTable(i(0, 1, 2).toTracking(),
+                shortCol("S", (short) 1, (short) 2, (short) 2),
+                byteCol("Y", (byte) 4, (byte) 5, (byte) 6),
+                charCol("C", 'a', 'b', 'c'));
+        final Table generated;
+        try (final SafeCloseable ignored = ExecutionContext.getContext().withSystemic(true).open()) {
+            generated = FunctionGeneratedTableFactory.create(() -> source.sortDescending("C", "S", "Y"), source);
+        }
+        assertTableEquals(
+                newTable(shortCol("S", (short) 2, (short) 2, (short) 1),
+                        byteCol("Y", (byte) 6, (byte) 5, (byte) 4),
+                        charCol("C", 'c', 'b', 'a')),
+                generated);
+    }
+
+    /**
+     * A function generated table created from a systemic context, such as a console, records no ExecutionContext. A
+     * sort by two or more columns compiles its kernel the first time the JVM sees the sort's shape, so a refresh must
+     * be able to compile. The generator sorts only once its source has rows, so that the refresh is the first to sort
+     * by this shape; no other test sorts by it.
+     */
+    @Test
+    public void testRefreshMultiColumnSortFromSystemicContext() {
+        final QueryTable source = testRefreshingTable(i().toTracking(), shortCol("S"), byteCol("Y"), charCol("C"));
+        final Table generated;
+        try (final SafeCloseable ignored = ExecutionContext.getContext().withSystemic(true).open()) {
+            generated = FunctionGeneratedTableFactory.create(
+                    () -> source.isEmpty() ? source : source.sortDescending("C", "Y", "S"), source);
+        }
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            addToTable(source, i(0, 1, 2),
+                    shortCol("S", (short) 1, (short) 2, (short) 3),
+                    byteCol("Y", (byte) 4, (byte) 4, (byte) 5),
+                    charCol("C", 'a', 'a', 'b'));
+            source.notifyListeners(i(0, 1, 2), i(), i());
+        });
+
+        assertTableEquals(
+                newTable(shortCol("S", (short) 3, (short) 2, (short) 1),
+                        byteCol("Y", (byte) 5, (byte) 4, (byte) 4),
+                        charCol("C", 'b', 'a', 'a')),
+                generated);
+    }
 }
