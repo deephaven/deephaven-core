@@ -3,7 +3,6 @@
 //
 package io.deephaven.engine.table.impl.indexer;
 
-import io.deephaven.base.reference.CleanupReference;
 import io.deephaven.base.reference.HardSimpleReference;
 import io.deephaven.base.reference.SimpleReference;
 import io.deephaven.base.reference.WeakSimpleReference;
@@ -20,7 +19,6 @@ import io.deephaven.engine.table.impl.dataindex.AbstractDataIndex;
 import io.deephaven.engine.table.impl.dataindex.TableBackedDataIndex;
 import io.deephaven.engine.table.impl.util.FieldUtils;
 import io.deephaven.engine.updategraph.UpdateGraph;
-import io.deephaven.util.reference.CleanupReferenceProcessor;
 import org.apache.commons.lang3.mutable.MutableObject;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -725,8 +723,8 @@ public class DataIndexer implements TrackingRowSet.Indexer {
          * Hold {@code dataIndex} strongly, if it is this cache's index for {@code keyColumns}. An index that its source
          * retains, or a refreshing index, is held with the {@link #strongReference(DataIndex) strong reference} that
          * {@link #add(List, DataIndex) add} uses for an index that its source retains. Any other static index is held
-         * for as long as {@code table}, or another table for which it was retained, is reachable. An index already held
-         * with a hard reference is left as it is.
+         * by {@code table}, and every other table for which it was retained, through a {@link StaticIndexReference},
+         * for as long as one of them is reachable. An index already held with a hard reference is left as it is.
          *
          * @param keyColumns The key columns
          * @param dataIndex The {@link DataIndex} to hold
@@ -735,7 +733,7 @@ public class DataIndexer implements TrackingRowSet.Indexer {
         private void retain(
                 @NotNull final List<ColumnSource<?>> keyColumns,
                 @NotNull final DataIndex dataIndex,
-                @NotNull final Table table) {
+                @NotNull final QueryTable table) {
             traverse(keyColumns, 0, false, cache -> {
                 // noinspection SynchronizationOnLocalVariableOrMethodParameter
                 synchronized (cache) {
@@ -751,13 +749,14 @@ public class DataIndexer implements TrackingRowSet.Indexer {
                         return true;
                     }
                     // A static index references its key column sources, which are the weak keys of the caches that
-                    // lead to it, so a hard reference would keep its own cache entries from ever being dropped. The
-                    // index of a table that shares its parent's row set would then live as long as the parent.
-                    final TableHeldReference tableHeldReference = current instanceof TableHeldReference
-                            ? (TableHeldReference) current
-                            : new TableHeldReference(cache, dataIndex);
-                    tableHeldReference.holdFor(table);
-                    cache.dataIndexReference = tableHeldReference;
+                    // lead to it, and may reference its table, as a merged table's do. Any strong reference from the
+                    // cache would keep the index alive for as long as the row set, which tables derived by update or
+                    // view share, so the tables for which the index was retained hold it instead.
+                    final StaticIndexReference staticIndexReference = current instanceof StaticIndexReference
+                            ? (StaticIndexReference) current
+                            : new StaticIndexReference(dataIndex);
+                    table.holdReference(staticIndexReference.holder());
+                    cache.dataIndexReference = staticIndexReference;
                 }
                 return true;
             });
@@ -803,8 +802,8 @@ public class DataIndexer implements TrackingRowSet.Indexer {
                                 "Cannot remove index %s for key columns %s, which its source retains",
                                 dataIndex, dataIndex.keyColumnNamesByIndexedColumn().values()));
                     }
-                    if (cache.dataIndexReference instanceof TableHeldReference) {
-                        // so that the cleanup registered for its tables no longer holds the index
+                    if (cache.dataIndexReference instanceof StaticIndexReference) {
+                        // so that the tables for which it was retained no longer hold the index
                         cache.dataIndexReference.clear();
                     }
                     cache.dataIndexReference = MISSING_INDEX_REFERENCE;
@@ -853,94 +852,51 @@ public class DataIndexer implements TrackingRowSet.Indexer {
     }
 
     /**
-     * A strong reference to a static index, for as long as any table for which the index was retained is reachable.
-     * Once all of those tables have been collected, the cache that holds this reference holds the index weakly instead.
-     * The index does not reference those tables once its table is built, so they can be collected while it is held.
-     * This reference is cleared when its cache stops holding it, whether because the index was removed or because its
-     * tables were collected.
-     * <p>
-     * Only this reference holds the weak references to the tables, so nothing outside the row set's DataIndexer keeps
-     * it, or the index, reachable. An index whose key column sources reference the indexed table, as a merged table's
-     * do, can then be collected along with that table, and a removed index's weak references are collected with it.
+     * The weak reference with which a cache holds a static index that {@link #getOrCreateDataIndex(Table, Collection)
+     * getOrCreateDataIndex} retained. The tables for which the index was retained each
+     * {@link QueryTable#holdReference(SimpleReference) hold} the same {@link #holder() holder}, a strong reference to
+     * the index, which this reference knows only weakly. Nothing reachable from the row set, which derived tables
+     * share, then holds the index strongly: the index is held for as long as one of those tables is reachable, and a
+     * merged table, whose key column sources reference it, can be collected with its index. Clearing this reference
+     * clears the holder, so the tables no longer hold the index. Guarded by the monitor of the cache that holds it.
      */
-    private static final class TableHeldReference implements SimpleReference<DataIndex> {
+    private static final class StaticIndexReference implements SimpleReference<DataIndex> {
 
-        /** The cache that holds this reference, whose monitor guards {@link #tableReferences}. */
-        private final DataIndexCache cache;
+        private final WeakReference<DataIndex> dataIndex;
 
-        /**
-         * Weak references to the tables for which the index was retained, which call {@link #tableCollected()} when
-         * they are collected.
-         */
-        private final List<TableReference> tableReferences = new ArrayList<>(1);
+        private WeakReference<HardSimpleReference<DataIndex>> holder;
 
-        private volatile DataIndex dataIndex;
-
-        private TableHeldReference(@NotNull final DataIndexCache cache, @NotNull final DataIndex dataIndex) {
-            this.cache = cache;
-            this.dataIndex = dataIndex;
+        private StaticIndexReference(@NotNull final DataIndex dataIndex) {
+            this.dataIndex = new WeakReference<>(dataIndex);
         }
 
         @Override
         public DataIndex get() {
-            return dataIndex;
+            return dataIndex.get();
         }
 
         @Override
         public void clear() {
-            dataIndex = null;
+            final HardSimpleReference<DataIndex> localHolder = holder == null ? null : holder.get();
+            if (localHolder != null) {
+                localHolder.clear();
+            }
+            dataIndex.clear();
         }
 
         /**
-         * Hold the index for as long as {@code table} is reachable. Called while holding the cache's monitor.
+         * The strong reference to the index that the tables for which it was retained hold, created if none of them
+         * remains. Called only while the index is reachable.
          *
-         * @param table The table
+         * @return The holder
          */
-        private void holdFor(@NotNull final Table table) {
-            for (final TableReference tableReference : tableReferences) {
-                if (tableReference.get() == table) {
-                    return;
-                }
+        private HardSimpleReference<DataIndex> holder() {
+            HardSimpleReference<DataIndex> localHolder = holder == null ? null : holder.get();
+            if (localHolder == null) {
+                localHolder = new HardSimpleReference<>(Objects.requireNonNull(dataIndex.get()));
+                holder = new WeakReference<>(localHolder);
             }
-            tableReferences.add(new TableReference(table, this));
-        }
-
-        /**
-         * Called after a table for which the index was retained has been collected. Once none of those tables remains,
-         * the cache holds the index weakly, if it still holds this reference.
-         */
-        private void tableCollected() {
-            synchronized (cache) {
-                tableReferences.removeIf(tableReference -> tableReference.get() == null);
-                final DataIndex localDataIndex = dataIndex;
-                if (!tableReferences.isEmpty() || localDataIndex == null) {
-                    return;
-                }
-                clear();
-                if (cache.dataIndexReference == this) {
-                    cache.dataIndexReference = new WeakSimpleReference<>(localDataIndex);
-                }
-            }
-        }
-    }
-
-    /**
-     * A weak reference to a table for which a {@link TableHeldReference} holds its index, enqueued for the default
-     * {@link CleanupReferenceProcessor} when the table is collected. It is reachable only through its holder, so it is
-     * not enqueued once the holder is unreachable.
-     */
-    private static final class TableReference extends WeakReference<Table> implements CleanupReference<Table> {
-
-        private final TableHeldReference holder;
-
-        private TableReference(@NotNull final Table table, @NotNull final TableHeldReference holder) {
-            super(table, CleanupReferenceProcessor.getDefault().getReferenceQueue());
-            this.holder = holder;
-        }
-
-        @Override
-        public void cleanup() {
-            holder.tableCollected();
+            return localHolder;
         }
     }
 }

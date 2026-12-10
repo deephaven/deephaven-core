@@ -15,6 +15,7 @@ import io.deephaven.api.snapshot.SnapshotWhenOptions;
 import io.deephaven.api.snapshot.SnapshotWhenOptions.Flag;
 import io.deephaven.api.updateby.UpdateByControl;
 import io.deephaven.api.updateby.UpdateByOperation;
+import io.deephaven.base.reference.SimpleReference;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.base.verify.Require;
 import io.deephaven.chunk.attributes.Values;
@@ -417,6 +418,10 @@ public class QueryTable extends BaseTable<QueryTable> {
     private static final AtomicReferenceFieldUpdater<QueryTable, Map> CACHED_OPERATIONS_UPDATER =
             AtomicReferenceFieldUpdater.newUpdater(QueryTable.class, Map.class, "cachedOperations");
     private static final Map<MemoizedOperationKey, MemoizedResult<?>> EMPTY_CACHED_OPERATIONS = Collections.emptyMap();
+    @SuppressWarnings("rawtypes")
+    private static final AtomicReferenceFieldUpdater<QueryTable, List> HELD_REFERENCES_UPDATER =
+            AtomicReferenceFieldUpdater.newUpdater(QueryTable.class, List.class, "heldReferences");
+    private static final List<SimpleReference<?>> EMPTY_HELD_REFERENCES = Collections.emptyList();
 
     private final TrackingRowSet rowSet;
     private final LinkedHashMap<String, ColumnSource<?>> columns;
@@ -429,6 +434,13 @@ public class QueryTable extends BaseTable<QueryTable> {
     // Cached results
     @SuppressWarnings("FieldMayBeFinal") // Set via CACHED_OPERATIONS_UPDATER
     private volatile Map<MemoizedOperationKey, MemoizedResult<?>> cachedOperations = EMPTY_CACHED_OPERATIONS;
+
+    /**
+     * References this table holds for as long as it is reachable, or until each is cleared; see
+     * {@link #holdReference(SimpleReference)}.
+     */
+    @SuppressWarnings("FieldMayBeFinal") // Set via HELD_REFERENCES_UPDATER
+    private volatile List<SimpleReference<?>> heldReferences = EMPTY_HELD_REFERENCES;
 
     /**
      * Creates a new table, inferring a definition but creating a new column source map.
@@ -3467,6 +3479,31 @@ public class QueryTable extends BaseTable<QueryTable> {
     private Map<MemoizedOperationKey, MemoizedResult<?>> ensureCachedOperations() {
         // noinspection unchecked
         return FieldUtils.ensureField(this, CACHED_OPERATIONS_UPDATER, EMPTY_CACHED_OPERATIONS, ConcurrentHashMap::new);
+    }
+
+    /**
+     * Hold {@code reference} for as long as this table is reachable, or until {@code reference} is
+     * {@link SimpleReference#clear() cleared}, so that its referent is reachable for as long as this table is. Holding
+     * a reference that this table already holds has no effect. References that have been cleared are dropped when
+     * another reference is held.
+     *
+     * @param reference The reference to hold
+     */
+    @InternalUseOnly
+    public void holdReference(@NotNull final SimpleReference<?> reference) {
+        // noinspection unchecked
+        final List<SimpleReference<?>> localHeldReferences = FieldUtils.ensureField(this, HELD_REFERENCES_UPDATER,
+                EMPTY_HELD_REFERENCES, () -> new ArrayList<>(1));
+        // noinspection SynchronizationOnLocalVariableOrMethodParameter
+        synchronized (localHeldReferences) {
+            localHeldReferences.removeIf(heldReference -> heldReference.get() == null);
+            for (final SimpleReference<?> heldReference : localHeldReferences) {
+                if (heldReference == reference) {
+                    return;
+                }
+            }
+            localHeldReferences.add(reference);
+        }
     }
 
     @NotNull

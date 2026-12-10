@@ -337,6 +337,48 @@ public class TestDataIndexer extends RefreshingTableTestCase {
     }
 
     /**
+     * A merged table, whose key column sources reference it, is collected along with its static index while a table
+     * that shares its row set, and so its DataIndexer, but none of its column sources stays reachable.
+     */
+    @Test
+    public void testStaticIndexOfMergedTableIsReclaimedWhileRowSetShared() throws InterruptedException {
+        final List<Table> sharingTables = new ArrayList<>();
+        final List<WeakReference<?>> references = createMergedIndexSharingRowSet(sharingTables);
+        collectGarbageUntil(() -> references.stream().allMatch(reference -> reference.get() == null));
+        for (final WeakReference<?> reference : references) {
+            assertNull(reference.get());
+        }
+        final QueryTable sharingTable = (QueryTable) sharingTables.get(0);
+        assertEquals(4, sharingTable.size());
+        assertTrue(DataIndexer.of(sharingTable.getRowSet()).dataIndexes(false).isEmpty());
+    }
+
+    /**
+     * Creates, in a scope that is released before returning, a merged table, an index of it on {@code Key}, and a table
+     * that shares the merged table's row set but none of its columns.
+     *
+     * @param sharingTables The list to which to add the table that shares the merged table's row set
+     * @return Weak references to the merged table and the index
+     */
+    private static List<WeakReference<?>> createMergedIndexSharingRowSet(final List<Table> sharingTables) {
+        final LivenessScope mergedScope = new LivenessScope();
+        final List<WeakReference<?>> references;
+        try (final SafeCloseable ignored = LivenessScopeStack.open(mergedScope, false)) {
+            final QueryTable merged = (QueryTable) TableTools.merge(
+                    TstUtils.testTable(i(0, 1).toTracking(), intCol("Key", 0, 1)),
+                    TstUtils.testTable(i(0, 1).toTracking(), intCol("Key", 1, 2)));
+            final DataIndex dataIndex = DataIndexer.getOrCreateDataIndex(merged, "Key");
+            assertTrue(dataIndex.tableIsCached());
+            final QueryTable sharingTable = (QueryTable) merged.dropColumns("Key");
+            assertSame(merged.getRowSet(), sharingTable.getRowSet());
+            sharingTables.add(sharingTable);
+            references = List.of(new WeakReference<>(merged), new WeakReference<>(dataIndex));
+        }
+        mergedScope.release();
+        return references;
+    }
+
+    /**
      * Creates, in a scope that is released before returning, a merged table and an index of it on {@code Key}.
      *
      * @return Weak references to the merged table and the index
