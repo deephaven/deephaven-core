@@ -341,19 +341,24 @@ public class DataIndexer implements TrackingRowSet.Indexer {
         final QueryTable tableToUse = (QueryTable) table.coalesce();
         final DataIndexer dataIndexer = DataIndexer.of(tableToUse.getRowSet());
         final List<ColumnSource<?>> keyColumns = dataIndexer.pathFor(getColumnSources(tableToUse, keyColumnNames));
-        final DataIndex dataIndex = dataIndexer.rootCache.computeIfAbsent(keyColumns,
-                () -> new TableBackedDataIndex(tableToUse, keyColumnNames.toArray(String[]::new)));
-        if (!hold) {
-            return dataIndex;
+        while (true) {
+            final DataIndex dataIndex = dataIndexer.rootCache.computeIfAbsent(keyColumns,
+                    () -> new TableBackedDataIndex(tableToUse, keyColumnNames.toArray(String[]::new)));
+            if (!hold) {
+                return dataIndex;
+            }
+            if (!RetainableDataIndex.shouldRetain(dataIndex)) {
+                // where uses an index only once its table exists. An index that its source retains creates its table
+                // when an operation first needs it, since creating a merged index's table reads every location's
+                // index. The cache's lock is not held here, since creating a refreshing index's table may wait for
+                // the update graph.
+                dataIndex.table();
+            }
+            if (dataIndexer.rootCache.retain(keyColumns, dataIndex, tableToUse)) {
+                return dataIndex;
+            }
+            // Another index replaced this one after it was selected, or it was destroyed; select again.
         }
-        if (!RetainableDataIndex.shouldRetain(dataIndex)) {
-            // where uses an index only once its table exists. An index that its source retains creates its table when
-            // an operation first needs it, since creating a merged index's table reads every location's index. The
-            // cache's lock is not held here, since creating a refreshing index's table may wait for the update graph.
-            dataIndex.table();
-        }
-        dataIndexer.rootCache.retain(keyColumns, dataIndex, tableToUse);
-        return dataIndex;
     }
 
     /**
@@ -739,20 +744,33 @@ public class DataIndexer implements TrackingRowSet.Indexer {
          * {@link RetainedIndexReference}, which records the tables for which it is held: a refreshing index is held
          * through its {@link #strongReference(DataIndex) strong reference} until it is destroyed, and a static index is
          * held by those tables, for as long as one of them is reachable.
+         * <p>
+         * If {@code dataIndex} was removed from this cache after it was selected, and no other index has replaced it,
+         * it is installed again, unless it is a refreshing index that has since been destroyed.
          *
          * @param keyColumns The key columns
          * @param dataIndex The {@link DataIndex} to hold
          * @param table The table for which {@code dataIndex} is retained
+         * @return Whether this cache holds {@code dataIndex} for {@code table}; {@code false} if another index has
+         *         replaced it, or it is a refreshing index that has been destroyed
          */
-        private void retain(
+        private boolean retain(
                 @NotNull final List<ColumnSource<?>> keyColumns,
                 @NotNull final DataIndex dataIndex,
                 @NotNull final QueryTable table) {
-            traverse(keyColumns, 0, false, cache -> {
+            return traverse(keyColumns, 0, false, cache -> {
                 // noinspection SynchronizationOnLocalVariableOrMethodParameter
                 synchronized (cache) {
-                    final SimpleReference<DataIndex> current = cache.dataIndexReference;
-                    if (current.get() != dataIndex || current instanceof HardSimpleReference) {
+                    SimpleReference<DataIndex> current = cache.dataIndexReference;
+                    final DataIndex currentDataIndex = current.get();
+                    if (currentDataIndex != dataIndex) {
+                        if (currentDataIndex != null) {
+                            return false;
+                        }
+                        // Removed after it was selected, or collected or destroyed; installed again below.
+                        current = MISSING_INDEX_REFERENCE;
+                    }
+                    if (current instanceof HardSimpleReference) {
                         return true;
                     }
                     if (RetainableDataIndex.shouldRetain(dataIndex)) {
@@ -770,6 +788,14 @@ public class DataIndexer implements TrackingRowSet.Indexer {
                         final SimpleReference<DataIndex> strongReference =
                                 dataIndex.isRefreshing() ? strongReference(dataIndex) : null;
                         if (dataIndex.isRefreshing() && strongReference == null) {
+                            if (dataIndex instanceof AbstractDataIndex) {
+                                // A destroyed refreshing index, which the caller replaces with a new one.
+                                return false;
+                            }
+                            // A refreshing index that is not an AbstractDataIndex stays weakly held.
+                            if (current == MISSING_INDEX_REFERENCE) {
+                                cache.dataIndexReference = new WeakSimpleReference<>(dataIndex);
+                            }
                             return true;
                         }
                         retainedIndexReference = new RetainedIndexReference(dataIndex, strongReference);

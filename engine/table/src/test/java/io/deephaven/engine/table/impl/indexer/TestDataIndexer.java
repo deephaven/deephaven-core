@@ -754,6 +754,49 @@ public class TestDataIndexer extends RefreshingTableTestCase {
     }
 
     /**
+     * One thread gets an existing refreshing index with getOrCreateDataIndex, and computes its table during an update
+     * cycle, which needs the shared lock. While it waits, the index is removed. Once the cycle completes, the index is
+     * installed again and held for the table, rather than returned neither cached nor held.
+     */
+    @Test
+    public void testIndexRemovedWhileGetOrCreateBuildsItsTableIsInstalledAgain() throws Exception {
+        final QueryTable source = new QueryTable(i(0, 1, 2, 3).toTracking(),
+                Collections.singletonMap("Key", new PrevRejectingIntSource()));
+        source.setRefreshing(true);
+        final DataIndex dataIndex = addIndexWithoutTable(source, "Key");
+
+        final ExecutionContext executionContext = ExecutionContext.getContext();
+        final ControlledUpdateGraph updateGraph = executionContext.getUpdateGraph().cast();
+        final CompletableFuture<DataIndex> result = new CompletableFuture<>();
+        final Thread getOrCreateThread = new Thread(() -> {
+            try (final SafeCloseable ignored = executionContext.open()) {
+                result.complete(DataIndexer.getOrCreateDataIndex(source, "Key"));
+            } catch (final Throwable failure) {
+                result.completeExceptionally(failure);
+            }
+        }, "get-or-create-index");
+        getOrCreateThread.setDaemon(true);
+
+        updateGraph.startCycleForUnitTests(false);
+        try {
+            getOrCreateThread.start();
+            awaitWaitingForUpdateGraphLock(getOrCreateThread, result);
+            assertTrue(DataIndexer.removeDataIndex(source, "Key"));
+            assertFalse(DataIndexer.hasDataIndex(source, "Key"));
+        } finally {
+            updateGraph.markSourcesRefreshedForUnitTests();
+            updateGraph.completeCycleForUnitTests();
+        }
+
+        assertSame(dataIndex, result.get(30, TimeUnit.SECONDS));
+        assertSame(dataIndex, DataIndexer.getDataIndex(source, "Key"));
+        assertTrue(dataIndex.tableIsCached());
+        // Held for the table: removing it for the table now removes it.
+        assertTrue(DataIndexer.removeDataIndex(source, "Key"));
+        assertFalse(DataIndexer.hasDataIndex(source, "Key"));
+    }
+
+    /**
      * An int column, {@code rowKey % 2}, that rejects snapshots reading its previous values.
      */
     private static class PrevRejectingIntSource extends AbstractColumnSource<Integer>
@@ -780,7 +823,7 @@ public class TestDataIndexer extends RefreshingTableTestCase {
      */
     private static void awaitWaitingForUpdateGraphLock(
             final Thread thread,
-            final CompletableFuture<Table> result) throws Exception {
+            final CompletableFuture<?> result) throws Exception {
         final ThreadMXBean threadMXBean = ManagementFactory.getThreadMXBean();
         final long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
         while (true) {
