@@ -2269,6 +2269,11 @@ public class TestQueryLanguageParser {
         resultExpression = "io.deephaven.time.DateTimeUtils.plus(myInstant, myIntObj.longValue())";
         check(expression, resultExpression, Instant.class, new String[] {"myInstant", "myIntObj"});
 
+        // check Character unbox and widen: Character has no intValue()
+        expression = "Math.max(myCharObj, 1)";
+        resultExpression = "Math.max(intCast(myCharObj.charValue()), 1)";
+        check(expression, resultExpression, int.class, new String[] {"myCharObj"});
+
         // check vararg widen
         expression = "testImplicitConversion_double(myFloat, myFloat)";
         resultExpression = "testImplicitConversion_double(new double[] { doubleCast(myFloat), doubleCast(myFloat) })";

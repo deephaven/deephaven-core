@@ -1327,8 +1327,7 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
                     expressions[ai] = new FieldAccessExpr(new NameExpr("io.deephaven.util.QueryConstants"),
                             "NULL_" + argumentTypes[ai].getSimpleName().toUpperCase());
                 } else {
-                    expressions[ai] = new MethodCallExpr(expressions[ai],
-                            argumentTypes[ai].getSimpleName() + "Value", new NodeList<>());
+                    expressions[ai] = unboxArgument(expressions[ai], expressionTypes[ai], argumentTypes[ai]);
                 }
             } else if (argumentTypes[ai].isArray() && isTypedVector(expressionTypes[ai])) {
                 // note: the setArguments() bug does not arise here in practice, since nodes representing a Vector
@@ -1385,8 +1384,7 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
                         // replace node in its parent, otherwise setArguments() will clear the parent of
                         // 'expressions[ei]'
                         expressions[ei].replace(new DummyExpr());
-                        expressions[ei] = new MethodCallExpr(expressions[ei],
-                                varArgType.getSimpleName() + "Value", new NodeList<>());
+                        expressions[ei] = unboxArgument(expressions[ei], expressionTypes[ei], varArgType);
                     } else if (!expressionTypes[ei].isPrimitive()) {
                         allExpressionTypesArePrimitive = false;
                     }
@@ -1971,6 +1969,20 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
      * @return {@code true} if a conversion from {@code original} to {@code target} is a widening conversion; otherwise,
      *         {@code false}.
      */
+    /**
+     * Unboxes {@code arg}, of type {@code argType}, for a primitive parameter of type {@code paramType}, with the
+     * parameter's {@code xValue()} method. {@code Character} has only {@code charValue()}, so it is unboxed with that
+     * and cast to the parameter type.
+     */
+    private static Expression unboxArgument(final Expression arg, final Class<?> argType, final Class<?> paramType) {
+        if (argType == Character.class && paramType != char.class) {
+            return new CastExpr(
+                    new PrimitiveType(PrimitiveType.Primitive.valueOf(paramType.getSimpleName().toUpperCase())),
+                    new MethodCallExpr(arg, "charValue", new NodeList<>()));
+        }
+        return new MethodCallExpr(arg, paramType.getSimpleName() + "Value", new NodeList<>());
+    }
+
     public static boolean isWideningPrimitiveConversion(Class<?> original, Class<?> target) {
         if (original == null || !original.isPrimitive() || target == null || !target.isPrimitive()
                 || original.equals(void.class) || target.equals(void.class)) {
