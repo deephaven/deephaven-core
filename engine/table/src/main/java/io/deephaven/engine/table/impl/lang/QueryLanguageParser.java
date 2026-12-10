@@ -2424,6 +2424,19 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
     @Override
     public Class<?> visit(MethodCallExpr n, VisitArgs printer) {
 
+        // A query-scope variable holding a box is read as its primitive; re-box it to call a method on it.
+        if (n.getScope().isPresent() && n.getScope().get().isNameExpr()) {
+            final Expression scope = n.getScope().get();
+            final String name = scope.asNameExpr().getNameAsString();
+            final Class<?> type = variables.get(name);
+            if (type != null && type.isPrimitive() && queryScopeVariables.containsKey(name)
+                    && !columnVariables.contains(name)) {
+                scope.replace(new DummyExpr());
+                n.setScope(new MethodCallExpr(new NameExpr(TypeUtils.getBoxedType(type).getSimpleName()), "valueOf",
+                        NodeList.nodeList(scope)));
+            }
+        }
+
         final VisitArgs scopePrinter = VisitArgs.create();
 
         final Class<?> scopeType = n.getScope().map(sc -> {
