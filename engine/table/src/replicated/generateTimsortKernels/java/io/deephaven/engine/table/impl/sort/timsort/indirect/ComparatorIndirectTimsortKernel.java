@@ -61,7 +61,7 @@ public final class ComparatorIndirectTimsortKernel {
         }
         final int minRun = TimsortUtils.getRunLength(length);
         if (length <= minRun) {
-            insertionSort(context, positions, valuesToSort0, offset, length);
+            insertionSort(context, positions, valuesToSort0, offset, length, offset + 1);
             return;
         }
         // each sort starts galloping from the initial threshold, independent of earlier sorts with this context
@@ -102,7 +102,13 @@ public final class ComparatorIndirectTimsortKernel {
             if (foundLength < minRun) {
                 // increase the size of the run to the minimum run
                 final int actualLength = Math.min(minRun, length - (startRun - offset));
-                insertionSort(context, positions, valuesToSort0, startRun, actualLength);
+                // keep the run already found, reversing a strictly descending one, and insert after it
+                if (descending) {
+                    for (int ii = 0; ii < foundLength / 2; ++ii) {
+                        swap(positions, ii + startRun, endRun - ii - 1);
+                    }
+                }
+                insertionSort(context, positions, valuesToSort0, startRun, actualLength, endRun);
                 context.runLengths[context.runCount] = actualLength;
                 startRun += actualLength;
             } else {
@@ -495,12 +501,43 @@ public final class ComparatorIndirectTimsortKernel {
 
     private static void insertionSort(ComparatorIndirectSortKernelContext<?> context,
             WritableIntChunk<ChunkPositions> positions, ObjectChunk<Object, ?> valuesToSort0,
-            int offset, int length) {
-        for (int ii = offset + 1; ii < offset + length; ++ii) {
-            for (int jj = ii; jj > offset && gt(context, valuesToSort0, positions.get(jj - 1), positions.get(jj)); jj--) {
-                swap(positions, jj, jj - 1);
+            int offset, int length, int start) {
+        final int end = offset + length;
+        for (int ii = start; ii < end; ++ii) {
+            final int pivotPos = positions.get(ii);
+            if (!gt(context, valuesToSort0, positions.get(ii - 1), pivotPos)) {
+                continue;
             }
+            if (ii - 1 == offset || !gt(context, valuesToSort0, positions.get(ii - 2), pivotPos)) {
+                // the pivot belongs immediately before its predecessor
+                positions.set(ii, positions.get(ii - 1));
+                positions.set(ii - 1, pivotPos);
+                continue;
+            }
+            // continue the gallop past the two positions already compared, as gallopBackward would
+            final int maxDistance = ii - offset;
+            final int insertAt = gallopBackwardFrom(context, positions, valuesToSort0, offset, ii, pivotPos, ii - 2, 1 < (maxDistance >> 1) ? 3 : maxDistance);
+            final int shift = ii - insertAt;
+            if (shift < TimsortUtils.INSERTION_COPY_SHIFT) {
+                for (int jj = ii; jj > insertAt; --jj) {
+                    positions.set(jj, positions.get(jj - 1));
+                }
+            } else {
+                positions.copyFromChunk(positions, insertAt, insertAt + 1, shift);
+            }
+            positions.set(insertAt, pivotPos);
         }
+    }
+
+    private static int gallopBackwardFrom(ComparatorIndirectSortKernelContext<?> context,
+            IntChunk<ChunkPositions> positions, ObjectChunk<Object, ?> valuesToSort0, int lo,
+            int hi, int searchPos, int searchHi, int distance) {
+        final int maxDistance = hi - lo;
+        while (distance < maxDistance && compareColumns(context, valuesToSort0, positions.get(hi - 1 - distance), searchPos) > 0) {
+            searchHi = hi - 1 - distance;
+            distance = distance < (maxDistance >> 1) ? (distance << 1) + 1 : maxDistance;
+        }
+        return bound(context, positions, valuesToSort0, hi - distance, searchHi, searchPos, false);
     }
 
     private static void swap(WritableIntChunk<ChunkPositions> positions, int a, int b) {
