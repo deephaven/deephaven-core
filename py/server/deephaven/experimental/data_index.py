@@ -83,12 +83,12 @@ def data_index(
     created when an operation first needs it. When create_if_absent is False, the returned DataIndex may not have a
     backing table yet; reading its table property creates one.
 
-    The caller does not need to hold a reference to the returned DataIndex to keep it available to other operations:
-    the DataIndex is kept for the table, and for every other table for which data_index returned it, until
-    remove_data_index removes it for that table. On a refreshing table, the DataIndex and its backing table are kept up
-    to date until the liveness scope that manages the DataIndex is released. To limit how long that is, create the
-    DataIndex within a liveness scope. On a static table, the DataIndex is kept for as long as one of the tables for
-    which it is kept is in use.
+    When create_if_absent is True, the caller does not need to hold a reference to the returned DataIndex to keep it
+    available to other operations: the DataIndex is kept for the table, and for every other table for which data_index
+    returned it, until remove_data_index removes it for that table. On a refreshing table, the DataIndex and its
+    backing table are kept up to date until the liveness scope that manages the DataIndex is released. To limit how
+    long that is, create the DataIndex within a liveness scope. On a static table, the DataIndex is kept for as long as
+    one of the tables for which it is kept is in use.
 
     Some derived tables, such as the results of update and view, share their parent's data indexes. Every such table
     finds the DataIndex, whether or not it is kept for that table, for as long as it is kept for any of them.

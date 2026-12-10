@@ -1562,8 +1562,8 @@ public class QueryTable extends BaseTable<QueryTable> {
                         // initialization is complete, rather than leaving them managed by the enclosing scope. The
                         // listener does not use them.
                         final LivenessScope dataIndexOwner = new LivenessScope(true);
-                        try (final SafeCloseable ignored = WhereFilter.beginOperations(this, extractedFilters);
-                                final SafeCloseable ignored2 = dataIndexOwner::release) {
+                        try (final SafeCloseable ignored = dataIndexOwner::release;
+                                final SafeCloseable ignored2 = WhereFilter.beginOperations(this, extractedFilters)) {
                             // Identify which data indexes we might use during this operation and create a map
                             // from filter to data index.
                             final Map<WhereFilter, DataIndex> filterDataIndexMap;
