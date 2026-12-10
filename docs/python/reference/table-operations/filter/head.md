@@ -26,7 +26,7 @@ A new table containing the first `num_rows` rows of the source table, or all of 
 
 - **Static source:** the result does not change.
 - **[Refreshing](../../../conceptual/table-types.md) source (other than a blink table):** the result updates so that it always contains the source's current first `num_rows` rows.
-- **[Blink](../../../conceptual/table-types.md#specialization-3-blink) source:** the result is an [append-only](../../../conceptual/table-types.md#specialization-1-append-only) table. It starts with the rows the source holds when `head` is called, adds rows from later updates until it holds `num_rows` rows, and then stops changing.
+- **[Blink](../../../conceptual/table-types.md#specialization-3-blink) source:** the result is an [append-only](../../../conceptual/table-types.md#specialization-1-append-only) table. It starts with the rows the source holds when `head` is called, adds rows from later updates until it holds `num_rows` rows, and then stops changing. Calling `head` again on the same blink table with the same `num_rows` returns the existing result while it is still in use, so its rows come from the first call.
 
 ## Examples
 
