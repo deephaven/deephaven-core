@@ -2,7 +2,7 @@
 title: Fill
 ---
 
-`Fill` creates an [`UpdateByOperation`](./updateBy.md#parameters) that forward fills null values, for use in an [`updateBy`](./updateBy.md) table operation. The operation replaces each [null value](../../query-language/types/nulls.md) with the most recent non-null value from an earlier row. It never uses values from later rows. [`NaN`](../../query-language/types/NaNs.md) is not null, so a `NaN` value is carried forward like any other value. When [`updateBy`](./updateBy.md) is given key columns through its `byColumns` argument, the operation fills each group of rows that share the same key-column values separately. On a ticking table, the filled values stay current as rows are added, modified, or removed.
+`Fill` creates an [`UpdateByOperation`](./updateBy.md#parameters) that forward fills null values, for use in an [`updateBy`](./updateBy.md) table operation. The operation replaces each [null value](../../query-language/types/nulls.md) with the most recent non-null value from an earlier row. It never uses values from later rows. [`NaN`](../../query-language/types/NaNs.md) is not null, so a `NaN` value is carried forward like any other value. When [`updateBy`](./updateBy.md) is given key columns through its `byColumns` argument, the operation fills each group of rows that share the same key-column values separately. On a [ticking table](../../../conceptual/table-types.md), the filled values stay current as rows are added, modified, or removed.
 
 ## Syntax
 
@@ -72,6 +72,7 @@ result = source.updateBy(Fill("X"), "Letter", "Truth")
 ## Related documentation
 
 - [Aggregations in Deephaven](../../../conceptual/aggregations.md)
+- [Deephaven's table types](../../../conceptual/table-types.md)
 - [How to use `updateBy`](../../../how-to-guides/rolling-aggregations.md)
 - [Forward fill with `updateBy`](../../../how-to-guides/rolling-aggregations.md#forward-fill)
 - [Create an empty table](../../../how-to-guides/new-and-empty-table.md#emptytable)
