@@ -97,7 +97,7 @@ listener = new InstrumentedTableUpdateListenerAdapter(source, false) {
         println "Added ${upstream.added().size()} rows"
         // Safe value extraction example:
         if (upstream.added().isNonempty()) {
-            latestX = source.getColumnSource("X").get(upstream.added().lastRowKey())
+            def latestX = source.getColumnSource("X").get(upstream.added().lastRowKey())
         }
     }
 }
