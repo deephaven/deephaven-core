@@ -29,7 +29,7 @@ A null current value always produces null, regardless of the `DeltaControl` valu
 
 Use the constants when the null behavior is fixed. Use the builder's `nullBehavior` method when the behavior comes from a [`NullBehavior`](/core/javadoc/io/deephaven/api/updateby/NullBehavior.html) value, such as a variable.
 
-`DeltaControl.builder()` returns a builder that creates the same configurations as `DeltaControl.NULL_DOMINATES`, `DeltaControl.VALUE_DOMINATES`, and `DeltaControl.ZERO_DOMINATES`. Set the null behavior with one of the following methods, then call `build`:
+[`DeltaControl.builder`](/core/javadoc/io/deephaven/api/updateby/DeltaControl.html#builder()) returns a builder that creates the same configurations as `DeltaControl.NULL_DOMINATES`, `DeltaControl.VALUE_DOMINATES`, and `DeltaControl.ZERO_DOMINATES`. Set the null behavior with one of the following methods, then call `build`:
 
 - `nullDominates`: Sets the null behavior to `NullBehavior.NullDominates`, the same as `DeltaControl.NULL_DOMINATES`.
 - `valueDominates`: Sets the null behavior to `NullBehavior.ValueDominates`, the same as `DeltaControl.VALUE_DOMINATES`.
