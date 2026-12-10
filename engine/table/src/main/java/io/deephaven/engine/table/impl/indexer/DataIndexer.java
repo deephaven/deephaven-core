@@ -19,6 +19,7 @@ import io.deephaven.engine.table.impl.dataindex.AbstractDataIndex;
 import io.deephaven.engine.table.impl.dataindex.TableBackedDataIndex;
 import io.deephaven.engine.table.impl.util.FieldUtils;
 import io.deephaven.engine.updategraph.UpdateGraph;
+import io.deephaven.util.SafeCloseable;
 import org.apache.commons.lang3.mutable.MutableObject;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -435,23 +436,26 @@ public class DataIndexer implements TrackingRowSet.Indexer {
         if (keyColumnNames.isEmpty()) {
             return false;
         }
-        final Table tableToUse;
-        if (table instanceof UncoalescedTable) {
-            // Only a coalesced table has a row set, and so a DataIndexer; this does not coalesce a table to find one.
-            final Optional<Table> coalesced = ((UncoalescedTable<?>) table).coalescedIfAvailable();
-            if (coalesced.isEmpty()) {
-                return false;
-            }
-            tableToUse = coalesced.get();
-        } else {
-            tableToUse = table;
+        if (!(table instanceof UncoalescedTable)) {
+            return removeDataIndexForCoalescedTable(table, keyColumnNames);
         }
-        final DataIndexer indexer = DataIndexer.existingOf(tableToUse.getRowSet());
+        // Only a coalesced table has a row set, and so a DataIndexer; this does not coalesce a table to find one. The
+        // enclosing scope manages a refreshing coalesced result only while this method uses it.
+        try (final SafeCloseable ignored = LivenessScopeStack.open()) {
+            final Optional<Table> coalesced = ((UncoalescedTable<?>) table).coalescedIfAvailable();
+            return coalesced.isPresent() && removeDataIndexForCoalescedTable(coalesced.get(), keyColumnNames);
+        }
+    }
+
+    private static boolean removeDataIndexForCoalescedTable(
+            @NotNull final Table table,
+            @NotNull final Collection<String> keyColumnNames) {
+        final DataIndexer indexer = DataIndexer.existingOf(table.getRowSet());
         if (indexer == null) {
             return false;
         }
-        final Collection<ColumnSource<?>> keyColumns = getColumnSources(tableToUse, keyColumnNames);
-        return indexer.rootCache.remove(indexer.pathFor(keyColumns), (QueryTable) tableToUse);
+        final Collection<ColumnSource<?>> keyColumns = getColumnSources(table, keyColumnNames);
+        return indexer.rootCache.remove(indexer.pathFor(keyColumns), (QueryTable) table);
     }
 
     /**
