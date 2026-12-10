@@ -157,7 +157,23 @@ def to_table(pa_table: pa.Table, cols: Sequence[str] | None = None) -> Table:
     """
     if cols:
         pa_table = pa_table.select(cols)
+    return _to_table(pa_table, {})
 
+
+def _to_table(pa_table: pa.Table, dh_metadata: dict[str, dict[str, str]]) -> Table:
+    """Creates a Deephaven table from a pyarrow table.
+
+    Args:
+        pa_table (pa.Table): the pyarrow table
+        dh_metadata (dict[str, dict[str, str]]): the Deephaven field metadata by column name. A column that isn't in it
+            gets the metadata for its pyarrow type.
+
+    Returns:
+        a new table
+
+    Raises:
+        DHError
+    """
     j_barrage_table_builder = _JArrowToTableConverter()
 
     dh_fields = []
@@ -170,7 +186,7 @@ def to_table(pa_table: pa.Table, cols: Sequence[str] | None = None) -> Table:
                 name=f.name,
                 type=f.type,
                 nullable=f.nullable,
-                metadata=_map_arrow_type(f.type),
+                metadata=dh_metadata.get(f.name) or _map_arrow_type(f.type),
             )
         )
     dh_schema = pa.schema(dh_fields)
