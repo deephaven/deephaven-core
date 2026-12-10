@@ -76,6 +76,7 @@ public class RemappedDataIndex extends AbstractDataIndex implements DataIndexer.
         if (sourceIndex.isRefreshing()) {
             manage(sourceIndex);
         }
+        retainReferenceIfStatic();
     }
 
     @Override
