@@ -16,6 +16,7 @@ import io.deephaven.engine.table.DataIndexTransformer;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableUpdate;
 import io.deephaven.engine.table.impl.*;
+import io.deephaven.engine.table.impl.dataindex.AbstractDataIndex;
 import io.deephaven.engine.table.impl.dataindex.TableBackedDataIndex;
 import io.deephaven.engine.table.impl.remote.ConstructSnapshot;
 import io.deephaven.engine.testutil.ColumnInfo;
@@ -32,6 +33,7 @@ import io.deephaven.util.mutable.MutableInt;
 
 import org.apache.commons.lang3.mutable.MutableObject;
 
+import java.lang.ref.Reference;
 import java.lang.ref.WeakReference;
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadInfo;
@@ -125,8 +127,8 @@ public class TestDataIndexer extends RefreshingTableTestCase {
     }
 
     /**
-     * The source's DataIndexer holds an index from getOrCreateDataIndex until the index is released, whether or not the
-     * caller keeps a reference to it; once released, the index can be collected.
+     * An index from getOrCreateDataIndex is held for the source until the index is released, whether or not the caller
+     * keeps a reference to it; once released, the index can be collected.
      */
     @Test
     public void testGetOrCreateRetainsIndexWhileLive() throws InterruptedException {
@@ -198,8 +200,8 @@ public class TestDataIndexer extends RefreshingTableTestCase {
     }
 
     /**
-     * The source's DataIndexer holds a static index from getOrCreateDataIndex for as long as the source is reachable,
-     * after the scope that created the index is released and with no other reference to it.
+     * A static index from getOrCreateDataIndex is held for the source for as long as the source is reachable, after the
+     * scope that created the index is released and with no other reference to it.
      */
     @Test
     public void testStaticIndexRetainedAfterRelease() throws InterruptedException {
@@ -399,18 +401,99 @@ public class TestDataIndexer extends RefreshingTableTestCase {
     }
 
     /**
-     * Removing an index through a derived table that shares its parent's row set removes it for the parent too.
+     * Removing a static index for one of two tables that share a row set, and for which it was retained, leaves it held
+     * for the other, and both still find it. Removing it for a table for which it was not retained has no effect while
+     * it is held for another table. Removing it for the last table removes it for all of them.
      */
     @Test
-    public void testRemoveThroughDerivedTableRemovesForParent() {
+    public void testRemoveIsPerTable() {
         final QueryTable parent = TstUtils.testTable(i(0, 1, 2).toTracking(), intCol("Key", 0, 1, 0));
         final DataIndex dataIndex = DataIndexer.getOrCreateDataIndex(parent, "Key");
         final Table derived = parent.update("X = Key * 2");
         assertSame(dataIndex, DataIndexer.getOrCreateDataIndex(derived, "Key"));
+        final Table other = parent.update("Y = Key * 3");
+
+        assertTrue(DataIndexer.removeDataIndex(derived, "Key"));
+        assertSame(dataIndex, DataIndexer.getDataIndex(parent, "Key"));
+        assertSame(dataIndex, DataIndexer.getDataIndex(derived, "Key"));
+        assertFalse(DataIndexer.removeDataIndex(derived, "Key"));
+        assertFalse(DataIndexer.removeDataIndex(other, "Key"));
+        assertSame(dataIndex, DataIndexer.getDataIndex(parent, "Key"));
+
+        assertTrue(DataIndexer.removeDataIndex(parent, "Key"));
+        assertFalse(DataIndexer.hasDataIndex(parent, "Key"));
+        assertFalse(DataIndexer.hasDataIndex(derived, "Key"));
+        assertFalse(DataIndexer.hasDataIndex(other, "Key"));
+    }
+
+    /**
+     * A static index retained for two tables that share a row set survives GC after it is removed for one of them, and
+     * is collected once it is removed for the other, while both tables remain reachable.
+     */
+    @Test
+    public void testRemoveForEachTableReleasesStaticIndex() throws InterruptedException {
+        final QueryTable parent = TstUtils.testTable(i(0, 1, 2).toTracking(), intCol("Key", 0, 1, 0));
+        final Table derived = parent.update("X = Key * 2");
+        final WeakReference<DataIndex> dataIndex = createIndexForTables(parent, derived);
+
+        assertTrue(DataIndexer.removeDataIndex(parent, "Key"));
+        collectGarbageUntil(() -> dataIndex.get() == null);
+        assertNotNull(dataIndex.get());
+        assertTrue(DataIndexer.hasDataIndex(parent, "Key"));
+
+        assertTrue(DataIndexer.removeDataIndex(derived, "Key"));
+        collectGarbageUntil(() -> dataIndex.get() == null);
+        assertNull(dataIndex.get());
+        assertFalse(DataIndexer.hasDataIndex(derived, "Key"));
+        Reference.reachabilityFence(parent);
+        Reference.reachabilityFence(derived);
+    }
+
+    /**
+     * Creates, in a scope that is released before returning, an index on {@code Key} retained for each of
+     * {@code tables}.
+     *
+     * @return A weak reference to the index
+     */
+    private static WeakReference<DataIndex> createIndexForTables(final Table... tables) {
+        final LivenessScope indexScope = new LivenessScope();
+        final WeakReference<DataIndex> result;
+        try (final SafeCloseable ignored = LivenessScopeStack.open(indexScope, false)) {
+            final DataIndex dataIndex = DataIndexer.getOrCreateDataIndex(tables[0], "Key");
+            for (final Table table : tables) {
+                assertSame(dataIndex, DataIndexer.getOrCreateDataIndex(table, "Key"));
+            }
+            result = new WeakReference<>(dataIndex);
+        }
+        indexScope.release();
+        return result;
+    }
+
+    /**
+     * Removing a refreshing index for one of two tables that share a row set leaves it in the DataIndexer, live and
+     * updating; removing it for the other removes it from the DataIndexer without destroying it.
+     */
+    @Test
+    public void testRemoveRefreshingIndexIsPerTable() {
+        final QueryTable parent = TstUtils.testRefreshingTable(i(0, 1, 2).toTracking(), intCol("Key", 0, 1, 0));
+        final DataIndex dataIndex = DataIndexer.getOrCreateDataIndex(parent, "Key");
+        final Table derived = parent.update("X = Key * 2");
+        assertSame(dataIndex, DataIndexer.getOrCreateDataIndex(derived, "Key"));
+
+        assertTrue(DataIndexer.removeDataIndex(parent, "Key"));
+        assertSame(dataIndex, DataIndexer.getDataIndex(derived, "Key"));
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            TstUtils.addToTable(parent, i(3), intCol("Key", 2));
+            parent.notifyListeners(i(3), i(), i());
+        });
+        assertEquals(3, dataIndex.table().size());
 
         assertTrue(DataIndexer.removeDataIndex(derived, "Key"));
         assertFalse(DataIndexer.hasDataIndex(parent, "Key"));
         assertFalse(DataIndexer.hasDataIndex(derived, "Key"));
+        assertTrue(((AbstractDataIndex) dataIndex).isValid());
+        assertEquals(3, dataIndex.table().size());
     }
 
     /**

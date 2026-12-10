@@ -253,18 +253,17 @@ public class DataIndexer implements TrackingRowSet.Indexer {
      * source retains, such as the index of an indexed parquet column: its table is created when an operation first
      * requests it.
      * <p>
-     * The DataIndexer of {@code table}'s row set holds every index that this method returns, so the caller does not
-     * need to hold a reference to it. A refreshing index and its table are kept up to date until the liveness managers
-     * that manage the index release the index; the index then releases its internal {@link DataIndex#table() table},
-     * and other operations no longer use it. To limit how long that is, create the index within a
-     * {@link io.deephaven.engine.liveness.LivenessScope LivenessScope}. A static index is held for as long as
-     * {@code table}, or another table for which this method returned the index, is reachable, or until
-     * {@link #removeDataIndex(Table, Collection) removeDataIndex} removes the index.
+     * The caller does not need to hold a reference to the returned index to keep it available to other operations: the
+     * index is held for {@code table}, and for every other table for which this method returned it, until
+     * {@link #removeDataIndex(Table, Collection) removeDataIndex} stops holding it for that table. A refreshing index
+     * and its table are kept up to date until the liveness managers that manage the index release the index; the index
+     * then releases its internal {@link DataIndex#table() table}, and other operations no longer use it. To limit how
+     * long that is, create the index within a {@link io.deephaven.engine.liveness.LivenessScope LivenessScope}. A
+     * static index is held for as long as one of the tables for which it is held is reachable.
      * <p>
      * A DataIndexer belongs to a row set, which some derived tables, such as the results of {@link Table#update update}
      * and {@link Table#view view}, share with their parent. Every table that shares the row set and has the index's key
-     * columns finds the index, and removing the index through any of them removes it for all of them, including every
-     * table for which this method returned it.
+     * columns finds the index, whether or not it is held for that table, for as long as it is held for any of them.
      *
      * @param table The {@link Table} to index
      * @param keyColumnNames The key column names to include
@@ -287,18 +286,17 @@ public class DataIndexer implements TrackingRowSet.Indexer {
      * source retains, such as the index of an indexed parquet column: its table is created when an operation first
      * requests it.
      * <p>
-     * The DataIndexer of {@code table}'s row set holds every index that this method returns, so the caller does not
-     * need to hold a reference to it. A refreshing index and its table are kept up to date until the liveness managers
-     * that manage the index release the index; the index then releases its internal {@link DataIndex#table() table},
-     * and other operations no longer use it. To limit how long that is, create the index within a
-     * {@link io.deephaven.engine.liveness.LivenessScope LivenessScope}. A static index is held for as long as
-     * {@code table}, or another table for which this method returned the index, is reachable, or until
-     * {@link #removeDataIndex(Table, Collection) removeDataIndex} removes the index.
+     * The caller does not need to hold a reference to the returned index to keep it available to other operations: the
+     * index is held for {@code table}, and for every other table for which this method returned it, until
+     * {@link #removeDataIndex(Table, Collection) removeDataIndex} stops holding it for that table. A refreshing index
+     * and its table are kept up to date until the liveness managers that manage the index release the index; the index
+     * then releases its internal {@link DataIndex#table() table}, and other operations no longer use it. To limit how
+     * long that is, create the index within a {@link io.deephaven.engine.liveness.LivenessScope LivenessScope}. A
+     * static index is held for as long as one of the tables for which it is held is reachable.
      * <p>
      * A DataIndexer belongs to a row set, which some derived tables, such as the results of {@link Table#update update}
      * and {@link Table#view view}, share with their parent. Every table that shares the row set and has the index's key
-     * columns finds the index, and removing the index through any of them removes it for all of them, including every
-     * table for which this method returned it.
+     * columns finds the index, whether or not it is held for that table, for as long as it is held for any of them.
      *
      * @param table The {@link Table} to index
      * @param keyColumnNames The key column names to include
@@ -317,10 +315,10 @@ public class DataIndexer implements TrackingRowSet.Indexer {
      * operation that reads the index once.
      * <p>
      * Unlike {@link #getOrCreateDataIndex(Table, Collection) getOrCreateDataIndex}, this method does not create the
-     * index's table, and the DataIndexer does not hold an index that this method creates: a static index can be
-     * reclaimed once the caller no longer references it, and a refreshing index remains live until the liveness
-     * managers that manage it release it. Other operations may use the index while it remains reachable. An index that
-     * already exists is returned without changing how long the DataIndexer holds it.
+     * index's table, and an index that this method creates is not held for any table: a static index can be reclaimed
+     * once the caller no longer references it, and a refreshing index remains live while it is referenced, until the
+     * liveness managers that manage it release it. Other operations may use the index while it remains reachable. An
+     * index that already exists is returned without changing the tables for which it is held.
      *
      * @param table The {@link Table} to index
      * @param keyColumnNames The key column names to include
@@ -375,17 +373,24 @@ public class DataIndexer implements TrackingRowSet.Indexer {
     }
 
     /**
-     * Remove the {@link DataIndex} for the given key columns from {@code table}'s DataIndexer, if it has one. An
-     * uncoalesced table has a DataIndexer only once it has been coalesced; this method does not coalesce it.
+     * Stop holding the {@link DataIndex} for the given key columns for {@code table}, for which
+     * {@link #getOrCreateDataIndex(Table, Collection) getOrCreateDataIndex} returned it, and remove it from
+     * {@code table}'s DataIndexer if it is no longer held for any table. An uncoalesced table has a DataIndexer only
+     * once it has been coalesced; this method does not coalesce it.
      * <p>
      * The DataIndexer belongs to {@code table}'s row set, which some derived tables, such as the results of
-     * {@link Table#update update} and {@link Table#view view}, share with their parent. The index is removed for every
-     * table that shares the row set, not only for {@code table}, including every table for which
-     * {@link #getOrCreateDataIndex(Table, Collection) getOrCreateDataIndex} returned it.
+     * {@link Table#update update} and {@link Table#view view}, share with their parent. While the index is still held
+     * for another such table, it remains in the DataIndexer, and every table that shares the row set, {@code table}
+     * included, still finds it. Otherwise the index is removed: lookups no longer find it, and
+     * {@link #getOrCreateDataIndex(Table, Collection) getOrCreateDataIndex} creates a new one. Operations that already
+     * use a removed index continue to use it. A removed static index is reclaimed once nothing else references it, and
+     * a removed refreshing index remains live, with its table kept up to date, while it is referenced, until the
+     * liveness managers that manage it release it.
      *
-     * @param table The {@link Table} whose index to remove
-     * @param keyColumnNames The key column names of the index to remove
-     * @return Whether {@code table} had a DataIndexer with a usable {@link DataIndex} for the given key columns
+     * @param table The {@link Table} for which to stop holding the index
+     * @param keyColumnNames The key column names of the index
+     * @return Whether {@code table} had a usable {@link DataIndex} for the given key columns that is no longer held for
+     *         it: either one held for {@code table}, or one held for no table, which this method removes
      * @throws IllegalArgumentException If the index is one that its source retains
      * @see #removeDataIndex(Collection)
      */
@@ -394,17 +399,24 @@ public class DataIndexer implements TrackingRowSet.Indexer {
     }
 
     /**
-     * Remove the {@link DataIndex} for the given key columns from {@code table}'s DataIndexer, if it has one. An
-     * uncoalesced table has a DataIndexer only once it has been coalesced; this method does not coalesce it.
+     * Stop holding the {@link DataIndex} for the given key columns for {@code table}, for which
+     * {@link #getOrCreateDataIndex(Table, Collection) getOrCreateDataIndex} returned it, and remove it from
+     * {@code table}'s DataIndexer if it is no longer held for any table. An uncoalesced table has a DataIndexer only
+     * once it has been coalesced; this method does not coalesce it.
      * <p>
      * The DataIndexer belongs to {@code table}'s row set, which some derived tables, such as the results of
-     * {@link Table#update update} and {@link Table#view view}, share with their parent. The index is removed for every
-     * table that shares the row set, not only for {@code table}, including every table for which
-     * {@link #getOrCreateDataIndex(Table, Collection) getOrCreateDataIndex} returned it.
+     * {@link Table#update update} and {@link Table#view view}, share with their parent. While the index is still held
+     * for another such table, it remains in the DataIndexer, and every table that shares the row set, {@code table}
+     * included, still finds it. Otherwise the index is removed: lookups no longer find it, and
+     * {@link #getOrCreateDataIndex(Table, Collection) getOrCreateDataIndex} creates a new one. Operations that already
+     * use a removed index continue to use it. A removed static index is reclaimed once nothing else references it, and
+     * a removed refreshing index remains live, with its table kept up to date, while it is referenced, until the
+     * liveness managers that manage it release it.
      *
-     * @param table The {@link Table} whose index to remove
-     * @param keyColumnNames The key column names of the index to remove
-     * @return Whether {@code table} had a DataIndexer with a usable {@link DataIndex} for the given key columns
+     * @param table The {@link Table} for which to stop holding the index
+     * @param keyColumnNames The key column names of the index
+     * @return Whether {@code table} had a usable {@link DataIndex} for the given key columns that is no longer held for
+     *         it: either one held for {@code table}, or one held for no table, which this method removes
      * @throws IllegalArgumentException If the index is one that its source retains
      * @see #removeDataIndex(Collection)
      */
@@ -429,27 +441,28 @@ public class DataIndexer implements TrackingRowSet.Indexer {
         if (indexer == null) {
             return false;
         }
-        return indexer.removeDataIndex(getColumnSources(tableToUse, keyColumnNames));
+        final Collection<ColumnSource<?>> keyColumns = getColumnSources(tableToUse, keyColumnNames);
+        return indexer.rootCache.remove(indexer.pathFor(keyColumns), (QueryTable) tableToUse);
     }
 
     /**
-     * Remove the {@link DataIndex} for the given key columns from this DataIndexer, if it has one. Lookups no longer
-     * find the removed index, and {@link #getOrCreateDataIndex(Table, Collection) getOrCreateDataIndex} creates a new
-     * one. Operations that already use the removed index continue to use it. This DataIndexer no longer holds the
-     * removed index, for any of the tables that share it: a static index is reclaimed once nothing else references it,
-     * and a refreshing index remains live, with its table kept up to date, until the liveness managers that manage it
-     * release the index.
+     * Remove the {@link DataIndex} for the given key columns from this DataIndexer, if it has one, for every table for
+     * which it is held. Lookups no longer find the removed index, and {@link #getOrCreateDataIndex(Table, Collection)
+     * getOrCreateDataIndex} creates a new one. Operations that already use the removed index continue to use it. A
+     * removed static index is reclaimed once nothing else references it, and a removed refreshing index remains live,
+     * with its table kept up to date, while it is referenced, until the liveness managers that manage it release it.
      *
      * @param keyColumns The key columns of the index to remove
      * @return Whether this DataIndexer had a usable {@link DataIndex} for the given key columns
      * @throws IllegalArgumentException If the index is one that its source retains, such as the index of an indexed
      *         parquet column
+     * @see #removeDataIndex(Table, Collection)
      */
     public boolean removeDataIndex(@NotNull final Collection<ColumnSource<?>> keyColumns) {
         if (keyColumns.isEmpty()) {
             return false;
         }
-        return rootCache.remove(pathFor(keyColumns));
+        return rootCache.remove(pathFor(keyColumns), null);
     }
 
     /**
@@ -720,11 +733,12 @@ public class DataIndexer implements TrackingRowSet.Indexer {
         }
 
         /**
-         * Hold {@code dataIndex} strongly, if it is this cache's index for {@code keyColumns}. An index that its source
-         * retains, or a refreshing index, is held with the {@link #strongReference(DataIndex) strong reference} that
-         * {@link #add(List, DataIndex) add} uses for an index that its source retains. Any other static index is held
-         * by {@code table}, and every other table for which it was retained, through a {@link StaticIndexReference},
-         * for as long as one of them is reachable. An index already held with a hard reference is left as it is.
+         * Hold {@code dataIndex} for {@code table}, if it is this cache's index for {@code keyColumns}. An index that
+         * its source retains is held with the hard reference that {@link #add(List, DataIndex) add} uses, and an index
+         * already held with a hard reference is left as it is. Any other index is held with a
+         * {@link RetainedIndexReference}, which records the tables for which it is held: a refreshing index is held
+         * through its {@link #strongReference(DataIndex) strong reference} until it is destroyed, and a static index is
+         * held by those tables, for as long as one of them is reachable.
          *
          * @param keyColumns The key columns
          * @param dataIndex The {@link DataIndex} to hold
@@ -741,22 +755,27 @@ public class DataIndexer implements TrackingRowSet.Indexer {
                     if (current.get() != dataIndex || current instanceof HardSimpleReference) {
                         return true;
                     }
-                    if (RetainableDataIndex.shouldRetain(dataIndex) || dataIndex.isRefreshing()) {
-                        final SimpleReference<DataIndex> strongReference = strongReference(dataIndex);
-                        if (strongReference != null) {
-                            cache.dataIndexReference = strongReference;
-                        }
+                    if (RetainableDataIndex.shouldRetain(dataIndex)) {
+                        cache.dataIndexReference = new HardSimpleReference<>(dataIndex);
                         return true;
                     }
-                    // A static index references its key column sources, which are the weak keys of the caches that
-                    // lead to it, and may reference its table, as a merged table's do. Any strong reference from the
-                    // cache would keep the index alive for as long as the row set, which tables derived by update or
-                    // view share, so the tables for which the index was retained hold it instead.
-                    final StaticIndexReference staticIndexReference = current instanceof StaticIndexReference
-                            ? (StaticIndexReference) current
-                            : new StaticIndexReference(dataIndex);
-                    table.holdReference(staticIndexReference.holder());
-                    cache.dataIndexReference = staticIndexReference;
+                    final RetainedIndexReference retainedIndexReference;
+                    if (current instanceof RetainedIndexReference) {
+                        retainedIndexReference = (RetainedIndexReference) current;
+                    } else {
+                        // A static index references its key column sources, which are the weak keys of the caches
+                        // that lead to it, and may reference its table, as a merged table's do. Any strong reference
+                        // from the cache would keep a static index alive for as long as the row set, which tables
+                        // derived by update or view share, so the tables for which it is retained hold it instead.
+                        final SimpleReference<DataIndex> strongReference =
+                                dataIndex.isRefreshing() ? strongReference(dataIndex) : null;
+                        if (dataIndex.isRefreshing() && strongReference == null) {
+                            return true;
+                        }
+                        retainedIndexReference = new RetainedIndexReference(dataIndex, strongReference);
+                    }
+                    retainedIndexReference.holdFor(table, dataIndex);
+                    cache.dataIndexReference = retainedIndexReference;
                 }
                 return true;
             });
@@ -765,9 +784,9 @@ public class DataIndexer implements TrackingRowSet.Indexer {
         /**
          * The reference with which a cache holds {@code dataIndex} strongly, if it is an index that its source retains
          * or a refreshing index. An index that its source retains is held with a hard reference, for as long as the
-         * cache is reachable. A refreshing {@link AbstractDataIndex} is held through its
-         * {@link AbstractDataIndex#referenceWhileLive() live reference}, which references nothing but the index, and
-         * which the index clears when it is destroyed, leaving the cache empty.
+         * cache is reachable. A refreshing {@link AbstractDataIndex} is held, within a {@link RetainedIndexReference},
+         * through its {@link AbstractDataIndex#referenceWhileLive() live reference}, which references nothing but the
+         * index, and which the index clears when it is destroyed, leaving the cache empty.
          *
          * @param dataIndex The {@link DataIndex} to hold
          * @return The strong reference, or {@code null} if {@code dataIndex} is a destroyed refreshing index, or a
@@ -785,32 +804,52 @@ public class DataIndexer implements TrackingRowSet.Indexer {
         }
 
         /**
-         * Remove this cache's index for {@code keyColumns}, unless it is one that its source retains.
+         * Remove this cache's index for {@code keyColumns}, unless it is one that its source retains, either for one
+         * table or for every table. Removing it for {@code table} stops holding it for {@code table}; the index is
+         * removed from this cache only if it is no longer held for any other table.
          *
          * @param keyColumns The key columns
-         * @return Whether a valid, live {@link DataIndex} was removed
+         * @param table The table for which to remove the index, or {@code null} to remove it for every table
+         * @return Whether a valid, live {@link DataIndex} was removed for {@code table}, or from this cache if
+         *         {@code table} is {@code null}
          * @throws IllegalArgumentException If the index is one that its source retains
          */
-        private boolean remove(@NotNull final List<ColumnSource<?>> keyColumns) {
+        private boolean remove(@NotNull final List<ColumnSource<?>> keyColumns, @Nullable final QueryTable table) {
             final MutableObject<DataIndex> removedHolder = new MutableObject<>();
             traverse(keyColumns, 0, false, cache -> {
                 // noinspection SynchronizationOnLocalVariableOrMethodParameter
                 synchronized (cache) {
                     final DataIndex dataIndex = cache.dataIndexReference.get();
-                    if (dataIndex != null && RetainableDataIndex.shouldRetain(dataIndex)) {
+                    if (dataIndex == null) {
+                        return true;
+                    }
+                    if (RetainableDataIndex.shouldRetain(dataIndex)) {
                         throw new IllegalArgumentException(String.format(
                                 "Cannot remove index %s for key columns %s, which its source retains",
                                 dataIndex, dataIndex.keyColumnNamesByIndexedColumn().values()));
                     }
-                    if (cache.dataIndexReference instanceof StaticIndexReference) {
-                        // so that the tables for which it was retained no longer hold the index
-                        cache.dataIndexReference.clear();
+                    if (cache.dataIndexReference instanceof RetainedIndexReference) {
+                        final RetainedIndexReference retainedIndexReference =
+                                (RetainedIndexReference) cache.dataIndexReference;
+                        if (table == null) {
+                            retainedIndexReference.releaseForAllTables(dataIndex);
+                        } else {
+                            final boolean heldForTable = retainedIndexReference.releaseFor(table, dataIndex);
+                            if (retainedIndexReference.isHeld()) {
+                                // Still held for another table, which shares this cache's row set.
+                                if (heldForTable) {
+                                    removedHolder.setValue(dataIndex);
+                                }
+                                return true;
+                            }
+                        }
                     }
                     cache.dataIndexReference = MISSING_INDEX_REFERENCE;
                     removedHolder.setValue(dataIndex);
                 }
                 return true;
             });
+            // Checked outside the cache's monitor, since checking a refreshing index reads its table.
             return isValidAndLive(removedHolder.get());
         }
 
@@ -852,51 +891,107 @@ public class DataIndexer implements TrackingRowSet.Indexer {
     }
 
     /**
-     * The weak reference with which a cache holds a static index that {@link #getOrCreateDataIndex(Table, Collection)
-     * getOrCreateDataIndex} retained. The tables for which the index was retained each
-     * {@link QueryTable#holdReference(SimpleReference) hold} the same {@link #holder() holder}, a strong reference to
-     * the index, which this reference knows only weakly. Nothing reachable from the row set, which derived tables
-     * share, then holds the index strongly: the index is held for as long as one of those tables is reachable, and a
-     * merged table, whose key column sources reference it, can be collected with its index. Clearing this reference
-     * clears the holder, so the tables no longer hold the index. Guarded by the monitor of the cache that holds it.
+     * The reference with which a cache holds an index that {@link #getOrCreateDataIndex(Table, Collection)
+     * getOrCreateDataIndex} retained, which records the tables for which it was retained, so that it can be
+     * {@link #removeDataIndex(Table, Collection) removed} for one of them without being removed for the others.
+     * <p>
+     * A refreshing index is held through its {@link AbstractDataIndex#referenceWhileLive() live reference} until it is
+     * destroyed. A static index is held by each of those tables, through {@link QueryTable#holdReferent(Object)}, and
+     * only weakly by this reference. Nothing reachable from the row set, which derived tables share, then holds a
+     * static index strongly: it is held for as long as one of those tables is reachable, and a merged table, whose key
+     * column sources reference it, can be collected with its index.
+     * <p>
+     * This reference references the tables only weakly. Guarded by the monitor of the cache that holds it.
      */
-    private static final class StaticIndexReference implements SimpleReference<DataIndex> {
+    private static final class RetainedIndexReference implements SimpleReference<DataIndex> {
 
         private final WeakReference<DataIndex> dataIndex;
 
-        private WeakReference<HardSimpleReference<DataIndex>> holder;
+        /** The live reference that holds a refreshing index, or {@code null} for a static index. */
+        @Nullable
+        private final SimpleReference<DataIndex> liveReference;
 
-        private StaticIndexReference(@NotNull final DataIndex dataIndex) {
+        /** The tables for which the index was retained. */
+        private final List<WeakReference<QueryTable>> tables = new ArrayList<>(1);
+
+        private RetainedIndexReference(
+                @NotNull final DataIndex dataIndex,
+                @Nullable final SimpleReference<DataIndex> liveReference) {
             this.dataIndex = new WeakReference<>(dataIndex);
+            this.liveReference = liveReference;
         }
 
         @Override
         public DataIndex get() {
-            return dataIndex.get();
+            return liveReference == null ? dataIndex.get() : liveReference.get();
         }
 
         @Override
         public void clear() {
-            final HardSimpleReference<DataIndex> localHolder = holder == null ? null : holder.get();
-            if (localHolder != null) {
-                localHolder.clear();
-            }
-            dataIndex.clear();
+            throw new UnsupportedOperationException(
+                    "A retained index is released for its tables with releaseFor or releaseForAllTables");
         }
 
         /**
-         * The strong reference to the index that the tables for which it was retained hold, created if none of them
-         * remains. Called only while the index is reachable.
+         * Hold the index for {@code table}.
          *
-         * @return The holder
+         * @param table The table
+         * @param dataIndex The index, which this reference references
          */
-        private HardSimpleReference<DataIndex> holder() {
-            HardSimpleReference<DataIndex> localHolder = holder == null ? null : holder.get();
-            if (localHolder == null) {
-                localHolder = new HardSimpleReference<>(Objects.requireNonNull(dataIndex.get()));
-                holder = new WeakReference<>(localHolder);
+        private void holdFor(@NotNull final QueryTable table, @NotNull final DataIndex dataIndex) {
+            tables.removeIf(tableReference -> tableReference.get() == null);
+            for (final WeakReference<QueryTable> tableReference : tables) {
+                if (tableReference.get() == table) {
+                    return;
+                }
             }
-            return localHolder;
+            tables.add(new WeakReference<>(table));
+            if (liveReference == null) {
+                table.holdReferent(dataIndex);
+            }
+        }
+
+        /**
+         * Stop holding the index for {@code table}.
+         *
+         * @param table The table
+         * @param dataIndex The index, which this reference references
+         * @return Whether the index was held for {@code table}
+         */
+        private boolean releaseFor(@NotNull final QueryTable table, @NotNull final DataIndex dataIndex) {
+            for (final Iterator<WeakReference<QueryTable>> it = tables.iterator(); it.hasNext();) {
+                if (it.next().get() == table) {
+                    it.remove();
+                    if (liveReference == null) {
+                        table.releaseReferent(dataIndex);
+                    }
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /**
+         * Stop holding the index for every table for which it is held.
+         *
+         * @param dataIndex The index, which this reference references
+         */
+        private void releaseForAllTables(@NotNull final DataIndex dataIndex) {
+            for (final WeakReference<QueryTable> tableReference : tables) {
+                final QueryTable table = tableReference.get();
+                if (table != null && liveReference == null) {
+                    table.releaseReferent(dataIndex);
+                }
+            }
+            tables.clear();
+        }
+
+        /**
+         * @return Whether the index is held for any table that has not been collected
+         */
+        private boolean isHeld() {
+            tables.removeIf(tableReference -> tableReference.get() == null);
+            return !tables.isEmpty();
         }
     }
 }

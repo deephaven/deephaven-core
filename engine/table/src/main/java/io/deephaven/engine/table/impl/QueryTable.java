@@ -15,7 +15,6 @@ import io.deephaven.api.snapshot.SnapshotWhenOptions;
 import io.deephaven.api.snapshot.SnapshotWhenOptions.Flag;
 import io.deephaven.api.updateby.UpdateByControl;
 import io.deephaven.api.updateby.UpdateByOperation;
-import io.deephaven.base.reference.SimpleReference;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.base.verify.Require;
 import io.deephaven.chunk.attributes.Values;
@@ -419,9 +418,9 @@ public class QueryTable extends BaseTable<QueryTable> {
             AtomicReferenceFieldUpdater.newUpdater(QueryTable.class, Map.class, "cachedOperations");
     private static final Map<MemoizedOperationKey, MemoizedResult<?>> EMPTY_CACHED_OPERATIONS = Collections.emptyMap();
     @SuppressWarnings("rawtypes")
-    private static final AtomicReferenceFieldUpdater<QueryTable, List> HELD_REFERENCES_UPDATER =
-            AtomicReferenceFieldUpdater.newUpdater(QueryTable.class, List.class, "heldReferences");
-    private static final List<SimpleReference<?>> EMPTY_HELD_REFERENCES = Collections.emptyList();
+    private static final AtomicReferenceFieldUpdater<QueryTable, List> HELD_REFERENTS_UPDATER =
+            AtomicReferenceFieldUpdater.newUpdater(QueryTable.class, List.class, "heldReferents");
+    private static final List<Object> EMPTY_HELD_REFERENTS = Collections.emptyList();
 
     private final TrackingRowSet rowSet;
     private final LinkedHashMap<String, ColumnSource<?>> columns;
@@ -436,11 +435,11 @@ public class QueryTable extends BaseTable<QueryTable> {
     private volatile Map<MemoizedOperationKey, MemoizedResult<?>> cachedOperations = EMPTY_CACHED_OPERATIONS;
 
     /**
-     * References this table holds for as long as it is reachable, or until each is cleared; see
-     * {@link #holdReference(SimpleReference)}.
+     * Objects this table holds for as long as it is reachable, or until each is released; see
+     * {@link #holdReferent(Object)}.
      */
-    @SuppressWarnings("FieldMayBeFinal") // Set via HELD_REFERENCES_UPDATER
-    private volatile List<SimpleReference<?>> heldReferences = EMPTY_HELD_REFERENCES;
+    @SuppressWarnings("FieldMayBeFinal") // Set via HELD_REFERENTS_UPDATER
+    private volatile List<Object> heldReferents = EMPTY_HELD_REFERENTS;
 
     /**
      * Creates a new table, inferring a definition but creating a new column source map.
@@ -1559,12 +1558,20 @@ public class QueryTable extends BaseTable<QueryTable> {
                     }
 
                     return memoizeResult(MemoizedOperationKey.filter(extractedFilters), () -> {
-                        try (final SafeCloseable ignored = WhereFilter.beginOperations(this, extractedFilters)) {
+                        // Holds the data indexes that the lookup finds, which the initial filter uses, until the
+                        // initialization is complete, rather than leaving them managed by the enclosing scope. The
+                        // listener does not use them.
+                        final LivenessScope dataIndexOwner = new LivenessScope(true);
+                        try (final SafeCloseable ignored = WhereFilter.beginOperations(this, extractedFilters);
+                                final SafeCloseable ignored2 = dataIndexOwner::release) {
                             // Identify which data indexes we might use during this operation and create a map
                             // from filter to data index.
-                            final Map<WhereFilter, DataIndex> filterDataIndexMap = USE_DATA_INDEX_FOR_WHERE
-                                    ? WhereListener.extractFilterDataIndexMap(this, extractedFilters)
-                                    : Collections.emptyMap();
+                            final Map<WhereFilter, DataIndex> filterDataIndexMap;
+                            try (final SafeCloseable ignored3 = LivenessScopeStack.open(dataIndexOwner, false)) {
+                                filterDataIndexMap = USE_DATA_INDEX_FOR_WHERE
+                                        ? WhereListener.extractFilterDataIndexMap(this, extractedFilters)
+                                        : Collections.emptyMap();
+                            }
                             // Need to add the data index tables to the dependency list of the snapshot control.
                             final Collection<NotificationQueue.Dependency> dataIndexDependencies =
                                     USE_DATA_INDEX_FOR_WHERE
@@ -3482,28 +3489,50 @@ public class QueryTable extends BaseTable<QueryTable> {
     }
 
     /**
-     * Hold {@code reference} for as long as this table is reachable, or until {@code reference} is
-     * {@link SimpleReference#clear() cleared}, so that its referent is reachable for as long as this table is. Holding
-     * a reference that this table already holds has no effect. References that have been cleared are dropped when
-     * another reference is held.
+     * Hold {@code referent} for as long as this table is reachable, or until {@link #releaseReferent(Object)
+     * releaseReferent} releases it, so that it is reachable for as long as this table is. Holding an object that this
+     * table already holds has no effect; objects are compared by identity.
      *
-     * @param reference The reference to hold
+     * @param referent The object to hold
      */
     @InternalUseOnly
-    public void holdReference(@NotNull final SimpleReference<?> reference) {
+    public void holdReferent(@NotNull final Object referent) {
         // noinspection unchecked
-        final List<SimpleReference<?>> localHeldReferences = FieldUtils.ensureField(this, HELD_REFERENCES_UPDATER,
-                EMPTY_HELD_REFERENCES, () -> new ArrayList<>(1));
+        final List<Object> localHeldReferents = FieldUtils.ensureField(this, HELD_REFERENTS_UPDATER,
+                EMPTY_HELD_REFERENTS, () -> new ArrayList<>(1));
         // noinspection SynchronizationOnLocalVariableOrMethodParameter
-        synchronized (localHeldReferences) {
-            localHeldReferences.removeIf(heldReference -> heldReference.get() == null);
-            for (final SimpleReference<?> heldReference : localHeldReferences) {
-                if (heldReference == reference) {
+        synchronized (localHeldReferents) {
+            for (final Object heldReferent : localHeldReferents) {
+                if (heldReferent == referent) {
                     return;
                 }
             }
-            localHeldReferences.add(reference);
+            localHeldReferents.add(referent);
         }
+    }
+
+    /**
+     * Stop holding {@code referent}, if this table {@link #holdReferent(Object) holds} it.
+     *
+     * @param referent The object to release
+     * @return Whether this table held {@code referent}
+     */
+    @InternalUseOnly
+    public boolean releaseReferent(@NotNull final Object referent) {
+        final List<Object> localHeldReferents = heldReferents;
+        if (localHeldReferents == EMPTY_HELD_REFERENTS) {
+            return false;
+        }
+        // noinspection SynchronizationOnLocalVariableOrMethodParameter
+        synchronized (localHeldReferents) {
+            for (final Iterator<Object> it = localHeldReferents.iterator(); it.hasNext();) {
+                if (it.next() == referent) {
+                    it.remove();
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     @NotNull

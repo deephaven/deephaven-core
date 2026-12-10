@@ -27,8 +27,8 @@ import java.util.function.BooleanSupplier;
 import static org.junit.Assert.*;
 
 /**
- * Writing a table with index columns creates the indexes it writes without leaving them held by the written table's
- * DataIndexer, while an index that the caller created remains held.
+ * Writing a table with index columns creates the indexes it writes without leaving them held for the written table,
+ * while an index that the caller created remains held.
  * <p>
  * The test fixture's liveness scope strongly references every index created within it, so each index is created within
  * a released weak scope.

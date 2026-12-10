@@ -763,7 +763,12 @@ public class ParquetTools {
         if (dataIndexer == null) {
             return EMPTY_INDEXES;
         }
-        final List<DataIndex> dataIndexes = dataIndexer.dataIndexes(true);
+        final List<DataIndex> dataIndexes;
+        // Only the indexes' key columns are needed, so the lookup does not leave the indexes managed by the enclosing
+        // scope.
+        try (final SafeCloseable ignored = LivenessScopeStack.open()) {
+            dataIndexes = dataIndexer.dataIndexes(true);
+        }
         if (dataIndexes.isEmpty()) {
             return EMPTY_INDEXES;
         }

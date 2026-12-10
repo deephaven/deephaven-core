@@ -83,10 +83,15 @@ def data_index(
     created when an operation first needs it. When create_if_absent is False, the returned DataIndex may not have a
     backing table yet; reading its table property creates one.
 
-    The table keeps every DataIndex that data_index creates, so the caller does not need to hold a reference to it. On
-    a refreshing table, the DataIndex and its backing table are kept up to date until the liveness scope that manages
-    the DataIndex is released. To limit how long that is, create the DataIndex within a liveness scope. On a static
-    table, the DataIndex is kept for the life of the table, or until remove_data_index removes it.
+    The caller does not need to hold a reference to the returned DataIndex to keep it available to other operations:
+    the DataIndex is kept for the table, and for every other table for which data_index returned it, until
+    remove_data_index removes it for that table. On a refreshing table, the DataIndex and its backing table are kept up
+    to date until the liveness scope that manages the DataIndex is released. To limit how long that is, create the
+    DataIndex within a liveness scope. On a static table, the DataIndex is kept for as long as one of the tables for
+    which it is kept is in use.
+
+    Some derived tables, such as the results of update and view, share their parent's data indexes. Every such table
+    finds the DataIndex, whether or not it is kept for that table, for as long as it is kept for any of them.
 
     Args:
         table (Table): the table to index
@@ -108,22 +113,25 @@ def data_index(
 
 
 def remove_data_index(table: Table, key_cols: Sequence[str]) -> bool:
-    """Removes the DataIndex for the given key columns from the provided table, if it has one. Some derived tables, such
-    as the results of update and view, share their parent's data indexes, so the DataIndex is removed for every such
-    table, not only for the provided table, including every table for which data_index returned it. Operations no longer
-    find the removed DataIndex, and data_index creates a new one. Operations that already use the removed DataIndex
-    continue to use it. On a static table, the removed DataIndex is reclaimed once nothing else references it. On a
-    refreshing table, it remains live, with its backing table kept up to date, until the liveness scopes that manage it
-    release it.
+    """Stops keeping the DataIndex for the given key columns for the provided table, for which data_index returned it,
+    and removes the DataIndex if it is no longer kept for any table.
+
+    Some derived tables, such as the results of update and view, share their parent's data indexes. While the DataIndex
+    is still kept for another such table, it is not removed, and every table that shares it, the provided table
+    included, still finds it. Otherwise the DataIndex is removed: operations no longer find it, and data_index creates
+    a new one. Operations that already use a removed DataIndex continue to use it. On a static table, a removed
+    DataIndex is reclaimed once nothing else references it. On a refreshing table, it remains live, with its backing
+    table kept up to date, while it is referenced, until the liveness scopes that manage it release it.
 
     A DataIndex that the table's source provides (such as the index of an indexed Parquet column) cannot be removed.
 
     Args:
-        table (Table): the table whose DataIndex to remove
+        table (Table): the table for which to stop keeping the DataIndex
         key_cols (Sequence[str]): the names of the key columns indexed
 
     Returns:
-        bool: True if the table had a DataIndex for the key columns, False otherwise
+        bool: True if the table had a DataIndex for the key columns that is no longer kept for it, either because it
+            was kept for the table or because it was kept for no table and so was removed; False otherwise
 
     Raises:
         DHError
