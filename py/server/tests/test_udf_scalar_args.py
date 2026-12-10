@@ -562,6 +562,7 @@ udfs = {
     "decorator": plain_decorator(plain_udf),
     "partial": partial(plain_udf),
     "partialmethod": UdfHolder().partial_method,
+    "partialmethod from the class": partial(UdfHolder.partial_method, UdfHolder()),
     "bound method": UdfHolder().method,
     "callable object": UdfHolder(),
     "stacked": plain_decorator(partial(plain_decorator(UdfHolder().method))),

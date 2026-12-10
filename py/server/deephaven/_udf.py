@@ -11,7 +11,7 @@ import warnings
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from functools import partial, wraps
+from functools import partial, partialmethod, wraps
 from typing import Any, Union, get_args, get_origin
 
 import jpy
@@ -584,6 +584,14 @@ def _hint_globals(fn: Callable) -> dict[str, Any]:
             obj = obj.func
         elif isinstance(obj, types.MethodType):
             obj = obj.__func__
+        # A partialmethod read from the class, not an instance, is a function that functools makes, with functools'
+        # globals. It keeps the partialmethod in __partialmethod__ on Python 3.13 and later, _partialmethod before.
+        elif isinstance(
+            pm := getattr(obj, "__partialmethod__", None)
+            or getattr(obj, "_partialmethod", None),
+            partialmethod,
+        ):
+            obj = pm.func
         # Not only types.FunctionType: a Cython function is a different type but has __globals__ too.
         elif isinstance(obj_globals := getattr(obj, "__globals__", None), dict):
             return obj_globals
