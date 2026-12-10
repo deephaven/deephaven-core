@@ -63,7 +63,7 @@ source_meta = source.meta_table
 
 ### Apostrophes in a string literal
 
-A string literal can contain apostrophes, such as `` `Bob's and Al's` ``. Deephaven does not look for [date-time literals](./date-time-literals.md) inside string literals, so text between two apostrophes in a string literal stays as written.
+A string literal can contain apostrophes, such as `` `Bob's and Al's` ``. Deephaven does not look for [date-time literals](./date-time-literals.md) inside string literals, so text between two apostrophes in a string literal stays as written. Put the [query string](./query-string-overview.md) in double quotes, because an apostrophe would end a single-quoted Python string.
 
 In the following example, `Message` holds `Bob's and Al's`:
 
