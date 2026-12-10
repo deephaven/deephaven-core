@@ -49,10 +49,11 @@ def _column_to_numpy_array(col_def: ColumnDefinition, j_array: jpy.JType) -> np.
 
 
 def _columns_to_2d_numpy_array(
-    col_def: ColumnDefinition, j_arrays: list[jpy.JType]
+    col_defs: list[ColumnDefinition], j_arrays: list[jpy.JType]
 ) -> np.ndarray:
-    """Produces a 2d numpy array from the given Java arrays of the same component type and the Table column
-    definition"""
+    """Produces a 2d numpy array from the given Java arrays of the same component type and their Table column
+    definitions"""
+    col_def = col_defs[0]
     try:
         if col_def.data_type.is_primitive:
             np_array = np.empty(
@@ -62,11 +63,11 @@ def _columns_to_2d_numpy_array(
                 np_array[:, i] = np.frombuffer(j_array, col_def.data_type.np_type)
             return np_array
         else:
-            np_arrays = []
-            for j_array in j_arrays:
-                np_arrays.append(
-                    _column_to_numpy_array(col_def=col_def, j_array=j_array)
-                )
+            # Each array gets its own column definition, so an error names the column it came from.
+            np_arrays = [
+                _column_to_numpy_array(col_def=c, j_array=j_array)
+                for c, j_array in zip(col_defs, j_arrays, strict=True)
+            ]
             return np.stack(np_arrays, axis=1)
     except DHError:
         raise
@@ -121,7 +122,7 @@ def to_numpy(table: Table, cols: Sequence[str] | None = None) -> np.ndarray:
             j_arrays.append(
                 _JColumnVectors.of(table.j_table, col_def.name).copyToArray()
             )
-        return _columns_to_2d_numpy_array(col_defs[0], j_arrays)
+        return _columns_to_2d_numpy_array(col_defs, j_arrays)
     except DHError:
         raise
     except Exception as e:

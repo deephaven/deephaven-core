@@ -117,6 +117,12 @@ class NumpyTestCase(BaseTestCase):
                 self.assertIn(f"the {type_name} data has a null", str(cm.exception))
                 self.assertIn(f"column {col}", str(cm.exception))
 
+        # With several columns, the error names the column that holds the null.
+        two = new_table([string_col("A", ["ok"]), string_col("S2", [None])])
+        with self.assertRaises(DHError) as cm:
+            to_numpy(two, ["A", "S2"])
+        self.assertIn("column S2", str(cm.exception))
+
         no_nulls = t.where("!isNull(B)")
         self.assertEqual([[True], [False]], to_numpy(no_nulls, ["B"]).tolist())
         self.assertEqual([["a"], ["None"]], to_numpy(no_nulls, ["S"]).tolist())
