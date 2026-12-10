@@ -446,7 +446,7 @@ public class DataIndexer implements TrackingRowSet.Indexer {
             }
             tableToUse = coalesced.get();
         } else {
-            tableToUse = table.coalesce();
+            tableToUse = table;
         }
         final DataIndexer indexer = DataIndexer.existingOf(tableToUse.getRowSet());
         if (indexer == null) {

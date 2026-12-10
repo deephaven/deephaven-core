@@ -73,6 +73,8 @@ public class ParquetWriteDataIndexRetentionTest extends RefreshingTableTestCase 
                 ParquetTools.writeTable(table, new File(directory, "indexed.parquet").getPath(), INDEX_V);
             }
 
+            // The table is static, and getOrCreateDataIndex holds a static index for as long as its table is reachable,
+            // whatever happens to the scope that created it. The write must leave that hold in place.
             collectGarbageUntil(() -> dataIndex.get() == null);
             assertNotNull(dataIndex.get());
             assertSame(dataIndex.get(), DataIndexer.getDataIndex(table, "v"));
