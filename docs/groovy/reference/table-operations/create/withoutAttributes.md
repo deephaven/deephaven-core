@@ -2,7 +2,7 @@
 title: withoutAttributes
 ---
 
-Attributes are named metadata values on a table. Deephaven uses predefined attributes, such as [`InputTable`](/core/javadoc/io/deephaven/engine/table/Table.html#INPUT_TABLE_ATTRIBUTE) or [`AddOnly`](/core/javadoc/io/deephaven/engine/table/Table.html#ADD_ONLY_TABLE_ATTRIBUTE), as hints about how the table behaves, and you can add your own. The `withoutAttributes` method returns a table that is identical to the source table, but with the specified attributes removed. Only the metadata changes: the result shares the source table's data, and if the source is refreshing, the result receives the same updates on every cycle. To see which attributes a table has, use [`getAttributes`](../metadata/getAttributes.md).
+Attributes are a table's named metadata values. Deephaven uses predefined attributes, such as [`InputTable`](/core/javadoc/io/deephaven/engine/table/Table.html#INPUT_TABLE_ATTRIBUTE) or [`AddOnly`](/core/javadoc/io/deephaven/engine/table/Table.html#ADD_ONLY_TABLE_ATTRIBUTE), as hints about how the table behaves, and you can add your own. The `withoutAttributes` method returns a table that is identical to the source table, but with the specified attributes removed. Only the metadata changes: the result shares the source table's data, and if the source is refreshing, the result receives the same updates on every cycle. To see which attributes a table has, use [`getAttributes`](../metadata/getAttributes.md).
 
 ## Syntax
 

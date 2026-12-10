@@ -26,7 +26,7 @@ The columns to omit from the new table, as a collection of column names. The sam
 </Param>
 <Param name="columnNames" type="ColumnName...">
 
-The columns to omit from the new table, as [`ColumnName`](https://deephaven.io/core/javadoc/io/deephaven/api/ColumnName.html) objects, for example `ColumnName.of("B")`. The same rules apply as for the `String...` overload.
+The columns to omit from the new table, as [`ColumnName`](https://deephaven.io/core/javadoc/io/deephaven/api/ColumnName.html) objects - for example, `ColumnName.of("B")`. The same rules apply as for the `String...` overload.
 
 </Param>
 </ParamTable>

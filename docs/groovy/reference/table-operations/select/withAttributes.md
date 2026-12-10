@@ -2,7 +2,7 @@
 title: withAttributes
 ---
 
-Attributes are named metadata values on a table. Deephaven uses predefined attributes, such as `InputTable` or `AddOnly`, as hints about how the table behaves, and you can add your own. Every table is an [`AttributeMap`](https://deephaven.io/core/javadoc/io/deephaven/engine/table/AttributeMap.html), a map of attribute names to values.
+Attributes are a table's named metadata values. Deephaven uses predefined attributes, such as `InputTable` or `AddOnly`, as hints about how the table behaves, and you can add your own. Every table is an [`AttributeMap`](https://deephaven.io/core/javadoc/io/deephaven/engine/table/AttributeMap.html), a map of attribute names to values.
 
 The `withAttributes` method returns a table that is identical to the source table, but with the specified attributes added, replacing any attribute that already has the same name. If the source table is refreshing, the result ticks with it, receiving the same updates on every cycle. The two-argument form also removes the specified attributes. To see which attributes a table has, use [`getAttributes`](../metadata/getAttributes.md). To remove attributes, use [`withoutAttributes`](../create/withoutAttributes.md) or [`retainingAttributes`](./retainingAttributes.md).
 
