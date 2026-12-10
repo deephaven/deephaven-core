@@ -9,7 +9,7 @@ title: weighted_sum_by
 - The exception: when the weight column and a summed column are both integral, a null in a `byte`, `short`, `int`, or `char` column is not skipped and produces a wrong sum. To skip those nulls, convert the columns to `long` or `double` first with [`update`](../select/update.md), for example `update(["W = (long) W", "V = (long) V"])`.
 
 > [!CAUTION]
-> The weight column and every column being summed must be numeric (`byte`, `short`, `int`, `long`, `float`, or `double`) or `char`. A column of any other type, such as a string, `BigInteger`, or `BigDecimal` column, raises an error. Key columns can be of any type.
+> The weight column and every column being summed must be numeric (`byte`, `short`, `int`, `long`, `float`, or `double`) or `char`. A column of any other type, such as a string, `BigInteger`, or `BigDecimal` column, raises an error. Key columns can be of any type except an array type, such as `int[]`.
 
 ## Syntax
 

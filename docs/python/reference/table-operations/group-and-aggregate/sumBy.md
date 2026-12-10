@@ -7,7 +7,7 @@ title: sum_by
 `sum_by` ignores null values, and a group whose values are all null has a null sum. For a Boolean column, the sum is the number of `true` values in each group.
 
 > [!CAUTION]
-> `sum_by` supports numeric columns (`byte`, `short`, `int`, `long`, `float`, `double`, `BigInteger`, and `BigDecimal`), `char` columns, and Boolean columns. A non-key column of any other type, such as a string column, results in an error. Key columns can be of any type.
+> `sum_by` supports numeric columns (`byte`, `short`, `int`, `long`, `float`, `double`, `BigInteger`, and `BigDecimal`), `char` columns, and Boolean columns. A non-key column of any other type, such as a string column, results in an error. Key columns can be of any type except an array type, such as `int[]`.
 
 ## Syntax
 

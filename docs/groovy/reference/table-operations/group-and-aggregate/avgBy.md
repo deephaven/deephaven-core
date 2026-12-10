@@ -5,7 +5,7 @@ title: avgBy
 `avgBy` groups a table by its key columns (sometimes called grouping columns or group-by columns), which are the columns named in `groupByColumns`, and returns the average (mean) of each non-key column for each group. It ignores null values.
 
 > [!CAUTION]
-> `avgBy` supports numeric columns (`byte`, `short`, `int`, `long`, `float`, `double`, `BigInteger`, and `BigDecimal`) and `char` columns. A non-key column of any other type, such as a string column, throws an error. Key columns can be of any type.
+> `avgBy` supports numeric columns (`byte`, `short`, `int`, `long`, `float`, `double`, `BigInteger`, and `BigDecimal`) and `char` columns. A non-key column of any other type, such as a string column, throws an error. Key columns can be of any type except an array type, such as `int[]`.
 
 ## Syntax
 

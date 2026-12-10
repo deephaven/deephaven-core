@@ -13,7 +13,7 @@ The sample variance needs at least two non-null values. A group with fewer than 
 In a `float` or `double` column, a group that contains a `NaN` or infinite value produces `NaN`.
 
 > [!CAUTION]
-> `var_by` accepts non-key columns of type `byte`, `short`, `int`, `long`, `float`, `double`, `char`, `BigInteger`, and `BigDecimal`. A non-key column of any other type, such as a string, Boolean, or `Instant` column, raises an error. Key columns can be of any type.
+> `var_by` accepts non-key columns of type `byte`, `short`, `int`, `long`, `float`, `double`, `char`, `BigInteger`, and `BigDecimal`. A non-key column of any other type, such as a string, Boolean, or `Instant` column, raises an error. Key columns can be of any type except an array type, such as `int[]`.
 
 ## Syntax
 

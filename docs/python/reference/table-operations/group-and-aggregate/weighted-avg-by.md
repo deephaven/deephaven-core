@@ -9,7 +9,7 @@ title: weighted_avg_by
 - If a value or its weight in a group is NaN or infinite, that column's weighted average for the group is NaN, even when the other one in that row is null.
 
 > [!CAUTION]
-> The weight column and every column being averaged must be numeric (`byte`, `short`, `int`, `long`, `float`, or `double`) or `char`. A column of any other type, such as a string, `BigInteger`, or `BigDecimal` column, raises an error. Key columns can be of any type.
+> The weight column and every column being averaged must be numeric (`byte`, `short`, `int`, `long`, `float`, or `double`) or `char`. A column of any other type, such as a string, `BigInteger`, or `BigDecimal` column, raises an error. Key columns can be of any type except an array type, such as `int[]`.
 
 ## Syntax
 

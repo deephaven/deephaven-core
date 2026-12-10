@@ -5,7 +5,7 @@ title: absSumBy
 `absSumBy` groups a table by its key columns (sometimes called grouping columns or group-by columns), which are the columns named in `groupByColumns`, and returns the absolute sum of each non-key column for each group. The absolute sum is the sum of the absolute values in a column, not the absolute value of the column's sum. It ignores null values. If every value in a group is null, the absolute sum for that group is null. For a Boolean column, the absolute sum is the number of `true` values in each group.
 
 > [!CAUTION]
-> `absSumBy` supports numeric columns (`byte`, `short`, `int`, `long`, `float`, `double`, `BigInteger`, and `BigDecimal`), `char` columns, and Boolean columns. A non-key column of any other type, such as a string column, throws an error. Key columns can be of any type.
+> `absSumBy` supports numeric columns (`byte`, `short`, `int`, `long`, `float`, `double`, `BigInteger`, and `BigDecimal`), `char` columns, and Boolean columns. A non-key column of any other type, such as a string column, throws an error. Key columns can be of any type except an array type, such as `int[]`.
 
 ## Syntax
 
