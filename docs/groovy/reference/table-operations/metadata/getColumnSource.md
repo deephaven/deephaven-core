@@ -66,12 +66,13 @@ t1 = timeTable("PT1S").update("X = 100 + i").tail(5)
 h1 = new InstrumentedTableUpdateListenerAdapter(t1, false) {
     @Override
     public void onUpdate(TableUpdate upstream) {
+        // `source` is the table this listener listens to
         // Cast to a target type by class
-        ColumnSource<Instant> tsSource = t1.getColumnSource("Timestamp", Instant.class)
+        ColumnSource<Instant> tsSource = source.getColumnSource("Timestamp", Instant.class)
 
         // Cast using a ColumnDefinition from the table's definition
-        xDef = t1.getDefinition().getColumn("X")
-        ColumnSource<Integer> xSource = t1.getColumnSource(xDef)
+        def xDef = source.getDefinition().getColumn("X")
+        ColumnSource<Integer> xSource = source.getColumnSource(xDef)
 
         // The TableUpdate provides the row keys of the added rows
         RowSet.Iterator iter = upstream.added().iterator()
