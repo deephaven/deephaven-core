@@ -1463,6 +1463,19 @@ public class QueryTable extends BaseTable<QueryTable> {
     }
 
     private QueryTable whereInternal(final WhereFilter... filters) {
+        return whereInternal(true, filters);
+    }
+
+    /**
+     * Filters this table without checking the filter is safe to refresh; the caller has checked it.
+     */
+    QueryTable whereSkippingRefreshValidation(final WhereFilter filter) {
+        try (final SafeCloseable ignored = ExecutionContext.getContext().withUpdateGraph(getUpdateGraph()).open()) {
+            return whereInternal(false, filter);
+        }
+    }
+
+    private QueryTable whereInternal(final boolean validateSafeForRefresh, final WhereFilter... filters) {
         if (filters.length == 0) {
             return (QueryTable) prepareReturnThis();
         }
@@ -1555,6 +1568,14 @@ public class QueryTable extends BaseTable<QueryTable> {
                     }
                     if (hasConstArrayOffsetFilter) {
                         return (QueryTable) ShiftedColumnsFactory.where(this, Arrays.asList(extractedFilters));
+                    }
+
+                    // validate after the shifted-column branch: it rewrites constant array offsets into shifted
+                    // columns, which are safe, and checks the rewritten filters against this table itself
+                    if (validateSafeForRefresh && isRefreshing()) {
+                        for (final WhereFilter filter : extractedFilters) {
+                            filter.validateSafeForRefresh(this);
+                        }
                     }
 
                     return memoizeResult(MemoizedOperationKey.filter(extractedFilters), () -> {

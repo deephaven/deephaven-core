@@ -84,9 +84,12 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
             final String sortColumnName = sortColumnNames[ii] = sortSpecIn[ii].column().name();
 
             originalSortColumns[ii] = parent.getColumnSource(sortColumnName);
+            // a comparator orders the column's own values, so only a column in natural order is reinterpreted as the
+            // primitive its values order like (an Instant as a long, a Boolean as a byte)
             // noinspection unchecked
-            sortColumns[ii] =
-                    (ColumnSource<Comparable<?>>) ReinterpretUtils.maybeConvertToPrimitive(originalSortColumns[ii]);
+            sortColumns[ii] = ComparatorSortColumn.hasComparator(sortSpecIn[ii])
+                    ? originalSortColumns[ii]
+                    : (ColumnSource<Comparable<?>>) ReinterpretUtils.maybeConvertToPrimitive(originalSortColumns[ii]);
 
             final Class<?> columnType = sortColumns[ii].getType();
 
@@ -131,16 +134,20 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
         try (final SafeCloseable ignored = LivenessScopeStack.open(dataIndexOwner, false)) {
             dataIndex = optimalIndex(parent);
 
-            if (QueryTable.USE_INDIRECT_SORT_KERNELS) {
+            // A blink table's sort sorts each update's rows, which may number megaSortSize or more.
+            final boolean megaSortOnUpdate = parent.isRefreshing() && parent.isBlink();
+            if (QueryTable.USE_INDIRECT_SORT_KERNELS || megaSortOnUpdate) {
                 // Resolve (compiling on demand if necessary) the multi-column sort kernel for this sort now, while we
                 // are on a thread whose ExecutionContext has a QueryCompiler; the sort listener may otherwise be the
                 // first to need it, on an update graph thread that cannot compile. This is required even when this
                 // sort has a data index: the index accelerates the initial sort, but the listener's incremental sorts
                 // of added and modified rows do not use it. For an initially empty table (a refreshing blink table,
                 // for instance) the listener is always first. A data index on the leading sort columns sorts the rows
-                // of each of its groups by the remaining columns, with their own kernel.
+                // of each of its groups by the remaining columns, with their own kernel. A mega sort of two or more
+                // columns uses the multi-column sort kernel and a multi-column merge kernel whatever
+                // USE_INDIRECT_SORT_KERNELS is.
                 SortHelpers.prepareSortKernel(sortOrder, sortColumns, comparators, comparatorsRespectEquality,
-                        dataIndex == null ? 0 : dataIndex.keyColumnNames().size());
+                        dataIndex == null ? 0 : dataIndex.keyColumnNames().size(), megaSortOnUpdate);
             }
         } catch (final RuntimeException failure) {
             dataIndexOwner.release();
