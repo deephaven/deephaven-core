@@ -10,6 +10,7 @@ import io.deephaven.engine.liveness.SingletonLivenessManager;
 import io.deephaven.engine.table.ColumnDefinition;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableDefinition;
+import io.deephaven.engine.table.impl.indexer.DataIndexer;
 import io.deephaven.engine.testutil.TstUtils;
 import io.deephaven.engine.testutil.junit4.EngineCleanup;
 import io.deephaven.engine.util.TableTools;
@@ -138,6 +139,36 @@ public class UncoalescedTableTest {
             callerScope.release();
             assertNotLive(coalesced);
             assertFalse(uncoalesced.coalescedIfAvailable().isPresent());
+        } finally {
+            tableHolder.release();
+        }
+    }
+
+    /**
+     * Removing a data index through an uncoalesced table reuses its coalesced result without leaving it managed by the
+     * caller's scope.
+     */
+    @Test
+    public void testRemoveDataIndexDoesNotManageResult() {
+        final TestUncoalescedTable uncoalesced;
+        final Table coalesced;
+        final SingletonLivenessManager tableHolder;
+        final SingletonLivenessManager resultHolder;
+        try (final SafeCloseable ignored = LivenessScopeStack.open()) {
+            uncoalesced = new TestUncoalescedTable(true, this::refreshingResult);
+            coalesced = uncoalesced.coalesce();
+            tableHolder = new SingletonLivenessManager(uncoalesced);
+            resultHolder = new SingletonLivenessManager(coalesced);
+        }
+        try {
+            final LivenessScope callerScope = new LivenessScope();
+            try (final SafeCloseable ignored = LivenessScopeStack.open(callerScope, false)) {
+                assertFalse(DataIndexer.removeDataIndex(uncoalesced, "X"));
+            }
+
+            resultHolder.release();
+            assertNotLive(coalesced);
+            callerScope.release();
         } finally {
             tableHolder.release();
         }

@@ -11,6 +11,7 @@ import io.deephaven.benchmarking.generator.ColumnGenerator;
 import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.table.Table;
+import io.deephaven.engine.table.impl.dataindex.TableBackedDataIndex;
 import io.deephaven.engine.table.impl.indexer.DataIndexer;
 import io.deephaven.engine.table.impl.sources.InMemoryColumnSource;
 import io.deephaven.engine.table.impl.sources.NullValueColumnSource;
@@ -97,13 +98,13 @@ public class MultiColumnSortTest {
         Set<Set<String>> keyColumnPowerSet = Sets.powerSet(new HashSet<>(columnNames));
 
         if (indexType == IndexType.FULL) {
-            // Create full indexes for every possible column subset.
+            // Create full indexes for every possible column subset, leaving their tables to the sorts that use them.
             for (Set<String> keyColumnSubset : keyColumnPowerSet) {
                 if (keyColumnSubset.isEmpty() || keyColumnSubset.size() == columnNames.size()) {
                     // Won't consider the empty or full set.
                     continue;
                 }
-                DataIndexer.getOrCreateDataIndex(table, keyColumnSubset.toArray(String[]::new));
+                addIndexWithoutTable(table, keyColumnSubset.toArray(String[]::new));
             }
         } else if (indexType == IndexType.PARTIAL) {
             // Only create single-column indexes
@@ -500,4 +501,13 @@ public class MultiColumnSortTest {
         }
     }
 
+
+    /**
+     * Add a data index on {@code keyColumnNames} to {@code table} without creating the index's table, which
+     * {@link DataIndexer#getOrCreateDataIndex(Table, String...)} would create.
+     */
+    private static void addIndexWithoutTable(final Table table, final String... keyColumnNames) {
+        final QueryTable queryTable = (QueryTable) table.coalesce();
+        DataIndexer.of(queryTable.getRowSet()).addDataIndex(new TableBackedDataIndex(queryTable, keyColumnNames));
+    }
 }

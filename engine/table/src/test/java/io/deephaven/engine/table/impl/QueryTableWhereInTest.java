@@ -14,6 +14,7 @@ import io.deephaven.engine.rowset.RowSequence;
 import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.rowset.WritableRowSet;
 import io.deephaven.engine.table.*;
+import io.deephaven.engine.table.impl.dataindex.TableBackedDataIndex;
 import io.deephaven.engine.table.impl.indexer.DataIndexer;
 import io.deephaven.engine.table.impl.select.*;
 import io.deephaven.engine.table.vectors.ColumnVectors;
@@ -177,7 +178,8 @@ public class QueryTableWhereInTest {
     public void testWhereInBuildsDataIndexTableOfEmptyRefreshingSource() {
         final QueryTable setTable = testRefreshingTable(i(2, 4).toTracking(), col("X", "A", "B"));
         final QueryTable filteredTable = testRefreshingTable(i().toTracking(), col("X", new String[0]));
-        final DataIndex dataIndex = DataIndexer.getOrCreateDataIndex(filteredTable, "X");
+        final DataIndex dataIndex = new TableBackedDataIndex(filteredTable, "X");
+        DataIndexer.of(filteredTable.getRowSet()).addDataIndex(dataIndex);
         assertFalse(dataIndex.tableIsCached());
 
         final Table result = filteredTable.whereIn(setTable, "X");

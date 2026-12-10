@@ -16,6 +16,7 @@ import io.deephaven.engine.table.impl.util.WritableRowRedirection;
 import org.jetbrains.annotations.NotNull;
 
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -87,7 +88,8 @@ public abstract class QueryReplayGroupedTable extends ReplayTableBase implements
         this.replayer = Objects.requireNonNull(replayer, "replayer");
 
 
-        final BasicDataIndex dataIndex = DataIndexer.getOrCreateDataIndex(source, groupingColumns);
+        final BasicDataIndex dataIndex =
+                DataIndexer.getOrCreateTransientDataIndex(source, Arrays.asList(groupingColumns));
         final Table indexTable = dataIndex.table();
 
         ColumnSource<Instant> timeSource = source.getColumnSource(timeColumn, Instant.class);
