@@ -4,7 +4,7 @@ title: selectDistinct
 
 The `selectDistinct` method creates a new table that contains one row for each unique combination of values in a set of key columns.
 
-If the source table is [refreshing](../../../conceptual/table-types.md), the result updates with it: a new combination adds a row, and a combination's row is removed when the last source row with that combination is removed. If the source is a [blink](../../../conceptual/table-types.md#specialization-3-blink) table, rows that leave the source do not remove combinations, so the result holds every combination the source has delivered.
+If the source table is [refreshing](../../../conceptual/table-types.md), the result updates with it: a new combination adds a row, and a combination's row is removed when the last source row with that combination is removed. If the source is a [blink](../../../conceptual/table-types.md#specialization-3-blink) table, rows that leave the source do not remove combinations, so the result holds every combination from the rows the source holds when `selectDistinct` is called and from every later update.
 
 ## When to use
 
