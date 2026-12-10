@@ -258,14 +258,14 @@ public class GenerateTimsortKernels {
 
     // every primitive compares with its io.deephaven.util.compare class, so the kernels share the engine's
     // null-aware ordering (nulls first; NULL_CHAR is not the smallest char in Java order, and NaN is not comparable)
-    private static final KeyKind CHAR_KIND = comparisonsKind("Char", CHAR_CHUNKS, CharComparisons.class);
-    private static final KeyKind BYTE_KIND = comparisonsKind("Byte", BYTE_CHUNKS, ByteComparisons.class);
-    private static final KeyKind SHORT_KIND = comparisonsKind("Short", SHORT_CHUNKS, ShortComparisons.class);
-    private static final KeyKind INT_KIND = comparisonsKind("Int", INT_CHUNKS, IntComparisons.class);
-    private static final KeyKind LONG_KIND = comparisonsKind("Long", LONG_CHUNKS, LongComparisons.class);
-    private static final KeyKind FLOAT_KIND = comparisonsKind("Float", FLOAT_CHUNKS, FloatComparisons.class);
-    private static final KeyKind DOUBLE_KIND = comparisonsKind("Double", DOUBLE_CHUNKS, DoubleComparisons.class);
-    private static final KeyKind OBJECT_KIND = new KeyKind("Object", OBJECT_CHUNKS, new ObjectCompare());
+    static final KeyKind CHAR_KIND = comparisonsKind("Char", CHAR_CHUNKS, CharComparisons.class);
+    static final KeyKind BYTE_KIND = comparisonsKind("Byte", BYTE_CHUNKS, ByteComparisons.class);
+    static final KeyKind SHORT_KIND = comparisonsKind("Short", SHORT_CHUNKS, ShortComparisons.class);
+    static final KeyKind INT_KIND = comparisonsKind("Int", INT_CHUNKS, IntComparisons.class);
+    static final KeyKind LONG_KIND = comparisonsKind("Long", LONG_CHUNKS, LongComparisons.class);
+    static final KeyKind FLOAT_KIND = comparisonsKind("Float", FLOAT_CHUNKS, FloatComparisons.class);
+    static final KeyKind DOUBLE_KIND = comparisonsKind("Double", DOUBLE_CHUNKS, DoubleComparisons.class);
+    static final KeyKind OBJECT_KIND = new KeyKind("Object", OBJECT_CHUNKS, new ObjectCompare());
     private static final KeyKind COMPARATOR_KIND = new KeyKind("Comparator", OBJECT_CHUNKS, new ComparatorCompare());
 
     /** A single sorted key column. Each key column may eventually carry its own direction. */
@@ -487,6 +487,11 @@ public class GenerateTimsortKernels {
         private final ChunkFamily keyChunks;
         private final boolean hasPermute;
         private final boolean instanceKernel;
+        /**
+         * Whether the minRun insertion sort gallops for each element's place instead of stepping back one element at a
+         * time: done where comparisons are virtual calls (the Object and comparator kernels).
+         */
+        private final boolean gallopInsertion;
 
         private final TypeVariableName sortAttr;
         private final TypeVariableName permuteAttr;
@@ -502,6 +507,7 @@ public class GenerateTimsortKernels {
             // the permute kernels dispatch through instance methods so comparator state is available; the values-only
             // kernels have no comparator variant and are entirely static
             this.instanceKernel = hasPermute;
+            this.gallopInsertion = keyChunks.isObject;
 
             this.sortAttr = TypeVariableName.get(hasPermute ? "SORT_VALUES_ATTR" : "ATTR", ANY);
             this.permuteAttr = TypeVariableName.get("PERMUTE_VALUES_ATTR", ANY);
@@ -566,6 +572,9 @@ public class GenerateTimsortKernels {
             builder.addMethod(emitGallopForward());
             builder.addMethod(emitGallopBackward());
             builder.addMethod(emitInsertionSort());
+            if (gallopInsertion) {
+                builder.addMethod(emitGallopBackwardFrom());
+            }
             builder.addMethod(emitSwap());
             return builder.build();
         }
@@ -816,7 +825,7 @@ public class GenerateTimsortKernels {
 
         private MethodSpec emitTimSort() {
             final String permute = hasPermute ? "valuesToPermute, " : "";
-            return kernelMethod("timSort")
+            final MethodSpec.Builder builder = kernelMethod("timSort")
                     .addParameter(int.class, "offset")
                     .addParameter(int.class, "length")
                     .beginControlFlow("if (length <= 1)")
@@ -824,7 +833,8 @@ public class GenerateTimsortKernels {
                     .endControlFlow()
                     .addStatement("final int minRun = $T.getRunLength(length)", TIMSORT_UTILS)
                     .beginControlFlow("if (length <= minRun)")
-                    .addStatement("insertionSort(" + permute + "valuesToSort, offset, length)")
+                    .addStatement("insertionSort(" + permute + "valuesToSort, offset, length"
+                            + (gallopInsertion ? ", offset + 1" : "") + ")")
                     .addStatement("return")
                     .endControlFlow()
                     .addComment("each sort starts galloping from the initial threshold, independent of earlier sorts "
@@ -868,8 +878,20 @@ public class GenerateTimsortKernels {
                     .addStatement("context.runStarts[context.runCount] = startRun")
                     .beginControlFlow("if (foundLength < minRun)")
                     .addComment("increase the size of the run to the minimum run")
-                    .addStatement("final int actualLength = Math.min(minRun, length - (startRun - offset))")
-                    .addStatement("insertionSort(" + permute + "valuesToSort, startRun, actualLength)")
+                    .addStatement("final int actualLength = Math.min(minRun, length - (startRun - offset))");
+            if (gallopInsertion) {
+                builder.addComment(
+                        "keep the run already found, reversing a strictly descending one, and insert after it")
+                        .beginControlFlow("if (descending)")
+                        .beginControlFlow("for (int ii = 0; ii < foundLength / 2; ++ii)")
+                        .addStatement("swap(" + permute + "valuesToSort, ii + startRun, endRun - ii - 1)")
+                        .endControlFlow()
+                        .endControlFlow()
+                        .addStatement("insertionSort(" + permute + "valuesToSort, startRun, actualLength, endRun)");
+            } else {
+                builder.addStatement("insertionSort(" + permute + "valuesToSort, startRun, actualLength)");
+            }
+            return builder
                     .addStatement("context.runLengths[context.runCount] = actualLength")
                     .addStatement("startRun += actualLength")
                     .nextControlFlow("else")
@@ -1453,6 +1475,9 @@ public class GenerateTimsortKernels {
         }
 
         private MethodSpec emitInsertionSort() {
+            if (gallopInsertion) {
+                return emitGallopInsertionSort();
+            }
             final String permute = hasPermute ? "valuesToPermute, " : "";
             final MethodSpec.Builder builder = MethodSpec.methodBuilder("insertionSort")
                     .addModifiers(Modifier.PRIVATE);
@@ -1476,6 +1501,97 @@ public class GenerateTimsortKernels {
                     .addStatement("swap(" + permute + "valuesToSort, jj, jj - 1)")
                     .endControlFlow()
                     .endControlFlow()
+                    .build();
+        }
+
+        /**
+         * Emits the galloping insertionSort, which sorts [offset, offset + length) given that [offset, start) is
+         * already sorted. Each element is compared inline with its predecessor and stays when it is not less; then with
+         * the element two before it, and moves one place when it is not less than that one. Otherwise its place is
+         * found by galloping back over the rest of the sorted prefix, and the elements after that place move right, a
+         * short stretch with a loop and a long one with copyFromChunk. An element is placed after every element that
+         * equals it, so the sort stays stable.
+         */
+        private MethodSpec emitGallopInsertionSort() {
+            final MethodSpec.Builder builder = MethodSpec.methodBuilder("insertionSort")
+                    .addModifiers(Modifier.PRIVATE);
+            if (!instanceKernel) {
+                builder.addModifiers(Modifier.STATIC);
+            }
+            builder.addTypeVariables(attrVariables());
+            if (hasPermute) {
+                builder.addParameter(ParameterSpec.builder(writablePermuteChunk(), "valuesToPermute").build());
+            }
+            builder.addParameter(ParameterSpec.builder(writableKeyChunk(), "valuesToSort").build())
+                    .addParameter(int.class, "offset")
+                    .addParameter(int.class, "length")
+                    .addParameter(int.class, "start")
+                    .addStatement("final int end = offset + length")
+                    .beginControlFlow("for (int ii = start; ii < end; ++ii)")
+                    .addStatement("final $T pivot = valuesToSort.get(ii)", keyType())
+                    .beginControlFlow("if (!gt(valuesToSort.get(ii - 1), pivot))")
+                    .addStatement("continue")
+                    .endControlFlow();
+            if (hasPermute) {
+                builder.addStatement("final $T pivotPermute = valuesToPermute.get(ii)", spec.permute.elementType);
+            }
+            builder.beginControlFlow("if (ii - 1 == offset || !gt(valuesToSort.get(ii - 2), pivot))")
+                    .addComment("the pivot belongs immediately before its predecessor")
+                    .addStatement("valuesToSort.set(ii, valuesToSort.get(ii - 1))");
+            if (hasPermute) {
+                builder.addStatement("valuesToPermute.set(ii, valuesToPermute.get(ii - 1))");
+            }
+            builder.addStatement("valuesToSort.set(ii - 1, pivot)");
+            if (hasPermute) {
+                builder.addStatement("valuesToPermute.set(ii - 1, pivotPermute)");
+            }
+            builder.addStatement("continue")
+                    .endControlFlow()
+                    .addComment("continue the gallop past the two elements already compared, as gallopBackward would")
+                    .addStatement("final int maxDistance = ii - offset")
+                    .addStatement("final int insertAt = gallopBackwardFrom(valuesToSort, offset, ii, pivot, ii - 2, "
+                            + "1 < (maxDistance >> 1) ? 3 : maxDistance)")
+                    .addStatement("final int shift = ii - insertAt")
+                    .beginControlFlow("if (shift < $T.INSERTION_COPY_SHIFT)", TIMSORT_UTILS)
+                    .beginControlFlow("for (int jj = ii; jj > insertAt; --jj)")
+                    .addStatement("valuesToSort.set(jj, valuesToSort.get(jj - 1))");
+            if (hasPermute) {
+                builder.addStatement("valuesToPermute.set(jj, valuesToPermute.get(jj - 1))");
+            }
+            builder.endControlFlow()
+                    .nextControlFlow("else")
+                    .addStatement("valuesToSort.copyFromChunk(valuesToSort, insertAt, insertAt + 1, shift)");
+            if (hasPermute) {
+                builder.addStatement("valuesToPermute.copyFromChunk(valuesToPermute, insertAt, insertAt + 1, shift)");
+            }
+            builder.endControlFlow()
+                    .addStatement("valuesToSort.set(insertAt, pivot)");
+            if (hasPermute) {
+                builder.addStatement("valuesToPermute.set(insertAt, pivotPermute)");
+            }
+            return builder.endControlFlow().build();
+        }
+
+        /**
+         * Emits gallopBackwardFrom, which continues gallopBackward's search for the first element of [lo, hi) greater
+         * than searchValue after its first probes: every element at or after searchHi is greater, and distance is the
+         * next probe's distance from hi - 1.
+         */
+        private MethodSpec emitGallopBackwardFrom() {
+            return boundMethod("gallopBackwardFrom")
+                    .addParameter(ParameterSpec.builder(keyChunks.chunkOfWildcard(), "valuesToSort").build())
+                    .addParameter(int.class, "lo")
+                    .addParameter(int.class, "hi")
+                    .addParameter(keyType(), "searchValue")
+                    .addParameter(int.class, "searchHi")
+                    .addParameter(int.class, "distance")
+                    .addStatement("final int maxDistance = hi - lo")
+                    .beginControlFlow("while (distance < maxDistance && "
+                            + "doComparison(valuesToSort.get(hi - 1 - distance), searchValue) > 0)")
+                    .addStatement("searchHi = hi - 1 - distance")
+                    .addStatement("distance = distance < (maxDistance >> 1) ? (distance << 1) + 1 : maxDistance")
+                    .endControlFlow()
+                    .addStatement("return bound(valuesToSort, hi - distance, searchHi, searchValue, false)")
                     .build();
         }
 

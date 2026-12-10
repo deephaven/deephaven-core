@@ -336,6 +336,10 @@
                 "label": "Hierarchical tables",
                 "items": [
                   {
+                    "label": "Overview",
+                    "path": "conceptual/hierarchical-tables.md"
+                  },
+                  {
                     "label": "Rollup tables",
                     "path": "how-to-guides/rollup-table.md"
                   },
@@ -601,7 +605,7 @@
                     "path": "how-to-guides/custom-themes.md"
                   },
                   {
-                    "label": "Use IFrames",
+                    "label": "IFrames",
                     "path": "how-to-guides/use-iframes.md"
                   }
                 ]
@@ -850,7 +854,7 @@
                     "path": "how-to-guides/performance/track-processing-time.md"
                   },
                   {
-                    "label": "Barrage metrics",
+                    "label": "Monitor and tune Barrage performance",
                     "path": "how-to-guides/performance/barrage-performance.md"
                   },
                   {
@@ -1248,11 +1252,11 @@
                 "label": "Advanced table constructors",
                 "items": [
                   {
-                    "label": "addOnlyToBlink",
+                    "label": "AddOnlyToBlinkTableAdapter.toBlink",
                     "path": "reference/table-operations/create/addOnlyToBlink.md"
                   },
                   {
-                    "label": "blinkToAppendOnly",
+                    "label": "BlinkTableTools.blinkToAppendOnly",
                     "path": "reference/table-operations/create/blink-to-append-only.md"
                   },
                   {

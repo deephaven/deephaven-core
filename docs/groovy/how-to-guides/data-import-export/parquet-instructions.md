@@ -15,10 +15,9 @@ For example, to specify that the source is a single Parquet file, use the follow
 ```groovy test-set=1 order=taxi
 import io.deephaven.parquet.table.ParquetInstructions
 import io.deephaven.parquet.table.ParquetTools
-import io.deephaven.parquet.table.ParquetInstructions.ParquetFileLayout
 
 // create ParquetInstructions instance with single-file layout
-instructionsInstance = ParquetInstructions.builder().setFileLayout(ParquetFileLayout.SINGLE_FILE).build()
+instructionsInstance = ParquetInstructions.builder().setFileLayout(ParquetInstructions.ParquetFileLayout.SINGLE_FILE).build()
 
 // pass instructionsInstance to readTable
 taxi = ParquetTools.readTable("/data/examples/Taxi/parquet/taxi.parquet", instructionsInstance)

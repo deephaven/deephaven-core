@@ -547,8 +547,11 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
     @Override
     public Table assertBlink() {
         if (!isRefreshing()) {
+            if (isEmpty()) {
+                return this;
+            }
             throw new IllegalArgumentException(
-                    "assertBlink requires a refreshing table; a static table never removes its rows");
+                    "assertBlink requires a refreshing or empty table; a static table never removes its rows");
         }
         return withAttributes(Map.of(BLINK_TABLE_ATTRIBUTE, true));
     }
@@ -1275,19 +1278,19 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
 
     @Override
     public Table withKeys(String... columns) {
-        return withAttributes(Map.of(Table.KEY_COLUMNS_ATTRIBUTE, formatKeyColumns(columns)));
+        return withAttributes(Map.of(Table.KEY_COLUMNS_ATTRIBUTE, formatKeyColumns("withKeys", columns)));
     }
 
     @Override
     public Table withUniqueKeys(String... columns) {
         return withAttributes(Map.of(
-                Table.KEY_COLUMNS_ATTRIBUTE, formatKeyColumns(columns),
+                Table.KEY_COLUMNS_ATTRIBUTE, formatKeyColumns("withUniqueKeys", columns),
                 Table.UNIQUE_KEYS_ATTRIBUTE, true));
     }
 
-    private String formatKeyColumns(String... columns) {
+    private String formatKeyColumns(final String methodName, String... columns) {
         if (columns == null || columns.length == 0) {
-            throw new IllegalArgumentException("withKeys() must be called with at least one key column");
+            throw new IllegalArgumentException(methodName + "() must be called with at least one key column");
         }
         checkAvailableColumns(Arrays.asList(columns));
         return String.join(",", columns);
@@ -1373,7 +1376,13 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
             }
 
             if (currentSortableSet.contains(realColumn.getSourceName())) {
+                // expressions apply in order, so later expressions that read this column read sortable data
                 newSortableSet.add(sc.getName());
+                currentSortableSet.add(sc.getName());
+            } else {
+                // the column now holds the data of a column that is not sortable
+                newSortableSet.remove(sc.getName());
+                currentSortableSet.remove(sc.getName());
             }
         }
 

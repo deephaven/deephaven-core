@@ -40,13 +40,20 @@ public interface Table extends
     // Metadata
     // -----------------------------------------------------------------------------------------------------------------
 
+    /**
+     * Get the definition of this table: the name, data type, component type, and column type of each of its columns, in
+     * column order.
+     *
+     * @return The definition of this table
+     */
     @ConcurrentMethod
     TableDefinition getDefinition();
 
     /**
      * Provides column metadata in Table form.
      *
-     * @return A Table of metadata about this Table's columns.
+     * @return A Table with one row per column of this Table, with the columns Name, DataType, ColumnType, and
+     *         IsPartitioning
      */
     @ConcurrentMethod
     Table meta();
@@ -55,7 +62,7 @@ public interface Table extends
     String getDescription();
 
     /**
-     * Get the number of columns defined for this table. Equivalent to {@code getDefinition().getColumns().length}.
+     * Get the number of columns defined for this table. Equivalent to {@code getDefinition().numColumns()}.
      *
      * @return The number of columns defined for this table
      */
@@ -439,8 +446,7 @@ public interface Table extends
      * and unordered, enabling direct swaps between column names. The resulting table retains the original column
      * ordering after applying the specified renames.
      * <p>
-     * NOTE: If a new column name conflicts with an existing column name in the table, the existing column will be
-     * silently replaced.
+     * NOTE: Because every column is renamed, no existing column is dropped from the result.
      * <p>
      * {@link IllegalArgumentException} will be thrown:
      * <ul>
@@ -464,8 +470,9 @@ public interface Table extends
 
     /**
      * Produce a new table with the specified columns moved to the leftmost position. Columns can be renamed with the
-     * usual syntax, i.e. {@code "NewColumnName=OldColumnName")}. The renames are simultaneous and unordered, enabling
-     * direct swaps between column names. All other columns are left in their original order.
+     * usual syntax, i.e. {@code "NewColumnName=OldColumnName"}. The renames are simultaneous and unordered, enabling
+     * direct swaps between column names. If a new column name matches an existing column that is not itself moved, that
+     * existing column is dropped from the result. All other columns are left in their original order.
      * <p>
      * {@link IllegalArgumentException} will be thrown:
      * <ul>
@@ -482,8 +489,9 @@ public interface Table extends
 
     /**
      * Produce a new table with the specified columns moved to the rightmost position. Columns can be renamed with the
-     * usual syntax, i.e. {@code "NewColumnName=OldColumnName")}. The renames are simultaneous and unordered, enabling
-     * direct swaps between column names. All other columns are left in their original order.
+     * usual syntax, i.e. {@code "NewColumnName=OldColumnName"}. The renames are simultaneous and unordered, enabling
+     * direct swaps between column names. If a new column name matches an existing column that is not itself moved, that
+     * existing column is dropped from the result. All other columns are left in their original order.
      * <p>
      * {@link IllegalArgumentException} will be thrown:
      * <ul>
@@ -500,10 +508,11 @@ public interface Table extends
 
     /**
      * Produce a new table with the specified columns moved to the specified {@code index}. Column indices begin at 0.
-     * Columns can be renamed with the usual syntax, i.e. {@code "NewColumnName=OldColumnName")}. The renames are
-     * simultaneous and unordered, enabling direct swaps between column names. The resulting table retains the original
-     * column ordering except for the specified columns, which are inserted at the specified index, in the order of
-     * {@code columnsToMove}, after the effects of applying any renames.
+     * Columns can be renamed with the usual syntax, i.e. {@code "NewColumnName=OldColumnName"}. The renames are
+     * simultaneous and unordered, enabling direct swaps between column names. If a new column name matches an existing
+     * column that is not itself moved, that existing column is dropped from the result. The resulting table retains the
+     * original column ordering except for the specified columns, which are inserted at the specified index, in the
+     * order of {@code columnsToMove}, after the effects of applying any renames.
      * <p>
      * {@link IllegalArgumentException} will be thrown:
      * <ul>
@@ -649,11 +658,14 @@ public interface Table extends
      * </p>
      *
      * <p>
-     * A static table never removes its rows, so it cannot be a blink table.
+     * A static table never removes its rows, so it cannot be a blink table. An empty static table is accepted and
+     * returned unchanged, without the blink attribute. An empty static table never contains rows that span more than
+     * one update cycle, therefore it does not violate the blink contract as other static tables do.
      * </p>
      *
-     * @return A child table with the blink attribute set, or this table if already a blink table.
-     * @throws IllegalArgumentException if this table is not {@link #isRefreshing() refreshing}
+     * @return A child table with the blink attribute set, this table if already a blink table, or this table if it is
+     *         static and empty.
+     * @throws IllegalArgumentException if this table is neither {@link #isRefreshing() refreshing} nor empty
      */
     @ConcurrentMethod
     Table assertBlink();

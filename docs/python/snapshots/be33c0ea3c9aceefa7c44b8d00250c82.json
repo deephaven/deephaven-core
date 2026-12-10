@@ -1,0 +1,1 @@
+{"file":"reference/data-import-export/Kafka/produce.md","objects":{"source_routed":{"type":"Table","data":{"columns":[{"name":"Timestamp","type":"java.time.Instant"},{"name":"X","type":"int"},{"name":"Topic","type":"java.lang.String"}],"rows":[]}}}}

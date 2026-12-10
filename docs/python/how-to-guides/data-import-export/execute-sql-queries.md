@@ -245,10 +245,7 @@ numbers = empty_table(5).update("X = i")
 result = sql.evaluate("SELECT X, X / 2 AS Half FROM numbers")
 ```
 
-Deephaven doesn't support every SQL feature. For example, it doesn't support `OFFSET`, the remainder operator `%`, `COUNT(col)`, `CAST` to any other type (such as `DECIMAL` or `VARCHAR`), string functions and operators such as `LIKE`, or `ORDER BY` with `ASC NULLS LAST` or `DESC NULLS FIRST`. If a query uses one of these, `evaluate` raises a `DHError`.
-
-> [!WARNING]
-> Deephaven runs outer joins (`LEFT`, `RIGHT`, and `FULL`) as [inner joins](../joins-exact-relational.md) and does not raise an error, so the result drops unmatched rows.
+Deephaven doesn't support every SQL feature. For example, it doesn't support `OFFSET`, the remainder operator `%`, `COUNT(col)`, `CAST` to any other type (such as `DECIMAL` or `VARCHAR`), string functions and operators such as `LIKE`, `ORDER BY` with `ASC NULLS LAST` or `DESC NULLS FIRST`, outer joins (`LEFT`, `RIGHT`, and `FULL`), or subqueries inside an expression (such as `IN (SELECT ...)`, `EXISTS (SELECT ...)`, or a scalar subquery). If a query uses one of these, `evaluate` raises a `DHError`.
 
 ## Related documentation
 

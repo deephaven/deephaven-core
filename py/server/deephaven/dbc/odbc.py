@@ -21,7 +21,7 @@ try:
     import turbodbc.cursor
 except ImportError:
     warnings.warn(
-        message="import turbodbc failed, please install turbodbc with arrow support, the ODBC driver manager,"
+        message="import turbodbc failed, please install turbodbc with arrow support, the ODBC driver manager, "
         "and the target database driver first.",
         stacklevel=2,
     )
@@ -52,6 +52,8 @@ def read_cursor(cursor: "turbodbc.cursor.Cursor") -> Table:
     try:
         pa_table = cursor.fetchallarrow()
     except Exception as e:
-        raise DHError(e, message="failed to fetch ODBC result as a Arrow table.") from e
+        raise DHError(
+            e, message="failed to fetch ODBC result as an Arrow table."
+        ) from e
 
     return dharrow.to_table(pa_table)

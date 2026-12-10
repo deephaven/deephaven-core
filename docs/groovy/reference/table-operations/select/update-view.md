@@ -66,15 +66,15 @@ The following example shows how to create a new boolean column via regex filteri
 
 ```groovy order=iris,irisElevenChars,irisVirginica
 import static io.deephaven.csv.CsvTools.readCsv
-import io.deephaven.api.filter.FilterPattern.Mode
+import io.deephaven.api.filter.FilterPattern
 import java.util.regex.Pattern
 
 iris = readCsv(
     "https://media.githubusercontent.com/media/deephaven/examples/main/Iris/csv/iris.csv"
 )
 
-filterElevenChars = FilterPattern.of(ColumnName.of("Class"), Pattern.compile("..........."), Mode.MATCHES, false)
-filterVirginica = FilterPattern.of(ColumnName.of("Class"), Pattern.compile("virginica"), Mode.FIND, false)
+filterElevenChars = FilterPattern.of(ColumnName.of("Class"), Pattern.compile("..........."), FilterPattern.Mode.MATCHES, false)
+filterVirginica = FilterPattern.of(ColumnName.of("Class"), Pattern.compile("virginica"), FilterPattern.Mode.FIND, false)
 
 irisElevenChars = iris.updateView(List.of(Selectable.of(ColumnName.of("IsElevenChars"), filterElevenChars)))
 irisVirginica = iris.updateView(List.of(Selectable.of(ColumnName.of("IsVirginica"), filterVirginica)))
