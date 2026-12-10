@@ -28,7 +28,8 @@ import static org.junit.Assert.assertEquals;
 
 /**
  * Pins that a formula and a filter treat boxed values the same way: a query-scope variable holding a box is read as its
- * primitive, and a boxed method result is unboxed where it meets a primitive operator, throwing on a null box.
+ * primitive, a null test on a box is a reference test, and otherwise a boxed method result is unboxed where it meets a
+ * primitive operator, throwing on a null box.
  */
 @RunWith(Parameterized.class)
 public class BoxedQueryScopeVariableTest {
@@ -60,6 +61,11 @@ public class BoxedQueryScopeVariableTest {
         /** Null for negative {@code x}. */
         public static Double maybeDouble(final double x) {
             return x < 0 ? null : x;
+        }
+
+        /** Null below {@code 'b'}. */
+        public static Character maybeChar(final char c) {
+            return c < 'b' ? null : c;
         }
     }
 
@@ -102,8 +108,19 @@ public class BoxedQueryScopeVariableTest {
 
     // (a) in DH-24757
     @Test
-    public void boxEqualsNullThrowsOnNullBox() {
-        assertFormulaAndWhereThrow(withNullRow(), "maybeInt(I) == null", NullPointerException.class);
+    public void boxEqualsNullIsTrueOnNullBox() {
+        final Table source = withNullRow();
+        final List<String> mismatches = new ArrayList<>();
+        checkFormulaAndWhere(mismatches, source, "maybeInt(I) == null", false, true);
+        checkFormulaAndWhere(mismatches, source, "null == maybeInt(I)", false, true);
+        checkFormulaAndWhere(mismatches, source, "maybeInt(I) != null", true, false);
+        assertEquals("", String.join("\n", mismatches));
+    }
+
+    // isNull called directly, as the parser rewrites (a)
+    @Test
+    public void isNullOfBoxIsTrueOnNullBox() {
+        assertFormulaAndWhere(withNullRow(), "isNull(maybeInt(I))", false, true);
     }
 
     // (b) in DH-24757
@@ -128,6 +145,29 @@ public class BoxedQueryScopeVariableTest {
                 () -> formulaValues(source, "Math.max(bc, 1)"));
         check(mismatches, "where Math.max(bc, 1) == 113", List.of(0L, 1L),
                 () -> wherePositions(source, "Math.max(bc, 1) == 113"));
+        assertEquals("", String.join("\n", mismatches));
+    }
+
+    // (c) in DH-24757, for a method result
+    @Test
+    public void characterResultWidensToInt() {
+        final Table source = withNullRow();
+        final String expr = "Math.max(maybeChar('q'), 1)";
+        final List<String> mismatches = new ArrayList<>();
+        check(mismatches, "formula " + expr, List.of(113, 113), () -> formulaValues(source, expr));
+        check(mismatches, "where " + expr + " == 113", List.of(0L, 1L),
+                () -> wherePositions(source, expr + " == 113"));
+        assertEquals("", String.join("\n", mismatches));
+    }
+
+    // (e) in DH-24757
+    @Test
+    public void methodOnBoxedVariable() {
+        final Table source = withNullRow();
+        final List<String> mismatches = new ArrayList<>();
+        check(mismatches, "formula bi.toString()", List.of("1", "1"), () -> formulaValues(source, "bi.toString()"));
+        check(mismatches, "where bi.toString().equals(`1`)", List.of(0L, 1L),
+                () -> wherePositions(source, "bi.toString().equals(`1`)"));
         assertEquals("", String.join("\n", mismatches));
     }
 
@@ -195,16 +235,21 @@ public class BoxedQueryScopeVariableTest {
 
     /** {@code expr} gives {@code expected} as a formula, and {@code where(expr)} keeps the rows where it is true. */
     private static void assertFormulaAndWhere(final Table source, final String expr, final Boolean... expected) {
+        final List<String> mismatches = new ArrayList<>();
+        checkFormulaAndWhere(mismatches, source, expr, expected);
+        assertEquals("", String.join("\n", mismatches));
+    }
+
+    private static void checkFormulaAndWhere(final List<String> mismatches, final Table source, final String expr,
+            final Boolean... expected) {
         final List<Long> kept = new ArrayList<>();
         for (int i = 0; i < expected.length; i++) {
             if (expected[i]) {
                 kept.add((long) i);
             }
         }
-        final List<String> mismatches = new ArrayList<>();
         check(mismatches, "formula " + expr, Arrays.asList(expected), () -> formulaValues(source, expr));
         check(mismatches, "where " + expr, kept, () -> wherePositions(source, expr));
-        assertEquals("", String.join("\n", mismatches));
     }
 
     /** {@code expr} throws with {@code causeType} in its cause chain, both as a formula and in {@code where}. */
