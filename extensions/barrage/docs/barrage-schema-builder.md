@@ -59,8 +59,8 @@ caller re-encode a column without unwrapping run-end children, and lets the buil
 pass.
 
 The builder keeps no table and no definition. A starting point only seeds the columns, so a schema seeded from one
-table can be attached to another table of the same shape. Checks against a table belong to `checkCompatibility`,
-never to `build()`.
+table can be attached to another table of the same shape. Checks against a table belong to
+`BarrageUtil.schemaCheckCompatibility`, which takes the built schema, never to `build()`.
 
 ### Starting points
 
@@ -125,8 +125,8 @@ Schema schema = BarrageSchemaBuilder.from(table)
         .putEncoding("Status", ColumnEncoding.RUN_END_ENCODED_INT32)
         .putEncoding("Sym", ColumnEncoding.DICTIONARY_ENCODED_INT16)
         .putEncoding("Code", ColumnEncoding.of(RunEndWidth.INT32, DictWidth.INT32)) // RunEndEncoded<Dictionary<Utf8>>
-        .checkCompatibility(table)
         .build();
+BarrageUtil.schemaCheckCompatibility(schema, table);
 Table exported = table.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, schema));
 ```
 
@@ -141,10 +141,18 @@ Run-end encoding applies over any wire type the server writes, including a `Unio
 
 ### Reads
 
-`getColumnNames()`, `hasColumn(name)`, `getEncoding(name)`, and `getWireField(name)` read the builder's state.
-`getWireField` returns the unencoded field; the field `build()` emits, with the encoding applied and the dictionary
-id numbered across the schema, is `build().findField(name)`. The column reads fail for a column the builder does not
-have, as `putEncoding` does.
+`getColumnNames()` and `hasColumn(name)` describe the builder's columns while a caller edits them. Questions about a
+column's encoding or wire type are asked of a schema rather than of the builder, through static functions in
+`BarrageUtil` that take any Barrage schema, whatever built the schema:
+
+- `schemaColumnEncoding(schema, column)` returns the column's `ColumnEncoding`, or empty for an unencoded column.
+- `schemaWireField(schema, column)` returns the column's unencoded field: the wire type, children, nullability, and
+  metadata, without the run-end or top-level dictionary encoding.
+
+Both fail for a column the schema has no field for. The schema may be a built one, an uploaded table's attribute, or
+`schemaFromTable(table)`, the schema an export sends. For a table without an attribute, that last schema shows what
+auto-detection picked: `schemaColumnEncoding(schemaFromTable(table), "Sym")`. Keeping the reads on the schema gives
+one place to ask, and an answer that matches what the export sends.
 
 ### `build()`
 
@@ -155,11 +163,13 @@ over a complex wire type (a `List`, `Union`, or `Map`, for example) and an unsig
 rejected. `build()` does not
 change the builder and can be called again.
 
-### `checkCompatibility`
+### `schemaCheckCompatibility`
 
-`checkCompatibility(Table)` and `checkCompatibility(TableDefinition)` check the schema `build()` would return against
-the table the schema is for, and throw one `IllegalArgumentException` listing every problem. A schema that fits
-returns the builder, so `builder.checkCompatibility(table).build()` chains. The checks:
+`BarrageUtil.schemaCheckCompatibility(Schema, Table)` and `schemaCheckCompatibility(Schema, TableDefinition)` check a
+schema against the table the schema is for, and throw one `IllegalArgumentException` listing every problem. The check
+takes a built schema rather than a builder, so a schema from anywhere (the builder, an upload, pyarrow) is checked the
+same way. The implementation sits in `BarrageSchemaBuilder`, beside the encoding and writer rules the check applies,
+and decodes each field separately, so a repeated or malformed field is one problem among the others. The checks:
 
 - One field per table column, in any order, with the same wording the export uses
   (`BarrageUtil.describeCoverageMismatch`).
@@ -169,10 +179,13 @@ returns the builder, so `builder.checkCompatibility(table).build()` chains. The 
   or `Binary`, passes through the factory's `toString` fallback, unless the fallback is disabled. A run-end encoded
   list element is checked through the element's `values` child. A run-end encoded union branch or map key or value is
   rejected, since the union and map writers write such a child unencoded, and a union holds between 1 and 127 branches.
-- No dictionary on an array, `Vector`, or `Map` column, the columns auto-detection never dictionary encodes.
+- Each encoding applies to the column: no dictionary over a `List`, `Union`, or `Map` wire type, no unsigned
+  dictionary index, and no dictionary on an array, `Vector`, or `Map` column, the columns auto-detection never
+  dictionary encodes. `build()` already rejects the first two for a built schema; the check repeats them for a schema
+  made elsewhere.
 
 A new name on a builder seeded from a table is accepted by `putColumn` and `build()`, and reported by
-`checkCompatibility`, since the builder keeps no table to reject the name against.
+`schemaCheckCompatibility`, since the builder keeps no table to reject the name against.
 
 ### Metadata
 
@@ -189,7 +202,7 @@ keeps only `deephaven:type` and `deephaven:componentType`.
 
 ```python
 from deephaven.barrage_schema import (
-    BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder, ColumnEncoding, DictWidth, RunEndWidth)
+    BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder, ColumnEncoding, DictWidth, RunEndWidth, check_compatibility)
 import pyarrow as pa
 
 schema = (
@@ -197,9 +210,9 @@ schema = (
     .put_column("Value", pa.dense_union([pa.field("str_val", pa.string()), pa.field("double_val", pa.float64())]))
     .put_column("Attrs", pa.map_(pa.string(), pa.string()))
     .put_encoding("Sym", ColumnEncoding(dictionary=DictWidth.INT16))
-    .check_compatibility(table)
     .build()
 )
+check_compatibility(schema, table)
 exported = table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})
 ```
 
@@ -213,7 +226,10 @@ exported = table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})
   for example) is rejected.
 - `ColumnEncoding` is a frozen dataclass over the `RunEndWidth` and `DictWidth` enums, so an invalid width cannot be
   written.
-- The reads are `column_names`, `name in builder`, `get_encoding`, and `get_wire_field` (a `pa.Field`).
+- The builder's reads are `column_names` and `name in builder`. Module functions mirror the `BarrageUtil` ones and take
+  a Java `Schema` or a `pa.Schema`: `column_encoding(schema, name)`, `wire_field(schema, name)` (a `pa.Field`),
+  `check_compatibility(schema, table)`, and `export_schema(table)`, which wraps `schemaFromTable`. The module name
+  already says "schema", so the functions drop the prefix the Java names carry.
   `build()` returns the Java `Schema` for `with_attributes`; `build_pyarrow()` returns the same schema as a
   `pa.Schema`, for inspection.
 - `BARRAGE_SCHEMA_ATTRIBUTE` names the attribute, so a Python caller no longer looks the name up through jpy.
@@ -251,13 +267,14 @@ metadata as an export without an attribute, for every default column type, with 
 | --- | --- |
 | An attached schema is followed exactly; a column never given an encoding goes out unencoded | The export already turns auto-detection off for the whole table when an attribute is present, and a schema that says exactly what goes on the wire is the point of the attribute. `from(table, true)` seeds the detected encodings for a caller who wants the detected encodings. Rejected: a per-column "auto" marker that would re-detect untouched columns at each export |
 | `putColumn` removes the column's encoding | An encoding is chosen for a wire type; a kept encoding can be stale or invalid under a new wire type, and losing an encoding costs only compactness |
-| The builder keeps no table; `build()` checks nothing that needs a table | A schema seeded from one table may be attached to another. `checkCompatibility` checks against a table on request, and the export checks coverage whatever built the schema |
-| `checkCompatibility` reports every problem in one `IllegalArgumentException` | A caller fixing a schema sees every problem at once; the name follows `TableDefinition.checkCompatibility` |
+| The builder keeps no table; `build()` checks nothing that needs a table | A schema seeded from one table may be attached to another. `schemaCheckCompatibility` checks against a table on request, and the export checks coverage whatever built the schema |
+| Checks and column reads take a schema, as `BarrageUtil.schema*` functions, not a builder | A schema from the builder, an upload, pyarrow, or the export's own `schemaFromTable` is checked and read the same way, and the builder only builds. The `schema` prefix follows `schemaFromTable` and `schemaBytesFromTable` |
+| `schemaCheckCompatibility` reports every problem in one `IllegalArgumentException` | A caller fixing a schema sees every problem at once; the name follows `TableDefinition.checkCompatibility` |
 | Coverage is checked at export, not only by the builder | Schemas from `from(Schema)`, `empty()`, or hand-built code reach the export without any builder check |
 | `build()` numbers every dictionary; a seeded dictionary id is not kept | Unique ids without the caller tracking the ids auto-detection or an earlier schema used |
 | A top-level `deephaven:type` only through `putField` | The export writes each column as the column source's type, so a top-level class changes only what a receiving Deephaven reader creates, which is rare |
 | `from(Table)` and `from(TableDefinition)` both exist | `from(table, true)` needs the table to sample data; the definition form serves callers with no table yet |
-| Encodings apply to whole columns; `WireType` has no encoding on a child | One place to set an encoding (`putEncoding`) and one to read it (`getEncoding`) keeps the builder simple. A nested encoding stays possible through `putField` or a pyarrow type, and `checkCompatibility` rejects the nested encodings the writers cannot send |
+| Encodings apply to whole columns; `WireType` has no encoding on a child | One place to set an encoding (`putEncoding`) and one to read it (`schemaColumnEncoding`) keeps the API simple. A nested encoding stays possible through `putField` or a pyarrow type, and `schemaCheckCompatibility` rejects the nested encodings the writers cannot send |
 | No encoding shortcuts such as `dictionaryEncode(name)` | The `ColumnEncoding` constants cover every case; shortcuts can come later if the docs read poorly without shortcuts |
 | A separate Python module, `deephaven.barrage_schema` | `deephaven.barrage` loads client session classes at import, and `deephaven.arrow` is about pyarrow tables, not export schemas |
 
@@ -269,7 +286,7 @@ metadata as an export without an attribute, for every default column type, with 
   factory can sit beside `denseUnion` and `map` without changing the existing API.
 - **Encodings inside union branches and map children.** The union and map writers resolve each child through
   `getDefaultType`, which unwraps a run-end field, so a run-end union branch or map value is written unencoded;
-  `checkCompatibility` rejects one. A dictionary in a union branch or map value has no test. Not planned: the encodings
+  `schemaCheckCompatibility` rejects one. A dictionary in a union branch or map value has no test. Not planned: the encodings
   mainly shrink Deephaven-to-Deephaven traffic, where whole-column encodings suffice, and exports of nested encodings
   to other Arrow clients are rare.
 - **Export through the builder.** The export still builds default fields through `BarrageUtil` rather than through
@@ -290,9 +307,10 @@ In `extensions/barrage/src/test/java/io/deephaven/extensions/barrage/util/` unle
 | A run-end attribute column keeps the reader type | `BarrageSchemaBuilderTest.testRunEndEncodedAttributeColumnKeepsReaderType` |
 | `from(Schema)` round-trips wire types and encodings and strips generated metadata | `BarrageSchemaBuilderTest.testFromSchemaRoundTripsWireTypesAndEncodings`, `testFromSchemaRenumbersDictionaries`, `testFromReceivedSchemaDropsGeneratedMetadata` |
 | `putColumn` removes the encoding; `putEncoding` keeps the wire type | `BarrageSchemaBuilderTest.testPutColumnRemovesEncoding`, `testEncodingChangesKeepWireType` |
-| Reads and `removeColumn` | `BarrageSchemaBuilderTest.testGetColumnNamesIsACopyInOrder`, `testHasColumn`, `testGetEncoding`, `testGetWireFieldIsUnencoded`, `testRemoveColumn` |
+| Builder reads and `removeColumn` | `BarrageSchemaBuilderTest.testGetColumnNamesIsACopyInOrder`, `testHasColumn`, `testRemoveColumn` |
+| Schema reads, including the encodings auto-detection picked | `BarrageSchemaBuilderTest.testSchemaColumnEncoding`, `testSchemaColumnEncodingReportsAutoDetection`, `testSchemaWireFieldIsUnencoded`; Python `test_column_encoding`, `test_column_encoding_of_export_schema`, `test_wire_field` |
 | Dictionary ids are unique, including nested dictionaries | `BarrageSchemaBuilderTest.testDictionaryIdsAreUniqueAndDense`, `testNestedDictionaryIdsAreRenumbered` |
-| `checkCompatibility` reports every problem, and accepts another table of the same shape | `BarrageSchemaBuilderTest.testCheckCompatibilityReportsEveryProblem`, `testSeedFromOneTableAndCheckCompatibilityWithAnother`, `testUnwritablePairingsFailCompatibilityCheck` |
+| `schemaCheckCompatibility` reports every problem, including for a schema made without the builder, and accepts another table of the same shape | `BarrageSchemaBuilderTest.testCheckCompatibilityReportsEveryProblem`, `testCheckCompatibilityOfASchemaMadeElsewhere`, `testSeedFromOneTableAndCheckCompatibilityWithAnother`, `testUnwritablePairingsFailCompatibilityCheck` |
 | `WireType` builds the fields the docs built by hand | `WireTypeTest.testDocsUnionOfStringAndDouble`, `testDocsMapOfStringToString`, `testDocsMapOfStringToUnion` |
 | `deephaven:type` on union branches and map children only when needed | `WireTypeTest.testBranchWithDefaultClassHasNoTypeMetadata`, `testBranchWithNonDefaultClassHasTypeMetadata`, `testMapChildTypeMetadata` |
 | Unions, maps, and run-end encoding over unions and maps round-trip through the writers and readers | `BarrageSchemaBuilderRoundTripTest` |

@@ -555,6 +555,86 @@ public class BarrageUtil {
         return schemaForTable(options, table);
     }
 
+    /**
+     * Returns column {@code column}'s encoding in {@code schema}: the run-end encoding, dictionary encoding, or both
+     * that the field applies over the column's wire type. {@code schema} may be any Barrage schema, such as one from
+     * {@link BarrageSchemaBuilder#build()}, an uploaded table's {@link Table#BARRAGE_SCHEMA_ATTRIBUTE}, or
+     * {@link #schemaFromTable(Table)}, which shows the encodings auto-detection picks for a table without an attribute.
+     *
+     * @param schema the schema
+     * @param column the column name
+     * @return the encoding, or empty when the column is sent unencoded
+     * @throws IllegalArgumentException if {@code schema} has no field named {@code column}
+     */
+    public static Optional<ColumnEncoding> schemaColumnEncoding(
+            @NotNull final Schema schema,
+            @NotNull final String column) {
+        return Optional.ofNullable(encodingOf(schemaField(schema, column)));
+    }
+
+    /**
+     * Returns column {@code column}'s unencoded field in {@code schema}: the wire type, with children, nullability, and
+     * metadata, without the run-end or top-level dictionary encoding {@link #schemaColumnEncoding(Schema, String)}
+     * returns. For a run-end encoded field, the metadata merges the field's own metadata with the values child's, the
+     * child's keys winning.
+     *
+     * @param schema the schema
+     * @param column the column name
+     * @return the unencoded field
+     * @throws IllegalArgumentException if {@code schema} has no field named {@code column}
+     */
+    public static Field schemaWireField(@NotNull final Schema schema, @NotNull final String column) {
+        return decodeField(schemaField(schema, column)).logical;
+    }
+
+    /**
+     * Checks {@code schema} as the {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} of {@code table}. Same as
+     * {@link #schemaCheckCompatibility(Schema, TableDefinition) schemaCheckCompatibility(schema,
+     * table.getDefinition())}.
+     *
+     * @param schema the schema
+     * @param table the table the schema is for
+     * @throws IllegalArgumentException listing every problem found
+     */
+    public static void schemaCheckCompatibility(@NotNull final Schema schema, @NotNull final Table table) {
+        Objects.requireNonNull(table, "table");
+        schemaCheckCompatibility(schema, table.getDefinition());
+    }
+
+    /**
+     * Checks {@code schema} as the {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} of a table with {@code definition}, and
+     * reports every problem at once, so a schema can be fixed before an export fails. The checks:
+     * <ul>
+     * <li>the schema holds one field per column of {@code definition}, in any order, as the export requires;</li>
+     * <li>the server can write each column's Java type as the column's wire type;</li>
+     * <li>each encoding applies to the column's wire type and Java type: no dictionary over a list, a union, or a map,
+     * or on an array, {@code Vector}, or {@code Map} column, and no unsigned dictionary index.</li>
+     * </ul>
+     * {@code schema} may come from {@link BarrageSchemaBuilder#build()} or from anywhere else.
+     *
+     * @param schema the schema
+     * @param definition the definition of the table the schema is for
+     * @throws IllegalArgumentException listing every problem found
+     */
+    public static void schemaCheckCompatibility(
+            @NotNull final Schema schema,
+            @NotNull final TableDefinition definition) {
+        BarrageSchemaBuilder.checkCompatibility(
+                Objects.requireNonNull(schema, "schema"), Objects.requireNonNull(definition, "definition"));
+    }
+
+    private static Field schemaField(@NotNull final Schema schema, @NotNull final String column) {
+        Objects.requireNonNull(schema, "schema");
+        Objects.requireNonNull(column, "column");
+        for (final Field field : schema.getFields()) {
+            if (field.getName().equals(column)) {
+                return field;
+            }
+        }
+        throw new IllegalArgumentException("The schema has no field " + column + "; fields are "
+                + schema.getFields().stream().map(Field::getName).collect(Collectors.toList()));
+    }
+
     private static Schema schemaForTable(
             @NotNull final BarrageOptions options,
             @NotNull final Table table) {

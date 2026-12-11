@@ -15,6 +15,10 @@ from deephaven.barrage_schema import (
     ColumnEncoding,
     DictWidth,
     RunEndWidth,
+    check_compatibility,
+    column_encoding,
+    export_schema,
+    wire_field,
 )
 from tests.testbase import BaseTestCase
 
@@ -111,8 +115,8 @@ class BarrageSchemaTestCase(BaseTestCase):
         self.assertNotIn("Sym", builder)
         self.assertEqual(["Block", "Value"], builder.build_pyarrow().names)
         with self.assertRaises(DHError):
-            builder.check_compatibility(self.source)
-        builder.check_compatibility(self.source.drop_columns("Sym"))
+            check_compatibility(builder.build(), self.source)
+        check_compatibility(builder.build(), self.source.drop_columns("Sym"))
         with self.assertRaises(DHError) as cm:
             builder.remove_column("Sym")
         self.assertIn("No column Sym", str(cm.exception))
@@ -130,56 +134,74 @@ class BarrageSchemaTestCase(BaseTestCase):
         self.assertIsInstance(repr(builder), str)
         self.assertEqual(str(builder.j_builder.toString()), repr(builder))
 
-    def test_get_encoding(self):
+    def test_column_encoding(self):
         builder = (
             BarrageSchemaBuilder(self.source)
             .put_encoding("Sym", ColumnEncoding(dictionary=DictWidth.INT16))
             .put_encoding("Block", ColumnEncoding(run_end=RunEndWidth.INT32))
         )
+        schema = builder.build()
         self.assertEqual(
-            ColumnEncoding(dictionary=DictWidth.INT16), builder.get_encoding("Sym")
+            ColumnEncoding(dictionary=DictWidth.INT16), column_encoding(schema, "Sym")
         )
         self.assertEqual(
-            ColumnEncoding(run_end=RunEndWidth.INT32), builder.get_encoding("Block")
+            ColumnEncoding(run_end=RunEndWidth.INT32), column_encoding(schema, "Block")
         )
-        self.assertIsNone(builder.get_encoding("Value"))
+        self.assertIsNone(column_encoding(schema, "Value"))
         builder.clear_encoding("Sym")
-        self.assertIsNone(builder.get_encoding("Sym"))
+        self.assertIsNone(column_encoding(builder.build(), "Sym"))
 
         both = ColumnEncoding(run_end=RunEndWidth.INT64, dictionary=DictWidth.INT8)
         builder.put_encoding("Sym", both)
-        self.assertEqual(both, builder.get_encoding("Sym"))
-
-        # an encoding read from a pyarrow schema
-        imported = BarrageSchemaBuilder(
-            pa.schema([pa.field("S", pa.dictionary(pa.int32(), pa.string()))])
-        )
+        self.assertEqual(both, column_encoding(builder.build(), "Sym"))
+        # a pyarrow schema works too
+        self.assertEqual(both, column_encoding(builder.build_pyarrow(), "Sym"))
         self.assertEqual(
-            ColumnEncoding(dictionary=DictWidth.INT32), imported.get_encoding("S")
+            ColumnEncoding(dictionary=DictWidth.INT32),
+            column_encoding(
+                pa.schema([pa.field("S", pa.dictionary(pa.int32(), pa.string()))]), "S"
+            ),
         )
 
         with self.assertRaises(DHError):
-            builder.get_encoding("Nope")
+            column_encoding(schema, "Nope")
+        with self.assertRaises(TypeError):
+            column_encoding("not a schema", "Sym")
 
-    def test_get_wire_field(self):
-        builder = (
+    def test_column_encoding_of_export_schema(self):
+        # without an attached schema, the export schema holds every column, encoded as auto-detection chose
+        self.assertEqual(
+            ["Sym", "Block", "Value"], _j_field_names(export_schema(self.source))
+        )
+        # with an attached schema, the export schema follows the attachment exactly
+        attached = (
+            BarrageSchemaBuilder(self.source)
+            .put_encoding("Sym", ColumnEncoding(dictionary=DictWidth.INT32))
+            .build()
+        )
+        exported = export_schema(
+            self.source.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: attached})
+        )
+        self.assertEqual(
+            ColumnEncoding(dictionary=DictWidth.INT32), column_encoding(exported, "Sym")
+        )
+        self.assertIsNone(column_encoding(exported, "Block"))
+
+    def test_wire_field(self):
+        schema = (
             BarrageSchemaBuilder(self.source)
             .put_column("Block", pa.timestamp("ms"))
             .put_encoding("Block", ColumnEncoding(run_end=RunEndWidth.INT32))
             .put_encoding("Sym", ColumnEncoding(dictionary=DictWidth.INT32))
+            .build()
         )
-        block = builder.get_wire_field("Block")
+        block = wire_field(schema, "Block")
         self.assertEqual("Block", block.name)
         self.assertEqual(pa.timestamp("ms"), block.type)
-        self.assertEqual(pa.string(), builder.get_wire_field("Sym").type)
-
-        built = builder.build_pyarrow()
-        self.assertIsInstance(built.field("Block").type, pa.RunEndEncodedType)
-        self.assertEqual(pa.timestamp("ms"), built.field("Block").type.value_type)
-        self.assertEqual(pa.string(), built.field("Sym").type.value_type)
+        self.assertEqual(pa.string(), wire_field(schema, "Sym").type)
 
         with self.assertRaises(DHError):
-            builder.get_wire_field("Nope")
+            wire_field(schema, "Nope")
 
     def test_put_column_field_keeps_nullability_and_metadata(self):
         builder = BarrageSchemaBuilder(self.source).put_column(
@@ -191,7 +213,7 @@ class BarrageSchemaTestCase(BaseTestCase):
                 metadata={"deephaven:type": "java.lang.Integer", "note": "kept"},
             ),
         )
-        block = builder.get_wire_field("Block")
+        block = wire_field(builder.build(), "Block")
         self.assertEqual("Block", block.name)
         self.assertFalse(block.nullable)
         self.assertEqual(
@@ -203,8 +225,8 @@ class BarrageSchemaTestCase(BaseTestCase):
 
         # a bare type keeps nothing but the type
         builder.put_column("Block", pa.int32())
-        self.assertTrue(builder.get_wire_field("Block").nullable)
-        self.assertFalse(builder.get_wire_field("Block").metadata)
+        self.assertTrue(wire_field(builder.build(), "Block").nullable)
+        self.assertFalse(wire_field(builder.build(), "Block").metadata)
 
     def test_build_pyarrow_matches_build(self):
         builder = BarrageSchemaBuilder(self.source).put_encoding(
@@ -237,8 +259,8 @@ class BarrageSchemaTestCase(BaseTestCase):
             .put_column("U", union)
             .put_column("ML", pa.map_(pa.string(), pa.list_(pa.int64())))
             .put_column("MM", pa.map_(pa.string(), pa.map_(pa.string(), pa.string())))
-            .check_compatibility(source)
         )
+        check_compatibility(builder.build(), source)
         for encoding in [None, ColumnEncoding(run_end=RunEndWidth.INT32)]:
             with self.subTest(encoding=encoding):
                 if encoding is not None:
@@ -339,7 +361,7 @@ class BarrageSchemaTestCase(BaseTestCase):
         self.assertEqual(["Sym", "Block", "Value", "Missing"], builder.column_names)
         builder.build()
         with self.assertRaises(DHError) as cm:
-            builder.check_compatibility(self.source)
+            check_compatibility(builder.build(), self.source)
         self.assertIn("fields that match no column [Missing]", str(cm.exception))
 
     def test_check_compatibility_reports_every_problem(self):
@@ -347,12 +369,18 @@ class BarrageSchemaTestCase(BaseTestCase):
         builder.put_column("Block", pa.list_(pa.int32()))
         builder.put_column("Sym", pa.int32())
         with self.assertRaises(DHError) as cm:
-            builder.check_compatibility(self.source.definition)
+            check_compatibility(builder.build(), self.source.definition)
         self.assertIn("2 problems", str(cm.exception))
         self.assertIn("Column Block", str(cm.exception))
         self.assertIn("Column Sym", str(cm.exception))
+        # a pyarrow schema is checked the same way
+        with self.assertRaises(DHError) as cm:
+            check_compatibility(builder.build_pyarrow(), self.source)
+        self.assertIn("2 problems", str(cm.exception))
         with self.assertRaises(TypeError):
-            builder.check_compatibility("not a table")
+            check_compatibility(builder.build(), "not a table")
+        with self.assertRaises(TypeError):
+            check_compatibility("not a schema", self.source)
 
     def test_check_compatibility_with_another_table(self):
         schema = (
@@ -363,7 +391,7 @@ class BarrageSchemaTestCase(BaseTestCase):
         other = empty_table(10).update(
             ["Sym = `x` + i", "Block = (int) i", "Value = (Object) `v`"]
         )
-        BarrageSchemaBuilder(schema).check_compatibility(other)
+        check_compatibility(schema, other)
         exported = dharrow.to_arrow(
             other.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})
         )
@@ -422,6 +450,10 @@ class BarrageSchemaTestCase(BaseTestCase):
         )
         self.assertTrue(pa.types.is_map(exported.schema.field("M").type))
         self.assertEqual([("k1", 1)], exported.column("M").to_pylist()[1])
+
+
+def _j_field_names(j_schema) -> list[str]:
+    return [str(field.getName()) for field in j_schema.getFields().toArray()]
 
 
 if __name__ == "__main__":

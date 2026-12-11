@@ -26,12 +26,14 @@ import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 
 /**
  * Builds the Arrow {@link Schema} for {@link Table#BARRAGE_SCHEMA_ATTRIBUTE}, the attribute that tells the server how
@@ -48,8 +50,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  *         .putEncoding("Sym", ColumnEncoding.DICTIONARY_ENCODED_INT32)
  *         .putEncoding("Status", ColumnEncoding.RUN_END_ENCODED_INT32)
  *         .putEncoding("D", ColumnEncoding.RUN_END_ENCODED_INT32)
- *         .checkCompatibility(table)
  *         .build();
+ * BarrageUtil.schemaCheckCompatibility(schema, table);
  * Table exported = table.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, schema));
  * }</pre>
  *
@@ -69,14 +71,17 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <h2>What the attribute changes</h2> An attached attribute is followed exactly: the server's encoding auto-detection
  * is off for the whole table, so a column the attribute leaves unencoded is sent unencoded. The attribute must hold one
  * field per table column, in any order; the server sends the fields in table order and rejects any other attribute at
- * export. Call {@link #checkCompatibility(Table)} before {@link #build()} to check the schema against the table the
- * schema is for, and get every problem at once instead of a failed export.
+ * export. Pass the built schema to {@link BarrageUtil#schemaCheckCompatibility(Schema, Table)} to check the schema
+ * against the table the schema is for, and get every problem at once instead of a failed export.
+ * {@link BarrageUtil#schemaColumnEncoding(Schema, String)} and {@link BarrageUtil#schemaWireField(Schema, String)} read
+ * a column back from any schema, including the one {@link BarrageUtil#schemaFromTable(Table)} reports for a table
+ * without an attribute.
  *
  * <h2>Supported encodings</h2> Run-end encoding applies to every wire type, including a list, a union, and a map.
  * Dictionary encoding applies to scalar wire types only: not to a list, a union, or a map, and not to an array,
  * {@code Vector}, or {@code Map} column. {@link #build()} rejects a dictionary over a list, a union, or a map;
- * {@link #checkCompatibility(TableDefinition)} also rejects a dictionary on an array, {@code Vector}, or {@code Map}
- * column.
+ * {@link BarrageUtil#schemaCheckCompatibility(Schema, TableDefinition)} also rejects a dictionary on an array,
+ * {@code Vector}, or {@code Map} column.
  *
  * <h2>Metadata</h2> {@link #build()} adds only the metadata that changes what the server writes: {@code deephaven:type}
  * on a union branch, map key, or map value whose Java class differs from the Arrow type's default. The export adds the
@@ -359,75 +364,43 @@ public final class BarrageSchemaBuilder {
         return columns.containsKey(Objects.requireNonNull(name, "name"));
     }
 
-    /**
-     * Returns column {@code name}'s encoding, as set by the starting point,
-     * {@link #putEncoding(String, ColumnEncoding)}, or {@link #putField(Field)}.
-     *
-     * @param name the column name
-     * @return the encoding, or empty when the column is not encoded
-     * @throws IllegalArgumentException if the builder has no column {@code name}
-     */
-    public Optional<ColumnEncoding> getEncoding(@NotNull final String name) {
-        return Optional.ofNullable(existingColumn(name).encoding);
-    }
-
-    /**
-     * Returns column {@code name}'s unencoded field: the wire type, with children, nullability, and metadata, as set by
-     * the starting point, {@code putColumn}, or {@link #putField(Field)}. The field carries no run-end or top-level
-     * dictionary encoding; {@link #getEncoding(String)} returns that. For the field {@link #build()} emits, with the
-     * encoding applied and dictionary ids numbered across the schema, use {@code build().findField(name)}.
-     *
-     * @param name the column name
-     * @return the unencoded field
-     * @throws IllegalArgumentException if the builder has no column {@code name}
-     */
-    public Field getWireField(@NotNull final String name) {
-        return existingColumn(name).logical;
-    }
-
     // endregion reads
 
     // region output
 
     /**
-     * Checks the schema {@link #build()} would return against {@code table}'s definition. Same as
-     * {@link #checkCompatibility(TableDefinition) checkCompatibility(table.getDefinition())}.
+     * The implementation of {@link BarrageUtil#schemaCheckCompatibility(Schema, TableDefinition)}, beside the encoding
+     * and writer rules the checks apply. Each field is decoded separately, so a repeated or malformed field is one
+     * problem among the others rather than the end of the check.
      *
-     * @param table the table the schema is for
-     * @return this builder
-     * @throws IllegalArgumentException listing every problem found
-     */
-    public BarrageSchemaBuilder checkCompatibility(@NotNull final Table table) {
-        Objects.requireNonNull(table, "table");
-        return checkCompatibility(table.getDefinition());
-    }
-
-    /**
-     * Checks the schema {@link #build()} would return against {@code definition}, the definition of the table the
-     * schema is for, and reports every problem at once. The checks:
-     * <ul>
-     * <li>the schema holds one field per column of {@code definition}, in any order, as the export requires;</li>
-     * <li>the server can write each column's Java type as the column's wire type;</li>
-     * <li>no array, {@code Vector}, or {@code Map} column is dictionary encoded;</li>
-     * <li>the checks {@link #build()} makes, which need no definition.</li>
-     * </ul>
-     * The builder does not change, and need not have been started from {@code definition}.
-     *
+     * @param schema the schema
      * @param definition the definition of the table the schema is for
-     * @return this builder
      * @throws IllegalArgumentException listing every problem found
      */
-    public BarrageSchemaBuilder checkCompatibility(@NotNull final TableDefinition definition) {
-        Objects.requireNonNull(definition, "definition");
+    static void checkCompatibility(@NotNull final Schema schema, @NotNull final TableDefinition definition) {
         final List<String> problems = new ArrayList<>();
-        final String mismatch =
-                BarrageUtil.describeCoverageMismatch(List.copyOf(columns.keySet()), definition.getColumnNames());
+        final String mismatch = BarrageUtil.describeCoverageMismatch(
+                schema.getFields().stream().map(Field::getName).collect(Collectors.toList()),
+                definition.getColumnNames());
         if (mismatch != null) {
             problems.add("the schema must hold one field per table column: " + mismatch);
         }
-        for (final Map.Entry<String, Column> entry : columns.entrySet()) {
-            final String name = entry.getKey();
-            final Column column = entry.getValue();
+        final Set<String> seen = new HashSet<>();
+        for (final Field field : schema.getFields()) {
+            final String name = field.getName();
+            if (!seen.add(name)) {
+                // the coverage problem above names the repeated field
+                continue;
+            }
+            final Column[] decoded = new Column[1];
+            collectProblem(problems, name, () -> {
+                final BarrageUtil.DecodedField decodedField = decode(field);
+                decoded[0] = new Column(decodedField.logical, decodedField.encoding);
+            });
+            final Column column = decoded[0];
+            if (column == null) {
+                continue;
+            }
             collectProblem(problems, name, () -> checkEncoding(name, column));
             collectProblem(problems, name, () -> renumberNestedDictionaries(name, column.logical, new AtomicInteger()));
             final ColumnDefinition<?> columnDefinition = definition.getColumn(name);
@@ -445,7 +418,6 @@ public final class BarrageSchemaBuilder {
                     + (problems.size() == 1 ? " problem" : " problems") + "; table columns are "
                     + definition.getColumnNames() + "):\n  - " + String.join("\n  - ", problems));
         }
-        return this;
     }
 
     /**
@@ -453,8 +425,9 @@ public final class BarrageSchemaBuilder {
      * numbered from 0. The builder can keep being used after {@code build()}.
      * <p>
      * {@code build()} checks only what needs no table: that no dictionary is put over a list, a union, or a map, and
-     * that no dictionary index is unsigned. Call {@link #checkCompatibility(Table)} first to check the schema against
-     * the table the schema is for.
+     * that no dictionary index is unsigned. Pass the schema to
+     * {@link BarrageUtil#schemaCheckCompatibility(Schema, Table)} to check the schema against the table the schema is
+     * for.
      *
      * @return the schema, ready for {@code withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, schema))}
      * @throws IllegalArgumentException if a dictionary encoding does not apply to a column's wire type, or a nested

@@ -39,6 +39,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
@@ -160,7 +161,7 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
                 BarrageSubscriptionOptions.builder().columnsAsList(true).build());
         for (final Table table : List.of(allTypes, data)) {
             final Table attached = table.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE,
-                    BarrageSchemaBuilder.from(table, true).checkCompatibility(table).build()));
+                    checkBuilt(BarrageSchemaBuilder.from(table, true), table)));
             for (final BarrageOptions options : optionsList) {
                 final Schema expected = BarrageUtil.schemaFromTable(options, table);
                 final Schema actual = BarrageUtil.schemaFromTable(options, attached);
@@ -413,7 +414,7 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
         // a removed column put again goes at the end, with no encoding
         builder.putColumn("S", ArrowType.Utf8.INSTANCE);
         assertThat(builder.getColumnNames()).endsWith("O", "S");
-        assertThat(builder.getEncoding("S")).isEmpty();
+        assertThat(BarrageUtil.schemaColumnEncoding(builder.build(), "S")).isEmpty();
 
         assertThatThrownBy(() -> builder.removeColumn("M"))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -425,10 +426,10 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
         final Table table = emptyTable(1).update("I = (int) ii", "S = `s`");
         final BarrageSchemaBuilder builder = BarrageSchemaBuilder.from(table)
                 .putColumn("Extra", ArrowType.Utf8.INSTANCE);
-        assertThatThrownBy(() -> builder.checkCompatibility(table))
+        assertThatThrownBy(() -> checkBuilt(builder, table))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Extra");
-        builder.removeColumn("Extra").checkCompatibility(table);
+        checkBuilt(builder.removeColumn("Extra"), table);
     }
 
     @Test
@@ -445,7 +446,7 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
         assertThat(builder.getColumnNames()).endsWith("Nope", "Nope2");
         assertThat(builder.build().getFields()).hasSize(DEFINITION.numColumns() + 2);
 
-        assertThatThrownBy(() -> builder.checkCompatibility(DEFINITION))
+        assertThatThrownBy(() -> checkBuilt(builder, DEFINITION))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("fields that match no column [Nope, Nope2]")
                 .hasMessageContaining("table columns are [I, S, T");
@@ -462,11 +463,11 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
                 .collect(Collectors.toList()));
         final BarrageSchemaBuilder reseeded = BarrageSchemaBuilder.from(schema);
         // L's default Int64 wire type has no writer for a String column
-        assertThatThrownBy(() -> reseeded.checkCompatibility(sameShape))
+        assertThatThrownBy(() -> checkBuilt(reseeded, sameShape))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("1 problem")
                 .hasMessageContaining("Column L");
-        reseeded.putColumn("L", ArrowType.Utf8.INSTANCE).checkCompatibility(sameShape);
+        checkBuilt(reseeded.putColumn("L", ArrowType.Utf8.INSTANCE), sameShape);
         assertThat(encodings(reseeded.build())).containsOnlyKeys("S");
     }
 
@@ -483,7 +484,7 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
                 ColumnDefinition.ofString("S"),
                 ColumnDefinition.of("A", Type.intType().arrayType()),
                 ColumnDefinition.ofLong("Missing"));
-        assertThatThrownBy(() -> builder.checkCompatibility(definition))
+        assertThatThrownBy(() -> checkBuilt(builder, definition))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("3 problems")
                 .hasMessageContaining("no field for columns [Missing]")
@@ -491,13 +492,39 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
                 .hasMessageContaining("Column S: the server cannot write")
                 .hasMessageContaining("Column I: the server cannot write");
 
-        // a dictionary over the array column's list wire type is reported once, by the build-level check
-        final BarrageSchemaBuilder dictionaryOnArray = BarrageSchemaBuilder.from(definition)
-                .putEncoding("A", ColumnEncoding.DICTIONARY_ENCODED_INT32);
-        assertThatThrownBy(() -> dictionaryOnArray.checkCompatibility(definition))
+        // a dictionary over the array column's list wire type, in a schema made without the builder (build() rejects
+        // the encoding), is reported once
+        final Schema dictionaryOnArray = new Schema(BarrageSchemaBuilder.from(definition).build().getFields().stream()
+                .map(field -> field.getName().equals("A")
+                        ? BarrageUtil.applyEncoding(field, ColumnEncoding.DICTIONARY_ENCODED_INT32, new AtomicInteger())
+                        : field)
+                .collect(Collectors.toList()));
+        assertThatThrownBy(() -> BarrageUtil.schemaCheckCompatibility(dictionaryOnArray, definition))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("1 problem")
                 .hasMessageContaining("Column A: dictionary encoding does not apply to a List wire type");
+    }
+
+    @Test
+    public void testCheckCompatibilityOfASchemaMadeElsewhere() {
+        // a repeated field and a malformed run-end field, which the builder cannot produce, are problems in the same
+        // report as the others
+        final Field s = new Field("S", FieldType.nullable(ArrowType.Utf8.INSTANCE), null);
+        final Field badRunEnd = new Field("L", FieldType.nullable(ArrowType.RunEndEncoded.INSTANCE), List.of(
+                new Field("run_ends", FieldType.notNullable(new ArrowType.Int(32, true)), null)));
+        final Field intAsString = new Field("I", FieldType.nullable(ArrowType.Utf8.INSTANCE), null);
+        final TableDefinition definition = TableDefinition.of(
+                ColumnDefinition.ofString("S"), ColumnDefinition.ofLong("L"), ColumnDefinition.ofInt("I"));
+        assertThatThrownBy(() -> BarrageUtil.schemaCheckCompatibility(
+                new Schema(List.of(s, s, badRunEnd, intAsString)), definition))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("3 problems")
+                .hasMessageContaining("fields named more than once [S]")
+                .hasMessageContaining("must have two children")
+                .hasMessageContaining("Column I");
+        // the same check accepts a table in place of the definition
+        BarrageUtil.schemaCheckCompatibility(BarrageUtil.schemaFromTable(emptyTable(1).update("I = (int) ii")),
+                emptyTable(1).update("I = (int) ii"));
     }
 
     @Test
@@ -544,68 +571,74 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
     }
 
     @Test
-    public void testGetEncoding() {
+    public void testSchemaColumnEncoding() {
         final BarrageSchemaBuilder builder = BarrageSchemaBuilder.from(DEFINITION)
                 .putEncoding("S", ColumnEncoding.DICTIONARY_ENCODED_INT16)
-                .putEncoding("L", ColumnEncoding.RUN_END_ENCODED_INT32);
-        assertThat(builder.getEncoding("S")).contains(ColumnEncoding.DICTIONARY_ENCODED_INT16);
-        assertThat(builder.getEncoding("L")).contains(ColumnEncoding.RUN_END_ENCODED_INT32);
-        assertThat(builder.getEncoding("I")).isEmpty();
+                .putEncoding("L", ColumnEncoding.RUN_END_ENCODED_INT32)
+                .putEncoding("T", ColumnEncoding.of(RunEndWidth.INT16, DictWidth.INT32));
+        final Schema built = builder.build();
+        assertThat(BarrageUtil.schemaColumnEncoding(built, "S")).contains(ColumnEncoding.DICTIONARY_ENCODED_INT16);
+        assertThat(BarrageUtil.schemaColumnEncoding(built, "L")).contains(ColumnEncoding.RUN_END_ENCODED_INT32);
+        assertThat(BarrageUtil.schemaColumnEncoding(built, "T"))
+                .contains(ColumnEncoding.of(RunEndWidth.INT16, DictWidth.INT32));
+        assertThat(BarrageUtil.schemaColumnEncoding(built, "I")).isEmpty();
 
-        builder.clearEncoding("S");
-        assertThat(builder.getEncoding("S")).isEmpty();
-        builder.putColumn("L", MILLIS);
-        assertThat(builder.getEncoding("L")).isEmpty();
+        builder.clearEncoding("S").putColumn("L", MILLIS);
+        assertThat(BarrageUtil.schemaColumnEncoding(builder.build(), "S")).isEmpty();
+        assertThat(BarrageUtil.schemaColumnEncoding(builder.build(), "L")).isEmpty();
 
-        // an encoding read from a schema
-        final Schema encoded = BarrageSchemaBuilder.empty()
-                .putColumn("S", ArrowType.Utf8.INSTANCE)
-                .putEncoding("S", ColumnEncoding.DICTIONARY_ENCODED_INT32)
-                .build();
-        assertThat(BarrageSchemaBuilder.from(encoded).getEncoding("S"))
-                .contains(ColumnEncoding.DICTIONARY_ENCODED_INT32);
-
-        assertThatThrownBy(() -> builder.getEncoding("Nope"))
+        assertThatThrownBy(() -> BarrageUtil.schemaColumnEncoding(built, "Nope"))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("No column Nope");
+                .hasMessageContaining("no field Nope");
     }
 
     @Test
-    public void testGetWireFieldIsUnencoded() {
-        final BarrageSchemaBuilder builder = BarrageSchemaBuilder.from(DEFINITION)
+    public void testSchemaColumnEncodingReportsAutoDetection() {
+        // the export's schema for a table without an attribute carries the encodings auto-detection picked
+        final Table table = emptyTable(5_000).update("Rep = (int) (ii / 500)", "Val = ii");
+        final Schema exported = BarrageUtil.schemaFromTable(table);
+        for (final String column : List.of("Rep", "Val")) {
+            assertThat(BarrageUtil.schemaColumnEncoding(exported, column))
+                    .isEqualTo(Optional.ofNullable(BarrageUtil.inferEncodings(table).get(column)));
+        }
+        assertThat(BarrageUtil.schemaColumnEncoding(exported, "Val")).isEmpty();
+        if (BarrageUtil.REE_AUTO_DETECT_ENABLED && BarrageUtil.REE_SAMPLING_ENABLED) {
+            assertThat(BarrageUtil.schemaColumnEncoding(exported, "Rep").map(ColumnEncoding::isRunEndEncoded))
+                    .contains(true);
+        }
+    }
+
+    @Test
+    public void testSchemaWireFieldIsUnencoded() {
+        final Schema built = BarrageSchemaBuilder.from(DEFINITION)
                 .putColumn("L", MILLIS)
                 .putEncoding("L", ColumnEncoding.RUN_END_ENCODED_INT32)
-                .putEncoding("S", ColumnEncoding.DICTIONARY_ENCODED_INT32);
+                .putEncoding("S", ColumnEncoding.DICTIONARY_ENCODED_INT32)
+                .build();
 
-        final Field wireL = builder.getWireField("L");
+        final Field wireL = BarrageUtil.schemaWireField(built, "L");
         assertThat(wireL.getName()).isEqualTo("L");
         assertThat(wireL.getType()).isEqualTo(MILLIS);
         assertThat(wireL.getDictionary()).isNull();
+        assertThat(built.findField("L").getType()).isEqualTo(ArrowType.RunEndEncoded.INSTANCE);
 
-        final Field wireS = builder.getWireField("S");
+        final Field wireS = BarrageUtil.schemaWireField(built, "S");
         assertThat(wireS.getType()).isEqualTo(ArrowType.Utf8.INSTANCE);
         assertThat(wireS.getDictionary()).isNull();
-
-        // a column read from a schema keeps the field's deephaven:type metadata
-        final Schema received = BarrageUtil.schemaFromTable(emptyTable(1).update("I = (int) ii"));
-        assertThat(BarrageSchemaBuilder.from(received).getWireField("I").getMetadata())
-                .containsEntry(DH_TYPE, "int");
-
-        // build applies the encoding to the same wire type
-        final Schema built = builder.build();
-        assertThat(built.findField("L").getType()).isEqualTo(ArrowType.RunEndEncoded.INSTANCE);
-        assertThat(built.findField("L").getChildren().get(1).getType()).isEqualTo(wireL.getType());
         assertThat(built.findField("S").getDictionary()).isNotNull();
-        assertThat(built.findField("S").getType()).isEqualTo(wireS.getType());
 
         // a complex wire type keeps its children
-        final Field wireA = builder.getWireField("A");
+        final Field wireA = BarrageUtil.schemaWireField(built, "A");
         assertThat(wireA.getType()).isInstanceOf(ArrowType.List.class);
         assertThat(wireA.getChildren()).hasSize(1);
 
-        assertThatThrownBy(() -> builder.getWireField("Nope"))
+        // a field of an export's schema keeps the export's deephaven:type metadata
+        final Schema exported = BarrageUtil.schemaFromTable(emptyTable(1).update("I = (int) ii"));
+        assertThat(BarrageUtil.schemaWireField(exported, "I").getMetadata()).containsEntry(DH_TYPE, "int");
+
+        assertThatThrownBy(() -> BarrageUtil.schemaWireField(built, "Nope"))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("No column Nope");
+                .hasMessageContaining("no field Nope");
     }
 
     // endregion reads
@@ -691,12 +724,12 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
                 .build())
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Column A");
-        // a Map column is sent as strings by default; build() needs no table, so only checkCompatibility sees the Map
-        // type
+        // a Map column is sent as strings by default; build() needs no table, so only schemaCheckCompatibility sees the
+        // Map type
         final BarrageSchemaBuilder map = BarrageSchemaBuilder.from(DEFINITION)
                 .putEncoding("M", ColumnEncoding.DICTIONARY_ENCODED_INT32);
         map.build();
-        assertThatThrownBy(() -> map.checkCompatibility(DEFINITION))
+        assertThatThrownBy(() -> checkBuilt(map, DEFINITION))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("1 problem")
                 .hasMessageContaining("Column M: dictionary encoding does not apply to a Map column");
@@ -717,47 +750,40 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
     public void testUnwritablePairingsFailCompatibilityCheck() {
         // a double column cannot be written as a map
         final TableDefinition doubles = TableDefinition.of(ColumnDefinition.ofDouble("X"));
-        assertThatThrownBy(() -> BarrageSchemaBuilder.from(doubles)
-                .putColumn("X", WireType.map(String.class, String.class))
-                .checkCompatibility(doubles))
+        assertThatThrownBy(() -> checkBuilt(BarrageSchemaBuilder.from(doubles)
+                .putColumn("X", WireType.map(String.class, String.class)), doubles))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Column X")
                 .hasMessageContaining("a map needs a java.util.Map column");
         // a primitive column has no toString fallback to Utf8
-        assertThatThrownBy(() -> BarrageSchemaBuilder.from(DEFINITION)
-                .putColumn("I", ArrowType.Utf8.INSTANCE)
-                .checkCompatibility(DEFINITION))
+        assertThatThrownBy(() -> checkBuilt(BarrageSchemaBuilder.from(DEFINITION)
+                .putColumn("I", ArrowType.Utf8.INSTANCE), DEFINITION))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Column I");
         // a String column cannot be written as an integer
-        assertThatThrownBy(() -> BarrageSchemaBuilder.from(DEFINITION)
-                .putColumn("S", new ArrowType.Int(32, true))
-                .checkCompatibility(DEFINITION))
+        assertThatThrownBy(() -> checkBuilt(BarrageSchemaBuilder.from(DEFINITION)
+                .putColumn("S", new ArrowType.Int(32, true)), DEFINITION))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Column S");
         // a union needs an Object column
-        assertThatThrownBy(() -> BarrageSchemaBuilder.from(DEFINITION)
-                .putColumn("I", WireType.denseUnion(String.class, Double.class))
-                .checkCompatibility(DEFINITION))
+        assertThatThrownBy(() -> checkBuilt(BarrageSchemaBuilder.from(DEFINITION)
+                .putColumn("I", WireType.denseUnion(String.class, Double.class)), DEFINITION))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("a union needs an Object column");
         // a list needs an array or vector column
-        assertThatThrownBy(() -> BarrageSchemaBuilder.from(DEFINITION)
-                .putColumn("S", WireType.of(int[].class))
-                .checkCompatibility(DEFINITION))
+        assertThatThrownBy(() -> checkBuilt(BarrageSchemaBuilder.from(DEFINITION)
+                .putColumn("S", WireType.of(int[].class)), DEFINITION))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("a list needs an array or Vector column");
         // a registered pair whose writer still rejects the field: a Duration fills no YEAR_MONTH interval
         final TableDefinition durations = TableDefinition.of(ColumnDefinition.fromGenericType("D", Duration.class));
-        assertThatThrownBy(() -> BarrageSchemaBuilder.from(durations)
-                .putColumn("D", new ArrowType.Interval(IntervalUnit.YEAR_MONTH))
-                .checkCompatibility(durations))
+        assertThatThrownBy(() -> checkBuilt(BarrageSchemaBuilder.from(durations)
+                .putColumn("D", new ArrowType.Interval(IntervalUnit.YEAR_MONTH)), durations))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Column D")
                 .hasMessageContaining("YEAR_MONTH");
-        BarrageSchemaBuilder.from(durations)
-                .putColumn("D", new ArrowType.Interval(IntervalUnit.DAY_TIME))
-                .checkCompatibility(durations);
+        checkBuilt(BarrageSchemaBuilder.from(durations)
+                .putColumn("D", new ArrowType.Interval(IntervalUnit.DAY_TIME)), durations);
     }
 
     @Test
@@ -768,10 +794,9 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
         final Field entries = new Field("entries", FieldType.notNullable(ArrowType.Struct.INSTANCE),
                 List.of(key, value));
         final Field map = new Field("M", FieldType.nullable(new ArrowType.Map(false)), List.of(entries));
-        assertThatThrownBy(() -> BarrageSchemaBuilder.from(DEFINITION)
+        assertThatThrownBy(() -> checkBuilt(BarrageSchemaBuilder.from(DEFINITION)
                 .putField(map)
-                .putColumn("S", new ArrowType.Int(32, true))
-                .checkCompatibility(DEFINITION))
+                .putColumn("S", new ArrowType.Int(32, true)), DEFINITION))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("2 problems")
                 .hasMessageContaining("Column M: the server has no Java type for LargeUtf8 (value)")
@@ -785,13 +810,11 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
         // component type
         final TableDefinition numbers = TableDefinition.of(
                 ColumnDefinition.fromGenericType("A", Number[].class, Integer.class));
-        BarrageSchemaBuilder.empty()
-                .putColumn("A", WireType.of(int[].class))
-                .checkCompatibility(numbers);
+        checkBuilt(BarrageSchemaBuilder.empty()
+                .putColumn("A", WireType.of(int[].class)), numbers);
         // an element Arrow type the component type has no writer for still fails
-        assertThatThrownBy(() -> BarrageSchemaBuilder.empty()
-                .putColumn("A", WireType.of(Instant[].class))
-                .checkCompatibility(numbers))
+        assertThatThrownBy(() -> checkBuilt(BarrageSchemaBuilder.empty()
+                .putColumn("A", WireType.of(Instant[].class)), numbers))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Column A");
     }
@@ -803,12 +826,12 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
                 ColumnEncoding.RUN_END_ENCODED_INT32, new AtomicInteger());
         final Field list = new Field("SA", FieldType.nullable(new ArrowType.List()), List.of(element));
         final TableDefinition strings = TableDefinition.of(ColumnDefinition.fromGenericType("SA", String[].class));
-        final Schema built = BarrageSchemaBuilder.from(strings).putField(list).checkCompatibility(strings).build();
+        final Schema built = checkBuilt(BarrageSchemaBuilder.from(strings).putField(list), strings);
         assertThat(built.findField("SA").getChildren().get(0).getType()).isEqualTo(ArrowType.RunEndEncoded.INSTANCE);
 
         // the values child still has to fit the element type
         final TableDefinition ints = TableDefinition.of(ColumnDefinition.fromGenericType("SA", int[].class));
-        assertThatThrownBy(() -> BarrageSchemaBuilder.from(ints).putField(list).checkCompatibility(ints))
+        assertThatThrownBy(() -> checkBuilt(BarrageSchemaBuilder.from(ints).putField(list), ints))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Column SA");
     }
@@ -820,7 +843,7 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
         final Field union = new Field("O", FieldType.nullable(new ArrowType.Union(UnionMode.Dense, new int[] {0, 1})),
                 List.of(reeString, new Field("d", FieldType.nullable(
                         new ArrowType.FloatingPoint(FloatingPointPrecision.DOUBLE)), null)));
-        assertThatThrownBy(() -> BarrageSchemaBuilder.from(DEFINITION).putField(union).checkCompatibility(DEFINITION))
+        assertThatThrownBy(() -> checkBuilt(BarrageSchemaBuilder.from(DEFINITION).putField(union), DEFINITION))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Column O: run-end encoding does not apply to a union branch");
 
@@ -829,7 +852,7 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
         final Field entries = new Field("entries", FieldType.notNullable(ArrowType.Struct.INSTANCE), List.of(
                 new Field("key", FieldType.notNullable(ArrowType.Utf8.INSTANCE), null), reeValue));
         final Field map = new Field("M", FieldType.nullable(new ArrowType.Map(false)), List.of(entries));
-        assertThatThrownBy(() -> BarrageSchemaBuilder.from(DEFINITION).putField(map).checkCompatibility(DEFINITION))
+        assertThatThrownBy(() -> checkBuilt(BarrageSchemaBuilder.from(DEFINITION).putField(map), DEFINITION))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Column M: run-end encoding does not apply to a union branch or a map key or "
                         + "value (value)");
@@ -851,11 +874,10 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
                 ColumnDefinition.fromGenericType("M", Map.class),
                 ColumnDefinition.of("A", Type.intType().arrayType()),
                 ColumnDefinition.fromGenericType("SA", String[].class));
-        assertThatThrownBy(() -> BarrageSchemaBuilder.from(definition)
+        assertThatThrownBy(() -> checkBuilt(BarrageSchemaBuilder.from(definition)
                 .putField(keyOnly)
                 .putField(noElement)
-                .putField(noValues)
-                .checkCompatibility(definition))
+                .putField(noValues), definition))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("3 problems")
                 .hasMessageContaining("a map needs one entries struct holding exactly a key and a value")
@@ -878,11 +900,10 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
                 ColumnDefinition.fromGenericType("O", Object.class),
                 ColumnDefinition.fromGenericType("SA", String[].class),
                 ColumnDefinition.ofInt("I"));
-        assertThatThrownBy(() -> BarrageSchemaBuilder.from(definition)
+        assertThatThrownBy(() -> checkBuilt(BarrageSchemaBuilder.from(definition)
                 .putField(union)
                 .putField(badRunEnds)
-                .putColumn("I", ArrowType.Utf8.INSTANCE)
-                .checkCompatibility(definition))
+                .putColumn("I", ArrowType.Utf8.INSTANCE), definition))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("3 problems")
                 .hasMessageContaining("Column O: the schema could not be checked")
@@ -910,7 +931,7 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
                 List.of(new Field("s", FieldType.nullable(ArrowType.Utf8.INSTANCE), null),
                         new Field("d", FieldType.nullable(
                                 new ArrowType.FloatingPoint(FloatingPointPrecision.DOUBLE)), null)));
-        assertThatThrownBy(() -> BarrageSchemaBuilder.from(DEFINITION).putField(union).checkCompatibility(DEFINITION))
+        assertThatThrownBy(() -> checkBuilt(BarrageSchemaBuilder.from(DEFINITION).putField(union), DEFINITION))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("a union needs one type id per branch, but has 1 type ids for 2 branches");
         // both branches would send type id 0, and a reader would read every row as the last branch
@@ -919,13 +940,12 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
         assertUnionTypeIdsRejected(new int[] {0, 128}, "[0, 128]");
         assertUnionTypeIdsRejected(new int[] {-1, 0}, "[-1, 0]");
         // distinct ids in range, in any order, pass
-        BarrageSchemaBuilder.from(DEFINITION).putField(unionWithTypeIds(new int[] {5, 2}))
-                .checkCompatibility(DEFINITION);
+        checkBuilt(BarrageSchemaBuilder.from(DEFINITION).putField(unionWithTypeIds(new int[] {5, 2})), DEFINITION);
     }
 
     private static void assertUnionTypeIdsRejected(final int[] typeIds, final String shown) {
-        assertThatThrownBy(() -> BarrageSchemaBuilder.from(DEFINITION).putField(unionWithTypeIds(typeIds))
-                .checkCompatibility(DEFINITION))
+        assertThatThrownBy(
+                () -> checkBuilt(BarrageSchemaBuilder.from(DEFINITION).putField(unionWithTypeIds(typeIds)), DEFINITION))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("a union needs distinct type ids from 0 to 127, not " + shown);
     }
@@ -940,9 +960,8 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
     @Test
     public void testUnionNeedsABranchForTheColumnType() {
         // every String value would miss the only branch
-        assertThatThrownBy(() -> BarrageSchemaBuilder.from(DEFINITION)
-                .putColumn("S", WireType.denseUnion(Double.class))
-                .checkCompatibility(DEFINITION))
+        assertThatThrownBy(() -> checkBuilt(BarrageSchemaBuilder.from(DEFINITION)
+                .putColumn("S", WireType.denseUnion(Double.class)), DEFINITION))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Column S")
                 .hasMessageContaining("no branch accepts a java.lang.String value");
@@ -951,18 +970,17 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
                 ColumnDefinition.fromGenericType("N", Number.class),
                 ColumnDefinition.fromGenericType("C", CharSequence.class),
                 ColumnDefinition.ofString("S"));
-        BarrageSchemaBuilder.from(numbers)
+        checkBuilt(BarrageSchemaBuilder.from(numbers)
                 .putColumn("N", WireType.denseUnion(Double.class, Long.class))
                 .putColumn("C", WireType.denseUnion(String.class))
-                .putColumn("S", WireType.denseUnion(Integer.class, String.class))
-                .checkCompatibility(numbers);
+                .putColumn("S", WireType.denseUnion(Integer.class, String.class)), numbers);
     }
 
     @Test
     public void testEmptyUnionFailsCompatibilityCheck() {
         final Field union = new Field("O", FieldType.nullable(new ArrowType.Union(UnionMode.Dense, new int[0])),
                 List.of());
-        assertThatThrownBy(() -> BarrageSchemaBuilder.from(DEFINITION).putField(union).checkCompatibility(DEFINITION))
+        assertThatThrownBy(() -> checkBuilt(BarrageSchemaBuilder.from(DEFINITION).putField(union), DEFINITION))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Column O")
                 .hasMessageContaining("a union needs at least one branch");
@@ -978,20 +996,20 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
         }
         final Field union = new Field("O", FieldType.nullable(new ArrowType.Union(UnionMode.Dense, typeIds)),
                 branches);
-        assertThatThrownBy(() -> BarrageSchemaBuilder.from(DEFINITION).putField(union).checkCompatibility(DEFINITION))
+        assertThatThrownBy(() -> checkBuilt(BarrageSchemaBuilder.from(DEFINITION).putField(union), DEFINITION))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("a union holds at most 127 branches, not 128");
         // 127 branches still pass
         final Field fits = new Field("O", FieldType.nullable(new ArrowType.Union(UnionMode.Dense,
                 java.util.Arrays.copyOf(typeIds, Byte.MAX_VALUE))), branches.subList(0, Byte.MAX_VALUE));
-        BarrageSchemaBuilder.from(DEFINITION).putField(fits).checkCompatibility(DEFINITION);
+        checkBuilt(BarrageSchemaBuilder.from(DEFINITION).putField(fits), DEFINITION);
     }
 
     @Test
     public void testDisabledToStringFallbackFailsCompatibilityCheck() throws ReflectiveOperationException {
         final TableDefinition uuids = TableDefinition.of(ColumnDefinition.fromGenericType("U", UUID.class));
         final BarrageSchemaBuilder builder = BarrageSchemaBuilder.from(uuids).putColumn("U", ArrowType.Utf8.INSTANCE);
-        builder.checkCompatibility(uuids);
+        checkBuilt(builder, uuids);
 
         // the factory has no way to turn the fallback back on, so restore the shared instance's flag by reflection
         final java.lang.reflect.Field flag = DefaultChunkWriterFactory.class.getDeclaredField("toStringUnknownTypes");
@@ -999,7 +1017,7 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
         final Object enabled = flag.get(DefaultChunkWriterFactory.INSTANCE);
         DefaultChunkWriterFactory.INSTANCE.disableToStringUnknownTypes();
         try {
-            assertThatThrownBy(() -> builder.checkCompatibility(uuids))
+            assertThatThrownBy(() -> checkBuilt(builder, uuids))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("Column U");
         } finally {
@@ -1009,14 +1027,12 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
 
     @Test
     public void testWritablePairingsPass() {
-        final Schema built = BarrageSchemaBuilder.from(DEFINITION)
+        final Schema built = checkBuilt(BarrageSchemaBuilder.from(DEFINITION)
                 .putColumn("L", MILLIS)
                 .putColumn("T", MILLIS)
                 .putColumn("I", new ArrowType.Int(64, true))
                 .putColumn("O", ArrowType.Utf8.INSTANCE)
-                .putColumn("M", WireType.map(String.class, String.class))
-                .checkCompatibility(DEFINITION)
-                .build();
+                .putColumn("M", WireType.map(String.class, String.class)), DEFINITION);
         assertThat(built.getFields()).hasSize(DEFINITION.numColumns());
     }
 
@@ -1107,4 +1123,20 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
     }
 
     // endregion helpers
+
+    /**
+     * Builds {@code builder}'s schema and checks the schema against {@code definition}, as a caller attaching the
+     * schema to a table does.
+     */
+    private static Schema checkBuilt(final BarrageSchemaBuilder builder, final TableDefinition definition) {
+        final Schema schema = builder.build();
+        BarrageUtil.schemaCheckCompatibility(schema, definition);
+        return schema;
+    }
+
+    private static Schema checkBuilt(final BarrageSchemaBuilder builder, final Table table) {
+        final Schema schema = builder.build();
+        BarrageUtil.schemaCheckCompatibility(schema, table);
+        return schema;
+    }
 }
