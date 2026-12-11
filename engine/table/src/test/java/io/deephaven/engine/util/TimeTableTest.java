@@ -368,6 +368,44 @@ public class TimeTableTest extends RefreshingTableTestCase {
     }
 
     /**
+     * A where with an inverted filter ({@link WhereFilterInvertedImpl}) on either timestamp column answers from the
+     * pushdown of the filter inside the inversion: the engine scans no row with the filter.
+     */
+    @Test
+    public void testInvertedTimestampWhereTakesThePushdown() {
+        build(TimeTable.newBuilder().period(10));
+        tick(0);
+        tick(2000);
+        final Table instants = new QueryTable(timeTable.getRowSet().copy().toTracking(),
+                Map.of("Timestamp", timeTable.getColumnSource("Timestamp")));
+        final Table longs = new QueryTable(timeTable.getRowSet().copy().toTracking(), Map.of("Timestamp", column));
+
+        // timestamps 1000, 1050 and 1100 are rows 100, 105 and 110; 1025 lies off the period grid
+        final Long[] longValues = {1000L, 1050L, 1100L, 1025L};
+        final Object[] instantValues = Arrays.stream(longValues).map(DateTimeUtils::epochNanosToInstant).toArray();
+        try (final RowSet matching = RowSetFactory.fromKeys(100, 105, 110);
+                final RowSet notMatching = timeTable.getRowSet().minus(matching)) {
+            assertWhereTakesThePushdown(notMatching, instants, WhereFilterInvertedImpl.of(
+                    new MatchFilter(MatchOptions.REGULAR, "Timestamp", instantValues)));
+            assertWhereTakesThePushdown(matching, instants, WhereFilterInvertedImpl.of(
+                    new MatchFilter(MatchOptions.INVERTED, "Timestamp", instantValues)));
+            assertWhereTakesThePushdown(notMatching, longs, WhereFilterInvertedImpl.of(
+                    new MatchFilter(MatchOptions.REGULAR, "Timestamp", (Object[]) longValues)));
+            assertWhereTakesThePushdown(matching, longs, WhereFilterInvertedImpl.of(
+                    new MatchFilter(MatchOptions.INVERTED, "Timestamp", (Object[]) longValues)));
+        }
+
+        // timestamps 510 through 1540 are in range
+        try (final RowSet inRange = RowSetFactory.fromRange(51, 154);
+                final RowSet outOfRange = timeTable.getRowSet().minus(inRange)) {
+            assertWhereTakesThePushdown(outOfRange, instants,
+                    WhereFilterInvertedImpl.of(new InstantRangeFilter("Timestamp", 505, 1550, true, false)));
+            assertWhereTakesThePushdown(outOfRange, longs,
+                    WhereFilterInvertedImpl.of(new LongRangeFilter("Timestamp", 505, 1550, true, false)));
+        }
+    }
+
+    /**
      * A where on the ticking time table answers the rows each refresh adds from the pushdown too. Each refresh adds at
      * least as many rows as the match has values, so the match pushdown never yields to a scan.
      */
