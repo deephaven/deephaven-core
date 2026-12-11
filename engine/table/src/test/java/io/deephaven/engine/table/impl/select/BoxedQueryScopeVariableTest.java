@@ -245,6 +245,30 @@ public class BoxedQueryScopeVariableTest {
         assertEquals("", String.join("\n", mismatches));
     }
 
+    // (e) in DH-24757, with the variable in parentheses
+    @Test
+    public void methodOnParenthesizedVariable() {
+        final Table source = withNullRow();
+        final List<String> mismatches = new ArrayList<>();
+        check(mismatches, "formula (bi).toString()", List.of("1", "1"),
+                () -> formulaValues(source, "(bi).toString()"));
+        check(mismatches, "where (bi).toString().equals(`1`)", List.of(0L, 1L),
+                () -> wherePositions(source, "(bi).toString().equals(`1`)"));
+        assertEquals("", String.join("\n", mismatches));
+    }
+
+    // (e) in DH-24757, with a column named like the variable's box type
+    @Test
+    public void methodOnVariableWhoseBoxNameIsAColumn() {
+        QueryScope.addParam("bl", Long.valueOf(5L));
+        final Table source = TableTools.newTable(doubleCol("Long", 1.5, 2.5));
+        final List<String> mismatches = new ArrayList<>();
+        check(mismatches, "formula bl.toString()", List.of("5", "5"), () -> formulaValues(source, "bl.toString()"));
+        check(mismatches, "where bl.toString().equals(`5`)", List.of(0L, 1L),
+                () -> wherePositions(source, "bl.toString().equals(`5`)"));
+        assertEquals("", String.join("\n", mismatches));
+    }
+
     // (d) in DH-24757
     @Test
     public void differentBoxesComparedThrowOnNullBox() {
