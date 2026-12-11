@@ -482,7 +482,7 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("3 problems")
                 .hasMessageContaining("fields named more than once [S]")
-                .hasMessageContaining("must have two children")
+                .hasMessageContaining("a run-end field needs exactly a run_ends and a values child, not 1 children")
                 .hasMessageContaining("Column I");
         // the same check accepts a table in place of the definition
         BarrageUtil.schemaCheckCompatibility(BarrageUtil.schemaFromTable(emptyTable(1).update("I = (int) ii")),
@@ -871,6 +871,47 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
                 .hasMessageContaining("Column O: the schema could not be checked")
                 .hasMessageContaining("run_ends must be a signed 16, 32, or 64 bit integer")
                 .hasMessageContaining("Column I");
+    }
+
+    @Test
+    public void testTopLevelRunEndsMustBeASignedWideInteger() {
+        // a top-level run-end field is decoded into the column's encoding, so the run_ends type is checked there: an
+        // unchecked run_ends type used to be replaced by a signed 32 bit one without a word
+        final TableDefinition definition = TableDefinition.of(
+                ColumnDefinition.ofInt("U"), ColumnDefinition.ofInt("N"), ColumnDefinition.ofInt("B"));
+        final Schema schema = new Schema(List.of(
+                topLevelRunEnd("U", ArrowType.Utf8.INSTANCE),
+                topLevelRunEnd("N", new ArrowType.Int(32, false)),
+                topLevelRunEnd("B", new ArrowType.Int(8, true))));
+        assertThatThrownBy(() -> BarrageUtil.schemaCheckCompatibility(schema, definition))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("3 problems")
+                .hasMessageContaining("run_ends must be a signed 16, 32, or 64 bit integer, not Utf8")
+                .hasMessageContaining("run_ends must be a signed 16, 32, or 64 bit integer, not Int(32, false)")
+                .hasMessageContaining("run_ends must be a signed 16, 32, or 64 bit integer, not Int(8, true)");
+        for (final Field field : schema.getFields()) {
+            assertThatThrownBy(() -> BarrageSchemaBuilder.from(new Schema(List.of(field))))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("Run-end encoded field " + field.getName() + ": run_ends must be a signed");
+            assertThatThrownBy(() -> BarrageSchemaBuilder.from(definition).putField(field))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("run_ends must be a signed");
+            assertThatThrownBy(() -> BarrageUtil.schemaColumnEncoding(new Schema(List.of(field)), field.getName()))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("run_ends must be a signed");
+        }
+        // every signed width Arrow allows passes
+        for (final int bitWidth : new int[] {16, 32, 64}) {
+            final Schema valid = new Schema(List.of(topLevelRunEnd("U", new ArrowType.Int(bitWidth, true))));
+            assertThat(BarrageUtil.schemaColumnEncoding(valid, "U").orElseThrow().isRunEndEncoded()).isTrue();
+            BarrageUtil.schemaCheckCompatibility(valid, TableDefinition.of(ColumnDefinition.ofInt("U")));
+        }
+    }
+
+    private static Field topLevelRunEnd(final String name, final ArrowType runEndsType) {
+        return new Field(name, FieldType.nullable(ArrowType.RunEndEncoded.INSTANCE), List.of(
+                new Field("run_ends", FieldType.notNullable(runEndsType), null),
+                new Field("values", FieldType.nullable(new ArrowType.Int(32, true)), null)));
     }
 
     @Test

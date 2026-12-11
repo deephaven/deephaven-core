@@ -695,15 +695,9 @@ public final class BarrageSchemaBuilder {
             case RunEndEncoded:
                 // A column's own encoding is applied at build(), so a run-end field here sits below the top level,
                 // such as a list element; the writer writes the values child as the same Java type.
-                if (field.getChildren().size() != 2) {
-                    throw notWritable(column, type, field, "a run-end field needs exactly a run_ends and a values "
-                            + "child, not " + field.getChildren().size() + " children");
-                }
-                final ArrowType runEnds = field.getChildren().get(0).getType();
-                if (!(runEnds instanceof ArrowType.Int) || !((ArrowType.Int) runEnds).getIsSigned()
-                        || ((ArrowType.Int) runEnds).getBitWidth() < 16) {
-                    throw notWritable(column, type, field, "run_ends must be a signed 16, 32, or 64 bit integer, "
-                            + "not " + runEnds);
+                final String runEndProblem = BarrageUtil.runEndChildrenProblem(field);
+                if (runEndProblem != null) {
+                    throw notWritable(column, type, field, runEndProblem);
                 }
                 checkWritable(column, type, componentType, field.getChildren().get(1));
                 return;

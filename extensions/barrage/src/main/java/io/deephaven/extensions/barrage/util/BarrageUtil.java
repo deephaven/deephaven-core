@@ -564,7 +564,8 @@ public class BarrageUtil {
      * @param schema the schema
      * @param column the column name
      * @return the encoding, or empty when the column is sent unencoded
-     * @throws IllegalArgumentException if {@code schema} has no field named {@code column}
+     * @throws IllegalArgumentException if {@code schema} has no field named {@code column}, or the field is run-end
+     *         encoded without a {@code run_ends} child of a signed 16, 32, or 64 bit integer and a {@code values} child
      */
     public static Optional<ColumnEncoding> schemaColumnEncoding(
             @NotNull final Schema schema,
@@ -581,7 +582,8 @@ public class BarrageUtil {
      * @param schema the schema
      * @param column the column name
      * @return the unencoded field
-     * @throws IllegalArgumentException if {@code schema} has no field named {@code column}
+     * @throws IllegalArgumentException if {@code schema} has no field named {@code column}, or the field is run-end
+     *         encoded without a {@code run_ends} child of a signed 16, 32, or 64 bit integer and a {@code values} child
      */
     public static Field schemaWireField(@NotNull final Schema schema, @NotNull final String column) {
         return decodeField(schemaField(schema, column)).logical;
@@ -780,12 +782,14 @@ public class BarrageUtil {
         ColumnEncoding encoding = null;
         final Field dictBearingField;
         if (field.getType().getTypeID() == ArrowType.ArrowTypeID.RunEndEncoded) {
+            final String problem = runEndChildrenProblem(field);
+            if (problem != null) {
+                throw new IllegalArgumentException("Run-end encoded field " + field.getName() + ": " + problem);
+            }
             final List<Field> children = field.getChildren();
-            final int bitWidth = (!children.isEmpty() && children.get(0).getType() instanceof ArrowType.Int)
-                    ? ((ArrowType.Int) children.get(0).getType()).getBitWidth()
-                    : 32; // 32 bit if not specified
+            final int bitWidth = ((ArrowType.Int) children.get(0).getType()).getBitWidth();
             encoding = ColumnEncoding.of(ColumnEncoding.RunEndWidth.fromBitWidth(bitWidth), null);
-            dictBearingField = children.size() > 1 ? children.get(1) : null;
+            dictBearingField = children.get(1);
         } else {
             dictBearingField = field;
         }
@@ -801,6 +805,28 @@ public class BarrageUtil {
                     : encoding.withDictionary(dictWidth);
         }
         return encoding;
+    }
+
+    /**
+     * Checks the children of a run-end encoded field against the Arrow format: exactly a {@code run_ends} and a
+     * {@code values} child, with {@code run_ends} a signed 16, 32, or 64 bit integer. The writer and the reader size
+     * the run ends from the {@code run_ends} type, so a field that breaks the rule fails only when data is sent.
+     *
+     * @param field a run-end encoded field
+     * @return what breaks the rule, or {@code null} when the children follow the rule
+     */
+    @Nullable
+    static String runEndChildrenProblem(@NotNull final Field field) {
+        final List<Field> children = field.getChildren();
+        if (children.size() != 2) {
+            return "a run-end field needs exactly a run_ends and a values child, not " + children.size() + " children";
+        }
+        final ArrowType runEnds = children.get(0).getType();
+        if (!(runEnds instanceof ArrowType.Int) || !((ArrowType.Int) runEnds).getIsSigned()
+                || ((ArrowType.Int) runEnds).getBitWidth() < 16) {
+            return "run_ends must be a signed 16, 32, or 64 bit integer, not " + runEnds;
+        }
+        return null;
     }
 
     /**
@@ -831,16 +857,14 @@ public class BarrageUtil {
      *
      * @param field a top-level schema field
      * @return the unencoded field and the encoding
-     * @throws IllegalArgumentException if {@code field} is run-end encoded but has no {@code values} child
+     * @throws IllegalArgumentException if {@code field} is run-end encoded but breaks
+     *         {@link #runEndChildrenProblem(Field) the rule for the children}
      */
     static DecodedField decodeField(@NotNull final Field field) {
         final ColumnEncoding encoding = encodingOf(field);
         Field values = field;
         if (field.getType().getTypeID() == ArrowType.ArrowTypeID.RunEndEncoded) {
-            if (field.getChildren().size() != 2) {
-                throw new IllegalArgumentException("Run-end encoded field " + field.getName()
-                        + " must have two children, run_ends and values, but has " + field.getChildren().size());
-            }
+            // encodingOf has checked the run_ends and values children
             values = field.getChildren().get(1);
         }
         final Map<String, String> metadata;

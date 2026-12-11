@@ -894,6 +894,23 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
         assertAttributeRejected(base, new Schema(List.of(a, b, b, c)), "fields named more than once [B]");
     }
 
+    @Test
+    public void testSchemaAttributeWithUnsignedRunEndsFailsTheExport() {
+        // the writer sizes the run ends from the run_ends type, so the export rejects the attribute instead of
+        // sending other run_ends than the attribute names
+        final Table base = newTable(intCol("A", 1, 1, 2));
+        final Field badRunEnds = new Field("A", FieldType.nullable(ArrowType.RunEndEncoded.INSTANCE), List.of(
+                new Field("run_ends", FieldType.notNullable(new ArrowType.Int(32, false)), null),
+                new Field("values", FieldType.nullable(new ArrowType.Int(32, true)), null)));
+        final Table annotated =
+                base.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, new Schema(List.of(badRunEnds))));
+        final IllegalStateException error = org.junit.Assert.assertThrows(IllegalStateException.class,
+                () -> BarrageUtil.schemaFromTable(annotated));
+        assertThat(error.getMessage())
+                .contains("run_ends must be a signed 16, 32, or 64 bit integer, not Int(32, false)")
+                .contains("BarrageUtil.schemaCheckCompatibility(schema, table)");
+    }
+
     /**
      * A snapshot sends the columns of a {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} in the attribute's order, and leaves out
      * a column the attribute does not name, for a static table and for a refreshing one, which take different snapshot
