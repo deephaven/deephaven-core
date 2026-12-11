@@ -22,7 +22,7 @@ Where:
 - $x_i$ is the current value.
 - $i$ denotes the row. $i - 1$ is the previous row in the same group that has a valid value (and, with time-based decay, a non-null timestamp).
 
-By default, rows with [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md) values are skipped and do not count as a tick. A skipped row repeats the previous EMA value, or is null when no earlier row in the group has a valid value. To change this, pass an [`OperationControl`](./OperationControl.md). With time-based decay, a row with a null timestamp is always skipped in the same way, regardless of [`OperationControl`](./OperationControl.md). The [`OperationControl` examples](./OperationControl.md#examples) use `Ema`.
+By default, rows with [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md) values are skipped and do not count as a tick. A skipped row repeats the previous EMA value, or is null when no earlier row in the group has a valid value. To change this, pass an [`OperationControl`](./OperationControl.md). With time-based decay, a row with a valid value and a null timestamp is always skipped in the same way, regardless of [`OperationControl`](./OperationControl.md). The [`OperationControl` examples](./OperationControl.md#examples) use `Ema`.
 
 ## Syntax
 
@@ -65,7 +65,7 @@ The time-based decay rate as a `Duration` object. Larger values give earlier row
 </Param>
 <Param name="pairs" type="String...">
 
-The input/output column name pairs, each in the form `"Output = Input"`, such as `"EmaX = X"`. A bare column name, such as `"X"`, replaces that column with its EMA. If no pairs are given, `Ema` calculates the EMA for every numeric and `char` column in the table except the grouping columns. Output columns are `double`, or `BigDecimal` when the input is `BigDecimal` or `BigInteger`.
+The input/output column name pairs, each in the form `"Output = Input"`, such as `"EmaX = X"`. A bare column name, such as `"X"`, replaces that column with its EMA. If no pairs are given, `Ema` calculates the EMA for every numeric and `char` column in the table except the grouping columns and, with time-based decay, the timestamp column. Output columns are `double`, or `BigDecimal` when the input is `BigDecimal` or `BigInteger`.
 
 </Param>
 </ParamTable>
