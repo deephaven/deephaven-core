@@ -3134,8 +3134,8 @@ public class QueryTable extends BaseTable<QueryTable> {
     }
 
     /**
-     * The reverse operation returns a new table that is the same as the original table, but the first row is last, and
-     * the last row is first. This is an internal API to be used by .raj(), but is accessible for unit tests.
+     * Returns a new table with the same rows in reverse order: the first row becomes the last, and the last row becomes
+     * the first. If this table is refreshing, the result updates as this table changes.
      *
      * @return the reversed table
      */

@@ -132,20 +132,27 @@ def to_numpy(table: Table, cols: Sequence[str] | None = None) -> np.ndarray:
 
 
 def to_table(np_array: np.ndarray, cols: Sequence[str]) -> Table:
-    """Produces a Deephaven table from a numpy array.
+    """Produces a Deephaven table from a two-dimensional numpy array. Each array column becomes a table column, and
+    every column has the Deephaven type that matches the array's dtype.
 
     Args:
-        np_array (np.ndarray): a numpy array
-        cols (Sequence[str]): a sequence of column names
+        np_array (np.ndarray): a two-dimensional numpy array
+        cols (Sequence[str]): the column names, one for each array column. Each name is normalized: every run of
+            characters other than letters, digits, and underscores becomes one underscore, and such characters at the
+            start or end of the name are removed. For example, "A--B" becomes "A_B" and "!A!" becomes "A".
 
     Returns:
         a Deephaven table
 
-    Raise:
-        DHError
+    Raises:
+        DHError: if cols is empty, if the number of names does not match the number of array columns, or if the table
+            cannot be created
     """
 
     try:
+        if not cols:
+            raise DHError(message="cols must be a non-empty sequence of column names")
+
         _, *dims = np_array.shape
         if dims:
             if not cols or not dims or len(cols) != dims[0]:
@@ -168,7 +175,7 @@ def to_table(np_array: np.ndarray, cols: Sequence[str]) -> Table:
         raise
     except Exception as e:
         raise DHError(
-            e, "failed to create a Deephaven Table from a Pandas DataFrame."
+            e, "failed to create a Deephaven Table from a numpy array."
         ) from e
 
 
@@ -177,7 +184,8 @@ def to_np_busdaycalendar(
 ) -> np.busdaycalendar:
     """Creates a numpy business day calendar from a Java BusinessCalendar.
 
-    Partial holidays in the business calendar are interepreted as full holidays in the numpy business day calendar.
+    When include_partial is True, partial holidays in the business calendar are interpreted as full holidays in the
+    numpy business day calendar. When it is False, they are treated as business days.
 
     Args:
         cal (BusinessCalendar): the Java BusinessCalendar
@@ -186,7 +194,7 @@ def to_np_busdaycalendar(
     Returns:
         a numpy busdaycalendar
 
-    Raise:
+    Raises:
         DHError
     """
 

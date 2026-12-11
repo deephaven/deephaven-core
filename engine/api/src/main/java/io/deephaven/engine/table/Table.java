@@ -383,12 +383,30 @@ public interface Table extends
      * A table operation that applies the supplied predicate to each row in the table and produces columns containing
      * the pass/fail result of the predicate application. This is similar to {@link #where(String...)} except that
      * instead of selecting only rows that meet the criteria, new columns are added with the result of the comparison.
+     * <p>
+     * A filter cannot use the row variables {@code i}, {@code ii}, or {@code k}, or column arrays. An
+     * {@link io.deephaven.engine.exceptions.UncheckedTableException} is thrown if a filter uses one of them, or if a
+     * result column name already exists in this table.
      *
+     * @param matchers the result column names and the filters that populate them, one new Boolean column per matcher
      * @return a table with new columns containing the filter result for each row.
      */
     @ConcurrentMethod
     Table wouldMatch(WouldMatchPair... matchers);
 
+    /**
+     * A table operation that applies the supplied predicate to each row in the table and produces columns containing
+     * the pass/fail result of the predicate application. Equivalent to {@link #wouldMatch(WouldMatchPair...)}, with
+     * each expression of the form {@code ColumnName = filter}, where {@code filter} is a filter string accepted by
+     * {@link #where(String...)}.
+     * <p>
+     * A filter cannot use the row variables {@code i}, {@code ii}, or {@code k}, or column arrays. An
+     * {@link io.deephaven.engine.exceptions.UncheckedTableException} is thrown if a filter uses one of them, or if a
+     * result column name already exists in this table.
+     *
+     * @param expressions the result column names and filters, each of the form {@code ColumnName = filter}
+     * @return a table with new columns containing the filter result for each row.
+     */
     @ConcurrentMethod
     Table wouldMatch(String... expressions);
 
@@ -396,6 +414,13 @@ public interface Table extends
     // Column Selection Operations
     // -----------------------------------------------------------------------------------------------------------------
 
+    /**
+     * Removes the formatting that {@link #formatColumns(String...)},
+     * {@link #formatColumnWhere(String, String, String)}, and {@link #formatRowWhere(String, String)} apply to this
+     * table: color, number, and date formats on columns, and color formats on rows. The data is unchanged.
+     *
+     * @return a table with the same data and no formatting, or this table if it has no formatting
+     */
     @ConcurrentMethod
     Table dropColumnFormats();
 
@@ -459,12 +484,55 @@ public interface Table extends
     @ConcurrentMethod
     Table renameAllColumns(UnaryOperator<String> renameFunction);
 
+    /**
+     * Applies color, number, or date formatting to columns of this table, or color formatting to whole rows. The data
+     * is unchanged: each format is stored in a hidden column that the UI applies to the column or row it names.
+     * <p>
+     * Each format has the form {@code ColumnName = format}, or {@code * = color} to format whole rows. The right side
+     * is one of:
+     * <ul>
+     * <li>a color expression, which must evaluate to a {@code Color} (such as {@code RED}), a color string (a hex value
+     * such as {@code `#FF0000`} or a color name), or a formatting {@code long} (such as the result of {@code bg},
+     * {@code fg}, {@code bgfg}, {@code bgfga}, or {@code heatmap})</li>
+     * <li>{@code Decimal(pattern)}, which sets the number display format, for example {@code Decimal(`#,##0.00`)}</li>
+     * <li>{@code Date(pattern)}, which sets the date display format, for example {@code Date(`yyyy-MM-dd`)}</li>
+     * </ul>
+     * {@code Decimal} and {@code Date} must make up the whole right side, and apply only to named columns, not to
+     * {@code *}. A later format of the same kind for the same column or row replaces the earlier one.
+     *
+     * @param columnFormats the formats to apply, each of the form {@code ColumnName = format} or {@code * = color}
+     * @return a new table with the formatting applied
+     */
     @ConcurrentMethod
     Table formatColumns(String... columnFormats);
 
+    /**
+     * Applies color formatting to entire rows of this table where {@code condition} is true. Rows where it is false are
+     * not colored. This replaces any row color format applied earlier.
+     *
+     * @param condition a boolean formula evaluated for each row. It must not evaluate to null: a null value causes an
+     *        error when the formatting is computed.
+     * @param formula the color to apply where {@code condition} is true. It must evaluate to a {@code Color} (such as
+     *        {@code RED}), a color string (a hex value or a color name), or a formatting {@code long} (such as the
+     *        result of {@code bg} or {@code bgfg}). It is a color expression, not an assignment.
+     * @return a new table with the row formatting applied
+     */
     @ConcurrentMethod
     Table formatRowWhere(String condition, String formula);
 
+    /**
+     * Applies color formatting to one column of this table, in the rows where {@code condition} is true. Cells in rows
+     * where it is false are not colored. This replaces any color format applied to the column earlier.
+     *
+     * @param columnName the column to format
+     * @param condition a boolean formula evaluated for each row. It must not evaluate to null: a null value causes an
+     *        error when the formatting is computed.
+     * @param formula the color to apply where {@code condition} is true. It must evaluate to a {@code Color} (such as
+     *        {@code RED}), a color string (a hex value or a color name), or a formatting {@code long} (such as the
+     *        result of {@code bg} or {@code bgfg}). It is a color expression, not an assignment; {@code columnName}
+     *        names the column.
+     * @return a new table with the column formatting applied
+     */
     @ConcurrentMethod
     Table formatColumnWhere(String columnName, String condition, String formula);
 
@@ -539,9 +607,9 @@ public interface Table extends
      * Extracts a subset of a table by row percentages.
      * <p>
      * Returns a subset of table in the range [floor(startPercentInclusive * sizeOfTable), floor(endPercentExclusive *
-     * sizeOfTable)). For example, for a table of size 10, slicePct(0.1, 0.7) will return a subset from the second row
-     * to the seventh row. Similarly, slicePct(0, 1) would return the entire table (because row positions run from 0 to
-     * size-1). The percentage arguments must be in range [0,1], otherwise the function returns an error.
+     * sizeOfTable)). For example, for a table of size 10, slicePct(0.1, 0.7) returns the second through seventh rows,
+     * and slicePct(0, 1) returns the entire table. A percentage outside [0, 1] throws an
+     * {@link IllegalArgumentException}.
      *
      * @param startPercentInclusive the starting percentage point for rows to include in the result, range [0, 1]
      * @param endPercentExclusive the ending percentage point for rows to include in the result, range [0, 1]
@@ -967,10 +1035,11 @@ public interface Table extends
 
     /**
      * <p>
-     * Wait for updates to this Table. Should not be invoked from a {@link TableListener} or other
+     * Wait for updates to this Table. Must not be invoked from a {@link TableListener} or other
      * {@link io.deephaven.engine.updategraph.NotificationQueue.Notification notification} on this Table's
-     * {@link #getUpdateGraph() update graph}. It may be suitable to wait from another update graph if doing so does not
-     * introduce any cycles.
+     * {@link #getUpdateGraph() update graph}, or while holding that update graph's shared lock; standard tables throw
+     * an {@link UnsupportedOperationException} in either case. It may be suitable to wait from another update graph if
+     * doing so does not introduce any cycles.
      * <p>
      * In some implementations, this call may also terminate in case of interrupt or spurious wakeup.
      *
@@ -981,10 +1050,11 @@ public interface Table extends
 
     /**
      * <p>
-     * Wait for updates to this Table. Should not be invoked from a {@link TableListener} or other
+     * Wait for updates to this Table. Must not be invoked from a {@link TableListener} or other
      * {@link io.deephaven.engine.updategraph.NotificationQueue.Notification notification} on this Table's
-     * {@link #getUpdateGraph() update graph}. It may be suitable to wait from another update graph if doing so does not
-     * introduce any cycles.
+     * {@link #getUpdateGraph() update graph}, or while holding that update graph's shared lock; standard tables throw
+     * an {@link UnsupportedOperationException} in either case. It may be suitable to wait from another update graph if
+     * doing so does not introduce any cycles.
      * <p>
      * In some implementations, this call may also terminate in case of interrupt or spurious wakeup.
      *

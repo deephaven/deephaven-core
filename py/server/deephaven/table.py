@@ -1178,8 +1178,9 @@ class _TableOperations(JObjectWrapper, Generic[T]):
             raise self._make_op_error(e, "where") from e
 
     def where_in(self, filter_table: Table | T, cols: str | Sequence[str]) -> T:
-        """The where_in method creates a new table containing rows from the source table, where the rows match
-        values in the filter table. The filter is updated whenever either table changes.
+        """The where_in method creates a new table containing the rows of the source table whose values in the matched
+        columns appear in the filter table. The result updates when the source table changes or when the set of values
+        in the filter table changes.
 
         {right_note}
 
@@ -1203,8 +1204,9 @@ class _TableOperations(JObjectWrapper, Generic[T]):
             raise self._make_op_error(e, "where_in") from e
 
     def where_not_in(self, filter_table: Table | T, cols: str | Sequence[str]) -> T:
-        """The where_not_in method creates a new table containing rows from the source table, where the rows do not
-        match values in the filter table.
+        """The where_not_in method creates a new table containing the rows of the source table whose values in the
+        matched columns do not appear in the filter table. The result updates when the source table changes or when the
+        set of values in the filter table changes.
 
         {right_note}
 
@@ -1246,10 +1248,11 @@ class _TableOperations(JObjectWrapper, Generic[T]):
             raise self._make_op_error(e, "head") from e
 
     def tail(self, num_rows: int) -> T:
-        """The tail method creates a new table with a specific number of rows from the end of the table.
+        """The tail method creates a new table with the last num_rows rows of this table, or all rows if the table
+        has fewer. On a blink table, the result keeps the last num_rows rows added across update cycles.
 
         Args:
-            num_rows (int): the number of rows at the end of table
+            num_rows (int): the number of rows to keep; must be zero or greater
 
         Returns:
             {returns}
@@ -1308,8 +1311,8 @@ class _TableOperations(JObjectWrapper, Generic[T]):
         empty, the "stamp key" will be represented by NULL values.
 
         Note: the trigger_table must be append-only when the history flag is set to True. If the trigger_table is not
-        append-only and has modified or removed rows in its updates, the result snapshot table will be put in a failure
-        state and become unusable.
+        append-only and has modified, removed, or shifted rows, or adds rows before its last row, the result snapshot
+        table will be put in a failure state and become unusable.
 
         {right_note}
 
@@ -1318,7 +1321,7 @@ class _TableOperations(JObjectWrapper, Generic[T]):
             stamp_cols (str | Sequence[str] | None): The columns from trigger_table that form the "stamp key", may be
                 renames. None, or empty, means that all columns from trigger_table form the "stamp key".
             initial (bool): Whether to take an initial snapshot upon construction, default is False. When False, the
-                resulting table will remain empty until trigger_table first updates.
+                resulting table will remain empty until trigger_table first updates, unless history is True.
             incremental (bool): Whether the resulting table should be incremental, default is False. When False, all
                 rows of this table will have the latest "stamp key". When True, only the rows of this table that have
                 been added or updated will have the latest "stamp key".
@@ -1688,16 +1691,17 @@ class _TableOperations(JObjectWrapper, Generic[T]):
 
             Single-value Ranges
             A single-value range is a range where the left row's values for the left start column and left end
-            column are equal and both relative matches are inclusive (<= and >=, respectively). For a single-value
-            range, only rows within the bucket where the right range column matches the single value are included in
-            the output aggregations.
+            column are equal and both comparison operators are <=. For a single-value range, only right rows that share
+            the left row's exact match values and whose right range column equals the single value are included in the
+            output aggregations. With <- or ->, if no right row equals the value, the immediately preceding or
+            following matching row is also included.
 
             Invalid Ranges
             An invalid range occurs in two scenarios:
                 (1) When the range is inverted, i.e., when the value of the left start column is greater than the value
                     of the left end column.
-                (2) When either relative-match is exclusive (< or >) and the value in the left start column is equal to
-                    the value in the left end column.
+                (2) When either comparison operator is < and the value in the left start column is equal to the
+                    value in the left end column.
             For invalid ranges, the result row will be null for all aggregation output columns.
 
             Undefined Ranges
@@ -1712,19 +1716,16 @@ class _TableOperations(JObjectWrapper, Generic[T]):
             end, and only the left start column subexpression will be used for the match. If the left start column
             and left end column values are null, the range is unbounded, and all rows will be included.
 
-        Note: At this time, implementations only support static tables and group aggregations. This operation remains
-        under active development.
+        Note: range_join supports only static tables and the group aggregation.
 
         {right_note}
 
         Args:
             table ({right_type}): the right table of the join
-            on (str | Sequence[str]): the match expression(s) that must include zero-or-more exact match
-            expression,
-                and exactly one range match expression as described above
-            aggs (Aggregation | Sequence[Aggregation]): the aggregation(s) to perform over the
-            responsive ranges from
-                the right table for each row from this Table
+            on (str | Sequence[str]): the match expression(s): zero or more exact match expressions followed by
+                exactly one range match expression, as described above
+            aggs (Aggregation | Sequence[Aggregation]): the aggregation(s) to perform over the responsive range from
+                the right table for each row of this table
 
         Returns:
             {returns}
@@ -2216,11 +2217,11 @@ class _TableOperations(JObjectWrapper, Generic[T]):
     def slice(self, start: int, stop: int) -> T:
         """Extracts a subset of a table by row positions into a new Table.
 
-        If both the start and the stop are positive, then both are counted from the beginning of the table.
+        If both the start and the stop are zero or positive, then both are counted from the beginning of the table.
         The start is inclusive, and the stop is exclusive. slice(0, N) is equivalent to :meth:`~Table.head` (N)
         The start must be less than or equal to the stop.
 
-        If the start is positive and the stop is negative, then the start is counted from the beginning of the
+        If the start is zero or positive and the stop is negative, then the start is counted from the beginning of the
         table, inclusively. The stop is counted from the end of the table. For example, slice(1, -1) includes all
         rows but the first and last. If the stop is before the start, the result is an empty table.
 
@@ -2230,9 +2231,12 @@ class _TableOperations(JObjectWrapper, Generic[T]):
         If the start is negative and the stop is negative, they are both counted from the end of the
         table. For example, slice(-2, -1) returns the second to last row of the table.
 
+        If the start is negative and the stop is positive, the start is counted from the end of the table and the stop
+        from the beginning. If no rows lie between them, the result is an empty table.
+
         Args:
-            start (int): the first row position to include in the result
-            stop (int): the last row position to include in the result
+            start (int): the row position at which the slice starts (inclusive)
+            stop (int): the row position at which the slice ends (exclusive)
 
         Returns:
             {returns}
@@ -2371,27 +2375,25 @@ class Table(_TableOperations["Table"]):
         """Returns a generator that reads one row at a time from the table into a dictionary. The dictionary is a map
         of column names to scalar values of the column data type.
 
-        If the table is refreshing and no update graph locks are currently being held, the generator will try to acquire
-        the shared lock of the update graph before reading the table data. This provides a consistent view of the data.
-        The side effect of this is that the table will not be able to refresh while the table is being iterated on.
-        Additionally, the generator internally maintains a fill context. The auto acquired shared lock and the fill
-        context will be released after the generator is destroyed. That can happen implicitly when the generator
-        is used in a for-loop. When the generator is not used in a for-loop, to prevent resource leaks, it must be
-        closed
-        after use by either (1) setting it to None, (2) using the del statement, or (3) calling the close() method on
-        it.
+        If the table is refreshing, the generator acquires the update graph's shared lock when iteration starts, unless
+        deephaven.update_graph.auto_locking is off or the current thread already holds an update graph lock, runs
+        update cycles, or is marked safe for serial table operations. While the generator holds the lock, the table
+        cannot refresh, so every row comes from one consistent view of the data.
+
+        The generator releases the lock and its internal resources when it is exhausted, closed, or garbage collected.
+        A for-loop that runs to completion does this for you. If you stop early or read the generator with next(),
+        close it yourself by calling its close() method, using the del statement, or setting it to None.
 
         Args:
-            cols (str | Sequence[str] | None): The columns to read. If None, all columns are read.
-            chunk_size (int): The number of rows to read at a time internally to reduce the number of Java/Python
-            boundary
-                crossings. Default is 2048.
+            cols (str | Sequence[str] | None): The columns to read. If None or empty, all columns are read.
+            chunk_size (int): The number of rows to read at a time internally. Must be positive. Default is 2048.
 
         Returns:
             A generator that yields a dictionary of column names to scalar values.
 
         Raises:
-            ValueError
+            ValueError: if a column is not in the table, a column is listed more than once, or chunk_size is not
+                positive
         """
         from deephaven._table_reader import (
             _table_reader_row_dict,
@@ -2409,29 +2411,27 @@ class Table(_TableOperations["Table"]):
         """Returns a generator that reads one row at a time from the table into a named tuple. The named tuple is made
         up of fields with their names being the column names and their values being of the column data types.
 
-        If the table is refreshing and no update graph locks are currently being held, the generator will try to acquire
-        the shared lock of the update graph before reading the table data. This provides a consistent view of the data.
-        The side effect of this is that the table will not be able to refresh while the table is being iterated on.
-        Additionally, the generator internally maintains a fill context. The auto acquired shared lock and the fill
-        context will be released after the generator is destroyed. That can happen implicitly when the generator
-        is used in a for-loop. When the generator is not used in a for-loop, to prevent resource leaks, it must be
-        closed
-        after use by either (1) setting it to None, (2) using the del statement, or (3) calling the close() method on
-        it.
+        If the table is refreshing, the generator acquires the update graph's shared lock when iteration starts, unless
+        deephaven.update_graph.auto_locking is off or the current thread already holds an update graph lock, runs
+        update cycles, or is marked safe for serial table operations. While the generator holds the lock, the table
+        cannot refresh, so every row comes from one consistent view of the data.
+
+        The generator releases the lock and its internal resources when it is exhausted, closed, or garbage collected.
+        A for-loop that runs to completion does this for you. If you stop early or read the generator with next(),
+        close it yourself by calling its close() method, using the del statement, or setting it to None.
 
         Args:
-            cols (str | Sequence[str] | None): The columns to read. If None, all columns are read. Default
-            is None.
+            cols (str | Sequence[str] | None): The columns to read. If None or empty, all columns are read. Default
+                is None.
             tuple_name (str): The name of the named tuple. Default is 'Deephaven'.
-            chunk_size (int): The number of rows to read at a time internally to reduce the number of Java/Python
-            boundary
-                crossings. Default is 2048.
+            chunk_size (int): The number of rows to read at a time internally. Must be positive. Default is 2048.
 
         Returns:
             A generator that yields a named tuple for each row in the table
 
         Raises:
-            ValueError
+            ValueError: if a column is not in the table, a column is listed more than once, a column name or
+                tuple_name is not a valid field or type name, or chunk_size is not positive
         """
         from deephaven._table_reader import (
             _table_reader_row_tuple,
@@ -2828,8 +2828,9 @@ class Table(_TableOperations["Table"]):
         least one filter.
 
         Args:
-            filters (str | Filter | Sequence[str] | Sequence[Filter] | None): the filter condition expression(
-            s), default is None
+            filters (str | Filter | Sequence[str] | Sequence[Filter] | None): the filter condition
+                expression(s) or Filter object(s). At least one filter is required: None or an empty sequence
+                raises a DHError.
 
         Returns:
             a new table
@@ -2848,13 +2849,14 @@ class Table(_TableOperations["Table"]):
         """The head_pct method creates a new table with a specific percentage of rows from the beginning of the table.
 
         Args:
-            pct (float): the percentage of rows to return as a value from 0 (0%) to 1 (100%).
+            pct (float): the fraction of rows to return, from 0 (0%) to 1 (100%), inclusive. The number of rows is
+                rounded up.
 
         Returns:
             a new table
 
         Raises:
-            DHError
+            DHError: if pct is outside [0, 1] or the table is a blink table
         """
         try:
             return Table(j_table=self.j_table.headPct(pct))
@@ -2865,13 +2867,14 @@ class Table(_TableOperations["Table"]):
         """The tail_pct method creates a new table with a specific percentage of rows from the end of the table.
 
         Args:
-            pct (float): the percentage of rows to return as a value from 0 (0%) to 1 (100%).
+            pct (float): the fraction of rows to return, from 0 (0%) to 1 (100%), inclusive. The number of rows is
+                rounded up.
 
         Returns:
             a new table
 
         Raises:
-            DHError
+            DHError: if pct is outside [0, 1] or the table is a blink table
         """
         try:
             return Table(j_table=self.j_table.tailPct(pct))
@@ -2968,7 +2971,8 @@ class Table(_TableOperations["Table"]):
 
         For static tables this validates the sort order immediately and annotates the result. For refreshing tables
         a listener is installed that validates each subsequent update, raising an error if the assertion is violated.
-        The annotation allows downstream range filters to use binary search instead of a linear scan.
+        The annotation allows downstream range and case-sensitive match filters on the column to use binary search
+        instead of a linear scan.
 
         Args:
             col_name (str): the column that the table must be sorted by.
@@ -3087,11 +3091,21 @@ class Table(_TableOperations["Table"]):
     # endregion
 
     def format_columns(self, formulas: str | Sequence[str]) -> Table:
-        """Applies color formatting to the columns of the table.
+        """Applies color, number, or date formatting to columns of the table, or color formatting to whole rows.
+        The data is unchanged: each format is stored in a hidden column that the UI applies to the column or row it
+        names. A later format of the same kind for the same column or row replaces the earlier one.
 
         Args:
-            formulas (str | Sequence[str]): formatting string(s) in the form of "column=color_expression"
-                where color_expression can be a color name or a Java ternary expression that results in a color.
+            formulas (str | Sequence[str]): format formula(s) of the form "column=format", or "*=color" to format
+                whole rows. The format is one of:
+
+                * a color expression, which must evaluate to a color (such as RED), a color string (a hex value such
+                  as ``#FF0000`` or a color name), or a formatting long value (such as the result of bg, fg, bgfg,
+                  bgfga, or heatmap)
+                * Decimal(pattern), which sets the number display format, for example ``Decimal(`#,##0.00`)``
+                * Date(pattern), which sets the date display format, for example ``Date(`yyyy-MM-dd`)``
+
+                Decimal and Date must make up the whole right side, and apply only to named columns, not to "*".
 
         Returns:
             a new table
@@ -3107,13 +3121,16 @@ class Table(_TableOperations["Table"]):
             raise DHError(e, "failed to color format columns.") from e
 
     def format_column_where(self, col: str, cond: str, formula: str) -> Table:
-        """Applies color formatting to a column of the table conditionally.
+        """Applies color formatting to a column of the table in the rows where a condition is true. Cells in rows
+        where the condition is false are not colored. This replaces any color format applied to the column earlier.
 
         Args:
             col (str): the column name
-            cond (str): the condition expression
-            formula (str): the color expression to apply where the condition is true, such as a color name or a
-                Java ternary expression that results in a color. It is not an assignment; col names the column.
+            cond (str): a boolean formula evaluated for each row. It must not evaluate to null: a null value raises an
+                error when the formatting is computed.
+            formula (str): the color to apply where the condition is true. It must evaluate to a color (such as RED),
+                a color string (a hex value or a color name), or a formatting long value (such as the result of bg or
+                bgfg). It is a color expression, not an assignment; col names the column.
 
         Returns:
             a new table
@@ -3128,12 +3145,15 @@ class Table(_TableOperations["Table"]):
             raise DHError(e, "failed to color format column conditionally.") from e
 
     def format_row_where(self, cond: str, formula: str) -> Table:
-        """Applies color formatting to rows of the table conditionally.
+        """Applies color formatting to entire rows of the table where a condition is true. Rows where the condition
+        is false are not colored. This replaces any row color format applied earlier.
 
         Args:
-            cond (str): the condition expression
-            formula (str): the color expression to apply to the rows where the condition is true, such as a color
-                name or a Java ternary expression that results in a color. It is not an assignment.
+            cond (str): a boolean formula evaluated for each row. It must not evaluate to null: a null value raises an
+                error when the formatting is computed.
+            formula (str): the color to apply to the rows where the condition is true. It must evaluate to a color
+                (such as RED), a color string (a hex value or a color name), or a formatting long value (such as the
+                result of bg or bgfg). It is a color expression, not an assignment.
 
         Returns:
             a new table
@@ -3160,7 +3180,8 @@ class Table(_TableOperations["Table"]):
 
         Args:
             front (str | Sequence[str] | None): the columns to show at the front.
-            back (str | Sequence[str] | None): the columns to show at the back.
+            back (str | Sequence[str] | None): the columns to show at the back. The UI fills back columns from the
+                end of the table, so the first column listed appears last, and the second appears just before it.
             freeze (str | Sequence[str] | None): the columns to freeze to the front.
                 These will not be affected by horizontal scrolling.
             hide (str | Sequence[str] | None): the columns to hide.
@@ -3173,9 +3194,9 @@ class Table(_TableOperations["Table"]):
                 * color (str | None): The hex color string or Deephaven color name
             search_display_mode (SearchDisplayMode | None): set the search bar to explicitly be accessible or
             inaccessible,
-                or use the system default. :attr:`SearchDisplayMode.SHOW` will show the search bar,
-                :attr:`SearchDisplayMode.HIDE` will hide the search bar, and :attr:`SearchDisplayMode.DEFAULT` will
-                use the default value configured by the user and system settings.
+                or use the system default. :attr:`SearchDisplayMode.SHOW` lets users open the search bar regardless
+                of user or system settings, :attr:`SearchDisplayMode.HIDE` prevents users from opening it, and
+                :attr:`SearchDisplayMode.DEFAULT` uses the user and system settings.
 
         Returns:
             a new table with the layout hints set
@@ -3249,9 +3270,8 @@ class Table(_TableOperations["Table"]):
         """Extracts a subset of a table by row percentages.
 
         Returns a subset of table in the range [floor(start_pct * size_of_table), floor(end_pct * size_of_table)).
-        For example, for a table of size 10, slice_pct(0.1, 0.7) will return a subset from the second row to the seventh
-        row. Similarly, slice_pct(0, 1) would return the entire table (because row positions run from 0 to size - 1).
-        The percentage arguments must be in range [0, 1], otherwise the function returns an error.
+        For example, for a table of size 10, slice_pct(0.1, 0.7) returns the second through seventh rows, and
+        slice_pct(0, 1) returns the entire table. A percentage outside [0, 1] raises a DHError.
 
         Args:
             start_pct (float): the starting percentage point (inclusive) for rows to include in the result, range [0, 1]
@@ -3377,10 +3397,13 @@ class Table(_TableOperations["Table"]):
             timeout (int | None): the maximum time to wait in milliseconds, default is None, meaning no timeout
 
         Returns:
-            True when the table is updated or False when the timeout has been reached.
+            True if the table updates or enters a failure state, or after a spurious wakeup; False if the timeout
+            elapses first. Without a timeout, always True.
 
         Raises:
-            DHError
+            DHError: if the table is not refreshing, if called from a table listener or other code that the update
+                graph runs during an update cycle, if the calling thread holds the update graph's shared lock, or if
+                the thread is interrupted
         """
         if not self.is_refreshing:
             raise DHError(
@@ -3394,7 +3417,7 @@ class Table(_TableOperations["Table"]):
             else:
                 self.j_table.awaitUpdate()
         except Exception as e:
-            raise DHError(e, "await_update was interrupted.") from e
+            raise DHError(e, "await_update failed.") from e
         else:
             return updated
 
@@ -4187,13 +4210,15 @@ def keyed_transpose(
     - If ``aggs > 1``: Column names are prefixed with the aggregation column name. (ex. Count_INFO, MySum_INFO)
     - If ``col_by_cols > 1``: Values for the original columns are separated by an underscore (ex. INFO_OTHER1,
     WARN_OTHER2)
-    - If Reserved Word: Add the prefix "column_" to a name that is a Java keyword or a query language reserved name
-    (``in``, ``not``, ``i``, ``ii``, ``k``). (ex. column_not)
+    - If Reserved Word: Add the prefix "column_" to a name that is a Java keyword, a Java literal (``true``,
+    ``false``, ``null``), or a query language reserved name (``in``, ``not``, ``i``, ``ii``, ``k``). (ex. column_not)
     - If Illegal Characters: Remove every character other than letters, digits, "_", and "$". (ex. "a-b.c" becomes
     "abc")
     - If Starts with Number: After removing illegal characters, add the prefix "column_" to the column name. (ex.
     "1-2.3/4" becomes column_1234)
     - If Duplicate Column Name: Add a suffix to differentiate the columns. (ex. INFO, INFO2)
+    - If nothing remains after removing illegal characters, if removing them leaves a reserved word (for example,
+      ``i-`` becomes ``i``), or if the result matches a ``row_by_cols`` column name, the operation raises an error.
 
     Given the above contract, and to give you more control over the result, it may be necessary to sanitize data values
     that may be used as column names before using ``keyed_transpose``. Otherwise, "12.34" could be translated to

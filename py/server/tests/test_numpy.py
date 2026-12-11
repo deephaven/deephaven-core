@@ -166,6 +166,12 @@ class NumpyTestCase(BaseTestCase):
                 tmp_table3 = to_table(np_array[:, [0, 1, 3]], tmp_table.column_names)
             self.assertIn("doesn't match", cm.exception.root_cause)
 
+        for empty_cols in ([], None):
+            with self.subTest(f"test empty column names - {empty_cols!r}"):
+                with self.assertRaises(DHError) as cm:
+                    to_table(np_array, empty_cols)
+                self.assertIn("non-empty sequence", cm.exception.root_cause)
+
     def test_to_np_busdaycalendar(self):
         with self.assertRaises(DHError) as cm:
             to_np_busdaycalendar("test")
