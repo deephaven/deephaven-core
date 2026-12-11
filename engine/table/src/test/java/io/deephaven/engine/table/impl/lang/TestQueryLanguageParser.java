@@ -1155,13 +1155,13 @@ public class TestQueryLanguageParser {
         resultExpression = "isNull(myString) ? myString : \"hello\"";
         check(expression, resultExpression, String.class, new String[] {"myString"});
 
-        // a null test on a numeric or Character box is a reference test, not an unboxing isNull(int)
+        // a null test on a numeric or Character box binds isNull(T), not a primitive isNull that would unbox it
         expression = "myIntObj == null";
-        resultExpression = "isNull((Object) myIntObj)";
+        resultExpression = "isNull((java.lang.Object) myIntObj)";
         check(expression, resultExpression, boolean.class, new String[] {"myIntObj"});
 
         expression = "isNull(myCharObj)";
-        resultExpression = "isNull((Object) myCharObj)";
+        resultExpression = "isNull((java.lang.Object) myCharObj)";
         check(expression, resultExpression, boolean.class, new String[] {"myCharObj"});
 
         expression = "myBoolean == null ? myBoolean : null";

@@ -398,7 +398,8 @@ public class TestColumnExpressionValidator {
                                 "io.deephaven.engine.table.impl.lang.QueryLanguageFunctionUtils *(..)")))));
     }
 
-    // A boxed query-scope variable is read as its primitive; a method called on it needs only that method permitted.
+    // A boxed query-scope variable is read as its primitive; the cast that re-boxes it to call a method records no
+    // method, so the call needs no permission beyond the method itself.
     @Test
     public void testMethodOnBoxedScopeVariable() {
         ExecutionContext.getContext().getQueryScope().putParam("bi", Integer.valueOf(3));

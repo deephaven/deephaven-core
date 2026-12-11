@@ -2470,7 +2470,7 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
         if (n.getScope().isEmpty() && "isNull".equals(n.getNameAsString()) && argExpressions.length == 1
                 && TypeUtils.isBoxedType(expressionTypes[0]) && expressionTypes[0] != Boolean.class) {
             argExpressions[0].replace(new DummyExpr());
-            argExpressions[0] = new CastExpr(new ClassOrInterfaceType(null, "Object"), argExpressions[0]);
+            argExpressions[0] = new CastExpr(classType("java.lang.Object"), argExpressions[0]);
             expressionTypes[0] = Object.class;
         }
 
