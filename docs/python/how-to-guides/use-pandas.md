@@ -82,7 +82,7 @@ print("None backend:")
 print(df_numpy.dtypes)
 ```
 
-The `pyarrow` DataFrame uses `[pyarrow]` dtypes for every column. The `None` DataFrame has the same nullable dtypes as the default for every column, because null conversion is still on.
+`df_pyarrow` uses `[pyarrow]` dtypes for every column. `df_numpy`, made with `dtype_backend=None`, has the same nullable dtypes as the default for every column, because null conversion is still on.
 
 ### Keep null sentinel values
 
