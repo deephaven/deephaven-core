@@ -2283,6 +2283,12 @@ public class TestQueryLanguageParser {
         resultExpression = "Math.max(intCast(myCharObj.charValue()), 1)";
         check(expression, resultExpression, int.class, new String[] {"myCharObj"});
 
+        // check Character unbox and widen as a vararg element
+        expression = "testImplicitConversion_double(myCharObj, myCharObj)";
+        resultExpression =
+                "testImplicitConversion_double(new double[] { doubleCast(myCharObj.charValue()), doubleCast(myCharObj.charValue()) })";
+        check(expression, resultExpression, double[].class, new String[] {"myCharObj"});
+
         // check vararg widen
         expression = "testImplicitConversion_double(myFloat, myFloat)";
         resultExpression = "testImplicitConversion_double(new double[] { doubleCast(myFloat), doubleCast(myFloat) })";

@@ -7,6 +7,7 @@ import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.context.QueryScope;
 import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.table.Table;
+import io.deephaven.engine.table.impl.lang.QueryLanguageParser;
 import io.deephaven.engine.testutil.junit4.EngineCleanup;
 import io.deephaven.engine.util.TableTools;
 import org.junit.After;
@@ -66,6 +67,79 @@ public class BoxedQueryScopeVariableTest {
         /** Null below {@code 'b'}. */
         public static Character maybeChar(final char c) {
             return c < 'b' ? null : c;
+        }
+
+        public static int sumv(final int... xs) {
+            int sum = 0;
+            for (final int x : xs) {
+                sum += x;
+            }
+            return sum;
+        }
+
+        // one primitive and one box overload per type; a primitive argument binds the first, a box the second
+        public static String kb(final byte x) {
+            return "byte";
+        }
+
+        public static String kb(final Byte x) {
+            return "Byte";
+        }
+
+        public static String ks(final short x) {
+            return "short";
+        }
+
+        public static String ks(final Short x) {
+            return "Short";
+        }
+
+        public static String kc(final char x) {
+            return "char";
+        }
+
+        public static String kc(final Character x) {
+            return "Character";
+        }
+
+        public static String ki(final int x) {
+            return "int";
+        }
+
+        public static String ki(final Integer x) {
+            return "Integer";
+        }
+
+        public static String kl(final long x) {
+            return "long";
+        }
+
+        public static String kl(final Long x) {
+            return "Long";
+        }
+
+        public static String kf(final float x) {
+            return "float";
+        }
+
+        public static String kf(final Float x) {
+            return "Float";
+        }
+
+        public static String kd(final double x) {
+            return "double";
+        }
+
+        public static String kd(final Double x) {
+            return "Double";
+        }
+
+        public static String kz(final boolean x) {
+            return "boolean";
+        }
+
+        public static String kz(final Boolean x) {
+            return "Boolean";
         }
     }
 
@@ -183,6 +257,92 @@ public class BoxedQueryScopeVariableTest {
         assertFormulaAndWhere(withoutNullRow(), "maybeLong(L) >= maybeDouble(D)", false, true);
     }
 
+    // (d) in DH-24757, with only one side null
+    @Test
+    public void differentBoxesComparedThrowWhenOneSideIsNull() {
+        final String expr = "maybeLong(L) >= maybeDouble(D)";
+        final Table leftNull = TableTools.newTable(longCol("L", 2), doubleCol("D", 1.5));
+        final Table rightNull = TableTools.newTable(longCol("L", 1), doubleCol("D", -2.5));
+        final List<String> mismatches = new ArrayList<>();
+        checkThrows(mismatches, "formula, left null: " + expr, NullPointerException.class,
+                () -> formulaValues(leftNull, expr));
+        checkThrows(mismatches, "where, left null: " + expr, NullPointerException.class,
+                () -> wherePositions(leftNull, expr));
+        checkThrows(mismatches, "formula, right null: " + expr, NullPointerException.class,
+                () -> formulaValues(rightNull, expr));
+        checkThrows(mismatches, "where, right null: " + expr, NullPointerException.class,
+                () -> wherePositions(rightNull, expr));
+        assertEquals("", String.join("\n", mismatches));
+    }
+
+    // Step 3 in DH-24757 for a varargs element
+    @Test
+    public void characterResultWidensAsVarargsElement() {
+        final Table source = withNullRow();
+        final List<String> mismatches = new ArrayList<>();
+        checkFormulaAndWhereValue(mismatches, source, "sumv(maybeChar('q'))", 113);
+        checkFormulaAndWhereValue(mismatches, source, "sumv(1, maybeChar('q'))", 114);
+        assertEquals("", String.join("\n", mismatches));
+    }
+
+    // A variable of each box type is declared by its primitive, so it binds the primitive overload in both paths.
+    @Test
+    public void variableOfEachBoxTypeBindsPrimitiveOverload() {
+        QueryScope.addParam("bb", Byte.valueOf((byte) 5));
+        QueryScope.addParam("bs", Short.valueOf((short) 5));
+        QueryScope.addParam("bl", Long.valueOf(5L));
+        QueryScope.addParam("bf", Float.valueOf(1.5f));
+        QueryScope.addParam("bd", Double.valueOf(1.5));
+        QueryScope.addParam("bz", Boolean.TRUE);
+        final Table source = withNullRow();
+        final List<String> mismatches = new ArrayList<>();
+        final String[][] cases = {{"kb(bb)", "byte"}, {"ks(bs)", "short"}, {"kc(bc)", "char"}, {"ki(bi)", "int"},
+                {"kl(bl)", "long"}, {"kf(bf)", "float"}, {"kd(bd)", "double"}, {"kz(bz)", "boolean"}};
+        for (final String[] c : cases) {
+            check(mismatches, "formula " + c[0], List.of(c[1], c[1]), () -> formulaValues(source, c[0]));
+            final String predicate = c[0] + ".equals(`" + c[1] + "`)";
+            check(mismatches, "where " + predicate, List.of(0L, 1L), () -> wherePositions(source, predicate));
+        }
+        assertEquals("", String.join("\n", mismatches));
+    }
+
+    @Test
+    public void variablesOfEachBoxTypeAgree() {
+        QueryScope.addParam("bb", Byte.valueOf((byte) 5));
+        QueryScope.addParam("bs", Short.valueOf((short) 5));
+        QueryScope.addParam("bl", Long.valueOf(5L));
+        QueryScope.addParam("bf", Float.valueOf(1.5f));
+        QueryScope.addParam("bd", Double.valueOf(1.5));
+        final Table source = withNullRow();
+        final List<String> mismatches = new ArrayList<>();
+        check(mismatches, "type of bb", byte.class, () -> formulaType(source, "bb"));
+        check(mismatches, "type of bs", short.class, () -> formulaType(source, "bs"));
+        check(mismatches, "type of bl", long.class, () -> formulaType(source, "bl"));
+        check(mismatches, "type of bf", float.class, () -> formulaType(source, "bf"));
+        check(mismatches, "type of bd", double.class, () -> formulaType(source, "bd"));
+        checkFormulaAndWhereValue(mismatches, source, "bb + 1", 6);
+        checkFormulaAndWhereValue(mismatches, source, "bs + 1", 6);
+        checkFormulaAndWhereValue(mismatches, source, "bl + 1", 6L);
+        checkFormulaAndWhereValue(mismatches, source, "bf + 1", 2.5f);
+        checkFormulaAndWhereValue(mismatches, source, "bd + 1", 2.5);
+        assertEquals("", String.join("\n", mismatches));
+    }
+
+    // A column wins over a query-scope variable of the same name, and a primitive column is not re-boxed.
+    @Test
+    public void columnShadowsVariable() {
+        final Table source = TableTools.newTable(intCol("bi", 5, 6));
+        final List<String> mismatches = new ArrayList<>();
+        check(mismatches, "formula bi + 1", List.of(6, 7), () -> formulaValues(source, "bi + 1"));
+        check(mismatches, "where bi + 1 == 6", List.of(0L), () -> wherePositions(source, "bi + 1 == 6"));
+        checkThrows(mismatches, "formula bi.toString()", QueryLanguageParser.QueryLanguageParseException.class,
+                () -> formulaValues(source, "bi.toString()"));
+        checkThrows(mismatches, "where bi.toString().equals(`5`)",
+                QueryLanguageParser.QueryLanguageParseException.class,
+                () -> wherePositions(source, "bi.toString().equals(`5`)"));
+        assertEquals("", String.join("\n", mismatches));
+    }
+
     // The behavior change in DH-24757: as an int, bi binds li(long) in formulas as it already does in filters.
     @Test
     public void boxedVariableBindsPrimitiveOverload() {
@@ -200,10 +360,11 @@ public class BoxedQueryScopeVariableTest {
     @Test
     public void boxedVariableIsPrimitive() {
         final Table source = withNullRow();
-        assertEquals("type of bi", int.class, formulaType(source, "bi"));
-        assertEquals("type of bc", char.class, formulaType(source, "bc"));
-        assertEquals("formula bi + 1", List.of(2, 2), formulaValues(source, "bi + 1"));
-        assertEquals("where bi + 1 == 2", List.of(0L, 1L), wherePositions(source, "bi + 1 == 2"));
+        final List<String> mismatches = new ArrayList<>();
+        check(mismatches, "type of bi", int.class, () -> formulaType(source, "bi"));
+        check(mismatches, "type of bc", char.class, () -> formulaType(source, "bc"));
+        checkFormulaAndWhereValue(mismatches, source, "bi + 1", 2);
+        assertEquals("", String.join("\n", mismatches));
     }
 
     @Test
@@ -250,6 +411,20 @@ public class BoxedQueryScopeVariableTest {
         }
         check(mismatches, "formula " + expr, Arrays.asList(expected), () -> formulaValues(source, expr));
         check(mismatches, "where " + expr, kept, () -> wherePositions(source, expr));
+    }
+
+    /** {@code expr} is {@code expected} on every row as a formula, and {@code where((expr) == expected)} keeps all. */
+    private static void checkFormulaAndWhereValue(final List<String> mismatches, final Table source, final String expr,
+            final Object expected) {
+        final List<Object> values = new ArrayList<>();
+        final List<Long> all = new ArrayList<>();
+        for (long i = 0; i < source.size(); i++) {
+            values.add(expected);
+            all.add(i);
+        }
+        check(mismatches, "formula " + expr, values, () -> formulaValues(source, expr));
+        final String predicate = "(" + expr + ") == " + expected;
+        check(mismatches, "where " + predicate, all, () -> wherePositions(source, predicate));
     }
 
     /** {@code expr} throws with {@code causeType} in its cause chain, both as a formula and in {@code where}. */
