@@ -45,7 +45,7 @@ Defines how special cases should behave. If omitted, `Ema` uses default [`Operat
 </Param>
 <Param name="timestampColumn" type="String">
 
-The column in the source table to use for timestamps. Used only for time-based decay. The column must be an `Instant`, `ZonedDateTime`, or `long` column. Within each group, a timestamp that is earlier than the previous valid row's timestamp causes the operation to fail.
+The column in the source table to use for timestamps. Used only for time-based decay. The column must be an `Instant` or `long` column. Within each group, a timestamp that is earlier than the previous valid row's timestamp causes the operation to fail.
 
 </Param>
 <Param name="tickDecay" type="double">
