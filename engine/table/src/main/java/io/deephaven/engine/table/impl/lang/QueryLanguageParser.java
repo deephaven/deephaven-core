@@ -1956,20 +1956,6 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
     }
 
     /**
-     * Checks whether the conversion from {@code original} to {@code target} is a widening primitive conversion. The
-     * arguments must be primitive types (not boxed types).
-     * <p>
-     * This method return false if {@code original} and {@code target} represent the same type, as such a conversion is
-     * the identity conversion, not a widening conversion.
-     * <p>
-     * See <a href="https://docs.oracle.com/javase/specs/jls/se8/html/jls-5.html#jls-5.1.2">the JLS</a> for more info.
-     *
-     * @param original The type to convert <b>from</b>.
-     * @param target The type to convert <b>to</b>.
-     * @return {@code true} if a conversion from {@code original} to {@code target} is a widening conversion; otherwise,
-     *         {@code false}.
-     */
-    /**
      * Unboxes {@code arg}, of type {@code argType}, for a primitive parameter of type {@code paramType}, with the
      * parameter's {@code xValue()} method. {@code Character} has only {@code charValue()}, so it is unboxed with that
      * and cast to the parameter type.
@@ -1983,6 +1969,20 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
         return new MethodCallExpr(arg, paramType.getSimpleName() + "Value", new NodeList<>());
     }
 
+    /**
+     * Checks whether the conversion from {@code original} to {@code target} is a widening primitive conversion. The
+     * arguments must be primitive types (not boxed types).
+     * <p>
+     * This method return false if {@code original} and {@code target} represent the same type, as such a conversion is
+     * the identity conversion, not a widening conversion.
+     * <p>
+     * See <a href="https://docs.oracle.com/javase/specs/jls/se8/html/jls-5.html#jls-5.1.2">the JLS</a> for more info.
+     *
+     * @param original The type to convert <b>from</b>.
+     * @param target The type to convert <b>to</b>.
+     * @return {@code true} if a conversion from {@code original} to {@code target} is a widening conversion; otherwise,
+     *         {@code false}.
+     */
     public static boolean isWideningPrimitiveConversion(Class<?> original, Class<?> target) {
         if (original == null || !original.isPrimitive() || target == null || !target.isPrimitive()
                 || original.equals(void.class) || target.equals(void.class)) {
