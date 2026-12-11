@@ -494,6 +494,52 @@ public class BarrageMessageTypeRoundTripTest extends BarrageMessageRoundTripTest
     }
 
     /**
+     * A full ticking subscription to a sorted {@code lastBy} result, which keeps the source's
+     * {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} but moves the key column to the front. The export must send the fields in
+     * the result's column order, each paired with the column of the same name, so the replica matches the source and
+     * the encodings follow their columns.
+     */
+    @Test
+    public void testReorderedSchemaAttributeFullSubscriptionTicking() {
+        final int steps = 20;
+        final int size = 100;
+        final Random random = new Random(5);
+        final ColumnInfo<?, ?>[] columnInfo = initColumnInfos(
+                new String[] {"Sym", "Status", "intCol"},
+                new SetGenerator<>("a", "b", "c"),
+                new SetGenerator<>("open", "closed"),
+                new IntGenerator(0, 100));
+        final QueryTable sourceTable = getTable(size / 4, random, columnInfo);
+        sourceTable.setAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder.from(sourceTable)
+                .putColumn("intCol", new ArrowType.Int(64, true))
+                .putEncoding("Sym", ColumnEncoding.DICTIONARY_ENCODED_INT16)
+                .build());
+
+        // sorted so the fresh lastBy that validate compares against has the same row order as the incremental one
+        final RemoteNugget nugget = new RemoteNugget(() -> sourceTable.lastBy("Status").sort("Status"));
+        final BitSet allCols = new BitSet();
+        allCols.set(0, sourceTable.numColumns());
+        final RemoteClient client = nugget.newClient(null, allCols, "reordered-schema");
+
+        final Schema received = (Schema) client.barrageTable.getAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE);
+        assertEquals(List.of("Status", "Sym", "intCol"),
+                received.getFields().stream().map(Field::getName).collect(Collectors.toList()));
+        assertNotNull(received.findField("Sym").getDictionary());
+        assertNull(received.findField("Status").getDictionary());
+        assertEquals(new ArrowType.Int(64, true), received.findField("intCol").getType());
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        for (int step = 0; step < steps; step++) {
+            updateGraph.runWithinUnitTestCycle(() -> GenerateTableUpdates.generateShiftAwareTableUpdates(
+                    GenerateTableUpdates.DEFAULT_PROFILE, size, random, sourceTable, columnInfo));
+            flushProducerTable();
+            nugget.flushClientEvents();
+            updateGraph.runWithinUnitTestCycle(updateSourceCombiner::run);
+            nugget.validate("step " + step);
+        }
+    }
+
+    /**
      * A {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} that lacks a table column must fail the subscription with
      * {@code INVALID_ARGUMENT}, and the message must survive the server's error transformer so the client sees which
      * column is missing. Before the check, the producer paired the column sources with the attribute's fields by

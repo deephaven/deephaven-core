@@ -752,8 +752,9 @@ public class BarrageUtil {
 
     /**
      * Checks that an explicit {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} holds exactly one field per column of
-     * {@code definition}, in the definition's order. The export pairs a subscription's column sources with the
-     * attribute's fields by position, so any other attribute sends a column with another column's field.
+     * {@code definition}, in any order. The export sends the fields in the definition's order and pairs each field with
+     * the column of the same name, so a missing, extra, or repeated field leaves a column without a field or a field
+     * without a column.
      *
      * @param schema the attribute's schema
      * @param definition the definition of the table carrying the attribute
@@ -769,18 +770,18 @@ public class BarrageUtil {
             return;
         }
         throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, Table.BARRAGE_SCHEMA_ATTRIBUTE
-                + " must hold one field per table column, in table order; " + mismatch + ". Table columns: "
+                + " must hold one field per table column; " + mismatch + ". Table columns: "
                 + columnNames + ". Build the attribute with BarrageSchemaBuilder.from(table) to keep the two in step.");
     }
 
     /**
      * Describes how {@code fieldNames} differs from {@code columnNames}: the columns with no field, the fields that
-     * match no column, the field names used more than once, or, when the names match as sets, the first position where
-     * the order differs. Shared by the export's attribute check and {@link BarrageSchemaBuilder#checkCompatibility}.
+     * match no column, and the field names used more than once. Order does not matter, since the export pairs fields
+     * with columns by name. Shared by the export's attribute check and {@link BarrageSchemaBuilder#checkCompatibility}.
      *
      * @param fieldNames the schema's field names, in schema order
      * @param columnNames the table's column names, in table order
-     * @return the differences, joined with {@code "; "}, or {@code null} when the two lists are equal
+     * @return the differences, joined with {@code "; "}, or {@code null} when each column has exactly one field
      */
     @Nullable
     static String describeCoverageMismatch(
@@ -814,15 +815,7 @@ public class BarrageUtil {
         if (!duplicates.isEmpty()) {
             differences.add("fields named more than once " + duplicates);
         }
-        if (differences.isEmpty()) {
-            int position = 0;
-            while (fieldNames.get(position).equals(columnNames.get(position))) {
-                ++position;
-            }
-            differences.add("at position " + position + " the table has column " + columnNames.get(position)
-                    + " but the schema has field " + fieldNames.get(position));
-        }
-        return String.join("; ", differences);
+        return differences.isEmpty() ? null : String.join("; ", differences);
     }
 
     public static ByteString schemaBytes(@NotNull final ToIntFunction<FlatBufferBuilder> schemaPayloadWriter) {
@@ -1138,11 +1131,9 @@ public class BarrageUtil {
                     .filter(ColumnFormatting::isFormattingColumn)
                     .forEach(formatColumns::add);
 
-            final Map<String, ColumnDefinition<?>> columnDefinitionMap = new LinkedHashMap<>();
-            columnDefinitions.stream().filter(column -> fieldMap.containsKey(column.getName()))
-                    .forEach(column -> columnDefinitionMap.put(column.getName(), column));
-
-            return fieldMap.keySet().stream().map(columnDefinitionMap::get).map(fieldFor);
+            // send the fields in table order, which the subscription path pairs with column sources by position;
+            // an attribute that kept its fields through a reordering operation (firstBy, lastBy) still pairs by name
+            return columnDefinitions.stream().filter(column -> fieldMap.containsKey(column.getName())).map(fieldFor);
         }
 
         // Find the format columns

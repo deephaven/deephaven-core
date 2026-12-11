@@ -881,8 +881,12 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
         assertAttributeRejected(base,
                 new Schema(List.of(a, b, c, new Field("D", FieldType.nullable(new ArrowType.Int(32, true)), null))),
                 "fields that match no column [D]");
-        assertAttributeRejected(base, new Schema(List.of(a, c, b)),
-                "at position 1 the table has column B but the schema has field C");
+        // one field per column in another order passes, and the export sends the fields in table order
+        assertThat(BarrageUtil.schemaFromTable(
+                base.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, new Schema(List.of(c, a, b)))))
+                .getFields())
+                .extracting(Field::getName).containsExactly("A", "B", "C");
+
         assertAttributeRejected(base,
                 new Schema(List.of(a, new Field("Bee", b.getFieldType(), b.getChildren()), c)),
                 "no field for columns [B]", "fields that match no column [Bee]");

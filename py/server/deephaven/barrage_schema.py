@@ -26,9 +26,9 @@ the column, so the call sets the wire type and removes any encoding, while ``put
 An encoding is chosen for a wire type, so a new wire type starts unencoded.
 
 An attached schema is followed exactly: the server's encoding auto-detection is off for the whole table, so a column
-the schema leaves unencoded is sent unencoded. The schema must hold one field per table column, in table order; the
-server rejects any other schema at export. Call ``check_compatibility`` before ``build`` to check the schema against the table the
-schema is for and get every problem at once.
+the schema leaves unencoded is sent unencoded. The schema must hold one field per table column, in any order; the
+server sends the fields in table order and rejects any other schema at export. Call ``check_compatibility`` before
+``build`` to check the schema against the table the schema is for and get every problem at once.
 """
 
 from __future__ import annotations
@@ -391,7 +391,7 @@ class BarrageSchemaBuilder(JObjectWrapper):
         self, table: Table | TableDefinition
     ) -> BarrageSchemaBuilder:
         """Checks the schema ``build`` would return against the table the schema is for, and reports every problem at
-        once: the schema must hold one field per table column, in table order; the server must be able to write each
+        once: the schema must hold one field per table column, in any order; the server must be able to write each
         column's type as the column's wire type; and no array, vector, or map column may be dictionary encoded. The
         builder does not change.
 

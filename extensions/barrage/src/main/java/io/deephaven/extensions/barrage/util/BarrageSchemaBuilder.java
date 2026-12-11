@@ -68,9 +68,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * <h2>What the attribute changes</h2> An attached attribute is followed exactly: the server's encoding auto-detection
  * is off for the whole table, so a column the attribute leaves unencoded is sent unencoded. The attribute must hold one
- * field per table column, in table order; the server rejects any other attribute at export. Call
- * {@link #checkCompatibility(Table)} before {@link #build()} to check the schema against the table the schema is for,
- * and get every problem at once instead of a failed export.
+ * field per table column, in any order; the server sends the fields in table order and rejects any other attribute at
+ * export. Call {@link #checkCompatibility(Table)} before {@link #build()} to check the schema against the table the
+ * schema is for, and get every problem at once instead of a failed export.
  *
  * <h2>Supported encodings</h2> Run-end encoding applies to every wire type, including a list, a union, and a map.
  * Dictionary encoding applies to scalar wire types only: not to a list, a union, or a map, and not to an array,
@@ -406,8 +406,7 @@ public final class BarrageSchemaBuilder {
      * Checks the schema {@link #build()} would return against {@code definition}, the definition of the table the
      * schema is for, and reports every problem at once. The checks:
      * <ul>
-     * <li>the schema holds one field per column of {@code definition}, in the definition's order, as the export
-     * requires;</li>
+     * <li>the schema holds one field per column of {@code definition}, in any order, as the export requires;</li>
      * <li>the server can write each column's Java type as the column's wire type;</li>
      * <li>no array, {@code Vector}, or {@code Map} column is dictionary encoded;</li>
      * <li>the checks {@link #build()} makes, which need no definition.</li>
@@ -424,7 +423,7 @@ public final class BarrageSchemaBuilder {
         final String mismatch =
                 BarrageUtil.describeCoverageMismatch(List.copyOf(columns.keySet()), definition.getColumnNames());
         if (mismatch != null) {
-            problems.add("the schema must hold one field per table column, in table order: " + mismatch);
+            problems.add("the schema must hold one field per table column: " + mismatch);
         }
         for (final Map.Entry<String, Column> entry : columns.entrySet()) {
             final String name = entry.getKey();

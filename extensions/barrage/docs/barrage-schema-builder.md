@@ -25,7 +25,7 @@ classes, and every hand-built schema had to get the following right:
   about 40 lines of Java.
 - **Dictionary ids.** Each dictionary needs an id that collides with no other column's id, including the ids
   auto-detection gave columns the caller never touched.
-- **Coverage and order.** The schema must hold one field per table column, in table order. The subscription path
+- **Coverage and order.** The schema had to hold one field per table column, in table order. The subscription path
   pairs column sources with schema fields by position, so a schema with a missing, extra, or reordered field sent a
   column under another column's field, or failed with a `NullPointerException`.
 - **Unwrapping.** Re-encoding a column of an existing schema (an uploaded table's attribute, for example) meant
@@ -161,7 +161,7 @@ change the builder and can be called again.
 the table the schema is for, and throw one `IllegalArgumentException` listing every problem. A schema that fits
 returns the builder, so `builder.checkCompatibility(table).build()` chains. The checks:
 
-- One field per table column, in table order, with the same wording the export uses
+- One field per table column, in any order, with the same wording the export uses
   (`BarrageUtil.describeCoverageMismatch`).
 - A writer exists for each column's pair of Java type and wire type. The check builds the writer through
   `DefaultChunkWriterFactory`, the code the export runs, so a field the writer rejects (an interval unit a `Duration`
@@ -224,11 +224,13 @@ The builder relies on the export following an attribute exactly, so the work als
 did not.
 
 - **An attribute that does not fit the table fails the export.** Every table export checks that the attribute holds
-  one field per table column, in table order, before building any writer. A mismatch fails with `INVALID_ARGUMENT`,
+  one field per table column, in any order, before building any writer. A mismatch fails with `INVALID_ARGUMENT`,
   naming the columns that differ, through a `StatusRuntimeException`, so the message reaches the client instead of
-  the "Details Logged w/ID" a plain exception gets. Formatting columns count like any other column. `firstBy` and
-  `lastBy` reorder key columns while keeping the attribute, so those results now fail with the clear error instead of
-  sending mis-paired data.
+  the "Details Logged w/ID" a plain exception gets. Formatting columns count like any other column.
+- **The export sends an attribute's fields in table order.** The export used to send the fields in the attribute's
+  order while the subscription path paired them with column sources in table order. `firstBy` and `lastBy` keep the
+  attribute but move key columns to the front, so a `lastBy` of an uploaded table sent each moved column under
+  another column's field. The export now pairs each field with the column of the same name.
 - **A run-end encoded attribute column keeps the column's Java type on Deephaven readers.** Readers take a run-end
   column's type from the `values` child, but the export put the generated `deephaven:type` on the parent only, so
   through an attribute a `BigDecimal` column read back as `byte[]` and a `ZonedDateTime` column as `Instant`. The
@@ -298,6 +300,7 @@ In `extensions/barrage/src/test/java/io/deephaven/extensions/barrage/util/` unle
 | Nested wire types built in Python export to an Arrow client (pyarrow) | `py/server/tests/test_barrage_schema.py` `test_nested_types_export_to_pyarrow` |
 | A run-end union branch or map key or value, and a union of more than 127 branches, fail the check | `BarrageSchemaBuilderTest.testRunEndEncodedUnionBranchAndMapValueFailCompatibilityCheck`, `testUnionWithTooManyBranchesFailsCompatibilityCheck` |
 | An attribute that does not fit the table fails the export with the columns named | `BarrageUtilTest.testSchemaAttributeMustMatchTableColumns`; client-visible through a subscription: `server/.../BarrageMessageTypeRoundTripTest.testSubsetSchemaAttributeFailsSubscription` |
+| A reordered attribute (a `lastBy` result) exports in table order, each field with the column of the same name | `BarrageUtilTest.testSchemaAttributeMustMatchTableColumns`; ticking subscription: `server/.../BarrageMessageTypeRoundTripTest.testReorderedSchemaAttributeFullSubscriptionTicking` |
 | A built schema drives a ticking subscription | `server/.../BarrageMessageTypeRoundTripTest.testBarrageSchemaBuilderFullSubscriptionTicking` |
 | The Python wrapper | `py/server/tests/test_barrage_schema.py` |
 
