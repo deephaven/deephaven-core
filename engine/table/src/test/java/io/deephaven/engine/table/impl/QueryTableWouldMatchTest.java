@@ -21,6 +21,7 @@ import io.deephaven.engine.table.WouldMatchPair;
 import io.deephaven.engine.table.impl.select.DynamicWhereFilter;
 import io.deephaven.engine.table.impl.select.WhereFilter;
 import io.deephaven.engine.table.impl.select.WhereFilterImpl;
+import io.deephaven.engine.table.impl.select.WhereFilterInvertedImpl;
 import io.deephaven.engine.table.impl.util.ImmediateJobScheduler;
 import io.deephaven.engine.table.vectors.ColumnVectors;
 import io.deephaven.util.SafeCloseable;
@@ -545,6 +546,38 @@ public class QueryTableWouldMatchTest extends QueryTableTestBase {
 
             assertEquals(0, regularFilter.numRowsProcessed());
             assertEquals(0, invertedFilter.numRowsProcessed());
+        }
+    }
+
+    /**
+     * A where on a match column answers an inverted filter ({@link WhereFilterInvertedImpl}) from the pushdown of the
+     * filter inside the inversion, for the initial rows and for the rows an update adds and modifies: the engine scans
+     * no row with the filter.
+     */
+    @Test
+    public void testInvertedWhereOnMatchColumnTakesThePushdown() {
+        final QueryTable source = testRefreshingTable(i(2, 4, 6, 8).toTracking(), col("Number", 0, 1, 2, 3));
+        final Table result = source.wouldMatch("M=Number > 1");
+        try (final RowSetCapturingFilter notRegularFilter = new RowSetCapturingFilter(
+                WhereFilterInvertedImpl.of(new MatchFilter(MatchOptions.REGULAR, "M", true)));
+                final RowSetCapturingFilter notInvertedFilter = new RowSetCapturingFilter(
+                        WhereFilterInvertedImpl.of(new MatchFilter(MatchOptions.INVERTED, "M", true)))) {
+            final Table notRegular = result.where(notRegularFilter);
+            final Table notInverted = result.where(notInvertedFilter);
+            assertTableEquals(result.where("Number <= 1"), notRegular);
+            assertTableEquals(result.where("Number > 1"), notInverted);
+
+            final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+            updateGraph.runWithinUnitTestCycle(() -> {
+                addToTable(source, i(2, 10, 12), col("Number", 5, 0, 7));
+                removeRows(source, i(8));
+                source.notifyListeners(i(10, 12), i(8), i(2));
+            });
+            assertTableEquals(result.where("Number <= 1"), notRegular);
+            assertTableEquals(result.where("Number > 1"), notInverted);
+
+            assertEquals(0, notRegularFilter.numRowsProcessed());
+            assertEquals(0, notInvertedFilter.numRowsProcessed());
         }
     }
 
