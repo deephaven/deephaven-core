@@ -55,7 +55,7 @@ When [`to_numpy`](../reference/numpy/to-numpy.md) converts a table, it does not 
 - A null in a `Boolean` or `String` column raises an error, because NumPy `bool` and `str` arrays have no null value.
 - Nulls in other object columns appear as `None`.
 
-To convert a `Boolean` or `String` column that has nulls and pick what a null becomes, convert the table with [`to_pandas`](../reference/pandas/to-pandas.md) first. With either the default `"numpy_nullable"` backend or `"pyarrow"`, nulls in `Boolean` and `String` columns become `pd.NA`. Then call `to_numpy` on the column with a `dtype` and an `na_value`. For example, `df["B"].to_numpy(dtype=bool, na_value=False)` returns a `bool` array, and `df["B"].isna().to_numpy()` returns a null mask. Without `dtype` and `na_value`, `to_numpy` returns an `object` array that holds `pd.NA`.
+To keep the nulls, use [`to_pandas`](../reference/pandas/to-pandas.md) instead.
 
 Use [`dh_null_to_nan`](../reference/numpy/dh-null-to-nan.md) from [`deephaven.jcompat`](/core/pydoc/code/deephaven.jcompat.html) to convert null constants to `numpy.nan`. For integer, Boolean, or character arrays, pass `type_promotion=True`, which returns a new `float64` array. Without it, [`dh_null_to_nan`](../reference/numpy/dh-null-to-nan.md) raises an error for those arrays.
 
