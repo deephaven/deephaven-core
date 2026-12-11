@@ -4,76 +4,94 @@ title: How efficient are my table selection operations?
 
 _How much memory do my [`select`](../table-operations/select/select.md) and [`update`](../table-operations/select/update.md) operations waste? Are they efficient?_
 
-[`select`](../table-operations/select/select.md) and [`update`](../table-operations/select/update.md) create in-memory columns of data, whereas [`view`](../table-operations/select/view.md), [`updateView`](../table-operations/select/update-view.md), and [`lazyUpdate`](../table-operations/select/lazy-update.md) do not.
+[`select`](../table-operations/select/select.md) and [`update`](../table-operations/select/update.md) create in-memory columns of data. [`view`](../table-operations/select/view.md) and [`updateView`](../table-operations/select/update-view.md) do not store results, and [`lazyUpdate`](../table-operations/select/lazy-update.md), by default, stores a cache of results keyed by input values.
 
 Deephaven recommends using [`select`](../table-operations/select/select.md) and [`update`](../table-operations/select/update.md) when calculations are expensive, or the results are needed for multiple downstream operations. These methods can cause issues when data gets sufficiently large, as they can consume a lot of memory.
 
-How efficient are your [`select`](../table-operations/select/select.md) and [`update`](../table-operations/select/update.md) operations? This page gives you a query to run in the Deephaven console to find out.
-
-To better understand how efficient your memory usage is, execute the following Groovy code:
-
-```groovy skip-test
-import gnu.trove.TCollections
-import gnu.trove.set.hash.TLongHashSet
-import gnu.trove.map.hash.TObjectIntHashMap
-import gnu.trove.impl.Constants
-import io.deephaven.engine.table.impl.sources.SparseArrayColumnSource
-import io.deephaven.util.type.TypeUtils
-
-simpleSizeLookupBuilder = new TObjectIntHashMap<>(Constants.DEFAULT_CAPACITY, Constants.DEFAULT_LOAD_FACTOR, 0)
-simpleSizeLookup = TCollections.unmodifiableMap(simpleSizeLookupBuilder)
-
-accumulateBlocks = { long rowKey, TLongHashSet longSet -> longSet.add(rowKey >> 10) }
-getSimpleDataRecordSizeInBytes = { type -> simpleSizeLookup.get(TypeUtils.getBoxedType(type)) }
-
-checkSparsity = { bindingVarEntry, list ->
-    def varName = bindingVarEntry.getKey()
-    def varValue = bindingVarEntry.getValue()
-    if (varValue instanceof Table) {
-        def s = varValue.getColumnSources().stream()
-        s = s.filter({cs -> cs instanceof SparseArrayColumnSource})
-        s = s.map({cs -> cs.getType()})
-        s = s.mapToInt({cst -> int result = getSimpleDataRecordSizeInBytes(cst); return result == 0 ? 8 : result; })
-        colByteSizeSum = s.sum()
-        if (colByteSizeSum > 0) {
-            def longSet = new TLongHashSet()
-            long idealBlocks = ((varValue.getRowSet().size() + 1023) / 1024)
-            varValue.getRowSet().forAllRowKeys({rowKey -> accumulateBlocks(rowKey, longSet)})
-            long actualBlocks = longSet.size()
-            double efficiency = (idealBlocks / actualBlocks) * 100
-            println varName + ": ideal blocks=" + idealBlocks + ", actual blocks=" + actualBlocks + ", efficiency=" + efficiency + "%"
-            list.add([varName, efficiency])
-        }
-    }
-
-}
-
-bindingVars = new HashMap(getBinding().getVariables())
-resultList = []
-bindingVars.entrySet().forEach({e -> checkSparsity(e, resultList)})
-resultList.sort({e1, e2 -> -1 * Long.compare(e1.get(1), e2.get(1))})
-println resultList
-```
-
-An efficiency of 100% means that the selection operations are perfectly efficient - there is no wasted memory. This is the ideal case.
-
-> **Tip:** Perfect efficiency is not always possible, especially with complex or refreshing tables. Aim for higher efficiency, but don't worry if you can't reach 100% in every case.
-
-An important detail about this code is that it checks memory efficiency for columns backed by a [`SparseArrayColumnSource`](https://docs.deephaven.io/core/javadoc/io/deephaven/engine/table/impl/sources/SparseArrayColumnSource.html). This does not apply to all columns. The simplest way to construct a table with columns backed by these is to create a [non-flat](../table-operations/metadata/isFlat.md) refreshing table with in-memory columns. You can force all columns into memory with [`select`](../table-operations/select/select.md).
+To try it, first create a refreshing table with sparse-backed columns:
 
 ```groovy ticking-table order=null
 t1 = timeTable("PT1s").update("X = randomDouble(-1, 1)").where("X > -0.75")
 ```
+
+Once `t1` has accumulated some rows, run the following Groovy script in the console to estimate how tightly each table's row keys are packed into the blocks its in-memory columns use.
+
+```groovy skip-test
+import io.deephaven.engine.table.impl.sources.SparseArrayColumnSource
+import io.deephaven.engine.table.impl.sources.NanosBasedTimeSparseArraySource
+
+checkEfficiency = { varName, table ->
+    def hasSparse = table.getColumnSources().any { it instanceof SparseArrayColumnSource || it instanceof NanosBasedTimeSparseArraySource }
+    if (!hasSparse) return null
+
+    def rowSet = table.getRowSet()
+    if (rowSet.isEmpty()) return null
+
+    long actualBlocks = 0
+    long lastBlock = -1
+    rowSet.forAllRowKeyRanges({ start, end ->
+        long firstBlock = start >> 10
+        actualBlocks += (end >> 10) - firstBlock + 1
+        if (firstBlock == lastBlock) actualBlocks--
+        lastBlock = end >> 10
+    })
+
+    long idealBlocks = (rowSet.size() + 1023).intdiv(1024)
+    double efficiency = ((double) idealBlocks / actualBlocks) * 100
+
+    println varName + ": ideal blocks=" + idealBlocks + ", actual blocks=" + actualBlocks + ", efficiency=" + efficiency + "%"
+    return [varName, efficiency]
+}
+
+def resultList = []
+new HashMap(getBinding().getVariables()).each { name, value ->
+    if (value instanceof Table) {
+        def result = checkEfficiency(name, value)
+        if (result != null) resultList.add(result)
+    }
+}
+resultList.sort { e1, e2 -> Double.compare(e2[1], e1[1]) }
+println resultList
+```
+
+For `t1`, the script prints output like:
 
 ```text
 t1: ideal blocks=1, actual blocks=1, efficiency=100.0%
 [[t1, 100.0]]
 ```
 
-> [!NOTE]
-> A "flat" table has a flat row set. That means the row set increases monotonically from 0 to the number of rows minus one with no gaps.
+## How to read the result
+
+The script divides the row-key space into blocks of 1,024 keys that start at multiples of 1,024, so keys 1023 and 1024 fall in different blocks. **Ideal blocks** is the fewest blocks the rows could fit in, **actual blocks** is the number they occupy, and **efficiency** is ideal divided by actual as a percentage. An efficiency of 100% means the rows occupy the fewest blocks possible, not that every key in those blocks is used.
+
+The score reflects row-key packing, not total memory use. The script reads only the table's own row keys. A table created with [`where`](../table-operations/filter/where.md) keeps its parent's row keys, so depending on which rows the filter removes, its score can be lower than, the same as, or higher than its parent's. The filtered table also shares its parent's column sources, and the memory those use for the removed rows is not part of the score.
+
+> [!TIP]
+> Perfect efficiency is not always possible, especially with complex or refreshing tables. Aim for higher efficiency, but don't worry if you can't reach 100% in every case.
+
+## Which tables appear
+
+The script checks only columns backed by a [`SparseArrayColumnSource`](https://deephaven.io/core/javadoc/io/deephaven/engine/table/impl/sources/SparseArrayColumnSource.html) or, for `Instant` and other time columns, a [`NanosBasedTimeSparseArraySource`](https://deephaven.io/core/javadoc/io/deephaven/engine/table/impl/sources/NanosBasedTimeSparseArraySource.html). Whether a table's columns use these sources depends on how [`select`](../table-operations/select/select.md) or [`update`](../table-operations/select/update.md) stored the result:
+
+- On a static flat table, `select` and `update` write flat arrays, so the script skips the result.
+- On a static table that isn't flat, `select` usually gives the result flat row keys and writes flat arrays. It keeps the parent's row keys instead when it carries over an in-memory column unchanged and the sparse layout's memory overhead is small; its new columns then use these sources.
+- On a static table that isn't flat and has columns, `update` keeps the parent's row keys. Its new columns use these sources, unless the sparse layout's memory overhead is too large, in which case it stores them through a row redirection.
+- On a refreshing table, `select` and `update` typically use these sources.
+
+When a result is stored through a row redirection, its columns are wrappers around these sources, and the script skips them. Tables with no sparse-backed columns or an empty row set are also skipped.
 
 ## Related documentation
 
 - [Select, view, and update data](../../how-to-guides/use-select-view-update.md)
+- [`select`](../table-operations/select/select.md)
+- [`update`](../table-operations/select/update.md)
+- [`view`](../table-operations/select/view.md)
+- [`updateView`](../table-operations/select/update-view.md)
+- [`lazyUpdate`](../table-operations/select/lazy-update.md)
 - [`isFlat`](../table-operations/metadata/isFlat.md)
+- [`timeTable`](../table-operations/create/timeTable.md)
+- [`where`](../table-operations/filter/where.md)
+- [`randomDouble` Javadoc](https://deephaven.io/core/javadoc/io/deephaven/function/Random.html#randomDouble(double,double))
+- [`SparseArrayColumnSource` Javadoc](https://deephaven.io/core/javadoc/io/deephaven/engine/table/impl/sources/SparseArrayColumnSource.html)
+- [`NanosBasedTimeSparseArraySource` Javadoc](https://deephaven.io/core/javadoc/io/deephaven/engine/table/impl/sources/NanosBasedTimeSparseArraySource.html)
