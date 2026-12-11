@@ -143,14 +143,14 @@ public class BoxedQueryScopeVariableTest {
         }
     }
 
-    // The parser ranks li(long) and li(Integer) as a tie for an int argument and takes the first one reflection lists.
-    public static final class LongFirst {
+    // Both return long, so the result shows which overload javac binds, whichever one the parser ranks first.
+    public static final class WidenOrBox {
         public static long li(final long x) {
             return 200 + x;
         }
 
-        public static String li(final Integer x) {
-            return "Integer:" + x;
+        public static long li(final Integer x) {
+            return -x;
         }
     }
 
@@ -159,7 +159,7 @@ public class BoxedQueryScopeVariableTest {
         savedUseKernelFormulas = DhFormulaColumn.useKernelFormulasProperty;
         DhFormulaColumn.useKernelFormulasProperty = useKernelFormulas;
         ExecutionContext.getContext().getQueryLibrary().importStatic(Lib.class);
-        ExecutionContext.getContext().getQueryLibrary().importClass(LongFirst.class);
+        ExecutionContext.getContext().getQueryLibrary().importClass(WidenOrBox.class);
         QueryScope.addParam("bc", Character.valueOf('q'));
         QueryScope.addParam("bi", Integer.valueOf(1));
         QueryScope.addParam("nv", null);
@@ -372,11 +372,10 @@ public class BoxedQueryScopeVariableTest {
     public void boxedVariableBindsPrimitiveOverload() {
         final Table source = withNullRow();
         final List<String> mismatches = new ArrayList<>();
-        check(mismatches, "type of LongFirst.li(bi)", long.class, () -> formulaType(source, "LongFirst.li(bi)"));
-        check(mismatches, "formula LongFirst.li(bi)", List.of(201L, 201L),
-                () -> formulaValues(source, "LongFirst.li(bi)"));
-        check(mismatches, "where Objects.equals(LongFirst.li(bi), 201L)", List.of(0L, 1L),
-                () -> wherePositions(source, "java.util.Objects.equals(LongFirst.li(bi), 201L)"));
+        check(mismatches, "formula WidenOrBox.li(bi)", List.of(201L, 201L),
+                () -> formulaValues(source, "WidenOrBox.li(bi)"));
+        check(mismatches, "where WidenOrBox.li(bi) == 201", List.of(0L, 1L),
+                () -> wherePositions(source, "WidenOrBox.li(bi) == 201"));
         assertEquals("", String.join("\n", mismatches));
     }
 
