@@ -11,8 +11,6 @@ import com.palantir.javapoet.JavaFile;
 import com.palantir.javapoet.MethodSpec;
 import com.palantir.javapoet.ParameterizedTypeName;
 import com.palantir.javapoet.TypeSpec;
-import io.deephaven.auth.AuthContext;
-import io.deephaven.engine.table.Table;
 
 import javax.lang.model.element.Modifier;
 import java.io.IOException;
@@ -20,33 +18,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
 
-import static io.deephaven.auth.codegen.GenerateServiceAuthWiring.generateTypeMap;
-
 public class GenerateContextualAuthWiring {
     private static final String CHECK_PERMISSION = "checkPermission";
+    private static final ClassName TABLE = ClassName.get("io.deephaven.engine.table", "Table");
+    private static final ParameterizedTypeName LIST_OF_TABLE =
+            ParameterizedTypeName.get(ClassName.get(List.class), TABLE);
 
-    public static void main(String[] args) throws IOException {
-        final PluginProtos.CodeGeneratorRequest request = PluginProtos.CodeGeneratorRequest.parseFrom(System.in);
-        final PluginProtos.CodeGeneratorResponse.Builder response = PluginProtos.CodeGeneratorResponse.newBuilder();
-
-        // tell protoc that we support proto3's optional as synthetic oneof feature
-        response.setSupportedFeatures(PluginProtos.CodeGeneratorResponse.Feature.FEATURE_PROTO3_OPTIONAL_VALUE);
-
-        // create a mapping from message type to java type name
-        final Map<String, String> typeMap = generateTypeMap(request);
-
-        // for each service, generate the auth wiring
-        for (final DescriptorProtos.FileDescriptorProto file : request.getProtoFileList()) {
-            for (final DescriptorProtos.ServiceDescriptorProto service : file.getServiceList()) {
-                // only table services perform an authorization check using contextual source tables
-                generateForService(response, service, typeMap);
-            }
-        }
-
-        response.build().toByteString().writeTo(System.out);
-    }
-
-    private static void generateForService(
+    public static void generateForService(
             final PluginProtos.CodeGeneratorResponse.Builder response,
             final DescriptorProtos.ServiceDescriptorProto service,
             final Map<String, String> typeMap) throws IOException {
@@ -64,8 +42,8 @@ public class GenerateContextualAuthWiring {
                 .addJavadoc("A default implementation that funnels all requests to invoke {@code checkPermission}.\n");
         final MethodSpec.Builder delegateMethodSpec = MethodSpec.methodBuilder("checkPermission")
                 .addModifiers(Modifier.PROTECTED, Modifier.ABSTRACT)
-                .addParameter(AuthContext.class, "authContext")
-                .addParameter(ParameterizedTypeName.get(List.class, Table.class), "sourceTables");
+                .addParameter(ClassName.get("io.deephaven.auth", "AuthContext"), "authContext")
+                .addParameter(LIST_OF_TABLE, "sourceTables");
         delegateAllSpec.addMethod(delegateMethodSpec.build());
         visitAllMethods(service, typeMap, delegateAllSpec, (methodName, method) -> {
             method.addCode("checkPermission(authContext, sourceTables);\n");
@@ -80,8 +58,8 @@ public class GenerateContextualAuthWiring {
         final MethodSpec.Builder allowAllMethodSpec = MethodSpec.methodBuilder("checkPermission")
                 .addAnnotation(Override.class)
                 .addModifiers(Modifier.PROTECTED)
-                .addParameter(AuthContext.class, "authContext")
-                .addParameter(ParameterizedTypeName.get(List.class, Table.class), "sourceTables");
+                .addParameter(ClassName.get("io.deephaven.auth", "AuthContext"), "authContext")
+                .addParameter(LIST_OF_TABLE, "sourceTables");
         // default impl is to do nothing
         allowAllSpec.addMethod(allowAllMethodSpec.build());
 
@@ -95,8 +73,8 @@ public class GenerateContextualAuthWiring {
         final MethodSpec.Builder denyAllMethodSpec = MethodSpec.methodBuilder("checkPermission")
                 .addAnnotation(Override.class)
                 .addModifiers(Modifier.PROTECTED)
-                .addParameter(AuthContext.class, "authContext")
-                .addParameter(ParameterizedTypeName.get(List.class, Table.class), "sourceTables");
+                .addParameter(ClassName.get("io.deephaven.auth", "AuthContext"), "authContext")
+                .addParameter(LIST_OF_TABLE, "sourceTables");
         denyAllMethodSpec.addCode("$T.operationNotAllowed();\n", authWiringClass);
         denyAllSpec.addMethod(denyAllMethodSpec.build());
 
@@ -173,9 +151,9 @@ public class GenerateContextualAuthWiring {
             final String checkMethodName = CHECK_PERMISSION + method.getName();
             final MethodSpec.Builder methodSpec = MethodSpec.methodBuilder(checkMethodName)
                     .addModifiers(Modifier.PUBLIC)
-                    .addParameter(AuthContext.class, "authContext")
+                    .addParameter(ClassName.get("io.deephaven.auth", "AuthContext"), "authContext")
                     .addParameter(ClassName.bestGuess(realType), "request")
-                    .addParameter(ParameterizedTypeName.get(List.class, Table.class), "sourceTables");
+                    .addParameter(LIST_OF_TABLE, "sourceTables");
             visitor.accept(checkMethodName, methodSpec);
             typeSpec.addMethod(methodSpec.build());
         }

@@ -117,12 +117,15 @@ option optimize_for = SPEED;
 option go_package = "github.com/deephaven/deephaven-core/go/internal/proto/inputtable";
 
 import "deephaven_core/proto/ticket.proto";
+import "deephaven_core/proto/auth.proto";
 import "google/protobuf/any.proto";
 
 /*
  * This service offers methods to manipulate the contents of input tables.
  */
 service InputTableService {
+    option (contextual_auth) = true;
+
     /*
      * Adds the provided table to the specified input table. The new data to add must only have
      * columns (name, types, and order) which match the given input table's columns.
@@ -175,9 +178,10 @@ The `option` statements control how the Protobuf compiler, [`protoc`](https://pr
 - `optimize_for`: Optimizes the generated code for speed.
 - `go_package`: Specifies the Go import path for the generated code.
 
-An `import` statement lets this file use the definitions in another `.proto` file. The file has two imports:
+An `import` statement lets this file use the definitions in another `.proto` file. The file has three imports:
 
 - `deephaven_core/proto/ticket.proto` defines the [`Ticket`](https://github.com/deephaven/deephaven-core/blob/main/proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/ticket.proto) message type. A [`Ticket`](https://github.com/deephaven/deephaven-core/blob/main/proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/ticket.proto) is an opaque identifier that the server uses to find an object it holds, such as a table. The input table requests use [`Ticket`](https://github.com/deephaven/deephaven-core/blob/main/proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/ticket.proto) fields to name the tables involved.
+- `deephaven_core/proto/auth.proto` declares Deephaven's custom options for authorization. The server uses the `contextual_auth` option on `InputTableService` to generate its authorization checks. Code generated from `inputtable.proto` refers to `auth.proto`, so generate both.
 - `google/protobuf/any.proto` is one of Protobuf's standard definitions. The omitted metadata messages use it.
 
 ### `InputTableService`
@@ -213,7 +217,9 @@ The following excerpt shows the `ConsoleService` service definition. See the ful
  * Console interaction service
 */
 service ConsoleService {
-    rpc GetConsoleTypes(GetConsoleTypesRequest) returns (GetConsoleTypesResponse) {}
+    rpc GetConsoleTypes(GetConsoleTypesRequest) returns (GetConsoleTypesResponse) {
+        option (io.deephaven.proto.backplane.grpc.allowed_before_authentication) = true;
+    }
     rpc StartConsole(StartConsoleRequest) returns (StartConsoleResponse) {}
     rpc GetHeapInfo(GetHeapInfoRequest) returns (GetHeapInfoResponse) {}
 
@@ -263,10 +269,10 @@ Browsers can't open bidirectional gRPC streams without WebSockets, so the servic
 
 You don't need to generate code to use Deephaven's own services from Java or Groovy. The [Java client](./java-client.md) depends on the `io.deephaven:deephaven-proto-backplane-grpc` artifact, which already includes generated code for every Deephaven `.proto` file. For example, the input table service's generated class is `io.deephaven.proto.backplane.grpc.InputTableServiceGrpc`.
 
-To generate the code yourself, you need the [`protoc`](https://protobuf.dev/installation/) compiler and the [gRPC Java plugin](https://github.com/grpc/grpc-java/tree/master/compiler) (`protoc-gen-grpc-java`). The following command generates the message classes (`--java_out`) and the service stubs (`--grpc_out`) for the input table example above and the `ticket.proto` file it imports:
+To generate the code yourself, you need the [`protoc`](https://protobuf.dev/installation/) compiler and the [gRPC Java plugin](https://github.com/grpc/grpc-java/tree/master/compiler) (`protoc-gen-grpc-java`). The following command generates the message classes (`--java_out`) and the service stubs (`--grpc_out`) for the input table example above and the `ticket.proto` and `auth.proto` files it imports:
 
 ```bash
-protoc -I=<PROTO_ROOT> --plugin=protoc-gen-grpc=<GRPC_JAVA_PLUGIN> --java_out=<OUTPUT_DIR> --grpc_out=<OUTPUT_DIR> <PROTO_ROOT>/deephaven_core/proto/ticket.proto <PROTO_ROOT>/deephaven_core/proto/inputtable.proto
+protoc -I=<PROTO_ROOT> --plugin=protoc-gen-grpc=<GRPC_JAVA_PLUGIN> --java_out=<OUTPUT_DIR> --grpc_out=<OUTPUT_DIR> <PROTO_ROOT>/deephaven_core/proto/ticket.proto <PROTO_ROOT>/deephaven_core/proto/auth.proto <PROTO_ROOT>/deephaven_core/proto/inputtable.proto
 ```
 
 Where:

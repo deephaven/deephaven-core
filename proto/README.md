@@ -12,7 +12,7 @@ For Java, proto changes will be automatically reflected when building/running th
 
 ## Authorization
 
-See [authorization readme](../authorization/README.md)
+See [authorization readme](proto-backplane-grpc-auth/README.md)
 
 ## JS API
 

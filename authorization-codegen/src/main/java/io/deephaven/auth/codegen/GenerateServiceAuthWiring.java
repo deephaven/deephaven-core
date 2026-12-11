@@ -3,68 +3,43 @@
 //
 package io.deephaven.auth.codegen;
 
-import com.google.common.base.Strings;
 import com.google.protobuf.DescriptorProtos;
 import com.google.protobuf.compiler.PluginProtos;
+import com.palantir.javapoet.AnnotationSpec;
 import com.palantir.javapoet.ClassName;
 import com.palantir.javapoet.FieldSpec;
 import com.palantir.javapoet.JavaFile;
 import com.palantir.javapoet.MethodSpec;
 import com.palantir.javapoet.ParameterizedTypeName;
 import com.palantir.javapoet.TypeSpec;
-import io.deephaven.auth.AuthContext;
-import io.grpc.ServerServiceDefinition;
 
 import javax.lang.model.element.Modifier;
 import java.io.IOException;
-import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BiConsumer;
+
+import static io.deephaven.auth.codegen.CombinedAuthWiring.ALLOWED_BEFORE_AUTHENTICATION_FIELD;
+import static io.deephaven.auth.codegen.CombinedAuthWiring.hasBooleanOption;
 
 public class GenerateServiceAuthWiring {
     private static final String ON_CALL_STARTED = "onCallStarted";
     private static final String ON_MESSAGE_RECEIVED = "onMessageReceived";
 
-    public static void main(String[] args) throws IOException {
-        final PluginProtos.CodeGeneratorRequest request = PluginProtos.CodeGeneratorRequest.parseFrom(System.in);
-        final PluginProtos.CodeGeneratorResponse.Builder response = PluginProtos.CodeGeneratorResponse.newBuilder();
-
-        // tell protoc that we support proto3's optional as synthetic oneof feature
-        response.setSupportedFeatures(PluginProtos.CodeGeneratorResponse.Feature.FEATURE_PROTO3_OPTIONAL_VALUE);
-
-        // create a mapping from message type to java type name
-        final Map<String, String> typeMap = generateTypeMap(request);
-
-        // for each service, generate the auth wiring
-        for (final DescriptorProtos.FileDescriptorProto file : request.getProtoFileList()) {
-            final String realPackage = getRealPackage(file);
-            for (final DescriptorProtos.ServiceDescriptorProto service : file.getServiceList()) {
-                if (service.getName().contains("TableService")) {
-                    // all table services perform an authorization check using contextual source tables
-                    continue;
-                } else if (service.getName().contains("BrowserFlightService")) {
-                    // the browser flight requests get converted to FlightService requests based on our binding
-                    continue;
-                }
-                generateForService(realPackage, response, service, typeMap);
-            }
-        }
-
-        response.build().toByteString().writeTo(System.out);
+    private record RemovedMethod(String service, String method, String requestType) {
     }
 
-    public static Map<String, String> generateTypeMap(PluginProtos.CodeGeneratorRequest request) {
-        final Map<String, String> typeMap = new HashMap<>();
-        for (final DescriptorProtos.FileDescriptorProto file : request.getProtoFileList()) {
-            String realPackage = getRealPackage(file);
-            for (final DescriptorProtos.DescriptorProto message : file.getMessageTypeList()) {
-                typeMap.put("." + file.getPackage() + "." + message.getName(), realPackage + "." + message.getName());
-            }
-        }
-        return typeMap;
-    }
+    // Hooks of methods removed from a service, generated as deprecated no-ops so that implementations which override
+    // them keep compiling for a release.
+    // TODO: remove after release 44, the first to omit NewSession and RefreshSessionToken (deephaven-core#9318).
+    private static final List<RemovedMethod> REMOVED_METHODS = List.of(
+            new RemovedMethod("SessionService", "NewSession", ".io.deephaven.proto.backplane.grpc.HandshakeRequest"),
+            new RemovedMethod("SessionService", "RefreshSessionToken",
+                    ".io.deephaven.proto.backplane.grpc.HandshakeRequest"));
 
-    private static void generateForService(
+    public static void generateForService(
             final String originalServicePackage,
             final PluginProtos.CodeGeneratorResponse.Builder response,
             final DescriptorProtos.ServiceDescriptorProto service,
@@ -73,7 +48,7 @@ public class GenerateServiceAuthWiring {
         final String serviceName = service.getName() + "AuthWiring";
         final ClassName resultInterface = ClassName.bestGuess(packageName + "." + serviceName);
 
-        System.err.println("Generating: " + packageName + "." + serviceName);
+        System.err.println("\tGenerating: " + packageName + "." + serviceName);
 
         // create a default implementation that is permissive
         final TypeSpec.Builder allowAllSpec = TypeSpec.classBuilder("AllowAll")
@@ -112,7 +87,7 @@ public class GenerateServiceAuthWiring {
         // this is a default method on the service interface that binds auth hooks to the rpc handlers
         final ClassName superClass = ClassName.bestGuess(
                 originalServicePackage + "." + service.getName() + "Grpc." + service.getName() + "ImplBase");
-        final ClassName serviceDefinitionClass = ClassName.get(ServerServiceDefinition.class);
+        final ClassName serviceDefinitionClass = ClassName.get("io.grpc", "ServerServiceDefinition");
         final MethodSpec.Builder interceptMethod = MethodSpec.methodBuilder("intercept")
                 .returns(serviceDefinitionClass)
                 .addModifiers(Modifier.PUBLIC, Modifier.DEFAULT)
@@ -122,11 +97,18 @@ public class GenerateServiceAuthWiring {
                 .addCode("        $T.builder(service.getServiceDescriptor());\n", serviceDefinitionClass)
                 .addCode("\n");
 
+        final Set<String> allowedBeforeAuthenticationMethods = new HashSet<>();
         for (final DescriptorProtos.MethodDescriptorProto method : service.getMethodList()) {
             final String name = method.getName();
             final String startCB = method.getClientStreaming() ? "this::" + ON_CALL_STARTED + name : "null";
+            final boolean allowedBeforeAuthentication =
+                    hasBooleanOption(method.getOptions().getUnknownFields(), ALLOWED_BEFORE_AUTHENTICATION_FIELD);
+            if (allowedBeforeAuthentication) {
+                allowedBeforeAuthenticationMethods.add(name);
+            }
             interceptMethod.addCode("serviceBuilder.addMethod(ServiceAuthWiring.intercept(\n")
-                    .addCode("    service, $S, " + startCB + ", this::" + ON_MESSAGE_RECEIVED + name + "));\n", name);
+                    .addCode("    service, $S, " + startCB + ", this::" + ON_MESSAGE_RECEIVED + name + ", $L));\n",
+                            name, allowedBeforeAuthentication);
         }
 
         interceptMethod.addCode("\nreturn serviceBuilder.build();\n");
@@ -140,6 +122,11 @@ public class GenerateServiceAuthWiring {
                 .addModifiers(Modifier.PUBLIC)
                 .addSuperinterface(superInterface)
                 .addMethod(interceptMethod.build());
+        for (final RemovedMethod removed : REMOVED_METHODS) {
+            if (removed.service().equals(service.getName())) {
+                typeSpec.addMethod(removedMethodHook(removed, typeMap));
+            }
+        }
         visitAllMethods(service, typeMap, typeSpec, (methodName, method) -> {
             boolean hasRequest = false;
 
@@ -153,7 +140,12 @@ public class GenerateServiceAuthWiring {
                 method.addJavadoc("Authorize a request to open a client-streaming rpc $L.\n\n", methodName);
             }
 
-            method.addJavadoc("@param authContext the authentication context of the request\n");
+            if (allowedBeforeAuthenticationMethods.contains(methodName)) {
+                method.addJavadoc("@param authContext the authentication context of the request, or null if the caller "
+                        + "has not authenticated\n");
+            } else {
+                method.addJavadoc("@param authContext the authentication context of the request\n");
+            }
             if (hasRequest) {
                 method.addJavadoc("@param request the request to authorize\n");
             }
@@ -185,6 +177,24 @@ public class GenerateServiceAuthWiring {
                 .build());
     }
 
+    private static MethodSpec removedMethodHook(final RemovedMethod removed, final Map<String, String> typeMap) {
+        final String realType = typeMap.get(removed.requestType());
+        if (realType == null) {
+            throw new IllegalStateException("Could not find type for: " + removed.requestType());
+        }
+        return MethodSpec.methodBuilder(ON_MESSAGE_RECEIVED + removed.method())
+                .addModifiers(Modifier.PUBLIC, Modifier.DEFAULT)
+                .addAnnotation(AnnotationSpec.builder(Deprecated.class).addMember("forRemoval", "true").build())
+                .addParameter(ClassName.get("io.deephaven.auth", "AuthContext"), "authContext")
+                .addParameter(ClassName.bestGuess(realType), "request")
+                .addJavadoc("Never called; the $L has no $L RPC.\n\n", removed.service(), removed.method())
+                .addJavadoc("@param authContext the authentication context of the request\n")
+                .addJavadoc("@param request the request to authorize\n")
+                .addJavadoc("@deprecated $L is no longer an RPC; implementations may remove their overrides\n",
+                        removed.method())
+                .build();
+    }
+
     private static void visitAllMethods(
             DescriptorProtos.ServiceDescriptorProto service,
             Map<String, String> typeMap,
@@ -202,33 +212,17 @@ public class GenerateServiceAuthWiring {
                 final String methodName = ON_CALL_STARTED + method.getName();
                 final MethodSpec.Builder methodSpec = MethodSpec.methodBuilder(methodName)
                         .addModifiers(Modifier.PUBLIC)
-                        .addParameter(AuthContext.class, "authContext");
+                        .addParameter(ClassName.get("io.deephaven.auth", "AuthContext"), "authContext");
                 visitor.accept(methodName, methodSpec);
                 typeSpec.addMethod(methodSpec.build());
             }
             final String methodName = ON_MESSAGE_RECEIVED + method.getName();
             final MethodSpec.Builder methodSpec = MethodSpec.methodBuilder(methodName)
                     .addModifiers(Modifier.PUBLIC)
-                    .addParameter(AuthContext.class, "authContext")
+                    .addParameter(ClassName.get("io.deephaven.auth", "AuthContext"), "authContext")
                     .addParameter(ClassName.bestGuess(realType), "request");
             visitor.accept(methodName, methodSpec);
             typeSpec.addMethod(methodSpec.build());
         }
-    }
-
-    private static String getRealPackage(final DescriptorProtos.FileDescriptorProto file) {
-        String realPackage = null;
-        if (file.hasOptions()) {
-            realPackage = file.getOptions().getJavaPackage();
-        }
-        if (Strings.isNullOrEmpty(realPackage)) {
-            realPackage = file.getPackage();
-        }
-        // Unsure of where this is specified in Flight.proto, but in addition to the package the messages are
-        // put into a "Flight" namespace.
-        if (realPackage.equals("org.apache.arrow.flight.impl")) {
-            realPackage += ".Flight";
-        }
-        return realPackage;
     }
 }
