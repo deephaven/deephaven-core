@@ -32,6 +32,7 @@ import io.deephaven.vector.IntVector;
 import io.deephaven.vector.IntVectorDirect;
 import io.grpc.stub.StreamObserver;
 import org.apache.arrow.flatbuf.MessageHeader;
+import org.apache.arrow.flatbuf.RecordBatch;
 import org.apache.arrow.vector.types.Types;
 import org.apache.arrow.vector.types.pojo.ArrowType;
 import org.apache.arrow.vector.types.pojo.DictionaryEncoding;
@@ -388,6 +389,17 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
 
     /** Writes a snapshot of {@code table} with {@code schema} and counts the DictionaryBatch messages it sent. */
     private static int countSnapshotDictionaryBatches(final QueryTable table, final Schema schema) {
+        int numDictionaryBatches = 0;
+        for (final byte[] message : snapshotMessages(table, schema)) {
+            if (messageHeader(message).headerType() == org.apache.arrow.flatbuf.MessageHeader.DictionaryBatch) {
+                ++numDictionaryBatches;
+            }
+        }
+        return numDictionaryBatches;
+    }
+
+    /** Returns the IPC messages a snapshot of {@code table} written with {@code schema} sends. */
+    private static List<byte[]> snapshotMessages(final QueryTable table, final Schema schema) {
         final List<byte[]> messages = new ArrayList<>();
         BarrageUtil.createAndSendSnapshot(new BarrageMessageWriterImpl.ArrowFactory(), table, null, null, false,
                 BarrageUtil.DEFAULT_SNAPSHOT_OPTIONS, schema, new StreamObserver<>() {
@@ -417,18 +429,16 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
                     public void onCompleted() {}
                 }, new BarragePerformanceLog.SnapshotMetricsHelper());
 
-        int numDictionaryBatches = 0;
-        for (final byte[] message : messages) {
-            // an encapsulated IPC message: a continuation marker, the metadata length, then the flatbuffer Message
-            final ByteBuffer bb = ByteBuffer.wrap(message).order(ByteOrder.LITTLE_ENDIAN);
-            final int metadataOffset = bb.getInt(0) == -1 ? 8 : 4;
-            final org.apache.arrow.flatbuf.Message header = org.apache.arrow.flatbuf.Message.getRootAsMessage(
-                    bb.position(metadataOffset).slice().order(ByteOrder.LITTLE_ENDIAN));
-            if (header.headerType() == org.apache.arrow.flatbuf.MessageHeader.DictionaryBatch) {
-                ++numDictionaryBatches;
-            }
-        }
-        return numDictionaryBatches;
+        return messages;
+    }
+
+    /** Returns the flatbuffer header of an encapsulated IPC message. */
+    private static org.apache.arrow.flatbuf.Message messageHeader(final byte[] message) {
+        // an encapsulated IPC message: a continuation marker, the metadata length, then the flatbuffer Message
+        final ByteBuffer bb = ByteBuffer.wrap(message).order(ByteOrder.LITTLE_ENDIAN);
+        final int metadataOffset = bb.getInt(0) == -1 ? 8 : 4;
+        return org.apache.arrow.flatbuf.Message.getRootAsMessage(
+                bb.position(metadataOffset).slice().order(ByteOrder.LITTLE_ENDIAN));
     }
 
     /** Returns {@code schema} with the field {@code column} dictionary encoded (Int32 index, dictionary id 0). */
@@ -861,6 +871,130 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
         assertFieldIsNotREE(schema, "Exchange");
     }
 
+    @Test
+    public void testSchemaAttributeSelectsAndOrdersColumns() {
+        final Table base = newTable(intCol("A", 1), stringCol("B", "x"), doubleCol("C", 1.0));
+        final List<Field> fields = BarrageUtil.schemaFromTable(base).getFields();
+        final Field a = fields.get(0);
+        final Field b = fields.get(1);
+        final Field c = fields.get(2);
+
+        // the export sends the attribute's fields, in the attribute's order
+        assertExportsColumns(base, new Schema(List.of(a, b, c)), "A", "B", "C");
+        assertExportsColumns(base, new Schema(List.of(c, a, b)), "C", "A", "B");
+        // a column the attribute leaves out is not sent
+        assertExportsColumns(base, new Schema(List.of(c, a)), "C", "A");
+
+        assertAttributeRejected(base,
+                new Schema(List.of(a, b, c, new Field("D", FieldType.nullable(new ArrowType.Int(32, true)), null))),
+                "fields that match no column [D]");
+        assertAttributeRejected(base,
+                new Schema(List.of(a, new Field("Bee", b.getFieldType(), b.getChildren()), c)),
+                "fields that match no column [Bee]");
+        assertAttributeRejected(base, new Schema(List.of(a, b, b, c)), "fields named more than once [B]");
+    }
+
+    @Test
+    public void testSchemaAttributeWithUnsignedRunEndsFailsTheExport() {
+        // the writer sizes the run ends from the run_ends type, so the export rejects the attribute instead of
+        // sending other run_ends than the attribute names
+        final Table base = newTable(intCol("A", 1, 1, 2));
+        final Field badRunEnds = new Field("A", FieldType.nullable(ArrowType.RunEndEncoded.INSTANCE), List.of(
+                new Field("run_ends", FieldType.notNullable(new ArrowType.Int(32, false)), null),
+                new Field("values", FieldType.nullable(new ArrowType.Int(32, true)), null)));
+        final Table annotated =
+                base.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, new Schema(List.of(badRunEnds))));
+        final IllegalStateException error = org.junit.Assert.assertThrows(IllegalStateException.class,
+                () -> BarrageUtil.schemaFromTable(annotated));
+        assertThat(error.getMessage())
+                .contains("run_ends must be a signed 16, 32, or 64 bit integer, not Int(32, false)")
+                .contains("BarrageUtil.schemaCheckCompatibility(schema, table)");
+    }
+
+    /**
+     * A snapshot sends the columns of a {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} in the attribute's order, and leaves out
+     * a column the attribute does not name, for a static table and for a refreshing one, which take different snapshot
+     * paths.
+     */
+    @Test
+    public void testSnapshotSendsSchemaAttributeColumnsInSchemaOrder() {
+        final Table staticTable =
+                newTable(intCol("A", 1, 2, 3), stringCol("B", "x", "y", "z"), doubleCol("C", 1.5, 2.5, 3.5));
+        final QueryTable refreshingTable = TstUtils.testRefreshingTable(RowSetFactory.flat(3).toTracking(),
+                intCol("A", 1, 2, 3), stringCol("B", "x", "y", "z"), doubleCol("C", 1.5, 2.5, 3.5));
+        final List<Field> fields = BarrageUtil.schemaFromTable(staticTable).getFields();
+        final Schema attribute = new Schema(List.of(fields.get(2), fields.get(0)));
+
+        for (final Table table : List.of(staticTable, refreshingTable)) {
+            final String which = table.isRefreshing() ? "refreshing" : "static";
+            final QueryTable annotated =
+                    (QueryTable) table.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, attribute));
+            final List<RecordBatch> batches = new ArrayList<>();
+            for (final byte[] message : snapshotMessages(annotated, BarrageUtil.schemaFromTable(annotated))) {
+                final org.apache.arrow.flatbuf.Message header = messageHeader(message);
+                if (header.headerType() == MessageHeader.RecordBatch) {
+                    batches.add((RecordBatch) header.header(new RecordBatch()));
+                }
+            }
+            assertThat(batches).as(which).hasSize(1);
+            final RecordBatch batch = batches.get(0);
+            // C, then A: B is not sent, and each column has a validity buffer and a data buffer
+            assertThat(batch.nodesLength()).as(which).isEqualTo(2);
+            assertThat(batch.buffersLength()).as(which).isEqualTo(4);
+            assertThat(batch.buffers(1).length()).as(which + ", C holds three doubles").isEqualTo(3 * Double.BYTES);
+            assertThat(batch.buffers(3).length()).as(which + ", A holds three ints")
+                    .isLessThan(3 * Double.BYTES);
+        }
+    }
+
+    /**
+     * The table, not the attribute, supplies the {@code deephaven:} metadata the export generates; the attribute's
+     * {@code deephaven:componentType} and keys outside the {@code deephaven:} prefix still reach the client.
+     */
+    @Test
+    public void testSchemaAttributeGeneratedMetadataComesFromTheTable() {
+        final Table base = newTable(intCol("A", 1), stringCol("B", "x"));
+        final Field b = BarrageUtil.schemaFromTable(base).findField("B");
+        final Map<String, String> metadata = new HashMap<>(b.getMetadata());
+        metadata.put(BarrageUtil.ATTR_DH_PREFIX + "description", "stale description");
+        metadata.put(BarrageUtil.ATTR_DH_PREFIX + "isSortable", "false");
+        metadata.put(BarrageUtil.ATTR_DH_PREFIX + "componentType", "java.lang.Object");
+        metadata.put("custom", "kept");
+        final Field annotatedB = new Field("B", new FieldType(b.isNullable(), b.getType(), null, metadata), null);
+        final Table annotated = base.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE,
+                new Schema(List.of(BarrageUtil.schemaFromTable(base).findField("A"), annotatedB))));
+
+        final Map<String, String> exported = BarrageUtil.schemaFromTable(annotated).findField("B").getMetadata();
+        assertThat(exported).doesNotContainKey(BarrageUtil.ATTR_DH_PREFIX + "description");
+        assertThat(exported).containsEntry(BarrageUtil.ATTR_DH_PREFIX + "isSortable", "true");
+        assertThat(exported).containsEntry(BarrageUtil.ATTR_DH_PREFIX + "componentType", "java.lang.Object");
+        assertThat(exported).containsEntry("custom", "kept");
+    }
+
+    private static void assertExportsColumns(final Table base, final Schema schema, final String... columns) {
+        final Table annotated = base.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, schema));
+        assertThat(BarrageUtil.schemaFromTable(annotated).getFields())
+                .extracting(Field::getName).containsExactly(columns);
+        final SchemaColumnMap columnMap =
+                SchemaColumnMap.of(base.getDefinition(), BarrageUtil.schemaFromTable(annotated));
+        for (int ii = 0; ii < columns.length; ++ii) {
+            assertThat(base.getDefinition().getColumnNames().get(columnMap.tablePosition(ii))).isEqualTo(columns[ii]);
+        }
+        assertThat(columnMap.isIdentity()).isEqualTo(List.of(columns).equals(base.getDefinition().getColumnNames()));
+    }
+
+    private static void assertAttributeRejected(final Table base, final Schema schema, final String... messages) {
+        final Table annotated = base.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, schema));
+        // a plain exception, which the server's error transformer obfuscates for a remote client
+        final IllegalStateException error = org.junit.Assert.assertThrows(IllegalStateException.class,
+                () -> BarrageUtil.schemaFromTable(annotated));
+        assertThat(error.getMessage())
+                .contains(messages)
+                .contains("Table columns: [A, B, C]")
+                .contains("BarrageSchemaBuilder.from(table)")
+                .contains("BarrageUtil.schemaCheckCompatibility(schema, table)");
+    }
+
     private static void assertFieldIsREE(final Schema schema, final String columnName) {
         final Field field = schema.findField(columnName);
         assertThat(field).as("field %s", columnName).isNotNull();
@@ -1037,7 +1171,7 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
     }
 
     @Test
-    public void testEncodingsFromSchemaRoundTripsDictionary() {
+    public void testSchemaAttributeRoundTripsDictionary() {
         final TableDefinition tableDef = TableDefinition.of(ColumnDefinition.ofString("Symbol"));
         final Schema dictSchema = BarrageUtil.makeSchema(
                 BarrageSubscriptionOptions.builder().build(),
@@ -1097,7 +1231,7 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
     }
 
     @Test
-    public void testEncodingsFromSchemaRoundTripsReeDictionary() {
+    public void testSchemaAttributeRoundTripsReeDictionary() {
         final TableDefinition tableDef = TableDefinition.of(ColumnDefinition.ofString("Symbol"));
         final Schema composed = BarrageUtil.makeSchema(
                 BarrageSubscriptionOptions.builder().build(),

@@ -23,7 +23,8 @@ import io.deephaven.engine.util.TableTools;
 import io.deephaven.extensions.barrage.BarrageMessageWriter;
 import io.deephaven.extensions.barrage.BarrageMessageWriterImpl;
 import io.deephaven.extensions.barrage.BarrageSubscriptionOptions;
-import io.deephaven.extensions.barrage.util.BarrageUtil;
+import io.deephaven.extensions.barrage.ColumnEncoding;
+import io.deephaven.extensions.barrage.util.BarrageSchemaBuilder;
 import io.deephaven.grpc.compression.CompressionCodecs;
 import io.deephaven.server.barrage.BarrageMessageProducer;
 import io.deephaven.server.session.SessionService;
@@ -49,10 +50,6 @@ import io.grpc.stub.StreamObserver;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.apache.arrow.vector.types.pojo.ArrowType;
-import org.apache.arrow.vector.types.pojo.DictionaryEncoding;
-import org.apache.arrow.vector.types.pojo.Field;
-import org.apache.arrow.vector.types.pojo.FieldType;
 import org.apache.arrow.vector.types.pojo.Schema;
 import org.eclipse.jetty.ee10.servlet.ServletContextHandler;
 import org.eclipse.jetty.ee10.servlet.ServletHolder;
@@ -85,7 +82,6 @@ import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
@@ -97,7 +93,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 
 /**
  * Measures what a {@link BarrageMessageProducer} spends to supply its subscribers, end to end and through a real gRPC
@@ -1045,29 +1040,9 @@ public class BarrageGrpcPropagateBenchmark {
      * encoded, both with 32-bit indices; what a user sets as {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} to ask for them.
      */
     static Schema encodedSchema(final TableDefinition definition) {
-        final Schema natural =
-                BarrageUtil.makeSchema(BarrageUtil.DEFAULT_SNAPSHOT_OPTIONS, definition, Map.of(), false);
-        final ArrowType int32 = new ArrowType.Int(32, true);
-        final List<Field> fields = natural.getFields().stream().map(field -> {
-            switch (field.getName()) {
-                case SYM_COLUMN:
-                    return new Field(field.getName(),
-                            new FieldType(field.isNullable(), field.getType(),
-                                    new DictionaryEncoding(0, false, (ArrowType.Int) int32), field.getMetadata()),
-                            field.getChildren());
-                case RLE_COLUMN:
-                    return new Field(field.getName(),
-                            new FieldType(false, new ArrowType.RunEndEncoded(), null, field.getMetadata()),
-                            List.of(
-                                    new Field("run_ends", new FieldType(false, int32, null), List.of()),
-                                    new Field("values",
-                                            new FieldType(field.isNullable(), field.getType(), null,
-                                                    field.getMetadata()),
-                                            field.getChildren())));
-                default:
-                    return field;
-            }
-        }).collect(Collectors.toList());
-        return new Schema(fields, natural.getCustomMetadata());
+        return BarrageSchemaBuilder.from(definition)
+                .putEncoding(SYM_COLUMN, ColumnEncoding.DICTIONARY_ENCODED_INT32)
+                .putEncoding(RLE_COLUMN, ColumnEncoding.RUN_END_ENCODED_INT32)
+                .build();
     }
 }

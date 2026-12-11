@@ -5,6 +5,7 @@ package io.deephaven.extensions.barrage.chunk;
 
 import com.google.common.base.Charsets;
 import com.google.rpc.Code;
+import io.deephaven.chunk.ByteChunk;
 import io.deephaven.chunk.ChunkType;
 import io.deephaven.chunk.WritableByteChunk;
 import io.deephaven.chunk.WritableCharChunk;
@@ -400,12 +401,43 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
         final BarrageTypeInfo<Field> keyTypeInfo = BarrageUtil.getDefaultType(structField.getChildren().get(0));
         final BarrageTypeInfo<Field> valueTypeInfo = BarrageUtil.getDefaultType(structField.getChildren().get(1));
 
-        final ChunkReader<WritableChunk<Values>> keyReader =
-                newReaderPojo(keyTypeInfo, options, false, registry, dictValuesReaders);
-        final ChunkReader<WritableChunk<Values>> valueReader =
-                newReaderPojo(valueTypeInfo, options, false, registry, dictValuesReaders);
+        final ChunkReader<? extends WritableChunk<Values>> keyReader = booleansAsObjects(keyTypeInfo,
+                newReaderPojo(keyTypeInfo, options, false, registry, dictValuesReaders));
+        final ChunkReader<? extends WritableChunk<Values>> valueReader = booleansAsObjects(valueTypeInfo,
+                newReaderPojo(valueTypeInfo, options, false, registry, dictValuesReaders));
 
         return new MapChunkReader<>(keyReader, valueReader);
+    }
+
+    /**
+     * Wraps the reader of a nested Bool field, a union branch or a map key or value, so that the reader returns
+     * {@link Boolean} objects: the Boolean reader returns bytes, which a nested field would otherwise box as
+     * {@link Byte}. A dictionary-encoded Bool field has a {@link DictionaryChunkReader}, which returns bytes too, so
+     * the wrapper converts the byte chunk of any reader.
+     *
+     * @param typeInfo the nested field's default type information
+     * @param reader the nested field's reader
+     * @return a reader of {@link Boolean} objects for a Bool field, otherwise {@code reader}
+     */
+    private static ChunkReader<? extends WritableChunk<Values>> booleansAsObjects(
+            @NotNull final BarrageTypeInfo<Field> typeInfo,
+            @NotNull final ChunkReader<? extends WritableChunk<Values>> reader) {
+        if ((typeInfo.type() != boolean.class && typeInfo.type() != Boolean.class)
+                || typeInfo.arrowField().getType().getTypeID() != ArrowType.ArrowTypeID.Bool) {
+            return reader;
+        }
+        return (fieldNodeIter, bufferInfoIter, is, outChunk, outOffset, totalRows) -> {
+            try (final WritableChunk<Values> inner = reader.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0)) {
+                final ByteChunk<Values> bytes = inner.asByteChunk();
+                final WritableObjectChunk<Boolean, Values> chunk = BaseChunkReader.castOrCreateChunk(
+                        outChunk, outOffset, bytes.size(), totalRows,
+                        WritableObjectChunk::makeWritableChunk, WritableChunk::asWritableObjectChunk);
+                for (int ii = 0; ii < bytes.size(); ++ii) {
+                    chunk.set(outOffset + ii, BooleanUtils.byteAsBoolean(bytes.get(ii)));
+                }
+                return chunk;
+            }
+        };
     }
 
     private RunEndEncodedChunkReader makeRunEndEncodedChunkReader(
@@ -446,13 +478,8 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
         for (int ii = 0; ii < field.getChildren().size(); ++ii) {
             final Field childField = field.getChildren().get(ii);
             final BarrageTypeInfo<Field> childTypeInfo = BarrageUtil.getDefaultType(childField);
-            ChunkReader<? extends WritableChunk<Values>> childReader =
-                    newReaderPojo(childTypeInfo, options, false, registry, dictValuesReaders);
-            if ((childTypeInfo.type() == boolean.class || childTypeInfo.type() == Boolean.class)
-                    && childField.getType().getTypeID() == ArrowType.ArrowTypeID.Bool) {
-                childReader = ((BooleanChunkReader) childReader).transform(BooleanUtils::byteAsBoolean);
-            }
-            innerReaders.add(childReader);
+            innerReaders.add(booleansAsObjects(childTypeInfo,
+                    newReaderPojo(childTypeInfo, options, false, registry, dictValuesReaders)));
         }
 
         return new UnionChunkReader<>(UnionChunkReader.mode(unionType.getMode()), innerReaders, typeToIndex);

@@ -555,27 +555,148 @@ public class BarrageUtil {
         return schemaForTable(options, table);
     }
 
+    /**
+     * Returns column {@code column}'s encoding in {@code schema}: the run-end encoding, dictionary encoding, or both
+     * that the field applies over the column's wire type. {@code schema} may be any Barrage schema, such as one from
+     * {@link BarrageSchemaBuilder#build()}, an uploaded table's {@link Table#BARRAGE_SCHEMA_ATTRIBUTE}, or
+     * {@link #schemaFromTable(Table)}, which shows the encodings auto-detection picks for a table without an attribute.
+     *
+     * @param schema the schema
+     * @param column the column name
+     * @return the encoding, or empty when the column is sent unencoded
+     * @throws IllegalArgumentException if {@code schema} has no field named {@code column}, or the field is run-end
+     *         encoded without a {@code run_ends} child of a signed 16, 32, or 64 bit integer and a {@code values} child
+     */
+    public static Optional<ColumnEncoding> schemaColumnEncoding(
+            @NotNull final Schema schema,
+            @NotNull final String column) {
+        return Optional.ofNullable(encodingOf(schemaField(schema, column)));
+    }
+
+    /**
+     * Returns column {@code column}'s unencoded field in {@code schema}: the wire type, with children, nullability, and
+     * metadata, without the run-end or top-level dictionary encoding {@link #schemaColumnEncoding(Schema, String)}
+     * returns. For a run-end encoded field, the metadata merges the field's own metadata with the values child's, the
+     * child's keys winning.
+     *
+     * @param schema the schema
+     * @param column the column name
+     * @return the unencoded field
+     * @throws IllegalArgumentException if {@code schema} has no field named {@code column}, or the field is run-end
+     *         encoded without a {@code run_ends} child of a signed 16, 32, or 64 bit integer and a {@code values} child
+     */
+    public static Field schemaWireField(@NotNull final Schema schema, @NotNull final String column) {
+        return decodeField(schemaField(schema, column)).logical;
+    }
+
+    /**
+     * Checks {@code schema} as the {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} of {@code table}. Same as
+     * {@link #schemaCheckCompatibility(Schema, TableDefinition) schemaCheckCompatibility(schema,
+     * table.getDefinition())}.
+     *
+     * @param schema the schema
+     * @param table the table the schema is for
+     * @throws IllegalArgumentException listing every problem found
+     */
+    public static void schemaCheckCompatibility(@NotNull final Schema schema, @NotNull final Table table) {
+        Objects.requireNonNull(table, "table");
+        schemaCheckCompatibility(schema, table.getDefinition());
+    }
+
+    /**
+     * Checks {@code schema} as the {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} of a table with {@code definition}, and
+     * reports every problem at once, so a schema can be fixed before an export fails. The checks:
+     * <ul>
+     * <li>each field names a different column of {@code definition}, as the export requires; the export sends the
+     * fields in schema order and leaves out a column the schema does not name;</li>
+     * <li>the server can write each column's Java type as the column's wire type;</li>
+     * <li>each encoding applies to the column's wire type and Java type: no dictionary over a list, a union, or a map,
+     * or on an array, {@code Vector}, or {@code Map} column, and no unsigned dictionary index.</li>
+     * </ul>
+     * {@code schema} may come from {@link BarrageSchemaBuilder#build()} or from anywhere else.
+     *
+     * @param schema the schema
+     * @param definition the definition of the table the schema is for
+     * @throws IllegalArgumentException listing every problem found
+     */
+    public static void schemaCheckCompatibility(
+            @NotNull final Schema schema,
+            @NotNull final TableDefinition definition) {
+        BarrageSchemaBuilder.checkCompatibility(
+                Objects.requireNonNull(schema, "schema"), Objects.requireNonNull(definition, "definition"));
+    }
+
+    private static Field schemaField(@NotNull final Schema schema, @NotNull final String column) {
+        Objects.requireNonNull(schema, "schema");
+        Objects.requireNonNull(column, "column");
+        for (final Field field : schema.getFields()) {
+            if (field.getName().equals(column)) {
+                return field;
+            }
+        }
+        throw new IllegalArgumentException("The schema has no field " + column + "; fields are "
+                + schema.getFields().stream().map(Field::getName).collect(Collectors.toList()));
+    }
+
     private static Schema schemaForTable(
             @NotNull final BarrageOptions options,
             @NotNull final Table table) {
-        // When the user has supplied an explicit schema, take the encodings from it verbatim so
-        // that auto-inference never overrides an explicit choice. Otherwise infer encodings from
-        // the live table data when either the REE or the dictionary auto-detect enable is set. In
-        // both cases rebuild Deephaven field metadata from the table definition so clients always
-        // receive complete type information.
-        final Map<String, ColumnEncoding> encodings;
+        // An explicit schema is followed exactly, so auto-detection never overrides an explicit choice. Otherwise the
+        // encodings come from the live table data when either the REE or the dictionary auto-detect enable is set. In
+        // both cases the export adds Deephaven field metadata from the table definition so clients always receive
+        // complete type information.
         final boolean encodingsFromAttribute = table.hasAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE);
-        if (encodingsFromAttribute) {
-            encodings = encodingsFromSchema((Schema) table.getAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE));
-        } else if (REE_AUTO_DETECT_ENABLED || DICT_AUTO_DETECT_ENABLED) {
-            encodings = inferEncodings(table);
-        } else {
-            encodings = Map.of();
-        }
+        final Schema baseSchema = encodingsFromAttribute
+                ? attributeBaseSchema(table.getAttributes(), table.getDefinition())
+                : BarrageSchemaBuilder.from(table, REE_AUTO_DETECT_ENABLED || DICT_AUTO_DETECT_ENABLED).build();
         final Schema schema =
-                makeSchema(options, table.getDefinition(), table.getAttributes(), table.isFlat(), encodings);
-        logSchemaForTable(table, encodings, encodingsFromAttribute, schema);
+                makeExportSchema(options, table.getDefinition(), table.getAttributes(), table.isFlat(), baseSchema);
+        logSchemaForTable(table, baseSchema, encodingsFromAttribute, schema);
         return schema;
+    }
+
+    /**
+     * Returns the fields an explicit {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} sends, before the export adds metadata: the
+     * attribute's fields, in the attribute's order, as {@link BarrageSchemaBuilder#build()} writes them, with every
+     * dictionary numbered from 0. As {@link BarrageSchemaBuilder#from(Schema)} does, the import drops the
+     * {@code deephaven:} keys the export generates from the table, so the table, not the attribute, supplies the
+     * descriptions, sortability, and other display metadata; {@code deephaven:type}, {@code deephaven:componentType},
+     * and keys outside the {@code deephaven:} prefix are kept.
+     *
+     * @param attributes the attributes of the table being exported, holding the schema attribute
+     * @param definition the definition of the table being exported
+     * @return the attribute's fields, encoded
+     * @throws IllegalStateException if the attribute is not a schema, a field names no column or the same column as
+     *         another field, or a field cannot be sent
+     */
+    private static Schema attributeBaseSchema(
+            @NotNull final Map<String, Object> attributes,
+            @NotNull final TableDefinition definition) {
+        final Object attribute = attributes.get(Table.BARRAGE_SCHEMA_ATTRIBUTE);
+        if (!(attribute instanceof Schema)) {
+            throw new IllegalStateException(Table.BARRAGE_SCHEMA_ATTRIBUTE + " must hold an Arrow Schema, not "
+                    + (attribute == null ? "null" : attribute.getClass().getName()));
+        }
+        final Schema schema = (Schema) attribute;
+        checkSchemaAttributeMatchesDefinition(schema, definition);
+        return attributeBaseSchema(schema);
+    }
+
+    /**
+     * Returns {@code schema}'s fields as {@link BarrageSchemaBuilder#build()} writes them, without checking the fields
+     * against a table.
+     *
+     * @param schema a {@link Table#BARRAGE_SCHEMA_ATTRIBUTE}
+     * @return the attribute's fields, encoded
+     * @throws IllegalStateException if two fields share a name, or a field cannot be sent
+     */
+    private static Schema attributeBaseSchema(@NotNull final Schema schema) {
+        try {
+            return BarrageSchemaBuilder.from(schema).build();
+        } catch (final IllegalArgumentException e) {
+            throw new IllegalStateException(Table.BARRAGE_SCHEMA_ATTRIBUTE + " cannot be sent: " + e.getMessage()
+                    + ". Run BarrageUtil.schemaCheckCompatibility(schema, table) to list every problem.", e);
+        }
     }
 
     /**
@@ -584,14 +705,14 @@ public class BarrageUtil {
      * rendered unless the corresponding level is enabled, so a quiet logger costs only the level check.
      *
      * @param table the table being exported
-     * @param encodings the encodings selected for {@code table}, keyed by column name
+     * @param baseSchema the fields sent for {@code table}, encoded, before the export adds metadata
      * @param encodingsFromAttribute whether the encodings came from an explicit {@link Table#BARRAGE_SCHEMA_ATTRIBUTE}
      *        rather than from auto-detection
      * @param schema the resulting schema
      */
     private static void logSchemaForTable(
             @NotNull final Table table,
-            @NotNull final Map<String, ColumnEncoding> encodings,
+            @NotNull final Schema baseSchema,
             final boolean encodingsFromAttribute,
             @NotNull final Schema schema) {
         if (!log.isDebugEnabled()) {
@@ -612,15 +733,15 @@ public class BarrageUtil {
         }
 
         final StringBuilder encodingSummary = new StringBuilder();
-        for (final String columnName : table.getDefinition().getColumnNames()) {
-            final ColumnEncoding encoding = encodings.get(columnName);
+        for (final Field field : baseSchema.getFields()) {
+            final ColumnEncoding encoding = encodingOf(field);
             if (encoding == null) {
                 continue;
             }
             if (encodingSummary.length() > 0) {
                 encodingSummary.append(", ");
             }
-            encodingSummary.append(columnName).append('=');
+            encodingSummary.append(field.getName()).append('=');
             if (encoding.isRunEndEncoded()) {
                 encodingSummary.append("REE(").append(encoding.runEndWidth()).append(')');
             }
@@ -636,7 +757,7 @@ public class BarrageUtil {
         }
 
         log.debug().append("Barrage schema for ").append(tableKey)
-                .append(": ").append(table.getDefinition().numColumns())
+                .append(": ").append(baseSchema.getFields().size())
                 .append(" columns, encodings from ").append(source)
                 .append(": ").append(encodingSummary).endl();
 
@@ -648,40 +769,182 @@ public class BarrageUtil {
         }
     }
 
-    private static Map<String, ColumnEncoding> encodingsFromSchema(final Schema schema) {
-        final Map<String, ColumnEncoding> encodings = new HashMap<>();
-        for (final Field field : schema.getFields()) {
-            ColumnEncoding encoding = null;
-            // Run-end encoding is expressed on the parent field; the dictionary (if any) lives on the REE values child.
-            // For a plain dictionary column the dictionary is on the field itself.
-            final Field dictBearingField;
-            if (field.getType().getTypeID() == ArrowType.ArrowTypeID.RunEndEncoded) {
-                final List<Field> children = field.getChildren();
-                final int bitWidth = (!children.isEmpty() && children.get(0).getType() instanceof ArrowType.Int)
-                        ? ((ArrowType.Int) children.get(0).getType()).getBitWidth()
-                        : 32; // 32 bit if not specified
-                encoding = ColumnEncoding.of(ColumnEncoding.RunEndWidth.fromBitWidth(bitWidth), null);
-                dictBearingField = children.size() > 1 ? children.get(1) : null;
-            } else {
-                dictBearingField = field;
+    /**
+     * Returns the encoding {@code field} carries, or {@code null} when the field is neither run-end nor dictionary
+     * encoded. Run-end encoding is expressed on the field itself; the dictionary, if any, lives on the run-end encoded
+     * field's values child, or on the field itself for a column that is only dictionary encoded.
+     *
+     * @param field a top-level schema field
+     * @return the field's encoding, or {@code null} for none
+     */
+    @Nullable
+    private static ColumnEncoding encodingOf(@NotNull final Field field) {
+        ColumnEncoding encoding = null;
+        final Field dictBearingField;
+        if (field.getType().getTypeID() == ArrowType.ArrowTypeID.RunEndEncoded) {
+            final String problem = runEndChildrenProblem(field);
+            if (problem != null) {
+                throw new IllegalArgumentException("Run-end encoded field " + field.getName() + ": " + problem);
             }
-
-            if (dictBearingField != null && isDictionaryEncoded(dictBearingField)) {
-                final org.apache.arrow.vector.types.pojo.DictionaryEncoding dict = dictBearingField.getDictionary();
-                final int bitWidth = (dict.getIndexType() instanceof ArrowType.Int)
-                        ? dict.getIndexType().getBitWidth()
-                        : 32; // 32 bit if not specified
-                final ColumnEncoding.DictWidth dictWidth = ColumnEncoding.DictWidth.fromBitWidth(bitWidth);
-                encoding = encoding == null
-                        ? ColumnEncoding.of(null, dictWidth)
-                        : encoding.withDictionary(dictWidth);
-            }
-
-            if (encoding != null) {
-                encodings.put(field.getName(), encoding);
-            }
+            final List<Field> children = field.getChildren();
+            final int bitWidth = ((ArrowType.Int) children.get(0).getType()).getBitWidth();
+            encoding = ColumnEncoding.of(ColumnEncoding.RunEndWidth.fromBitWidth(bitWidth), null);
+            dictBearingField = children.get(1);
+        } else {
+            dictBearingField = field;
         }
-        return encodings;
+
+        if (dictBearingField != null && isDictionaryEncoded(dictBearingField)) {
+            final org.apache.arrow.vector.types.pojo.DictionaryEncoding dict = dictBearingField.getDictionary();
+            final int bitWidth = (dict.getIndexType() instanceof ArrowType.Int)
+                    ? dict.getIndexType().getBitWidth()
+                    : 32; // 32 bit if not specified
+            final ColumnEncoding.DictWidth dictWidth = ColumnEncoding.DictWidth.fromBitWidth(bitWidth);
+            encoding = encoding == null
+                    ? ColumnEncoding.of(null, dictWidth)
+                    : encoding.withDictionary(dictWidth);
+        }
+        return encoding;
+    }
+
+    /**
+     * Checks the children of a run-end encoded field against the Arrow format: exactly a {@code run_ends} and a
+     * {@code values} child, with {@code run_ends} a signed 16, 32, or 64 bit integer. The writer and the reader size
+     * the run ends from the {@code run_ends} type, so a field that breaks the rule fails only when data is sent.
+     *
+     * @param field a run-end encoded field
+     * @return what breaks the rule, or {@code null} when the children follow the rule
+     */
+    @Nullable
+    static String runEndChildrenProblem(@NotNull final Field field) {
+        final List<Field> children = field.getChildren();
+        if (children.size() != 2) {
+            return "a run-end field needs exactly a run_ends and a values child, not " + children.size() + " children";
+        }
+        final ArrowType runEnds = children.get(0).getType();
+        if (!(runEnds instanceof ArrowType.Int) || !((ArrowType.Int) runEnds).getIsSigned()
+                || ((ArrowType.Int) runEnds).getBitWidth() < 16) {
+            return "run_ends must be a signed 16, 32, or 64 bit integer, not " + runEnds;
+        }
+        return null;
+    }
+
+    /**
+     * A top-level schema field split into the unencoded field and the encoding applied to the unencoded field; see
+     * {@link #decodeField(Field)}.
+     */
+    static final class DecodedField {
+        /** The field without run-end or dictionary encoding, named after the column. */
+        final Field logical;
+        /** The encoding of the original field, or {@code null} for none. */
+        @Nullable
+        final ColumnEncoding encoding;
+
+        DecodedField(@NotNull final Field logical, @Nullable final ColumnEncoding encoding) {
+            this.logical = logical;
+            this.encoding = encoding;
+        }
+    }
+
+    /**
+     * Splits a top-level schema field into the unencoded field and the field's encoding; the inverse of
+     * {@link #applyEncoding(Field, ColumnEncoding, AtomicInteger)}. A run-end encoded field is replaced by the
+     * {@code values} child, renamed after the column, and a {@code DictionaryEncoding} is removed. The dictionary id is
+     * not kept: the field gets a new id when the encoding is applied again.
+     * <p>
+     * The unencoded field of a run-end encoded field takes the run-end field's metadata merged with the {@code values}
+     * child's, the child's keys winning, as the export merges them.
+     *
+     * @param field a top-level schema field
+     * @return the unencoded field and the encoding
+     * @throws IllegalArgumentException if {@code field} is run-end encoded but breaks
+     *         {@link #runEndChildrenProblem(Field) the rule for the children}
+     */
+    static DecodedField decodeField(@NotNull final Field field) {
+        final ColumnEncoding encoding = encodingOf(field);
+        Field values = field;
+        if (field.getType().getTypeID() == ArrowType.ArrowTypeID.RunEndEncoded) {
+            // encodingOf has checked the run_ends and values children
+            values = field.getChildren().get(1);
+        }
+        final Map<String, String> metadata;
+        if (values == field) {
+            metadata = field.getMetadata();
+        } else {
+            metadata = new HashMap<>(field.getMetadata());
+            metadata.putAll(values.getMetadata());
+        }
+        final Field logical = new Field(field.getName(),
+                new FieldType(values.isNullable(), values.getType(), null, metadata),
+                values.getChildren());
+        return new DecodedField(logical, encoding);
+    }
+
+    /**
+     * Checks that each field of an explicit {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} names a column of
+     * {@code definition}, and no two fields name the same column. The export sends the attribute's fields, in the
+     * attribute's order, and pairs each field with the column of the same name; a column the attribute leaves out is
+     * not sent.
+     * <p>
+     * The failure is a plain {@link IllegalStateException}, so a remote client sees only the server's "Details Logged
+     * w/ID" message and the server log holds the fields that differ. An author gets the details directly by running
+     * {@link #schemaCheckCompatibility(Schema, Table)} in the script that attaches the schema.
+     *
+     * @param schema the attribute's schema
+     * @param definition the definition of the table carrying the attribute
+     * @throws IllegalStateException naming the fields that differ
+     */
+    static void checkSchemaAttributeMatchesDefinition(
+            @NotNull final Schema schema,
+            @NotNull final TableDefinition definition) {
+        final List<String> columnNames = definition.getColumnNames();
+        final String mismatch = describeCoverageMismatch(
+                schema.getFields().stream().map(Field::getName).collect(Collectors.toList()), columnNames);
+        if (mismatch == null) {
+            return;
+        }
+        throw new IllegalStateException(Table.BARRAGE_SCHEMA_ATTRIBUTE
+                + " must name each field after a different table column; " + mismatch + ". Table columns: "
+                + columnNames + ". Build the attribute with BarrageSchemaBuilder.from(table) to keep the two in step,"
+                + " and run BarrageUtil.schemaCheckCompatibility(schema, table) to list every problem.");
+    }
+
+    /**
+     * Describes how {@code fieldNames} fails to name a subset of {@code columnNames}: the fields that match no column,
+     * and the field names used more than once. A column with no field is not a difference: the export does not send the
+     * column. Order does not matter, since the export pairs fields with columns by name. Shared by the export's
+     * attribute check and {@link BarrageSchemaBuilder#checkCompatibility}.
+     *
+     * @param fieldNames the schema's field names, in schema order
+     * @param columnNames the table's column names, in table order
+     * @return the differences, joined with {@code "; "}, or {@code null} when each field names a different column
+     */
+    @Nullable
+    static String describeCoverageMismatch(
+            @NotNull final List<String> fieldNames,
+            @NotNull final List<String> columnNames) {
+        if (fieldNames.equals(columnNames)) {
+            return null;
+        }
+
+        final Set<String> columnNameSet = new HashSet<>(columnNames);
+        final List<String> extra = fieldNames.stream()
+                .filter(name -> !columnNameSet.contains(name))
+                .collect(Collectors.toList());
+        final Set<String> seen = new HashSet<>();
+        final List<String> duplicates = fieldNames.stream()
+                .filter(name -> !seen.add(name))
+                .distinct()
+                .collect(Collectors.toList());
+
+        final List<String> differences = new ArrayList<>();
+        if (!extra.isEmpty()) {
+            differences.add("fields that match no column " + extra);
+        }
+        if (!duplicates.isEmpty()) {
+            differences.add("fields named more than once " + duplicates);
+        }
+        return differences.isEmpty() ? null : String.join("; ", differences);
     }
 
     public static ByteString schemaBytes(@NotNull final ToIntFunction<FlatBufferBuilder> schemaPayloadWriter) {
@@ -719,48 +982,74 @@ public class BarrageUtil {
         return new Schema(wrapped, base.getCustomMetadata());
     }
 
+    /**
+     * Returns the schema an export sends for a table with {@code tableDefinition} and {@code attributes}, without
+     * encoding auto-detection: the {@link Table#BARRAGE_SCHEMA_ATTRIBUTE}'s fields, in the attribute's order, when
+     * {@code attributes} holds one, and otherwise one unencoded field per column.
+     *
+     * @param options the options the table is written with
+     * @param tableDefinition the table's definition
+     * @param attributes the table's attributes
+     * @param isFlat whether the table is flat
+     * @return the schema
+     */
     public static Schema makeSchema(
             @NotNull final BarrageOptions options,
             @NotNull final TableDefinition tableDefinition,
             @NotNull final Map<String, Object> attributes,
             final boolean isFlat) {
-        return makeSchema(options, tableDefinition, attributes, isFlat, Map.of());
+        final Schema baseSchema = attributes.containsKey(Table.BARRAGE_SCHEMA_ATTRIBUTE)
+                ? attributeBaseSchema(attributes, tableDefinition)
+                : BarrageSchemaBuilder.from(tableDefinition).build();
+        return makeExportSchema(options, tableDefinition, attributes, isFlat, baseSchema);
     }
 
+    /**
+     * Returns the schema an export sends for a table with {@code tableDefinition} and no
+     * {@link Table#BARRAGE_SCHEMA_ATTRIBUTE}, when the columns in {@code encodings} are encoded as given.
+     */
     static Schema makeSchema(
             @NotNull final BarrageOptions options,
             @NotNull final TableDefinition tableDefinition,
             @NotNull final Map<String, Object> attributes,
             final boolean isFlat,
             @NotNull final Map<String, ColumnEncoding> encodings) {
+        final BarrageSchemaBuilder builder = BarrageSchemaBuilder.from(tableDefinition);
+        encodings.forEach(builder::putEncoding);
+        return makeExportSchema(options, tableDefinition, attributes, isFlat, builder.build());
+    }
+
+    /**
+     * Returns the schema an export sends: {@code baseSchema}'s fields, in order, with the Deephaven metadata the export
+     * generates from the table, and the schema metadata from {@code attributes}. Metadata on a field of
+     * {@code baseSchema} wins over the generated metadata.
+     *
+     * @param options the options the table is written with
+     * @param tableDefinition the table's definition, which has a column for each field of {@code baseSchema}
+     * @param attributes the table's attributes
+     * @param isFlat whether the table is flat
+     * @param baseSchema the fields to send, encoded, as {@link BarrageSchemaBuilder#build()} writes them
+     * @return the schema
+     */
+    private static Schema makeExportSchema(
+            @NotNull final BarrageOptions options,
+            @NotNull final TableDefinition tableDefinition,
+            @NotNull final Map<String, Object> attributes,
+            final boolean isFlat,
+            @NotNull final Schema baseSchema) {
+        final List<ColumnDefinition<?>> sentColumns = baseSchema.getFields().stream()
+                .map(field -> tableDefinition.getColumn(field.getName()))
+                .collect(Collectors.toList());
+        final TableDefinition sentDefinition = sentColumns.equals(tableDefinition.getColumns())
+                ? tableDefinition
+                : TableDefinition.of(sentColumns);
         final Map<String, String> schemaMetadata = attributesToMetadata(attributes, isFlat);
         final Map<String, String> descriptions = GridAttributes.getColumnDescriptions(attributes);
         final InputTableUpdater inputTableUpdater = (InputTableUpdater) attributes.get(Table.INPUT_TABLE_ATTRIBUTE);
-        maybeAddInputTableMetadata(tableDefinition, schemaMetadata, inputTableUpdater);
-        final boolean columnsAsList = options.columnsAsList();
-        // Assign sequential dictionary ids to columns that need them. Every dictionary-encoded column
-        // gets its own unique id; shared dictionaries (two columns referencing the same id) are not
-        // currently expressible through this API because ColumnEncoding carries no id.
-        final AtomicInteger nextDictId = new AtomicInteger(0);
-        final List<Field> fields = columnDefinitionsToFields(
-                descriptions, inputTableUpdater, tableDefinition, tableDefinition.getColumns(),
-                ignored -> new HashMap<>(),
-                attributes, columnsAsList)
-                .map(field -> {
-                    final ColumnEncoding encoding = encodings.get(field.getName());
-                    if (encoding == null) {
-                        return field;
-                    }
-                    // When columnsAsList wraps the logical field in an outer List, apply the encoding to the inner
-                    // child so the encoding order is List<REE<Dictionary<values>>> rather than REE<List<values>>.
-                    if (columnsAsList && field.getType().getTypeID() == ArrowType.ArrowTypeID.List) {
-                        final Field inner = applyEncoding(field.getChildren().get(0), encoding, nextDictId);
-                        return new Field(field.getName(),
-                                new FieldType(false, Types.MinorType.LIST.getType(), null, field.getMetadata()),
-                                Collections.singletonList(inner));
-                    }
-                    return applyEncoding(field, encoding, nextDictId);
-                })
+        maybeAddInputTableMetadata(sentDefinition, schemaMetadata, inputTableUpdater);
+        final List<Field> fields = decorateFields(descriptions, inputTableUpdater, sentDefinition,
+                sentDefinition.getColumns(), baseSchema.getFields(), ignored -> new HashMap<>(), attributes,
+                options.columnsAsList())
                 .collect(Collectors.toList());
         return new Schema(fields, schemaMetadata);
     }
@@ -850,6 +1139,11 @@ public class BarrageUtil {
                 || ComparatorRegistry.INSTANCE.getComparator(dataType) != null;
     }
 
+    /**
+     * Returns the fields an export sends for {@code columnDefinitions}: when {@code attributes} holds a
+     * {@link Table#BARRAGE_SCHEMA_ATTRIBUTE}, the attribute's fields for those columns, in the attribute's order, and
+     * otherwise one unencoded field per column, in order; each with the Deephaven metadata the export generates.
+     */
     public static Stream<Field> columnDefinitionsToFields(
             @NotNull final Map<String, String> columnDescriptions,
             @Nullable final InputTableUpdater inputTableUpdater,
@@ -858,7 +1152,39 @@ public class BarrageUtil {
             @NotNull final Function<String, Map<String, String>> fieldMetadataFactory,
             @NotNull final Map<String, Object> attributes,
             final boolean columnsAsList) {
-        boolean wireFormatSpecified = attributes.containsKey(Table.BARRAGE_SCHEMA_ATTRIBUTE);
+        final List<Field> baseFields;
+        final Object attribute = attributes.get(Table.BARRAGE_SCHEMA_ATTRIBUTE);
+        if (attribute instanceof Schema) {
+            baseFields = attributeBaseSchema((Schema) attribute).getFields();
+        } else {
+            baseFields = columnDefinitions.stream()
+                    .map(column -> defaultField(column.getName(), column.getDataType(), column.getComponentType(),
+                            Collections.emptyMap()))
+                    .collect(Collectors.toList());
+        }
+        return decorateFields(columnDescriptions, inputTableUpdater, tableDefinition, columnDefinitions, baseFields,
+                fieldMetadataFactory, attributes, columnsAsList);
+    }
+
+    /**
+     * Adds the Deephaven metadata the export generates to each of {@code baseFields} that names one of
+     * {@code columnDefinitions}, in the order of {@code baseFields}, and leaves out the other fields. Metadata already
+     * on a field wins over the generated metadata. With {@code columnsAsList}, each field is wrapped in a list.
+     */
+    private static Stream<Field> decorateFields(
+            @NotNull final Map<String, String> columnDescriptions,
+            @Nullable final InputTableUpdater inputTableUpdater,
+            @NotNull final TableDefinition tableDefinition,
+            @NotNull final Collection<ColumnDefinition<?>> columnDefinitions,
+            @NotNull final List<Field> baseFields,
+            @NotNull final Function<String, Map<String, String>> fieldMetadataFactory,
+            @NotNull final Map<String, Object> attributes,
+            final boolean columnsAsList) {
+        final Map<String, ColumnDefinition<?>> columnsByName = new LinkedHashMap<>();
+        columnDefinitions.forEach(column -> columnsByName.put(column.getName(), column));
+        final List<Field> sentFields = baseFields.stream()
+                .filter(field -> columnsByName.containsKey(field.getName()))
+                .collect(Collectors.toList());
 
         // Find columns that are sortable
         final Set<String> sortableColumns;
@@ -877,11 +1203,14 @@ public class BarrageUtil {
                     .collect(Collectors.toSet());
         }
 
-        final Set<String> formatColumns = new HashSet<>();
-        final Map<String, Field> fieldMap = new LinkedHashMap<>();
+        // Find the format columns
+        final Set<String> formatColumns = sentFields.stream()
+                .map(Field::getName)
+                .filter(ColumnFormatting::isFormattingColumn)
+                .collect(Collectors.toSet());
 
-        final Function<ColumnDefinition<?>, Field> fieldFor = (final ColumnDefinition<?> column) -> {
-            Field field = fieldMap.get(column.getName());
+        return sentFields.stream().map(baseField -> {
+            final ColumnDefinition<?> column = columnsByName.get(baseField.getName());
             final String name = column.getName();
             Class<?> dataType = column.getDataType();
             Class<?> componentType = column.getComponentType();
@@ -908,8 +1237,11 @@ public class BarrageUtil {
                 putMetadata(metadata, "dateFormatColumn", dateFormatName);
             }
 
-            // Add type information
-            if (wireFormatSpecified || isTypeNativelySupported(dataType)) {
+            // Add type information. The tags follow from the column's type alone, not from whether the table carries a
+            // BARRAGE_SCHEMA_ATTRIBUTE, so an attribute holding the default fields exports exactly what no attribute
+            // does. A caller who sends a different component type puts the tag on the attribute's field, and that
+            // metadata wins below.
+            if (isTypeNativelySupported(dataType)) {
                 putMetadata(metadata, ATTR_TYPE_TAG, dataType.getCanonicalName());
                 if (componentType != null) {
                     if (isTypeNativelySupported(componentType)) {
@@ -951,19 +1283,26 @@ public class BarrageUtil {
                 }
             }
 
-            if (field != null) {
-                final FieldType origType = field.getFieldType();
-                // user defined metadata should override the default metadata
-                metadata.putAll(field.getMetadata());
-                final FieldType newType =
-                        new FieldType(origType.isNullable(), origType.getType(), origType.getDictionary(), metadata);
-                field = new Field(field.getName(), newType, field.getChildren());
-            } else if (Vector.class.isAssignableFrom(dataType)) {
-                field = arrowFieldForVectorType(name, dataType, componentType, metadata);
-            } else {
-                field = arrowFieldFor(name, dataType, componentType, metadata, columnsAsList);
+            final FieldType origType = baseField.getFieldType();
+            // metadata already on the field, such as an attribute's, wins over the generated metadata
+            metadata.putAll(baseField.getMetadata());
+            final FieldType newType =
+                    new FieldType(origType.isNullable(), origType.getType(), origType.getDictionary(), metadata);
+            List<Field> children = baseField.getChildren();
+            if (origType.getType().getTypeID() == ArrowType.ArrowTypeID.RunEndEncoded && children.size() == 2) {
+                // Readers take a run-end encoded column's type from the values child, so the values child gets the
+                // same metadata as the run-end encoded field; the values child's own metadata still wins.
+                final Field values = children.get(1);
+                final Map<String, String> valuesMetadata = new HashMap<>(metadata);
+                valuesMetadata.putAll(values.getMetadata());
+                children = List.of(children.get(0), new Field(values.getName(),
+                        new FieldType(values.isNullable(), values.getType(), values.getDictionary(), valuesMetadata),
+                        values.getChildren()));
             }
+            Field field = new Field(baseField.getName(), newType, children);
 
+            // columnsAsList only adds the outer list: the column's own field is the same as without it, as in the
+            // subscription schema (schemaWithColumnsAsList) and in an attribute built by BarrageSchemaBuilder.
             if (columnsAsList) {
                 final boolean nullable = false;
                 final FieldType wrappedType =
@@ -971,30 +1310,29 @@ public class BarrageUtil {
                 field = new Field(field.getName(), wrappedType, Collections.singletonList(field));
             }
             return field;
-        };
+        });
+    }
 
-        if (wireFormatSpecified) {
-            final Schema targetSchema = (Schema) attributes.get(Table.BARRAGE_SCHEMA_ATTRIBUTE);
-            targetSchema.getFields().forEach(field -> fieldMap.put(field.getName(), field));
-
-            fieldMap.keySet().stream()
-                    .filter(ColumnFormatting::isFormattingColumn)
-                    .forEach(formatColumns::add);
-
-            final Map<String, ColumnDefinition<?>> columnDefinitionMap = new LinkedHashMap<>();
-            columnDefinitions.stream().filter(column -> fieldMap.containsKey(column.getName()))
-                    .forEach(column -> columnDefinitionMap.put(column.getName(), column));
-
-            return fieldMap.keySet().stream().map(columnDefinitionMap::get).map(fieldFor);
+    /**
+     * Returns the field a default export sends for a column of {@code dataType}: the default Arrow type for the Java
+     * type, with children for array and {@code Vector} types, and no encoding. A {@code columnsAsList} export wraps
+     * this field in a list; the field itself does not change.
+     *
+     * @param name the field name
+     * @param dataType the column's Java type
+     * @param componentType the column's component type, or {@code null}
+     * @param metadata the field metadata
+     * @return the default field
+     */
+    static Field defaultField(
+            @NotNull final String name,
+            @NotNull final Class<?> dataType,
+            @Nullable final Class<?> componentType,
+            @NotNull final Map<String, String> metadata) {
+        if (Vector.class.isAssignableFrom(dataType)) {
+            return arrowFieldForVectorType(name, dataType, componentType, metadata);
         }
-
-        // Find the format columns
-        columnDefinitions.stream().map(ColumnDefinition::getName)
-                .filter(ColumnFormatting::isFormattingColumn)
-                .forEach(formatColumns::add);
-
-        // Build metadata for columns and add the fields
-        return columnDefinitions.stream().map(fieldFor);
+        return arrowFieldFor(name, dataType, componentType, metadata, false);
     }
 
     public static void putMetadata(final Map<String, String> metadata, final String key, final String value) {
@@ -1431,12 +1769,10 @@ public class BarrageUtil {
      * {@code RunEndEncoded<Dictionary<values>>} when both facets are present, a single layer when only one is present,
      * or the field unchanged when neither is.
      */
-    private static Field applyEncoding(final Field field, final ColumnEncoding encoding,
+    static Field applyEncoding(final Field field, final ColumnEncoding encoding,
             final AtomicInteger nextDictId) {
-        // The base field may already carry the full encoding when it was derived from an explicit
-        // BARRAGE_SCHEMA_ATTRIBUTE (columnDefinitionsToFields honours it). In that case the field is already
-        // RunEndEncoded with its dictionary, if any, on the values child; re-applying would erroneously attach a
-        // dictionary to the RunEndEncoded parent. Treat an already-run-end-encoded field as fully encoded.
+        // An already-run-end-encoded field carries its dictionary, if any, on the values child; re-applying would
+        // erroneously attach a dictionary to the RunEndEncoded parent. Treat such a field as fully encoded.
         if (field.getType().getTypeID() == ArrowType.ArrowTypeID.RunEndEncoded) {
             return field;
         }
@@ -1965,16 +2301,19 @@ public class BarrageUtil {
         snapshotRequestOptions =
                 effectiveSnapshotOptions(snapshotRequestOptions, maxBatchSizeForSchema(effectiveSchema));
 
+        // the request counts columns in schema order; the snapshot counts them in table order
+        final SchemaColumnMap columnMap = SchemaColumnMap.of(table.getDefinition(), effectiveSchema);
+        final BitSet tableColumns = columnMap.toTableColumns(columns);
         // noinspection unchecked
-        final ChunkWriter<Chunk<Values>>[] chunkWriters = table.getDefinition().getColumns().stream()
-                .map(cd -> DefaultChunkWriterFactory.INSTANCE.newWriter(BarrageTypeInfo.make(
-                        ReinterpretUtils.maybeConvertToPrimitiveDataType(cd.getDataType()),
-                        cd.getComponentType(),
-                        fieldFor.getOrDefault(cd.getName(), flatbufFieldFor(cd, Map.of())))))
-                .toArray(ChunkWriter[]::new);
+        final ChunkWriter<Chunk<Values>>[] chunkWriters =
+                Arrays.stream(columnMap.columnDefinitions(table.getDefinition()))
+                        .map(cd -> DefaultChunkWriterFactory.INSTANCE.newWriter(BarrageTypeInfo.make(
+                                ReinterpretUtils.maybeConvertToPrimitiveDataType(cd.getDataType()),
+                                cd.getComponentType(),
+                                fieldFor.getOrDefault(cd.getName(), flatbufFieldFor(cd, Map.of())))))
+                        .toArray(ChunkWriter[]::new);
 
-        final long columnCount =
-                Math.max(1, columns != null ? columns.cardinality() : table.getDefinition().getColumns().size());
+        final long columnCount = Math.max(1, columns != null ? columns.cardinality() : columnMap.size());
 
         try (final WritableRowSet snapshotViewport = RowSetFactory.empty();
                 final WritableRowSet targetViewport = RowSetFactory.empty()) {
@@ -2007,7 +2346,8 @@ public class BarrageUtil {
                     // grab the snapshot and measure elapsed time for next projections
                     long start = System.nanoTime();
                     final BarrageMessage msg = ConstructSnapshot.constructBackplaneSnapshotInPositionSpace(
-                            log, table, columns, snapshotPartialViewport, null);
+                            log, table, tableColumns, snapshotPartialViewport, null);
+                    columnMap.toSchemaOrder(msg);
                     msg.modColumnData = BarrageMessage.ZERO_MOD_COLUMNS; // no mod column data for DoGet
                     long elapsed = System.nanoTime() - start;
                     // accumulate snapshot time in the metrics
@@ -2107,13 +2447,17 @@ public class BarrageUtil {
         final Map<String, org.apache.arrow.flatbuf.Field> fieldFor = buildFlatbufFieldMap(effectiveSchema);
         options = effectiveSnapshotOptions(options, maxBatchSizeForSchema(effectiveSchema));
 
+        // the request counts columns in schema order; the snapshot counts them in table order
+        final SchemaColumnMap columnMap = SchemaColumnMap.of(table.getDefinition(), effectiveSchema);
+        final BitSet tableColumns = columnMap.toTableColumns(columns);
         // noinspection unchecked
-        final ChunkWriter<Chunk<Values>>[] chunkWriters = table.getDefinition().getColumns().stream()
-                .map(cd -> DefaultChunkWriterFactory.INSTANCE.newWriter(BarrageTypeInfo.make(
-                        ReinterpretUtils.maybeConvertToPrimitiveDataType(cd.getDataType()),
-                        cd.getComponentType(),
-                        fieldFor.getOrDefault(cd.getName(), flatbufFieldFor(cd, Map.of())))))
-                .toArray(ChunkWriter[]::new);
+        final ChunkWriter<Chunk<Values>>[] chunkWriters =
+                Arrays.stream(columnMap.columnDefinitions(table.getDefinition()))
+                        .map(cd -> DefaultChunkWriterFactory.INSTANCE.newWriter(BarrageTypeInfo.make(
+                                ReinterpretUtils.maybeConvertToPrimitiveDataType(cd.getDataType()),
+                                cd.getComponentType(),
+                                fieldFor.getOrDefault(cd.getName(), flatbufFieldFor(cd, Map.of())))))
+                        .toArray(ChunkWriter[]::new);
 
         // otherwise snapshot the entire request and send to the client
         final BarrageMessage msg;
@@ -2121,11 +2465,12 @@ public class BarrageUtil {
         final long snapshotStartTm = System.nanoTime();
         if (reverseViewport) {
             msg = ConstructSnapshot.constructBackplaneSnapshotInPositionSpace(log, table,
-                    columns, null, viewport);
+                    tableColumns, null, viewport);
         } else {
             msg = ConstructSnapshot.constructBackplaneSnapshotInPositionSpace(log, table,
-                    columns, viewport, null);
+                    tableColumns, viewport, null);
         }
+        columnMap.toSchemaOrder(msg);
         metrics.snapshotNanos = System.nanoTime() - snapshotStartTm;
 
         msg.modColumnData = BarrageMessage.ZERO_MOD_COLUMNS; // no mod column data

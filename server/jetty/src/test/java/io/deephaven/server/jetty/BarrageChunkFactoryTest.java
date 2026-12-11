@@ -3783,7 +3783,7 @@ public class BarrageChunkFactoryTest {
 
         // --- Step 3: Create annotated export with BARRAGE_SCHEMA_ATTRIBUTE = dict schema ---
         // Build the dict schema directly: a single nullable Utf8 field with DictionaryEncoding(id=0, Int32).
-        // BarrageUtil.encodingsFromSchema() reads this and yields DICTIONARY_ENCODED_INT32 for the column.
+        // The export reads the encoding from the field and sends the column as DICTIONARY_ENCODED_INT32.
         final Schema dictSchema = new Schema(Collections.singletonList(new Field(
                 COLUMN_NAME,
                 new FieldType(true, new ArrowType.Utf8(),
