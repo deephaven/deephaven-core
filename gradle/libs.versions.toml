@@ -20,7 +20,7 @@ commons-text = "1.15.0"
 # confluent and confluent-kafka-clients should be kept in-sync
 confluent = "8.3.2"
 confluent-kafka-clients = "8.3.2-ccs"
-dagger = "2.60.1"
+dagger = "2.61"
 deephaven-barrage = "1.0.0"
 deephaven-csv = "0.19.0"
 deephaven-hash = "0.5.0"
@@ -33,9 +33,9 @@ flatbuffers = "25.2.10"
 freemarker = "2.3.35"
 google-findbugs = "3.0.2"
 google-java-allocation-instrumenter = "3.3.5"
-google-rpc-protos="2.82.0"
+google-rpc-protos="2.83.0"
 graalvm = "25.6.5.1"
-groovy = "3.0.25"
+groovy = "6.0.1"
 
 # Only bump this in concert with netty (which will update boringssl). See the dependency matrix
 # for particular gRPC versions at https://github.com/grpc/grpc-java/blob/master/SECURITY.md#netty
@@ -74,7 +74,7 @@ logback = "1.6.8"
 lz4 = "1.15.0"
 mindrot = "0.4"
 nidi = "0.18.1"
-oshi = "7.8.1"
+oshi = "7.8.2"
 pac4j = "6.6.1"
 parquet = "1.18.2"
 picocli = "4.7.7"
@@ -107,7 +107,7 @@ junit = "5.12.1"
 junit4 = "4.13.2"
 testcontainers = "1.21.4"
 jmh = "1.37"
-spockframework = "2.5-groovy-3.0"
+spockframework = "2.5-groovy-6.0"
 
 [libraries]
 adbc-flight-sql = { module = "org.apache.arrow.adbc:adbc-driver-flight-sql", version.ref = "adbc" }
@@ -195,9 +195,9 @@ google-findbugs-jsr305 = { module = "com.google.code.findbugs:jsr305", version.r
 
 google-java-allocation-instrumenter = { module = "com.google.code.java-allocation-instrumenter:java-allocation-instrumenter", version.ref = "google-java-allocation-instrumenter"}
 
-groovy = { module = "org.codehaus.groovy:groovy", version.ref = "groovy" }
-groovy-json = { module = "org.codehaus.groovy:groovy-json", version.ref = "groovy" }
-groovy-templates = { module = "org.codehaus.groovy:groovy-templates", version.ref = "groovy" }
+groovy = { module = "org.apache.groovy:groovy", version.ref = "groovy" }
+groovy-json = { module = "org.apache.groovy:groovy-json", version.ref = "groovy" }
+groovy-templates = { module = "org.apache.groovy:groovy-templates", version.ref = "groovy" }
 
 grpc-api = { module = "io.grpc:grpc-api" }
 grpc-bom = { module = "io.grpc:grpc-bom", version.ref = "grpc"}

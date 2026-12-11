@@ -617,8 +617,6 @@ public class TstUtils {
         // Add indexes for the indexed columns.
         for (ColumnHolder<?> columnHolder : columnHolders) {
             if (columnHolder.indexed) {
-                // This mechanism is only safe in a reachability/liveness sense if we're enclosed in a LivenessScope
-                // that enforces strong reachability.
                 DataIndexer.getOrCreateDataIndex(queryTable, columnHolder.name);
             }
         }

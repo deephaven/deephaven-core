@@ -135,6 +135,7 @@ class PartitioningColumnDataIndex<KEY_TYPE> extends AbstractDataIndex implements
             upstreamRowSetModified = null;
             downstreamRowSetModified = null;
         }
+        retainReferenceIfStatic();
     }
 
     private synchronized void processUpdate(

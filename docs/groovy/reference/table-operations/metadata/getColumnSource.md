@@ -79,11 +79,11 @@ import java.time.Instant
 t1 = timeTable("PT1S").update("X = 100 + i").tail(5)
 
 // Cast to a target type by class
-tsSource = t1.getColumnSource("Timestamp", Instant.class)
+def tsSource = t1.getColumnSource("Timestamp", Instant.class)
 
 // Cast using a ColumnDefinition from the table's definition
-xDef = t1.getDefinition().getColumn("X")
-xSource = t1.getColumnSource(xDef)
+def xDef = t1.getDefinition().getColumn("X")
+def xSource = t1.getColumnSource(xDef)
 
 h1 = new InstrumentedTableUpdateListenerAdapter(t1, false) {
     @Override

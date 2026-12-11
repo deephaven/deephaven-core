@@ -4,6 +4,7 @@
 package io.deephaven.engine.table.impl;
 
 import io.deephaven.chunk.util.pools.MultiChunkPool;
+import io.deephaven.configuration.Configuration;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.updategraph.OperationInitializer;
 import io.deephaven.util.thread.NamingThreadFactory;
@@ -28,6 +29,14 @@ public class OperationInitializationThreadPool implements OperationInitializer {
      */
     private static final int NUM_THREADS =
             getOrComputeThreadCountProperty("OperationInitializationThreadPool.threads", -1);
+
+    /**
+     * Whether each initialization thread takes chunks from a dedicated {@link MultiChunkPool}. When {@code false}, the
+     * initialization threads take chunks from the pool shared by all threads without a dedicated pool.
+     */
+    private static final boolean DEDICATED_CHUNK_POOLS = Configuration.getInstance()
+            .getBooleanWithDefault("OperationInitializationThreadPool.dedicatedChunkPools", true);
+
     private final ThreadLocal<Boolean> isInitializationThread = ThreadLocal.withInitial(() -> false);
 
     private final ThreadPoolExecutor executorService;
@@ -45,7 +54,9 @@ public class OperationInitializationThreadPool implements OperationInitializer {
             public Thread newThread(@NotNull final Runnable r) {
                 return super.newThread(factory.createInitializer(() -> {
                     isInitializationThread.set(true);
-                    MultiChunkPool.enableDedicatedPoolForThisThread();
+                    if (DEDICATED_CHUNK_POOLS) {
+                        MultiChunkPool.enableDedicatedPoolForThisThread();
+                    }
                     ExecutionContext.newBuilder().setOperationInitializer(OperationInitializer.NON_PARALLELIZABLE)
                             .build().apply(r);
                 }));

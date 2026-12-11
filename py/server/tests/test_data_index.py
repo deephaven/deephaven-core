@@ -5,7 +5,11 @@
 import unittest
 
 from deephaven import DHError, empty_table
-from deephaven.experimental.data_index import data_index, has_data_index
+from deephaven.experimental.data_index import (
+    data_index,
+    has_data_index,
+    remove_data_index,
+)
 from tests.testbase import BaseTestCase
 
 
@@ -35,6 +39,7 @@ class DataIndexTestCase(BaseTestCase):
         di = data_index(self.table, ["X", "Z"])
         self.assertTrue(has_data_index(self.table, ["X", "Z"]))
         self.assertIsNotNone(di)
+        self.assertTrue(di.j_object.tableIsCached())
         self.assertEqual(2, len(di.keys))
         self.assertEqual(10, di.table.size)
 
@@ -56,6 +61,37 @@ class DataIndexTestCase(BaseTestCase):
         self.assertFalse(has_data_index(self.table_nodi, ["X", "Y"]))
         self.assertFalse(has_data_index(self.table_nodi, ["X"]))
         self.assertFalse(has_data_index(self.table_nodi, ["X", "Z"]))
+
+    def test_remove_data_index(self):
+        self.assertTrue(remove_data_index(self.table, ["X", "Y"]))
+        self.assertFalse(has_data_index(self.table, ["X", "Y"]))
+        self.assertFalse(remove_data_index(self.table, ["X", "Y"]))
+        self.assertFalse(remove_data_index(self.table_nodi, ["X", "Y"]))
+
+        # The removed index remains usable through an existing reference
+        self.assertEqual(10, self.data_index.table.size)
+        di = data_index(self.table, ["X", "Y"])
+        self.assertFalse(di.j_object.equals(self.data_index.j_object))
+
+    def test_remove_data_index_per_table(self):
+        derived = self.table.update("W = Z + 1")
+        di = data_index(derived, ["X", "Y"])
+        self.assertTrue(di.j_object.equals(self.data_index.j_object))
+        other = self.table.update("V = Z + 2")
+
+        # Still kept for the derived table, which shares the index with the table
+        self.assertTrue(remove_data_index(self.table, ["X", "Y"]))
+        self.assertTrue(has_data_index(self.table, ["X", "Y"]))
+        self.assertTrue(has_data_index(derived, ["X", "Y"]))
+        self.assertFalse(remove_data_index(self.table, ["X", "Y"]))
+        # Never kept for the other table, so removing it there has no effect
+        self.assertFalse(remove_data_index(other, ["X", "Y"]))
+        self.assertTrue(has_data_index(other, ["X", "Y"]))
+
+        self.assertTrue(remove_data_index(derived, ["X", "Y"]))
+        self.assertFalse(has_data_index(self.table, ["X", "Y"]))
+        self.assertFalse(has_data_index(derived, ["X", "Y"]))
+        self.assertFalse(has_data_index(other, ["X", "Y"]))
 
     def test_keys(self):
         self.assertEqual(["X", "Y"], self.data_index.keys)

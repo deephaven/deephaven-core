@@ -26,6 +26,7 @@ from deephaven.filters import (
     or_,
     pattern,
 )
+from deephaven.update_graph import exclusive_lock
 from tests.testbase import BaseTestCase
 
 
@@ -39,8 +40,12 @@ class FilterTestCase(BaseTestCase):
         super().tearDown()
 
     def test_incremental_release(self):
-        filtered_table = self.test_table.where(filters=incremental_release(5, 10))
-        self.assertEqual(filtered_table.size, 5)
+        # The filter releases more rows on every update graph cycle, so the lock keeps a cycle from running before
+        # the size is read.
+        with exclusive_lock(self.test_table):
+            filtered_table = self.test_table.where(filters=incremental_release(5, 10))
+            size = filtered_table.size
+        self.assertEqual(size, 5)
 
     def test_pattern_filter(self):
         new_test_table = self.test_table.update("X = String.valueOf(d)")

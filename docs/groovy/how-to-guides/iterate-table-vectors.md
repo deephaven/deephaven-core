@@ -125,8 +125,9 @@ myTable = timeTable("PT1S").update("X = ii").tail(3)
 listener = new InstrumentedTableUpdateListenerAdapter("listener", myTable, false) {
     @Override
     void onUpdate(TableUpdate upstream) {
-        def current = ColumnVectors.ofLong(myTable, 'X')
-        def previous = ColumnVectors.ofLong(myTable, 'X', true)
+        // `source` is the table this listener listens to
+        def current = ColumnVectors.ofLong(source, 'X')
+        def previous = ColumnVectors.ofLong(source, 'X', true)
         println "Previous X: ${previous}, current X: ${current}"
     }
 }

@@ -72,26 +72,26 @@ The two tables have the same schema, so the only differences are in the data: co
 The following example compares two tables that are identical except that `t2` swaps columns `B` and `C`. By default, the result reports the two columns that are not in their expected positions. Passing `ColumnsOrder` in `itemsToSkip` tells `diff` to ignore column order, so the result is an empty string.
 
 ```groovy order=:log
-import io.deephaven.engine.util.TableDiff.DiffItems
+import io.deephaven.engine.util.TableDiff
 
 t1 = emptyTable(10).update("A = i", "B = i", "C = i")
 t2 = emptyTable(10).update("A = i", "C = i", "B = i")
 
 println "Column order matters:\n" + diff(t1, t2, 10)
-println "Column order ignored:\n" + diff(t1, t2, 10, EnumSet.of(DiffItems.ColumnsOrder))
+println "Column order ignored:\n" + diff(t1, t2, 10, EnumSet.of(TableDiff.DiffItems.ColumnsOrder))
 ```
 
 The following example compares a table of `double` values with two tables that differ from it slightly. Every value in `t2` differs from `t1` by 0.00001, which is within the absolute threshold of 0.0001. Every value in `t3` is 0.005% larger than the matching value in `t1`. That relative difference of 0.00005 is within the relative threshold of 0.0001, but the absolute differences (0.05 and more) are not within the absolute threshold.
 
 ```groovy order=:log
-import io.deephaven.engine.util.TableDiff.DiffItems
+import io.deephaven.engine.util.TableDiff
 
 t1 = emptyTable(5).update("X = (i + 1) * 1000.0")
 t2 = emptyTable(5).update("X = (i + 1) * 1000.0 + 0.00001")
 t3 = emptyTable(5).update("X = (i + 1) * 1000.05")
 
-absoluteItems = EnumSet.of(DiffItems.DoublesExact)
-relativeItems = EnumSet.of(DiffItems.DoublesExact, DiffItems.DoubleFraction)
+absoluteItems = EnumSet.of(TableDiff.DiffItems.DoublesExact)
+relativeItems = EnumSet.of(TableDiff.DiffItems.DoublesExact, TableDiff.DiffItems.DoubleFraction)
 
 println "t2, exact: " + diff(t1, t2, 1)
 println "t2, absolute: " + diff(t1, t2, 1, absoluteItems)
