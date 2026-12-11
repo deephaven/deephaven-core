@@ -65,12 +65,10 @@ public abstract class AbstractConditionFilter extends WhereFilterImpl implements
     boolean usesI;
     boolean usesII;
     boolean usesK;
-    private final boolean unboxArguments;
     private Pair<String, Set<ShiftedColumnDefinition>> formulaShiftedColumnDefinitions;
 
-    protected AbstractConditionFilter(@NotNull String formula, boolean unboxArguments) {
+    protected AbstractConditionFilter(@NotNull String formula) {
         this.formula = formula;
-        this.unboxArguments = unboxArguments;
         this.outerToInnerNames = Collections.emptyMap();
         this.formulaColumns = null;
         this.formulaVariables = null;
@@ -81,13 +79,11 @@ public abstract class AbstractConditionFilter extends WhereFilterImpl implements
      * @param formulaVariables see {@link #formulaVariables}; null exactly when {@code formulaColumns} is null
      */
     protected AbstractConditionFilter(@NotNull String formula, Map<String, String> renames,
-            @Nullable Set<String> formulaColumns, @Nullable Map<String, Object> formulaVariables,
-            boolean unboxArguments) {
+            @Nullable Set<String> formulaColumns, @Nullable Map<String, Object> formulaVariables) {
         this.formula = formula;
         this.outerToInnerNames = renames;
         this.formulaColumns = formulaColumns;
         this.formulaVariables = formulaVariables;
-        this.unboxArguments = unboxArguments;
     }
 
     @Override
@@ -124,7 +120,7 @@ public abstract class AbstractConditionFilter extends WhereFilterImpl implements
             if (formulaColumns == null) {
                 result = FormulaAnalyzer.parseFormula(
                         formula, tableDefinition.getColumnNameMap(), outerToInnerNames,
-                        compilationProcessor.getFormulaImports(), unboxArguments);
+                        compilationProcessor.getFormulaImports());
             } else {
                 // offer the parser a column for each formula input in formulaColumns, as the formula writes the input,
                 // and no other column, so the other columns of the table being filtered cannot shadow a query-scope
@@ -139,8 +135,7 @@ public abstract class AbstractConditionFilter extends WhereFilterImpl implements
                     }
                 }
                 result = FormulaAnalyzer.parseFormula(formula, availableColumns, Collections.emptyMap(),
-                        compilationProcessor.getFormulaImports().withQueryScopeVariables(formulaVariables),
-                        unboxArguments);
+                        compilationProcessor.getFormulaImports().withQueryScopeVariables(formulaVariables));
             }
 
             formulaShiftedColumnDefinitions = result.getShiftedColumnDefinitions();

@@ -207,7 +207,6 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
      * @param variableTypeArguments A map of the names of scope variables to their type arguments
      * @param queryScopeVariables A map of the names of query scope variables to their values
      * @param columnVariables A set of column variable names
-     * @param unboxArguments If true it will unbox the query scope arguments
      * @param timeConversionResult The result of converting time literals in the expression
      * @throws QueryLanguageParseException If any exception or error is encountered
      */
@@ -220,7 +219,6 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
             Map<String, Class<?>[]> variableTypeArguments,
             @Nullable Map<String, Object> queryScopeVariables,
             @Nullable Set<String> columnVariables,
-            boolean unboxArguments,
             @Nullable TimeLiteralReplacedExpression timeConversionResult) throws QueryLanguageParseException {
         this(
                 expression,
@@ -231,7 +229,6 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
                 variableTypeArguments,
                 queryScopeVariables,
                 columnVariables,
-                unboxArguments,
                 false,
                 PyCallableWrapperJpyImpl.class.getName(),
                 timeConversionResult);
@@ -262,7 +259,7 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
             Map<String, Class<?>> variables,
             Map<String, Class<?>[]> variableTypeArguments) throws QueryLanguageParseException {
         this(expression, packageImports, classImports, staticImports, variables,
-                variableTypeArguments, null, null, true, null);
+                variableTypeArguments, null, null, null);
     }
 
     /**
@@ -281,7 +278,6 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
      * @param variableTypeArguments A map of the names of scope variables to their type arguments
      * @param queryScopeVariables A map of the names of query scope variables to their values
      * @param columnVariables A set of column variable names
-     * @param unboxArguments If true it will unbox the query scope arguments
      * @param verifyIdempotence If true, the parser will verify that the result expression will not mutate when parsed
      * @param pyCallableWrapperImplName The name of the PyCallableWrapper implementation to use
      * @param timeConversionResult The result of converting time literals in the expression
@@ -297,10 +293,33 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
             final Map<String, Class<?>[]> variableTypeArguments,
             @Nullable final Map<String, Object> queryScopeVariables,
             @Nullable final Set<String> columnVariables,
-            final boolean unboxArguments,
             final boolean verifyIdempotence,
             @NotNull final String pyCallableWrapperImplName,
             @Nullable final TimeLiteralReplacedExpression timeConversionResult) throws QueryLanguageParseException {
+        this(expression, packageImports, classImports, staticImports, variables, variableTypeArguments,
+                queryScopeVariables, columnVariables, verifyIdempotence, true, pyCallableWrapperImplName,
+                timeConversionResult);
+    }
+
+    /**
+     * As above. {@code unboxArguments} is false only for the idempotence reparse: a cast prints as, for example,
+     * {@code byteCast(myByteObj)} so that javac binds the null-safe {@code byteCast(Object)}, and unboxing that
+     * argument on reparse would change it.
+     */
+    private QueryLanguageParser(
+            String expression,
+            final Collection<Package> packageImports,
+            final Collection<Class<?>> classImports,
+            final Collection<Class<?>> staticImports,
+            final Map<String, Class<?>> variables,
+            final Map<String, Class<?>[]> variableTypeArguments,
+            @Nullable final Map<String, Object> queryScopeVariables,
+            @Nullable final Set<String> columnVariables,
+            final boolean verifyIdempotence,
+            final boolean unboxArguments,
+            @NotNull final String pyCallableWrapperImplName,
+            @Nullable final TimeLiteralReplacedExpression timeConversionResult) throws QueryLanguageParseException {
+        this.unboxArguments = unboxArguments;
         this.packageImports = packageImports == null ? Collections.emptySet() : Set.copyOf(packageImports);
         this.classImports = classImports == null ? Collections.emptySet() : Set.copyOf(classImports);
         this.staticImports = staticImports == null ? Collections.emptySet() : Set.copyOf(staticImports);
@@ -308,7 +327,6 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
         this.variableTypeArguments = variableTypeArguments == null ? Collections.emptyMap() : variableTypeArguments;
         this.queryScopeVariables = queryScopeVariables == null ? new HashMap<>() : queryScopeVariables;
         this.columnVariables = columnVariables == null ? Collections.emptySet() : columnVariables;
-        this.unboxArguments = unboxArguments;
 
         Assert.nonempty(pyCallableWrapperImplName, "pyCallableWrapperImplName");
         this.pyCallableWrapperImplName = pyCallableWrapperImplName;
@@ -1309,8 +1327,7 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
                     expressions[ai] = new FieldAccessExpr(new NameExpr("io.deephaven.util.QueryConstants"),
                             "NULL_" + argumentTypes[ai].getSimpleName().toUpperCase());
                 } else {
-                    expressions[ai] = new MethodCallExpr(expressions[ai],
-                            argumentTypes[ai].getSimpleName() + "Value", new NodeList<>());
+                    expressions[ai] = unboxArgument(expressions[ai], expressionTypes[ai], argumentTypes[ai]);
                 }
             } else if (argumentTypes[ai].isArray() && isTypedVector(expressionTypes[ai])) {
                 // note: the setArguments() bug does not arise here in practice, since nodes representing a Vector
@@ -1367,8 +1384,7 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
                         // replace node in its parent, otherwise setArguments() will clear the parent of
                         // 'expressions[ei]'
                         expressions[ei].replace(new DummyExpr());
-                        expressions[ei] = new MethodCallExpr(expressions[ei],
-                                varArgType.getSimpleName() + "Value", new NodeList<>());
+                        expressions[ei] = unboxArgument(expressions[ei], expressionTypes[ei], varArgType);
                     } else if (!expressionTypes[ei].isPrimitive()) {
                         allExpressionTypesArePrimitive = false;
                     }
@@ -1940,6 +1956,20 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
     }
 
     /**
+     * Unboxes {@code arg}, of type {@code argType}, for a primitive parameter of type {@code paramType}, with the
+     * parameter's {@code xValue()} method. {@code Character} has only {@code charValue()}, so it is unboxed with that
+     * and cast to the parameter type.
+     */
+    private static Expression unboxArgument(final Expression arg, final Class<?> argType, final Class<?> paramType) {
+        if (argType == Character.class && paramType != char.class) {
+            return new CastExpr(
+                    new PrimitiveType(PrimitiveType.Primitive.valueOf(paramType.getSimpleName().toUpperCase())),
+                    new MethodCallExpr(arg, "charValue", new NodeList<>()));
+        }
+        return new MethodCallExpr(arg, paramType.getSimpleName() + "Value", new NodeList<>());
+    }
+
+    /**
      * Checks whether the conversion from {@code original} to {@code target} is a widening primitive conversion. The
      * arguments must be primitive types (not boxed types).
      * <p>
@@ -2391,8 +2421,37 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
 
     // ---------- MISC: ----------
 
+    /** A type node for the class named {@code canonicalName}, qualified so that no column or import shadows it. */
+    private static ClassOrInterfaceType classType(final String canonicalName) {
+        ClassOrInterfaceType type = null;
+        for (final String part : canonicalName.split("\\.")) {
+            type = new ClassOrInterfaceType(type, part);
+        }
+        return type;
+    }
+
     @Override
     public Class<?> visit(MethodCallExpr n, VisitArgs printer) {
+
+        // A query-scope variable holding a box is read as its primitive; cast it back to its box to call a method on
+        // it. A cast records no method invocation, and its type name cannot be shadowed by a column.
+        if (n.getScope().isPresent()) {
+            final Expression receiver = n.getScope().get();
+            Expression inner = receiver;
+            while (inner.isEnclosedExpr()) {
+                inner = inner.asEnclosedExpr().getInner();
+            }
+            if (inner.isNameExpr()) {
+                final String name = inner.asNameExpr().getNameAsString();
+                final Class<?> type = variables.get(name);
+                if (type != null && type.isPrimitive() && queryScopeVariables.containsKey(name)
+                        && !columnVariables.contains(name)) {
+                    receiver.replace(new DummyExpr());
+                    n.setScope(new EnclosedExpr(
+                            new CastExpr(classType(TypeUtils.getBoxedType(type).getCanonicalName()), inner)));
+                }
+            }
+        }
 
         final VisitArgs scopePrinter = VisitArgs.create();
 
@@ -2405,6 +2464,16 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
         final Expression[] argExpressions = getExpressionsArray(n.getArguments());
 
         Class<?>[] expressionTypes = printArguments(argExpressions, VisitArgs.WITHOUT_STRING_BUILDER);
+
+        // A null test on a numeric or Character box casts it to Object, binding isNull(T) rather than unboxing into
+        // isNull(int), which would throw on a null box. isNull(T) still treats a box holding its type's null value as
+        // null. Boolean has no primitive isNull.
+        if (n.getScope().isEmpty() && "isNull".equals(n.getNameAsString()) && argExpressions.length == 1
+                && TypeUtils.isBoxedType(expressionTypes[0]) && expressionTypes[0] != Boolean.class) {
+            argExpressions[0].replace(new DummyExpr());
+            argExpressions[0] = new CastExpr(classType("java.lang.Object"), argExpressions[0]);
+            expressionTypes[0] = Object.class;
+        }
 
         final Class<?>[][] typeArguments = getTypeArguments(argExpressions);
 

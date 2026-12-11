@@ -1155,6 +1155,15 @@ public class TestQueryLanguageParser {
         resultExpression = "isNull(myString) ? myString : \"hello\"";
         check(expression, resultExpression, String.class, new String[] {"myString"});
 
+        // a null test on a numeric or Character box binds isNull(T), not a primitive isNull that would unbox it
+        expression = "myIntObj == null";
+        resultExpression = "isNull((java.lang.Object) myIntObj)";
+        check(expression, resultExpression, boolean.class, new String[] {"myIntObj"});
+
+        expression = "isNull(myCharObj)";
+        resultExpression = "isNull((java.lang.Object) myCharObj)";
+        check(expression, resultExpression, boolean.class, new String[] {"myCharObj"});
+
         expression = "myBoolean == null ? myBoolean : null";
         resultExpression = "isNull(myBoolean) ? (Boolean) myBoolean : NULL_BOOLEAN";
         check(expression, resultExpression, Boolean.class, new String[] {"myBoolean"});
@@ -2269,6 +2278,17 @@ public class TestQueryLanguageParser {
         resultExpression = "io.deephaven.time.DateTimeUtils.plus(myInstant, myIntObj.longValue())";
         check(expression, resultExpression, Instant.class, new String[] {"myInstant", "myIntObj"});
 
+        // check Character unbox and widen: Character has no intValue()
+        expression = "Math.max(myCharObj, 1)";
+        resultExpression = "Math.max(intCast(myCharObj.charValue()), 1)";
+        check(expression, resultExpression, int.class, new String[] {"myCharObj"});
+
+        // check Character unbox and widen as a vararg element
+        expression = "testImplicitConversion_double(myCharObj, myCharObj)";
+        resultExpression =
+                "testImplicitConversion_double(new double[] { doubleCast(myCharObj.charValue()), doubleCast(myCharObj.charValue()) })";
+        check(expression, resultExpression, double[].class, new String[] {"myCharObj"});
+
         // check vararg widen
         expression = "testImplicitConversion_double(myFloat, myFloat)";
         resultExpression = "testImplicitConversion_double(new double[] { doubleCast(myFloat), doubleCast(myFloat) })";
@@ -3359,7 +3379,6 @@ public class TestQueryLanguageParser {
         final QueryLanguageParser.Result result =
                 new QueryLanguageParser(expression, packageImports, classImports, staticImports,
                         variables, variableParameterizedTypes, possibleParams, null,
-                        true,
                         verifyIdempotence,
                         PyCallableWrapperDummyImpl.class.getName(), null).getResult();
 

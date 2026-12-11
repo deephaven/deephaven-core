@@ -398,6 +398,30 @@ public class TestColumnExpressionValidator {
                                 "io.deephaven.engine.table.impl.lang.QueryLanguageFunctionUtils *(..)")))));
     }
 
+    // A boxed query-scope variable is read as its primitive; the cast that re-boxes it to call a method records no
+    // method, so the call needs no permission beyond the method itself.
+    @Test
+    public void testMethodOnBoxedScopeVariable() {
+        ExecutionContext.getContext().getQueryScope().putParam("bi", Integer.valueOf(3));
+        final ColumnExpressionValidator validator = new ParsingColumnExpressionValidator(
+                List.of(new MethodListInvocationValidator(
+                        List.of("java.lang.Object toString()", "java.lang.Object equals(java.lang.Object)",
+                                "io.deephaven.engine.table.impl.lang.QueryLanguageFunctionUtils *(..)"))));
+        final Table input = TableTools.emptyTable(1);
+        final List<String> failures = new ArrayList<>();
+        try {
+            allowedSelectMethod("X = bi.toString()", validator, input);
+        } catch (RuntimeException e) {
+            failures.add("select X = bi.toString(): " + e.getMessage());
+        }
+        try {
+            validator.validateSelectFilters(new String[] {"bi.toString().equals(`3`)"}, input.getDefinition());
+        } catch (RuntimeException e) {
+            failures.add("filter bi.toString().equals(`3`): " + e.getMessage());
+        }
+        Assert.assertEquals("expressions rejected", List.of(), failures);
+    }
+
     @Test
     public void testQuotedTimeLiteralsInsideStringLiteral() {
         final Table input = TableTools.emptyTable(1).update("A=`A`");

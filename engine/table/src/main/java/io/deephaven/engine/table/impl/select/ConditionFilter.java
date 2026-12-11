@@ -74,12 +74,12 @@ public class ConditionFilter extends AbstractConditionFilter {
     private boolean filterValidForCopy = true;
 
     private ConditionFilter(@NotNull String formula) {
-        super(formula, false);
+        super(formula);
     }
 
     private ConditionFilter(@NotNull String formula, Map<String, String> renames,
             @Nullable Set<String> formulaColumns, @Nullable Map<String, Object> formulaVariables) {
-        super(formula, renames, formulaColumns, formulaVariables, false);
+        super(formula, renames, formulaColumns, formulaVariables);
     }
 
     public static WhereFilter createConditionFilter(@NotNull String formula, FormulaParserConfiguration parser) {
@@ -582,7 +582,7 @@ public class ConditionFilter extends AbstractConditionFilter {
              * @formatter:on
              */
             classBody.append(indenter).append("private final ")
-                    .append(QueryScopeParamTypeUtil.getPrimitiveTypeNameIfAvailable(param.getValue()))
+                    .append(QueryScopeParamTypeUtil.getDeclaredTypeName(param.getValue()))
                     .append(" ").append(param.getName()).append(";\n");
         }
         if (!usedColumnArrays.isEmpty()) {
@@ -616,8 +616,8 @@ public class ConditionFilter extends AbstractConditionFilter {
              * @formatter:off
              * Initializing context parameters:
              *
-             * this.p1 = (Integer) __params[0].getValue();
-             * this.p2 = (Float) __params[1].getValue();
+             * this.p1 = (int) __params[0].getValue();
+             * this.p2 = (float) __params[1].getValue();
              * this.p3 = (String) __params[2].getValue();
              * @formatter:on
              */

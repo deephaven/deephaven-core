@@ -80,6 +80,13 @@ public class QueryScopeParamTypeUtil {
         }
     }
 
+    /**
+     * The class a query-scope variable holding {@code value} is declared as in a generated formula or filter. A box is
+     * declared as its primitive; a null value as {@code Object}.
+     *
+     * @param value the variable's value
+     * @return the declared class
+     */
     public static <T> Class<?> getDeclaredClass(final T value) {
         Type declaredType = getDeclaredType(value);
         Class<?> cls = classFromType(declaredType);
@@ -89,7 +96,7 @@ public class QueryScopeParamTypeUtil {
                     + declaredType.getClass().getCanonicalName() + "'");
         }
 
-        return cls;
+        return TypeUtils.isBoxedType(cls) ? TypeUtils.getUnboxedType(cls) : cls;
     }
 
     public static <T> Type getDeclaredType(final T value) {
@@ -155,16 +162,5 @@ public class QueryScopeParamTypeUtil {
 
     public static <T> String getDeclaredTypeName(T value) {
         return getDeclaredClass(value).getCanonicalName();
-    }
-
-    public static <T> String getPrimitiveTypeNameIfAvailable(final T value) {
-        if (value == null) {
-            return getDeclaredTypeName(null);
-        }
-        Class<?> type = getDeclaredClass(value);
-        if (TypeUtils.isBoxedType(type)) {
-            return TypeUtils.getUnboxedType(type).getCanonicalName();
-        }
-        return getDeclaredTypeName(value);
     }
 }
