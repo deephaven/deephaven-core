@@ -15,12 +15,16 @@ import io.deephaven.extensions.barrage.ColumnEncoding;
 import io.deephaven.extensions.barrage.chunk.ChunkWriter;
 import io.deephaven.extensions.barrage.chunk.DefaultChunkReaderFactory;
 import io.deephaven.extensions.barrage.chunk.DefaultChunkWriterFactory;
+import io.deephaven.extensions.barrage.chunk.DictionaryReaderRegistry;
+import io.deephaven.extensions.barrage.chunk.DictionaryWriterRegistry;
+import io.deephaven.extensions.barrage.chunk.DictionaryWriterRegistryImpl;
 import io.deephaven.proto.flight.util.SchemaHelper;
 import io.deephaven.vector.LongVector;
 import io.deephaven.vector.LongVectorDirect;
 import org.apache.arrow.vector.types.FloatingPointPrecision;
 import org.apache.arrow.vector.types.UnionMode;
 import org.apache.arrow.vector.types.pojo.ArrowType;
+import org.apache.arrow.vector.types.pojo.DictionaryEncoding;
 import org.apache.arrow.vector.types.pojo.Field;
 import org.apache.arrow.vector.types.pojo.FieldType;
 import org.apache.arrow.vector.types.pojo.Schema;
@@ -133,6 +137,43 @@ public class BarrageSchemaBuilderRoundTripTest extends RefreshingTableTestCase {
     public void testMapWithBooleanKeys() throws IOException {
         roundTrip(WireType.map(Boolean.class, String.class).toColumnField("col"), null, Map.class, null,
                 ii -> ii % 13 == 0 ? null : Map.of(true, "t" + ii, false, "f" + ii), Objects::equals);
+    }
+
+    @Test
+    public void testMapOfDictionaryEncodedBooleans() throws IOException {
+        // a dictionary-encoded Bool key or value is read by a dictionary reader, not the plain Boolean reader
+        final IntFunction<Object> values = ii -> {
+            if (ii % 13 == 0) {
+                return null;
+            }
+            final Map<Boolean, Object> map = new LinkedHashMap<>();
+            map.put(true, ii % 2 == 0);
+            map.put(false, ii % 3 == 0 ? null : Boolean.TRUE);
+            return map;
+        };
+        final Field map = WireType.map(Boolean.class, Boolean.class).toColumnField("col");
+        final Field entries = map.getChildren().get(0);
+        final Field encodedMap = new Field(map.getName(), map.getFieldType(), List.of(new Field(entries.getName(),
+                entries.getFieldType(), List.of(
+                        withDictionary(entries.getChildren().get(0), 0),
+                        withDictionary(entries.getChildren().get(1), 1)))));
+        roundTrip(encodedMap, null, Map.class, null, values, Objects::equals);
+    }
+
+    @Test
+    public void testUnionWithDictionaryEncodedBooleanBranch() throws IOException {
+        final Field union = WireType.denseUnion(String.class, Boolean.class).toColumnField("col");
+        final Field encodedUnion = new Field(union.getName(), union.getFieldType(),
+                List.of(union.getChildren().get(0), withDictionary(union.getChildren().get(1), 0)));
+        roundTrip(encodedUnion, null, Object.class, null,
+                ii -> ii % 13 == 0 ? null : ii % 2 == 0 ? (Object) ("s" + ii) : (Object) (ii % 3 == 0),
+                Objects::equals);
+    }
+
+    private static Field withDictionary(final Field field, final long dictId) {
+        return new Field(field.getName(), new FieldType(field.isNullable(), field.getType(),
+                new DictionaryEncoding(dictId, false, new ArrowType.Int(32, true)), field.getMetadata()),
+                field.getChildren());
     }
 
     @Test
@@ -282,21 +323,31 @@ public class BarrageSchemaBuilderRoundTripTest extends RefreshingTableTestCase {
         // The writer's context owns the chunk it writes and closes the chunk with the context.
         final WritableObjectChunk<Object, Values> data = WritableObjectChunk.makeWritableChunk(NUM_ROWS);
         data.copyFromChunk(source, 0, 0, NUM_ROWS);
-        try (final ExposedByteArrayOutputStream baos = new ExposedByteArrayOutputStream()) {
+        // a nested dictionary's values travel in a DictionaryBatch; hand them from the writer to the reader directly
+        final DictionaryWriterRegistry writerRegistry = new DictionaryWriterRegistryImpl();
+        try (final ExposedByteArrayOutputStream baos = new ExposedByteArrayOutputStream();
+                final DictionaryReaderRegistry readerRegistry = new DictionaryReaderRegistry()) {
             final List<ChunkWriter.FieldNodeInfo> fieldNodes = new ArrayList<>();
             final LongStream.Builder buffers = LongStream.builder();
             try (final ChunkWriter.Context context = writer.makeContext(data, 0);
-                    final ChunkWriter.DrainableColumn column = writer.getInputStream(context, null, OPTIONS)) {
+                    final ChunkWriter.DrainableColumn column =
+                            writer.getInputStream(context, null, OPTIONS, writerRegistry)) {
                 column.visitFieldNodes((numElements, nullCount) -> fieldNodes
                         .add(new ChunkWriter.FieldNodeInfo(numElements, nullCount)));
                 column.visitBuffers(buffers::add);
                 column.drainTo(baos);
             }
+            for (final DictionaryWriterRegistry.Entry entry : writerRegistry.entries()) {
+                try (final WritableChunk<Values> dictionaryValues = entry.state.buildDeltaChunk()) {
+                    readerRegistry.update(entry.state.getDictId(), dictionaryValues, false);
+                }
+            }
 
             final DataInput input = new LittleEndianDataInputStream(
                     new ByteArrayInputStream(baos.peekBuffer(), 0, baos.size()));
             try (final WritableChunk<Values> read = DefaultChunkReaderFactory.INSTANCE
-                    .newReader(BarrageTypeInfo.make(type, componentType, flatbufField), OPTIONS)
+                    .newReader(BarrageTypeInfo.make(type, componentType, flatbufField), OPTIONS, readerRegistry,
+                            null)
                     .readChunk(fieldNodes.iterator(), Arrays.stream(buffers.build().toArray()).iterator(), input,
                             null, 0, NUM_ROWS)) {
                 assertThat(read.size()).isEqualTo(NUM_ROWS);

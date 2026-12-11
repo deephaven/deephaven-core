@@ -5,6 +5,7 @@ package io.deephaven.extensions.barrage.chunk;
 
 import com.google.common.base.Charsets;
 import com.google.rpc.Code;
+import io.deephaven.chunk.ByteChunk;
 import io.deephaven.chunk.ChunkType;
 import io.deephaven.chunk.WritableByteChunk;
 import io.deephaven.chunk.WritableCharChunk;
@@ -411,7 +412,8 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
     /**
      * Wraps the reader of a nested Bool field, a union branch or a map key or value, so that the reader returns
      * {@link Boolean} objects: the Boolean reader returns bytes, which a nested field would otherwise box as
-     * {@link Byte}.
+     * {@link Byte}. A dictionary-encoded Bool field has a {@link DictionaryChunkReader}, which returns bytes too, so
+     * the wrapper converts the byte chunk of any reader.
      *
      * @param typeInfo the nested field's default type information
      * @param reader the nested field's reader
@@ -420,11 +422,22 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
     private static ChunkReader<? extends WritableChunk<Values>> booleansAsObjects(
             @NotNull final BarrageTypeInfo<Field> typeInfo,
             @NotNull final ChunkReader<? extends WritableChunk<Values>> reader) {
-        if ((typeInfo.type() == boolean.class || typeInfo.type() == Boolean.class)
-                && typeInfo.arrowField().getType().getTypeID() == ArrowType.ArrowTypeID.Bool) {
-            return ((BooleanChunkReader) reader).transform(BooleanUtils::byteAsBoolean);
+        if ((typeInfo.type() != boolean.class && typeInfo.type() != Boolean.class)
+                || typeInfo.arrowField().getType().getTypeID() != ArrowType.ArrowTypeID.Bool) {
+            return reader;
         }
-        return reader;
+        return (fieldNodeIter, bufferInfoIter, is, outChunk, outOffset, totalRows) -> {
+            try (final WritableChunk<Values> inner = reader.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0)) {
+                final ByteChunk<Values> bytes = inner.asByteChunk();
+                final WritableObjectChunk<Boolean, Values> chunk = BaseChunkReader.castOrCreateChunk(
+                        outChunk, outOffset, bytes.size(), totalRows,
+                        WritableObjectChunk::makeWritableChunk, WritableChunk::asWritableObjectChunk);
+                for (int ii = 0; ii < bytes.size(); ++ii) {
+                    chunk.set(outOffset + ii, BooleanUtils.byteAsBoolean(bytes.get(ii)));
+                }
+                return chunk;
+            }
+        };
     }
 
     private RunEndEncodedChunkReader makeRunEndEncodedChunkReader(
