@@ -101,22 +101,9 @@ public final class WireValidation {
     /**
      * Checks that a non-null dictionary index refers to a value of the dictionary. A reader calls the check as the
      * reader looks each value up, so the check costs no separate pass over the indices.
-     *
-     * @param row the row that holds the index, for the error message
-     * @param index the index, which must not be a null sentinel
-     * @param dictionarySize the number of values in the dictionary
-     * @return {@code index}
-     */
-    public static int checkDictionaryIndex(final int row, final int index, final int dictionarySize) {
-        if (index < 0 || index >= dictionarySize) {
-            throw invalidDictionaryIndex(row, index, dictionarySize);
-        }
-        return index;
-    }
-
-    /**
-     * Checks that a non-null 64-bit dictionary index refers to a value of the dictionary. The check must run before the
-     * index is narrowed, because narrowing can turn an index outside the dictionary into an index inside the
+     * <p>
+     * The index is a {@code long}, so that one method serves every index width. A 64-bit index must be checked before
+     * the index is narrowed, because narrowing can turn an index outside the dictionary into an index inside the
      * dictionary.
      *
      * @param row the row that holds the index, for the error message
