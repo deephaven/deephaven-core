@@ -2,54 +2,56 @@
 title: minBy
 ---
 
-`minBy` returns the minimum value for each group. Null values are ignored.
+`minBy` groups the table by the key columns (sometimes called grouping columns or group-by columns), which are the columns named in `groupByColumns`, and returns the minimum value of each non-key column for each group. With no key columns, it returns the minimum value of each column.
+
+- **Column types:** every non-key column must be numeric or `Comparable`, such as a string or timestamp column. Strings compare in [sort](../sort/sort.md) order, where uppercase letters come before lowercase letters.
+- **Null values:** `minBy` ignores null values.
 
 ## Syntax
 
-```
+```groovy syntax
 table.minBy()
-table.minBy(columnNames...)
+table.minBy(String... groupByColumns)
+table.minBy(ColumnName... groupByColumns)
+table.minBy(Collection<String> groupByColumns)
 ```
 
 ## Parameters
 
+Calling `minBy` with no arguments returns the minimum value of each column in the table.
+
 <ParamTable>
-<Param name="columnNames" type="String...">
+<Param name="groupByColumns" type="String...">
 
 The column(s) by which to group data.
 
-- `NULL` returns the minimum value for each column in the table.
-- `"X"` will output the minimum value of each group in column `X`.
-- `"X", "Y"` will output the minimum value of each group designated from the `X` and `Y` columns.
+- `"X"` groups by column `X` and returns the minimum value of each non-key column for each group.
+- `"X", "Y"` groups by each unique combination of values in columns `X` and `Y` and returns the minimum value of each non-key column for each group.
 
 </Param>
-<Param name="columnNames" type="ColumnName...">
+<Param name="groupByColumns" type="ColumnName...">
 
-The column(s) by which to group data.
-
-- `NULL` returns the minimum value for each column in the table.
-- `"X"` will output the minimum value of each group in column `X`.
-- `"X", "Y"` will output the minimum value of each group designated from the `X` and `Y` columns.
+The column(s) by which to group data, as [`ColumnName`](/core/javadoc/io/deephaven/api/ColumnName.html) objects, for example [`ColumnName.of("X")`](/core/javadoc/io/deephaven/api/ColumnName.html#of(java.lang.String)).
 
 </Param>
-<Param name="columnNames" type="Collection<String>">
+<Param name="groupByColumns" type="Collection<String>">
 
-The column(s) by which to group data.
-
-- `NULL` returns the minimum value for each column in the table.
-- `"X"` will output the minimum value of each group in column `X`.
-- `"X", "Y"` will output the minimum value of each group designated from the `X` and `Y` columns.
+The column(s) by which to group data, as a collection of column names, for example `["X", "Y"]`.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-A new table containing the minimum value for each group.
+A new table containing one row per group, with the key columns and the minimum value of each non-key column. With no key columns, the table has a single row, or no rows if the source table is empty. When the source table is refreshing, the result updates as rows are added, removed, or modified. On a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables), the result covers every row received since the operation started.
+
+## When to use `minBy`
+
+`minBy` computes the minimum of every non-key column. To compute the minimum of only some columns, or to combine it with [other aggregations](../../../how-to-guides/combined-aggregations.md) in a single operation, use [`aggBy`](./aggBy.md) with [`AggMin`](./AggMin.md).
 
 ## Examples
 
-In this example, `minBy` returns the minimum value for each column.
+The following example calls `minBy` with no key columns, so it returns the minimum value of each column.
 
 ```groovy order=source,result
 source = newTable(
@@ -61,7 +63,9 @@ source = newTable(
 result = source.minBy()
 ```
 
-In this example, `minBy` returns the minimum value, as grouped by `X`.
+The result is a single row. `minBy` computes each column's minimum independently, so the row holds `A`, `M`, and `20` even though no row in `source` contains all three values.
+
+The following example groups by `X` and returns the minimum value of `Y` and `Number` for each group.
 
 ```groovy order=source,result
 source = newTable(
@@ -73,7 +77,9 @@ source = newTable(
 result = source.minBy("X")
 ```
 
-In this example, `minBy` returns the minimum value, as grouped by `X` and `Y`.
+In the result, group `A` holds `M` and `20`, which come from different source rows.
+
+The following example groups by `X` and `Y` and returns the minimum value of `Number` for each unique combination of `X` and `Y`.
 
 ```groovy order=source,result
 source = newTable(
@@ -87,8 +93,16 @@ result = source.minBy("X", "Y")
 
 ## Related documentation
 
+- [Aggregations in Deephaven](../../../conceptual/aggregations.md)
+- [Deephaven's table types](../../../conceptual/table-types.md)
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
-- [How to perform dedicated aggregations](../../../how-to-guides/dedicated-aggregations.md)
+- [How to perform multi-aggregations](../../../how-to-guides/combined-aggregations.md)
+- [How to perform single aggregations](../../../how-to-guides/dedicated-aggregations.md)
 - [`aggBy`](./aggBy.md)
 - [`AggMin`](./AggMin.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/TableOperations.html#minBy(java.lang.String...))
+- [`intCol`](../create/intCol.md)
+- [`newTable`](../create/newTable.md)
+- [`sort`](../sort/sort.md)
+- [`stringCol`](../create/stringCol.md)
+- [`ColumnName` Javadoc](/core/javadoc/io/deephaven/api/ColumnName.html)
+- [`minBy` Javadoc](/core/javadoc/io/deephaven/api/TableOperations.html#minBy(java.lang.String...))
