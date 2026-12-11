@@ -63,7 +63,7 @@ To close it, call its `close` method, or release the last reference to it with `
 
 ## Examples
 
-The following example iterates over a table and prints the value of each column in each row:
+The following example iterates over a table and prints the value of each column in each row.
 
 ```python order=:log,source
 from deephaven import empty_table
@@ -79,7 +79,7 @@ for row in source.iter_dict():
     print(f"X: {x}\tY: {y}\tZ: {z}")
 ```
 
-The following example iterates over a table and prints only the `X` and `Z` columns:
+The following example iterates over a table and prints only the `X` and `Z` columns.
 
 ```python order=:log,source
 from deephaven import empty_table
@@ -94,7 +94,7 @@ for row in source.iter_dict(cols=["X", "Z"]):
     print(f"X: {x}\tZ: {z}")
 ```
 
-The following example reads only the first row with `next`. Because the generator is not exhausted, the example closes it to release its resources:
+The following example reads only the first row with `next`. Because the generator is not exhausted, the example closes it to release its resources.
 
 ```python order=:log,source
 from deephaven import empty_table
