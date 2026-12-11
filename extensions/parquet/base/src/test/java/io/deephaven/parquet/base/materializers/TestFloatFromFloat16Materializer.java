@@ -27,6 +27,10 @@ class TestFloatFromFloat16Materializer {
         return (halfBits & 0x8000) == 0 ? magnitude : -magnitude;
     }
 
+    /**
+     * All 65,536 half-precision bit patterns match {@link #reference}; NaNs also keep their sign and payload. Delete
+     * this test once {@code float16ToFloat} is replaced with Java 20's {@code Float.float16ToFloat}.
+     */
     @Test
     void everyBitPattern() {
         for (int halfBits = 0; halfBits <= 0xffff; ++halfBits) {
@@ -45,6 +49,9 @@ class TestFloatFromFloat16Materializer {
         }
     }
 
+    /**
+     * {@code convertValue} reads the two bytes little-endian, starting at the {@link Binary}'s offset.
+     */
     @Test
     void littleEndianBinary() {
         // 0x3c00 is 1.0; 0xc000 is -2.0.

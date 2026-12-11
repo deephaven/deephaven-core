@@ -3425,6 +3425,9 @@ public final class ParquetTableReadWriteTest {
         }
     }
 
+    /**
+     * A repeated {@code UUID} field reads as a {@code UUID[]} column, with and without dictionary encoding.
+     */
     @Test
     public void testReadRepeatedUuid() throws IOException {
         final UUID[] firstRow = {new UUID(0, 0), new UUID(-1, -1)};
@@ -3553,6 +3556,9 @@ public final class ParquetTableReadWriteTest {
         }
     }
 
+    /**
+     * A repeated {@code FLOAT16} field reads as a {@code float[]} column, with and without dictionary encoding.
+     */
     @Test
     public void testReadRepeatedFloat16() throws IOException {
         final int split = 4;
