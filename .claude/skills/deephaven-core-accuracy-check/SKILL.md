@@ -96,7 +96,7 @@ allowed-tools: Read, Grep, Glob, Edit, Skill, Bash(git diff *), Bash(gh issue vi
 
    | File | Read it when the page... |
    |---|---|
-   | `references/engine-semantics.md` | describes refreshing, ticking, or blink tables; the update graph, locks, or threads; listeners; formulas (`select`, `update`, `view`, `where`); `ii`; parallelism; snapshots; `update_by`, aggregations, or joins on refreshing tables; or `transform` callbacks |
+   | `references/engine-semantics.md` | describes refreshing, ticking, or blink tables; the update graph, locks, or threads; listeners; formulas (`select`, `update`, `view`, `where`); `ii`; parallelism; snapshots; `update_by`, aggregations, or joins on refreshing tables; `transform` callbacks; says data is copied, materialized, or accessed directly (for example `to_pandas` or `to_numpy`); or paraphrases any method's documented guarantee ("always", "never", "guarantees", "thread-safe", "in order") |
    | `references/examples.md` | has any code block |
    | `references/types-and-numbers.md` | names data types, null or NaN handling, conversions, file formats, or Python properties, or states a specific number |
 
