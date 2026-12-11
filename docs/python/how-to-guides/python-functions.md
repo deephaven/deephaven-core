@@ -207,6 +207,8 @@ source = empty_table(10).update(
 )
 ```
 
+A NumPy `bool` or `str` array can't hold a [null value](./null-inf-nan.md), so the `np.ndarray[np.bool_]` and `np.ndarray[np.str_]` hints raise an error on a Boolean or String null. To get the null as `None`, use `Sequence[bool]` or `Sequence[str]` for an array, and `bool | None` or `str | None` for a single value.
+
 ## Combine with built-in functions
 
 You can use Python functions alongside Deephaven's [built-in query language functions](./built-in-functions.md). The following example calls the Python function `my_func` and the built-in [`cos`](/core/javadoc/io/deephaven/function/Numeric.html#cos(double)) function in the same [query string](./query-string-overview.md). Because `my_func` returns a `float`, `source_meta` shows that `Y` is a `double` column:

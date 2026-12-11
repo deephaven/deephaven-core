@@ -57,6 +57,9 @@ class TableUpdate(JObjectWrapper):
 
         Returns:
             a dict
+
+        Raises:
+            DHError: if a Boolean or String column holds a null, which a NumPy bool or str array can't hold
         """
         if not (added := self.j_table_update.added()):
             return {}
@@ -81,6 +84,9 @@ class TableUpdate(JObjectWrapper):
 
         Returns:
             a generator
+
+        Raises:
+            DHError: if a Boolean or String column holds a null, which a NumPy bool or str array can't hold
         """
         if not (added := self.j_table_update.added()):
             return (_ for _ in ())
@@ -102,6 +108,9 @@ class TableUpdate(JObjectWrapper):
 
         Returns:
             a dict
+
+        Raises:
+            DHError: if a Boolean or String column holds a null, which a NumPy bool or str array can't hold
         """
         if not (removed := self.j_table_update.removed()):
             return {}
@@ -122,6 +131,9 @@ class TableUpdate(JObjectWrapper):
 
         Returns:
             a generator
+
+        Raises:
+            DHError: if a Boolean or String column holds a null, which a NumPy bool or str array can't hold
         """
         if not (removed := self.j_table_update.removed()):
             return (_ for _ in ())
@@ -143,6 +155,9 @@ class TableUpdate(JObjectWrapper):
 
         Returns:
             a dict
+
+        Raises:
+            DHError: if a Boolean or String column holds a null, which a NumPy bool or str array can't hold
         """
         if not (modified := self.j_table_update.modified()):
             return {}
@@ -167,6 +182,9 @@ class TableUpdate(JObjectWrapper):
 
         Returns:
             a generator
+
+        Raises:
+            DHError: if a Boolean or String column holds a null, which a NumPy bool or str array can't hold
         """
         if not (modified := self.j_table_update.modified()):
             return (_ for _ in ())
@@ -190,6 +208,9 @@ class TableUpdate(JObjectWrapper):
 
         Returns:
             a dict
+
+        Raises:
+            DHError: if a Boolean or String column holds a null, which a NumPy bool or str array can't hold
         """
         if not self.j_table_update.modified():
             return {}
@@ -215,6 +236,9 @@ class TableUpdate(JObjectWrapper):
 
         Returns:
             a generator
+
+        Raises:
+            DHError: if a Boolean or String column holds a null, which a NumPy bool or str array can't hold
         """
         if not self.j_table_update.modified():
             return (_ for _ in ())

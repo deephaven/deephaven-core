@@ -68,7 +68,7 @@ A dtype backend is the kind of array that stores each DataFrame column. The `dty
 
 - `"numpy_nullable"` (the default) uses pandas nullable dtypes, which can hold a missing value, [`pandas.NA`](https://pandas.pydata.org/docs/user_guide/missing_data.html). Numeric, `char`, Boolean, and string columns get them, for example `Int32` and `boolean`. Deephaven [null values](../reference/query-language/types/nulls.md) in those columns become `pandas.NA`. [Nulls](../reference/query-language/types/nulls.md) in [date-time](../reference/query-language/types/date-time.md) columns become `NaT`, the pandas missing value for date-times.
 - `"pyarrow"` uses [PyArrow](./pyarrow.md)-backed dtypes for numeric, `char`, Boolean, string, and [date-time](../reference/query-language/types/date-time.md) columns, and Deephaven [null values](../reference/query-language/types/nulls.md) in them become `pandas.NA`. This option requires pandas 2.0.0 or later.
-- `None` builds each column from a [NumPy](./use-numpy.md) array. Conversion of Deephaven [null values](../reference/query-language/types/nulls.md) to `pandas.NA` is still on by default, so numeric, `char`, and Boolean columns get pandas nullable dtypes, just as they do with `"numpy_nullable"`. To get plain [NumPy](./use-numpy.md) dtypes, turn null conversion off, as described in [Keep null sentinel values](#keep-null-sentinel-values).
+- `None` builds each column from a [NumPy](./use-numpy.md) array. Conversion of Deephaven [null values](../reference/query-language/types/nulls.md) to `pandas.NA` is still on by default, so numeric, `char`, Boolean, and String columns get pandas nullable dtypes, just as they do with `"numpy_nullable"`. To get plain [NumPy](./use-numpy.md) dtypes, turn null conversion off, as described in [Keep null sentinel values](#keep-null-sentinel-values).
 
 The following example converts the `source` table from [Convert a table to a DataFrame and back](#convert-a-table-to-a-dataframe-and-back) with the `"pyarrow"` and `None` backends and prints the dtypes of each DataFrame. Compare them with the default `"numpy_nullable"` dtypes printed in that section:
 
@@ -82,7 +82,7 @@ print("None backend:")
 print(df_numpy.dtypes)
 ```
 
-The `pyarrow` DataFrame uses `[pyarrow]` dtypes for every column. The `None` DataFrame has the same nullable dtypes as the default for `Ints`, `Booleans`, `Doubles`, and `Chars`, because null conversion is still on. Only `Strings` differs: it is built from a [NumPy](./use-numpy.md) array instead of getting the pandas nullable `string` dtype.
+`df_pyarrow` uses `[pyarrow]` dtypes for every column. `df_numpy`, made with `dtype_backend=None`, has the same nullable dtypes as the default for every column, because null conversion is still on.
 
 ### Keep null sentinel values
 
@@ -93,7 +93,7 @@ The `conv_null` argument of [`to_pandas`](../reference/pandas/to-pandas.md) cont
 With `conv_null=False`, each column gets a plain [NumPy](./use-numpy.md) dtype:
 
 - Numeric columns get dtypes such as `int32` and `float64`, and `char` columns get `uint16`. Sentinel values stay in the DataFrame as ordinary numbers instead of becoming `pandas.NA`.
-- Boolean columns get the [NumPy](./use-numpy.md) `bool` dtype, and a null Boolean value reads as `True`.
+- Boolean columns get the [NumPy](./use-numpy.md) `bool` dtype. A null in a Boolean or String column raises an error, because [NumPy](./use-numpy.md) `bool` and `str` arrays have no null value.
 
 The following example converts the `source` table from [Convert a table to a DataFrame and back](#convert-a-table-to-a-dataframe-and-back) with `conv_null=False` and prints the resulting dtypes:
 

@@ -307,6 +307,41 @@ class TableListenerTestCase(BaseTestCase):
             [v for chunk in modified_prev_chunks for v in chunk["V"]],
         )
 
+    def test_bool_str_null_raises(self) -> None:
+        source = input_table(
+            init_table=new_table([bool_col("B", [True]), string_col("S", ["a"])])
+        )
+        errors: list[Exception] = []
+        addeds: list[dict[str, numpy.ndarray]] = []
+        update_received = threading.Event()
+
+        def on_update(update: TableUpdate, is_replay: bool) -> None:
+            # NumPy bool and str arrays have no null. A null must not read as True or 'None'.
+            for col in ("B", "S"):
+                try:
+                    addeds.append(update.added(cols=col))
+                except DHError as e:
+                    errors.append(e)
+                try:
+                    list(update.added_chunks(chunk_size=2, cols=col))
+                except DHError as e:
+                    errors.append(e)
+            update_received.set()
+
+        handle = listen(source, on_update)
+        try:
+            source.add(new_table([bool_col("B", [None]), string_col("S", [None])]))
+            self.assertTrue(update_received.wait(10))
+        finally:
+            handle.stop()
+
+        self.assertEqual([], addeds)
+        self.assertEqual(4, len(errors))
+        self.assertIn("the Boolean data has a null", str(errors[0]))
+        self.assertIn("the Boolean data has a null", str(errors[1]))
+        self.assertIn("the String data has a null", str(errors[2]))
+        self.assertIn("the String data has a null", str(errors[3]))
+
     def test_listener_obj_with_deps(self):
         dep_table = time_table("PT00:00:05").update("X = i % 11")
         ec = get_exec_ctx()
