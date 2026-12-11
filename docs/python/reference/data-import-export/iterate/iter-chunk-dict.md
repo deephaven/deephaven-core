@@ -31,7 +31,7 @@ The number of rows to read at a time. If not given, the default is 2048.
 
 A generator that yields a dictionary of column names to NumPy arrays.
 
-The generator raises an error when it reads a [null](../../query-language/types/nulls.md) in a `Boolean` or `String` column, because NumPy `bool` and `str` arrays have no null value.
+The generator raises an error when it reads a [null](../../query-language/types/nulls.md) in a `Boolean` or `String` column, because NumPy `bool` and `str` arrays have no null value. Filter out the nulls with [`where`](../../table-operations/filter/where.md) first, or use [`iter_dict`](./iter-dict.md), which returns `None` for a null.
 
 ## Examples
 
