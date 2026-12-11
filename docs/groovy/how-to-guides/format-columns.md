@@ -48,7 +48,7 @@ The [`formatColumnWhere`](../reference/table-operations/format/format-column-whe
 studentsFormat = students.formatColumnWhere("TestGrade", "GPA < 3.0", "DEEP_GREEN")
 ```
 
-`formatColumnWhere(col, cond, formula)` is shorthand for a [ternary](./ternary-if-how-to.md) in [`formatColumns`](../reference/table-operations/format/format-columns.md): `formatColumns("<col> = (cond) ? formula : NO_FORMATTING")`, where `formula` is a color expression and `NO_FORMATTING` leaves non-matching cells unformatted. The shorthand also converts each branch to the same type, so you can pass any color expression, including [`bg`](../reference/query-language/query-library/auto-imported/gui.md) or [`heatmap`](../reference/query-language/query-library/auto-imported/gui.md).
+`formatColumnWhere(columnName, condition, formula)` is shorthand for a [ternary](./ternary-if-how-to.md) in [`formatColumns`](../reference/table-operations/format/format-columns.md): `formatColumns("<columnName> = (<condition>) ? <formula> : NO_FORMATTING")`, where `formula` is a color expression and `NO_FORMATTING` leaves non-matching cells unformatted. The shorthand also converts each branch to the same type, so you can pass any color expression, including [`bg`](../reference/query-language/query-library/auto-imported/gui.md) or [`heatmap`](../reference/query-language/query-library/auto-imported/gui.md).
 
 ### `formatRowWhere`
 
@@ -58,17 +58,19 @@ The [`formatRowWhere`](../reference/table-operations/format/format-row-where.md)
 studentName = students.formatRowWhere("Name = `Jane`", "BRIGHT_YELLOW")
 ```
 
-`formatRowWhere(cond, formula)` is the same shorthand with `*` as the column name. The `*` column name stands for the entire row. Use `*` directly in [`formatColumns`](../reference/table-operations/format/format-columns.md) when one expression needs to choose among several row colors, as shown in [Advanced row formatting](#advanced-row-formatting).
+`formatRowWhere(condition, formula)` is the same shorthand with `*` as the column name. The `*` column name stands for the entire row. Use `*` directly in [`formatColumns`](../reference/table-operations/format/format-columns.md) when one expression needs to choose among several row colors, as shown in [Advanced row formatting](#advanced-row-formatting).
 
 ### Combine row and column formatting
 
-You can combine row and column formatting in one table. Where they overlap, column formatting takes precedence over row formatting:
+You can combine row and column formatting in one table. Where a column format also sets a cell's background or foreground color, that column color takes precedence over the row color:
 
 ```groovy test-set=1 order=studentsCombined
 studentsCombined = students.formatRowWhere(
     "StudentID % 2 == 0", "VIVID_PURPLE"
 ).formatColumnWhere("Name", "GPA > 3.0", "BRIGHT_YELLOW")
 ```
+
+To remove the formatting that [`formatColumns`](../reference/table-operations/format/format-columns.md), [`formatColumnWhere`](../reference/table-operations/format/format-column-where.md), and [`formatRowWhere`](../reference/table-operations/format/format-row-where.md) apply, use [`dropColumnFormats`](../reference/table-operations/format/dropColumnFormats.md). It returns a table with the same data and no column or row formatting.
 
 ## Colors
 
@@ -83,7 +85,7 @@ You can specify a color by name, as a hex string, or with a color function such 
 Deephaven has hundreds of predefined colors. For the full list, with a swatch and hex value for each, see [Named colors](../reference/table-operations/format/named-colors.md). Refer to a predefined color by its name in capital letters, such as `VIVID_YELLOW` or `BRIGHT_GREEN`.
 
 > [!NOTE]
-> The `NO_FORMATTING` predefined value applies no format. Use it as the fallback branch of a [ternary](./ternary-if-how-to.md) in [`formatColumns`](../reference/table-operations/format/format-columns.md) to leave non-matching cells or rows unformatted. Both branches of a ternary must have the same type. Named colors, `colorRGB`, and `NO_FORMATTING` are colors, while [`bg`](../reference/query-language/query-library/auto-imported/gui.md), [`fg`](../reference/query-language/query-library/auto-imported/gui.md), [`bgfg`](../reference/query-language/query-library/auto-imported/gui.md), [`bgfga`](../reference/query-language/query-library/auto-imported/gui.md), and [`heatmap`](../reference/query-language/query-library/auto-imported/gui.md) return an encoded format. To pair one of those functions with an unformatted branch, use `bg(NO_FORMATTING)`.
+> The `NO_FORMATTING` predefined value applies no format. Use it as the fallback branch of a [ternary](./ternary-if-how-to.md) in [`formatColumns`](../reference/table-operations/format/format-columns.md) to leave non-matching cells or rows unformatted. Both branches of a ternary must have the same type. Named colors, `colorRGB`, and `NO_FORMATTING` are colors, while [`bg`](../reference/query-language/query-library/auto-imported/gui.md), [`fg`](../reference/query-language/query-library/auto-imported/gui.md), [`bgfg`](../reference/query-language/query-library/auto-imported/gui.md), [`bgfga`](../reference/query-language/query-library/auto-imported/gui.md), and [`heatmap`](../reference/query-language/query-library/auto-imported/gui.md) return a `long` formatting value. To pair one of those functions with an unformatted branch, use `bg(NO_FORMATTING)`.
 
 #### Hex colors
 
@@ -308,3 +310,4 @@ You can also create foreground heat maps with [`heatmapFg` or `heatmapForeground
 - [`formatColumns`](../reference/table-operations/format/format-columns.md)
 - [`formatColumnWhere`](../reference/table-operations/format/format-column-where.md)
 - [`formatRowWhere`](../reference/table-operations/format/format-row-where.md)
+- [`dropColumnFormats`](../reference/table-operations/format/dropColumnFormats.md)

@@ -334,9 +334,9 @@ By default, a [ticking](../conceptual/table-types.md) result fails with an error
 - With several column-by columns, a combination of values is new.
 - Without `initialGroups`, a value comes back after all of its rows were removed from the source.
 
-To ignore such values instead, use the six-argument overload and pass [`KeyedTranspose.NewColumnBehavior.IGNORE`](https://docs.deephaven.io/core/javadoc/io/deephaven/engine/table/impl/util/KeyedTranspose.NewColumnBehavior.html). The result then has no column for the new value, and the rows that contain it don't contribute to any cell.
+To keep the result updating instead, use the six-argument overload and pass [`KeyedTranspose.NewColumnBehavior.IGNORE`](/core/javadoc/io/deephaven/engine/table/impl/util/KeyedTranspose.NewColumnBehavior.html). A brand-new value then gets no column, and its rows don't contribute to any cell. A value that comes back after all of its rows were removed fills its existing column again.
 
-In this example, every fourth log entry has the level `DEBUG`, which is not in the `initialGroups` table. With [`IGNORE`](https://docs.deephaven.io/core/javadoc/io/deephaven/engine/table/impl/util/KeyedTranspose.NewColumnBehavior.html), the result keeps the `INFO`, `WARN`, and `ERROR` columns and leaves out the `DEBUG` entries:
+In this example, every fourth log entry has the level `DEBUG`, which is not in the `initialGroups` table. With [`IGNORE`](/core/javadoc/io/deephaven/engine/table/impl/util/KeyedTranspose.NewColumnBehavior.html), the result keeps the `INFO`, `WARN`, and `ERROR` columns and leaves out the `DEBUG` entries:
 
 ```groovy ticking-table order=null
 import io.deephaven.engine.table.impl.util.KeyedTranspose
@@ -451,13 +451,13 @@ result = KeyedTranspose.keyedTranspose(
 
 - **Column count**: [`keyedTranspose`](../reference/table-operations/format/keyedTranspose.md) creates one output column per unique combination of column-by values, times the number of [aggregation](./combined-aggregations.md) output columns. Avoid high-cardinality column-by columns, which produce very wide tables.
 - **Initial groups**: For a [ticking](../conceptual/table-types.md) source, use `initialGroups` to create every expected column when the operation runs. See [Ticking tables and initial groups](#ticking-tables-and-initial-groups).
-- **New column-by values**: Pass [`KeyedTranspose.NewColumnBehavior.IGNORE`](https://docs.deephaven.io/core/javadoc/io/deephaven/engine/table/impl/util/KeyedTranspose.NewColumnBehavior.html) if the source can receive column-by values that aren't in `initialGroups`. See [Handle new column-by values](#handle-new-column-by-values).
+- **New column-by values**: Pass [`KeyedTranspose.NewColumnBehavior.IGNORE`](/core/javadoc/io/deephaven/engine/table/impl/util/KeyedTranspose.NewColumnBehavior.html) if the source can receive column-by values that aren't in `initialGroups`. See [Handle new column-by values](#handle-new-column-by-values).
 - **[Aggregation](./combined-aggregations.md) choice**: Use [`AggCount`](../reference/table-operations/group-and-aggregate/AggCount.md) to count rows, [`AggSum`](../reference/table-operations/group-and-aggregate/AggSum.md) or [`AggAvg`](../reference/table-operations/group-and-aggregate/AggAvg.md) to combine numeric values, and [`AggFirst`](../reference/table-operations/group-and-aggregate/AggFirst.md) or [`AggLast`](../reference/table-operations/group-and-aggregate/AggLast.md) to carry one value, including text, into each cell.
 
 ## Related documentation
 
 - [`keyedTranspose`](../reference/table-operations/format/keyedTranspose.md)
-- [Javadoc](https://docs.deephaven.io/core/javadoc/io/deephaven/engine/table/impl/util/KeyedTranspose.html)
+- [Javadoc](/core/javadoc/io/deephaven/engine/table/impl/util/KeyedTranspose.html)
 - [Multi-aggregation](./combined-aggregations.md)
 - [`AggCount`](../reference/table-operations/group-and-aggregate/AggCount.md)
 - [`AggSum`](../reference/table-operations/group-and-aggregate/AggSum.md)

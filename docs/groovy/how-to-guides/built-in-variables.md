@@ -2,7 +2,7 @@
 title: Built-in query language variables
 ---
 
-Deephaven provides three built-in query language variables that refer to rows in a table:
+Deephaven provides three built-in query language variables (also called virtual row variables) that refer to rows in a table:
 
 - `i` is a 32-bit `int` row position.
 - `ii` is a 64-bit `long` row position.
@@ -57,6 +57,8 @@ The engine checks every formula or [filter](./filters.md) that the following ope
 - [`where`](../reference/table-operations/filter/where.md)
 
 If the formula or [filter](./filters.md) uses `i`, `ii`, `k`, or a [column array variable](./work-with-arrays.md#using-the-underscore-operator) such as `Column_` in a way the table below marks unsafe, the operation throws an `IllegalArgumentException`.
+
+[`wouldMatch`](../reference/table-operations/filter/would-match.md) throws an exception for any filter that uses `i`, `ii`, `k`, or a [column array](./work-with-arrays.md#using-the-underscore-operator), on static and refreshing tables alike.
 
 The following table shows which usages are safe on [static](../conceptual/table-types.md#static-tables), [append-only](../conceptual/table-types.md#specialization-1-append-only), [add-only](../conceptual/table-types.md#specialization-2-add-only), and [blink](../conceptual/table-types.md#specialization-3-blink) tables:
 
@@ -239,6 +241,7 @@ partitionedResult = partitioned.transform(prevValue).merge()
 - [`updateView`](../reference/table-operations/select/update-view.md)
 - [`view`](../reference/table-operations/select/view.md)
 - [`where`](../reference/table-operations/filter/where.md)
+- [`wouldMatch`](../reference/table-operations/filter/would-match.md)
 - [`ExecutionContext` Javadoc](/core/javadoc/io/deephaven/engine/context/ExecutionContext.html)
 - [`KeyedArrayBackedInputTable` Javadoc](/core/javadoc/io/deephaven/engine/table/impl/util/KeyedArrayBackedInputTable.html)
 - [`SafeCloseable` Javadoc](/core/javadoc/io/deephaven/util/SafeCloseable.html)
