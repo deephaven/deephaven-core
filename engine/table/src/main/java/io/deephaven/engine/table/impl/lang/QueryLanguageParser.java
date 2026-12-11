@@ -2421,19 +2421,35 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
 
     // ---------- MISC: ----------
 
+    /** A type node for the class named {@code canonicalName}, qualified so that no column or import shadows it. */
+    private static ClassOrInterfaceType classType(final String canonicalName) {
+        ClassOrInterfaceType type = null;
+        for (final String part : canonicalName.split("\\.")) {
+            type = new ClassOrInterfaceType(type, part);
+        }
+        return type;
+    }
+
     @Override
     public Class<?> visit(MethodCallExpr n, VisitArgs printer) {
 
-        // A query-scope variable holding a box is read as its primitive; re-box it to call a method on it.
-        if (n.getScope().isPresent() && n.getScope().get().isNameExpr()) {
-            final Expression scope = n.getScope().get();
-            final String name = scope.asNameExpr().getNameAsString();
-            final Class<?> type = variables.get(name);
-            if (type != null && type.isPrimitive() && queryScopeVariables.containsKey(name)
-                    && !columnVariables.contains(name)) {
-                scope.replace(new DummyExpr());
-                n.setScope(new MethodCallExpr(new NameExpr(TypeUtils.getBoxedType(type).getSimpleName()), "valueOf",
-                        NodeList.nodeList(scope)));
+        // A query-scope variable holding a box is read as its primitive; cast it back to its box to call a method on
+        // it. A cast records no method invocation, and its type name cannot be shadowed by a column.
+        if (n.getScope().isPresent()) {
+            final Expression receiver = n.getScope().get();
+            Expression inner = receiver;
+            while (inner.isEnclosedExpr()) {
+                inner = inner.asEnclosedExpr().getInner();
+            }
+            if (inner.isNameExpr()) {
+                final String name = inner.asNameExpr().getNameAsString();
+                final Class<?> type = variables.get(name);
+                if (type != null && type.isPrimitive() && queryScopeVariables.containsKey(name)
+                        && !columnVariables.contains(name)) {
+                    receiver.replace(new DummyExpr());
+                    n.setScope(new EnclosedExpr(
+                            new CastExpr(classType(TypeUtils.getBoxedType(type).getCanonicalName()), inner)));
+                }
             }
         }
 
