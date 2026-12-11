@@ -21,7 +21,7 @@ partitioned_agg_by(
 ## Parameters
 
 <ParamTable>
-<Param name="aggs" type="Aggregation | Sequence[Aggregagation]">
+<Param name="aggs" type="Aggregation | Sequence[Aggregation]">
 
 The aggregation(s) to apply to the source table.
 
