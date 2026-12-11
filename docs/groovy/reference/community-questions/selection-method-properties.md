@@ -48,14 +48,14 @@ println resultList
 
 The script divides each table's row keys into blocks of 1,024. **Ideal blocks** is the fewest blocks the rows could fit in, **actual blocks** is the number they occupy, and **efficiency** is ideal divided by actual as a percentage. An efficiency of 100% means the row keys are packed as tightly as possible.
 
-The score reflects row-key packing, not total memory use. A table created with [`where`](../table-operations/filter/where.md) shares its parent's column sources, so those columns can hold blocks for rows the filter removed, making the filtered table's score lower than expected.
+The score reflects row-key packing, not total memory use. The script reads only the table's own row keys. A table created with [`where`](../table-operations/filter/where.md) keeps its parent's row keys, so the rows the filter removed leave gaps and lower its score. The filtered table also shares its parent's column sources, and the memory those use for the removed rows is not part of the score.
 
 > [!TIP]
 > Perfect efficiency is not always possible, especially with complex or refreshing tables. Aim for higher efficiency, but don't worry if you can't reach 100% in every case.
 
 ## Which tables appear
 
-The script checks only columns backed by a [`SparseArrayColumnSource`](https://deephaven.io/core/javadoc/io/deephaven/engine/table/impl/sources/SparseArrayColumnSource.html) or, for `Instant` and other time columns, a [`NanosBasedTimeSparseArraySource`](https://deephaven.io/core/javadoc/io/deephaven/engine/table/impl/sources/NanosBasedTimeSparseArraySource.html). Columns that [`select`](../table-operations/select/select.md) or [`update`](../table-operations/select/update.md) compute on a refreshing table, or on a static table that isn't flat, typically use these column sources. On a static flat table, `select` and `update` use flat arrays instead, so the script skips those tables. Tables with no sparse-backed columns or an empty row set are also skipped.
+The script checks only columns backed by a [`SparseArrayColumnSource`](https://deephaven.io/core/javadoc/io/deephaven/engine/table/impl/sources/SparseArrayColumnSource.html) or, for `Instant` and other time columns, a [`NanosBasedTimeSparseArraySource`](https://deephaven.io/core/javadoc/io/deephaven/engine/table/impl/sources/NanosBasedTimeSparseArraySource.html). Whether a table's columns use these sources depends on how [`select`](../table-operations/select/select.md) or [`update`](../table-operations/select/update.md) stored the result. On a static table, `select` writes flat arrays and gives the result flat row keys, and `update` writes flat arrays when the table is already flat, so the script skips those tables. Other results, such as most results on refreshing tables, typically use these sources. When the engine stores a result through a row redirection instead, its columns are wrappers around these sources, and the script skips them too. Tables with no sparse-backed columns or an empty row set are also skipped.
 
 ## Example
 
