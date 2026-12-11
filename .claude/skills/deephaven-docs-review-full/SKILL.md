@@ -270,7 +270,7 @@ report rather than assuming it works. Blocks marked `syntax` or `skip-test` are 
   to log in, and any package, codec, or image the default distribution lacks. Each must be stated
   before the step that needs it and agree everywhere on the page (same port, URL, and login). Check
   the other language's page the same way. (Defaults, failure paths, and version pins are checked
-  against source by the accuracy check's **Example robustness**.) Blocks marked `syntax` or
+  against source by the accuracy check's **Example robustness** (in its `references/examples.md`).) Blocks marked `syntax` or
   `skip-test` are traced the same way, and a snippet the page presents as a fragment is judged by where the text says it goes.
 
 If the user asked for edits and you change an example's code or its comments, re-verify the
