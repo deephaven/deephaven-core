@@ -5,6 +5,7 @@ package io.deephaven.extensions.barrage.chunk;
 
 import io.deephaven.chunk.ChunkType;
 import io.deephaven.chunk.IntChunk;
+import io.deephaven.chunk.LongChunk;
 import io.deephaven.chunk.WritableByteChunk;
 import io.deephaven.chunk.WritableCharChunk;
 import io.deephaven.chunk.WritableChunk;
@@ -78,9 +79,6 @@ public class DictionaryChunkReader extends BaseChunkReader<WritableChunk<Values>
                     throw new IOException("No DictionaryBatch received for dictionary id " + dictId
                             + " before RecordBatch that references it");
                 }
-                // an index past the dictionary's size would read the dictionary's spare pooled capacity; checked
-                // before the output is allocated, so a rejected column leaves nothing to release
-                WireValidation.checkDictionaryIndices(rawIndices, dict.size());
             }
 
             final WritableChunk<Values> out = BaseChunkReader.castOrCreateChunk(
@@ -95,17 +93,29 @@ public class DictionaryChunkReader extends BaseChunkReader<WritableChunk<Values>
                 return out;
             }
 
-            final IntChunk<Values> intIndices = maybeCastToInt(rawIndices);
             try {
-                expandIndices(intIndices, dict, out, outOffset, valuesChunkType);
-            } finally {
-                // Only close if we allocated a new chunk (non-Int types)
-                if (intIndices != rawIndices) {
-                    ((WritableIntChunk<Values>) intIndices).close();
+                // An index past the dictionary's size would read the dictionary's spare pooled capacity. Each index is
+                // checked where the index is used, rather than in a separate pass over the indices: a long index while
+                // maybeCastToInt narrows the index, and every index while expandIndices looks the value up.
+                final int dictSize = dict.size();
+                final IntChunk<Values> intIndices = maybeCastToInt(rawIndices, dictSize);
+                try {
+                    expandIndices(intIndices, dict, dictSize, out, outOffset, valuesChunkType);
+                } finally {
+                    // Only close if we allocated a new chunk (non-Int types)
+                    if (intIndices != rawIndices) {
+                        ((WritableIntChunk<Values>) intIndices).close();
+                    }
                 }
-            }
 
-            return out;
+                return out;
+            } catch (final Throwable t) {
+                // a rejected column returns no chunk, so release the output if this reader allocated it
+                if (outChunk == null) {
+                    out.close();
+                }
+                throw t;
+            }
         }
     }
 
@@ -117,14 +127,36 @@ public class DictionaryChunkReader extends BaseChunkReader<WritableChunk<Values>
      * Returns an {@link IntChunk} view of {@code indices}. For {@code Int} chunks, returns the chunk itself (no copy).
      * For other integral types, allocates a new {@code WritableIntChunk} with null sentinels preserved; the caller must
      * close it (via cast to WritableIntChunk) when it differs from the argument.
+     * <p>
+     * A {@code long} index is checked against the dictionary here, because narrowing can turn an index outside the
+     * dictionary into an index inside the dictionary. The narrower index types widen without loss, so
+     * {@link #expandIndices} checks those indices.
+     *
+     * @throws InvalidWireDataException if a non-null {@code long} index does not refer to a value of the dictionary
      */
-    private static IntChunk<Values> maybeCastToInt(final WritableChunk<Values> indices) {
+    private static IntChunk<Values> maybeCastToInt(final WritableChunk<Values> indices, final int dictSize) {
         if (indices.getChunkType() == ChunkType.Int) {
             // No need to allocate a new chunk.
             return indices.asWritableIntChunk();
         }
-        final WritableIntChunk<Values> dst = WritableIntChunk.makeWritableChunk(indices.size());
-        ToIntegerCast.castIntoNullAware(indices, dst);
+        final int size = indices.size();
+        final WritableIntChunk<Values> dst = WritableIntChunk.makeWritableChunk(size);
+        try {
+            if (indices.getChunkType() == ChunkType.Long) {
+                final LongChunk<Values> longIndices = indices.asLongChunk();
+                for (int ii = 0; ii < size; ++ii) {
+                    final long idx = longIndices.get(ii);
+                    dst.set(ii, idx == QueryConstants.NULL_LONG
+                            ? QueryConstants.NULL_INT
+                            : WireValidation.checkDictionaryIndex(ii, idx, dictSize));
+                }
+            } else {
+                ToIntegerCast.castIntoNullAware(indices, dst);
+            }
+        } catch (final Throwable t) {
+            dst.close();
+            throw t;
+        }
         return dst;
     }
 
@@ -135,6 +167,7 @@ public class DictionaryChunkReader extends BaseChunkReader<WritableChunk<Values>
     private static void expandIndices(
             @NotNull final IntChunk<Values> indices,
             @NotNull final DictionaryReaderValues dict,
+            final int dictSize,
             @NotNull final WritableChunk<Values> out,
             final int outOffset,
             @NotNull final ChunkType valuesChunkType) {
@@ -145,7 +178,8 @@ public class DictionaryChunkReader extends BaseChunkReader<WritableChunk<Values>
                 for (int i = 0; i < n; ++i) {
                     final int idx = indices.get(i);
                     typedOut.set(outOffset + i,
-                            idx == QueryConstants.NULL_INT ? QueryConstants.NULL_BYTE : dict.getByte(idx));
+                            idx == QueryConstants.NULL_INT ? QueryConstants.NULL_BYTE
+                                    : dict.getByte(WireValidation.checkDictionaryIndex(i, idx, dictSize)));
                 }
                 break;
             }
@@ -154,7 +188,8 @@ public class DictionaryChunkReader extends BaseChunkReader<WritableChunk<Values>
                 for (int i = 0; i < n; ++i) {
                     final int idx = indices.get(i);
                     typedOut.set(outOffset + i,
-                            idx == QueryConstants.NULL_INT ? QueryConstants.NULL_CHAR : dict.getChar(idx));
+                            idx == QueryConstants.NULL_INT ? QueryConstants.NULL_CHAR
+                                    : dict.getChar(WireValidation.checkDictionaryIndex(i, idx, dictSize)));
                 }
                 break;
             }
@@ -163,7 +198,8 @@ public class DictionaryChunkReader extends BaseChunkReader<WritableChunk<Values>
                 for (int i = 0; i < n; ++i) {
                     final int idx = indices.get(i);
                     typedOut.set(outOffset + i,
-                            idx == QueryConstants.NULL_INT ? QueryConstants.NULL_SHORT : dict.getShort(idx));
+                            idx == QueryConstants.NULL_INT ? QueryConstants.NULL_SHORT
+                                    : dict.getShort(WireValidation.checkDictionaryIndex(i, idx, dictSize)));
                 }
                 break;
             }
@@ -172,7 +208,8 @@ public class DictionaryChunkReader extends BaseChunkReader<WritableChunk<Values>
                 for (int i = 0; i < n; ++i) {
                     final int idx = indices.get(i);
                     typedOut.set(outOffset + i,
-                            idx == QueryConstants.NULL_INT ? QueryConstants.NULL_INT : dict.getInt(idx));
+                            idx == QueryConstants.NULL_INT ? QueryConstants.NULL_INT
+                                    : dict.getInt(WireValidation.checkDictionaryIndex(i, idx, dictSize)));
                 }
                 break;
             }
@@ -181,7 +218,8 @@ public class DictionaryChunkReader extends BaseChunkReader<WritableChunk<Values>
                 for (int i = 0; i < n; ++i) {
                     final int idx = indices.get(i);
                     typedOut.set(outOffset + i,
-                            idx == QueryConstants.NULL_INT ? QueryConstants.NULL_LONG : dict.getLong(idx));
+                            idx == QueryConstants.NULL_INT ? QueryConstants.NULL_LONG
+                                    : dict.getLong(WireValidation.checkDictionaryIndex(i, idx, dictSize)));
                 }
                 break;
             }
@@ -190,7 +228,8 @@ public class DictionaryChunkReader extends BaseChunkReader<WritableChunk<Values>
                 for (int i = 0; i < n; ++i) {
                     final int idx = indices.get(i);
                     typedOut.set(outOffset + i,
-                            idx == QueryConstants.NULL_INT ? QueryConstants.NULL_FLOAT : dict.getFloat(idx));
+                            idx == QueryConstants.NULL_INT ? QueryConstants.NULL_FLOAT
+                                    : dict.getFloat(WireValidation.checkDictionaryIndex(i, idx, dictSize)));
                 }
                 break;
             }
@@ -199,7 +238,8 @@ public class DictionaryChunkReader extends BaseChunkReader<WritableChunk<Values>
                 for (int i = 0; i < n; ++i) {
                     final int idx = indices.get(i);
                     typedOut.set(outOffset + i,
-                            idx == QueryConstants.NULL_INT ? QueryConstants.NULL_DOUBLE : dict.getDouble(idx));
+                            idx == QueryConstants.NULL_INT ? QueryConstants.NULL_DOUBLE
+                                    : dict.getDouble(WireValidation.checkDictionaryIndex(i, idx, dictSize)));
                 }
                 break;
             }
@@ -207,7 +247,8 @@ public class DictionaryChunkReader extends BaseChunkReader<WritableChunk<Values>
                 final WritableObjectChunk<Object, Values> typedOut = out.asWritableObjectChunk();
                 for (int i = 0; i < n; ++i) {
                     final int idx = indices.get(i);
-                    typedOut.set(outOffset + i, idx == QueryConstants.NULL_INT ? null : dict.getObject(idx));
+                    typedOut.set(outOffset + i, idx == QueryConstants.NULL_INT ? null
+                            : dict.getObject(WireValidation.checkDictionaryIndex(i, idx, dictSize)));
                 }
                 break;
             }

@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.stream.IntStream;
 import java.util.stream.LongStream;
 
+import static io.deephaven.util.QueryConstants.NULL_BYTE;
 import static io.deephaven.util.QueryConstants.NULL_INT;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -397,10 +398,48 @@ public class MalformedChunkTest {
             final byte[] body = new byte[8];
             body[0] = 1;
             body[4] = 1;
-            assertThatThrownBy(() -> read(reader, List.of(node(1)), new long[] {0, 8},
+            assertRejectedReleasingChunks(() -> read(reader, List.of(node(1)), new long[] {0, 8},
                     new LittleEndianDataInputStream(new ByteArrayInputStream(body)), null, 0, 0))
-                    .isInstanceOf(InvalidWireDataException.class)
                     .hasMessageContaining("dictionary index 4294967297");
+        }
+    }
+
+    @Test
+    public void dictionaryReaderChecksByteIndicesAfterWideningThem() throws IOException {
+        try (final DictionaryReaderRegistry registry = registryOf100To300()) {
+            final DictionaryChunkReader reader =
+                    new DictionaryChunkReader(DICT_ID, new ByteChunkReader(OPTIONS), ChunkType.Int, registry);
+            // a negative byte index widens to a negative int index
+            assertRejectedReleasingChunks(() -> read(reader, List.of(node(2)), new long[] {0, 2},
+                    new LittleEndianDataInputStream(new ByteArrayInputStream(new byte[] {2, -1})), null, 0, 0))
+                    .hasMessageContaining("row 1 refers to dictionary index -1, but the dictionary has 3 values");
+            // the byte null sentinel is a null index, not an index to check
+            try (final WritableChunk<Values> chunk = read(reader, List.of(node(2)), new long[] {0, 2},
+                    new LittleEndianDataInputStream(new ByteArrayInputStream(new byte[] {1, NULL_BYTE})),
+                    null, 0, 0)) {
+                assertThat(chunk.asIntChunk().get(0)).isEqualTo(200);
+                assertThat(chunk.asIntChunk().get(1)).isEqualTo(NULL_INT);
+            }
+        }
+    }
+
+    @Test
+    public void dictionaryReaderLeavesTheCallersChunkOpenOnRejection() {
+        // strict tracking fails the test if a chunk is released twice, as the caller's chunk would be if the reader
+        // released the chunk on rejection
+        ChunkPoolReleaseTracking.enableStrict();
+        try {
+            try (final DictionaryReaderRegistry registry = registryOf100To300();
+                    final WritableIntChunk<Values> callersChunk = WritableIntChunk.makeWritableChunk(2)) {
+                final DictionaryChunkReader reader =
+                        new DictionaryChunkReader(DICT_ID, new IntChunkReader(OPTIONS), ChunkType.Int, registry);
+                assertThatThrownBy(() -> read(reader, List.of(node(2)), new long[] {0, 8}, intsOf(0, 3),
+                        callersChunk, 0, 2))
+                        .isInstanceOf(InvalidWireDataException.class)
+                        .hasMessageContaining("row 1 refers to dictionary index 3");
+            }
+        } finally {
+            ChunkPoolReleaseTracking.checkAndDisable();
         }
     }
 
