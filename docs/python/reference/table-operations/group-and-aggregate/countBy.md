@@ -2,12 +2,12 @@
 title: count_by
 ---
 
-`count_by` returns the number of rows for each group.
+`count_by` groups the table by its key columns (sometimes called grouping columns or group-by columns), which are the columns named in `by`. It returns the number of rows in each group in an output column named by `col`. With no key columns, it counts every row in the table.
 
 ## Syntax
 
 ```
-table.count_by(col: str, by: str | list[str] | None = None) -> Table
+table.count_by(col: str, by: str | Sequence[str] | None = None) -> Table
 ```
 
 ## Parameters
@@ -18,24 +18,28 @@ table.count_by(col: str, by: str | list[str] | None = None) -> Table
 The name of the output column containing the count.
 
 </Param>
-<Param name="by" type="str | list[str] | None" optional>
+<Param name="by" type="str | Sequence[str] | None" optional>
 
 The column(s) by which to group data.
 
-- `[]` returns the total count of rows in the table (default).
-- `["X"]` will output the count of each group in column `X`.
-- `["X", "Y"]` will output the count of each group designated from the `X` and `Y` columns.
+- `None` (default) or `[]` outputs the total count of rows in the table.
+- `"X"` or `["X"]` outputs the count of each group in column `X`.
+- `["X", "Y"]` outputs the count of each unique combination of values in the `X` and `Y` columns.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-A new table containing the number of rows for each group.
+A new table with one row for each group. It contains the key columns and a `long` count column. When no key columns are given, the table has a single row that contains only the count column, or no rows if the source table is empty. When the source table is refreshing, the result updates as rows are added, removed, or modified. On a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables), each count covers every row received since the operation started.
+
+## When to use `count_by`
+
+Use `count_by` when a row count is the only [aggregation](../../../conceptual/aggregations.md) you need. To compute a count alongside other aggregations in one operation, pass [`agg.count_`](./AggCount.md) to [`agg_by`](./aggBy.md).
 
 ## Examples
 
-In this example, `count_by` returns the number of rows in the table and stores that in a new column, `Count`.
+The following example counts all rows in the table and stores the result in a new column, `Count`.
 
 ```python order=source,result
 from deephaven import new_table
@@ -52,7 +56,7 @@ source = new_table(
 result = source.count_by("Count")
 ```
 
-In this example, `count_by` returns the number of rows in the table as grouped by `X` and stores that in a new column, `Count`.
+The following example counts the rows in each group of `X` and stores the result in a new column, `Count`.
 
 ```python order=source,result
 from deephaven import new_table
@@ -69,7 +73,7 @@ source = new_table(
 result = source.count_by("Count", by=["X"])
 ```
 
-In this example, `count_by` returns the number of rows in the table as grouped by `X` and `Y`, and stores that in a new column `Count`.
+The following example counts the rows in each unique combination of `X` and `Y` and stores the result in a new column, `Count`.
 
 ```python order=source,result
 from deephaven import new_table
@@ -88,9 +92,13 @@ result = source.count_by("Count", by=["X", "Y"])
 
 ## Related documentation
 
+- [Aggregations in Deephaven](../../../conceptual/aggregations.md)
+- [Deephaven's table types](../../../conceptual/table-types.md)
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
-- [How to perform dedicated aggregations](../../../how-to-guides/dedicated-aggregations.md)
+- [How to perform single aggregations](../../../how-to-guides/dedicated-aggregations.md)
 - [`agg_by`](./aggBy.md)
-- [`agg.count`](./AggCount.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/TableOperations.html#countBy(java.lang.String))
+- [`agg.count_`](./AggCount.md)
+- [`int_col`](../create/intCol.md)
+- [`new_table`](../create/newTable.md)
+- [`string_col`](../create/stringCol.md)
 - [Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.Table.count_by)
