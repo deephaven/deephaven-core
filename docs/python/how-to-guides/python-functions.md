@@ -212,6 +212,8 @@ A Boolean or String [null value](./null-inf-nan.md) arrives as `None` with a Pyt
 - `npt.NDArray[np.bool_]` and `np.ndarray[np.bool_]`.
 - `npt.NDArray[np.str_]` and `np.ndarray[np.str_]`.
 
+On a ticking table, a null that arrives later fails the result table, and the table stops updating.
+
 Avoid the NumPy scalar hints `np.bool_` and `np.str_` too. They turn a null into `np.False_` or `np.str_('None')`.
 
 In the following example, `Label` holds a null in every third row. `count_nulls` takes each group's `Label` values with a `Sequence[str]` hint, so each null arrives as `None`:
