@@ -540,9 +540,9 @@ public class BarrageMessageTypeRoundTripTest extends BarrageMessageRoundTripTest
     }
 
     /**
-     * A {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} that lacks a table column must fail the subscription with
-     * {@code INVALID_ARGUMENT}, and the message must survive the server's error transformer so the client sees which
-     * column is missing. Before the check, the producer paired the column sources with the attribute's fields by
+     * A {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} that lacks a table column must fail the subscription. The server's error
+     * transformer hides the details from the client, which sees only an error id, while the exception the server logs
+     * names the missing column. Before the check, the producer paired the column sources with the attribute's fields by
      * position and sent columns with another column's field.
      */
     @Test
@@ -558,16 +558,19 @@ public class BarrageMessageTypeRoundTripTest extends BarrageMessageRoundTripTest
 
         final Throwable error = assertThrows(Throwable.class, () -> new RemoteNugget(() -> sourceTable));
         Throwable cause = error;
-        while (!(cause instanceof StatusRuntimeException) && cause.getCause() != null) {
+        while (!(cause instanceof IllegalStateException) && cause.getCause() != null) {
             cause = cause.getCause();
         }
-        assertTrue("expected a StatusRuntimeException, got " + error, cause instanceof StatusRuntimeException);
+        assertTrue("expected an IllegalStateException, got " + error, cause instanceof IllegalStateException);
+        // the server log gets the details
+        assertTrue(cause.getMessage(), cause.getMessage().contains("no field for columns [Sym]"));
+        // the client gets only an error id
         final StatusRuntimeException clientVisible =
                 new SessionService.ObfuscatingErrorTransformer().transform(cause);
-        assertEquals(io.grpc.Status.Code.INVALID_ARGUMENT, clientVisible.getStatus().getCode());
         final String description = clientVisible.getStatus().getDescription();
         assertNotNull(description);
-        assertTrue(description, description.contains("no field for columns [Sym]"));
+        assertTrue(description, description.contains("Details Logged w/ID"));
+        assertFalse(description, description.contains("Sym"));
     }
 
     /**

@@ -240,9 +240,12 @@ The builder relies on the export following an attribute exactly, so the work als
 did not.
 
 - **An attribute that does not fit the table fails the export.** Every table export checks that the attribute holds
-  one field per table column, in any order, before building any writer. A mismatch fails with `INVALID_ARGUMENT`,
-  naming the columns that differ, through a `StatusRuntimeException`, so the message reaches the client instead of
-  the "Details Logged w/ID" a plain exception gets. Formatting columns count like any other column.
+  one field per table column, in any order, before building any writer. A mismatch fails with an
+  `IllegalStateException` naming the columns that differ. The server's error transformer hides a plain exception from
+  a remote client, which sees only "Details Logged w/ID", while the server log holds the message; the attribute is a
+  niche feature, and the table's column names are not the client's business. The author gets the details by running
+  `schemaCheckCompatibility` in the script that attaches the schema, where an exception reaches the console, or a
+  persistent query's failure, in full. Formatting columns count like any other column.
 - **The export sends an attribute's fields in table order.** The export used to send the fields in the attribute's
   order while the subscription path paired them with column sources in table order. `firstBy` and `lastBy` keep the
   attribute but move key columns to the front, so a `lastBy` of an uploaded table sent each moved column under
@@ -269,6 +272,7 @@ metadata as an export without an attribute, for every default column type, with 
 | `putColumn` removes the column's encoding | An encoding is chosen for a wire type; a kept encoding can be stale or invalid under a new wire type, and losing an encoding costs only compactness |
 | The builder keeps no table; `build()` checks nothing that needs a table | A schema seeded from one table may be attached to another. `schemaCheckCompatibility` checks against a table on request, and the export checks coverage whatever built the schema |
 | Checks and column reads take a schema, as `BarrageUtil.schema*` functions, not a builder | A schema from the builder, an upload, pyarrow, or the export's own `schemaFromTable` is checked and read the same way, and the builder only builds. The `schema` prefix follows `schemaFromTable` and `schemaBytesFromTable` |
+| The export's attribute check throws a plain `IllegalStateException`, not a `StatusRuntimeException` | The error transformer obfuscates a plain exception, so a remote client does not learn the table's columns. The author's feedback comes from `schemaCheckCompatibility`, which runs in the author's own script and is not obfuscated |
 | `schemaCheckCompatibility` reports every problem in one `IllegalArgumentException` | A caller fixing a schema sees every problem at once; the name follows `TableDefinition.checkCompatibility` |
 | Coverage is checked at export, not only by the builder | Schemas from `from(Schema)`, `empty()`, or hand-built code reach the export without any builder check |
 | `build()` numbers every dictionary; a seeded dictionary id is not kept | Unique ids without the caller tracking the ids auto-detection or an earlier schema used |
@@ -317,7 +321,7 @@ In `extensions/barrage/src/test/java/io/deephaven/extensions/barrage/util/` unle
 | Nested wire types round-trip: a union with a list or map branch, maps of lists and of maps, `String[][]`, run-end over a union with a list branch, and run-end list elements | `BarrageSchemaBuilderRoundTripTest.testUnionWithListBranch`, `testUnionWithMapBranch`, `testMapOfLists`, `testMapOfMaps`, `testNestedStringArrays`, `testRunEndEncodedUnionWithListBranch`, `testRunEndEncodedListElements` |
 | Nested wire types built in Python export to an Arrow client (pyarrow) | `py/server/tests/test_barrage_schema.py` `test_nested_types_export_to_pyarrow` |
 | A run-end union branch or map key or value, and a union of more than 127 branches, fail the check | `BarrageSchemaBuilderTest.testRunEndEncodedUnionBranchAndMapValueFailCompatibilityCheck`, `testUnionWithTooManyBranchesFailsCompatibilityCheck` |
-| An attribute that does not fit the table fails the export with the columns named | `BarrageUtilTest.testSchemaAttributeMustMatchTableColumns`; client-visible through a subscription: `server/.../BarrageMessageTypeRoundTripTest.testSubsetSchemaAttributeFailsSubscription` |
+| An attribute that does not fit the table fails the export, naming the columns in the server log and hiding them from the client | `BarrageUtilTest.testSchemaAttributeMustMatchTableColumns`; through a subscription and the error transformer: `server/.../BarrageMessageTypeRoundTripTest.testSubsetSchemaAttributeFailsSubscription` |
 | A reordered attribute (a `lastBy` result) exports in table order, each field with the column of the same name | `BarrageUtilTest.testSchemaAttributeMustMatchTableColumns`; ticking subscription: `server/.../BarrageMessageTypeRoundTripTest.testReorderedSchemaAttributeFullSubscriptionTicking` |
 | A built schema drives a ticking subscription | `server/.../BarrageMessageTypeRoundTripTest.testBarrageSchemaBuilderFullSubscriptionTicking` |
 | The Python wrapper | `py/server/tests/test_barrage_schema.py` |

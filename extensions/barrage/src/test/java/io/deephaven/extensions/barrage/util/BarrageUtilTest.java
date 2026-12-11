@@ -30,8 +30,6 @@ import io.deephaven.proto.flight.util.MessageHelper;
 import io.deephaven.proto.flight.util.SchemaHelper;
 import io.deephaven.vector.IntVector;
 import io.deephaven.vector.IntVectorDirect;
-import io.grpc.Status;
-import io.grpc.StatusRuntimeException;
 import io.grpc.stub.StreamObserver;
 import org.apache.arrow.flatbuf.MessageHeader;
 import org.apache.arrow.vector.types.Types;
@@ -895,13 +893,14 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
 
     private static void assertAttributeRejected(final Table base, final Schema schema, final String... messages) {
         final Table annotated = base.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, schema));
-        final StatusRuntimeException error = org.junit.Assert.assertThrows(StatusRuntimeException.class,
+        // a plain exception, which the server's error transformer obfuscates for a remote client
+        final IllegalStateException error = org.junit.Assert.assertThrows(IllegalStateException.class,
                 () -> BarrageUtil.schemaFromTable(annotated));
-        assertThat(error.getStatus().getCode()).isEqualTo(Status.Code.INVALID_ARGUMENT);
-        assertThat(error.getStatus().getDescription())
+        assertThat(error.getMessage())
                 .contains(messages)
                 .contains("Table columns: [A, B, C]")
-                .contains("BarrageSchemaBuilder.from(table)");
+                .contains("BarrageSchemaBuilder.from(table)")
+                .contains("BarrageUtil.schemaCheckCompatibility(schema, table)");
     }
 
     private static void assertFieldIsREE(final Schema schema, final String columnName) {

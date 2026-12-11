@@ -835,10 +835,14 @@ public class BarrageUtil {
      * {@code definition}, in any order. The export sends the fields in the definition's order and pairs each field with
      * the column of the same name, so a missing, extra, or repeated field leaves a column without a field or a field
      * without a column.
+     * <p>
+     * The failure is a plain {@link IllegalStateException}, so a remote client sees only the server's "Details Logged
+     * w/ID" message and the server log holds the columns that differ. An author gets the details directly by running
+     * {@link #schemaCheckCompatibility(Schema, Table)} in the script that attaches the schema.
      *
      * @param schema the attribute's schema
      * @param definition the definition of the table carrying the attribute
-     * @throws io.grpc.StatusRuntimeException with {@code INVALID_ARGUMENT}, naming the columns that differ
+     * @throws IllegalStateException naming the columns that differ
      */
     static void checkSchemaAttributeMatchesDefinition(
             @NotNull final Schema schema,
@@ -849,9 +853,10 @@ public class BarrageUtil {
         if (mismatch == null) {
             return;
         }
-        throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, Table.BARRAGE_SCHEMA_ATTRIBUTE
-                + " must hold one field per table column; " + mismatch + ". Table columns: "
-                + columnNames + ". Build the attribute with BarrageSchemaBuilder.from(table) to keep the two in step.");
+        throw new IllegalStateException(Table.BARRAGE_SCHEMA_ATTRIBUTE
+                + " must hold one field per table column; " + mismatch + ". Table columns: " + columnNames
+                + ". Build the attribute with BarrageSchemaBuilder.from(table) to keep the two in step, and run"
+                + " BarrageUtil.schemaCheckCompatibility(schema, table) to list every problem.");
     }
 
     /**
