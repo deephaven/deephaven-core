@@ -18,7 +18,9 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Pairs the columns an export sends with the columns of the exported table. The export sends the fields of the schema
@@ -60,14 +62,19 @@ public final class SchemaColumnMap {
      * @throws IllegalStateException if a field of {@code schema} names no column of {@code definition}
      */
     public static SchemaColumnMap of(@NotNull final TableDefinition definition, @NotNull final Schema schema) {
+        final List<String> columnNames = definition.getColumnNames();
+        final Map<String, Integer> tablePositionByName = new HashMap<>(columnNames.size() * 2);
+        for (int tp = 0; tp < columnNames.size(); ++tp) {
+            tablePositionByName.put(columnNames.get(tp), tp);
+        }
         final List<Field> fields = schema.getFields();
         final int[] tablePositions = new int[fields.size()];
         for (int sp = 0; sp < tablePositions.length; ++sp) {
             final String name = fields.get(sp).getName();
-            final int tablePosition = definition.getColumnNames().indexOf(name);
-            if (tablePosition < 0) {
+            final Integer tablePosition = tablePositionByName.get(name);
+            if (tablePosition == null) {
                 throw new IllegalStateException("The schema field " + name + " names no table column; columns are "
-                        + definition.getColumnNames());
+                        + columnNames);
             }
             tablePositions[sp] = tablePosition;
         }

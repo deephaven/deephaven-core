@@ -156,9 +156,10 @@ one place to ask, and an answer that matches what the export sends.
 
 ### `build()`
 
-`build()` returns one field per column, in column order, with each encoding applied. Dictionary ids run from 0 in
-column order, then continue through dictionaries nested below the top level (a dictionary on a list's element, put
-through `putField`), so every id in the schema is unique. `build()` checks only what needs no table: a dictionary
+`build()` returns one field per column, in column order, with each encoding applied. Dictionary ids run from 0
+through the columns in order; within a column, the dictionaries nested below the top level (a dictionary on a list's
+element, put through `putField`) come first, then the column's own dictionary, so every id in the schema is unique.
+These are the ids the client sees: the export adds metadata to the built fields but never renumbers a dictionary. `build()` checks only what needs no table: a dictionary
 over a complex wire type (a `List`, `Union`, or `Map`, for example) and an unsigned nested dictionary index are
 rejected. `build()` does not
 change the builder and can be called again.
@@ -259,15 +260,36 @@ did not.
   for the snapshot, the snapshot's column data is put back in schema order, and an update's modified columns are
   translated to schema positions. For a table without an attribute, or with one in table order, the map is the
   identity and translates nothing.
-- **The export builds every schema through the builder.** `schemaFromTable` starts from `from(attribute)` or from
-  `from(table, autoDetect)`, calls `build()`, and adds the export's metadata to the built fields. Since `from(Schema)`
-  drops the `deephaven:` keys the export generates, the table now supplies those keys (description, sortability,
-  partitioning, format column links, input table flags) even when the attribute carries them; the attribute used to
-  win. `deephaven:type`, `deephaven:componentType`, and keys outside the `deephaven:` prefix still come from the
-  attribute. The encoding and dictionary numbering code the export used to
-  duplicate is gone, and an attribute's dictionary ids are renumbered from 0, as `build()` numbers them. An attribute
-  `build()` rejects (a dictionary over a complex wire type, an unsigned dictionary index, a malformed run-end field)
-  fails the export with an `IllegalStateException` instead of failing in a writer.
+- **The export builds every schema through the builder.** `schemaFromTable` works in two steps:
+  - The **base schema** is the output of `build()`, from `from(attribute)` or from `from(table, autoDetect)`. It
+    holds the field types, children, and encodings, with every dictionary numbered from 0, and only the metadata the
+    builder keeps.
+  - The **export schema**, from `makeExportSchema`, is the base schema plus what the exported table says about
+    itself: the generated `deephaven:` field metadata (Java type tags, description, sortability, partitioning, format
+    column links, input table flags), the schema metadata from the table's attributes, and the `columnsAsList` outer
+    list when the request asks. The export schema is what the client receives, and the writers are built from the
+    same fields.
+
+  **The export schema must describe the table being exported, as that table is when the export runs.** The export
+  computes the export schema from that table and request, and never takes the export half from the attribute, from a
+  cached schema, or from the table the attribute was built for. A snapshot or DoGet computes the export schema per
+  request; a subscription producer computes the export schema once, when created for the table, and every subscriber
+  to that producer gets the same schema. The base schema is the only part an author supplies.
+
+  The two steps follow the two sources. The base schema is what an author chooses and is portable: the builder keeps
+  no table, and an attribute survives `lastBy`, `sort`, and other operations onto tables with other attributes and
+  another column order. The export half depends on the table and the request, so one attribute gives different export
+  schemas for different tables and requests; an attribute that stored the export half would describe the table the
+  attribute was built for, with stale descriptions and sortability. The encoding and dictionary numbering code the
+  export used to duplicate is gone.
+
+  Since `from(Schema)` drops the `deephaven:` keys the export generates, the table now supplies those keys even when
+  the attribute carries them; the attribute used to win. `deephaven:type`, `deephaven:componentType`, and keys outside
+  the `deephaven:` prefix still come from the attribute. The client sees the dictionary ids `build()` assigns,
+  not the attribute's: importing the attribute renumbers its dictionaries from 0, as `main` did, and the export then
+  keeps those ids unchanged. An attribute `build()` rejects (a dictionary over a complex wire type, an unsigned
+  dictionary index, a malformed run-end field) fails the export with an `IllegalStateException` instead of failing in
+  a writer.
 - **A run-end encoded attribute column keeps the column's Java type on Deephaven readers.** Readers take a run-end
   column's type from the `values` child, but the export put the generated `deephaven:type` on the parent only, so
   through an attribute a `BigDecimal` column read back as `byte[]` and a `ZonedDateTime` column as `Instant`. The

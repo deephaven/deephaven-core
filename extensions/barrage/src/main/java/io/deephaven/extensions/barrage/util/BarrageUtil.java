@@ -644,12 +644,12 @@ public class BarrageUtil {
         // both cases the export adds Deephaven field metadata from the table definition so clients always receive
         // complete type information.
         final boolean encodingsFromAttribute = table.hasAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE);
-        final Schema wireSchema = encodingsFromAttribute
-                ? attributeWireSchema(table.getAttributes(), table.getDefinition())
+        final Schema baseSchema = encodingsFromAttribute
+                ? attributeBaseSchema(table.getAttributes(), table.getDefinition())
                 : BarrageSchemaBuilder.from(table, REE_AUTO_DETECT_ENABLED || DICT_AUTO_DETECT_ENABLED).build();
         final Schema schema =
-                makeExportSchema(options, table.getDefinition(), table.getAttributes(), table.isFlat(), wireSchema);
-        logSchemaForTable(table, wireSchema, encodingsFromAttribute, schema);
+                makeExportSchema(options, table.getDefinition(), table.getAttributes(), table.isFlat(), baseSchema);
+        logSchemaForTable(table, baseSchema, encodingsFromAttribute, schema);
         return schema;
     }
 
@@ -667,7 +667,7 @@ public class BarrageUtil {
      * @throws IllegalStateException if the attribute is not a schema, a field names no column or the same column as
      *         another field, or a field cannot be sent
      */
-    private static Schema attributeWireSchema(
+    private static Schema attributeBaseSchema(
             @NotNull final Map<String, Object> attributes,
             @NotNull final TableDefinition definition) {
         final Object attribute = attributes.get(Table.BARRAGE_SCHEMA_ATTRIBUTE);
@@ -677,7 +677,7 @@ public class BarrageUtil {
         }
         final Schema schema = (Schema) attribute;
         checkSchemaAttributeMatchesDefinition(schema, definition);
-        return attributeWireSchema(schema);
+        return attributeBaseSchema(schema);
     }
 
     /**
@@ -688,7 +688,7 @@ public class BarrageUtil {
      * @return the attribute's fields, encoded
      * @throws IllegalStateException if two fields share a name, or a field cannot be sent
      */
-    private static Schema attributeWireSchema(@NotNull final Schema schema) {
+    private static Schema attributeBaseSchema(@NotNull final Schema schema) {
         try {
             return BarrageSchemaBuilder.from(schema).build();
         } catch (final IllegalArgumentException e) {
@@ -703,14 +703,14 @@ public class BarrageUtil {
      * rendered unless the corresponding level is enabled, so a quiet logger costs only the level check.
      *
      * @param table the table being exported
-     * @param wireSchema the fields sent for {@code table}, encoded, before the export adds metadata
+     * @param baseSchema the fields sent for {@code table}, encoded, before the export adds metadata
      * @param encodingsFromAttribute whether the encodings came from an explicit {@link Table#BARRAGE_SCHEMA_ATTRIBUTE}
      *        rather than from auto-detection
      * @param schema the resulting schema
      */
     private static void logSchemaForTable(
             @NotNull final Table table,
-            @NotNull final Schema wireSchema,
+            @NotNull final Schema baseSchema,
             final boolean encodingsFromAttribute,
             @NotNull final Schema schema) {
         if (!log.isDebugEnabled()) {
@@ -731,7 +731,7 @@ public class BarrageUtil {
         }
 
         final StringBuilder encodingSummary = new StringBuilder();
-        for (final Field field : wireSchema.getFields()) {
+        for (final Field field : baseSchema.getFields()) {
             final ColumnEncoding encoding = encodingOf(field);
             if (encoding == null) {
                 continue;
@@ -755,7 +755,7 @@ public class BarrageUtil {
         }
 
         log.debug().append("Barrage schema for ").append(tableKey)
-                .append(": ").append(wireSchema.getFields().size())
+                .append(": ").append(baseSchema.getFields().size())
                 .append(" columns, encodings from ").append(source)
                 .append(": ").append(encodingSummary).endl();
 
@@ -974,10 +974,10 @@ public class BarrageUtil {
             @NotNull final TableDefinition tableDefinition,
             @NotNull final Map<String, Object> attributes,
             final boolean isFlat) {
-        final Schema wireSchema = attributes.containsKey(Table.BARRAGE_SCHEMA_ATTRIBUTE)
-                ? attributeWireSchema(attributes, tableDefinition)
+        final Schema baseSchema = attributes.containsKey(Table.BARRAGE_SCHEMA_ATTRIBUTE)
+                ? attributeBaseSchema(attributes, tableDefinition)
                 : BarrageSchemaBuilder.from(tableDefinition).build();
-        return makeExportSchema(options, tableDefinition, attributes, isFlat, wireSchema);
+        return makeExportSchema(options, tableDefinition, attributes, isFlat, baseSchema);
     }
 
     /**
@@ -996,15 +996,15 @@ public class BarrageUtil {
     }
 
     /**
-     * Returns the schema an export sends: {@code wireSchema}'s fields, in order, with the Deephaven metadata the export
+     * Returns the schema an export sends: {@code baseSchema}'s fields, in order, with the Deephaven metadata the export
      * generates from the table, and the schema metadata from {@code attributes}. Metadata on a field of
-     * {@code wireSchema} wins over the generated metadata.
+     * {@code baseSchema} wins over the generated metadata.
      *
      * @param options the options the table is written with
-     * @param tableDefinition the table's definition, which has a column for each field of {@code wireSchema}
+     * @param tableDefinition the table's definition, which has a column for each field of {@code baseSchema}
      * @param attributes the table's attributes
      * @param isFlat whether the table is flat
-     * @param wireSchema the fields to send, encoded, as {@link BarrageSchemaBuilder#build()} writes them
+     * @param baseSchema the fields to send, encoded, as {@link BarrageSchemaBuilder#build()} writes them
      * @return the schema
      */
     private static Schema makeExportSchema(
@@ -1012,8 +1012,8 @@ public class BarrageUtil {
             @NotNull final TableDefinition tableDefinition,
             @NotNull final Map<String, Object> attributes,
             final boolean isFlat,
-            @NotNull final Schema wireSchema) {
-        final List<ColumnDefinition<?>> sentColumns = wireSchema.getFields().stream()
+            @NotNull final Schema baseSchema) {
+        final List<ColumnDefinition<?>> sentColumns = baseSchema.getFields().stream()
                 .map(field -> tableDefinition.getColumn(field.getName()))
                 .collect(Collectors.toList());
         final TableDefinition sentDefinition = sentColumns.equals(tableDefinition.getColumns())
@@ -1024,7 +1024,7 @@ public class BarrageUtil {
         final InputTableUpdater inputTableUpdater = (InputTableUpdater) attributes.get(Table.INPUT_TABLE_ATTRIBUTE);
         maybeAddInputTableMetadata(sentDefinition, schemaMetadata, inputTableUpdater);
         final List<Field> fields = decorateFields(descriptions, inputTableUpdater, sentDefinition,
-                sentDefinition.getColumns(), wireSchema.getFields(), ignored -> new HashMap<>(), attributes,
+                sentDefinition.getColumns(), baseSchema.getFields(), ignored -> new HashMap<>(), attributes,
                 options.columnsAsList())
                 .collect(Collectors.toList());
         return new Schema(fields, schemaMetadata);
@@ -1128,23 +1128,23 @@ public class BarrageUtil {
             @NotNull final Function<String, Map<String, String>> fieldMetadataFactory,
             @NotNull final Map<String, Object> attributes,
             final boolean columnsAsList) {
-        final List<Field> wireFields;
+        final List<Field> baseFields;
         final Object attribute = attributes.get(Table.BARRAGE_SCHEMA_ATTRIBUTE);
         if (attribute instanceof Schema) {
-            wireFields = attributeWireSchema((Schema) attribute).getFields();
+            baseFields = attributeBaseSchema((Schema) attribute).getFields();
         } else {
-            wireFields = columnDefinitions.stream()
+            baseFields = columnDefinitions.stream()
                     .map(column -> defaultField(column.getName(), column.getDataType(), column.getComponentType(),
                             Collections.emptyMap()))
                     .collect(Collectors.toList());
         }
-        return decorateFields(columnDescriptions, inputTableUpdater, tableDefinition, columnDefinitions, wireFields,
+        return decorateFields(columnDescriptions, inputTableUpdater, tableDefinition, columnDefinitions, baseFields,
                 fieldMetadataFactory, attributes, columnsAsList);
     }
 
     /**
-     * Adds the Deephaven metadata the export generates to each of {@code wireFields} that names one of
-     * {@code columnDefinitions}, in the order of {@code wireFields}, and leaves out the other fields. Metadata already
+     * Adds the Deephaven metadata the export generates to each of {@code baseFields} that names one of
+     * {@code columnDefinitions}, in the order of {@code baseFields}, and leaves out the other fields. Metadata already
      * on a field wins over the generated metadata. With {@code columnsAsList}, each field is wrapped in a list.
      */
     private static Stream<Field> decorateFields(
@@ -1152,13 +1152,13 @@ public class BarrageUtil {
             @Nullable final InputTableUpdater inputTableUpdater,
             @NotNull final TableDefinition tableDefinition,
             @NotNull final Collection<ColumnDefinition<?>> columnDefinitions,
-            @NotNull final List<Field> wireFields,
+            @NotNull final List<Field> baseFields,
             @NotNull final Function<String, Map<String, String>> fieldMetadataFactory,
             @NotNull final Map<String, Object> attributes,
             final boolean columnsAsList) {
         final Map<String, ColumnDefinition<?>> columnsByName = new LinkedHashMap<>();
         columnDefinitions.forEach(column -> columnsByName.put(column.getName(), column));
-        final List<Field> sentFields = wireFields.stream()
+        final List<Field> sentFields = baseFields.stream()
                 .filter(field -> columnsByName.containsKey(field.getName()))
                 .collect(Collectors.toList());
 
@@ -1185,8 +1185,8 @@ public class BarrageUtil {
                 .filter(ColumnFormatting::isFormattingColumn)
                 .collect(Collectors.toSet());
 
-        return sentFields.stream().map(wireField -> {
-            final ColumnDefinition<?> column = columnsByName.get(wireField.getName());
+        return sentFields.stream().map(baseField -> {
+            final ColumnDefinition<?> column = columnsByName.get(baseField.getName());
             final String name = column.getName();
             Class<?> dataType = column.getDataType();
             Class<?> componentType = column.getComponentType();
@@ -1259,12 +1259,12 @@ public class BarrageUtil {
                 }
             }
 
-            final FieldType origType = wireField.getFieldType();
+            final FieldType origType = baseField.getFieldType();
             // metadata already on the field, such as an attribute's, wins over the generated metadata
-            metadata.putAll(wireField.getMetadata());
+            metadata.putAll(baseField.getMetadata());
             final FieldType newType =
                     new FieldType(origType.isNullable(), origType.getType(), origType.getDictionary(), metadata);
-            List<Field> children = wireField.getChildren();
+            List<Field> children = baseField.getChildren();
             if (origType.getType().getTypeID() == ArrowType.ArrowTypeID.RunEndEncoded && children.size() == 2) {
                 // Readers take a run-end encoded column's type from the values child, so the values child gets the
                 // same metadata as the run-end encoded field; the values child's own metadata still wins.
@@ -1275,7 +1275,7 @@ public class BarrageUtil {
                         new FieldType(values.isNullable(), values.getType(), values.getDictionary(), valuesMetadata),
                         values.getChildren()));
             }
-            Field field = new Field(wireField.getName(), newType, children);
+            Field field = new Field(baseField.getName(), newType, children);
 
             // columnsAsList only adds the outer list: the column's own field is the same as without it, as in the
             // subscription schema (schemaWithColumnsAsList) and in an attribute built by BarrageSchemaBuilder.
