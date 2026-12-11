@@ -21,7 +21,7 @@ The right choice depends on the operation and on the thread that runs it. Use th
 - Skip these mechanisms for most code you run in the Deephaven console, because Deephaven holds the exclusive lock while it runs console commands.
 - Use **[snapshots](#snapshotting)** to read data from ticking tables, especially for a user interface. The Deephaven web IDE uses snapshots for this reason. A snapshot can run while the [UpdateGraph](../table-update-model.md) is updating, and it often returns sooner than a thread could acquire a lock. From Python:
   - [`to_pandas`](../../reference/pandas/to-pandas.md) reads a ticking table through the lock-free snapshotting mechanism when you use its default `dtype_backend`.
-  - [`snapshot`](../../reference/table-operations/snapshot/snapshot.md) returns a static copy of a ticking table. While [`auto_locking`](#locking-from-python) is enabled, it acquires the shared lock first, so on a background thread it waits for a running update cycle to finish.
+  - [`snapshot`](../../reference/table-operations/snapshot/snapshot.md) returns a static copy of a ticking table. It uses the snapshotting mechanism, so you can call it from your own thread without acquiring a lock first.
   - The [Snapshotting](#snapshotting) section shows the Java API for writing custom snapshots.
 - Use the **[shared lock](#shared-lock)** to run table operations from a thread that does not already hold a lock. The shared lock lets multiple threads run at once, so prefer it to the exclusive lock.
   - Some operations, such as [`where`](../../reference/table-operations/filter/where.md) and [`sort`](../../reference/table-operations/sort/sort.md), initialize from a snapshot and don't need a lock.
@@ -573,6 +573,6 @@ before the snapshotting mechanism acquires the shared lock.
 - [`view`](../../reference/table-operations/select/view.md)
 - [`where`](../../reference/table-operations/filter/where.md)
 - [`deephaven.update_graph` Pydoc](/core/pydoc/code/deephaven.update_graph.html)
-- [`ConstructSnapshot` Javadoc](/core/javadoc/io/deephaven/engine/table/impl/remote/ConstructSnapshot.html)
-- [`FunctionalLock` Javadoc](/core/javadoc/io/deephaven/util/locks/FunctionalLock.html)
-- [`UpdateGraph` Javadoc](/core/javadoc/io/deephaven/engine/updategraph/UpdateGraph.html)
+- [`ConstructSnapshot` Javadoc](https://deephaven.io/core/javadoc/io/deephaven/engine/table/impl/remote/ConstructSnapshot.html)
+- [`FunctionalLock` Javadoc](https://deephaven.io/core/javadoc/io/deephaven/util/locks/FunctionalLock.html)
+- [`UpdateGraph` Javadoc](https://deephaven.io/core/javadoc/io/deephaven/engine/updategraph/UpdateGraph.html)

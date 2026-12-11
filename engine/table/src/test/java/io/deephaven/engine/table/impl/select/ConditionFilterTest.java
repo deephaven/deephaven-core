@@ -3,17 +3,24 @@
 //
 package io.deephaven.engine.table.impl.select;
 
+import io.deephaven.engine.rowset.RowSet;
+import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.table.Table;
+import io.deephaven.engine.table.impl.BaseTable;
+import io.deephaven.engine.testutil.TstUtils;
 import io.deephaven.engine.testutil.junit4.EngineCleanup;
 import io.deephaven.engine.util.TableTools;
+import io.deephaven.util.datastructures.SizeException;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 
 import java.lang.reflect.Field;
+import java.util.List;
 
 import static io.deephaven.engine.util.TableTools.intCol;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -73,5 +80,55 @@ public class ConditionFilterTest {
         assertEquals("a column plus ii is two inputs", 2, initialized("X > 5 && ii > 0", table).getNumInputsUsed());
         assertEquals("a column plus i, ii and k is four inputs", 4,
                 initialized("X > 5 && i > 0 && ii > 0 && k > 0", table).getNumInputsUsed());
+    }
+
+    @Test
+    public void testUnsafeRefreshingMessageNamesConfigurationProperty() {
+        final BaseTable<?> refreshing = (BaseTable<?>) TstUtils.testRefreshingTable(intCol("X", 1))
+                .withoutAttributes(List.of(BaseTable.TEST_SOURCE_TABLE_ATTRIBUTE));
+        final ConditionFilter filter = initialized("X > ii", refreshing);
+        final IllegalArgumentException e =
+                assertThrows(IllegalArgumentException.class, () -> filter.validateSafeForRefresh(refreshing));
+        assertTrue(e.getMessage(),
+                e.getMessage().endsWith(
+                        " set the system property AbstractFormulaColumn.allowUnsafeRefreshingFormulas=true."));
+    }
+
+    @Test
+    public void testWhereIPastIntMaxThrows() {
+        final Table huge = TableTools.emptyTable(Integer.MAX_VALUE + 11L);
+        final Exception e = assertThrows("where on i past Integer.MAX_VALUE must throw, not wrap to negative",
+                Exception.class, () -> huge.where("i < 0"));
+        assertSizeExceptionInChain(e);
+    }
+
+    @Test
+    public void testIPastIntMaxThrowsOnFullSelection() {
+        final Table huge = TableTools.emptyTable(Integer.MAX_VALUE + 11L);
+        final ConditionFilter filter = initialized("i < 0", huge);
+        final RowSet fullSet = huge.getRowSet();
+        final Exception e = assertThrows("i past Integer.MAX_VALUE must throw, not wrap to negative",
+                Exception.class, () -> filter.filter(fullSet, fullSet, huge, false).close());
+        assertSizeExceptionInChain(e);
+    }
+
+    @Test
+    public void testIPastIntMaxThrowsOnNarrowedSelection() {
+        final Table huge = TableTools.emptyTable(Integer.MAX_VALUE + 11L);
+        final ConditionFilter filter = initialized("i < 0", huge);
+        try (final RowSet selection = RowSetFactory.fromRange(Integer.MAX_VALUE - 4L, Integer.MAX_VALUE + 10L)) {
+            final Exception e = assertThrows("i past Integer.MAX_VALUE must throw, not wrap to negative",
+                    Exception.class, () -> filter.filter(selection, huge.getRowSet(), huge, false).close());
+            assertSizeExceptionInChain(e);
+        }
+    }
+
+    private static void assertSizeExceptionInChain(final Throwable thrown) {
+        for (Throwable t = thrown; t != null; t = t.getCause()) {
+            if (t instanceof SizeException) {
+                return;
+            }
+        }
+        throw new AssertionError("expected a SizeException in the cause chain", thrown);
     }
 }

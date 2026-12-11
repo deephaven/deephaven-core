@@ -7,6 +7,11 @@ import org.apache.iceberg.SortOrder;
 
 /**
  * A specification for providing {@link org.apache.iceberg.SortOrder} while writing to an iceberg table.
+ * <p>
+ * Deephaven sorts new data by the values of the sort order's source columns; transforms such as {@code day} are not
+ * applied when sorting. New data files record the sort order in the Iceberg metadata only when every sort field is on a
+ * boolean, integer, date, time, or timestamp column and uses the identity transform; the last field may use any
+ * order-preserving transform, such as {@code day}. Otherwise, the files record no sort order.
  */
 public interface SortOrderProvider {
 
@@ -49,7 +54,9 @@ public interface SortOrderProvider {
      * {@link SortOrder#satisfies(SortOrder) satisfy} the sort order corresponding to the provided sort order ID.
      * <p>
      * For example, this provider might sort by columns {A, B, C}, but the ID written to Iceberg corresponds to a sort
-     * order with columns {A, B}.
+     * order with columns {A, B}, perhaps because C is a string column. The ID is written only where Deephaven can
+     * declare the sort order with that ID, as the {@link SortOrderProvider} documentation describes, and is still
+     * checked otherwise.
      *
      * @param sortOrderId the sort order ID to write to the iceberg table
      */
@@ -58,6 +65,9 @@ public interface SortOrderProvider {
     /**
      * Returns a sort order provider configured to fail (or not) if the sort order cannot be applied to the tables being
      * written. By default, all providers fail if the sort order cannot be applied.
+     * <p>
+     * This modifies this provider in place and returns it. Not supported on a provider created by {@link #unsorted()},
+     * which throws an {@link UnsupportedOperationException}.
      *
      * @param failOnUnmapped whether to fail if the sort order cannot be applied to the tables being written. If
      *        {@code false} and the sort order cannot be applied, the tables will be written without sorting.

@@ -27,6 +27,7 @@ import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.chunk.*;
 import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeys;
 import io.deephaven.util.SafeCloseableList;
+import io.deephaven.util.datastructures.LongSizedDataStructure;
 import io.deephaven.util.text.Indenter;
 import io.deephaven.util.type.TypeUtils;
 import groovy.json.StringEscapeUtils;
@@ -57,6 +58,7 @@ import static io.deephaven.engine.table.impl.select.DhFormulaColumn.COLUMN_SUFFI
 public class ConditionFilter extends AbstractConditionFilter {
     public static final int CHUNK_SIZE = 4096;
     protected static final String CLASS_NAME = "GeneratedFilterKernel";
+    private static final String I_USAGE = "ConditionFilter i usage";
 
     private Future<Class<?>> filterKernelClassFuture = null;
     /**
@@ -287,7 +289,7 @@ public class ConditionFilter extends AbstractConditionFilter {
             final WritableIntChunk<Any> wic = ((IntegerContext) context).intChunk;
             wic.setSize(lc.size());
             for (int ii = 0; ii < lc.size(); ++ii) {
-                wic.set(ii, (int) lc.get(ii));
+                wic.set(ii, LongSizedDataStructure.intSize(I_USAGE, lc.get(ii)));
             }
             return wic;
         }
@@ -350,7 +352,7 @@ public class ConditionFilter extends AbstractConditionFilter {
             final Context ctx = (Context) context;
             final WritableIntChunk wic = ctx.chunk.asWritableIntChunk();
             for (int ii = 0; ii < rowSequence.size(); ii++) {
-                wic.set(ii, (int) ctx.pos++);
+                wic.set(ii, LongSizedDataStructure.intSize(I_USAGE, ctx.pos++));
             }
             return wic;
         }

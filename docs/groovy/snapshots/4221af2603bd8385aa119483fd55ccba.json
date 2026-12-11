@@ -1,1 +1,1 @@
-{"file":"how-to-guides/performance/reduce-update-frequency.md","objects":{"result":{"type":"Table","data":{"columns":[{"name":"Timestamp","type":"java.time.Instant"},{"name":"X","type":"double"},{"name":"Y","type":"double"}],"rows":[]}}}}
+{"file":"reference/table-operations/snapshot/snapshot.md","objects":{"result":{"type":"Table","data":{"columns":[{"name":"Timestamp","type":"java.time.Instant"}],"rows":[]}}}}

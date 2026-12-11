@@ -356,6 +356,10 @@
                 "label": "Hierarchical tables",
                 "items": [
                   {
+                    "label": "Overview",
+                    "path": "conceptual/hierarchical-tables.md"
+                  },
+                  {
                     "label": "Rollup tables",
                     "path": "how-to-guides/rollup-table.md"
                   },
@@ -631,7 +635,7 @@
             "label": "Plot",
             "items": [
               {
-                "label": "How to plot real-time data",
+                "label": "Plotting overview",
                 "path": "how-to-guides/plotting/overview.md"
               },
               {
@@ -687,7 +691,7 @@
                     "path": "how-to-guides/user-interface/markdown-widget.md"
                   },
                   {
-                    "label": "Format tables in the UI",
+                    "label": "Use table tools in the UI",
                     "path": "how-to-guides/user-interface/formatting-tables.md"
                   },
                   {
@@ -842,6 +846,10 @@
                   {
                     "label": "Stream data with Input Tables",
                     "path": "how-to-guides/client-input-tables.md"
+                  },
+                  {
+                    "label": "Subscribe to ticking tables from a Python client",
+                    "path": "how-to-guides/pydeephaven-ticking.md"
                   }
                 ]
               },
@@ -960,7 +968,7 @@
                     "path": "how-to-guides/performance/garbage-collection.md"
                   },
                   {
-                    "label": "Barrage metrics",
+                    "label": "Monitor and tune Barrage performance",
                     "path": "how-to-guides/performance/barrage-performance.md"
                   },
                   {
@@ -1148,6 +1156,10 @@
               {
                 "label": "Configure the production application",
                 "path": "how-to-guides/configuration/configure-production-application.md"
+              },
+              {
+                "label": "Run Deephaven from your own Java application",
+                "path": "how-to-guides/configuration/custom-java-application.md"
               },
               {
                 "label": "Deephaven configuration files",
@@ -2840,15 +2852,15 @@
                     "path": "reference/community-questions/whats-minimum-amount-memory-to-allocate.md"
                   },
                   {
-                    "label": "Is it possible disable the Deephaven console?",
+                    "label": "Is it possible to disable the Deephaven console?",
                     "path": "reference/community-questions/possible-to-disable-console.md"
                   },
                   {
-                    "label": "How do I set the default timezone?",
+                    "label": "How do I set the default time zone?",
                     "path": "reference/community-questions/set-timezone.md"
                   },
                   {
-                    "label": "How can I manage the number of cores Deephaven can use?",
+                    "label": "How can I control how many threads Deephaven uses for query processing?",
                     "path": "reference/community-questions/manage-thread-pool-size.md"
                   },
                   {
@@ -3009,7 +3021,7 @@
                 "label": "Performance and memory",
                 "items": [
                   {
-                    "label": "Why do queries run faster the second time they are run?",
+                    "label": "Why do some queries run faster the second time they are run?",
                     "path": "reference/community-questions/query-memoization.md"
                   },
                   {

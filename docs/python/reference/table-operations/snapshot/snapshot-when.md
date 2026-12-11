@@ -2,60 +2,77 @@
 title: snapshot_when
 ---
 
-The `snapshot_when` method produces an in-memory copy of a source table that adds a new snapshot when another table, the trigger table, changes.
+The `snapshot_when` method produces an in-memory copy of a source table. It takes a new snapshot each time a second table, called the trigger table, updates. By default, each new snapshot replaces the previous one. With `history=True`, `snapshot_when` appends each snapshot to the result instead. The result also includes stamp columns from the trigger table. By default, these are all of the trigger table's columns.
 
 > [!NOTE]
-> The trigger table is often a [time table](../create/timeTable.md), a special type of table that adds new rows at a regular, user-defined interval.
+> The trigger table is often a [time table](../../../how-to-guides/time-table.md), a special type of table that adds new rows at a regular, user-defined interval.
 
 > [!CAUTION]
-> When `snapshot_when` stores table history, it stores a copy of the source table for every trigger event. This means large source tables or rapidly changing trigger tables can result in large memory usage.
+> With `history=True`, `snapshot_when` stores a full copy of the source table for every row in the trigger table, including rows the trigger table already holds when the result is created. Large source tables, or trigger tables that add rows quickly, can therefore use a lot of memory.
 
 ## Syntax
 
-```
+```python syntax
 source.snapshot_when(
     trigger_table: Table,
-    stamp_cols: Optional[Union[str, Sequence[str]]] = None,
+    stamp_cols: str | Sequence[str] | None = None,
     initial: bool = False,
     incremental: bool = False,
     history: bool = False,
 ) -> Table
 ```
 
-A [`PartitionedTableProxy`](https://deephaven.io/core/pydoc/code/deephaven.table.html#deephaven.table.PartitionedTableProxy) has a `snapshot_when` method with the same parameters. It accepts a table or another proxy as the trigger table and returns a `PartitionedTableProxy`.
+A [`PartitionedTableProxy`](../partitioned-tables/proxy.md) has a `snapshot_when` method with the same parameters. It accepts a table or another proxy as the trigger table and returns a [`PartitionedTableProxy`](../partitioned-tables/proxy.md).
 
 ## Parameters
 
 <ParamTable>
 <Param name="trigger_table" type="Table">
 
-The table that triggers the snapshot. This should be a ticking table, as changes in this table trigger the snapshot.
+The table that triggers the snapshot. Each update to this table triggers a new snapshot, so it should be a [ticking table](../../../conceptual/table-types.md).
 
 </Param>
-<Param name="stamp_cols" type="Optional[Union[str, Sequence[str]]]" optional>
+<Param name="stamp_cols" type="str | Sequence[str] | None" optional>
 
-One or more column names to act as stamp columns. Each stamp column will be included in the final result, and will contain the value of the stamp column from the trigger table at the time of the snapshot. If only one column, a string or list can be used. If more than one column, a list must be used. The default value is `None`, which means that all columns from the trigger table will be appended to the source table.
+One or more columns from the trigger table to add to the result as stamp columns. The default value is `None`.
+
+A stamp column holds that column's value from the trigger table's last row at the time of the snapshot, or `NULL` if the trigger table is empty. With `history=True`, each snapshot holds the values from the trigger row that produced it.
+
+Pass one column name as a string, or one or more names as a list. A stamp column can be a rename, such as `"TriggerTimestamp = Timestamp"`. `None` or an empty list adds every column from the trigger table to the result.
 
 </Param>
 <Param name="initial" type="bool" optional>
 
-Determines whether an initial snapshot is taken upon construction. The default value is `False`
+Determines whether `snapshot_when` takes an initial snapshot when it creates the result table. The default value is `False`. When `False`, the result table stays empty until the trigger table first updates, unless `history` is `True`.
 
 </Param>
 <Param name="incremental" type="bool" optional>
 
-Determines whether the resulting table should be incremental. The default value is `False`. When `False`, the stamp column in the resulting table will always contain the _latest_ value from the stamp column in the trigger table. This means that every single row in the resulting table will be updated each time the trigger table updates. When `True`, only rows that have been added or updated to the source table since the last snapshot will have the latest value from the stamp column.
+Determines which rows get the latest stamp values at each snapshot. The default value is `False`.
+
+- `False`: every row in the result gets the latest stamp values each time the trigger table updates. With `history=True`, see `history` instead.
+- `True`: only rows added to or modified in the source table since the last snapshot get the latest stamp values. Other rows keep the stamp values they already had. Rows removed from the source table are removed from the result, and each snapshot sends only these changes downstream.
 
 </Param>
 <Param name="history" type="bool" optional>
 
-Determines whether the resulting table should keep history. The default value is `False`. When `True`, the result appends a full snapshot of the source table and the stamp columns for each row the trigger table already has when you create the result, and for each row it adds later, so the result grows very fast. The trigger table must be append-only; if it modifies or removes rows, the result fails and stops updating. When `False`, the result holds only the latest snapshot. If this is `True`, `incremental` and `initial` must be `False`.
+Determines whether the result keeps history. The default value is `False`, which keeps only the latest snapshot.
+
+When `True`, the result appends a full copy of the source table, with the stamp columns, for each trigger row:
+
+- One copy for each row the trigger table holds when the result is created.
+- One copy for each row the trigger table adds later.
+
+When `history` is `True`:
+
+- The trigger table must be [append-only](../../../conceptual/table-types.md#specialization-1-append-only): it must add rows only after its last row. If it modifies, removes, or shifts rows, or adds rows anywhere else, the result fails and stops updating.
+- `incremental` and `initial` must be `False`. If either is `True`, `snapshot_when` raises an error.
 
 </Param>
 </ParamTable>
 
 > [!CAUTION]
-> The stamp columns from the trigger table appear in the result table. If the source table has a column with the same name as a stamp column, `snapshot_when` raises an error. To avoid the conflict, rename the stamp column in the trigger table with [`rename_columns`](../select/rename-columns.md), or rename it in `stamp_cols` (for example, `"TriggerTimestamp = Timestamp"`).
+> The stamp columns from the trigger table appear in the result table. If the source table has a column with the same name as a stamp column, `snapshot_when` raises an error. To avoid the conflict, rename the stamp column in the trigger table with [`rename_columns`](../select/rename-columns.md), or rename it in `stamp_cols`. For example, `stamp_cols=["TriggerTimestamp = Timestamp"]` adds the trigger table's `Timestamp` column as `TriggerTimestamp`.
 
 ## Returns
 
@@ -63,7 +80,7 @@ A new table that captures a snapshot of the source table whenever the trigger ta
 
 ## Examples
 
-In the following example, the `source` table adds a row every second and the `trigger` table adds a row every five seconds. Thus, the `result` table updates each time `trigger` adds a row, about every five seconds. The `Timestamp` column in the `trigger` is [renamed](../select/rename-columns.md) to avoid a name conflict error.
+In the following example, the `source` table adds a row every second and the `trigger` table adds a row every five seconds. The `result` table updates each time `trigger` adds a row, about every five seconds. The example [renames](../select/rename-columns.md) the `Timestamp` column in `trigger` to `TriggerTimestamp` because `source` also has a `Timestamp` column.
 
 ```python ticking-table order=null
 from deephaven import time_table
@@ -72,7 +89,7 @@ source = time_table("PT1S").update_view(["X = i"])
 trigger = (
     time_table("PT5S")
     .rename_columns(["TriggerTimestamp = Timestamp"])
-    .update_view(["Y = Math.sin(0.1 * i)"])
+    .update_view(["Y = i"])
 )
 result = source.snapshot_when(trigger_table=trigger)
 ```
@@ -81,23 +98,35 @@ result = source.snapshot_when(trigger_table=trigger)
 
 Notice three things:
 
-1. `stamp_cols` is left blank, so every column from `trigger` is included in `result`.
-2. `incremental` is `False`, so the _entire_ `TriggerTimestamp` column in `result` is updated each time the trigger table updates and always contains the latest value from the `TriggerTimestamp` column in `trigger`.
+1. The example does not pass `stamp_cols`, so `result` includes every column from `trigger`.
+2. `incremental` is `False`, so `snapshot_when` updates the _entire_ `TriggerTimestamp` column in `result` each time the trigger table updates. The column always contains the latest value from the `TriggerTimestamp` column in `trigger`.
 3. `history` is `False`, so `result` holds only the latest snapshot of `source`. Each snapshot replaces the previous one instead of being appended.
 
-In the following example, the code is nearly identical to the one above it. However, in this case, the `Y` column is given as the stamp key. Thus, the `Timestamp` column in the `trigger` table is omitted from the `result` table, which avoids a name conflict error. This is an alternative to renaming the column in the trigger table.
+In the following example, `Y` is the only stamp column. Thus, the `Timestamp` column in the `trigger` table is omitted from the `result` table, which avoids a name conflict error. This is an alternative to [renaming](../select/rename-columns.md) the column in the trigger table.
 
 ```python ticking-table order=null
 from deephaven import time_table
 
 source = time_table("PT1S").update_view(["X = i"])
-trigger = time_table("PT5S").update_view(["Y = i"])
+trigger = time_table("PT5S").update_view(["Y = Math.sin(0.1 * i)"])
 result = source.snapshot_when(trigger_table=trigger, stamp_cols=["Y"])
 ```
 
 ![The above `source`, `trigger`, and `result` tables](../../../assets/reference/table-operations/snapshot-when-2.gif)
 
-In the following example, `history` is set to `True`. Therefore, _every_ row in `source` gets snapshotted and appended to `result` each time `trigger` adds a row, regardless of whether `source` has changed or not.
+In the following example, `incremental` is set to `True`. Thus, only the rows of `source` that were added or modified since the last snapshot get the latest `Y` value. Earlier rows keep the `Y` value from the snapshot that captured them. Contrast this with the previous example, where every row in `result` shows the latest `Y` value.
+
+```python ticking-table order=null
+from deephaven import time_table
+
+source = time_table("PT1S").update_view(["X = i"])
+trigger = time_table("PT5S").update_view(["Y = Math.sin(0.1 * i)"])
+result = source.snapshot_when(trigger_table=trigger, stamp_cols=["Y"], incremental=True)
+```
+
+![The above `source`, `trigger`, and `result` tables](../../../assets/reference/table-operations/snapshot-when-4.gif)
+
+In the following example, `history` is set to `True`. Therefore, `snapshot_when` appends a copy of _every_ row in `source` to `result` each time `trigger` adds a row, regardless of whether `source` has changed.
 
 ```python ticking-table order=null
 from deephaven import time_table
@@ -109,24 +138,19 @@ result = source.snapshot_when(trigger_table=trigger, stamp_cols=["Y"], history=T
 
 ![The above `source`, `trigger`, and `result` tables](../../../assets/reference/table-operations/snapshot-when-3.gif)
 
-In the following example, `incremental` is set to `True`. Thus, only the rows of `source` that were added or modified since the last snapshot get the latest `Y` value. Earlier rows keep the `Y` value from the snapshot that captured them. Contrast this with the first and second examples given above.
-
-```python ticking-table order=null
-from deephaven import time_table
-
-source = time_table("PT1S").update_view(["X = i"])
-trigger = time_table("PT5S").update_view(["Y = i"])
-result = source.snapshot_when(trigger_table=trigger, stamp_cols=["Y"], incremental=True)
-```
-
-![The above `source`, `trigger`, and `result` tables](../../../assets/reference/table-operations/snapshot-when-4.gif)
+Each block of rows in `result` is one snapshot of `source`, and every row in a block has the `Y` value of the trigger row that produced it. With `history=True`, the stamp columns come before the source columns.
 
 ## Related documentation
 
+- [Deephaven's table types](../../../conceptual/table-types.md)
 - [Create a new table](../../../how-to-guides/new-and-empty-table.md#new_table)
 - [Capture the history of a ticking table](../../../how-to-guides/capture-table-history.md)
+- [Create a time table](../../../how-to-guides/time-table.md)
 - [How to reduce the update frequency of ticking tables](../../../how-to-guides/performance/reduce-update-frequency.md)
+- [`proxy`](../partitioned-tables/proxy.md)
+- [`rename_columns`](../select/rename-columns.md)
+- [`snapshot`](./snapshot.md)
 - [`time_table`](../create/timeTable.md)
 - [`update`](../select/update.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/engine/table/impl/QueryTable.html#snapshotWhen(io.deephaven.engine.table.Table,io.deephaven.api.snapshot.SnapshotWhenOptions))
+- [`update_view`](../select/update-view.md)
 - [Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.Table.snapshot_when)

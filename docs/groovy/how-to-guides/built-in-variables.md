@@ -47,17 +47,16 @@ prevNext = source.update(
 
 ## Refreshing table restrictions
 
-The engine checks every formula that the following operations run on a [refreshing table](../conceptual/table-types.md):
+The engine checks every formula or [filter](./filters.md) that the following operations run on a [refreshing table](../conceptual/table-types.md):
 
 - [`update`](../reference/table-operations/select/update.md)
 - [`select`](../reference/table-operations/select/select.md)
 - [`view`](../reference/table-operations/select/view.md)
 - [`updateView`](../reference/table-operations/select/update-view.md)
 - [`lazyUpdate`](../reference/table-operations/select/lazy-update.md)
+- [`where`](../reference/table-operations/filter/where.md)
 
-If the formula uses `i`, `ii`, `k`, or a [column array variable](./work-with-arrays.md#using-the-underscore-operator) such as `Column_` in a way the table below marks unsafe, the operation throws an `IllegalArgumentException`.
-
-The engine does not check [filters](./filters.md) passed to [`where`](../reference/table-operations/filter/where.md). In a [`where`](../reference/table-operations/filter/where.md) filter on a [refreshing table](../conceptual/table-types.md), use [column arrays](./work-with-arrays.md#using-the-underscore-operator) only as constant offsets. Don't rely on `i`, `ii`, or `k` there either, because their results go stale as rows change.
+If the formula or [filter](./filters.md) uses `i`, `ii`, `k`, or a [column array variable](./work-with-arrays.md#using-the-underscore-operator) such as `Column_` in a way the table below marks unsafe, the operation throws an `IllegalArgumentException`.
 
 The following table shows which usages are safe on [static](../conceptual/table-types.md#static-tables), [append-only](../conceptual/table-types.md#specialization-1-append-only), [add-only](../conceptual/table-types.md#specialization-2-add-only), and [blink](../conceptual/table-types.md#specialization-3-blink) tables:
 
@@ -84,13 +83,13 @@ Unsafe usage throws an error like this:
 IllegalArgumentException: Formula '<formula>' uses i, ii, k, or column array variables,
 and is not safe to refresh. Note that some usages, such as on an append-only table are safe.
 To allow unsafe refreshing formulas, set the system property
-io.deephaven.engine.table.impl.select.AbstractFormulaColumn.allowUnsafeRefreshingFormulas.
+AbstractFormulaColumn.allowUnsafeRefreshingFormulas=true.
 ```
 
 > [!WARNING]
 > Turning off this check lets these formulas run on any [refreshing table](../conceptual/table-types.md), and their results can be wrong after rows are added, removed, modified, or shifted.
 >
-> To turn it off anyway, set `AbstractFormulaColumn.allowUnsafeRefreshingFormulas` to `true`, for example with the JVM argument `-DAbstractFormulaColumn.allowUnsafeRefreshingFormulas=true`. The fully qualified name in the error message has no effect.
+> To turn it off anyway, set `AbstractFormulaColumn.allowUnsafeRefreshingFormulas` to `true`, for example with the JVM argument `-DAbstractFormulaColumn.allowUnsafeRefreshingFormulas=true`.
 
 ## Alternatives for refreshing tables
 

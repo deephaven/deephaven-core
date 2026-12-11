@@ -95,7 +95,7 @@ def time_table(
         period (DurationLike):
             time interval between new row additions, can be expressed as an integer in nanoseconds,
             a time interval string, e.g. "PT00:00:00.001" or "PT1s", or other time duration types.
-        start_time (Optional[InstantLike]):
+        start_time (InstantLike | None):
             start time for adding new rows, defaults to None which means use the current time
             as the start time.
         blink_table (bool): if the time table should be a blink table, defaults to False
@@ -114,7 +114,8 @@ def time_table(
 
         builder.period(to_j_duration(period))
 
-        if start_time:
+        # An int start_time of 0 is the Epoch, so test for None rather than for truth.
+        if start_time is not None:
             builder.startTime(to_j_instant(start_time))
 
         if blink_table:
@@ -134,7 +135,7 @@ def new_table(cols: Sequence[InputColumn] | Mapping[str, Sequence]) -> Table:
     determined by Pandas' type inference logic.
 
     Args:
-        cols (Union[Sequence[InputColumn], Mapping[str, Sequence]]): a list of InputColumns or a mapping of columns
+        cols (Sequence[InputColumn] | Mapping[str, Sequence]): a list of InputColumns or a mapping of columns
             names and column data.
 
     Returns:
@@ -154,7 +155,7 @@ def new_table(cols: Sequence[InputColumn] | Mapping[str, Sequence]) -> Table:
                 j_table=_JTableFactory.newTable(*[col.j_column for col in cols])
             )
     except Exception as e:
-        raise DHError(e, "failed to create a new time table.") from e
+        raise DHError(e, "failed to create a new table.") from e
 
 
 def merge(tables: Sequence[Table]) -> Table:
@@ -333,8 +334,8 @@ class InputTable(Table):
 
         Args:
             table (Table): the table that provides the rows to write
-            on_success (Optional[Callable[[], None]]): the success callback function, default is None
-            on_error (Optional[Callable[[Exception], None]]): the error callback function, default is None. When None, a default
+            on_success (Callable[[], None] | None): the success callback function, default is None
+            on_error (Callable[[Exception], None] | None): the error callback function, default is None. When None, a default
                 callback function will be provided that simply prints out the received exception. If the callback
                 function itself raises an exception, the new exception will be logged in the Deephaven server log and
                 will not be further processed by the server.
@@ -378,8 +379,8 @@ class InputTable(Table):
 
         Args:
             table (Table): the table with the keys to delete
-            on_success (Optional[Callable[[], None]]): the success callback function, default is None
-            on_error (Optional[Callable[[Exception], None]]): the error callback function, default is None. When None, a default
+            on_success (Callable[[], None] | None): the success callback function, default is None
+            on_error (Callable[[Exception], None] | None): the error callback function, default is None. When None, a default
                 callback function will be provided that simply prints out the received exception. If the callback
                 function itself raises an exception, the new exception will be logged in the Deephaven server log and
                 will not be further processed by the server.
@@ -431,9 +432,9 @@ def input_table(
     The keyed input table has keys for each row and supports addition/deletion/modification of rows by the keys.
 
     Args:
-        col_defs (Optional[TableDefinitionLike]): the table definition
-        init_table (Optional[Table]): the initial table
-        key_cols (Optional[Union[str, Sequence[str]]]): the name(s) of the key column(s)
+        col_defs (TableDefinitionLike | None): the table definition
+        init_table (Table | None): the initial table
+        key_cols (str | Sequence[str] | None): the name(s) of the key column(s)
 
     Returns:
         an InputTable
@@ -496,7 +497,7 @@ def function_generated_table(
     refresh_interval_ms: int | None = None,
     exec_ctx: ExecutionContext | None = None,
     args: tuple = (),
-    kwargs: dict = {},
+    kwargs: dict | None = None,
     copy_data: bool = True,
     blink_table: bool = False,
     table_definition: TableDefinitionLike | None = None,
@@ -511,8 +512,8 @@ def function_generated_table(
     function-generated tables can create tables that are produced by arbitrary Python logic (including using Pandas or
     numpy). They can also be used to retrieve data from external sources (such as files or websites).
 
-    The table definition must not change between invocations of the 'table_generator' function, or an exception will
-    be raised.
+    Every generated table must have the same column names and types as the result's definition (column order may
+    differ), or an exception is raised.
 
     Every refresh in which 'table_generator' produces a table replaces the result in full: the update removes all
     previous rows and adds all newly generated rows, with no modifications or shifts, even when the generated data is
@@ -520,28 +521,31 @@ def function_generated_table(
     with no update (or clears a blink result). The 'copy_data' and 'blink_table' arguments refine this behavior
     independently of one another.
 
-    Note that the 'table_generator' may access data in the sourceTables but should not perform further table operations
-    on them without careful handling. Table operations may be memoized, and it is possible that a table operation will
-    return a table created by a previous invocation of the same operation. Since that result will not have been included
-    in the 'source_table', it's not automatically treated as a dependency for purposes of determining when it's safe to
-    invoke 'table_generator', allowing races to exist between accessing the operation result and that result's own
-    update
-    processing. It's best to include all dependencies directly in 'source_table', or only compute on-demand inputs under
-    a LivenessScope.
+    Note that the 'table_generator' may access data in the 'source_tables' but should not perform further table
+    operations on them without careful handling. Table operations may be memoized, and it is possible that a table
+    operation will return a table created by a previous invocation of the same operation. Since that result will not
+    have been included in the 'source_tables', it's not automatically treated as a dependency for purposes of
+    determining when it's safe to invoke 'table_generator', allowing races to exist between accessing the operation
+    result and that result's own update processing. It's best to include all dependencies directly in 'source_tables',
+    or only compute on-demand inputs under a LivenessScope.
 
     Args:
-        table_generator (Callable[..., Optional[Table]]): The table generator function. This function must return a Table, or None
+        table_generator (Callable[..., Table | None]): The table generator function. This function must return a Table, or None
             to decline producing a new table, in which case the previous cycle's result is retained (or, for a blink
             table, cleared). If the very first invocation returns None, 'table_definition' must be provided so the
             result's columns are known.
-        source_tables (Optional[Union[Table, Sequence[Table]]]): Source tables used by the 'table_generator' function. The
+        source_tables (Table | Sequence[Table] | None): Source tables used by the 'table_generator' function. The
             'table_generator' is rerun when any of these tables tick.
-        refresh_interval_ms (Optional[int]): Interval (in milliseconds) at which the 'table_generator' function is
-            rerun. A non-positive interval is treated the same as no trigger at all, producing a static result.
-        exec_ctx (Optional[ExecutionContext]): A custom execution context. If 'None', the current
+        refresh_interval_ms (int | None): Interval (in milliseconds) at which the 'table_generator' function is
+            rerun. The interval is checked once per update cycle, so the 'table_generator' runs on the first cycle
+            after the interval elapses, and never more than once per cycle. A non-positive interval is treated the same
+            as no trigger at all, producing a static result. An interval greater than 2,147,483,647 ms (about 24.8 days)
+            raises an error.
+        exec_ctx (ExecutionContext | None): A custom execution context. If 'None', the current
             execution context is used.
         args (tuple): Optional tuple of positional arguments to pass to table_generator. Defaults to ()
-        kwargs (dict): Optional dictionary of keyword arguments to pass to table_generator. Defaults to {}
+        kwargs (dict | None): Optional dictionary of keyword arguments to pass to table_generator. Defaults to None,
+            meaning no keyword arguments are passed
         copy_data (bool): When True (the default), the generated data is copied into the result's own column sources
             and the result uses a flat, contiguous row set. When False, the result delegates directly to the generated
             table's column sources, avoiding the copy and adopting the generated table's row set as-is: the added rows
@@ -554,7 +558,7 @@ def function_generated_table(
             are removed on the next cycle whether or not 'table_generator' runs again. On a cycle where
             'table_generator' returns None, the blink result is cleared. Requires a refresh trigger
             ('refresh_interval_ms' or 'source_tables'). Defaults to False.
-        table_definition (Optional[TableDefinitionLike]): When provided, it is authoritative: it defines the result's
+        table_definition (TableDefinitionLike | None): When provided, it is authoritative: it defines the result's
             columns and their order, and every table the 'table_generator' produces must be compatible with it. Defaults
             to None, in which case the generated table's definition is used.
 
@@ -566,7 +570,7 @@ def function_generated_table(
     """
     if refresh_interval_ms is not None and source_tables is not None:
         raise DHError(
-            "Only one of refresh_interval_ms and source_tables must be provided!"
+            "At most one of refresh_interval_ms and source_tables may be provided."
         )
 
     # If no execution context is provided, assume we want to use the current one.
@@ -575,7 +579,7 @@ def function_generated_table(
 
     def table_generator_function():
         with exec_ctx:
-            result = table_generator(*args, **kwargs)
+            result = table_generator(*args, **(kwargs if kwargs is not None else {}))
 
         # A None result means "no new table"; the previously produced result is retained for the next cycle.
         if result is None:

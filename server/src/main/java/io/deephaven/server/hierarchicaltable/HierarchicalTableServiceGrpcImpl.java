@@ -25,6 +25,7 @@ import io.deephaven.engine.table.impl.perf.QueryPerformanceNugget;
 import io.deephaven.engine.table.impl.perf.QueryPerformanceRecorder;
 import io.deephaven.engine.table.impl.select.ConditionFilter;
 import io.deephaven.engine.table.impl.select.SelectColumn;
+import io.deephaven.engine.table.impl.select.SelectColumnFactory;
 import io.deephaven.engine.table.impl.select.WhereFilter;
 import io.deephaven.engine.util.TableTools;
 import io.deephaven.qst.type.StringType;
@@ -51,9 +52,9 @@ import org.jetbrains.annotations.Nullable;
 import javax.inject.Inject;
 import java.lang.Object;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 public class HierarchicalTableServiceGrpcImpl extends HierarchicalTableServiceGrpc.HierarchicalTableServiceImplBase {
@@ -340,35 +341,30 @@ public class HierarchicalTableServiceGrpcImpl extends HierarchicalTableServiceGr
 
                         final HierarchicalTable<?> result;
                         if (inputHierarchicalTable instanceof RollupTable) {
-                            final Collection<UpdateViewRequest> translatedUpdateViews =
-                                    translateAndValidateUpdateViews(request, inputHierarchicalTable);
-                            final Collection<UpdateViewRequest> translatedFormatViews =
-                                    translateAndValidateFormatViews(request, inputHierarchicalTable);
+                            final Collection<UpdateViewRequest> translatedUpdateViews = translateUpdateViews(request);
+                            final Collection<UpdateViewRequest> translatedFormatViews = translateFormatViews(request);
 
                             // For a rollup table, we require format and update views to be applied to a specific node
                             // and will not translate from one to another.
 
                             RollupTable rollupTable = (RollupTable) inputHierarchicalTable;
-                            // Rollups only support filtering on the group-by columns, so we can safely use the
-                            // aggregated node definition here.
-                            final TableDefinition nodeDefinition =
-                                    rollupTable.getNodeDefinition(RollupTable.NodeType.Aggregated);
-                            // Order to follow is updateView, format, sort, filter
+                            // Order to follow is updateView, format, sort, filter. Each view is validated against the
+                            // definition of the node it is recorded on, including the operations recorded before it.
                             if (translatedUpdateViews != null) {
                                 // extract the Aggregated update views
-                                final Collection<Selectable> aggregatedUpdateViews = translatedUpdateViews.stream()
-                                        .filter(uvr -> uvr.nodeType == RollupTable.NodeType.Aggregated)
-                                        .map(uvr -> uvr.columnSpec)
-                                        .collect(Collectors.toList());
+                                final Collection<Selectable> aggregatedUpdateViews =
+                                        updateViewsForNodeType(translatedUpdateViews, RollupTable.NodeType.Aggregated);
+                                validateUpdateViews(aggregatedUpdateViews, ((RollupTableImpl) rollupTable)
+                                        .getUpdateViewInputDefinition(RollupTable.NodeType.Aggregated));
                                 final RollupTable.NodeOperationsRecorder aggregatedViews =
                                         rollupTable.makeNodeOperationsRecorder(RollupTable.NodeType.Aggregated)
                                                 .updateView(aggregatedUpdateViews);
                                 if (rollupTable.includesConstituents()) {
                                     // extract the Constituent update views
-                                    final Collection<Selectable> constituentUpdateViews = translatedUpdateViews.stream()
-                                            .filter(uvr -> uvr.nodeType == RollupTable.NodeType.Constituent)
-                                            .map(uvr -> uvr.columnSpec)
-                                            .collect(Collectors.toList());
+                                    final Collection<Selectable> constituentUpdateViews = updateViewsForNodeType(
+                                            translatedUpdateViews, RollupTable.NodeType.Constituent);
+                                    validateUpdateViews(constituentUpdateViews, ((RollupTableImpl) rollupTable)
+                                            .getUpdateViewInputDefinition(RollupTable.NodeType.Constituent));
 
                                     final RollupTable.NodeOperationsRecorder constituentViews =
                                             rollupTable.makeNodeOperationsRecorder(RollupTable.NodeType.Constituent)
@@ -380,19 +376,19 @@ public class HierarchicalTableServiceGrpcImpl extends HierarchicalTableServiceGr
                             }
                             if (translatedFormatViews != null) {
                                 // extract the Aggregated format views
-                                final String[] aggregatedFormatViews = translatedFormatViews.stream()
-                                        .filter(uvr -> uvr.nodeType == RollupTable.NodeType.Aggregated)
-                                        .map(uvr -> Strings.of(uvr.columnSpec))
-                                        .toArray(String[]::new);
+                                final String[] aggregatedFormatViews =
+                                        formatViewsForNodeType(translatedFormatViews, RollupTable.NodeType.Aggregated);
+                                validateFormatViews(aggregatedFormatViews,
+                                        rollupTable.getNodeDefinition(RollupTable.NodeType.Aggregated));
                                 final RollupTable.NodeOperationsRecorder aggregatedFormats =
                                         rollupTable.makeNodeOperationsRecorder(RollupTable.NodeType.Aggregated)
                                                 .formatColumns(aggregatedFormatViews);
                                 if (rollupTable.includesConstituents()) {
-                                    // extract the Constituent update views
-                                    final String[] constituentFormatViews = translatedFormatViews.stream()
-                                            .filter(uvr -> uvr.nodeType == RollupTable.NodeType.Constituent)
-                                            .map(uvr -> Strings.of(uvr.columnSpec))
-                                            .toArray(String[]::new);
+                                    // extract the Constituent format views
+                                    final String[] constituentFormatViews = formatViewsForNodeType(
+                                            translatedFormatViews, RollupTable.NodeType.Constituent);
+                                    validateFormatViews(constituentFormatViews,
+                                            rollupTable.getNodeDefinition(RollupTable.NodeType.Constituent));
 
                                     final RollupTable.NodeOperationsRecorder constituentViews =
                                             rollupTable.makeNodeOperationsRecorder(RollupTable.NodeType.Constituent)
@@ -403,8 +399,19 @@ public class HierarchicalTableServiceGrpcImpl extends HierarchicalTableServiceGr
                                 }
                             }
                             if (finishedConditions != null) {
+                                // RollupTableImpl.initializeAndValidateFilters compiles the filters against the source
+                                // definition. A search expands over the group-by columns only: the other source columns
+                                // are either aggregation inputs, which a rollup filter may not use, or would make the
+                                // rollup re-aggregate the filtered source.
+                                final TableDefinition sourceDefinition = rollupTable.getSource().getDefinition();
+                                final Set<String> groupByColumns = rollupTable.getGroupByColumns().stream()
+                                        .map(ColumnName::name).collect(Collectors.toSet());
+                                final TableDefinition searchDefinition = TableDefinition.of(sourceDefinition
+                                        .getColumnStream()
+                                        .filter(cd -> groupByColumns.contains(cd.getName()))
+                                        .collect(Collectors.toList()));
                                 final Collection<? extends WhereFilter> filters =
-                                        makeWhereFilters(finishedConditions, nodeDefinition);
+                                        makeWhereFilters(finishedConditions, searchDefinition, sourceDefinition);
                                 RollupTableImpl.initializeAndValidateFilters(
                                         rollupTable.getSource(),
                                         rollupTable.getAggregations(),
@@ -427,10 +434,11 @@ public class HierarchicalTableServiceGrpcImpl extends HierarchicalTableServiceGr
                             result = rollupTable;
                         } else if (inputHierarchicalTable instanceof TreeTable) {
                             TreeTable treeTable = (TreeTable) inputHierarchicalTable;
-                            final TableDefinition nodeDefinition = treeTable.getNodeDefinition();
                             if (finishedConditions != null) {
-                                treeTable = treeTable
-                                        .withFilter(Filter.and(makeWhereFilters(finishedConditions, nodeDefinition)));
+                                // TreeTableImpl.withFilter compiles the filters against the source definition.
+                                final TableDefinition sourceDefinition = treeTable.getSource().getDefinition();
+                                treeTable = treeTable.withFilter(Filter.and(
+                                        makeWhereFilters(finishedConditions, sourceDefinition, sourceDefinition)));
                             }
                             if (translatedSorts != null) {
                                 TreeTable.NodeOperationsRecorder treeSorts = treeTable.makeNodeOperationsRecorder();
@@ -457,13 +465,22 @@ public class HierarchicalTableServiceGrpcImpl extends HierarchicalTableServiceGr
     }
 
     @NotNull
+    /**
+     * Make and validate the filters for {@code finishedConditions}.
+     *
+     * @param finishedConditions the conditions
+     * @param searchDefinition the columns that a search condition expands over
+     * @param filterDefinition the definition the engine compiles the filters against
+     * @return the filters
+     */
     private List<WhereFilter> makeWhereFilters(
             @NotNull final Collection<Condition> finishedConditions,
-            @NotNull final TableDefinition nodeDefinition) {
+            @NotNull final TableDefinition searchDefinition,
+            @NotNull final TableDefinition filterDefinition) {
         final List<WhereFilter> whereFilters = finishedConditions.stream()
-                .map(condition -> FilterFactory.makeFilter(nodeDefinition, condition))
+                .map(condition -> FilterFactory.makeFilter(searchDefinition, condition))
                 .collect(Collectors.toList());
-        columnExpressionValidator.validateWhereFilters(whereFilters, nodeDefinition);
+        columnExpressionValidator.validateWhereFilters(whereFilters, filterDefinition);
         return whereFilters;
     }
 
@@ -491,53 +508,86 @@ public class HierarchicalTableServiceGrpcImpl extends HierarchicalTableServiceGr
     }
 
     @Nullable
-    private Collection<UpdateViewRequest> translateAndValidateUpdateViews(
-            @NotNull final HierarchicalTableApplyRequest request,
-            @NotNull final HierarchicalTable<?> inputHierarchicalTable) {
+    private static Collection<UpdateViewRequest> translateUpdateViews(
+            @NotNull final HierarchicalTableApplyRequest request) {
         if (request.getUpdateViewsCount() == 0) {
             return null;
         }
+        return translateViews(request.getUpdateViewsList());
+    }
 
-        final Table source = inputHierarchicalTable.getSource();
-        final Selectable[] selectables = request.getUpdateViewsList().stream()
-                .map(uvr -> AggregationAdapter.adapt(uvr.getColumnSpec()))
-                .toArray(Selectable[]::new);
-        final String[] columnSpecs = Arrays.asList(selectables).stream()
-                .map(Strings::of)
-                .toArray(String[]::new);
-        final SelectColumn[] expressions = SelectColumn.from(selectables);
-        columnExpressionValidator.validateColumnExpressions(expressions, columnSpecs, source.getDefinition());
+    @Nullable
+    private static Collection<UpdateViewRequest> translateFormatViews(
+            @NotNull final HierarchicalTableApplyRequest request) {
+        if (request.getFormatViewsCount() == 0) {
+            return null;
+        }
+        return translateViews(request.getFormatViewsList());
+    }
 
-        return request.getUpdateViewsList().stream()
+    private static Collection<UpdateViewRequest> translateViews(
+            @NotNull final Collection<io.deephaven.proto.backplane.grpc.UpdateViewRequest> views) {
+        return views.stream()
                 .map(uvr -> new UpdateViewRequest(
                         AggregationAdapter.adapt(uvr.getColumnSpec()),
                         translateNodeType(uvr.getNodeType())))
                 .collect(Collectors.toList());
     }
 
-    @Nullable
-    private Collection<UpdateViewRequest> translateAndValidateFormatViews(
-            @NotNull final HierarchicalTableApplyRequest request,
-            @NotNull final HierarchicalTable<?> inputHierarchicalTable) {
-        if (request.getFormatViewsCount() == 0) {
-            return null;
-        }
-
-        final Table source = inputHierarchicalTable.getSource();
-        final Selectable[] selectables = request.getFormatViewsList().stream()
-                .map(uvr -> AggregationAdapter.adapt(uvr.getColumnSpec()))
-                .toArray(Selectable[]::new);
-        final String[] columnSpecs = Arrays.asList(selectables).stream()
-                .map(Strings::of)
-                .toArray(String[]::new);
-        final SelectColumn[] expressions = SelectColumn.from(selectables);
-        columnExpressionValidator.validateColumnExpressions(expressions, columnSpecs, source.getDefinition());
-
-        return request.getFormatViewsList().stream()
-                .map(uvr -> new UpdateViewRequest(
-                        AggregationAdapter.adapt(uvr.getColumnSpec()),
-                        translateNodeType(uvr.getNodeType())))
+    private static Collection<Selectable> updateViewsForNodeType(
+            @NotNull final Collection<UpdateViewRequest> views,
+            @NotNull final RollupTable.NodeType nodeType) {
+        return views.stream()
+                .filter(uvr -> uvr.nodeType == nodeType)
+                .map(uvr -> uvr.columnSpec)
                 .collect(Collectors.toList());
+    }
+
+    private static String[] formatViewsForNodeType(
+            @NotNull final Collection<UpdateViewRequest> views,
+            @NotNull final RollupTable.NodeType nodeType) {
+        return views.stream()
+                .filter(uvr -> uvr.nodeType == nodeType)
+                .map(uvr -> Strings.of(uvr.columnSpec))
+                .toArray(String[]::new);
+    }
+
+    /**
+     * Validate update views against the {@link RollupTableImpl#getUpdateViewInputDefinition definition} they are
+     * compiled against on the node they are recorded on.
+     */
+    private void validateUpdateViews(
+            @NotNull final Collection<Selectable> updateViews,
+            @NotNull final TableDefinition updateViewInputDefinition) {
+        if (updateViews.isEmpty()) {
+            return;
+        }
+        final String[] columnSpecs = updateViews.stream().map(Strings::of).toArray(String[]::new);
+        final SelectColumn[] expressions = SelectColumn.from(updateViews);
+        columnExpressionValidator.validateColumnExpressions(expressions, columnSpecs, updateViewInputDefinition);
+    }
+
+    /**
+     * Validate format views against the definition of the node they are recorded on. Each format view is validated as
+     * the formatting column that {@link SelectColumnFactory#getFormatExpression(String)} compiles.
+     */
+    private void validateFormatViews(
+            @NotNull final String[] formatViews,
+            @NotNull final TableDefinition nodeDefinition) {
+        if (formatViews.length == 0) {
+            return;
+        }
+        final SelectColumn[] expressions = new SelectColumn[formatViews.length];
+        final String[] originalExpressions = new String[formatViews.length];
+        for (int ii = 0; ii < formatViews.length; ++ii) {
+            final SelectColumnFactory.FormatExpression formatExpression =
+                    SelectColumnFactory.parseFormatExpression(formatViews[ii]);
+            expressions[ii] = formatExpression.toSelectColumn();
+            // Validators that re-parse the original expression, such as MethodNameColumnExpressionValidator, check
+            // the formula from the request; the ColorUtil.toLong wrapper of a style column is not part of it.
+            originalExpressions[ii] = formatExpression.columnName() + "=" + formatExpression.userFormula();
+        }
+        columnExpressionValidator.validateColumnExpressions(expressions, originalExpressions, nodeDefinition);
     }
 
     @Override

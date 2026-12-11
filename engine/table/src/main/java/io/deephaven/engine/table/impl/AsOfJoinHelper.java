@@ -24,6 +24,8 @@ import io.deephaven.engine.table.impl.by.typed.TypedHasherFactory;
 import io.deephaven.engine.table.impl.asofjoin.BucketedChunkedAjMergedListener;
 import io.deephaven.engine.table.DataIndex;
 import io.deephaven.engine.exceptions.MismatchedJoinKeyException;
+import io.deephaven.engine.liveness.LivenessManager;
+import io.deephaven.engine.liveness.LivenessScope;
 import io.deephaven.engine.table.impl.join.JoinListenerRecorder;
 import io.deephaven.engine.table.impl.asofjoin.ZeroKeyChunkedAjMergedListener;
 import io.deephaven.engine.table.impl.sort.LongSortKernel;
@@ -60,8 +62,16 @@ public class AsOfJoinHelper {
 
     static Table asOfJoin(JoinControl control, QueryTable leftTable, QueryTable rightTable, MatchPair[] columnsToMatch,
             MatchPair[] columnsToAdd, SortingOrder order, boolean disallowExactMatch) {
-        final QueryTable result = asOfJoinInternal(control, leftTable, rightTable, columnsToMatch, columnsToAdd, order,
-                disallowExactMatch);
+        final QueryTable result;
+        // Keeps the data indexes the join uses live, and strongly reachable, until its initialization is complete,
+        // since the join references only their tables, and an index that is collected releases its table
+        final LivenessScope dataIndexOwner = new LivenessScope(true);
+        try {
+            result = asOfJoinInternal(control, dataIndexOwner, leftTable, rightTable, columnsToMatch, columnsToAdd,
+                    order, disallowExactMatch);
+        } finally {
+            dataIndexOwner.release();
+        }
         leftTable.maybeCopyColumnDescriptions(result, rightTable, columnsToMatch, columnsToAdd);
         leftTable.copyAttributes(result, BaseTable.CopyAttributeOperation.Join);
         // with a static right table, a result row changes only when its left row does
@@ -76,8 +86,9 @@ public class AsOfJoinHelper {
         return result;
     }
 
-    private static QueryTable asOfJoinInternal(JoinControl control, QueryTable leftTable, QueryTable rightTable,
-            MatchPair[] columnsToMatch, MatchPair[] columnsToAdd, SortingOrder order, boolean disallowExactMatch) {
+    private static QueryTable asOfJoinInternal(JoinControl control, LivenessManager dataIndexOwner,
+            QueryTable leftTable, QueryTable rightTable, MatchPair[] columnsToMatch, MatchPair[] columnsToAdd,
+            SortingOrder order, boolean disallowExactMatch) {
         QueryTable.checkJoinInputsNotFailed(leftTable, rightTable);
         QueryTable.checkInitiateBinaryOperation(leftTable, rightTable);
 
@@ -162,16 +173,18 @@ public class AsOfJoinHelper {
 
         if (rightTable.isRefreshing()) {
             if (leftTable.isRefreshing()) {
-                return bothIncrementalAj(control, leftTable, rightTable, columnsToMatch, columnsToAdd, order,
+                return bothIncrementalAj(control, dataIndexOwner, leftTable, rightTable, columnsToMatch, columnsToAdd,
+                        order,
                         disallowExactMatch, stampPair, originalLeftSources, leftSources, originalRightSources,
                         rightSources, leftStampSource, originalRightStampSource, rightStampSource,
                         stampEqualsConsistent, rowRedirection);
             }
-            return rightTickingLeftStaticAj(control, leftTable, rightTable, columnsToMatch, columnsToAdd, order,
+            return rightTickingLeftStaticAj(control, dataIndexOwner, leftTable, rightTable, columnsToMatch,
+                    columnsToAdd, order,
                     disallowExactMatch, stampPair, originalLeftSources, leftSources, originalRightSources, rightSources,
                     leftStampSource, originalRightStampSource, rightStampSource, stampEqualsConsistent, rowRedirection);
         } else {
-            return rightStaticAj(control, leftTable, rightTable, columnsToMatch, columnsToAdd, order,
+            return rightStaticAj(control, dataIndexOwner, leftTable, rightTable, columnsToMatch, columnsToAdd, order,
                     disallowExactMatch, stampPair, originalLeftSources, leftSources, originalRightSources, rightSources,
                     leftStampSource, originalRightStampSource, rightStampSource, stampEqualsConsistent, rowRedirection);
         }
@@ -179,6 +192,7 @@ public class AsOfJoinHelper {
 
     @NotNull
     private static QueryTable rightStaticAj(JoinControl control,
+            LivenessManager dataIndexOwner,
             QueryTable leftTable,
             QueryTable rightTable,
             MatchPair[] columnsToMatch,
@@ -197,12 +211,12 @@ public class AsOfJoinHelper {
             WritableRowRedirection rowRedirection) {
 
         // region This block is mostly copied to other entry points
-        final DataIndex leftCandidateIndex = control.dataIndexToUse(leftTable, originalLeftSources);
+        final DataIndex leftCandidateIndex = control.dataIndexToUse(leftTable, originalLeftSources, dataIndexOwner);
         final ColumnSource<?>[] leftIndexKeySources =
                 dataIndexKeySources(leftCandidateIndex, originalLeftSources, leftSources);
         final DataIndex leftDataIndex = leftIndexKeySources == null ? null : leftCandidateIndex;
         final Table leftDataIndexTable = leftDataIndex == null ? null : leftDataIndex.table();
-        final DataIndex rightCandidateIndex = control.dataIndexToUse(rightTable, originalRightSources);
+        final DataIndex rightCandidateIndex = control.dataIndexToUse(rightTable, originalRightSources, dataIndexOwner);
         final ColumnSource<?>[] rightIndexKeySources =
                 dataIndexKeySources(rightCandidateIndex, originalRightSources, rightSources);
         final DataIndex rightDataIndex = rightIndexKeySources == null ? null : rightCandidateIndex;
@@ -550,6 +564,7 @@ public class AsOfJoinHelper {
     }
 
     private static QueryTable rightTickingLeftStaticAj(JoinControl control,
+            LivenessManager dataIndexOwner,
             QueryTable leftTable,
             QueryTable rightTable,
             MatchPair[] columnsToMatch,
@@ -579,12 +594,12 @@ public class AsOfJoinHelper {
         final ChunkSsaStamp chunkSsaStamp = ChunkSsaStamp.make(stampChunkType, stampEqualsConsistent, reverse);
 
         // region This block is mostly copied from rightStaticAj
-        final DataIndex leftCandidateIndex = control.dataIndexToUse(leftTable, originalLeftSources);
+        final DataIndex leftCandidateIndex = control.dataIndexToUse(leftTable, originalLeftSources, dataIndexOwner);
         final ColumnSource<?>[] leftIndexKeySources =
                 dataIndexKeySources(leftCandidateIndex, originalLeftSources, leftSources);
         final DataIndex leftDataIndex = leftIndexKeySources == null ? null : leftCandidateIndex;
         final Table leftDataIndexTable = leftDataIndex == null ? null : leftDataIndex.table();
-        final DataIndex rightCandidateIndex = control.dataIndexToUse(rightTable, originalRightSources);
+        final DataIndex rightCandidateIndex = control.dataIndexToUse(rightTable, originalRightSources, dataIndexOwner);
         final ColumnSource<?>[] rightIndexKeySources =
                 dataIndexKeySources(rightCandidateIndex, originalRightSources, rightSources);
         final DataIndex rightDataIndex = rightIndexKeySources == null ? null : rightCandidateIndex;
@@ -782,7 +797,7 @@ public class AsOfJoinHelper {
 
                                 chunkSsaStamp.processRemovals(leftValuesChunk, leftKeyChunk, rightValues.get(),
                                         rightKeyIndices.get(), priorRedirections.get(), rowRedirection, restampContext,
-                                        modifiedBuilder, disallowExactMatch);
+                                        disallowExactMatch);
                             }
                         }
                     }
@@ -955,7 +970,7 @@ public class AsOfJoinHelper {
                             // noinspection unchecked
                             chunkSsaStamp.processInsertion(leftValuesChunk, leftKeyChunk, rightStampChunk.get(),
                                     insertedIndices.get(), nextRightValue.get(), rowRedirection, restampContext,
-                                    modifiedBuilder, endsWithLastValue, disallowExactMatch);
+                                    endsWithLastValue, disallowExactMatch);
                         }
 
                         // and then finally we handle the case where the keys and stamps were not modified, but we must
@@ -997,6 +1012,7 @@ public class AsOfJoinHelper {
                     SafeCloseable.closeAll(sortContext, leftStampFillContext, rightStampFillContext, rightValues,
                             rightKeyIndices, rightKeysForLeft);
 
+                    restampContext.addRestampedRowsTo(modifiedBuilder);
                     downstream.modified = modifiedBuilder.build();
 
                     final boolean processedAdditionsOrRemovals = removedSlotCount > 0 || addedSlotCount > 0;
@@ -1023,6 +1039,7 @@ public class AsOfJoinHelper {
     }
 
     private static QueryTable bothIncrementalAj(JoinControl control,
+            LivenessManager dataIndexOwner,
             QueryTable leftTable,
             QueryTable rightTable,
             MatchPair[] columnsToMatch,
@@ -1051,12 +1068,12 @@ public class AsOfJoinHelper {
         final SsaSsaStamp ssaSsaStamp = SsaSsaStamp.make(stampChunkType, stampEqualsConsistent, reverse);
 
         // region This block is mostly copied from rightStaticAj
-        final DataIndex leftCandidateIndex = control.dataIndexToUse(leftTable, originalLeftSources);
+        final DataIndex leftCandidateIndex = control.dataIndexToUse(leftTable, originalLeftSources, dataIndexOwner);
         final ColumnSource<?>[] leftIndexKeySources =
                 dataIndexKeySources(leftCandidateIndex, originalLeftSources, leftSources);
         final DataIndex leftDataIndex = leftIndexKeySources == null ? null : leftCandidateIndex;
         final Table leftDataIndexTable = leftDataIndex == null ? null : leftDataIndex.table();
-        final DataIndex rightCandidateIndex = control.dataIndexToUse(rightTable, originalRightSources);
+        final DataIndex rightCandidateIndex = control.dataIndexToUse(rightTable, originalRightSources, dataIndexOwner);
         final ColumnSource<?>[] rightIndexKeySources =
                 dataIndexKeySources(rightCandidateIndex, originalRightSources, rightSources);
         final DataIndex rightDataIndex = rightIndexKeySources == null ? null : rightCandidateIndex;
@@ -1455,7 +1472,7 @@ public class AsOfJoinHelper {
                                         ssa.removeAndGetPrior(rightStampChunk, rightKeyIndices, priorRedirections);
                                         chunkSsaStamp.processRemovals(leftStampValues, leftStampKeys, rightStampChunk,
                                                 rightKeyIndices, priorRedirections, rowRedirection, restampContext,
-                                                modifiedBuilder, disallowExactMatch);
+                                                disallowExactMatch);
                                     }
                                 }
 
@@ -1516,7 +1533,7 @@ public class AsOfJoinHelper {
 
                                             chunkSsaStamp.processInsertion(leftStampValues, leftStampKeys, stampChunk,
                                                     insertedIndices, nextRightValue, rowRedirection, restampContext,
-                                                    modifiedBuilder, endsWithLastValue, disallowExactMatch);
+                                                    endsWithLastValue, disallowExactMatch);
                                         }
                                     }
                                 }
@@ -1547,6 +1564,7 @@ public class AsOfJoinHelper {
                                     }
                                 }
                             }
+                            restampContext.addRestampedRowsTo(modifiedBuilder);
                         }
 
                         if (stampModified || upstream.added().isNonempty() || upstream.removed().isNonempty()) {

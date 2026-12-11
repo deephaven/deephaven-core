@@ -193,7 +193,7 @@ def update_performance_ancestors_log() -> Table:
 
 def barrage_subscription_performance_log() -> Table:
     """Returns a table with Deephaven Barrage subscription performance data. Barrage is Deephaven's IPC table
-    transport; these statistics are recorded for ticking subscriptions.
+    transport; these statistics are recorded for subscriptions to static or ticking tables.
 
     Each row summarizes one statistic for one subscription over one flush cycle. The percentile columns hold raw
     values in the unit named by StatType: durations are nanoseconds and payload sizes are bytes.
@@ -218,7 +218,8 @@ def barrage_snapshot_performance_log() -> Table:
     """Returns a table with Deephaven Barrage snapshot performance data. Barrage is Deephaven's IPC table
     transport; these statistics are recorded for one-off requests such as an Arrow Flight `DoGet`.
 
-    Each row describes one request. Durations are nanoseconds and payload sizes are bytes.
+    Each row describes one request for a refreshing table, or one chunk of a static table's snapshot.
+    Durations are nanoseconds and payload sizes are bytes.
 
     Returns:
         a Table
@@ -393,10 +394,10 @@ def ancestor_svg(
     to help understand the structure of a query.
 
     Args:
-        ids (Union[list[int], int]): the Performance entry identifier or identifiers (EntryId) to generate the graph for
+        ids (list[int] | int): the Performance entry identifier or identifiers (EntryId) to generate the graph for
         update_perf_log (Table): the UpdatePerformanceLog Table
         ancestors_log (Table): the UpdatePerformanceAncestorsLog Table
-        filename (Optional[str]): the name of the output SVG file or None to not write the file, default is None
+        filename (str | None): the name of the output SVG file or None to not write the file, default is None
 
     Returns
         the contents of an SVG image
@@ -426,7 +427,7 @@ def ancestor_image(
     Note that the deephaven-plugin-ui package must be installed to use this function.
 
     Args:
-        ids (Union[list[int], int]): the Performance entry identifier or identifiers (EntryId) to generate the graph for
+        ids (list[int] | int): the Performance entry identifier or identifiers (EntryId) to generate the graph for
         update_perf_log (Table): the UpdatePerformanceLog Table
         ancestors_log (Table): the UpdatePerformanceAncestorsLog Table
 
@@ -460,7 +461,7 @@ def ancestor_dot(
     """Returns a graphviz DOT representing Deephaven update performance ancestor data.
 
     Args:
-        ids (Union[list[int], int]): the Performance entry identifier or identifiers (EntryId) to generate the graph for
+        ids (list[int] | int): the Performance entry identifier or identifiers (EntryId) to generate the graph for
         update_perf_log (Table): the UpdatePerformanceLog Table
         ancestors_log (Table): the UpdatePerformanceAncestorsLog Table
 

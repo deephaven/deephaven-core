@@ -9,12 +9,12 @@ The `read` method reads a single Parquet file, metadata file, or directory with 
 ```python syntax
 read(
     path: str,
-    col_instructions: Optional[list[ColumnInstruction]] = None,
+    col_instructions: list[ColumnInstruction] | None = None,
     is_legacy_parquet: bool = False,
     is_refreshing: bool = False,
-    file_layout: Optional[ParquetFileLayout] = None,
-    table_definition: Union[Dict[str, DType], List[Column], None] = None,
-    special_instructions: Optional[s3.S3Instructions] = None
+    file_layout: ParquetFileLayout | None = None,
+    table_definition: TableDefinitionLike | None = None,
+    special_instructions: s3.S3Instructions | None = None
 ) -> Table
 ```
 
@@ -26,7 +26,7 @@ read(
 The Parquet file, metadata file, or directory to read, as a local path or URI (such as `s3://...`).
 
 </Param>
-<Param name="col_instructions" type="list[ColumnInstruction]" optional>
+<Param name="col_instructions" type="list[ColumnInstruction] | None" optional>
 
 One or more optional [`ColumnInstruction`](./ColumnInstruction.md) objects that provide instructions for how to read particular columns in the file. Set `unsigned_long_target` on a `ColumnInstruction` to choose the Deephaven type for an unsigned 64-bit integer (`UINT_64`) column.
 
@@ -41,17 +41,17 @@ Whether or not the Parquet data is legacy.
 Whether or not the Parquet data represents a refreshing source.
 
 </Param>
-<Param name="file_layout" type="Optional[ParquetFileLayout]" optional>
+<Param name="file_layout" type="ParquetFileLayout | None" optional>
 
 The Parquet file layout. The default is `None`, which infers the layout.
 
 </Param>
-<Param name="table_definition" type="Union[Dict[str, DType], List[Column], None]" optional>
+<Param name="table_definition" type="TableDefinitionLike | None" optional>
 
-The table definition. The default is `None`, which infers the table definition from the Parquet file(s).
+The table definition, as a [`TableDefinitionLike`](../../table-operations/create/TableDefinitionLike.md). The default is `None`, which infers the table definition from the Parquet file(s).
 
 </Param>
-<Param name="special_instructions" type="Optional[s3.S3Instructions]" optional>
+<Param name="special_instructions" type="s3.S3Instructions | None" optional>
 
 Special instructions for reading Parquet files. Mostly used when reading from nonlocal filesystems, such as AWS S3 buckets. Default is `None`.
 
@@ -110,7 +110,7 @@ source = read("/data/output_GZIP.parquet")
 - `_metadata`: File containing (1) complete relative pathnames to individual data files, and (2) column statistics, such as min, max, etc., for the individual data files.
 
 > [!WARNING]
-> For a directory of Parquet files, all sub-directories are also searched. Only files with a `.parquet` extension or `_common_metadata` and `_metadata` files should be located in these directories. All files ending with `.parquet` need the same schema.
+> For a directory of Parquet files, all subdirectories are also searched. Files whose names do not end in `.parquet` are ignored, except for the `_metadata` and `_common_metadata` files described above. All files ending with `.parquet` need the same schema.
 
 > [!NOTE]
 > The following examples use data in [Deephaven's example repository](https://github.com/deephaven/examples). Follow the instructions in [`Launch Deephaven from pre-built images`](../../../getting-started/docker-install.md) to download and manage the example data.
@@ -193,19 +193,21 @@ shutil.copyfile("/data/grades/part1.parquet", "/data/grades/part3.parquet")
 
 ### Read from a nonlocal filesystem
 
-Deephaven currently supports reading Parquet files from your local filesystem and [S3 storage](https://aws.amazon.com/s3/). The following code block uses special instructions to read a public Parquet dataset from an S3 bucket.
+Deephaven currently supports reading Parquet files from your local filesystem and [S3 storage](https://aws.amazon.com/s3/). The following code block uses special instructions to read a Parquet file from an S3-compatible bucket.
 
-```python docker-config=rustfs order=drivestats
+```python docker-config=rustfs order=grades_s3
 from deephaven import parquet
 from deephaven.experimental import s3
 from datetime import timedelta
 
-drivestats = parquet.read(
-    "s3://drivestats-parquet/drivestats/year=2023/month=02/2023-02-1.parquet",
+grades_s3 = parquet.read(
+    "s3://example-bucket/grades/grades.parquet",
     special_instructions=s3.S3Instructions(
-        region_name="us-west-004",
-        credentials=s3.Credentials.anonymous(),
-        endpoint_override="https://s3.us-west-004.backblazeb2.com",
+        region_name="us-east-1",
+        credentials=s3.Credentials.basic(
+            access_key_id="example_username", secret_access_key="example_password"
+        ),
+        endpoint_override="http://rustfs.example.com:9000",
         read_ahead_count=8,
         fragment_size=65536,
         read_timeout=timedelta(seconds=10),
@@ -236,5 +238,6 @@ Additionally, the `S3.maxFragmentSize` [configuration property](../../../how-to-
 - [Export Parquet files](../../../how-to-guides/data-import-export/parquet-export.md)
 - [`write_table`](./writeTable.md)
 - [Docker bind mounts](../../../conceptual/docker-data-volumes.md)
+- [`TableDefinitionLike`](../../table-operations/create/TableDefinitionLike.md)
 - [Javadoc](https://docs.deephaven.io/core/javadoc/io/deephaven/parquet/table/ParquetTools.html#readTable(java.lang.String))
 - [Pydoc](https://docs.deephaven.io/core/pydoc/code/deephaven.parquet.html#deephaven.parquet.read)

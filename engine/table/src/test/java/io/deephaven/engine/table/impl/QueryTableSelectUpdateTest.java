@@ -2147,6 +2147,54 @@ public class QueryTableSelectUpdateTest {
         System.out.println(msg);
     }
 
+    @Test
+    public void testQuotedTimeLiteralsInsideStringLiteral() {
+        final Table result = emptyTable(1).update(
+                "Apostrophe = `it's`",
+                "Duration = `wait 'PT1s' please`",
+                "Date = `on '2024-01-02' ok`");
+        assertTableEquals(newTable(
+                stringCol("Apostrophe", "it's"),
+                stringCol("Duration", "wait 'PT1s' please"),
+                stringCol("Date", "on '2024-01-02' ok")), result);
+    }
+
+    @Test
+    public void testNonTimeQuotesInsideStringLiteral() {
+        final Table result = emptyTable(1).update("R = `it's Bob's`");
+        assertTableEquals(newTable(stringCol("R", "it's Bob's")), result);
+    }
+
+    @Test
+    public void testEscapedCharLiterals() {
+        final Table result = emptyTable(1).update(
+                "N = '\\n'", "T = '\\t'", "B = '\\\\'", "Q = '\\''", "D = '\\\"'", "U = '\\u0041'");
+        assertTableEquals(newTable(
+                charCol("N", '\n'), charCol("T", '\t'), charCol("B", '\\'), charCol("Q", '\''),
+                charCol("D", '"'), charCol("U", 'A')), result);
+    }
+
+    @Test
+    public void testEscapedQuoteCharLiteralThenTimeLiteral() {
+        final Table result = emptyTable(1).update("R = '\\'' == '\\'' && 'PT1s' == 'PT1s'");
+        assertTableEquals(newTable(booleanCol("R", true)), result);
+    }
+
+    @Test
+    public void testQuotesInsideCommentsBeforeTimeLiteral() {
+        final Table result = emptyTable(1).update(
+                "D = /* \" */ 'PT1s' == 'PT1s'",
+                "B = /* ` */ 'PT1s' == 'PT1s'",
+                "A = /* it's */ 'PT1s' == 'PT1s'");
+        assertTableEquals(newTable(booleanCol("D", true), booleanCol("B", true), booleanCol("A", true)), result);
+    }
+
+    @Test
+    public void testLineCommentToEndOfFormula() {
+        final Table result = emptyTable(1).update("X = 1 // Bob's 'x'", "Y = 'PT1s' == 'PT1s' // it's 'x'");
+        assertTableEquals(newTable(intCol("X", 1), booleanCol("Y", true)), result);
+    }
+
     private static void waitForNextSample(final long sampleTime) throws InterruptedException {
         final int minDuration = RuntimeMemory.getInstance().getCacheIntervalMillis() + 1;
         final long now = System.currentTimeMillis();

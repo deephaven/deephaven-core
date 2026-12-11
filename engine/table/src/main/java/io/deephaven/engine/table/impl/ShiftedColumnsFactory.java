@@ -140,7 +140,7 @@ public class ShiftedColumnsFactory extends VoidVisitorAdapter<ShiftedColumnsFact
      * @return result table of expected where operation
      */
     public static Table where(
-            @NotNull Table source,
+            @NotNull QueryTable source,
             @NotNull List<WhereFilter> filters) {
         String nuggetName = "shiftedWhere(" +
                 filters.stream().map(Object::toString).collect(Collectors.joining(", ")) +
@@ -154,9 +154,25 @@ public class ShiftedColumnsFactory extends VoidVisitorAdapter<ShiftedColumnsFact
                     .map(ShiftedColumnDefinition::getResultColumnName)
                     .toArray(String[]::new);
 
-            return ShiftedColumnOperation
-                    .addShiftedColumns(source, shifted)
-                    .where(TransformToFinalFormula.of(aggFilter))
+            final QueryTable withShifts = (QueryTable) ShiftedColumnOperation.addShiftedColumns(source, shifted);
+            final WhereFilter finalFilter = TransformToFinalFormula.of(aggFilter);
+            if (source.isRefreshing()) {
+                // withShifts has the source's rows, so i, ii, k and column arrays left in the rewritten filter are as
+                // safe as on the source; shifted columns modify rows but never move them
+                finalFilter.init(withShifts.getDefinition());
+                finalFilter.validateSafeForRefresh(source);
+                // give withShifts the attributes update gives its shifted intermediate; a positive offset reads a
+                // later row, so an append modifies it
+                if (source.isAppendOnly() && shifted.stream().noneMatch(s -> s.getShiftAmount() > 0)) {
+                    withShifts.setAttribute(Table.APPEND_ONLY_TABLE_ATTRIBUTE, true);
+                }
+                if (source.isBlink()) {
+                    withShifts.setAttribute(Table.BLINK_TABLE_ATTRIBUTE, true);
+                }
+            }
+
+            return withShifts
+                    .whereSkippingRefreshValidation(finalFilter)
                     .dropColumns(columnsToDrop);
         });
     }
@@ -255,7 +271,8 @@ public class ShiftedColumnsFactory extends VoidVisitorAdapter<ShiftedColumnsFact
 
         sourceCol = sourceCol.substring(0, sourceCol.length() - 1);
 
-        long rightValue = Long.parseLong(((IntegerLiteralExpr) (binaryExpr.getRight())).getValue());
+        final long rightValue =
+                QueryLanguageParser.parseIntegerLiteral(((IntegerLiteralExpr) (binaryExpr.getRight())).getValue());
         Long shift = binaryExpr.getOperator() == BinaryExpr.Operator.MINUS ? -rightValue : rightValue;
 
         return new ShiftedColumnDefinition(sourceCol, shift);
