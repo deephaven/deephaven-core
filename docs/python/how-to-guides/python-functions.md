@@ -207,7 +207,7 @@ source = empty_table(10).update(
 )
 ```
 
-A Boolean or String [null value](./null-inf-nan.md) arrives as `None` with a Python hint, such as `bool | None`, `str | None`, `Sequence[bool]` or `Sequence[str]`. It also arrives as `None` with `object`, a plain `np.ndarray`, or no hint. A NumPy `bool` or `str` array has no way to hold a null, so these hints raise an error on a Boolean or String null:
+A Boolean or String [null value](./null-inf-nan.md) arrives as `None` with a Python hint. For a single value, use `bool | None` or `str | None`. For a grouped column, such as a column after [`group_by`](../reference/table-operations/group-and-aggregate/groupBy.md), use `Sequence[bool]`, `Sequence[str]`, `object`, a plain `np.ndarray`, or no hint. These hints don't work for a Java `Boolean[]` or `String[]` array, such as `Label.toArray()`. Pass the grouped column itself. A NumPy `bool` or `str` array has no way to hold a null, so these hints raise an error on a Boolean or String null:
 
 - `npt.NDArray[np.bool_]` and `np.ndarray[np.bool_]`.
 - `npt.NDArray[np.str_]` and `np.ndarray[np.str_]`.
