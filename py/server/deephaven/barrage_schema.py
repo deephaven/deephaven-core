@@ -26,8 +26,9 @@ the column, so the call sets the wire type and removes any encoding, while ``put
 An encoding is chosen for a wire type, so a new wire type starts unencoded.
 
 An attached schema is followed exactly: the server's encoding auto-detection is off for the whole table, so a column
-the schema leaves unencoded is sent unencoded. The schema must hold one field per table column, in any order; the
-server sends the fields in table order and rejects any other schema at export. Pass the built schema to
+the schema leaves unencoded is sent unencoded. The schema lists the columns the server sends, in the order sent: a
+table column the schema leaves out is not sent, and ``remove_column`` leaves a column out. Each field must name a
+different table column; the server rejects any other schema at export. Pass the built schema to
 ``check_compatibility`` to check the schema against the table the schema is for and get every problem at once.
 
 ``column_encoding`` and ``wire_field`` read a column back from any schema, and ``export_schema`` returns the schema an
@@ -462,9 +463,9 @@ def check_compatibility(
     schema: jpy.JType | pa.Schema, table: Table | TableDefinition
 ) -> None:
     """Checks a schema as the ``BARRAGE_SCHEMA_ATTRIBUTE`` of a table, and reports every problem at once: the schema
-    must hold one field per table column, in any order; the server must be able to write each column's type as the
-    column's wire type; and each encoding must apply to the column, so no array, vector, or map column may be dictionary
-    encoded.
+    fields must each name a different table column, and a column the schema leaves out is not sent; the server must be
+    able to write each column's type as the column's wire type; and each encoding must apply to the column, so no
+    array, vector, or map column may be dictionary encoded.
 
     Args:
         schema (jpy.JType | pa.Schema): the schema, such as the result of ``BarrageSchemaBuilder.build``

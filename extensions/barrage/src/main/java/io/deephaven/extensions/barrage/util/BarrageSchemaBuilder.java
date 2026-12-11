@@ -69,13 +69,14 @@ import java.util.stream.Collectors;
  * can be attached to another. On every builder, a {@code putColumn} for a new name adds the column at the end.
  *
  * <h2>What the attribute changes</h2> An attached attribute is followed exactly: the server's encoding auto-detection
- * is off for the whole table, so a column the attribute leaves unencoded is sent unencoded. The attribute must hold one
- * field per table column, in any order; the server sends the fields in table order and rejects any other attribute at
- * export. Pass the built schema to {@link BarrageUtil#schemaCheckCompatibility(Schema, Table)} to check the schema
- * against the table the schema is for, and get every problem at once instead of a failed export.
- * {@link BarrageUtil#schemaColumnEncoding(Schema, String)} and {@link BarrageUtil#schemaWireField(Schema, String)} read
- * a column back from any schema, including the one {@link BarrageUtil#schemaFromTable(Table)} reports for a table
- * without an attribute.
+ * is off for the whole table, so a column the attribute leaves unencoded is sent unencoded. The attribute lists the
+ * columns the server sends, in the order sent: a table column the attribute leaves out is not sent, which drops a
+ * column no client can read, and {@link #removeColumn(String)} leaves a column out. Each field must name a different
+ * table column; the server rejects any other attribute at export. Pass the built schema to
+ * {@link BarrageUtil#schemaCheckCompatibility(Schema, Table)} to check the schema against the table the schema is for,
+ * and get every problem at once instead of a failed export. {@link BarrageUtil#schemaColumnEncoding(Schema, String)}
+ * and {@link BarrageUtil#schemaWireField(Schema, String)} read a column back from any schema, including the one
+ * {@link BarrageUtil#schemaFromTable(Table)} reports for a table without an attribute.
  *
  * <h2>Supported encodings</h2> Run-end encoding applies to every wire type, including a list, a union, and a map.
  * Dictionary encoding applies to scalar wire types only: not to a list, a union, or a map, and not to an array,
@@ -86,7 +87,10 @@ import java.util.stream.Collectors;
  * <h2>Metadata</h2> {@link #build()} adds only the metadata that changes what the server writes: {@code deephaven:type}
  * on a union branch, map key, or map value whose Java class differs from the Arrow type's default. The export adds the
  * remaining {@code deephaven:} metadata (descriptions, sortability, the column's Java type) from the table. A field
- * passed to {@link #putField(Field)} keeps the metadata the caller gave the field.
+ * passed to {@link #putField(Field)} keeps the metadata the caller gave the field, but the export replaces a
+ * {@code deephaven:} key it generates, such as {@code deephaven:description}, with the value from the table; set those
+ * through the table's attributes instead. {@code deephaven:type}, {@code deephaven:componentType}, and keys outside the
+ * {@code deephaven:} prefix reach the client as given.
  */
 public final class BarrageSchemaBuilder {
 
@@ -185,8 +189,9 @@ public final class BarrageSchemaBuilder {
      * Dictionary ids in {@code schema} are not kept: {@link #build()} numbers every dictionary from 0. The schema's own
      * metadata is not kept either, since the export builds schema metadata from the table's attributes. Field metadata
      * is kept, except the {@code deephaven:} keys a server generates at export (descriptions, sortability, and so on),
-     * which a schema received from a server carries: kept, those keys would override the values the export generates
-     * from the table. {@code deephaven:type} and {@code deephaven:componentType} are kept.
+     * which a schema received from a server carries and which describe the table the schema came from. The export
+     * imports an attached attribute the same way, so those keys always come from the exported table.
+     * {@code deephaven:type} and {@code deephaven:componentType} are kept.
      *
      * @param schema the schema
      * @return the builder
@@ -383,7 +388,7 @@ public final class BarrageSchemaBuilder {
                 schema.getFields().stream().map(Field::getName).collect(Collectors.toList()),
                 definition.getColumnNames());
         if (mismatch != null) {
-            problems.add("the schema must hold one field per table column: " + mismatch);
+            problems.add("each field must name a different table column: " + mismatch);
         }
         final Set<String> seen = new HashSet<>();
         for (final Field field : schema.getFields()) {

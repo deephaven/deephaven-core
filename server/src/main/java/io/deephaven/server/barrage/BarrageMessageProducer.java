@@ -45,6 +45,7 @@ import io.deephaven.extensions.barrage.chunk.SharedWriterDictionary;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import io.deephaven.extensions.barrage.util.BarrageUtil;
+import io.deephaven.extensions.barrage.util.SchemaColumnMap;
 import io.deephaven.extensions.barrage.util.GrpcUtil;
 import io.deephaven.extensions.barrage.util.BarrageMessageReader;
 import io.deephaven.internal.log.LoggerFactory;
@@ -62,7 +63,6 @@ import org.apache.arrow.flatbuf.Schema;
 import org.apache.arrow.vector.types.pojo.ArrowType;
 import org.apache.arrow.vector.types.pojo.DictionaryEncoding;
 import org.apache.arrow.vector.types.pojo.Field;
-import org.apache.commons.lang3.mutable.MutableInt;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.HdrHistogram.Histogram;
@@ -324,6 +324,8 @@ public class BarrageMessageProducer extends LivenessArtifact
     private final ChunkSource.WithPrev<Values>[] chunkSources;
     /** the chunk writer per source column */
     private final ChunkWriter<Chunk<Values>>[] chunkWriters;
+    /** pairs the columns subscribers see, in schema order, with the parent's columns */
+    private final SchemaColumnMap columnMap;
     /** the Arrow SDK schema used to initialize chunkWriters; sent to each new subscriber as-is */
     private final org.apache.arrow.vector.types.pojo.Schema chunkWriterSchema;
     /** effective maximum batch size; Short.MAX_VALUE when any column uses Int16 REE, otherwise DEFAULT_BATCH_SIZE */
@@ -470,8 +472,13 @@ public class BarrageMessageProducer extends LivenessArtifact
                     .append(updateIntervalMs).endl();
         }
 
-        final ColumnSource<?>[] sources =
-                parent.getColumnSources().toArray(ColumnSource.ZERO_LENGTH_COLUMN_SOURCE_ARRAY);
+        // Compute the schema once; store the SDK form for schema-message generation and REE detection,
+        // then derive the flatbuf form for chunk-writer initialization. Honour BARRAGE_SCHEMA_ATTRIBUTE
+        // when present so that subscription chunk writers agree with snapshot chunk writers.
+        chunkWriterSchema = BarrageUtil.schemaFromTable(parent);
+        // subscribers count columns in schema order, which an attribute may change from table order
+        columnMap = SchemaColumnMap.of(parent.getDefinition(), chunkWriterSchema);
+        final ColumnSource<?>[] sources = columnMap.columnSources(parent);
         // noinspection unchecked
         chunkSources = new ChunkSource.WithPrev[sources.length];
         columnBytes = new int[sources.length];
@@ -482,10 +489,6 @@ public class BarrageMessageProducer extends LivenessArtifact
         // noinspection unchecked
         chunkWriters = (ChunkWriter<Chunk<Values>>[]) new ChunkWriter[sources.length];
 
-        // Compute the schema once; store the SDK form for schema-message generation and REE detection,
-        // then derive the flatbuf form for chunk-writer initialization. Honour BARRAGE_SCHEMA_ATTRIBUTE
-        // when present so that subscription chunk writers agree with snapshot chunk writers.
-        chunkWriterSchema = BarrageUtil.schemaFromTable(parent);
         maxBatchSize = chunkWriterSchema.getFields().stream().anyMatch(BarrageUtil::isReeInt16Field)
                 ? Short.MAX_VALUE
                 : BarrageMessageWriterImpl.DEFAULT_BATCH_SIZE;
@@ -493,14 +496,12 @@ public class BarrageMessageProducer extends LivenessArtifact
         final Schema schema = SchemaHelper.flatbufSchema(
                 BarrageUtil.schemaBytes(chunkWriterSchema::getSchema).asReadOnlyByteBuffer());
 
-        final MutableInt mi = new MutableInt();
-        parent.getColumnSourceMap().forEach((columnName, columnSource) -> {
-            int ii = mi.getAndIncrement();
+        for (int ii = 0; ii < sources.length; ++ii) {
             chunkWriters[ii] = DefaultChunkWriterFactory.INSTANCE.newWriter(BarrageTypeInfo.make(
-                    ReinterpretUtils.maybeConvertToPrimitiveDataType(columnSource.getType()),
-                    columnSource.getComponentType(),
+                    ReinterpretUtils.maybeConvertToPrimitiveDataType(sources[ii].getType()),
+                    sources[ii].getComponentType(),
                     schema.fields(ii)));
-        });
+        }
 
         for (int ci = 0; ci < sources.length; ++ci) {
             // avoid silly reinterpretations during ser/deser by using primitive types when possible
@@ -1173,7 +1174,7 @@ public class BarrageMessageProducer extends LivenessArtifact
         } else if (upstream.modifiedColumnSet() == ModifiedColumnSet.ALL) {
             modifiedColumns = (BitSet) activeColumns.clone();
         } else {
-            modifiedColumns = upstream.modifiedColumnSet().extractAsBitSet();
+            modifiedColumns = columnMap.toSchemaColumns(upstream.modifiedColumnSet().extractAsBitSet());
             modifiedColumns.and(activeColumns);
         }
 
@@ -3112,8 +3113,9 @@ public class BarrageMessageProducer extends LivenessArtifact
 
         final SnapshotControl snapshotControl = new SnapshotControl(snapshotSubscriptions);
         final BarrageMessage msg = ConstructSnapshot.constructBackplaneSnapshotInPositionSpace(
-                this, parent, columnsToSnapshot, positionsToSnapshot, reversePositionsToSnapshot,
-                snapshotControl);
+                this, parent, columnMap.toTableColumns(columnsToSnapshot), positionsToSnapshot,
+                reversePositionsToSnapshot, snapshotControl);
+        columnMap.toSchemaOrder(msg);
 
         if (onGetSnapshot != null && !onGetSnapshotIsPreSnap) {
             onGetSnapshot.run();

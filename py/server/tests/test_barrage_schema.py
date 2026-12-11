@@ -114,12 +114,32 @@ class BarrageSchemaTestCase(BaseTestCase):
         self.assertEqual(["Block", "Value"], builder.column_names)
         self.assertNotIn("Sym", builder)
         self.assertEqual(["Block", "Value"], builder.build_pyarrow().names)
-        with self.assertRaises(DHError):
-            check_compatibility(builder.build(), self.source)
+        # a column the schema leaves out is not sent
+        check_compatibility(builder.build(), self.source)
         check_compatibility(builder.build(), self.source.drop_columns("Sym"))
+        self.assertEqual(["Block", "Value"], self._export(builder.build()).schema.names)
         with self.assertRaises(DHError) as cm:
             builder.remove_column("Sym")
         self.assertIn("No column Sym", str(cm.exception))
+
+    def test_export_follows_schema_order(self):
+        schema = (
+            BarrageSchemaBuilder()
+            .put_column("Block", pa.int64())
+            .put_column("Sym", pa.string())
+            .put_encoding("Sym", ColumnEncoding(dictionary=DictWidth.INT16))
+            .build()
+        )
+        check_compatibility(schema, self.source)
+        exported = self._export(schema)
+        self.assertEqual(["Block", "Sym"], exported.schema.names)
+        self.assertEqual(pa.int64(), exported.schema.field("Block").type)
+        self.assertTrue(pa.types.is_dictionary(exported.schema.field("Sym").type))
+        plain = dharrow.to_arrow(self.source.view(["Block", "Sym"]))
+        for name in ["Block", "Sym"]:
+            self.assertEqual(
+                plain.column(name).to_pylist(), exported.column(name).to_pylist(), name
+            )
 
     def test_contains(self):
         builder = BarrageSchemaBuilder(self.source)

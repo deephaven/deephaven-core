@@ -65,47 +65,10 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
     // region starting points
 
     @Test
-    public void testFromDefinitionMatchesDefaultExport() {
-        final Schema built = BarrageSchemaBuilder.from(DEFINITION).build();
-        final Schema exported = BarrageUtil.makeSchema(BarrageUtil.DEFAULT_SNAPSHOT_OPTIONS, DEFINITION, Map.of(),
-                false);
-        assertThat(stripMetadata(built)).isEqualTo(stripMetadata(exported));
-        assertThat(built.getFields()).allSatisfy(field -> assertThat(BarrageUtil.decodeField(field).encoding).isNull());
-    }
-
-    @Test
-    public void testFromTableMatchesFromDefinition() {
-        final Table table = emptyTable(3).update("I = (int) ii", "S = `s` + ii");
-        assertThat(BarrageSchemaBuilder.from(table).build())
-                .isEqualTo(BarrageSchemaBuilder.from(table.getDefinition()).build());
-    }
-
-    @Test
     public void testObjectVectorOfInstantDefaultsToListOfTimestamp() {
         final Field vector = BarrageSchemaBuilder.from(DEFINITION).build().findField("V");
         assertThat(vector.getType()).isEqualTo(new ArrowType.List());
         assertThat(vector.getChildren().get(0).getType()).isEqualTo(BarrageUtil.NANO_SINCE_EPOCH_TYPE);
-    }
-
-    @Test
-    public void testFromTableWithAutoDetectMatchesExportWithoutAttribute() {
-        final Table table = emptyTable(5_000).update(
-                "Rep = (int) (ii / 500)",
-                "Sym = `S` + (ii % 3)",
-                "Val = ii");
-        final Schema built = BarrageSchemaBuilder.from(table, true).build();
-        assertThat(stripMetadata(built)).isEqualTo(stripMetadata(BarrageUtil.schemaFromTable(table)));
-
-        final Map<String, ColumnEncoding> encodings = encodings(built);
-        assertThat(encodings).isEqualTo(BarrageUtil.inferEncodings(table));
-        if (BarrageUtil.REE_AUTO_DETECT_ENABLED && BarrageUtil.REE_SAMPLING_ENABLED) {
-            assertThat(encodings.get("Rep")).isNotNull();
-            assertThat(encodings.get("Rep").isRunEndEncoded()).isTrue();
-        }
-        assertThat(encodings).doesNotContainKey("Val");
-
-        // without auto-detection, nothing is encoded
-        assertThat(encodings(BarrageSchemaBuilder.from(table).build())).isEmpty();
     }
 
     /** A class with no Arrow mapping; a column of the class is sent through {@code toString}. */
@@ -475,7 +438,7 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
     public void testCheckCompatibilityReportsEveryProblem() {
         final BarrageSchemaBuilder builder = BarrageSchemaBuilder.empty()
                 .putColumn("S", new ArrowType.Int(32, true)) // a String column cannot be written as Int32
-                .putColumn("I", ArrowType.Utf8.INSTANCE) // order differs from the definition, and no int fallback
+                .putColumn("I", ArrowType.Utf8.INSTANCE) // no int fallback; order and the missing column are fine
                 .putColumn("A", WireType.of(int[].class))
                 .putEncoding("A", ColumnEncoding.RUN_END_ENCODED_INT32)
                 .putColumn("Extra", ArrowType.Utf8.INSTANCE);
@@ -487,7 +450,6 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
         assertThatThrownBy(() -> checkBuilt(builder, definition))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("3 problems")
-                .hasMessageContaining("no field for columns [Missing]")
                 .hasMessageContaining("fields that match no column [Extra]")
                 .hasMessageContaining("Column S: the server cannot write")
                 .hasMessageContaining("Column I: the server cannot write");

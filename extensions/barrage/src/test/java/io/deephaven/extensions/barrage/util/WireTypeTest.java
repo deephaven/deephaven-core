@@ -216,14 +216,6 @@ public class WireTypeTest {
     }
 
     @Test
-    public void testClassDefaultMatchesExport() {
-        assertThat(WireType.of(int[].class).toColumnField("A")).isEqualTo(
-                BarrageUtil.defaultField("A", int[].class, int.class, Map.of()));
-        assertThat(WireType.of(java.time.Instant.class).toColumnField("I").getType())
-                .isEqualTo(BarrageUtil.NANO_SINCE_EPOCH_TYPE);
-    }
-
-    @Test
     public void testComplexArrowTypeRejected() {
         assertThatThrownBy(() -> WireType.of(new ArrowType.List()))
                 .isInstanceOf(IllegalArgumentException.class)

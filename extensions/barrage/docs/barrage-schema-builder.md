@@ -171,8 +171,9 @@ takes a built schema rather than a builder, so a schema from anywhere (the build
 same way. The implementation sits in `BarrageSchemaBuilder`, beside the encoding and writer rules the check applies,
 and decodes each field separately, so a repeated or malformed field is one problem among the others. The checks:
 
-- One field per table column, in any order, with the same wording the export uses
-  (`BarrageUtil.describeCoverageMismatch`).
+- Each field names a different table column, with the same wording the export uses
+  (`BarrageUtil.describeCoverageMismatch`). A table column with no field is not a problem: the export does not send
+  the column.
 - A writer exists for each column's pair of Java type and wire type. The check builds the writer through
   `DefaultChunkWriterFactory`, the code the export runs, so a field the writer rejects (an interval unit a `Duration`
   cannot fill, for example) fails the check rather than the export. A class the factory does not know, sent as `Utf8`
@@ -190,11 +191,12 @@ A new name on a builder seeded from a table is accepted by `putColumn` and `buil
 ### Metadata
 
 `build()` emits only metadata that changes behavior: `deephaven:type` on union branches and map children whose class
-differs from the Arrow default, and whatever a caller puts on a `putField` field. The export merges an attribute
-field's metadata over the metadata the export generates (descriptions, sortability, `deephaven:type` on the
-column), and the attribute's metadata wins. A schema that carried generated metadata would freeze those values into
-the attribute, so `from(Schema)` strips the generated `deephaven:` keys from a schema read from a subscription, and
-keeps only `deephaven:type` and `deephaven:componentType`.
+differs from the Arrow default, and whatever a caller puts on a `putField` field. A schema that carried generated
+metadata would freeze those values into the attribute, so `from(Schema)` strips the generated `deephaven:` keys from
+a schema read from a subscription, and keeps only `deephaven:type` and `deephaven:componentType`. The export imports
+the attached attribute through `from(Schema)` too, then merges the remaining field metadata over the metadata the
+export generates from the table: the attribute's `deephaven:type`, `deephaven:componentType`, and keys outside the
+`deephaven:` prefix win, and the table supplies every other `deephaven:` key.
 
 ### Python
 
@@ -239,17 +241,33 @@ exported = table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})
 The builder relies on the export following an attribute exactly, so the work also fixed the places where the export
 did not.
 
-- **An attribute that does not fit the table fails the export.** Every table export checks that the attribute holds
-  one field per table column, in any order, before building any writer. A mismatch fails with an
-  `IllegalStateException` naming the columns that differ. The server's error transformer hides a plain exception from
+- **An attribute that does not fit the table fails the export.** Every table export checks that each field of the
+  attribute names a different table column before building any writer. A field that names no column, or the same
+  column as another field, fails the export with an `IllegalStateException` naming the fields that differ. The server's error transformer hides a plain exception from
   a remote client, which sees only "Details Logged w/ID", while the server log holds the message; the attribute is a
   niche feature, and the table's column names are not the client's business. The author gets the details by running
   `schemaCheckCompatibility` in the script that attaches the schema, where an exception reaches the console, or a
   persistent query's failure, in full. Formatting columns count like any other column.
-- **The export sends an attribute's fields in table order.** The export used to send the fields in the attribute's
-  order while the subscription path paired them with column sources in table order. `firstBy` and `lastBy` keep the
-  attribute but move key columns to the front, so a `lastBy` of an uploaded table sent each moved column under
-  another column's field. The export now pairs each field with the column of the same name.
+- **The attribute's order wins, and a column the attribute leaves out is not sent.** The schema message used to list
+  the attribute's fields in the attribute's order while the subscription path paired them with column sources in
+  table order, and a snapshot sent table columns the attribute left out. `firstBy` and `lastBy` keep the attribute but
+  move key columns to the front, so a `lastBy` of an uploaded table sent each moved column under another column's
+  field. The export now sends exactly the attribute's columns, in the attribute's order, each paired with the column
+  of the same name; leaving a column out of the attribute (`removeColumn`) is the way to drop a column no client can
+  read. No view of the table is made: `SchemaColumnMap` pairs schema positions with table positions, the writers and
+  the producer's column sources are built in schema order, a request's column set is translated to table positions
+  for the snapshot, the snapshot's column data is put back in schema order, and an update's modified columns are
+  translated to schema positions. For a table without an attribute, or with one in table order, the map is the
+  identity and translates nothing.
+- **The export builds every schema through the builder.** `schemaFromTable` starts from `from(attribute)` or from
+  `from(table, autoDetect)`, calls `build()`, and adds the export's metadata to the built fields. Since `from(Schema)`
+  drops the `deephaven:` keys the export generates, the table now supplies those keys (description, sortability,
+  partitioning, format column links, input table flags) even when the attribute carries them; the attribute used to
+  win. `deephaven:type`, `deephaven:componentType`, and keys outside the `deephaven:` prefix still come from the
+  attribute. The encoding and dictionary numbering code the export used to
+  duplicate is gone, and an attribute's dictionary ids are renumbered from 0, as `build()` numbers them. An attribute
+  `build()` rejects (a dictionary over a complex wire type, an unsigned dictionary index, a malformed run-end field)
+  fails the export with an `IllegalStateException` instead of failing in a writer.
 - **A run-end encoded attribute column keeps the column's Java type on Deephaven readers.** Readers take a run-end
   column's type from the `values` child, but the export put the generated `deephaven:type` on the parent only, so
   through an attribute a `BigDecimal` column read back as `byte[]` and a `ZonedDateTime` column as `Instant`. The
@@ -275,6 +293,8 @@ metadata as an export without an attribute, for every default column type, with 
 | The export's attribute check throws a plain `IllegalStateException`, not a `StatusRuntimeException` | The error transformer obfuscates a plain exception, so a remote client does not learn the table's columns. The author's feedback comes from `schemaCheckCompatibility`, which runs in the author's own script and is not obfuscated |
 | `schemaCheckCompatibility` reports every problem in one `IllegalArgumentException` | A caller fixing a schema sees every problem at once; the name follows `TableDefinition.checkCompatibility` |
 | Coverage is checked at export, not only by the builder | Schemas from `from(Schema)`, `empty()`, or hand-built code reach the export without any builder check |
+| The attribute's order wins, and a column the attribute leaves out is not sent | Clients read the schema message, so the schema's order is the order a client sees; leaving a column out is a simple way to drop a column no client can read. Extra and repeated fields still fail, since they name no data |
+| The export translates column positions instead of exporting a view | A view adds a table, and a listener on a ticking table, for each export of a reordered attribute. Translating positions touches only the export's own column arrays, and for the usual table, with no attribute or one in table order, translates nothing |
 | `build()` numbers every dictionary; a seeded dictionary id is not kept | Unique ids without the caller tracking the ids auto-detection or an earlier schema used |
 | A top-level `deephaven:type` only through `putField` | The export writes each column as the column source's type, so a top-level class changes only what a receiving Deephaven reader creates, which is rare |
 | `from(Table)` and `from(TableDefinition)` both exist | `from(table, true)` needs the table to sample data; the definition form serves callers with no table yet |
@@ -293,9 +313,6 @@ metadata as an export without an attribute, for every default column type, with 
   `schemaCheckCompatibility` rejects one. A dictionary in a union branch or map value has no test. Not planned: the encodings
   mainly shrink Deephaven-to-Deephaven traffic, where whole-column encodings suffice, and exports of nested encodings
   to other Arrow clients are rare.
-- **Export through the builder.** The export still builds default fields through `BarrageUtil` rather than through
-  the builder. The parity test keeps the two from diverging; moving the export onto the builder is a possible
-  follow-up.
 - **Documentation.** The how-to guides still build schemas by hand; a follow-up rewrites those snippets with the
   builder.
 
@@ -305,8 +322,7 @@ In `extensions/barrage/src/test/java/io/deephaven/extensions/barrage/util/` unle
 
 | Guarantee | Test |
 | --- | --- |
-| A seeded builder matches the export's default fields | `BarrageSchemaBuilderTest.testFromDefinitionMatchesDefaultExport`, `testFromTableMatchesFromDefinition`, `testObjectVectorOfInstantDefaultsToListOfTimestamp` |
-| `from(table, true)` matches an export without an attribute | `BarrageSchemaBuilderTest.testFromTableWithAutoDetectMatchesExportWithoutAttribute` |
+| A seeded builder gives an object vector of `Instant` a list of timestamps | `BarrageSchemaBuilderTest.testObjectVectorOfInstantDefaultsToListOfTimestamp` |
 | Attaching the default schema changes nothing on the wire | `BarrageSchemaBuilderTest.testAttachedDefaultChangesNothingOnTheWire` |
 | A run-end attribute column keeps the reader type | `BarrageSchemaBuilderTest.testRunEndEncodedAttributeColumnKeepsReaderType` |
 | `from(Schema)` round-trips wire types and encodings and strips generated metadata | `BarrageSchemaBuilderTest.testFromSchemaRoundTripsWireTypesAndEncodings`, `testFromSchemaRenumbersDictionaries`, `testFromReceivedSchemaDropsGeneratedMetadata` |
@@ -321,8 +337,8 @@ In `extensions/barrage/src/test/java/io/deephaven/extensions/barrage/util/` unle
 | Nested wire types round-trip: a union with a list or map branch, maps of lists and of maps, `String[][]`, run-end over a union with a list branch, and run-end list elements | `BarrageSchemaBuilderRoundTripTest.testUnionWithListBranch`, `testUnionWithMapBranch`, `testMapOfLists`, `testMapOfMaps`, `testNestedStringArrays`, `testRunEndEncodedUnionWithListBranch`, `testRunEndEncodedListElements` |
 | Nested wire types built in Python export to an Arrow client (pyarrow) | `py/server/tests/test_barrage_schema.py` `test_nested_types_export_to_pyarrow` |
 | A run-end union branch or map key or value, and a union of more than 127 branches, fail the check | `BarrageSchemaBuilderTest.testRunEndEncodedUnionBranchAndMapValueFailCompatibilityCheck`, `testUnionWithTooManyBranchesFailsCompatibilityCheck` |
-| An attribute that does not fit the table fails the export, naming the columns in the server log and hiding them from the client | `BarrageUtilTest.testSchemaAttributeMustMatchTableColumns`; through a subscription and the error transformer: `server/.../BarrageMessageTypeRoundTripTest.testSubsetSchemaAttributeFailsSubscription` |
-| A reordered attribute (a `lastBy` result) exports in table order, each field with the column of the same name | `BarrageUtilTest.testSchemaAttributeMustMatchTableColumns`; ticking subscription: `server/.../BarrageMessageTypeRoundTripTest.testReorderedSchemaAttributeFullSubscriptionTicking` |
+| An attribute that does not fit the table fails the export, naming the fields in the server log and hiding them from the client | `BarrageUtilTest.testSchemaAttributeSelectsAndOrdersColumns`; through a subscription and the error transformer: `server/.../BarrageMessageTypeRoundTripTest.testSchemaAttributeWithExtraFieldFailsSubscription` |
+| The export sends the attribute's columns in the attribute's order and leaves out the others | `BarrageUtilTest.testSchemaAttributeSelectsAndOrdersColumns`; static and refreshing snapshots: `BarrageUtilTest.testSnapshotSendsSchemaAttributeColumnsInSchemaOrder`; ticking subscriptions to a `lastBy` result and to a subset: `server/.../BarrageMessageTypeRoundTripTest.testReorderedSchemaAttributeFullSubscriptionTicking`, `testSubsetSchemaAttributeFullSubscriptionTicking`; Python `test_export_follows_schema_order`, `test_remove_column` |
 | A built schema drives a ticking subscription | `server/.../BarrageMessageTypeRoundTripTest.testBarrageSchemaBuilderFullSubscriptionTicking` |
 | The Python wrapper | `py/server/tests/test_barrage_schema.py` |
 
