@@ -76,17 +76,19 @@ When you create some table operations, part of their initial computation can run
 - [sort](../reference/table-operations/sort/sort.md)
 - [`select`](../reference/table-operations/select/select.md)/[`update`](../reference/table-operations/select/update.md) when the query has columns that can be computed in parallel
 
-The operation initialization thread pool has one user-configurable property, described in [its section](#operationinitializationthreadpoolthreads) below.
+The operation initialization thread pool has two user-configurable properties, [`OperationInitializationThreadPool.threads`](#operationinitializationthreadpoolthreads) and [`OperationInitializationThreadPool.dedicatedChunkPools`](#operationinitializationthreadpooldedicatedchunkpools), described below.
 
 ## Configuration
 
-| Property                                        | Default | Description                                                                                  |
-| ----------------------------------------------- | ------- | -------------------------------------------------------------------------------------------- |
-| `PeriodicUpdateGraph.updateThreads`             | `-1`    | Threads the refresh cycle uses to process update notifications.                              |
-| `PeriodicUpdateGraph.targetCycleDurationMillis` | `1000`  | Target time in milliseconds between the starts of consecutive refresh cycles.                |
-| `PeriodicUpdateGraph.minimumInterCycleSleep`    | `0`     | Minimum time in milliseconds to wait between the end of one cycle and the start of the next. |
-| `PeriodicUpdateGraph.interCycleYield`           | `false` | Whether the refresh thread calls `Thread.yield` after each cycle.                            |
-| `OperationInitializationThreadPool.threads`     | `-1`    | Threads the operation initialization thread pool uses.                                       |
+| Property                                                | Default | Description                                                                                  |
+| ------------------------------------------------------- | ------- | -------------------------------------------------------------------------------------------- |
+| `PeriodicUpdateGraph.updateThreads`                     | `-1`    | Threads the refresh cycle uses to process update notifications.                              |
+| `PeriodicUpdateGraph.targetCycleDurationMillis`         | `1000`  | Target time in milliseconds between the starts of consecutive refresh cycles.                |
+| `PeriodicUpdateGraph.minimumInterCycleSleep`            | `0`     | Minimum time in milliseconds to wait between the end of one cycle and the start of the next. |
+| `PeriodicUpdateGraph.interCycleYield`                   | `false` | Whether the refresh thread calls `Thread.yield` after each cycle.                            |
+| `PeriodicUpdateGraph.dedicatedChunkPools`               | `true`  | Whether each refresh cycle thread has a dedicated chunk pool.                                |
+| `OperationInitializationThreadPool.threads`             | `-1`    | Threads the operation initialization thread pool uses.                                       |
+| `OperationInitializationThreadPool.dedicatedChunkPools` | `true`  | Whether each operation initialization thread has a dedicated chunk pool.                     |
 
 ### `updateThreads`
 
@@ -118,9 +120,17 @@ Consider a situation where `targetCycleDurationMillis` keeps its default value o
 
 The `PeriodicUpdateGraph.interCycleYield` property controls whether the refresh thread calls `Thread.yield` after each cycle, which hints to the scheduler that other threads may run. Yielding does not bypass the waits set by `targetCycleDurationMillis` and `minimumInterCycleSleep`, and it can delay the next cycle when a minimum sleep is set.
 
+### `dedicatedChunkPools`
+
+The `PeriodicUpdateGraph.dedicatedChunkPools` property controls whether the refresh thread and each thread that processes update notifications have a dedicated chunk pool. Each thread that has a dedicated chunk pool keeps its own cache of reusable chunks, the blocks of column values the engine reads and writes in bulk. The cache holds its chunks through soft references, so the JVM can reclaim them when memory runs low. Threads without a dedicated pool share one pool, which uses less memory in total, but the threads contend for access to it. The default of `true` gives each of these threads a dedicated pool. Set it to `false` to have them use the shared pool instead. The engine reads this property once, so a change takes effect when the server restarts.
+
 ### `OperationInitializationThreadPool.threads`
 
 The `OperationInitializationThreadPool.threads` property allows multithreading during new operation initiation. The default value of `-1` uses all available processors for concurrent initiation work.
+
+### `OperationInitializationThreadPool.dedicatedChunkPools`
+
+The `OperationInitializationThreadPool.dedicatedChunkPools` property controls whether each operation initialization thread has a dedicated chunk pool, as described for [`dedicatedChunkPools`](#dedicatedchunkpools). The default of `true` gives each thread a dedicated pool. Set it to `false` to have them use the shared pool instead. The engine reads this property once, so a change takes effect when the server restarts.
 
 ## Structuring data for parallelism
 

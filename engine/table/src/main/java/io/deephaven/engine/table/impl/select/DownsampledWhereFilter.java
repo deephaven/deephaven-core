@@ -124,7 +124,7 @@ public class DownsampledWhereFilter extends WhereFilterImpl {
                         builder.appendKey(lastKey);
                     }
                     builder.appendKey(next);
-                } else if (lastBin != null && !lastBin.equals(bin)) {
+                } else if (lastBin == null || !lastBin.equals(bin)) {
                     builder.appendKey(next);
                 }
             } else {

@@ -37,7 +37,8 @@ myTableListener = new InstrumentedTableUpdateListenerAdapter(t, false) {
     public void onUpdate(TableUpdate upstream) {
         def iter = upstream.added().iterator()
         println "New rows in t"
-        def colSrc = t.getColumnSource("X")
+        // `source` is the table this listener listens to
+        def colSrc = source.getColumnSource("X")
 
         while (iter.hasNext()) {
             def rowKey = iter.next()

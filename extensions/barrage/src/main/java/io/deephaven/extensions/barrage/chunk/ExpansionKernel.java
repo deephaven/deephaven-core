@@ -71,6 +71,12 @@ public interface ExpansionKernel<T> {
      * <li>If both {@code offsets} and {@code lengths} are provided, {@code lengths} determines the row sizes.</li>
      * </ul>
      *
+     * <p>
+     * The kernel trusts {@code offsets} and {@code lengths}: values read from the wire must first pass
+     * {@link WireValidation#checkOffsets}, {@link WireValidation#checkListViews} or
+     * {@link WireValidation#checkFixedSizeList}, as {@link ListChunkReader} does, so that every row lies within
+     * {@code source}.
+     *
      * @param source The source chunk containing flattened data to contract.
      * @param sizePerElement The fixed size for each row, or 0 for variable-length rows.
      * @param offsets An {@link IntChunk} describing row start positions, or {@code null}.

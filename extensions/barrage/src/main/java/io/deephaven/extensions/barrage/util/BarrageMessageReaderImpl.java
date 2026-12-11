@@ -27,6 +27,7 @@ import io.deephaven.extensions.barrage.chunk.ChunkWriter;
 import io.deephaven.extensions.barrage.chunk.ChunkReader;
 import io.deephaven.extensions.barrage.chunk.DefaultChunkReaderFactory;
 import io.deephaven.extensions.barrage.chunk.DictionaryReaderRegistry;
+import io.deephaven.extensions.barrage.chunk.InvalidWireDataException;
 import io.deephaven.util.datastructures.LongSizedDataStructure;
 import io.deephaven.chunk.ChunkType;
 import io.deephaven.internal.log.LoggerFactory;
@@ -42,7 +43,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.BitSet;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -122,7 +122,9 @@ public class BarrageMessageReaderImpl implements BarrageMessageReader {
         try {
             boolean bodyParsed = false;
 
-            final CodedInputStream decoder = CodedInputStream.newInstance(stream);
+            final InputStream knownLengthStream = BarrageProtoUtil.withKnownLength(stream);
+            final long streamLength = knownLengthStream.available();
+            final CodedInputStream decoder = CodedInputStream.newInstance(knownLengthStream);
 
             for (int tag = decoder.readTag(); tag != 0; tag = decoder.readTag()) {
                 if (tag == BarrageProtoUtil.DATA_HEADER_TAG) {
@@ -188,11 +190,8 @@ public class BarrageMessageReaderImpl implements BarrageMessageReader {
                                 continue;
                             }
 
-                            // create an initial chunk of the correct size
-                            final int chunkSize = (int) (Math.min(msg.rowsIncluded.size(), MAX_CHUNK_SIZE));
-                            final WritableChunk<Values> chunk = columnChunkTypes[ci].makeWritableChunk(chunkSize);
-                            chunk.setSize(0);
-                            msg.addColumnData[ci].data.add(chunk);
+                            // the metadata's row count sizes nothing; record batches allocate as their rows arrive
+                            msg.addColumnData[ci].data.add(makeEmptyChunk(columnChunkTypes[ci]));
                         }
                         if (options.columnsAsList() && msg.addColumnData.length == 0) {
                             // there will be no more incoming record batches if there are no columns
@@ -219,12 +218,8 @@ public class BarrageMessageReaderImpl implements BarrageMessageReader {
                                 continue;
                             }
 
-                            // create an initial chunk of the correct size
-                            final int chunkSize = (int) (Math.min(msg.modColumnData[ci].rowsModified.size(),
-                                    MAX_CHUNK_SIZE));
-                            final WritableChunk<Values> chunk = columnChunkTypes[ci].makeWritableChunk(chunkSize);
-                            chunk.setSize(0);
-                            msg.modColumnData[ci].data.add(chunk);
+                            // the metadata's row count sizes nothing; record batches allocate as their rows arrive
+                            msg.modColumnData[ci].data.add(makeEmptyChunk(columnChunkTypes[ci]));
                         }
                     }
 
@@ -249,6 +244,7 @@ public class BarrageMessageReaderImpl implements BarrageMessageReader {
                     // Update the dictionary registry; return null to continue processing the message
                     bodyParsed = true;
                     final int dictBodySize = decoder.readRawVarint32();
+                    BarrageProtoUtil.checkBodySize(dictBodySize, streamLength, decoder.getTotalBytesRead());
                     final DictionaryBatch dictBatch =
                             (DictionaryBatch) header.header(new DictionaryBatch());
                     final long dictId = dictBatch.id();
@@ -267,20 +263,8 @@ public class BarrageMessageReaderImpl implements BarrageMessageReader {
                                 new FlatBufferIteratorAdapter<>(valuesBatch.nodesLength(),
                                         i -> new ChunkWriter.FieldNodeInfo(valuesBatch.nodes(i)));
 
-                        final long[] bufferInfo = new long[valuesBatch.buffersLength()];
-                        for (int bi = 0; bi < valuesBatch.buffersLength(); ++bi) {
-                            int offset = LongSizedDataStructure.intSize("DictionaryBatch.BufferInfo",
-                                    valuesBatch.buffers(bi).offset());
-                            int length = LongSizedDataStructure.intSize("DictionaryBatch.BufferInfo",
-                                    valuesBatch.buffers(bi).length());
-                            if (bi < valuesBatch.buffersLength() - 1) {
-                                final int nextOffset = LongSizedDataStructure.intSize(
-                                        "DictionaryBatch.BufferInfo", valuesBatch.buffers(bi + 1).offset());
-                                length += Math.max(0, nextOffset - offset - length);
-                            }
-                            bufferInfo[bi] = length;
-                        }
-                        final PrimitiveIterator.OfLong bufferInfoIter = Arrays.stream(bufferInfo).iterator();
+                        final PrimitiveIterator.OfLong bufferInfoIter =
+                                BarrageProtoUtil.extractBufferInfo(valuesBatch, dictBodySize);
 
                         try (final WritableChunk<Values> valuesChunk =
                                 valuesReader.readChunk(fieldNodeIter, bufferInfoIter, ois, null, 0, 0)) {
@@ -302,7 +286,12 @@ public class BarrageMessageReaderImpl implements BarrageMessageReader {
 
                 bodyParsed = true;
                 final int size = decoder.readRawVarint32();
+                BarrageProtoUtil.checkBodySize(size, streamLength, decoder.getTotalBytesRead());
                 final RecordBatch batch = (RecordBatch) header.header(new RecordBatch());
+                if (batch.length() < 0 || batch.length() > MAX_CHUNK_SIZE) {
+                    throw new InvalidWireDataException(
+                            "record batch declares an invalid length of " + batch.length());
+                }
                 msg.length = batch.length();
 
                 try (final LittleEndianDataInputStream ois =
@@ -311,19 +300,7 @@ public class BarrageMessageReaderImpl implements BarrageMessageReader {
                             new FlatBufferIteratorAdapter<>(batch.nodesLength(),
                                     i -> new ChunkWriter.FieldNodeInfo(batch.nodes(i)));
 
-                    final long[] bufferInfo = new long[batch.buffersLength()];
-                    for (int bi = 0; bi < batch.buffersLength(); ++bi) {
-                        int offset = LongSizedDataStructure.intSize("BufferInfo", batch.buffers(bi).offset());
-                        int length = LongSizedDataStructure.intSize("BufferInfo", batch.buffers(bi).length());
-                        if (bi < batch.buffersLength() - 1) {
-                            final int nextOffset =
-                                    LongSizedDataStructure.intSize("BufferInfo", batch.buffers(bi + 1).offset());
-                            // our parsers handle overhanging buffers
-                            length += Math.max(0, nextOffset - offset - length);
-                        }
-                        bufferInfo[bi] = length;
-                    }
-                    final PrimitiveIterator.OfLong bufferInfoIter = Arrays.stream(bufferInfo).iterator();
+                    final PrimitiveIterator.OfLong bufferInfoIter = BarrageProtoUtil.extractBufferInfo(batch, size);
 
                     // add and mod rows are never combined in a batch. all added rows must be received before the first
                     // mod rows will be received.
@@ -347,18 +324,8 @@ public class BarrageMessageReaderImpl implements BarrageMessageReader {
                             }
 
                             // need to append the batch row data to the column chunks
-                            int lastChunkIndex = acd.data.size() - 1;
-                            WritableChunk<Values> inChunk = (WritableChunk<Values>) acd.data.get(lastChunkIndex);
-
-                            if (batch.length() > inChunk.capacity() - inChunk.size()) {
-                                // reading the rows from this batch will overflow the existing chunk; create a new one
-                                final int chunkSize = (int) (Math.min(remaining, MAX_CHUNK_SIZE));
-                                inChunk = columnChunkTypes[ci].makeWritableChunk(chunkSize);
-                                acd.data.add(inChunk);
-
-                                inChunk.setSize(0);
-                                ++lastChunkIndex;
-                            }
+                            final WritableChunk<Values> inChunk = ensureChunkCapacity(
+                                    acd.data, columnChunkTypes[ci], (int) batch.length(), remaining);
 
                             // fill the chunk with data and assign back into the array
                             final WritableChunk<Values> outChunk = readers.get(ci).readChunk(
@@ -390,22 +357,13 @@ public class BarrageMessageReaderImpl implements BarrageMessageReader {
                             // another column may be larger than this column
                             long remaining = Math.max(0, mcd.rowsModified.size() - numModRowsRead);
 
-                            // need to append the batch row data to the column chunks
-                            int lastChunkIndex = mcd.data.size() - 1;
-                            WritableChunk<Values> inChunk = (WritableChunk<Values>) mcd.data.get(lastChunkIndex);
-
                             final int numRowsToRead = LongSizedDataStructure.intSize("BarrageStreamReader",
                                     Math.min(remaining, batch.length()));
                             maxModRows = Math.max(numRowsToRead, maxModRows);
-                            if (numRowsToRead > inChunk.capacity() - inChunk.size()) {
-                                // reading the rows from this batch will overflow the existing chunk; create a new one
-                                final int chunkSize = (int) (Math.min(remaining, MAX_CHUNK_SIZE));
-                                inChunk = columnChunkTypes[ci].makeWritableChunk(chunkSize);
-                                mcd.data.add(inChunk);
 
-                                inChunk.setSize(0);
-                                ++lastChunkIndex;
-                            }
+                            // need to append the batch row data to the column chunks
+                            final WritableChunk<Values> inChunk =
+                                    ensureChunkCapacity(mcd.data, columnChunkTypes[ci], numRowsToRead, remaining);
 
                             // fill the chunk with data and assign back into the array
                             final WritableChunk<Values> outChunk = readers.get(ci).readChunk(
@@ -453,6 +411,49 @@ public class BarrageMessageReaderImpl implements BarrageMessageReader {
             log.error().append("Unable to parse a received BarrageMessage: ").append(e).endl();
             throw new GrpcMarshallingException("Unable to parse BarrageMessage object", e);
         }
+    }
+
+    private static WritableChunk<Values> makeEmptyChunk(final ChunkType chunkType) {
+        final WritableChunk<Values> chunk = chunkType.makeWritableChunk(0);
+        chunk.setSize(0);
+        return chunk;
+    }
+
+    /**
+     * Returns the last chunk of {@code data} if the chunk has room for {@code rowsToAppend} more rows, or else a new
+     * chunk added to {@code data} in its place (if the last chunk is empty) or after it.
+     * <p>
+     * A new chunk is sized from the rows that have arrived, never from the row count the message's metadata declares,
+     * so that a small message cannot make the reader allocate for rows that never come. Each new chunk is at least
+     * twice the size of the last one, so a large message still lands in a few chunks.
+     *
+     * @param data the column's chunks; the last one is the chunk being filled
+     * @param chunkType the column's chunk type
+     * @param rowsToAppend the rows the current record batch adds to the column
+     * @param remaining the rows the metadata says remain for the column, including {@code rowsToAppend}
+     * @return the chunk to append the rows to
+     */
+    private static WritableChunk<Values> ensureChunkCapacity(
+            final List<Chunk<Values>> data,
+            final ChunkType chunkType,
+            final int rowsToAppend,
+            final long remaining) {
+        final int lastChunkIndex = data.size() - 1;
+        final WritableChunk<Values> lastChunk = (WritableChunk<Values>) data.get(lastChunkIndex);
+        if (rowsToAppend <= lastChunk.capacity() - lastChunk.size()) {
+            return lastChunk;
+        }
+        final long doubled = Math.max(rowsToAppend, 2L * lastChunk.capacity());
+        final int chunkSize = (int) Math.min(doubled, Math.min(remaining, MAX_CHUNK_SIZE));
+        final WritableChunk<Values> chunk = chunkType.makeWritableChunk(chunkSize);
+        chunk.setSize(0);
+        if (lastChunk.size() == 0) {
+            lastChunk.close();
+            data.set(lastChunkIndex, chunk);
+        } else {
+            data.add(chunk);
+        }
+        return chunk;
     }
 
     private static RowSet extractIndex(final ByteBuffer bb) throws IOException {

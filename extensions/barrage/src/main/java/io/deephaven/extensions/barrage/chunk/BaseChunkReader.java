@@ -5,6 +5,7 @@ package io.deephaven.extensions.barrage.chunk;
 
 import io.deephaven.chunk.Chunk;
 import io.deephaven.chunk.ChunkType;
+import io.deephaven.chunk.IntChunk;
 import io.deephaven.chunk.WritableChunk;
 import io.deephaven.chunk.WritableIntChunk;
 import io.deephaven.chunk.WritableLongChunk;
@@ -57,6 +58,78 @@ public abstract class BaseChunkReader<READ_CHUNK_TYPE extends WritableChunk<Valu
         }
     }
 
+    /**
+     * Reads {@code numOffsets} little-endian offsets, the offsets buffer of a list or map column, into {@code dest}, as
+     * {@link #readIntBuffer} does, and checks the order of the offsets while decoding them, so that the check costs no
+     * second pass over the offsets. The caller hands the result to {@link WireValidation#checkOffsets} once the child
+     * has been read.
+     *
+     * @param is the input to read from
+     * @param dest the chunk to populate, starting at position zero
+     * @param numOffsets the number of offsets to read
+     * @return the last offset, or -1 if any offset is negative or less than the offset before it
+     */
+    protected static int readOffsetBuffer(
+            @NotNull final DataInput is,
+            @NotNull final WritableIntChunk<?> dest,
+            final int numOffsets) throws IOException {
+        final byte[] buffer = new byte[Math.min(numOffsets, BULK_READ_INTS) * Integer.BYTES];
+        // The decode ORs together every offset and every difference between consecutive offsets, so the result is
+        // negative only if an offset is negative or decreases. A difference can overflow only when an offset is
+        // negative, which already sets the sign.
+        int signs = 0;
+        int previous = 0;
+        for (int ei = 0; ei < numOffsets;) {
+            final int n = Math.min(BULK_READ_INTS, numOffsets - ei);
+            is.readFully(buffer, 0, n * Integer.BYTES);
+            for (int jj = 0; jj < n; ++jj) {
+                final int offset = LittleEndianCodec.getInt(buffer, jj * Integer.BYTES);
+                dest.set(ei + jj, offset);
+                signs |= offset | (offset - previous);
+                previous = offset;
+            }
+            ei += n;
+        }
+        return signs < 0 ? -1 : previous;
+    }
+
+    /**
+     * Reads {@code numElements} little-endian sizes, the sizes buffer of a list-view column, into {@code dest}, as
+     * {@link #readIntBuffer} does, and finds where the rows end within the child while decoding the sizes, so that the
+     * check costs no second pass over the offsets and sizes. The caller hands the result to
+     * {@link WireValidation#checkListViews} once the child has been read.
+     *
+     * @param is the input to read from
+     * @param offsets the offsets already read, one per row
+     * @param dest the chunk to populate with the sizes, starting at position zero
+     * @param numElements the number of rows
+     * @return the largest row end, which is the largest sum of a row's offset and size, or -1 if any offset or size is
+     *         negative
+     */
+    protected static long readListViewSizeBuffer(
+            @NotNull final DataInput is,
+            @NotNull final IntChunk<?> offsets,
+            @NotNull final WritableIntChunk<?> dest,
+            final int numElements) throws IOException {
+        final byte[] buffer = new byte[Math.min(numElements, BULK_READ_INTS) * Integer.BYTES];
+        int signs = 0;
+        // the sums are taken in long arithmetic, so no sum overflows
+        long maxEnd = 0;
+        for (int ei = 0; ei < numElements;) {
+            final int n = Math.min(BULK_READ_INTS, numElements - ei);
+            is.readFully(buffer, 0, n * Integer.BYTES);
+            for (int jj = 0; jj < n; ++jj) {
+                final int size = LittleEndianCodec.getInt(buffer, jj * Integer.BYTES);
+                final int offset = offsets.get(ei + jj);
+                dest.set(ei + jj, size);
+                signs |= offset | size;
+                maxEnd = Math.max(maxEnd, (long) offset + size);
+            }
+            ei += n;
+        }
+        return signs < 0 ? -1 : maxEnd;
+    }
+
     @FunctionalInterface
     public interface ChunkTransformer<READ_CHUNK_TYPE extends Chunk<Values>, DEST_CHUNK_TYPE extends WritableChunk<Values>> {
         void transform(READ_CHUNK_TYPE source, DEST_CHUNK_TYPE dest, int destOffset);
@@ -77,6 +150,41 @@ public abstract class BaseChunkReader<READ_CHUNK_TYPE extends WritableChunk<Valu
         }
         // note this returns an appropriately sized chunk with capacity >= size
         return chunkFactory.apply(numRows);
+    }
+
+    /**
+     * Returns the chunk to read {@code numElements} wire elements into, starting at {@code outOffset}: {@code outChunk}
+     * if the caller supplied one, and otherwise a new chunk. The chunk holds at least
+     * {@code max(numElements, totalRows)} rows from {@code outOffset}. The rows from {@code numElements} up to
+     * {@code totalRows}, which no wire data covers, are filled with nulls, so that a pooled chunk never exposes its
+     * earlier contents.
+     *
+     * @param outChunk the caller's chunk, or {@code null} to create one
+     * @param outOffset the position in the chunk of the first element
+     * @param numElements the elements the wire data carries
+     * @param totalRows the rows the caller expects, or 0 if the caller expects as many as the wire data carries
+     * @param chunkFactory creates a chunk of a given size
+     * @param castFunction casts the caller's chunk to the result type
+     * @return the chunk to read into
+     * @throws InvalidWireDataException if the wire data carries more elements than the caller expects
+     */
+    public static <ATTR extends Any, T extends WritableChunk<ATTR>> T castOrCreateChunk(
+            final WritableChunk<ATTR> outChunk,
+            final int outOffset,
+            final int numElements,
+            final int totalRows,
+            final IntFunction<T> chunkFactory,
+            final Function<WritableChunk<ATTR>, T> castFunction) {
+        if (totalRows > 0 && numElements > totalRows) {
+            throw new InvalidWireDataException("column carries " + numElements + " elements, but the message has "
+                    + totalRows + " rows");
+        }
+        final T chunk = castOrCreateChunk(outChunk, outOffset, Math.max(numElements, totalRows), chunkFactory,
+                castFunction);
+        if (totalRows > numElements) {
+            chunk.fillWithNullValue(outOffset + numElements, totalRows - numElements);
+        }
+        return chunk;
     }
 
     public static ChunkType getChunkTypeFor(final Class<?> dest) {

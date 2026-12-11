@@ -172,6 +172,14 @@ public class BarrageMessageProducer extends LivenessArtifact
             BarrageMessageProducer.class, "propagationThreads", Runtime.getRuntime().availableProcessors());
 
     /**
+     * Whether each thread of the pool behind {@link #PROPAGATION_THREADS} takes chunks from a dedicated
+     * {@link io.deephaven.chunk.util.pools.MultiChunkPool MultiChunkPool}. When {@code false}, those threads take
+     * chunks from the pool shared by all threads without a dedicated pool.
+     */
+    public static final boolean PROPAGATION_DEDICATED_CHUNK_POOLS = Configuration.getInstance()
+            .getBooleanForClassWithDefault(BarrageMessageProducer.class, "propagationDedicatedChunkPools", true);
+
+    /**
      * The name under which the server binds the {@code Supplier<JobScheduler>} that producers write to their
      * subscribers through. Each propagation phase takes a {@link JobScheduler} from it and runs its writes on it as up
      * to two {@link JobScheduler#invokeParallel invokeParallel} calls, the viewport subscribers' writes and then the

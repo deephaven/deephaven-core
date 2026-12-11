@@ -572,12 +572,7 @@ abstract class AbstractFilterExecution {
                 .map(sourceTable::getColumnSource)
                 .collect(Collectors.toList());
 
-        PushdownFilterMatcher executor =
-                PushdownFilterMatcher.getPushdownFilterMatcher(filter, filterSources);
-        // Wrap the executor to add DataIndex support (if applicable).
-        executor = DataIndexPushdownManager.wrap(filterDataIndexMap.get(filter), executor);
-        // Wrap the executor to add SortedColumn support (if applicable)
-        executor = SortedColumnPushdownManager.wrap(sourceTable, filter, filterSources, executor);
+        final PushdownFilterMatcher executor = makePushdownFilterMatcher(filter, filterSources);
         if (executor == null) {
             return new StatelessFilter(filterIdx, filter, null, null, barrierDependencies);
         }
@@ -590,6 +585,36 @@ abstract class AbstractFilterExecution {
             SafeCloseable.closeAllDuringFailure(e, context);
             throw e;
         }
+    }
+
+    /**
+     * Build the {@link PushdownFilterMatcher} that answers {@code filter}: the column sources' matcher, with data index
+     * and sorted-column support added where those apply. An inverted filter recurses on the filter inside the inversion
+     * and inverts the results.
+     *
+     * @param filter the filter to build for
+     * @param filterSources the column sources of the filter's columns
+     * @return the matcher, or {@code null} if no pushdown is available
+     */
+    private PushdownFilterMatcher makePushdownFilterMatcher(
+            final WhereFilter filter,
+            final List<ColumnSource<?>> filterSources) {
+        final WhereFilter wrappedFilter = InvertedPushdownFilterMatcher.extractWrappedFilter(filter);
+        if (wrappedFilter == null) {
+            // Plain filter: the column sources' matcher, with data index and sorted-column support added if applicable.
+            PushdownFilterMatcher executor = PushdownFilterMatcher.getPushdownFilterMatcher(filter, filterSources);
+            executor = DataIndexPushdownManager.wrap(filterDataIndexMap.get(filter), executor);
+            return SortedColumnPushdownManager.wrap(sourceTable, filter, filterSources, executor);
+        }
+        // Inverted filter: recurse with the wrapped filter, then wrap the result in an inversion layer. The recursion
+        // lets the pushdown evaluate the plain filter quickly, and the inversion layer flips the pushdown results.
+        final PushdownFilterMatcher executor = InvertedPushdownFilterMatcher.wrap(wrappedFilter,
+                makePushdownFilterMatcher(wrappedFilter, filterSources));
+        // Add data index support at this outer level: filterDataIndexMap holds only the where's top-level filters, so
+        // the recursive call won't find a matching index. The index processes the inverted filter directly.
+        // Sorted-column support is not needed here: the sorted-column matcher does not support an inverted filter, and
+        // the recursive call already applied the matcher to the wrapped filter if the column is sorted.
+        return DataIndexPushdownManager.wrap(filterDataIndexMap.get(filter), executor);
     }
 
     /**
