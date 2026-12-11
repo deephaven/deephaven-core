@@ -15,6 +15,7 @@ import io.deephaven.engine.table.impl.lang.QueryLanguageParser.QueryLanguagePars
 import io.deephaven.engine.testutil.ControlledUpdateGraph;
 import io.deephaven.engine.util.PropertySaver;
 import io.deephaven.engine.util.PyCallableWrapper;
+import io.deephaven.engine.util.TableTools;
 import io.deephaven.util.QueryConstants;
 import io.deephaven.util.SafeCloseable;
 import io.deephaven.util.type.TypeUtils;
@@ -2245,6 +2246,75 @@ public class TestQueryLanguageParser {
         expression = "myIntObj>2";
         resultExpression = "greater(myIntObj.intValue(), 2)";
         check(expression, resultExpression, boolean.class, new String[] {"myIntObj"});
+    }
+
+    @Test
+    public void testNegateBoxed() {
+        checkCases(new Object[][] {
+                {"-myIntObj", "negate(myIntObj)", int.class, "myIntObj"},
+                {"-myLongObj", "negate(myLongObj)", long.class, "myLongObj"},
+                {"-myDoubleObj", "negate(myDoubleObj)", double.class, "myDoubleObj"},
+                {"-(myIntObj)", "negate((myIntObj))", int.class, "myIntObj"},
+                {"-(Integer) myInt", "negate((Integer) myInt)", int.class, "myInt"},
+        });
+    }
+
+    @Test
+    public void testNegatePromotesToInt() {
+        checkCases(new Object[][] {
+                {"-myByte", "negate(myByte)", int.class, "myByte"},
+                {"-myShort", "negate(myShort)", int.class, "myShort"},
+                {"-myChar", "negate(myChar)", int.class, "myChar"},
+                {"-myByteObj", "negate(myByteObj)", int.class, "myByteObj"},
+                {"-myShortObj", "negate(myShortObj)", int.class, "myShortObj"},
+                {"-myCharObj", "negate(myCharObj)", int.class, "myCharObj"},
+        });
+    }
+
+    /**
+     * Checks each {expression, result expression, result type, variable used} case, failing once with every mismatch.
+     */
+    private void checkCases(final Object[][] cases) {
+        final List<String> failures = new ArrayList<>();
+        for (final Object[] c : cases) {
+            try {
+                check((String) c[0], (String) c[1], (Class<?>) c[2], new String[] {(String) c[3]});
+            } catch (Exception | AssertionError e) {
+                failures.add(c[0] + ": " + e.getMessage());
+            }
+        }
+        assertTrue(String.join("\n", failures), failures.isEmpty());
+    }
+
+    @Test
+    public void testNegateBoxedQueryScopeParam() {
+        final QueryScope scope = new StandaloneQueryScope();
+        scope.putParam("pi", 7);
+        scope.putParam("pl", 7L);
+        scope.putParam("pd", 7.5);
+        // NULL_BYTE: only negate(byte) maps it to NULL_INT
+        scope.putParam("pb", QueryConstants.NULL_BYTE);
+        try (SafeCloseable ignored = TestExecutionContext.createForUnitTests().withQueryScope(scope).open()) {
+            final Table result = TableTools.emptyTable(1).update(
+                    "RI = -pi", "RL = -pl", "RD = -pd", "RP = -(pi)", "RB = -pb");
+            final long rowKey = result.getRowSet().firstRowKey();
+            assertEquals(-7, result.getColumnSource("RI", int.class).getInt(rowKey));
+            assertEquals(-7L, result.getColumnSource("RL", long.class).getLong(rowKey));
+            assertEquals(-7.5, result.getColumnSource("RD", double.class).getDouble(rowKey), 0.0);
+            assertEquals(-7, result.getColumnSource("RP", int.class).getInt(rowKey));
+            assertEquals(QueryConstants.NULL_INT, result.getColumnSource("RB", int.class).getInt(rowKey));
+        }
+    }
+
+    @Test
+    public void testUnboxBoxingCastArgument() throws Exception {
+        String expression = "(Integer) myInt + 1";
+        String resultExpression = "plus(((Integer) myInt).intValue(), 1)";
+        check(expression, resultExpression, int.class, new String[] {"myInt"});
+
+        expression = "Math.abs((Integer) 7)";
+        resultExpression = "Math.abs(((Integer) 7).intValue())";
+        check(expression, resultExpression, int.class, new String[] {});
     }
 
     @Test

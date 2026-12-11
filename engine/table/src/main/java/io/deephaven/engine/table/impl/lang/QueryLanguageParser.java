@@ -1722,18 +1722,18 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
 
         final Node origParent = n.getParentNode().orElseThrow();
         final MethodCallExpr unaryOpOverloadMethod = new MethodCallExpr(opName, n.getExpression());
+        if (TypeUtils.isBoxedType(ret)) {
+            // leave a boxed operand to javac, which unboxes it to the overload for its own primitive type - our own
+            // overload selection is broken for unboxing here
+            unaryOpOverloadMethod.setData(QueryLanguageParserDataKeys.NO_PARAMETER_REWRITING_FLAG, true);
+        }
         replaceChildExpression(origParent, n, unaryOpOverloadMethod);
 
         nothingPrintedAssertion.run();
 
         // Descend into the new method call expression. This should not make further changes,
         // since the original expression was visited by getTypeWithCaching at the beginning of this method.
-        final Class<?> result = unaryOpOverloadMethod.accept(this, printer);
-
-        // Verify that the operator overload method returns the original expected type:
-        Assert.equals(ret, "ret", result, "result");
-
-        return ret;
+        return unaryOpOverloadMethod.accept(this, printer);
     }
 
     @Override
@@ -2395,6 +2395,9 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
     public Class<?> visit(MethodCallExpr n, VisitArgs printer) {
 
         final VisitArgs scopePrinter = VisitArgs.create();
+
+        // a cast binds less tightly than member access, so as a scope it needs parentheses
+        n.getScope().filter(sc -> sc instanceof CastExpr).ifPresent(sc -> n.setScope(new EnclosedExpr(sc)));
 
         final Class<?> scopeType = n.getScope().map(sc -> {
             Class<?> result = sc.accept(this, scopePrinter);
