@@ -207,7 +207,7 @@ source = empty_table(10).update(
 )
 ```
 
-A NumPy `bool` or `str` array can't hold a [null value](./null-inf-nan.md), so the `np.ndarray[np.bool_]` and `np.ndarray[np.str_]` hints raise an error on a Boolean or String null. To get the null as `None`, use a Python hint such as `bool | None`, `str | None`, or `Sequence[str]`.
+A NumPy `bool` or `str` array can't hold a [null value](./null-inf-nan.md), so the `np.ndarray[np.bool_]` and `np.ndarray[np.str_]` hints raise an error on a Boolean or String null. To get the null as `None`, use `Sequence[bool]` or `Sequence[str]` for an array, and `bool | None` or `str | None` for a single value.
 
 ## Combine with built-in functions
 
