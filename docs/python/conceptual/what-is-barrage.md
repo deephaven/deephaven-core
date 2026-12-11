@@ -118,7 +118,7 @@ Like the shared ticket example, this code connects anonymously. See the note at 
 
 A viewport defines a window over a table: a set of row positions, typically a contiguous range, and a subset of columns. Viewports are essential for interactive applications where users scroll through large tables. Rather than streaming millions of rows, the server sends only the data visible in the current view.
 
-Deephaven's web UI manages viewports for you. When a user scrolls or resizes a table view, the UI updates its viewport subscription. Applications built on the [JavaScript client](../how-to-guides/use-jsapi.md) set the viewport themselves with [`setViewport`](../reference/js-api/concepts.md#viewports).
+Deephaven's web UI manages viewports for you. When a user scrolls or resizes a table view, the UI updates its viewport subscription. Applications built on the [JavaScript client](../how-to-guides/use-jsapi.md) set the viewport themselves with a [viewport subscription](../reference/js-api/concepts.md#viewport-subscriptions).
 
 > [!NOTE]
 > The Python [`BarrageSession`](/core/pydoc/code/deephaven.barrage.html#deephaven.barrage.BarrageSession) API and the URI [`resolve`](../reference/data-import-export/uri.md) function capture only whole tables. To limit the rows or columns you receive from Python, publish a table on the remote server that is already filtered with [`where`](../reference/table-operations/filter/where.md) or narrowed with [`view`](../reference/table-operations/select/view.md), and capture that table instead.
