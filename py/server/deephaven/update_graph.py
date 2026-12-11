@@ -35,7 +35,8 @@ _R = TypeVar("_R")
 auto_locking = True
 """Whether to automatically acquire the Update Graph (UG) shared lock for an unsafe operation on a refreshing 
 table when the current thread doesn't own either the UG shared or the UG exclusive lock. The newly obtained lock will 
-be released after the table operation finishes. Auto locking is turned on by default."""
+be released after the table operation finishes. Auto locking is turned on by default. Turning it off is meant for
+tests. With it off, an unsafe operation on a refreshing table fails unless the caller holds the lock."""
 
 
 class UpdateGraph(JObjectWrapper):

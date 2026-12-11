@@ -210,7 +210,7 @@ public class CrossJoinHelper {
         QueryTable.checkJoinInputsNotFailed(leftTable, rightTable);
         QueryTable.checkInitiateBinaryOperation(leftTable, rightTable);
 
-        try (final BucketingContext bucketingContext = new BucketingContext(leftOuterJoin ? "leftOuterJoin" : "join",
+        try (final BucketingContext bucketingContext = BucketingContext.open(leftOuterJoin ? "leftOuterJoin" : "join",
                 leftTable, rightTable, columnsToMatch, columnsToAdd, control, false, false)) {
             // TODO: if we have a single column of unique values, and the range is small, we can use a simplified table
             // if (!rightTable.isRefreshing()

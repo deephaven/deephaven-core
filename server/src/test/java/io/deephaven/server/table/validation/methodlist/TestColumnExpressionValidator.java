@@ -399,6 +399,26 @@ public class TestColumnExpressionValidator {
     }
 
     @Test
+    public void testQuotedTimeLiteralsInsideStringLiteral() {
+        final Table input = TableTools.emptyTable(1).update("A=`A`");
+        final List<String> failures = new ArrayList<>();
+        for (final ColumnExpressionValidator validator : List.of(new MethodNameColumnExpressionValidator(),
+                ExpressionValidatorModule.getParsingColumnExpressionValidatorFromConfiguration(
+                        Configuration.getInstance()))) {
+            for (final String expression : List.of(
+                    "B = `it's Bob's`",
+                    "B = A.startsWith(`it's`) && 'PT1s' == 'PT1s'")) {
+                try {
+                    allowedSelectMethod(expression, validator, input);
+                } catch (RuntimeException e) {
+                    failures.add(validator.getClass().getSimpleName() + ": " + expression + ": " + e);
+                }
+            }
+        }
+        Assert.assertEquals("expressions rejected", List.of(), failures);
+    }
+
+    @Test
     public void testMethodMatching() {
         final List<String> methodList = new ArrayList<>();
 
