@@ -165,80 +165,92 @@ public final class WireValidation {
     }
 
     /**
-     * Checks the offsets of a variable-length column (a list, a map or a variable-width binary column): the first
-     * offset must not be negative, each offset must be at least the one before it, and the last must not pass the end
-     * of the child, so that every row's elements lie within the child.
+     * Checks the offsets of a variable-length column (a list or a map): the first offset must not be negative, each
+     * offset must be at least the one before it, and the last must not pass the end of the child, so that every row's
+     * elements lie within the child.
+     * <p>
+     * The reader checks the order of the offsets while decoding them, in {@link BaseChunkReader#readOffsetBuffer}, so
+     * the check costs no second pass over the offsets. Only a failed check walks the offsets, to name the bad row.
      *
      * @param offsets the offsets, {@code numElements + 1} of them
      * @param numElements the number of rows
-     * @param childSize the number of elements in the child (or bytes in the payload)
+     * @param childSize the number of elements in the child
+     * @param lastOffset the value {@link BaseChunkReader#readOffsetBuffer} returned for {@code offsets}: the last
+     *        offset, or -1 if an offset is negative or less than the offset before it
      */
-    public static void checkOffsets(final IntChunk<?> offsets, final int numElements, final int childSize) {
-        // One branch-free pass ORs together every offset and every difference between consecutive offsets, so the
-        // result is negative only if an offset is negative or decreases. A difference can overflow only when an offset
-        // is negative, which already sets the sign. Only a failed check pays for the pass that names the bad row.
-        int signs = offsets.get(0);
-        for (int ii = 1; ii <= numElements; ++ii) {
-            final int offset = offsets.get(ii);
-            signs |= offset | (offset - offsets.get(ii - 1));
-        }
-        if (signs < 0 || offsets.get(numElements) > childSize) {
-            throwInvalidOffsets(offsets, numElements, childSize);
+    public static void checkOffsets(
+            final IntChunk<?> offsets,
+            final int numElements,
+            final int childSize,
+            final int lastOffset) {
+        if (lastOffset < 0 || lastOffset > childSize) {
+            throw invalidOffsets(offsets, numElements, childSize);
         }
     }
 
-    private static void throwInvalidOffsets(final IntChunk<?> offsets, final int numElements, final int childSize) {
+    private static InvalidWireDataException invalidOffsets(
+            final IntChunk<?> offsets,
+            final int numElements,
+            final int childSize) {
         int previous = offsets.get(0);
         if (previous < 0) {
-            throw new InvalidWireDataException("first offset " + previous + " is negative");
+            return new InvalidWireDataException("first offset " + previous + " is negative");
         }
         for (int ii = 1; ii <= numElements; ++ii) {
             final int offset = offsets.get(ii);
             if (offset < previous) {
-                throw new InvalidWireDataException("offset " + offset + " of row " + (ii - 1)
+                return new InvalidWireDataException("offset " + offset + " of row " + (ii - 1)
                         + " ends before the row starts at " + previous);
             }
             previous = offset;
         }
-        if (previous > childSize) {
-            throw new InvalidWireDataException("last offset " + previous + " passes the end of the child, which has "
-                    + childSize + " elements");
-        }
+        // the offsets are in order, so the failed check is the last offset against the child
+        return new InvalidWireDataException("last offset " + previous + " passes the end of the child, which has "
+                + childSize + " elements");
     }
 
     /**
      * Checks the offsets and sizes of a list-view column, so that every row's elements lie within the child. Every row
      * is checked, null or not, since the expansion kernels copy every row before nulls are applied.
+     * <p>
+     * The reader finds where the rows end while decoding the sizes, in {@link BaseChunkReader#readListViewSizeBuffer},
+     * so the check costs no second pass over the offsets and sizes. Only a failed check walks the rows, to name the bad
+     * row.
      *
      * @param offsets the offsets, one per row
      * @param sizes the sizes, one per row
      * @param numElements the number of rows
      * @param childSize the number of elements in the child
+     * @param maxEnd the value {@link BaseChunkReader#readListViewSizeBuffer} returned for {@code offsets} and
+     *        {@code sizes}: the largest row end, or -1 if an offset or size is negative
      */
     public static void checkListViews(
             final IntChunk<?> offsets,
             final IntChunk<?> sizes,
             final int numElements,
+            final int childSize,
+            final long maxEnd) {
+        if (maxEnd < 0 || maxEnd > childSize) {
+            throw invalidListViews(offsets, sizes, numElements, childSize);
+        }
+    }
+
+    private static InvalidWireDataException invalidListViews(
+            final IntChunk<?> offsets,
+            final IntChunk<?> sizes,
+            final int numElements,
             final int childSize) {
-        // One branch-free pass, as in checkOffsets: the result is negative only if some offset or size is negative or
-        // some row ends past the child. The sums are taken in long arithmetic, so no sum overflows.
-        long signs = 0;
-        for (int ii = 0; ii < numElements; ++ii) {
-            final int offset = offsets.get(ii);
-            final int size = sizes.get(ii);
-            signs |= offset | size | (childSize - ((long) offset + size));
-        }
-        if (signs >= 0) {
-            return;
-        }
         for (int ii = 0; ii < numElements; ++ii) {
             final int offset = offsets.get(ii);
             final int size = sizes.get(ii);
             if (offset < 0 || size < 0 || (long) offset + size > childSize) {
-                throw new InvalidWireDataException("list view row " + ii + " (offset " + offset + ", size " + size
+                return new InvalidWireDataException("list view row " + ii + " (offset " + offset + ", size " + size
                         + ") does not lie within the child, which has " + childSize + " elements");
             }
         }
+        // unreachable when maxEnd describes these offsets and sizes; a failed check must still reject the column
+        return new InvalidWireDataException("list view rows do not lie within the child, which has " + childSize
+                + " elements");
     }
 
     /**
@@ -267,7 +279,7 @@ public final class WireValidation {
      * @param bufferLength the buffer length the message declares
      * @param bytesNeeded the bytes the declared elements occupy
      */
-    public static void checkBufferHolds(
+    public static void checkBufferLength(
             final String readerName,
             final String bufferName,
             final long bufferLength,

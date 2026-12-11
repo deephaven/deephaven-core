@@ -5,6 +5,7 @@ package io.deephaven.extensions.barrage.chunk;
 
 import io.deephaven.chunk.Chunk;
 import io.deephaven.chunk.ChunkType;
+import io.deephaven.chunk.IntChunk;
 import io.deephaven.chunk.WritableChunk;
 import io.deephaven.chunk.WritableIntChunk;
 import io.deephaven.chunk.WritableLongChunk;
@@ -55,6 +56,78 @@ public abstract class BaseChunkReader<READ_CHUNK_TYPE extends WritableChunk<Valu
             }
             ei += n;
         }
+    }
+
+    /**
+     * Reads {@code numOffsets} little-endian offsets, the offsets buffer of a list or map column, into {@code dest}, as
+     * {@link #readIntBuffer} does, and checks the order of the offsets while decoding them, so that the check costs no
+     * second pass over the offsets. The caller hands the result to {@link WireValidation#checkOffsets} once the child
+     * has been read.
+     *
+     * @param is the input to read from
+     * @param dest the chunk to populate, starting at position zero
+     * @param numOffsets the number of offsets to read
+     * @return the last offset, or -1 if any offset is negative or less than the offset before it
+     */
+    protected static int readOffsetBuffer(
+            @NotNull final DataInput is,
+            @NotNull final WritableIntChunk<?> dest,
+            final int numOffsets) throws IOException {
+        final byte[] buffer = new byte[Math.min(numOffsets, BULK_READ_INTS) * Integer.BYTES];
+        // The decode ORs together every offset and every difference between consecutive offsets, so the result is
+        // negative only if an offset is negative or decreases. A difference can overflow only when an offset is
+        // negative, which already sets the sign.
+        int signs = 0;
+        int previous = 0;
+        for (int ei = 0; ei < numOffsets;) {
+            final int n = Math.min(BULK_READ_INTS, numOffsets - ei);
+            is.readFully(buffer, 0, n * Integer.BYTES);
+            for (int jj = 0; jj < n; ++jj) {
+                final int offset = LittleEndianCodec.getInt(buffer, jj * Integer.BYTES);
+                dest.set(ei + jj, offset);
+                signs |= offset | (offset - previous);
+                previous = offset;
+            }
+            ei += n;
+        }
+        return signs < 0 ? -1 : previous;
+    }
+
+    /**
+     * Reads {@code numElements} little-endian sizes, the sizes buffer of a list-view column, into {@code dest}, as
+     * {@link #readIntBuffer} does, and finds where the rows end within the child while decoding the sizes, so that the
+     * check costs no second pass over the offsets and sizes. The caller hands the result to
+     * {@link WireValidation#checkListViews} once the child has been read.
+     *
+     * @param is the input to read from
+     * @param offsets the offsets already read, one per row
+     * @param dest the chunk to populate with the sizes, starting at position zero
+     * @param numElements the number of rows
+     * @return the largest row end, which is the largest sum of a row's offset and size, or -1 if any offset or size is
+     *         negative
+     */
+    protected static long readListViewSizeBuffer(
+            @NotNull final DataInput is,
+            @NotNull final IntChunk<?> offsets,
+            @NotNull final WritableIntChunk<?> dest,
+            final int numElements) throws IOException {
+        final byte[] buffer = new byte[Math.min(numElements, BULK_READ_INTS) * Integer.BYTES];
+        int signs = 0;
+        // the sums are taken in long arithmetic, so no sum overflows
+        long maxEnd = 0;
+        for (int ei = 0; ei < numElements;) {
+            final int n = Math.min(BULK_READ_INTS, numElements - ei);
+            is.readFully(buffer, 0, n * Integer.BYTES);
+            for (int jj = 0; jj < n; ++jj) {
+                final int size = LittleEndianCodec.getInt(buffer, jj * Integer.BYTES);
+                final int offset = offsets.get(ei + jj);
+                dest.set(ei + jj, size);
+                signs |= offset | size;
+                maxEnd = Math.max(maxEnd, (long) offset + size);
+            }
+            ei += n;
+        }
+        return signs < 0 ? -1 : maxEnd;
     }
 
     @FunctionalInterface

@@ -46,7 +46,7 @@ public class VarBinaryChunkReader<T> extends BaseChunkReader<WritableObjectChunk
         final int numElements = nodeInfo.numElements;
         // the offsets must cover every declared element before the element count sizes any allocation
         final long offBufRead = numElements == 0 ? 0 : (numElements + 1L) * Integer.BYTES;
-        WireValidation.checkBufferHolds(DEBUG_NAME, "offsets", offsetsBuffer, offBufRead);
+        WireValidation.checkBufferLength(DEBUG_NAME, "offsets", offsetsBuffer, offBufRead);
 
         final WritableObjectChunk<T, Values> chunk = castOrCreateChunk(
                 outChunk,

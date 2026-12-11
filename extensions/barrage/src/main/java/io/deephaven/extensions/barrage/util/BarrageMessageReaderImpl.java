@@ -324,7 +324,7 @@ public class BarrageMessageReaderImpl implements BarrageMessageReader {
                             }
 
                             // need to append the batch row data to the column chunks
-                            final WritableChunk<Values> inChunk = chunkWithRoomFor(
+                            final WritableChunk<Values> inChunk = ensureChunkCapacity(
                                     acd.data, columnChunkTypes[ci], (int) batch.length(), remaining);
 
                             // fill the chunk with data and assign back into the array
@@ -363,7 +363,7 @@ public class BarrageMessageReaderImpl implements BarrageMessageReader {
 
                             // need to append the batch row data to the column chunks
                             final WritableChunk<Values> inChunk =
-                                    chunkWithRoomFor(mcd.data, columnChunkTypes[ci], numRowsToRead, remaining);
+                                    ensureChunkCapacity(mcd.data, columnChunkTypes[ci], numRowsToRead, remaining);
 
                             // fill the chunk with data and assign back into the array
                             final WritableChunk<Values> outChunk = readers.get(ci).readChunk(
@@ -433,7 +433,7 @@ public class BarrageMessageReaderImpl implements BarrageMessageReader {
      * @param remaining the rows the metadata says remain for the column, including {@code rowsToAppend}
      * @return the chunk to append the rows to
      */
-    private static WritableChunk<Values> chunkWithRoomFor(
+    private static WritableChunk<Values> ensureChunkCapacity(
             final List<Chunk<Values>> data,
             final ChunkType chunkType,
             final int rowsToAppend,

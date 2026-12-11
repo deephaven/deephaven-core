@@ -58,7 +58,7 @@ public class FloatChunkReader extends BaseChunkReader<WritableFloatChunk<Values>
 
         // the payload must hold every declared element before the element count sizes any allocation
         final long payloadRead = (long) nodeInfo.numElements * Float.BYTES;
-        WireValidation.checkBufferHolds(DEBUG_NAME, "payload", payloadBuffer, payloadRead);
+        WireValidation.checkBufferLength(DEBUG_NAME, "payload", payloadBuffer, payloadRead);
 
         final WritableFloatChunk<Values> chunk = castOrCreateChunk(
                 outChunk,

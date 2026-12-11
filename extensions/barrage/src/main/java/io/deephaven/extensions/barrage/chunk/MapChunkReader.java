@@ -55,7 +55,7 @@ public class MapChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, Va
         // count in long arithmetic: an element count of Integer.MAX_VALUE would overflow an int offset count
         final long offsetCount = nodeInfo.numElements + 1L;
         final long offBufRead = nodeInfo.numElements == 0 ? 0 : offsetCount * Integer.BYTES;
-        WireValidation.checkBufferHolds(DEBUG_NAME, "offsets", offsetsBufferLength, offBufRead);
+        WireValidation.checkBufferLength(DEBUG_NAME, "offsets", offsetsBufferLength, offBufRead);
         final int numOffsets = LongSizedDataStructure.intSize(DEBUG_NAME, offsetCount);
 
         final WritableObjectChunk<T, Values> chunk = BaseChunkReader.castOrCreateChunk(
@@ -85,8 +85,8 @@ public class MapChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, Va
 
                 readValidityBuffer(is, numValidityLongs, validityBufferLength, isValid, DEBUG_NAME);
 
-                // Read offsets:
-                readIntBuffer(is, offsets, numOffsets);
+                // Read offsets, checking the order of the offsets while decoding them:
+                final int lastOffset = readOffsetBuffer(is, offsets, numOffsets);
                 if (offBufRead < offsetsBufferLength) {
                     is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, offsetsBufferLength - offBufRead));
                 }
@@ -106,7 +106,7 @@ public class MapChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, Va
                                 ChunkBoxer.getBoxer(valuesPrim.getChunkType(), valuesPrim.size())) {
                     // every row's entries must lie within both the keys and the values before the rows are built
                     WireValidation.checkOffsets(offsets, nodeInfo.numElements,
-                            Math.min(keysPrim.size(), valuesPrim.size()));
+                            Math.min(keysPrim.size(), valuesPrim.size()), lastOffset);
 
                     final ObjectChunk<Object, ? extends Values> keys = keyBoxer.box(keysPrim).asObjectChunk();
                     final ObjectChunk<Object, ? extends Values> values = valueBoxer.box(valuesPrim).asObjectChunk();

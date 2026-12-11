@@ -81,10 +81,10 @@ public class ListChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, V
         final long offBufRead = offsetCount * Integer.BYTES;
         final long lenBufRead = ((long) nodeInfo.numElements) * Integer.BYTES;
         if (mode != Mode.FIXED) {
-            WireValidation.checkBufferHolds(DEBUG_NAME, "offsets", offsetsBufferLength, offBufRead);
+            WireValidation.checkBufferLength(DEBUG_NAME, "offsets", offsetsBufferLength, offBufRead);
         }
         if (mode == Mode.VIEW) {
-            WireValidation.checkBufferHolds(DEBUG_NAME, "sizes", lengthsBufferLength, lenBufRead);
+            WireValidation.checkBufferLength(DEBUG_NAME, "sizes", lengthsBufferLength, lenBufRead);
         }
         final int numOffsets = LongSizedDataStructure.intSize(DEBUG_NAME, offsetCount);
         try (final WritableLongChunk<Values> isValid = WritableLongChunk.makeWritableChunk(numValidityLongs);
@@ -97,17 +97,24 @@ public class ListChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, V
 
             readValidityBuffer(is, numValidityLongs, validityBufferLength, isValid, DEBUG_NAME);
 
-            // Read offsets:
+            // Read offsets; a list's offsets are checked for order while they are decoded, and a list view's
+            // offsets have no order to check
+            int lastOffset = 0;
             if (offsets != null) {
-                readIntBuffer(is, offsets, numOffsets);
+                if (mode == Mode.VARIABLE) {
+                    lastOffset = readOffsetBuffer(is, offsets, numOffsets);
+                } else {
+                    readIntBuffer(is, offsets, numOffsets);
+                }
                 if (offBufRead < offsetsBufferLength) {
                     is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, offsetsBufferLength - offBufRead));
                 }
             }
 
-            // Read lengths:
+            // Read lengths, finding where the list views end within the child while decoding them:
+            long maxViewEnd = 0;
             if (lengths != null) {
-                readIntBuffer(is, lengths, nodeInfo.numElements);
+                maxViewEnd = readListViewSizeBuffer(is, offsets, lengths, nodeInfo.numElements);
                 if (lenBufRead < lengthsBufferLength) {
                     is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, lengthsBufferLength - lenBufRead));
                 }
@@ -119,9 +126,10 @@ public class ListChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, V
                 if (mode == Mode.FIXED) {
                     WireValidation.checkFixedSizeList(fixedSizeLength, nodeInfo.numElements, inner.size());
                 } else if (mode == Mode.VARIABLE) {
-                    WireValidation.checkOffsets(offsets, nodeInfo.numElements, inner.size());
+                    WireValidation.checkOffsets(offsets, nodeInfo.numElements, inner.size(), lastOffset);
                 } else {
-                    WireValidation.checkListViews(offsets, lengths, nodeInfo.numElements, inner.size());
+                    WireValidation.checkListViews(offsets, lengths, nodeInfo.numElements, inner.size(),
+                            maxViewEnd);
                 }
 
                 // the kernel allocates the result, if the caller supplied none, once the child bounds the row count

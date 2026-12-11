@@ -58,7 +58,7 @@ public class IntChunkReader extends BaseChunkReader<WritableIntChunk<Values>> {
 
         // the payload must hold every declared element before the element count sizes any allocation
         final long payloadRead = (long) nodeInfo.numElements * Integer.BYTES;
-        WireValidation.checkBufferHolds(DEBUG_NAME, "payload", payloadBuffer, payloadRead);
+        WireValidation.checkBufferLength(DEBUG_NAME, "payload", payloadBuffer, payloadRead);
 
         final WritableIntChunk<Values> chunk = castOrCreateChunk(
                 outChunk,

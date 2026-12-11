@@ -57,7 +57,7 @@ public class LongChunkReader extends BaseChunkReader<WritableLongChunk<Values>> 
 
         // the payload must hold every declared element before the element count sizes any allocation
         final long payloadRead = (long) nodeInfo.numElements * Long.BYTES;
-        WireValidation.checkBufferHolds(DEBUG_NAME, "payload", payloadBuffer, payloadRead);
+        WireValidation.checkBufferLength(DEBUG_NAME, "payload", payloadBuffer, payloadRead);
 
         final WritableLongChunk<Values> chunk = castOrCreateChunk(
                 outChunk,

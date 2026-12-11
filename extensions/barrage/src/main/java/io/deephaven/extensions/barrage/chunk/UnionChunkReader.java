@@ -69,9 +69,9 @@ public class UnionChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, 
         // the type ids and offsets must cover every declared element before the element count sizes any allocation
         final long coiBufRead = (long) nodeInfo.numElements * Byte.BYTES;
         final long offBufRead = (long) nodeInfo.numElements * Integer.BYTES;
-        WireValidation.checkBufferHolds(DEBUG_NAME, "type ids", coiBufferLength, coiBufRead);
+        WireValidation.checkBufferLength(DEBUG_NAME, "type ids", coiBufferLength, coiBufRead);
         if (mode == Mode.Dense) {
-            WireValidation.checkBufferHolds(DEBUG_NAME, "offsets", offsetsBufferLength, offBufRead);
+            WireValidation.checkBufferLength(DEBUG_NAME, "offsets", offsetsBufferLength, offBufRead);
         }
 
         final WritableObjectChunk<T, Values> result = castOrCreateChunk(

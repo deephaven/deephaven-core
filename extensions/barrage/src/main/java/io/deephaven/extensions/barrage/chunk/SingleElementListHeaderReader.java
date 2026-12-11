@@ -64,7 +64,7 @@ public class SingleElementListHeaderReader<READ_CHUNK_TYPE extends WritableChunk
             throw new InvalidWireDataException(
                     DEBUG_NAME + ": the header declares " + nodeInfo.numElements + " lists instead of one");
         }
-        WireValidation.checkBufferHolds(DEBUG_NAME, "offsets", offsetsBufferLength, Integer.BYTES * 2);
+        WireValidation.checkBufferLength(DEBUG_NAME, "offsets", offsetsBufferLength, Integer.BYTES * 2);
         final int startOffset = is.readInt(); // read the first offset; must be zero
         final int endOffset = is.readInt(); // read the second offset; the number of rows
         offsetsBufferLength -= Integer.BYTES * 2;

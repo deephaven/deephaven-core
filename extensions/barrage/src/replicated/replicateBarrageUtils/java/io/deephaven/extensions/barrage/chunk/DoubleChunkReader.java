@@ -58,7 +58,7 @@ public class DoubleChunkReader extends BaseChunkReader<WritableDoubleChunk<Value
 
         // the payload must hold every declared element before the element count sizes any allocation
         final long payloadRead = (long) nodeInfo.numElements * Double.BYTES;
-        WireValidation.checkBufferHolds(DEBUG_NAME, "payload", payloadBuffer, payloadRead);
+        WireValidation.checkBufferLength(DEBUG_NAME, "payload", payloadBuffer, payloadRead);
 
         final WritableDoubleChunk<Values> chunk = castOrCreateChunk(
                 outChunk,

@@ -83,7 +83,7 @@ public class BooleanChunkReader extends BaseChunkReader<WritableByteChunk<Values
         final long payloadBuffer = bufferInfoIter.nextLong();
 
         // the payload must hold every declared element before the element count sizes any allocation
-        WireValidation.checkBufferHolds(DEBUG_NAME, "payload", payloadBuffer, (nodeInfo.numElements + 7L) / 8L);
+        WireValidation.checkBufferLength(DEBUG_NAME, "payload", payloadBuffer, (nodeInfo.numElements + 7L) / 8L);
 
         final WritableByteChunk<Values> chunk = castOrCreateChunk(
                 outChunk,

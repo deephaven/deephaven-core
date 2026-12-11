@@ -26,6 +26,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 import java.util.stream.LongStream;
 
 import static io.deephaven.util.QueryConstants.NULL_INT;
@@ -89,7 +90,7 @@ public class MalformedChunkTest {
         }
     }
 
-    // region WIRE-1: declared counts must not size an allocation until the buffers are known to hold them
+    // region Declared sizes: declared counts must not size an allocation until the buffers are known to hold them
 
     @Test
     public void fieldNodeRejectsNegativeCounts() {
@@ -174,9 +175,9 @@ public class MalformedChunkTest {
                 .hasMessageContaining("offsets buffer holds 0 bytes");
     }
 
-    // endregion WIRE-1
+    // endregion Declared sizes
 
-    // region WIRE-2: rows the wire data does not cover must not expose a pooled chunk's earlier contents
+    // region Uncovered rows: rows the wire data does not cover must not expose a pooled chunk's earlier contents
 
     private static DataInput intsOf(final int... values) {
         final byte[] bytes = new byte[values.length * Integer.BYTES];
@@ -274,9 +275,9 @@ public class MalformedChunkTest {
         }
     }
 
-    // endregion WIRE-2
+    // endregion Uncovered rows
 
-    // region WIRE-5: run ends must cover every row exactly once
+    // region Run ends: run ends must cover every row exactly once
 
     private static final RunEndEncodedChunkReader INT_RUNS = new RunEndEncodedChunkReader(
             new IntChunkReader(OPTIONS), new IntChunkReader(OPTIONS), ChunkType.Int);
@@ -345,9 +346,9 @@ public class MalformedChunkTest {
                 .hasMessageContaining("runs end at row 4294967301");
     }
 
-    // endregion WIRE-5
+    // endregion Run ends
 
-    // region WIRE-6: dictionary indices must refer to a value of the dictionary
+    // region Dictionary indices: dictionary indices must refer to a value of the dictionary
 
     private static final long DICT_ID = 7;
 
@@ -403,9 +404,9 @@ public class MalformedChunkTest {
         }
     }
 
-    // endregion WIRE-6
+    // endregion Dictionary indices
 
-    // region WIRE-7: list offsets and sizes must lie within the child
+    // region List offsets: list offsets and sizes must lie within the child
 
     private static int[] concat(final int[]... arrays) {
         return Arrays.stream(arrays).flatMapToInt(Arrays::stream).toArray();
@@ -453,6 +454,59 @@ public class MalformedChunkTest {
         assertThatThrownBy(() -> read(reader, List.of(node(1), node(2)), new long[] {0, 4, 4, 0, 8},
                 intsOf(1, -1, 7, 8), null, 0, 0))
                 .isInstanceOf(InvalidWireDataException.class);
+    }
+
+    /** More rows than one bulk-read window of offsets holds, so that a check made while decoding spans windows. */
+    private static final int MANY_ROWS = 3000;
+
+    @Test
+    public void listReaderChecksOffsetsAcrossDecodeWindows() throws IOException {
+        // one element per row, so offset ii is ii
+        final int[] offsets = IntStream.rangeClosed(0, MANY_ROWS).toArray();
+        final int[] child = new int[MANY_ROWS];
+        try (final WritableObjectChunk<int[], Values> chunk = readLists(offsets, child)) {
+            assertThat(chunk.size()).isEqualTo(MANY_ROWS);
+        }
+        // a default window holds 1024 offsets: a decrease at the end of a window, at the start of the next window,
+        // just inside the next window, and at the last offset
+        for (final int bad : new int[] {1023, 1024, 1025, MANY_ROWS}) {
+            final int[] decreasing = offsets.clone();
+            decreasing[bad] = bad - 2;
+            assertThatThrownBy(() -> readLists(decreasing, child))
+                    .as("offset " + bad)
+                    .isInstanceOf(InvalidWireDataException.class)
+                    .hasMessageContaining("offset " + (bad - 2) + " of row " + (bad - 1)
+                            + " ends before the row starts at " + (bad - 1));
+        }
+    }
+
+    @Test
+    public void listViewReaderChecksViewsAcrossDecodeWindows() throws IOException {
+        final ListChunkReader<int[]> reader = new ListChunkReader<>(ListChunkReader.Mode.VIEW, 0,
+                IntArrayExpansionKernel.INSTANCE, new IntChunkReader(OPTIONS));
+        final List<ChunkWriter.FieldNodeInfo> nodes = List.of(node(MANY_ROWS), node(2));
+        final long[] buffers = {0, MANY_ROWS * 4L, MANY_ROWS * 4L, 0, 8};
+        // every row views one of the child's two elements
+        final int[] offsets = IntStream.range(0, MANY_ROWS).map(ii -> ii % 2).toArray();
+        final int[] sizes = IntStream.range(0, MANY_ROWS).map(ii -> 1).toArray();
+        final int[] child = {7, 8};
+        try (final WritableObjectChunk<int[], Values> chunk =
+                read(reader, nodes, buffers, intsOf(concat(offsets, sizes, child)), null, 0, 0)) {
+            assertThat(chunk.size()).isEqualTo(MANY_ROWS);
+            assertThat(chunk.get(MANY_ROWS - 1)).containsExactly(8);
+        }
+        // a view past the child, at the start of the second window of sizes
+        final int[] tooLong = sizes.clone();
+        tooLong[1024] = 3;
+        assertThatThrownBy(() -> read(reader, nodes, buffers, intsOf(concat(offsets, tooLong, child)), null, 0, 0))
+                .isInstanceOf(InvalidWireDataException.class)
+                .hasMessageContaining("list view row 1024 (offset 0, size 3) does not lie within the child");
+        // a negative offset whose view still ends inside the child, at the end of the second window
+        final int[] negative = offsets.clone();
+        negative[2047] = -1;
+        assertThatThrownBy(() -> read(reader, nodes, buffers, intsOf(concat(negative, sizes, child)), null, 0, 0))
+                .isInstanceOf(InvalidWireDataException.class)
+                .hasMessageContaining("list view row 2047 (offset -1, size 1) does not lie within the child");
     }
 
     @Test
@@ -505,9 +559,9 @@ public class MalformedChunkTest {
                 .hasMessageContaining("union row 0 refers to element 5 of child 0, which has 1 elements");
     }
 
-    // endregion WIRE-7
+    // endregion List offsets
 
-    // region WIRE-8: the columns-as-list header's row count must match the column it wraps
+    // region Columns-as-list header: the columns-as-list header's row count must match the column it wraps
 
     /** Reads an int column wrapped in a columns-as-list header whose list runs from {@code start} to {@code end}. */
     private static WritableChunk<Values> readListWrapped(
@@ -569,5 +623,5 @@ public class MalformedChunkTest {
                 .hasMessageContaining("offsets buffer holds 0 bytes");
     }
 
-    // endregion WIRE-8
+    // endregion Columns-as-list header
 }
