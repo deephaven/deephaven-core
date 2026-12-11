@@ -50,7 +50,8 @@ public class BooleanChunkReader extends BaseChunkReader<WritableByteChunk<Values
                 final WritableObjectChunk<T, Values> chunk = castOrCreateChunk(
                         outChunk,
                         outOffset,
-                        Math.max(totalRows, inner.size()),
+                        inner.size(),
+                        totalRows,
                         WritableObjectChunk::makeWritableChunk,
                         WritableChunk::asWritableObjectChunk);
 
@@ -81,10 +82,14 @@ public class BooleanChunkReader extends BaseChunkReader<WritableByteChunk<Values
         final long validityBuffer = bufferInfoIter.nextLong();
         final long payloadBuffer = bufferInfoIter.nextLong();
 
+        // the payload must hold every declared element before the element count sizes any allocation
+        WireValidation.checkBufferLength(DEBUG_NAME, "payload", payloadBuffer, (nodeInfo.numElements + 7L) / 8L);
+
         final WritableByteChunk<Values> chunk = castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, nodeInfo.numElements),
+                nodeInfo.numElements,
+                totalRows,
                 WritableByteChunk::makeWritableChunk,
                 WritableChunk::asWritableByteChunk);
 
@@ -95,11 +100,6 @@ public class BooleanChunkReader extends BaseChunkReader<WritableByteChunk<Values
         final int numValidityLongs = (nodeInfo.numElements + 63) / 64;
         try (final WritableLongChunk<Values> isValid = WritableLongChunk.makeWritableChunk(numValidityLongs)) {
             readValidityBuffer(is, numValidityLongs, validityBuffer, isValid, DEBUG_NAME);
-
-            final int numPayloadBytesNeeded = (int) ((nodeInfo.numElements + 7L) / 8L);
-            if (payloadBuffer < numPayloadBytesNeeded) {
-                throw new IllegalStateException("payload buffer is too short for expected number of elements");
-            }
 
             // cannot use deephaven nulls as booleans are not nullable
             useValidityBuffer(conversion, is, nodeInfo, chunk, outOffset, isValid);

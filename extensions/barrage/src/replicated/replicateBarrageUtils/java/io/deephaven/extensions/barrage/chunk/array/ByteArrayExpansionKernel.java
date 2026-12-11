@@ -108,7 +108,8 @@ public class ByteArrayExpansionKernel implements ArrayExpansionKernel<byte[]> {
         final WritableObjectChunk<byte[], A> result = BaseChunkReader.castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, itemsInBatch),
+                itemsInBatch,
+                totalRows,
                 WritableObjectChunk::makeWritableChunk,
                 WritableChunk::asWritableObjectChunk);
 

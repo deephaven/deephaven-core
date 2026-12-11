@@ -10,7 +10,6 @@ import io.deephaven.extensions.barrage.BarrageOptions;
 import io.deephaven.extensions.barrage.BarrageTypeInfo;
 import io.deephaven.extensions.barrage.util.DefensiveDrainable;
 import io.deephaven.util.SafeCloseable;
-import io.deephaven.util.datastructures.LongSizedDataStructure;
 import io.deephaven.chunk.Chunk;
 import io.deephaven.util.referencecounting.ReferenceCounted;
 import org.apache.arrow.flatbuf.Field;
@@ -197,8 +196,7 @@ public interface ChunkWriter<SOURCE_CHUNK_TYPE extends Chunk<Values>> {
         }
 
         public FieldNodeInfo(final org.apache.arrow.flatbuf.FieldNode node) {
-            this(LongSizedDataStructure.intSize("FieldNodeInfo", node.length()),
-                    LongSizedDataStructure.intSize("FieldNodeInfo", node.nullCount()));
+            this(WireValidation.checkFieldNode(node.length(), node.nullCount()), (int) node.nullCount());
         }
     }
 

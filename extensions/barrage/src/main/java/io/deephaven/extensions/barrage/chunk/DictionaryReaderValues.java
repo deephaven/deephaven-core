@@ -223,6 +223,9 @@ final class DictionaryReaderValues implements SafeCloseable {
         }
     }
 
+    // The getters do not bound idx by size(): an index read from the wire must first pass
+    // WireValidation#checkDictionaryIndex, as DictionaryChunkReader does.
+
     byte getByte(final int idx) {
         return byteChunks[idx >> CHUNK_SHIFT].get(idx & CHUNK_MASK);
     }

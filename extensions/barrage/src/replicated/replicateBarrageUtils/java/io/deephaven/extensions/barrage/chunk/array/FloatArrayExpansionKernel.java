@@ -108,7 +108,8 @@ public class FloatArrayExpansionKernel implements ArrayExpansionKernel<float[]> 
         final WritableObjectChunk<float[], A> result = BaseChunkReader.castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, itemsInBatch),
+                itemsInBatch,
+                totalRows,
                 WritableObjectChunk::makeWritableChunk,
                 WritableChunk::asWritableObjectChunk);
 
