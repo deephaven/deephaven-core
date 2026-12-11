@@ -2,7 +2,7 @@
 title: numColumns
 ---
 
-The `numColumns` method returns the number of columns in a table. This is equivalent to `getDefinition().getColumns().length`.
+The `numColumns` method returns the number of columns in a table. This is equivalent to calling [`getDefinition`](./getDefinition.md) and then calling [`numColumns`](/core/javadoc/io/deephaven/engine/table/TableDefinition.html#numColumns()) on the returned [`TableDefinition`](/core/javadoc/io/deephaven/engine/table/TableDefinition.html).
 
 ## Syntax
 
@@ -12,21 +12,21 @@ source.numColumns()
 
 ## Parameters
 
-This method takes no parameters.
+This method takes no arguments.
 
 ## Returns
 
-The number of columns defined in the source table.
+An `int` giving the number of columns defined in the source table.
 
 ## Example
 
-The following example checks for the existence of certain column names in a table with three columns.
+The following example uses [`newTable`](../create/newTable.md) to create a table with three columns and prints the number of columns.
 
 ```groovy order=:log
 source = newTable(
-    stringCol("Title", "content"),
-    stringCol("ColumnName", "column_content"),
-    stringCol("AnotherColumn", "string"),
+    stringCol("Name", "A", "B"),
+    intCol("Value", 1, 2),
+    doubleCol("Price", 2.5, 3.75)
 )
 
 println source.numColumns()
@@ -35,4 +35,10 @@ println source.numColumns()
 ## Related documentation
 
 - [Create a new table](../../../how-to-guides/new-and-empty-table.md#newtable)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/engine/table/Table.html#numColumns())
+- [Access table metadata](../../../how-to-guides/metadata.md)
+- [`getDefinition`](./getDefinition.md)
+- [`hasColumns`](./hasColumns.md)
+- [`meta`](./meta.md)
+- [`newTable`](../create/newTable.md)
+- [Javadoc](/core/javadoc/io/deephaven/engine/table/Table.html#numColumns())
+- [`TableDefinition` Javadoc](/core/javadoc/io/deephaven/engine/table/TableDefinition.html)

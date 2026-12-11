@@ -2,7 +2,9 @@
 title: getAttribute
 ---
 
-The `getAttribute` method returns the value for the specified attribute key.
+The `getAttribute` method returns the value of the specified attribute from the source table's [`AttributeMap`](/core/javadoc/io/deephaven/engine/table/AttributeMap.html).
+
+Attributes are immutable key-value metadata on a table. The engine sets many of them automatically. For example, an append-only [input table](../../../how-to-guides/input-tables.md) carries the `InputTable`, `AddOnly`, and `AppendOnly` attributes. Users can attach their own attributes with [`withAttributes`](../select/withAttributes.md), which returns a new table that carries them.
 
 ## Syntax
 
@@ -22,13 +24,14 @@ The name of the attribute.
 
 ## Returns
 
-The value for the specified attribute key, or `null` if there was none.
+The attribute's value as an `Object`, or `null` if the table has no attribute with that key. Attribute values cannot be `null`, so a `null` return always means the attribute is absent. To check whether an attribute exists, see [`hasAttribute`](./hasAttribute.md).
 
 ## Examples
 
+The following example creates an [input table](../../../how-to-guides/input-tables.md) from a source table and then calls `getAttribute` on both. The source table has no `AddOnly` attribute, so the first call returns `null`. The input table has `AddOnly` set to `true`, so the second call returns `true`.
+
 ```groovy order=:log
 import io.deephaven.engine.table.impl.util.AppendOnlyArrayBackedInputTable
-import io.deephaven.engine.table.AttributeMap
 
 source = newTable(
     doubleCol("Doubles", 3.1, 5.45, -1.0),
@@ -43,10 +46,13 @@ println result.getAttribute("AddOnly")
 
 ## Related documentation
 
+- [Access table metadata](../../../how-to-guides/metadata.md)
+- [Create and use input tables](../../../how-to-guides/input-tables.md)
+- [`newTable`](../create/newTable.md)
 - [`withoutAttributes`](../create/withoutAttributes.md)
 - [`getAttributeKeys`](./getAttributeKeys.md)
 - [`getAttributes`](./getAttributes.md)
 - [`hasAttribute`](./hasAttribute.md)
 - [`retainingAttributes`](../select/retainingAttributes.md)
 - [`withAttributes`](../select/withAttributes.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/engine/table/AttributeMap.html#getAttribute(java.lang.String))
+- [Javadoc](/core/javadoc/io/deephaven/engine/table/AttributeMap.html#getAttribute(java.lang.String))
