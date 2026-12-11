@@ -207,6 +207,30 @@ source = empty_table(10).update(
 )
 ```
 
+A Boolean or String [null value](./null-inf-nan.md) arrives as `None` with a Python hint, such as `bool | None`, `str | None`, `Sequence[bool]` or `Sequence[str]`. It also arrives as `None` with `object`, a plain `np.ndarray`, or no hint. A NumPy `bool` or `str` array has no way to hold a null, so these hints raise an error on a Boolean or String null:
+
+- `npt.NDArray[np.bool_]` and `np.ndarray[np.bool_]`.
+- `npt.NDArray[np.str_]` and `np.ndarray[np.str_]`.
+
+Avoid the NumPy scalar hints `np.bool_` and `np.str_` too. They turn a null into `np.False_` or `np.str_('None')`.
+
+In the following example, `Label` holds a null in every third row. `count_nulls` takes each group's `Label` values with a `Sequence[str]` hint, so each null arrives as `None`:
+
+```python order=result,source
+from collections.abc import Sequence
+from deephaven import empty_table
+
+
+def count_nulls(values: Sequence[str]) -> int:
+    return sum(value is None for value in values)
+
+
+source = empty_table(6).update(
+    ["Group = i % 2", "Label = i % 3 == 0 ? (String) null : `s` + i"]
+)
+result = source.group_by("Group").update("NullCount = count_nulls(Label)")
+```
+
 ## Combine with built-in functions
 
 You can use Python functions alongside Deephaven's [built-in query language functions](./built-in-functions.md). The following example calls the Python function `my_func` and the built-in [`cos`](/core/javadoc/io/deephaven/function/Numeric.html#cos(double)) function in the same [query string](./query-string-overview.md). Because `my_func` returns a `float`, `source_meta` shows that `Y` is a `double` column:
