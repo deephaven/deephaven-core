@@ -528,8 +528,10 @@ from deephaven.liveness_scope import LivenessScope
 scope = LivenessScope()
 
 # a refreshing table subscribes to the table locations and their sizes
+# it uses its own TableDataService so it doesn't share table locations with t_static
+refreshing_data_service = TableDataService(backend)
 with scope.open():
-    t = data_service.make_table(TableKeyImpl("sample"), refreshing=True)
+    t = refreshing_data_service.make_table(TableKeyImpl("sample"), refreshing=True)
 ```
 
 While the tables are open in the IDE, call `add_ticker_data` again to append more data. The refreshing table `t` shows the new rows, and the static table `t_static` does not change.
