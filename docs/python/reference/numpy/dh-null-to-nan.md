@@ -26,9 +26,9 @@ The numpy array to convert.
 </Param>
 <Param name="type_promotion" type="bool" optional>
 
-When True, integer or character arrays are converted to new np.float64 arrays and Deephaven null values in them are converted to `np.nan`. Numpy arrays of float or double types are not affected by this flag, and Deephaven nulls will always be converted to `np.nan`.
+When True, integer, boolean, or character arrays are converted to new np.float64 arrays and Deephaven null values in them are converted to `np.nan`. Numpy arrays of float or double types are not affected by this flag, and Deephaven nulls will always be converted to `np.nan`.
 
-When False, integer or character arrays will cause an exception to be raised. Default is False.
+When False, integer, boolean, or character arrays will cause an exception to be raised. Default is False.
 
 </Param>
 </ParamTable>

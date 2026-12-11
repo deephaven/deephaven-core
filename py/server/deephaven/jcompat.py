@@ -396,8 +396,8 @@ def dh_null_to_nan(np_array: np.ndarray, type_promotion: bool = False) -> np.nda
 
     Args:
         np_array (np.ndarray): The numpy array to convert
-        type_promotion (bool): When False, integer or character arrays will cause an exception to be raised.
-            When True, integer or character arrays are converted to new np.float64 arrays and Deephaven null
+        type_promotion (bool): When False, integer, boolean, or character arrays will cause an exception to be raised.
+            When True, integer, boolean, or character arrays are converted to new np.float64 arrays and Deephaven null
             values in them are converted to np.nan. Numpy arrays of float or double types are not affected by this flag
             and Deephaven nulls in them are always converted to np.nan in a copy of the array. Defaults to False.
 
