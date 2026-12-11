@@ -245,7 +245,7 @@ When Numba is installed at startup, these rules apply to [`@vectorize`](https://
 - Deephaven passes a `@vectorize` function whole [chunks](../conceptual/vectorization-and-recipes.md#the-chunk-architecture) of column data as arrays, so one call computes many rows. A `@guvectorize` function still receives one row's values per call.
 - A `@vectorize` function must be the whole [formula](./formulas.md), as in `"C = f(A, B)"`. You can't use it inside a larger expression or cast its result.
 - Each argument to a `@vectorize` function must be a column, a variable, or a constant.
-- A null in a Boolean or String argument raises an error, because a NumPy `bool` or `str` array has no way to hold a null. Numba can't read the `None` that a plain [Python function](./python-functions.md#parameter-type-hints) gets instead. Filter out the nulls first, for example with [`where`](../reference/table-operations/filter/where.md) and `!isNull(Flag)`.
+- A null in a Boolean or String argument makes the call fail with an error from Numba. Numba gets the column values without a null check, and it can't read the `None` that a plain [Python function](./python-functions.md#parameter-type-hints) gets instead. Filter out the nulls first, for example with [`where`](../reference/table-operations/filter/where.md) and `!isNull(Flag)`.
 
 If you install Numba with `pip` in a running session instead, Deephaven treats `@vectorize` and `@guvectorize` functions like plain [Python functions](./python-functions.md) until the server restarts. Each call receives one row's values, and Deephaven takes the column types from [type hints](./python-functions.md#type-hints), not from the Numba signature.
 
