@@ -26,7 +26,7 @@ A table that is the same as the source table but keeps only the attributes whose
 
 ## Examples
 
-The following example creates an append-only [input table](../../../how-to-guides/input-tables.md). This table has the [`InputTable`](/core/javadoc/io/deephaven/engine/table/Table.html#INPUT_TABLE_ATTRIBUTE), [`AddOnly`](/core/javadoc/io/deephaven/engine/table/Table.html#ADD_ONLY_TABLE_ATTRIBUTE), and [`AppendOnly`](/core/javadoc/io/deephaven/engine/table/Table.html#APPEND_ONLY_TABLE_ATTRIBUTE) attributes. The example then uses `retainingAttributes` to keep only the `AddOnly` attribute. Because `result` no longer has the `InputTable` attribute, it is a read-only view of the input table. The calls to [`getAttributeKeys`](../metadata/getAttributeKeys.md) print the attribute keys of the source table and of the result.
+The following example creates an append-only [input table](../../../how-to-guides/input-tables.md) that has the [`InputTable`](/core/javadoc/io/deephaven/engine/table/Table.html#INPUT_TABLE_ATTRIBUTE), [`AddOnly`](/core/javadoc/io/deephaven/engine/table/Table.html#ADD_ONLY_TABLE_ATTRIBUTE), and [`AppendOnly`](/core/javadoc/io/deephaven/engine/table/Table.html#APPEND_ONLY_TABLE_ATTRIBUTE) attributes. The example then uses `retainingAttributes` to keep only the `AddOnly` attribute. Because `result` no longer has the `InputTable` attribute, it is a read-only view of the input table. The calls to [`getAttributeKeys`](../metadata/getAttributeKeys.md) print the attribute keys of the source table and of the result.
 
 ```groovy order=:log
 import io.deephaven.engine.table.impl.util.AppendOnlyArrayBackedInputTable
