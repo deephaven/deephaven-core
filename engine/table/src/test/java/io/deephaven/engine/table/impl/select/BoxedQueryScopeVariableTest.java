@@ -29,7 +29,7 @@ import static org.junit.Assert.assertEquals;
 
 /**
  * Pins that a formula and a filter treat boxed values the same way: a query-scope variable holding a box is read as its
- * primitive, a null test on a box is a reference test, and otherwise a boxed method result is unboxed where it meets a
+ * primitive, a null test on a box does not unbox it, and otherwise a boxed method result is unboxed where it meets a
  * primitive operator, throwing on a null box.
  */
 @RunWith(Parameterized.class)
