@@ -53,7 +53,7 @@ The generator decides whether to acquire the lock when code first requests a row
 - The calling thread is not [marked safe for serial table operations](../../../conceptual/query-engine/engine-locking.md#locking-from-python).
 - [`auto_locking`](/core/pydoc/code/deephaven.update_graph.html#deephaven.update_graph.auto_locking) is enabled, which is the default.
 
-Code in a console command or an [Application Mode](../../app-mode/application-mode-config.md) startup script runs while holding the [update graph](../../../conceptual/dag.md#update-graph-cycles)'s [exclusive lock](../../../conceptual/query-engine/engine-locking.md#exclusive-lock), so the generator does not acquire the [shared lock](../../../conceptual/query-engine/engine-locking.md#shared-lock) there. No [refreshing table](../../../conceptual/table-types.md) can update until the command or script finishes, so the rows it reads come from one consistent view. If you keep the generator and read more rows in a later console command, the table can update between the two commands, so those rows are not guaranteed to be consistent with the rows read earlier. Read the rows you need in one command, or close the generator.
+Code in a console command or an [Application Mode](../../app-mode/application-mode-config.md) startup script runs while holding the [update graph](../../../conceptual/dag.md#update-graph-cycles)'s [exclusive lock](../../../conceptual/query-engine/engine-locking.md#exclusive-lock), so the generator does not acquire the [shared lock](../../../conceptual/query-engine/engine-locking.md#shared-lock) there. No [refreshing table](../../../conceptual/table-types.md) can update until the command or script finishes, so the rows it reads come from one consistent view. The exception is a call that waits for an update, such as [`await_update`](../../table-operations/table-listeners/await-update.md), which releases the lock while it waits. If you keep the generator and read more rows in a later console command, the table can update between the two commands, so those rows are not guaranteed to be consistent with the rows read earlier. Read the rows you need in one command, or close the generator.
 
 For how iteration behaves on a [refreshing table](../../../conceptual/table-types.md) in console code, on threads you start, and in table listeners, see [Iterate over refreshing tables](../../../how-to-guides/iterate-table-data.md#iterate-over-refreshing-tables).
 
@@ -142,6 +142,7 @@ rows.close()
 - [Table iterators](../../../how-to-guides/iterate-table-data.md)
 - [Listen to ticking tables](../../../how-to-guides/table-listeners-python.md)
 - [Application Mode configuration](../../app-mode/application-mode-config.md)
+- [`await_update`](../../table-operations/table-listeners/await-update.md)
 - [`empty_table`](../../table-operations/create/emptyTable.md)
 - [`iter_chunk_dict`](./iter-chunk-dict.md)
 - [`iter_chunk_tuple`](./iter-chunk-tuple.md)
