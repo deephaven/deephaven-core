@@ -21,10 +21,22 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
+import static io.deephaven.engine.util.TableTools.byteCol;
+import static io.deephaven.engine.util.TableTools.charCol;
 import static io.deephaven.engine.util.TableTools.doubleCol;
+import static io.deephaven.engine.util.TableTools.floatCol;
 import static io.deephaven.engine.util.TableTools.intCol;
 import static io.deephaven.engine.util.TableTools.longCol;
+import static io.deephaven.engine.util.TableTools.shortCol;
+import static io.deephaven.util.QueryConstants.NULL_BYTE;
+import static io.deephaven.util.QueryConstants.NULL_CHAR;
+import static io.deephaven.util.QueryConstants.NULL_DOUBLE;
+import static io.deephaven.util.QueryConstants.NULL_FLOAT;
+import static io.deephaven.util.QueryConstants.NULL_INT;
+import static io.deephaven.util.QueryConstants.NULL_LONG;
+import static io.deephaven.util.QueryConstants.NULL_SHORT;
 import static org.junit.Assert.assertEquals;
 
 /**
@@ -67,6 +79,56 @@ public class BoxedQueryScopeVariableTest {
         /** Null below {@code 'b'}. */
         public static Character maybeChar(final char c) {
             return c < 'b' ? null : c;
+        }
+
+        // Each returns its type's Deephaven null value, boxed, for even x.
+        public static Byte sentinelByte(final int x) {
+            return (x & 1) == 0 ? NULL_BYTE : (byte) x;
+        }
+
+        public static Short sentinelShort(final int x) {
+            return (x & 1) == 0 ? NULL_SHORT : (short) x;
+        }
+
+        public static Character sentinelChar(final int x) {
+            return (x & 1) == 0 ? NULL_CHAR : (char) x;
+        }
+
+        public static Integer sentinelInt(final int x) {
+            return (x & 1) == 0 ? NULL_INT : x;
+        }
+
+        public static Long sentinelLong(final int x) {
+            return (x & 1) == 0 ? NULL_LONG : (long) x;
+        }
+
+        public static Float sentinelFloat(final int x) {
+            return (x & 1) == 0 ? NULL_FLOAT : (float) x;
+        }
+
+        public static Double sentinelDouble(final int x) {
+            return (x & 1) == 0 ? NULL_DOUBLE : (double) x;
+        }
+
+        // Each takes only its own type, so a narrower argument must widen to reach it.
+        public static short widenShort(final short x) {
+            return x;
+        }
+
+        public static int widenInt(final int x) {
+            return x;
+        }
+
+        public static long widenLong(final long x) {
+            return x;
+        }
+
+        public static float widenFloat(final float x) {
+            return x;
+        }
+
+        public static double widenDouble(final double x) {
+            return x;
         }
 
         public static int sumv(final int... xs) {
@@ -154,12 +216,89 @@ public class BoxedQueryScopeVariableTest {
         }
     }
 
+    // The same overloads in opposite orders, so a tie the parser breaks by reflection order fails in one of them.
+    public static final class Ascending {
+        public static String which(final byte x) {
+            return "byte";
+        }
+
+        public static String which(final short x) {
+            return "short";
+        }
+
+        public static String which(final char x) {
+            return "char";
+        }
+
+        public static String which(final int x) {
+            return "int";
+        }
+
+        public static String which(final long x) {
+            return "long";
+        }
+
+        public static String which(final float x) {
+            return "float";
+        }
+
+        public static String which(final double x) {
+            return "double";
+        }
+    }
+
+    public static final class Descending {
+        public static String which(final double x) {
+            return "double";
+        }
+
+        public static String which(final float x) {
+            return "float";
+        }
+
+        public static String which(final long x) {
+            return "long";
+        }
+
+        public static String which(final int x) {
+            return "int";
+        }
+
+        public static String which(final char x) {
+            return "char";
+        }
+
+        public static String which(final short x) {
+            return "short";
+        }
+
+        public static String which(final byte x) {
+            return "byte";
+        }
+    }
+
+    private static final List<String> NARROWER = List.of("Byte", "Short", "Char", "Int", "Long", "Float");
+
+    /** The types each type widens to (JLS 5.1.2). */
+    private static final Map<String, List<String>> WIDER = Map.of(
+            "Byte", List.of("Short", "Int", "Long", "Float", "Double"),
+            "Short", List.of("Int", "Long", "Float", "Double"),
+            "Char", List.of("Int", "Long", "Float", "Double"),
+            "Int", List.of("Long", "Float", "Double"),
+            "Long", List.of("Float", "Double"),
+            "Float", List.of("Double"));
+
+    private static final Map<String, Object> ONE = Map.of(
+            "Short", (short) 1, "Int", 1, "Long", 1L, "Float", 1f, "Double", 1d);
+
     @Before
     public void setUp() {
         savedUseKernelFormulas = DhFormulaColumn.useKernelFormulasProperty;
         DhFormulaColumn.useKernelFormulasProperty = useKernelFormulas;
         ExecutionContext.getContext().getQueryLibrary().importStatic(Lib.class);
         ExecutionContext.getContext().getQueryLibrary().importClass(WidenOrBox.class);
+        ExecutionContext.getContext().getQueryLibrary().importClass(Ascending.class);
+        ExecutionContext.getContext().getQueryLibrary().importClass(Descending.class);
         QueryScope.addParam("bc", Character.valueOf('q'));
         QueryScope.addParam("bi", Integer.valueOf(1));
         QueryScope.addParam("nv", null);
@@ -173,6 +312,33 @@ public class BoxedQueryScopeVariableTest {
     /** Row 0 has non-null boxes; row 1 has null boxes. */
     private static Table withNullRow() {
         return TableTools.newTable(intCol("I", 1, 2), longCol("L", 1, 2), doubleCol("D", 1.5, -2.5));
+    }
+
+    /** Row 0 holds 1 in each column; row 1 holds each type's Deephaven null value. {@code I} drives the sentinels. */
+    private static Table oneAndNullRow() {
+        return TableTools.newTable(intCol("I", 1, 2),
+                byteCol("ColByte", (byte) 1, NULL_BYTE), shortCol("ColShort", (short) 1, NULL_SHORT),
+                charCol("ColChar", (char) 1, NULL_CHAR), intCol("ColInt", 1, NULL_INT),
+                longCol("ColLong", 1, NULL_LONG), floatCol("ColFloat", 1, NULL_FLOAT),
+                doubleCol("ColDouble", 1, NULL_DOUBLE));
+    }
+
+    /** Query-scope variables {@code oneT} holding 1 and {@code nullT} holding T's Deephaven null value, boxed. */
+    private static void addOneAndNullVariables() {
+        QueryScope.addParam("oneByte", Byte.valueOf((byte) 1));
+        QueryScope.addParam("nullByte", Byte.valueOf(NULL_BYTE));
+        QueryScope.addParam("oneShort", Short.valueOf((short) 1));
+        QueryScope.addParam("nullShort", Short.valueOf(NULL_SHORT));
+        QueryScope.addParam("oneChar", Character.valueOf((char) 1));
+        QueryScope.addParam("nullChar", Character.valueOf(NULL_CHAR));
+        QueryScope.addParam("oneInt", Integer.valueOf(1));
+        QueryScope.addParam("nullInt", Integer.valueOf(NULL_INT));
+        QueryScope.addParam("oneLong", Long.valueOf(1));
+        QueryScope.addParam("nullLong", Long.valueOf(NULL_LONG));
+        QueryScope.addParam("oneFloat", Float.valueOf(1));
+        QueryScope.addParam("nullFloat", Float.valueOf(NULL_FLOAT));
+        QueryScope.addParam("oneDouble", Double.valueOf(1));
+        QueryScope.addParam("nullDouble", Double.valueOf(NULL_DOUBLE));
     }
 
     /** No null boxes. */
@@ -195,6 +361,71 @@ public class BoxedQueryScopeVariableTest {
     @Test
     public void isNullOfBoxIsTrueOnNullBox() {
         assertFormulaAndWhere(withNullRow(), "isNull(maybeInt(I))", false, true);
+    }
+
+    // A box holding its type's Deephaven null value counts as null.
+    @Test
+    public void boxHoldingNullValueIsNull() {
+        final Table source = withNullRow();
+        final List<String> mismatches = new ArrayList<>();
+        for (final String type : List.of("Byte", "Short", "Char", "Int", "Long", "Float", "Double")) {
+            final String box = "sentinel" + type + "(I)";
+            checkFormulaAndWhere(mismatches, source, box + " == null", false, true);
+            checkFormulaAndWhere(mismatches, source, box + " != null", true, false);
+            checkFormulaAndWhere(mismatches, source, "isNull(" + box + ")", false, true);
+        }
+        assertEquals("", String.join("\n", mismatches));
+    }
+
+    // A column or query-scope variable passed to a wider parameter widens, its null value becoming the wider type's.
+    @Test
+    public void primitiveWidensToEachWiderParameter() {
+        addOneAndNullVariables();
+        final Table source = oneAndNullRow();
+        final List<String> mismatches = new ArrayList<>();
+        for (final String type : NARROWER) {
+            for (final String wider : WIDER.get(type)) {
+                final Object one = ONE.get(wider);
+                checkFormulaAndWhereNullable(mismatches, source, "widen" + wider + "(Col" + type + ")", one, null);
+                checkFormulaAndWhereNullable(mismatches, source, "widen" + wider + "(one" + type + ")", one, one);
+                checkFormulaAndWhereNullable(mismatches, source, "widen" + wider + "(null" + type + ")", null, null);
+            }
+        }
+        assertEquals("", String.join("\n", mismatches));
+    }
+
+    // A boxed result passed to a wider parameter widens the same way.
+    @Test
+    public void boxWidensToEachWiderParameter() {
+        final Table source = oneAndNullRow();
+        final List<String> mismatches = new ArrayList<>();
+        for (final String type : NARROWER) {
+            for (final String wider : WIDER.get(type)) {
+                checkFormulaAndWhereNullable(mismatches, source, "widen" + wider + "(sentinel" + type + "(I))",
+                        ONE.get(wider), null);
+            }
+        }
+        assertEquals("", String.join("\n", mismatches));
+    }
+
+    // A column, query-scope variable or boxed result of each type binds the overload for its own type.
+    @Test
+    public void eachTypeBindsItsOwnOverload() {
+        addOneAndNullVariables();
+        final Table source = oneAndNullRow();
+        final List<String> mismatches = new ArrayList<>();
+        for (final String type : List.of("Byte", "Short", "Char", "Int", "Long", "Float", "Double")) {
+            final String name = type.equals("Int") ? "int" : type.toLowerCase();
+            for (final String overloads : List.of("Ascending", "Descending")) {
+                for (final String arg : List.of("Col" + type, "one" + type, "sentinel" + type + "(I)")) {
+                    final String expr = overloads + ".which(" + arg + ")";
+                    check(mismatches, "formula " + expr, List.of(name, name), () -> formulaValues(source, expr));
+                    final String filter = expr + ".equals(`" + name + "`)";
+                    check(mismatches, "where " + filter, List.of(0L, 1L), () -> wherePositions(source, filter));
+                }
+            }
+        }
+        assertEquals("", String.join("\n", mismatches));
     }
 
     // (b) in DH-24757
@@ -434,6 +665,23 @@ public class BoxedQueryScopeVariableTest {
         }
         check(mismatches, "formula " + expr, Arrays.asList(expected), () -> formulaValues(source, expr));
         check(mismatches, "where " + expr, kept, () -> wherePositions(source, expr));
+    }
+
+    /**
+     * {@code expr} gives {@code row0} and {@code row1} as a formula; {@code where(isNull(expr))} keeps the null rows.
+     */
+    private static void checkFormulaAndWhereNullable(final List<String> mismatches, final Table source,
+            final String expr, final Object row0, final Object row1) {
+        final List<Long> nullRows = new ArrayList<>();
+        if (row0 == null) {
+            nullRows.add(0L);
+        }
+        if (row1 == null) {
+            nullRows.add(1L);
+        }
+        check(mismatches, "formula " + expr, Arrays.asList(row0, row1), () -> formulaValues(source, expr));
+        final String filter = "isNull(" + expr + ")";
+        check(mismatches, "where " + filter, nullRows, () -> wherePositions(source, filter));
     }
 
     /** {@code expr} is {@code expected} on every row as a formula, and {@code where((expr) == expected)} keeps all. */
