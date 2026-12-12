@@ -997,6 +997,13 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
             return true;
         }
 
+        // dhqlIsAssignableFrom goes by binary numeric promotion, which takes byte and short to int, so it rejects byte
+        // to short
+        if (paramType.isPrimitive() && candidateParamType.isPrimitive()
+                && isWideningPrimitiveConversion(paramType, candidateParamType)) {
+            return true;
+        }
+
         final Class<?> maybePrimitive = ClassUtils.wrapperToPrimitive(paramType);
         if (maybePrimitive != null && dhqlIsAssignableFrom(candidateParamType, maybePrimitive)) {
             return true;
@@ -1956,17 +1963,19 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
     }
 
     /**
-     * Unboxes {@code arg}, of type {@code argType}, for a primitive parameter of type {@code paramType}, with the
-     * parameter's {@code xValue()} method. {@code Character} has only {@code charValue()}, so it is unboxed with that
-     * and cast to the parameter type.
+     * Unboxes {@code arg}, of type {@code argType}, for a primitive parameter of type {@code paramType}: with its own
+     * {@code xValue()} method, then cast to the parameter type if that is wider, so that a Deephaven null value widens
+     * to the wider type's.
      */
     private static Expression unboxArgument(final Expression arg, final Class<?> argType, final Class<?> paramType) {
-        if (argType == Character.class && paramType != char.class) {
-            return new CastExpr(
-                    new PrimitiveType(PrimitiveType.Primitive.valueOf(paramType.getSimpleName().toUpperCase())),
-                    new MethodCallExpr(arg, "charValue", new NodeList<>()));
+        final Class<?> unboxedType = TypeUtils.getUnboxedType(argType);
+        final Expression unboxed = new MethodCallExpr(arg, unboxedType.getSimpleName() + "Value", new NodeList<>());
+        if (unboxedType == paramType) {
+            return unboxed;
         }
-        return new MethodCallExpr(arg, paramType.getSimpleName() + "Value", new NodeList<>());
+        return new CastExpr(
+                new PrimitiveType(PrimitiveType.Primitive.valueOf(paramType.getSimpleName().toUpperCase())),
+                unboxed);
     }
 
     /**
