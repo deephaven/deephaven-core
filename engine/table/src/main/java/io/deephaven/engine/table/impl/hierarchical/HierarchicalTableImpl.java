@@ -41,6 +41,7 @@ import javax.annotation.OverridingMethodsMustInvokeSuper;
 import java.util.*;
 import java.util.function.Function;
 import java.util.function.LongUnaryOperator;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import static io.deephaven.engine.rowset.RowSequence.NULL_ROW_KEY;
@@ -1825,5 +1826,20 @@ public abstract class HierarchicalTableImpl<IFACE_TYPE extends HierarchicalTable
      */
     static void maybeWaitForSatisfaction(@Nullable final NotificationQueue.Dependency dependency) {
         ConstructSnapshot.maybeWaitForSatisfaction(dependency);
+    }
+
+    /**
+     * Construct a hierarchical table's structure: a sequence of snapshot-initialized operations, each typically on the
+     * result of the one before. An operation needs the update graph lock when {@code source} ticks too often for it to
+     * snapshot without one, and the operations after it read the same ticking data, so they keep the lock once one of
+     * them acquires it rather than each failing its own lock-free attempts first.
+     *
+     * @param source The table the structure is derived from
+     * @param construction The operations
+     * @return The result of {@code construction}
+     */
+    static <T> T callWithLockEscalation(@NotNull final Table source, @NotNull final Supplier<T> construction) {
+        return ConstructSnapshot.callWithLockEscalation(
+                source.isRefreshing() ? source.getUpdateGraph() : null, construction);
     }
 }

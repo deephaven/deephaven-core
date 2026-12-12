@@ -183,14 +183,16 @@ public class TreeTableImpl extends HierarchicalTableImpl<TreeTable, TreeTableImp
             return withNodeOperations(makeNodeOperationsRecorder().where(Filter.and(nodeFilters)));
         }
 
-        final QueryTable filteredSource = (QueryTable) source.apply(
-                new TreeTableFilter.Operator(this, sourceFilters.toArray(WhereFilter.ZERO_LENGTH_WHERE_FILTER_ARRAY)));
-        final QueryTable filteredTree = computeTree(filteredSource, parentIdentifierColumn);
-        return new TreeTableImpl(getAttributes(), filteredSource, filteredTree, sourceRowLookup, identifierColumn,
-                parentIdentifierColumn, nodeFilterColumns,
-                TreeNodeOperationsRecorder.accumulate(nodeOperations,
-                        (TreeNodeOperationsRecorder) nodeFiltersRecorder, getNodeDefinition()),
-                availableColumnDefinitions);
+        return callWithLockEscalation(source, () -> {
+            final QueryTable filteredSource = (QueryTable) source.apply(new TreeTableFilter.Operator(
+                    this, sourceFilters.toArray(WhereFilter.ZERO_LENGTH_WHERE_FILTER_ARRAY)));
+            final QueryTable filteredTree = computeTree(filteredSource, parentIdentifierColumn);
+            return new TreeTableImpl(getAttributes(), filteredSource, filteredTree, sourceRowLookup, identifierColumn,
+                    parentIdentifierColumn, nodeFilterColumns,
+                    TreeNodeOperationsRecorder.accumulate(nodeOperations,
+                            (TreeNodeOperationsRecorder) nodeFiltersRecorder, getNodeDefinition()),
+                    availableColumnDefinitions);
+        });
     }
 
     /**
@@ -228,19 +230,18 @@ public class TreeTableImpl extends HierarchicalTableImpl<TreeTable, TreeTableImp
     public TreeTable rebase(@NotNull final Table newSource) {
         checkRebaseDefinition("TreeTable", source, newSource);
 
-        final QueryTable newSourceQueryTable = (QueryTable) newSource.coalesce();
-
-        return makeTreeInternal(newSourceQueryTable, identifierColumn, parentIdentifierColumn, getAttributes(),
-                nodeFilterColumns, nodeOperations, availableColumnDefinitions);
+        return callWithLockEscalation(newSource, () -> makeTreeInternal((QueryTable) newSource.coalesce(),
+                identifierColumn, parentIdentifierColumn, getAttributes(),
+                nodeFilterColumns, nodeOperations, availableColumnDefinitions));
     }
 
     public static TreeTable makeTree(
             @NotNull final QueryTable source,
             @NotNull final ColumnName identifierColumn,
             @NotNull final ColumnName parentIdentifierColumn) {
-        return makeTreeInternal(source, identifierColumn, parentIdentifierColumn,
+        return callWithLockEscalation(source, () -> makeTreeInternal(source, identifierColumn, parentIdentifierColumn,
                 source.getAttributes(ak -> shouldCopyAttribute(ak, BaseTable.CopyAttributeOperation.Tree)), Set.of(),
-                null, null);
+                null, null));
     }
 
     private static @NotNull TreeTableImpl makeTreeInternal(
