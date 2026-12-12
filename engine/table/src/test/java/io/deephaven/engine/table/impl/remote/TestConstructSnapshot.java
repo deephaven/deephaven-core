@@ -468,6 +468,194 @@ public class TestConstructSnapshot extends RefreshingTableTestCase {
         }
     }
 
+    /**
+     * Once a snapshot within {@link ConstructSnapshot#callWithLockEscalation} falls back to the shared update graph
+     * lock, the lock must stay held, the snapshots after it must run locked without concurrent attempts, and the lock
+     * must be released when the call returns.
+     */
+    @Test
+    public void testLockEscalationRetainsLock() throws InterruptedException, ExecutionException, TimeoutException {
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        final ExecutionContext executionContext = ExecutionContext.getContext();
+        final ExecutorService executor = Executors.newSingleThreadExecutor(
+                new NamingThreadFactory(TestConstructSnapshot.class, "TestConstructSnapshot Executor"));
+        try {
+            final ConstructSnapshot.SnapshotControl control = makeCurrentValuesControl(updateGraph);
+
+            final AtomicInteger firstConcurrentCalls = new AtomicInteger();
+            final AtomicInteger firstLockedCalls = new AtomicInteger();
+            final ConstructSnapshot.SnapshotFunction first =
+                    makeLockForcingFunction(updateGraph, firstConcurrentCalls, firstLockedCalls);
+            final AtomicInteger laterConcurrentCalls = new AtomicInteger();
+            final AtomicInteger laterLockedCalls = new AtomicInteger();
+            final ConstructSnapshot.SnapshotFunction later = (final boolean usePrev, final long beforeClockValue) -> {
+                (updateGraph.sharedLock().isHeldByCurrentThread() ? laterLockedCalls : laterConcurrentCalls)
+                        .incrementAndGet();
+                return true;
+            };
+
+            final String result = executor.submit(() -> {
+                try (final SafeCloseable ignored = executionContext.open()) {
+                    return ConstructSnapshot.callWithLockEscalation(updateGraph, () -> {
+                        ConstructSnapshot.callDataSnapshotFunction("first", control, first);
+                        assertTrue(updateGraph.sharedLock().isHeldByCurrentThread());
+                        ConstructSnapshot.callDataSnapshotFunction("second", control, later);
+                        ConstructSnapshot.callDataSnapshotFunction("third", control, later);
+                        assertTrue(updateGraph.sharedLock().isHeldByCurrentThread());
+                        return "done";
+                    });
+                }
+            }).get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+
+            assertEquals("done", result);
+            assertEquals(1, firstConcurrentCalls.get());
+            assertEquals(1, firstLockedCalls.get());
+            assertEquals(0, laterConcurrentCalls.get());
+            assertEquals(2, laterLockedCalls.get());
+
+            assertLockReleased(executor, executionContext, updateGraph, control);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    /**
+     * Until a snapshot needs the lock, {@link ConstructSnapshot#callWithLockEscalation} must not take it, and it must
+     * run its operations exactly once even when update cycles pass while they run.
+     */
+    @Test
+    public void testLockEscalationWithoutEscalation()
+            throws InterruptedException, ExecutionException, TimeoutException {
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        final ExecutionContext executionContext = ExecutionContext.getContext();
+        final ExecutorService executor = Executors.newSingleThreadExecutor(
+                new NamingThreadFactory(TestConstructSnapshot.class, "TestConstructSnapshot Executor"));
+        try {
+            final ConstructSnapshot.SnapshotControl control = makeCurrentValuesControl(updateGraph);
+
+            final CountDownLatch firstDone = new CountDownLatch(1);
+            final CountDownLatch cycleCompleted = new CountDownLatch(1);
+            final AtomicInteger operationsCalls = new AtomicInteger();
+            final AtomicInteger lockedCalls = new AtomicInteger();
+            final ConstructSnapshot.SnapshotFunction recording =
+                    (final boolean usePrev, final long beforeClockValue) -> {
+                        if (updateGraph.sharedLock().isHeldByCurrentThread()) {
+                            lockedCalls.incrementAndGet();
+                        }
+                        return true;
+                    };
+
+            final Future<Object> future = executor.submit(() -> {
+                try (final SafeCloseable ignored = executionContext.open()) {
+                    return ConstructSnapshot.callWithLockEscalation(updateGraph, () -> {
+                        operationsCalls.incrementAndGet();
+                        ConstructSnapshot.callDataSnapshotFunction("first", control, recording);
+                        firstDone.countDown();
+                        try {
+                            assertTrue(cycleCompleted.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+                        } catch (InterruptedException e) {
+                            throw new RuntimeException(e);
+                        }
+                        ConstructSnapshot.callDataSnapshotFunction("second", control, recording);
+                        return null;
+                    });
+                }
+            });
+
+            assertTrue(firstDone.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+            updateGraph.startCycleForUnitTests();
+            updateGraph.completeCycleForUnitTests();
+            cycleCompleted.countDown();
+            future.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+
+            assertEquals(1, operationsCalls.get());
+            assertEquals(0, lockedCalls.get());
+
+            assertLockReleased(executor, executionContext, updateGraph, control);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    /**
+     * An exception from the operations of {@link ConstructSnapshot#callWithLockEscalation} must propagate unchanged,
+     * and must not leak a lock acquired by a snapshot among them.
+     */
+    @Test
+    public void testLockEscalationReleasesLockOnException()
+            throws InterruptedException, ExecutionException, TimeoutException {
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        final ExecutionContext executionContext = ExecutionContext.getContext();
+        final ExecutorService executor = Executors.newSingleThreadExecutor(
+                new NamingThreadFactory(TestConstructSnapshot.class, "TestConstructSnapshot Executor"));
+        try {
+            final ConstructSnapshot.SnapshotControl control = makeCurrentValuesControl(updateGraph);
+            final ConstructSnapshot.SnapshotFunction escalating =
+                    makeLockForcingFunction(updateGraph, new AtomicInteger(), new AtomicInteger());
+            final IllegalStateException failure = new IllegalStateException("Deliberate failure after escalation");
+
+            final Future<Object> future = executor.submit(() -> {
+                try (final SafeCloseable ignored = executionContext.open()) {
+                    return ConstructSnapshot.callWithLockEscalation(updateGraph, () -> {
+                        ConstructSnapshot.callDataSnapshotFunction("escalating", control, escalating);
+                        assertTrue(updateGraph.sharedLock().isHeldByCurrentThread());
+                        throw failure;
+                    });
+                }
+            });
+            final ExecutionException thrown =
+                    assertThrows(ExecutionException.class, () -> future.get(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+            assertSame(failure, thrown.getCause());
+
+            assertLockReleased(executor, executionContext, updateGraph, control);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    /**
+     * Nested {@link ConstructSnapshot#callWithLockEscalation} calls must retain an acquired lock until the outermost
+     * call returns, and a lock the caller already holds must be left held.
+     */
+    @Test
+    public void testNestedLockEscalation() throws InterruptedException, ExecutionException, TimeoutException {
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        final ExecutionContext executionContext = ExecutionContext.getContext();
+        final ExecutorService executor = Executors.newSingleThreadExecutor(
+                new NamingThreadFactory(TestConstructSnapshot.class, "TestConstructSnapshot Executor"));
+        try {
+            final ConstructSnapshot.SnapshotControl control = makeCurrentValuesControl(updateGraph);
+            final ConstructSnapshot.SnapshotFunction escalating =
+                    makeLockForcingFunction(updateGraph, new AtomicInteger(), new AtomicInteger());
+
+            executor.submit(() -> {
+                try (final SafeCloseable ignored = executionContext.open()) {
+                    ConstructSnapshot.callWithLockEscalation(updateGraph, () -> {
+                        ConstructSnapshot.callWithLockEscalation(updateGraph,
+                                () -> ConstructSnapshot.callDataSnapshotFunction("escalating", control, escalating));
+                        assertTrue(updateGraph.sharedLock().isHeldByCurrentThread());
+                        return null;
+                    });
+                }
+                return null;
+            }).get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            assertLockReleased(executor, executionContext, updateGraph, control);
+
+            final boolean heldAfter = executor.submit(() -> {
+                try (final SafeCloseable ignored = executionContext.open()) {
+                    return updateGraph.sharedLock().computeLocked(() -> {
+                        ConstructSnapshot.callWithLockEscalation(updateGraph,
+                                () -> ConstructSnapshot.callDataSnapshotFunction("escalating", control, escalating));
+                        return updateGraph.sharedLock().isHeldByCurrentThread();
+                    });
+                }
+            }).get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            assertTrue(heldAfter);
+            assertLockReleased(executor, executionContext, updateGraph, control);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
 
     /**
      * Regression test for DH-23733.

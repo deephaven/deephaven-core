@@ -45,6 +45,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import io.deephaven.chunk.attributes.Values;
@@ -219,6 +220,12 @@ public class ConstructSnapshot {
         private boolean acquiredLock;
 
         /**
+         * The depth of nested {@link #callWithLockEscalation(UpdateGraph, Supplier) lock escalation} calls. While
+         * non-zero, a lock acquired on behalf of a snapshot is retained after the snapshot completes.
+         */
+        private int lockEscalationDepth;
+
+        /**
          * The last {@link LogicalClock} value that this state has observed.
          */
         private long lastObservedClockValue;
@@ -286,6 +293,26 @@ public class ConstructSnapshot {
             maybeClearUpdateGraph();
         }
 
+        /**
+         * Called before running operations with lock escalation, in order to increase depth.
+         *
+         * @param updateGraph The {@link UpdateGraph} whose lock should be retained once acquired
+         */
+        private void startLockEscalation(@NotNull final UpdateGraph updateGraph) {
+            checkAndRecordUpdateGraph(updateGraph);
+            ++lockEscalationDepth;
+        }
+
+        /**
+         * Called after running operations with lock escalation, in order to decrease depth and release the update graph
+         * lock if it was acquired during the operations and nothing else on this thread still needs it.
+         */
+        private void endLockEscalation() {
+            --lockEscalationDepth;
+            maybeReleaseLock();
+            maybeClearUpdateGraph();
+        }
+
         private void checkAndRecordUpdateGraph(@NotNull final UpdateGraph updateGraph) {
             if (this.updateGraph == null) {
                 this.updateGraph = updateGraph;
@@ -302,7 +329,8 @@ public class ConstructSnapshot {
         private void maybeClearUpdateGraph() {
             // Note that we must retain the update graph while we hold a lock acquired on behalf of a nested snapshot,
             // since we need it in order to release the lock.
-            if (concurrentSnapshotDepth == 0 && lockedSnapshotDepth == 0 && !acquiredLock) {
+            if (concurrentSnapshotDepth == 0 && lockedSnapshotDepth == 0 && lockEscalationDepth == 0
+                    && !acquiredLock) {
                 this.updateGraph = null;
             }
         }
@@ -404,11 +432,56 @@ public class ConstructSnapshot {
          * Release a shared update graph lock if necessary.
          */
         private void maybeReleaseLock() {
-            if (acquiredLock && concurrentSnapshotDepth == 0 && lockedSnapshotDepth == 0) {
+            if (acquiredLock && concurrentSnapshotDepth == 0 && lockedSnapshotDepth == 0 && lockEscalationDepth == 0) {
                 updateGraph.sharedLock().unlock();
                 acquiredLock = false;
                 updateGraph = null;
             }
+        }
+    }
+
+    /**
+     * Run a sequence of operations, such as table operations that each initialize from their own snapshot, so that once
+     * any snapshot among them falls back to acquiring the shared update graph lock, this thread retains the lock until
+     * {@code operations} completes.
+     *
+     * <p>
+     * A snapshot that needed the lock indicates that the operations are outlasting the gap between update cycles, so
+     * the snapshots that follow would likely fail their concurrent attempts as well. With the lock retained, those
+     * snapshots run once, locked, without concurrent attempts. Until a snapshot needs the lock, the operations run
+     * without it, exactly as they would outside this method.
+     * </p>
+     *
+     * <p>
+     * Unlike an enclosing {@link #callDataSnapshotFunction(String, SnapshotControl, SnapshotFunction) snapshot}, this
+     * imposes no consistency on the sequence as a whole: {@code operations} runs exactly once, each snapshot within it
+     * is consistent on its own terms, no liveness scope is opened, and exceptions propagate unchanged. It is suitable
+     * when each operation's result remains valid regardless of the update cycles that pass between operations, as with
+     * refreshing tables derived from one another.
+     * </p>
+     *
+     * <p>
+     * The lock is held only if this thread acquired it on behalf of a snapshot; a lock the caller already holds is
+     * neither acquired nor released. Calls may nest, and the lock is released when the outermost call (or enclosing
+     * snapshot) on this thread completes. All snapshots within {@code operations} must use {@code updateGraph}.
+     * </p>
+     *
+     * @param updateGraph The {@link UpdateGraph} the operations' snapshots use, or {@code null} if they are all static
+     * @param operations The operations to run
+     * @return The result of {@code operations}
+     */
+    public static <T> T callWithLockEscalation(
+            @Nullable final UpdateGraph updateGraph,
+            @NotNull final Supplier<T> operations) {
+        if (updateGraph == null) {
+            return operations.get();
+        }
+        final StateImpl state = StateImpl.get();
+        state.startLockEscalation(updateGraph);
+        try {
+            return operations.get();
+        } finally {
+            state.endLockEscalation();
         }
     }
 
@@ -1123,8 +1196,8 @@ public class ConstructSnapshot {
             return callDataSnapshotFunctionRefreshing(logPrefix, control, function, state, updateGraph, overallStart);
         } finally {
             // Release the update graph lock if a nested locked snapshot acquired it on this thread's behalf and no
-            // enclosing snapshot remains in progress. This is a no-op on all successful paths, but ensures that we do
-            // not leak the lock when an exception propagates out of a concurrent attempt.
+            // enclosing snapshot or lock escalation remains in progress. This is a no-op on all successful paths, but
+            // ensures that we do not leak the lock when an exception propagates out of a concurrent attempt.
             state.maybeReleaseLock();
         }
     }
@@ -1245,8 +1318,8 @@ public class ConstructSnapshot {
             }
             if (state.acquiredLock) {
                 // A nested locked snapshot acquired the update graph lock during this attempt, and it remains held
-                // until the outermost snapshot on this thread completes. We must not make another concurrent
-                // attempt (or sleep) while holding the lock, so fall back to a locked snapshot immediately.
+                // until the outermost snapshot or lock escalation on this thread completes. We must not make another
+                // concurrent attempt (or sleep) while holding the lock, so fall back to a locked snapshot immediately.
                 if (log.isDebugEnabled()) {
                     log.debug().append(logPrefix)
                             .append(" Nested snapshot acquired update graph lock, proceeding to locked snapshot")
