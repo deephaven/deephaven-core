@@ -13,6 +13,7 @@ import io.deephaven.csv.util.MutableObject;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.rowset.RowSequence;
 import io.deephaven.engine.rowset.RowSet;
+import io.deephaven.engine.rowset.RowSetBuilderRandom;
 import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.rowset.RowSetShiftData;
 import io.deephaven.engine.rowset.TrackingWritableRowSet;
@@ -674,6 +675,138 @@ public class QueryTableSortTest extends QueryTableTestBase {
         return sorted;
     }
 
+    /** One cycle of a refreshing sort: what it sent downstream and the row set it was left with. */
+    private static final class SortCycle {
+        final RowSet added;
+        final RowSet removed;
+        final RowSet modified;
+        final long[] shifts;
+        final RowSet result;
+
+        SortCycle(final TableUpdate update, final RowSet result) {
+            added = update.added().copy();
+            removed = update.removed().copy();
+            modified = update.modified().copy();
+            final RowSetShiftData shifted = update.shifted();
+            shifts = new long[3 * shifted.size()];
+            for (int ii = 0; ii < shifted.size(); ++ii) {
+                shifts[3 * ii] = shifted.getBeginRange(ii);
+                shifts[3 * ii + 1] = shifted.getEndRange(ii);
+                shifts[3 * ii + 2] = shifted.getShiftDelta(ii);
+            }
+            this.result = result.copy();
+        }
+    }
+
+    /**
+     * {@link SortListener#PLACE_RUNS_BEFORE_NEXT_ROW} is meant to change only how fast new rows are placed, never where
+     * they go. This test runs the same sequence of adds, removes and modifies twice, once with the setting off and once
+     * with it on, and requires the sorted table to send the same update downstream and hold the same rows after every
+     * cycle.
+     * <p>
+     * The values come from a small range, so many rows tie and the tie-breaking is exercised. Some new values sort
+     * before every existing row and some after.
+     */
+    @Test
+    public void testPlaceRunsBeforeNextRowMatchesSearch() {
+        final boolean savedRuns = SortListener.PLACE_RUNS_BEFORE_NEXT_ROW;
+        try {
+            // {initial rows, rows added per cycle, value range, cycles}
+            final int[][] shapes = {{20, 6, 5, 200}, {2_000, 40, 50, 200}, {50_000, 500, 1_000, 40}};
+            for (final int[] shape : shapes) {
+                for (final boolean descending : new boolean[] {false, true}) {
+                    SortListener.PLACE_RUNS_BEFORE_NEXT_ROW = false;
+                    final List<SortCycle> searched = sortChurn(shape[0], shape[1], shape[2], shape[3], descending);
+                    SortListener.PLACE_RUNS_BEFORE_NEXT_ROW = true;
+                    final List<SortCycle> placedInRuns = sortChurn(shape[0], shape[1], shape[2], shape[3], descending);
+                    for (int cycle = 0; cycle < searched.size(); ++cycle) {
+                        final String where = shape[0] + " rows, " + (descending ? "descending" : "ascending")
+                                + ", cycle " + cycle;
+                        final SortCycle expected = searched.get(cycle);
+                        final SortCycle actual = placedInRuns.get(cycle);
+                        assertEquals("added, " + where, expected.added, actual.added);
+                        assertEquals("removed, " + where, expected.removed, actual.removed);
+                        assertEquals("modified, " + where, expected.modified, actual.modified);
+                        assertArrayEquals("shifted, " + where, expected.shifts, actual.shifts);
+                        assertEquals("result row set, " + where, expected.result, actual.result);
+                    }
+                }
+            }
+        } finally {
+            SortListener.PLACE_RUNS_BEFORE_NEXT_ROW = savedRuns;
+        }
+    }
+
+    /**
+     * Sort a refreshing table of {@code initial} rows and drive it through {@code cycles} cycles, each adding
+     * {@code perCycle} rows and removing and modifying others. The updates depend only on the arguments.
+     */
+    private static List<SortCycle> sortChurn(final int initial, final int perCycle, final int valueRange,
+            final int cycles, final boolean descending) {
+        final Random random = new Random(initial);
+        final int[] initialValues = new int[initial];
+        for (int ii = 0; ii < initial; ++ii) {
+            initialValues[ii] = random.nextInt(valueRange);
+        }
+        final QueryTable table =
+                testRefreshingTable(RowSetFactory.flat(initial).toTracking(), intCol("A", initialValues));
+        final QueryTable sorted = (QueryTable) (descending ? table.sortDescending("A") : table.sort("A"));
+        final SimpleListener listener = new SimpleListener(sorted);
+        sorted.addUpdateListener(listener);
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        final List<SortCycle> result = new ArrayList<>();
+        long nextKey = initial;
+        for (int cycle = 0; cycle < cycles; ++cycle) {
+            final RowSet live = table.getRowSet();
+            final int liveSize = live.intSize();
+            final Set<Long> picked = new HashSet<>();
+            final RowSetBuilderRandom removedBuilder = RowSetFactory.builderRandom();
+            final RowSetBuilderRandom modifiedBuilder = RowSetFactory.builderRandom();
+            final int removes = Math.min(perCycle / 2, liveSize / 4);
+            final int modifies = Math.min(perCycle, liveSize / 4);
+            while (picked.size() < removes) {
+                final long key = live.get(random.nextInt(liveSize));
+                if (picked.add(key)) {
+                    removedBuilder.addKey(key);
+                }
+            }
+            while (picked.size() < removes + modifies) {
+                final long key = live.get(random.nextInt(liveSize));
+                if (picked.add(key)) {
+                    modifiedBuilder.addKey(key);
+                }
+            }
+            final RowSet removedKeys = removedBuilder.build();
+            final RowSet modifiedKeys = modifiedBuilder.build();
+            final RowSet addedKeys = RowSetFactory.fromRange(nextKey, nextKey + perCycle - 1);
+            nextKey += perCycle;
+            final int[] modifiedValues = churnValues(random, modifiedKeys.intSize(), valueRange);
+            final int[] addedValues = churnValues(random, perCycle, valueRange);
+            updateGraph.runWithinUnitTestCycle(() -> {
+                removeRows(table, removedKeys);
+                addToTable(table, modifiedKeys, intCol("A", modifiedValues));
+                addToTable(table, addedKeys, intCol("A", addedValues));
+                table.notifyListeners(addedKeys, removedKeys, modifiedKeys);
+            });
+            result.add(new SortCycle(listener.getUpdate(), sorted.getRowSet()));
+        }
+        assertTableEquals(descending ? table.snapshot().sortDescending("A") : table.snapshot().sort("A"), sorted);
+        sorted.removeUpdateListener(listener);
+        listener.close();
+        return result;
+    }
+
+    /** Values from {@code [0, valueRange)}, with an occasional value below or above that range. */
+    private static int[] churnValues(final Random random, final int count, final int valueRange) {
+        final int[] values = new int[count];
+        for (int ii = 0; ii < count; ++ii) {
+            final int roll = random.nextInt(50);
+            values[ii] = roll == 0 ? -1 - random.nextInt(3)
+                    : roll == 1 ? valueRange + random.nextInt(3) : random.nextInt(valueRange);
+        }
+        return values;
+    }
+
     private static void checkReverseLookup(final QueryTable source, final QueryTable sorted,
             final RowRedirection forward, final LongUnaryOperator reverse) {
         assertEquals(RowSequence.NULL_ROW_KEY, reverse.applyAsLong(RowSequence.NULL_ROW_KEY));
@@ -686,11 +819,19 @@ public class QueryTableSortTest extends QueryTableTestBase {
     }
 
     /**
-     * Past the window that started it, spread mode skips a gap only while the backlog and the rows to add near it fit
-     * in the free keys ahead. Each update here adds a cluster of rows, then more rows past the first check's window,
-     * and frees just enough keys beyond them to pass that check, in front of a long dense run. A respread of the dense
-     * run leaves it at most three quarters dense, so updates of the same shape shift a bounded total of rows rather
-     * than the whole run each time.
+     * Guards one detail of bounded spread mode. When it asks "do the rows I am carrying fit in the free space ahead?",
+     * it must count every row still to be added in that space, not only the ones close by.
+     * <p>
+     * The table starts as one long dense run. Each cycle:
+     * <ul>
+     * <li>adds 64 rows at one spot, which starts spread mode</li>
+     * <li>adds 100 more rows a little further on</li>
+     * <li>frees 150 keys beyond those</li>
+     * </ul>
+     * At the first check, spread mode is carrying 128 rows. Counting only those, they fit in the 150 free keys, so it
+     * would stop leaving gaps and shift the whole dense run, every cycle. Counting the 100 rows further on as well,
+     * they do not fit, so it keeps leaving gaps and opens up the dense run. The test requires the total number of rows
+     * shifted over all cycles to stay under a limit.
      */
     @Test
     public void testBoundedSpreadBeforeDenseRun() {
@@ -738,12 +879,13 @@ public class QueryTableSortTest extends QueryTableTestBase {
                 }
                 assertTableEquals(table.snapshot().sort("A"), sorted);
             }
-            // A respread ends once its backlog fits ahead in keys at most three quarters full, so it leaves at most
-            // three quarters of the run dense, and the run's respreads shift at most four times its rows in all. Each
-            // cycle's own placement shifts fewer than a thousand rows.
+            // A respread ends once its backlog fits ahead in keys at most three quarters full. With a backlog of b
+            // rows that is at most 3b rows ahead, and the respread has left about b rows behind it, so of the 5b rows
+            // at most 4b are still dense: four fifths. The run's respreads therefore shift at most five times its
+            // rows in all. Each cycle's own placement shifts fewer than a thousand rows.
             final long denseRun = initial - (initial / 2 + 2000);
             assertTrue("shifted rows per cycle " + Arrays.toString(shiftedRows),
-                    Arrays.stream(shiftedRows).sum() < 4 * denseRun + 1000L * cycles);
+                    Arrays.stream(shiftedRows).sum() < 5 * denseRun + 1000L * cycles);
         } finally {
             SortOperation.INITIAL_LAYOUT_RUN_SIZE = savedRunSize;
         }
