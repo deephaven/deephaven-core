@@ -54,21 +54,38 @@ public class SortLayoutBenchmark {
     private int cycles;
 
     /**
-     * uniform and hotspot sort one long column V. feed and feedZipf sort by Sym then Ts: rows arrive in nearly
-     * increasing Ts order (each Ts jittered by up to five rows' worth) with one of 10,000 symbols, chosen uniformly
-     * (feed) or with Zipf weights 1/rank (feedZipf).
+     * Where the new rows land in the sorted table.
+     * <ul>
+     * <li>uniform: anywhere, spread evenly over the whole table. Sorts one long column, V.</li>
+     * <li>hotspot: all in one small area in the middle of the table. The new values are drawn at random from a band far
+     * narrower than the typical gap between two original rows, so every new row lands somewhere among the rows hotspot
+     * has already added. Sorts V.</li>
+     * <li>hammer: all at one point. Each new value is one larger than the last, so every new row lands right after the
+     * previous new row, cycle after cycle. Sorts V.</li>
+     * <li>feed: near the end of each of 10,000 groups, one per symbol. Sorts by Sym then Ts; rows arrive in nearly
+     * increasing Ts order (each Ts jittered by up to five rows' worth) with a symbol chosen uniformly.</li>
+     * <li>feedZipf: as feed, but a few symbols get most of the rows (Zipf weights 1/rank).</li>
+     * </ul>
+     * hotspot gets more expensive under bounded spreading the longer it runs, so 100 cycles shows only its cheapest
+     * part. Run it with {@code -p cycles=1000} or more to see the rest.
      */
-    @Param({"uniform", "hotspot", "feed", "feedZipf"})
+    @Param({"uniform", "hotspot", "hammer", "feed", "feedZipf"})
     private String workload;
 
     @Param({"dense", "64/128", "1024/16384"})
     private String layout;
 
     /**
-     * unbounded (spread mode inserts gaps until its pass ends), sqrt (bounded, sqrt(size) window, eight lookahead
-     * windows), or local (bounded, 128-key window, one lookahead window).
+     * How spread mode behaves. Bounded spread mode changed two things at once: when spread mode stops, and the size of
+     * the window that starts it. These values cover the combinations.
+     * <ul>
+     * <li>unbounded: gaps until the pass ends, sqrt(size) window. The behavior before bounded spread mode.</li>
+     * <li>unbounded128: gaps until the pass ends, 128-key window. Only the window changed.</li>
+     * <li>sqrt: bounded, sqrt(size) window, eight lookahead windows. Only the stopping changed.</li>
+     * <li>local: bounded, 128-key window, one lookahead window. Both changed; the default settings.</li>
+     * </ul>
      */
-    @Param({"unbounded", "local"})
+    @Param({"unbounded", "unbounded128", "local"})
     private String spread;
 
     /** binary (one row set search per added row) or nextRow (next-row runs over the added rows). */
@@ -106,8 +123,8 @@ public class SortLayoutBenchmark {
         }
 
         SortListener.PLACE_RUNS_BEFORE_NEXT_ROW = search.equals("nextRow");
-        SortListener.REBALANCE_BOUNDED_SPREAD = !spread.equals("unbounded");
-        SortListener.REBALANCE_SPREAD_WINDOW = spread.equals("local") ? 128 : 0;
+        SortListener.REBALANCE_BOUNDED_SPREAD = !spread.startsWith("unbounded");
+        SortListener.REBALANCE_SPREAD_WINDOW = spread.equals("local") || spread.equals("unbounded128") ? 128 : 0;
         SortListener.REBALANCE_SPREAD_LOOKAHEAD_WINDOWS = spread.equals("local") ? 1 : 8;
         if (layout.equals("dense")) {
             SortOperation.INITIAL_LAYOUT_RUN_SIZE = 0;
@@ -168,6 +185,9 @@ public class SortLayoutBenchmark {
                     break;
                 case "hotspot":
                     values[ii] = hotspotLow + (random.nextLong() >>> 2) % hotspotWidth;
+                    break;
+                case "hammer":
+                    values[ii] = hotspotLow + (ii - initialSize);
                     break;
                 case "append":
                     values[ii] = range + ii;
