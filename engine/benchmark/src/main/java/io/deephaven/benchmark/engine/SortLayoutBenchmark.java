@@ -72,6 +72,15 @@ public class SortLayoutBenchmark {
     @Param({"uniform", "hotspot", "hammer", "feed", "feedZipf"})
     private String workload;
 
+    /**
+     * The layout a sort starts with.
+     * <ul>
+     * <li>dense: one solid run, no free keys.</li>
+     * <li>runSize/stride: a run of runSize rows starts every stride keys. 1024/16384 is the default layout.</li>
+     * <li>runSize/stride[subRunSize/subRunStride]: the same, with each run cut into sub-runs of subRunSize rows that
+     * start every subRunStride keys. 1024/16384[112/128] leaves 16 free keys after every 112 rows of a run.</li>
+     * </ul>
+     */
     @Param({"dense", "64/128", "1024/16384"})
     private String layout;
 
@@ -126,13 +135,25 @@ public class SortLayoutBenchmark {
         SortListener.REBALANCE_BOUNDED_SPREAD = !spread.startsWith("unbounded");
         SortListener.REBALANCE_SPREAD_WINDOW = spread.equals("local") || spread.equals("unbounded128") ? 128 : 0;
         SortListener.REBALANCE_SPREAD_LOOKAHEAD_WINDOWS = spread.equals("local") ? 1 : 8;
+        SortOperation.INITIAL_LAYOUT_SUB_RUN_SIZE = 0;
+        SortOperation.INITIAL_LAYOUT_SUB_RUN_STRIDE = 0;
         if (layout.equals("dense")) {
             SortOperation.INITIAL_LAYOUT_RUN_SIZE = 0;
             SortOperation.INITIAL_LAYOUT_STRIDE = 0;
         } else {
-            final String[] parts = layout.split("/");
+            // runSize/stride, optionally followed by [subRunSize/subRunStride].
+            final int bracket = layout.indexOf('[');
+            final String[] parts = (bracket < 0 ? layout : layout.substring(0, bracket)).split("/");
             SortOperation.INITIAL_LAYOUT_RUN_SIZE = Integer.parseInt(parts[0]);
             SortOperation.INITIAL_LAYOUT_STRIDE = Integer.parseInt(parts[1]);
+            if (bracket >= 0) {
+                if (!layout.endsWith("]")) {
+                    throw new IllegalArgumentException("layout " + layout + " has no closing bracket");
+                }
+                final String[] subRunParts = layout.substring(bracket + 1, layout.length() - 1).split("/");
+                SortOperation.INITIAL_LAYOUT_SUB_RUN_SIZE = Integer.parseInt(subRunParts[0]);
+                SortOperation.INITIAL_LAYOUT_SUB_RUN_STRIDE = Integer.parseInt(subRunParts[1]);
+            }
         }
     }
 

@@ -675,6 +675,120 @@ public class QueryTableSortTest extends QueryTableTestBase {
         return sorted;
     }
 
+    /**
+     * The initial layout with sub-runs of 112 rows every 128 keys ({@link SortOperation#INITIAL_LAYOUT_SUB_RUN_SIZE}
+     * and {@link SortOperation#INITIAL_LAYOUT_SUB_RUN_STRIDE}): a 1024-key run is 8 sub-runs of 112 rows followed by 16
+     * free keys, so a run holds 896 rows. The test checks three things:
+     * <ul>
+     * <li>every row is at the key that layout puts it at</li>
+     * <li>the sort stays correct when rows are added before the first row and after the last</li>
+     * <li>a sort that starts from this layout and goes through cycles of adds, removes and modifies still equals a
+     * fresh sort</li>
+     * </ul>
+     */
+    @Test
+    public void testInitialLayoutSubRuns() {
+        final int savedRunSize = SortOperation.INITIAL_LAYOUT_RUN_SIZE;
+        final int savedSubRunSize = SortOperation.INITIAL_LAYOUT_SUB_RUN_SIZE;
+        final int savedSubRunStride = SortOperation.INITIAL_LAYOUT_SUB_RUN_STRIDE;
+        try {
+            SortOperation.INITIAL_LAYOUT_RUN_SIZE = 1024;
+            SortOperation.INITIAL_LAYOUT_SUB_RUN_SIZE = 112;
+            SortOperation.INITIAL_LAYOUT_SUB_RUN_STRIDE = 128;
+            final int initial = 5_000;
+            final QueryTable sorted = checkSortAddingAtBothEnds(initial);
+            // checkSortAddingAtBothEnds added three rows before the first row and three after the last; the rows in
+            // between are still where the initial layout put them.
+            final RowSet layout = sorted.getRowSet();
+            final long firstInitialKey = layout.get(3);
+            assertEquals(0, firstInitialKey % SortOperation.INITIAL_LAYOUT_STRIDE);
+            for (int nn = 0; nn < initial; ++nn) {
+                // Row n is in run n / 896, in sub-run (n % 896) / 112 of that run, at offset (n % 896) % 112 of the
+                // sub-run.
+                final long inRun = nn % 896;
+                assertEquals("row " + nn, firstInitialKey + nn / 896 * (long) SortOperation.INITIAL_LAYOUT_STRIDE
+                        + inRun / 112 * 128 + inRun % 112, layout.get(3 + nn));
+            }
+            for (final boolean descending : new boolean[] {false, true}) {
+                sortChurn(20_000, 800, 2_000, 40, descending);
+            }
+        } finally {
+            SortOperation.INITIAL_LAYOUT_RUN_SIZE = savedRunSize;
+            SortOperation.INITIAL_LAYOUT_SUB_RUN_SIZE = savedSubRunSize;
+            SortOperation.INITIAL_LAYOUT_SUB_RUN_STRIDE = savedSubRunStride;
+        }
+    }
+
+    /**
+     * Sub-runs are on only when {@code 0 < sub-run size < sub-run stride <= run size}; see
+     * {@link SortOperation#INITIAL_LAYOUT_SUB_RUN_SIZE}. This test checks the settings that break that rule, and one
+     * that keeps it but does not divide evenly:
+     * <ul>
+     * <li>only one of the two settings set: the layout is the same as with sub-runs off</li>
+     * <li>a size equal to or larger than the stride: the same as off</li>
+     * <li>a stride larger than the run size: the same as off</li>
+     * <li>no runs at all (run size 0): the same as a dense layout with sub-runs off</li>
+     * <li>a stride that does not divide the run size: the last sub-run of each run is cut short. With a run size of
+     * 1000, a run is 7 sub-runs of 112 rows and 16 free keys, then 104 keys that all hold rows, so it holds 888
+     * rows</li>
+     * </ul>
+     * In the last case the test also checks that a sort starting from that layout stays correct through cycles of adds,
+     * removes and modifies.
+     */
+    @Test
+    public void testInitialLayoutSubRunsOddValues() {
+        final int savedRunSize = SortOperation.INITIAL_LAYOUT_RUN_SIZE;
+        final int savedSubRunSize = SortOperation.INITIAL_LAYOUT_SUB_RUN_SIZE;
+        final int savedSubRunStride = SortOperation.INITIAL_LAYOUT_SUB_RUN_STRIDE;
+        try {
+            final int initial = 5_000;
+            // {sub-run size, sub-run stride} pairs that leave sub-runs off in a 1024-key run.
+            final int[][] off = {{112, 0}, {0, 128}, {-1, 128}, {128, 128}, {500, 128}, {112, 2048}};
+            try (final RowSet full = initialLayout(initial, 1024, 0, 0)) {
+                for (final int[] pair : off) {
+                    try (final RowSet layout = initialLayout(initial, 1024, pair[0], pair[1])) {
+                        assertEquals("sub-run size " + pair[0] + ", stride " + pair[1], full, layout);
+                    }
+                }
+            }
+            try (final RowSet dense = initialLayout(initial, 0, 0, 0);
+                    final RowSet layout = initialLayout(initial, 0, 112, 128)) {
+                assertEquals("no runs", dense, layout);
+            }
+            try (final RowSet layout = initialLayout(initial, 1000, 112, 128)) {
+                final long firstKey = layout.firstRowKey();
+                assertEquals(0, firstKey % SortOperation.INITIAL_LAYOUT_STRIDE);
+                for (int nn = 0; nn < initial; ++nn) {
+                    // A run holds 7 * 112 + 104 = 888 rows. Rows 784 to 887 of a run are in its short last sub-run.
+                    final long inRun = nn % 888;
+                    assertEquals("row " + nn, firstKey + nn / 888 * (long) SortOperation.INITIAL_LAYOUT_STRIDE
+                            + inRun / 112 * 128 + inRun % 112, layout.get(nn));
+                }
+            }
+            SortOperation.INITIAL_LAYOUT_RUN_SIZE = 1000;
+            SortOperation.INITIAL_LAYOUT_SUB_RUN_SIZE = 112;
+            SortOperation.INITIAL_LAYOUT_SUB_RUN_STRIDE = 128;
+            for (final boolean descending : new boolean[] {false, true}) {
+                sortChurn(20_000, 800, 2_000, 40, descending);
+            }
+        } finally {
+            SortOperation.INITIAL_LAYOUT_RUN_SIZE = savedRunSize;
+            SortOperation.INITIAL_LAYOUT_SUB_RUN_SIZE = savedSubRunSize;
+            SortOperation.INITIAL_LAYOUT_SUB_RUN_STRIDE = savedSubRunStride;
+        }
+    }
+
+    /** The row set that a refreshing sort of {@code size} rows starts with, under the given layout settings. */
+    private static RowSet initialLayout(final int size, final int runSize, final int subRunSize,
+            final int subRunStride) {
+        SortOperation.INITIAL_LAYOUT_RUN_SIZE = runSize;
+        SortOperation.INITIAL_LAYOUT_SUB_RUN_SIZE = subRunSize;
+        SortOperation.INITIAL_LAYOUT_SUB_RUN_STRIDE = subRunStride;
+        final QueryTable table = testRefreshingTable(RowSetFactory.flat(size).toTracking(),
+                intCol("A", IntStream.range(0, size).toArray()));
+        return table.sort("A").getRowSet().copy();
+    }
+
     /** One cycle of a refreshing sort: what it sent downstream and the row set it was left with. */
     private static final class SortCycle {
         final RowSet added;
