@@ -44,12 +44,32 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
      * Rows per run of a refreshing sort's initial layout; zero or less lays the rows out in one dense run. Runs that
      * fill whole blocks of the sort's row redirection keep its memory proportional to the rows, and the free keys
      * between runs absorb inserts without shifting the rest of the result.
+     * <p>
+     * Why the default is 1,024: the row redirection keeps its values in a {@code LongSparseArraySource}, which stores
+     * them in blocks of 1,024 keys and allocates a block only when one of its keys is first written. With the default
+     * stride every run starts on a block boundary, so a full run fills exactly one block. The free keys between runs
+     * lie in blocks that are never allocated, so they cost no memory.
+     * <p>
+     * Setting this to zero brings back the old layout (one dense run) but not the old behavior, because bounded spread
+     * mode is still on, and it does poorly on a dense run: an insert shifts every row between it and the end of the
+     * run, and the run is still mostly dense afterwards, so the next insert pays the same price again.
+     * <p>
+     * To get the old behavior back, change three settings together:
+     * <ul>
+     * <li>this one to 0</li>
+     * <li>{@link SortListener#REBALANCE_BOUNDED_SPREAD} to false</li>
+     * <li>{@link SortListener#REBALANCE_SPREAD_WINDOW} to 0</li>
+     * </ul>
+     * <p>
+     * Not final only so that tests and benchmarks can change it. Production code must not assign it.
      */
     public static int INITIAL_LAYOUT_RUN_SIZE = Configuration.getInstance()
             .getIntegerWithDefault("QueryTable.intradaySort.initialLayout.runSize", 1024);
     /**
      * Keys from the start of one run of a refreshing sort's initial layout to the start of the next; a stride smaller
      * than the run size lays the runs out without gaps.
+     * <p>
+     * Not final only so that tests and benchmarks can change it. Production code must not assign it.
      */
     public static int INITIAL_LAYOUT_STRIDE = Configuration.getInstance()
             .getIntegerWithDefault("QueryTable.intradaySort.initialLayout.stride", 16384);
