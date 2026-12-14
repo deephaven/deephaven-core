@@ -15,6 +15,8 @@ import io.deephaven.util.SafeCloseable;
 import org.junit.Rule;
 import org.junit.Test;
 
+import java.util.List;
+
 import static io.deephaven.engine.testutil.TstUtils.i;
 import static io.deephaven.engine.util.TableTools.intCol;
 import static io.deephaven.engine.util.TableTools.newTable;
@@ -338,13 +340,63 @@ public class SeekRowTest {
         return new SeekRow(startingRow, column, seekValue, insensitive, contains, isBackward).seek(t);
     }
 
+    /**
+     * Asserts that seeking in {@code sorted}, which carries the sorted columns attribute for {@code column}, gives the
+     * same position as seeking in the same table without the attribute, from every starting row, in both directions and
+     * for every combination of {@code insensitive} and {@code contains}.
+     */
+    private static void assertSortedMatchesScan(Table sorted, String column, Object... seekValues) {
+        assertTrue(SortedColumnsAttribute.getOrderForColumn(sorted, column).isPresent());
+        final Table unmarked = sorted.withoutAttributes(List.of(Table.SORTED_COLUMNS_ATTRIBUTE));
+        assertTrue(SortedColumnsAttribute.getOrderForColumn(unmarked, column).isEmpty());
+        for (final Object seekValue : seekValues) {
+            for (long start = 0; start < sorted.size(); start++) {
+                for (final boolean insensitive : new boolean[] {false, true}) {
+                    for (final boolean contains : new boolean[] {false, true}) {
+                        for (final boolean isBackward : new boolean[] {false, true}) {
+                            assertEquals("seekValue=" + seekValue + ", start=" + start + ", insensitive="
+                                    + insensitive + ", contains=" + contains + ", isBackward=" + isBackward,
+                                    seek(unmarked, column, seekValue, start, insensitive, contains, isBackward),
+                                    seek(sorted, column, seekValue, start, insensitive, contains, isBackward));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    public void sortedContains() {
+        final Table t = newTable(stringCol("S", "apple", "banana", "cherry")).sort("S");
+        assertEquals(1, seek(t, "S", "an", 0, false, true, false));
+        assertEquals(1, seek(t, "S", "an", 2, false, true, true));
+        assertEquals(-1, seek(t, "S", "an", 0, false, false, false));
+    }
+
+    @Test
+    public void sortedInsensitive() {
+        final Table t = newTable(stringCol("S", "Banana", "apple", "cherry")).sort("S");
+        assertEquals(1, seek(t, "S", "APPLE", 0, true, false, false));
+        assertEquals(1, seek(t, "S", "APPLE", 2, true, false, true));
+        assertEquals(0, seek(t, "S", "banana", 2, true, false, false));
+        assertEquals(-1, seek(t, "S", "APPLE", 0, false, false, false));
+    }
+
+    @Test
+    public void sortedStringsMatchScan() {
+        final Table data = newTable(stringCol("S",
+                "banana", null, "Apple", "cherry", "apple", "Banana", "banana", "APPLE", null, "an"));
+        final Object[] seekValues = {"apple", "APPLE", "Apple", "banana", "an", "AN", "a", "zzz", "", null};
+        assertSortedMatchesScan(data.sort("S"), "S", seekValues);
+        assertSortedMatchesScan(data.sortDescending("S"), "S", seekValues);
+    }
+
     @Test
     public void containsOnNonStringColumn() {
         final Table data = newTable(intCol("num", 3, 1, 2, 1));
         assertEquals(1, seek(data, "num", 1, 3, false, true, false));
-        assertEquals(1, seek(data, "num", 1, 3, true, true, false));
-        assertEquals(3, seek(data, "num", 1, 1, false, true, true));
-        assertEquals(0, seek(data.sort("num"), "num", 1, 3, false, true, false));
+        assertEquals(0, seek(data.sort("num"), "num", 1, 3, true, true, false));
+        assertSortedMatchesScan(data.sort("num"), "num", 1, 2, 4);
     }
 
     @Test
@@ -364,6 +416,7 @@ public class SeekRowTest {
             assertEquals(5, seek(t, "num", 8, 5, false, false, false));
             assertEquals(-1, seek(t, "num", 4, 0, false, false, false));
         }
+        assertSortedMatchesScan(sorted, "num", 0, 1, 2, 3, 4, 5, 8, 9);
     }
 
     @Test
@@ -378,17 +431,17 @@ public class SeekRowTest {
             TstUtils.removeRows(data, i(10));
             for (final Table t : new Table[] {data, sorted}) {
                 assertEquals(2, seek(t, "S", "c", 0, false, false, false));
+                assertEquals(2, seek(t, "S", "c", 0, false, true, false));
                 assertEquals(0, seek(t, "S", "a", 2, false, false, false));
+                assertEquals(1, seek(t, "S", "B", 0, true, false, true));
             }
-            assertEquals(2, seek(data, "S", "c", 0, false, true, false));
-            assertEquals(1, seek(data, "S", "B", 0, true, false, true));
             updateGraph.markSourcesRefreshedForUnitTests();
         }
 
         for (final Table t : new Table[] {data, sorted}) {
             assertEquals(1, seek(t, "S", "c", 0, false, false, false));
             assertEquals(-1, seek(t, "S", "a", 0, false, false, false));
+            assertEquals(0, seek(t, "S", "B", 1, true, false, true));
         }
-        assertEquals(0, seek(data, "S", "B", 1, true, false, true));
     }
 }

@@ -55,7 +55,7 @@ public class SeekRow {
                     columnSource = table.getColumnSource(columnName);
                     usePrev = nestedUsePrev;
 
-                    if (order.isPresent()) {
+                    if (order.isPresent() && canBinarySearch()) {
                         final Comparable currValue = (Comparable) columnSourceGet(rowSet.get(startingRow));
                         int compareResult = nullSafeCompare(currValue, (Comparable) seekValue);
 
@@ -182,6 +182,14 @@ public class SeekRow {
         return result;
     }
 
+    /**
+     * A binary search over the sorted column can only find matches that compare equal to the seek value. A substring
+     * match, or a case-insensitive match against a column sorted case-sensitively, need not.
+     */
+    private boolean canBinarySearch() {
+        return !(seekValue instanceof String && (contains || insensitive));
+    }
+
     int nullSafeCompare(Comparable c1, Comparable c2) {
         if (c1 == c2) {
             return 0;
@@ -191,9 +199,6 @@ public class SeekRow {
         }
         if (c2 == null) {
             return 1;
-        }
-        if (insensitive) {
-            return ((String) c1).toLowerCase().compareTo(((String) c2).toLowerCase());
         }
         // noinspection unchecked
         return c1.compareTo(c2);
