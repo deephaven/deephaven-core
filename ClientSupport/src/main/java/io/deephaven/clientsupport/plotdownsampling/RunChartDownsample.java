@@ -26,6 +26,7 @@ import io.deephaven.engine.table.impl.sources.ReinterpretUtils;
 import io.deephaven.util.QueryConstants;
 import io.deephaven.util.annotations.VisibleForTesting;
 import io.deephaven.chunk.Chunk;
+import io.deephaven.chunk.ChunkType;
 import io.deephaven.chunk.LongChunk;
 import org.apache.commons.lang3.mutable.Mutable;
 import org.apache.commons.lang3.mutable.MutableObject;
@@ -33,8 +34,10 @@ import org.jetbrains.annotations.Nullable;
 
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -76,6 +79,14 @@ public class RunChartDownsample implements Function<Table, Table> {
             ? Configuration.getInstance().getIntegerArray(BUCKET_SIZES_KEY)
             : new int[] {500, 1000, 2000, 4000};
 
+    /**
+     * The largest pixel count a downsample accepts. Memory for the buckets is allocated up front, in proportion to the
+     * pixel count and the number of Y columns.
+     */
+    public static final int MAX_PIXEL_COUNT =
+            Configuration.getInstance().getIntegerForClassWithDefault(RunChartDownsample.class, "maxPixelCount",
+                    1 << 15);
+
     private final int pxCount;
     private final long[] zoomRange;
     private final String xColumnName;
@@ -83,13 +94,34 @@ public class RunChartDownsample implements Function<Table, Table> {
 
     public RunChartDownsample(final int pxCount, @Nullable final long[] zoomRange, final String xColumnName,
             final String[] yColumnNames) {
-        Assert.gt(pxCount, "pxCount", 0);
-        Assert.neqNull(xColumnName, "xColumnName");
-        Assert.neqNull(yColumnNames, "yColumnNames");
-        Assert.gt(yColumnNames.length, "yColumnNames.length", 0);
+        if (pxCount <= 0 || pxCount > MAX_PIXEL_COUNT) {
+            throw new IllegalArgumentException(
+                    "Pixel count must be between 1 and " + MAX_PIXEL_COUNT + ", was " + pxCount);
+        }
+        if (xColumnName == null || xColumnName.isEmpty()) {
+            throw new IllegalArgumentException("No X column specified");
+        }
+        if (yColumnNames == null || yColumnNames.length == 0) {
+            throw new IllegalArgumentException("No Y columns specified");
+        }
+        final Set<String> distinctYColumnNames = new HashSet<>();
+        for (final String yColumnName : yColumnNames) {
+            if (yColumnName == null || yColumnName.isEmpty()) {
+                throw new IllegalArgumentException("Empty Y column name");
+            }
+            if (!distinctYColumnNames.add(yColumnName)) {
+                throw new IllegalArgumentException("Duplicate Y column " + yColumnName);
+            }
+        }
         if (zoomRange != null) {
-            Assert.eq(zoomRange.length, "zoomRange.length", 2);
-            Assert.lt(zoomRange[0], "zoomRange[0]", zoomRange[1], "zoomRange[1]");
+            if (zoomRange.length != 2) {
+                throw new IllegalArgumentException(
+                        "Zoom range must have a start and an end, but has length " + zoomRange.length);
+            }
+            if (zoomRange[0] >= zoomRange[1]) {
+                throw new IllegalArgumentException("Zoom range start " + zoomRange[0]
+                        + " must be less than its end " + zoomRange[1]);
+            }
         }
         this.pxCount = pxCount;
         this.zoomRange = zoomRange;
@@ -126,6 +158,8 @@ public class RunChartDownsample implements Function<Table, Table> {
         final int minBins = findMatchingBinSize(pxCount);
 
         if (wholeTable instanceof QueryTable) {
+            validateColumns(wholeTable);
+
             final QueryTable wholeQueryTable = (QueryTable) wholeTable;
 
             return QueryPerformanceRecorder.withNugget(
@@ -246,6 +280,40 @@ public class RunChartDownsample implements Function<Table, Table> {
         }
     }
 
+    /**
+     * Checks that {@code table} has the X and Y columns, of types that can be downsampled.
+     */
+    private void validateColumns(final Table table) {
+        xSourceAsLong(table.getColumnSource(xColumnName), xColumnName);
+        for (final String yColumnName : yColumnNames) {
+            final ColumnSource<?> ySource = table.getColumnSource(yColumnName);
+            final ChunkType chunkType = ySource.getChunkType();
+            if (chunkType == ChunkType.Boolean
+                    || (chunkType == ChunkType.Object && !Comparable.class.isAssignableFrom(ySource.getType()))) {
+                throw new IllegalArgumentException(
+                        "Cannot downsample Y column " + yColumnName + " of type " + ySource.getType().getName());
+            }
+        }
+    }
+
+    /**
+     * Views the X column as nanoseconds or other long values.
+     */
+    @SuppressWarnings("unchecked")
+    private static ColumnSource<Long> xSourceAsLong(final ColumnSource<?> xSource, final String xColumnName) {
+        if (xSource.getType() == Instant.class) {
+            return ReinterpretUtils.instantToLongSource((ColumnSource<Instant>) xSource);
+        }
+        if (xSource.getType() == long.class) {
+            return (ColumnSource<Long>) xSource;
+        }
+        if (xSource.allowsReinterpret(long.class)) {
+            return xSource.reinterpret(long.class);
+        }
+        throw new IllegalArgumentException(
+                "Cannot use non-Instant, non-long x column " + xColumnName + " in downsample");
+    }
+
     private static int findMatchingBinSize(final int minBins) {
         return IntStream.of(BUCKET_SIZES)
                 .filter(bin -> bin >= minBins)
@@ -322,19 +390,7 @@ public class RunChartDownsample implements Function<Table, Table> {
             this.resultTable = resultTable;
             this.key = key;
 
-            final ColumnSource xSource = sourceTable.getColumnSource(key.xColumnName);
-            if (xSource.getType() == Instant.class) {
-                this.xColumnSource = ReinterpretUtils.instantToLongSource(xSource);
-            } else if (xSource.getType() == long.class) {
-                // noinspection unchecked
-                this.xColumnSource = xSource;
-            } else if (xSource.allowsReinterpret(long.class)) {
-                // noinspection unchecked
-                this.xColumnSource = xSource.reinterpret(long.class);
-            } else {
-                throw new IllegalArgumentException(
-                        "Cannot use non-Instant, non-long x column " + key.xColumnName + " in downsample");
-            }
+            this.xColumnSource = xSourceAsLong(sourceTable.getColumnSource(key.xColumnName), key.xColumnName);
 
             this.valueColumnSources = Arrays.stream(this.key.yColumnNames)
                     .map(colName -> (ColumnSource<?>) this.sourceTable.getColumnSource(colName))

@@ -498,6 +498,35 @@ public class RunChartDownsampleTest {
         downsampled.check();
     }
 
+    @Test
+    public void testInvalidArguments() {
+        final String[] y = {"Y"};
+        assertThrows(IllegalArgumentException.class, () -> new RunChartDownsample(0, null, "X", y));
+        assertThrows(IllegalArgumentException.class,
+                () -> new RunChartDownsample(RunChartDownsample.MAX_PIXEL_COUNT + 1, null, "X", y));
+        assertThrows(IllegalArgumentException.class, () -> new RunChartDownsample(100, null, null, y));
+        assertThrows(IllegalArgumentException.class, () -> new RunChartDownsample(100, null, "", y));
+        assertThrows(IllegalArgumentException.class, () -> new RunChartDownsample(100, null, "X", new String[] {""}));
+        assertThrows(IllegalArgumentException.class,
+                () -> new RunChartDownsample(100, null, "X", new String[] {"Y", null}));
+        assertThrows(IllegalArgumentException.class, () -> new RunChartDownsample(100, null, "X", new String[0]));
+        assertThrows(IllegalArgumentException.class,
+                () -> new RunChartDownsample(100, null, "X", new String[] {"Y", "Y"}));
+        assertThrows(IllegalArgumentException.class,
+                () -> new RunChartDownsample(100, new long[] {1, 2, 3}, "X", y));
+        assertThrows(IllegalArgumentException.class, () -> new RunChartDownsample(100, new long[] {2, 2}, "X", y));
+
+        final Table source = emptyTable(10).update("X = (long) i", "D = (double) i", "A = new int[] {i}");
+        assertThrows(IllegalArgumentException.class,
+                () -> new RunChartDownsample(100, null, "Q", new String[] {"D"}).apply(source));
+        assertThrows(IllegalArgumentException.class,
+                () -> new RunChartDownsample(100, null, "X", new String[] {"Q"}).apply(source));
+        assertThrows(IllegalArgumentException.class,
+                () -> new RunChartDownsample(100, null, "D", new String[] {"X"}).apply(source));
+        assertThrows(IllegalArgumentException.class,
+                () -> new RunChartDownsample(100, null, "X", new String[] {"A"}).apply(source));
+    }
+
     /**
      * The columns of a random source: a long X column from {@code xGenerator}, a double Y column with some nulls, and
      * an int Z column.
