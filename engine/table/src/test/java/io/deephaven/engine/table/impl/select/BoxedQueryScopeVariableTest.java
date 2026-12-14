@@ -277,6 +277,77 @@ public class BoxedQueryScopeVariableTest {
         }
     }
 
+    // A primitive argument can reach w(double) by widening or its own box's overload by boxing. The return types
+    // differ,
+    // so a parser that ranks boxing first types the call as String while javac binds w(double), and compilation fails.
+    public static final class DoubleFirst {
+        public static double w(final double x) {
+            return x;
+        }
+
+        public static String w(final Byte x) {
+            return "Byte";
+        }
+
+        public static String w(final Short x) {
+            return "Short";
+        }
+
+        public static String w(final Character x) {
+            return "Character";
+        }
+
+        public static String w(final Integer x) {
+            return "Integer";
+        }
+
+        public static String w(final Long x) {
+            return "Long";
+        }
+
+        public static String w(final Float x) {
+            return "Float";
+        }
+
+        public static String w(final Double x) {
+            return "Double";
+        }
+    }
+
+    public static final class DoubleLast {
+        public static String w(final Byte x) {
+            return "Byte";
+        }
+
+        public static String w(final Short x) {
+            return "Short";
+        }
+
+        public static String w(final Character x) {
+            return "Character";
+        }
+
+        public static String w(final Integer x) {
+            return "Integer";
+        }
+
+        public static String w(final Long x) {
+            return "Long";
+        }
+
+        public static String w(final Float x) {
+            return "Float";
+        }
+
+        public static String w(final Double x) {
+            return "Double";
+        }
+
+        public static double w(final double x) {
+            return x;
+        }
+    }
+
     private static final List<String> NARROWER = List.of("Byte", "Short", "Char", "Int", "Long", "Float");
 
     /** The types each type widens to (JLS 5.1.2). */
@@ -299,6 +370,8 @@ public class BoxedQueryScopeVariableTest {
         ExecutionContext.getContext().getQueryLibrary().importClass(WidenOrBox.class);
         ExecutionContext.getContext().getQueryLibrary().importClass(Ascending.class);
         ExecutionContext.getContext().getQueryLibrary().importClass(Descending.class);
+        ExecutionContext.getContext().getQueryLibrary().importClass(DoubleFirst.class);
+        ExecutionContext.getContext().getQueryLibrary().importClass(DoubleLast.class);
         QueryScope.addParam("bc", Character.valueOf('q'));
         QueryScope.addParam("bi", Integer.valueOf(1));
         QueryScope.addParam("nv", null);
@@ -423,6 +496,23 @@ public class BoxedQueryScopeVariableTest {
                     final String filter = expr + ".equals(`" + name + "`)";
                     check(mismatches, "where " + filter, List.of(0L, 1L), () -> wherePositions(source, filter));
                 }
+            }
+        }
+        assertEquals("", String.join("\n", mismatches));
+    }
+
+    // A primitive binds a widening overload before a boxing one, as in Java, whichever is declared first.
+    @Test
+    public void primitiveWidensBeforeBoxing() {
+        addOneAndNullVariables();
+        final Table source = oneAndNullRow();
+        final List<String> mismatches = new ArrayList<>();
+        for (final String type : List.of("Byte", "Short", "Char", "Int", "Long", "Float", "Double")) {
+            for (final String overloads : List.of("DoubleFirst", "DoubleLast")) {
+                final String w = overloads + ".w(";
+                checkFormulaAndWhereNullable(mismatches, source, w + "Col" + type + ")", 1d, null);
+                checkFormulaAndWhereNullable(mismatches, source, w + "one" + type + ")", 1d, 1d);
+                checkFormulaAndWhereNullable(mismatches, source, w + "null" + type + ")", null, null);
             }
         }
         assertEquals("", String.join("\n", mismatches));
