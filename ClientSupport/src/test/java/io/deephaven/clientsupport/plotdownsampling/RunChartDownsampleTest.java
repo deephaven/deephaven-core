@@ -48,8 +48,10 @@ import org.junit.Test;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
@@ -944,8 +946,9 @@ public class RunChartDownsampleTest {
 
     /**
      * Checks a downsampled table against its source: every result row is a source row, and for every bucket the result
-     * holds the first and last row and a row with the minimum and maximum of each Y column. A bucket without null Y
-     * values contributes at most {@code 2 + 2 * yColumns.length} rows.
+     * holds the first and last row, a row with the minimum and maximum of each Y column, and the rows on both sides of
+     * each edge of the first run of missing values in each Y column. Any other result row in a bucket holds a minimum
+     * or maximum of a Y column, and there are at most {@code 2 * yColumns.length} of those.
      */
     private static void assertConsistent(final Table source, final Table result, final long binWidth,
             @Nullable final long[] zoomRange, final String xColumn, final String... yColumns) {
@@ -970,7 +973,10 @@ public class RunChartDownsampleTest {
             assertTrue("first row missing from " + what, contains(resultRows, rows.get(0)));
             assertTrue("last row missing from " + what, contains(resultRows, rows.get(rows.size() - 1)));
 
-            boolean hasNull = false;
+            // the first and last rows and the gap edges, which the bucket must keep, and the rows that hold a minimum
+            // or maximum of some Y column
+            final Set<Long> required = new HashSet<>(List.of(rows.get(0), rows.get(rows.size() - 1)));
+            final Set<Long> extremes = new HashSet<>();
             for (final String yColumn : yColumns) {
                 final ColumnSource<?> ySource = source.getColumnSource(yColumn);
                 Comparable<Object> min = null;
@@ -978,8 +984,7 @@ public class RunChartDownsampleTest {
                 for (final long row : rows) {
                     // noinspection unchecked
                     final Comparable<Object> value = (Comparable<Object>) ySource.get(row);
-                    if (value == null) {
-                        hasNull = true;
+                    if (isMissing(value)) {
                         continue;
                     }
                     if (min == null || value.compareTo(min) < 0) {
@@ -989,6 +994,35 @@ public class RunChartDownsampleTest {
                         max = value;
                     }
                 }
+                // a chart draws a run of missing values as a gap, and one gap looks the same as several within the
+                // pixel a bucket is drawn in, so the result keeps the rows on both sides of each edge of the first
+                // run; the head and tail buckets do not keep gaps
+                if (bucket.getKey() != HEAD && bucket.getKey() != TAIL) {
+                    int runStart = 0;
+                    while (runStart < rows.size() && !isMissing(ySource.get(rows.get(runStart)))) {
+                        ++runStart;
+                    }
+                    int runEnd = runStart;
+                    while (runEnd + 1 < rows.size() && isMissing(ySource.get(rows.get(runEnd + 1)))) {
+                        ++runEnd;
+                    }
+                    if (runStart < rows.size()) {
+                        final List<Long> edges = new ArrayList<>();
+                        if (runStart > 0) {
+                            edges.add(rows.get(runStart - 1));
+                            edges.add(rows.get(runStart));
+                        }
+                        if (runEnd + 1 < rows.size()) {
+                            edges.add(rows.get(runEnd));
+                            edges.add(rows.get(runEnd + 1));
+                        }
+                        for (final long edge : edges) {
+                            assertTrue(yColumn + " gap edge " + edge + " missing from " + what,
+                                    contains(resultRows, edge));
+                        }
+                        required.addAll(edges);
+                    }
+                }
                 if (max == null) {
                     continue;
                 }
@@ -996,12 +1030,31 @@ public class RunChartDownsampleTest {
                         containsValue(resultRows, rows, ySource, min));
                 assertTrue(yColumn + " maximum " + max + " missing from " + what,
                         containsValue(resultRows, rows, ySource, max));
+                for (final long row : rows) {
+                    // noinspection unchecked
+                    final Comparable<Object> value = (Comparable<Object>) ySource.get(row);
+                    if (!isMissing(value) && (value.compareTo(min) == 0 || value.compareTo(max) == 0)) {
+                        extremes.add(row);
+                    }
+                }
             }
-            if (!hasNull) {
-                final long inResult = rows.stream().filter(row -> contains(resultRows, row)).count();
-                assertTrue(what + " has " + inResult + " result rows", inResult <= 2 + 2L * yColumns.length);
+
+            long extremeRows = 0;
+            for (final long row : rows) {
+                if (contains(resultRows, row) && !required.contains(row)) {
+                    assertTrue("row " + row + " is neither required nor an extreme in " + what, extremes.contains(row));
+                    ++extremeRows;
+                }
             }
+            assertTrue(what + " has " + extremeRows + " extreme rows", extremeRows <= 2L * yColumns.length);
         }
+    }
+
+    /**
+     * Whether a chart draws {@code value} as a gap.
+     */
+    private static boolean isMissing(final Object value) {
+        return value == null;
     }
 
     private static long bucketKey(final long x, final long binWidth, @Nullable final long[] zoomRange) {
