@@ -6,7 +6,6 @@ package io.deephaven.server.runner.scheduler;
 import dagger.Module;
 import dagger.Provides;
 import dagger.multibindings.ElementsIntoSet;
-import io.deephaven.base.clock.Clock;
 import io.deephaven.chunk.util.pools.MultiChunkPool;
 import io.deephaven.configuration.Configuration;
 import io.deephaven.engine.context.ExecutionContext;
@@ -102,7 +101,7 @@ public class SchedulerModule {
             }
         };
 
-        return new Scheduler.DelegatingImpl(serialExecutor, concurrentExecutor, Clock.system());
+        return new Scheduler.DelegatingImpl(serialExecutor, concurrentExecutor);
     }
 
     /**
