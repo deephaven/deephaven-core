@@ -52,6 +52,8 @@ import static io.deephaven.engine.testutil.TstUtils.initColumnInfos;
 import static io.deephaven.engine.testutil.TstUtils.i;
 import static io.deephaven.engine.testutil.TstUtils.testRefreshingTable;
 import static io.deephaven.engine.util.TableTools.doubleCol;
+import static io.deephaven.engine.util.TableTools.emptyTable;
+import static io.deephaven.engine.util.TableTools.newTable;
 import static io.deephaven.engine.util.TableTools.longCol;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -200,6 +202,35 @@ public class RunChartDownsampleTest {
             base.notifyListeners(added, i(), i());
         });
         downsampled.check();
+    }
+
+    @Test
+    public void testNarrowSources() {
+        // an X span narrower than the number of bins
+        new Downsampled(emptyTable(5).update("L = (long) i", "Y = i * 2"), 100, null, "L", "Y").check();
+        new Downsampled(emptyTable(5).update("T = DateTimeUtils.epochNanosToInstant(i)", "Y = i * 2"), 100, null, "T",
+                "Y").check();
+        // a single row
+        new Downsampled(emptyTable(1).update("L = (long) i", "Y = i * 2"), 100, null, "L", "Y").check();
+        // a zoom range narrower than the number of bins
+        new Downsampled(emptyTable(100).update("L = (long) i", "Y = i * 2"), 100, new long[] {10, 20}, "L", "Y")
+                .check();
+        // a span that overflows a long
+        new Downsampled(newTable(longCol("L", Long.MIN_VALUE + 1, 0, Long.MAX_VALUE), doubleCol("Y", 1, 2, 3)), 100,
+                null, "L", "Y").check();
+    }
+
+    @Test
+    public void testInitiallyEmptySource() {
+        final QueryTable source = testRefreshingTable(i().toTracking(), longCol("X"), doubleCol("Y"));
+        final Downsampled downsampled = new Downsampled(source, 100, null, "X", "Y");
+        downsampled.check();
+        updateGraph().runWithinUnitTestCycle(() -> {
+            addToTable(source, i(0, 1, 2), longCol("X", 0, 1, 2), doubleCol("Y", 3, 1, 2));
+            source.notifyListeners(i(0, 1, 2), i(), i());
+        });
+        downsampled.check();
+        assertEquals(i(0, 1, 2), downsampled.result.getRowSet());
     }
 
     /**

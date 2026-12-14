@@ -416,10 +416,6 @@ public class RunChartDownsample implements Function<Table, Table> {
             availableSlots.insert(position);
         }
 
-        private void rerange() {
-            rerange(false);
-        }
-
         private void rerange(final boolean usePrev) {
             // read the first and last value in the source table, and work out our new nanosPerPx value
             final long first;
@@ -428,14 +424,22 @@ public class RunChartDownsample implements Function<Table, Table> {
                 first = key.zoomRange[0];
                 last = key.zoomRange[1];
             } else {
-                final RowSet rowSet = usePrev ? sourceTable.getRowSet().copyPrev() : sourceTable.getRowSet();
-                first = xColumnSource.getLong(rowSet.firstRowKey());
-                last = xColumnSource.getLong(rowSet.lastRowKey());
+                final RowSet rowSet = usePrev ? sourceTable.getRowSet().prev() : sourceTable.getRowSet();
+                if (rowSet.isEmpty()) {
+                    first = last = 0;
+                } else if (usePrev) {
+                    first = xColumnSource.getPrevLong(rowSet.firstRowKey());
+                    last = xColumnSource.getPrevLong(rowSet.lastRowKey());
+                } else {
+                    first = xColumnSource.getLong(rowSet.firstRowKey());
+                    last = xColumnSource.getLong(rowSet.lastRowKey());
+                }
             }
 
-            // take the difference between first and last, divide by the requested number of bins,
-            // and add 10% so we can lose some without reranging right away
-            nanosPerPx = (long) (1.1 * (last - first) / key.bins);
+            // take the difference between first and last, divide by the requested number of bins, and add 10% so we
+            // can lose some without reranging right away; the difference is taken in floating point so that it cannot
+            // overflow, and a bin is at least one unit wide
+            nanosPerPx = Math.max(1, (long) (1.1 * ((double) last - (double) first) / key.bins));
         }
 
         private void handleAdded(final DownsampleChunkContext context, final boolean usePrev,
