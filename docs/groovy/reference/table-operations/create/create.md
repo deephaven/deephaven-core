@@ -2,16 +2,12 @@
 title: FunctionGeneratedTableFactory
 ---
 
-The [`FunctionGeneratedTableFactory`](/core/javadoc/io/deephaven/engine/table/impl/util/FunctionGeneratedTableFactory.html)'s `create` method is useful for creating tables that are dependent on one or more ticking tables, or for creating tables that need to be refreshed at a regular interval.
-The method creates a table by running the user-defined `tableGenerator` function. This function runs once when the table is created, and then again whenever any of the `sourceTables` ticks or `refreshIntervalMs` milliseconds elapse.
+The [`FunctionGeneratedTableFactory`](/core/javadoc/io/deephaven/engine/table/impl/util/FunctionGeneratedTableFactory.html)'s `create` method is useful for creating tables that depend on one or more [ticking tables](../../../conceptual/table-types.md), or that refresh at a regular interval.
+The method creates a [function-generated table](../../../how-to-guides/function-generated-tables.md) by running the user-defined `tableGenerator` function. This function runs once when the table is created, and then again whenever any of the `sourceTables` ticks or `refreshIntervalMs` milliseconds elapse. A [`FunctionGeneratedTableSpec`](/core/javadoc/io/deephaven/engine/table/impl/util/FunctionGeneratedTableSpec.html) can set either trigger and add options such as [blink table](../../../conceptual/table-types.md#specialization-3-blink) output.
 
-> [!NOTE]
-> The `tableGenerator` may access data in the `sourceTables`, but should not perform any further operations on them without careful handling. Since table operations may be memoized, a table operation may return a table created by a previous invocation of the same operation. Since that result will not have been included in the `sourceTables`, it is not automatically treated as a dependency for purposes of determining when it is safe to invoke `tableGenerator`.
-> This allows race conditions to exist between accessing the operation result and that result's own update processing. It is best to include all dependencies directly in `sourceTables` or only compute on-demand inputs under a `LivenessScope`.
+## When to use
 
-Every refresh in which the supplier produces a table replaces the result in full: the [table update](../../../conceptual/table-update-model.md) removes all previous rows and adds all newly generated rows, with no modified rows and no shifts, even when the generated data is unchanged. A `FunctionGeneratedTableSpec` with a retaining-last supplier may decline to produce a table on a refresh, in which case the previous result is retained with no update. By default, the generated data is copied into the result, which uses a flat, contiguous RowSet. The `FunctionGeneratedTableSpec` form can instead delegate to the generated table's ColumnSources and RowSet, or present the result as a blink table; see [Control the result with `FunctionGeneratedTableSpec`](../../../how-to-guides/function-generated-tables.md#control-the-result-with-functiongeneratedtablespec).
-
-When transforming a table, users should generally prefer to use regular table operations instead of this factory because they can perform some operations incrementally. However, `create` might require less development effort for small tables.
+Use `create` to bring data from outside Deephaven, such as a file, a database, or a web API, into a ticking table. It also suits results that are easiest to produce by running Groovy code that builds a whole table, such as a closure that rebuilds a table on a timer or from ticking inputs. Every refresh that produces a table replaces the entire result (see [Returns](#returns)), so the cost grows with the size of the result, not with the size of the change. To transform a table, prefer regular [table operations](../../../conceptual/table-operations-overview.md), many of which update their results incrementally. For small results, the full replacement costs little, and `create` can take less development effort than composing [table operations](../../../conceptual/table-operations-overview.md).
 
 ## Syntax
 
@@ -26,91 +22,154 @@ create(spec)
 <ParamTable>
 <Param name="tableGenerator" type="Supplier<Table>">
 
-A function that returns a table to copy into the output table.
+A function that returns the table whose data the result table presents. By default, the result copies that data, but the `copyData` option of `spec` can make it delegate to the generated table instead. It must return a table with the same column names and types on every invocation.
+
+If the `tableGenerator` throws an exception on the first invocation, `create` throws it. On a later refresh, the result table fails with that error and stops updating.
+
+When a console script calls `create`, the `tableGenerator` runs under a fallback [execution context](../../../conceptual/execution-context.md). That context keeps the console's [update graph](../../../conceptual/dag.md#update-graph-cycles), operation initializer, and query compiler, but not its query library or [query scope](../../../how-to-guides/query-scope.md). Formula operations such as [`update`](../select/update.md) fail without them, so the `tableGenerator` must open the console's [execution context](../../../conceptual/execution-context.md) before it runs them. See [Examples](#examples).
 
 </Param>
 <Param name="refreshIntervalMs" type="int">
 
-The interval (in milliseconds) at which the `tableGenerator` function is re-run.
+The interval, in milliseconds, at which the result table re-runs the `tableGenerator` function. The result table checks the interval once per [update cycle](../../../conceptual/table-update-model.md), so the `tableGenerator` runs on the first cycle after the interval elapses, and never more than once per cycle. A value of zero or less means no refresh: the `tableGenerator` runs once and the result is static.
 
 </Param>
 <Param name="sourceTables" type="Table...">
 
-If the `tableGenerator` function is dependent on one or more ticking tables, the tables must be specified here. This will cause the generated table to be recomputed on each tick. Every source table must be a refreshing table.
+If the `tableGenerator` reads from one or more [ticking tables](../../../conceptual/table-types.md), pass those tables here. The `tableGenerator` then re-runs once in each [update cycle](../../../conceptual/table-update-model.md) in which any of these tables ticks. Every source table must be a [ticking table](../../../conceptual/table-types.md). Passing a static table throws an `IllegalArgumentException`. Passing no source tables gives a static result.
+
+> [!NOTE]
+> The `tableGenerator` can read data from the `sourceTables`. Running more [table operations](../../../conceptual/table-operations-overview.md) on them needs care. Deephaven can [memoize](../../../conceptual/query-table-configuration.md#memoization) table operations, so an operation can return a table that an earlier identical call created. That table is not in `sourceTables`, so the engine does not wait for it before running the `tableGenerator`. The `tableGenerator` can then read the table before it finishes updating in the same cycle, which is a race condition. If the `tableGenerator` returns a ticking table that has not finished updating in the current cycle, the result table fails with an `IllegalStateException` that asks whether a dependency is missing.
+>
+> To avoid the race condition, do one of the following:
+>
+> - Pass every [ticking table](../../../conceptual/table-types.md) that the `tableGenerator` reads as one of the `sourceTables`.
+> - Derive any other tables inside the `tableGenerator` on every run, and create them under a [`LivenessScope`](../../engine/LivenessScope.md).
 
 </Param>
 <Param name="spec" type="FunctionGeneratedTableSpec">
 
-A specification describing how the table is generated and refreshed. It combines a table supplier, an optional refresh trigger (dependency tables or a refresh interval), and the `copyData`, `blinkTable`, and `tableDefinition` options. See the [how-to guide](../../../how-to-guides/function-generated-tables.md#control-the-result-with-functiongeneratedtablespec) for details.
+A [`FunctionGeneratedTableSpec`](/core/javadoc/io/deephaven/engine/table/impl/util/FunctionGeneratedTableSpec.html) describing how the table is generated and refreshed. Build it with the `FunctionGeneratedTableSpec.builder` method and these options. For details, see [Control the result with `FunctionGeneratedTableSpec`](../../../how-to-guides/function-generated-tables.md#control-the-result-with-functiongeneratedtablespec).
+
+- [`tableSupplier`](/core/javadoc/io/deephaven/engine/table/impl/util/FunctionGeneratedTableSpec.Builder.html): Takes the `tableGenerator`. Set exactly one of `tableSupplier` and `retainingLastTableSupplier`, or `build` throws an `IllegalArgumentException`.
+- [`retainingLastTableSupplier`](/core/javadoc/io/deephaven/engine/table/impl/util/FunctionGeneratedTableSpec.Builder.html): Takes a `Supplier<Optional<Table>>` in place of the `tableGenerator`. The supplier can return an empty `Optional` to skip a refresh. When it skips, a non-blink result keeps its previous rows and sends no update, and a blink result becomes empty. If it skips on the first invocation, the spec must supply a `tableDefinition`.
+- [`refreshInterval`](/core/javadoc/io/deephaven/engine/table/impl/util/FunctionGeneratedTableSpec.Builder.html): Sets a `Duration` at which the `tableGenerator` re-runs, like `refreshIntervalMs`. The interval must be between one millisecond and `Integer.MAX_VALUE` milliseconds, so `build` throws an `IllegalArgumentException` for a zero or negative interval instead of producing a static result. `refreshInterval` cannot be combined with `addDependencies`.
+- [`addDependencies`](/core/javadoc/io/deephaven/engine/table/impl/util/FunctionGeneratedTableSpec.Builder.html) (or `addAllDependencies`, which takes an `Iterable` of tables): Adds [ticking tables](../../../conceptual/table-types.md) that trigger a re-run when they tick, like `sourceTables`. As with `sourceTables`, a static table throws an `IllegalArgumentException`. It cannot be combined with `refreshInterval`.
+- [`tableDefinition`](/core/javadoc/io/deephaven/engine/table/impl/util/FunctionGeneratedTableSpec.Builder.html): Sets the result's columns, their types, and their order. When it is set, every generated table must be compatible with it.
+- [`copyData`](/core/javadoc/io/deephaven/engine/table/impl/util/FunctionGeneratedTableSpec.Builder.html): Sets whether the result copies the generated data. Defaults to `true`.
+  - With `copyData(true)`, `create` copies the data into the result's own [`ColumnSource`s](../../../conceptual/table-update-model.md#describing-table-updates), and the result uses a flat, contiguous [`RowSet`](../../../conceptual/table-update-model.md#describing-table-updates).
+  - With `copyData(false)`, the result uses the generated table's [`ColumnSource`s](../../../conceptual/table-update-model.md#describing-table-updates) and [`RowSet`](../../../conceptual/table-update-model.md#describing-table-updates) directly. If the generated table is a [ticking table](../../../conceptual/table-types.md), each of its [`ColumnSource`s](../../../conceptual/table-update-model.md#describing-table-updates) must be immutable, meaning its values never change after they are written.
+  - If the first generated table breaks that rule, `create` throws an `IllegalArgumentException`. If a later one breaks it, the result table fails with that error.
+
+  See [Copy data or delegate to the generated table](../../../how-to-guides/function-generated-tables.md#copy-data-or-delegate-to-the-generated-table).
+- [`blinkTable`](/core/javadoc/io/deephaven/engine/table/impl/util/FunctionGeneratedTableSpec.Builder.html): Makes the result a [blink table](../../../conceptual/table-types.md#specialization-3-blink) when set to `true`. A [blink table](../../../conceptual/table-types.md#specialization-3-blink) keeps only the rows generated during the current [update cycle](../../../conceptual/table-update-model.md). A blink result requires `refreshInterval` or dependencies. Without either, `build` throws an `IllegalArgumentException`.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-A table generated by the `tableGenerator` function. The result ticks when the call supplies a refresh trigger: one or more `sourceTables`, a positive `refreshIntervalMs`, or a `spec` carrying dependencies or a refresh interval. Without a trigger, the `tableGenerator` runs once and the result is static.
+A table generated by the `tableGenerator` function. The result ticks only when the call supplies one of these refresh triggers:
 
-## Example
+- One or more `sourceTables`.
+- A positive `refreshIntervalMs`.
+- A `spec` with dependencies (`addDependencies` or `addAllDependencies`) or a `refreshInterval`.
 
-In the following example, we create an [execution context](../../../conceptual/execution-context.md) and a `tableGenerator` function, which we then use to generate a table that re-runs the `tableGenerator` function every 2000ms.
+Without a trigger, the `tableGenerator` runs once and the result is static.
 
-```groovy order=result
+Each generated table replaces the result in full. Each [table update](../../../conceptual/table-update-model.md):
+
+- Removes all previous rows and adds all newly generated rows.
+- Contains no modified rows and no shifts, even when the generated data is unchanged.
+
+When both the previous result and the new table are empty, the result sends no update.
+
+## Examples
+
+Each example captures the console's [execution context](../../../conceptual/execution-context.md) with `defaultCtx = ExecutionContext.getContext()` and opens it inside the `tableGenerator` before running [table operations](../../../conceptual/table-operations-overview.md), as described under [Parameters](#parameters).
+
+The following example defines a `tableGenerator` function and re-runs it about every 2000 ms.
+
+```groovy ticking-table order=null
 import io.deephaven.engine.context.ExecutionContext
 import io.deephaven.util.SafeCloseable
 import io.deephaven.engine.table.impl.util.FunctionGeneratedTableFactory
 
-// create execution context
+// capture the current execution context
 defaultCtx = ExecutionContext.getContext()
 
 // define tableGenerator function
 tableGenerator = { ->
-    Random rand = new Random()
-    for (int i = 0; i < 5; ++i) {
-        try (SafeCloseable ignored = defaultCtx.open()) {
-            myTable = emptyTable(5).update("X = randomInt(0, 10)", "Y = randomDouble(0.0, 100.0)")
-        }
-        sleep(10)
+    try (SafeCloseable ignored = defaultCtx.open()) {
+        return emptyTable(5).update("X = randomInt(0, 10)", "Y = randomDouble(0.0, 100.0)")
     }
-    return myTable
 }
 
-// create a function-generated table that re-runs tableGenerator every 2000ms
+// create a function-generated table that re-runs tableGenerator about every 2000 ms
 result = FunctionGeneratedTableFactory.create(tableGenerator, 2000)
 ```
 
-If the `tableGenerator` function depends on one or more ticking tables, the tables must be specified. Adding `timeTable1` as a `sourceTables...` parameter causes the generated table to be recomputed on each tick of the time table.
+If the `tableGenerator` function reads from one or more [ticking tables](../../../conceptual/table-types.md), pass those tables as `sourceTables` so that the `tableGenerator` re-runs when they tick. In the following example, the `tableGenerator` creates one row for each row of the [time table](../../../how-to-guides/time-table.md) `timeTable1`. Each time `timeTable1` ticks, the `tableGenerator` re-runs and replaces the result with a newly generated table that has as many rows as `timeTable1`.
 
-```groovy order=result
+```groovy ticking-table order=null
 import io.deephaven.engine.context.ExecutionContext
-import io.deephaven.csv.util.MutableBoolean
-import io.deephaven.engine.table.ColumnDefinition
-import io.deephaven.engine.table.TableDefinition
-import io.deephaven.stream.TablePublisher
 import io.deephaven.util.SafeCloseable
 import io.deephaven.engine.table.impl.util.FunctionGeneratedTableFactory
 
 defaultCtx = ExecutionContext.getContext()
 
-tableGenerator = { ->
-    Random rand = new Random()
-    for (int i = 0; i < 5; ++i) {
-        try (SafeCloseable ignored = defaultCtx.open()) {
-            myTable = emptyTable(5).update("X = randomInt(0, 10)", "Y = randomDouble(0.0, 100.0)")
-        }
-        sleep(10)
-    }
-    return myTable
-}
-
 timeTable1 = timeTable("PT1S")
+
+tableGenerator = { ->
+    try (SafeCloseable ignored = defaultCtx.open()) {
+        return emptyTable(timeTable1.size()).update("X = randomInt(0, 10)", "Y = randomDouble(0.0, 100.0)")
+    }
+}
 
 result = FunctionGeneratedTableFactory.create(tableGenerator, timeTable1)
 ```
 
+The following example passes a [`FunctionGeneratedTableSpec`](/core/javadoc/io/deephaven/engine/table/impl/util/FunctionGeneratedTableSpec.html) that re-runs the `tableGenerator` about every 2 seconds and presents the result as a [blink table](../../../conceptual/table-types.md#specialization-3-blink). The result holds only the rows generated in the current [update cycle](../../../conceptual/table-update-model.md), so it is empty between refreshes. For a worked example of each spec option, see [Control the result with `FunctionGeneratedTableSpec`](../../../how-to-guides/function-generated-tables.md#control-the-result-with-functiongeneratedtablespec).
+
+```groovy ticking-table order=null
+import io.deephaven.engine.context.ExecutionContext
+import io.deephaven.util.SafeCloseable
+import io.deephaven.engine.table.impl.util.FunctionGeneratedTableFactory
+import io.deephaven.engine.table.impl.util.FunctionGeneratedTableSpec
+import java.time.Duration
+
+defaultCtx = ExecutionContext.getContext()
+
+tableGenerator = { ->
+    try (SafeCloseable ignored = defaultCtx.open()) {
+        return emptyTable(5).update("X = randomInt(0, 10)", "Y = randomDouble(0.0, 100.0)")
+    }
+}
+
+spec = FunctionGeneratedTableSpec.builder()
+    .tableSupplier(tableGenerator)
+    .refreshInterval(Duration.ofSeconds(2))
+    .blinkTable(true)
+    .build()
+
+result = FunctionGeneratedTableFactory.create(spec)
+```
+
 ## Related documentation
 
+- [Deephaven's live directed acyclic graph (DAG)](../../../conceptual/dag.md)
+- [Deephaven's table types](../../../conceptual/table-types.md)
 - [Execution Context](../../../conceptual/execution-context.md)
+- [Incremental update model](../../../conceptual/table-update-model.md)
+- [Query table configuration](../../../conceptual/query-table-configuration.md)
+- [Table operations overview](../../../conceptual/table-operations-overview.md)
+- [Create a time table](../../../how-to-guides/time-table.md)
 - [Generate tables with Groovy functions](../../../how-to-guides/function-generated-tables.md)
-- [Table types](../../../conceptual/table-types.md)
-- [Javadoc](/core/javadoc/io/deephaven/engine/table/impl/util/FunctionGeneratedTableFactory.html)
-- [Javadoc: `FunctionGeneratedTableSpec`](/core/javadoc/io/deephaven/engine/table/impl/util/FunctionGeneratedTableSpec.html)
+- [Query scope](../../../how-to-guides/query-scope.md)
+- [`emptyTable`](./emptyTable.md)
+- [`LivenessScope`](../../engine/LivenessScope.md)
+- [`timeTable`](./timeTable.md)
+- [`update`](../select/update.md)
+- [`FunctionGeneratedTableFactory` Javadoc](/core/javadoc/io/deephaven/engine/table/impl/util/FunctionGeneratedTableFactory.html)
+- [`FunctionGeneratedTableSpec` Javadoc](/core/javadoc/io/deephaven/engine/table/impl/util/FunctionGeneratedTableSpec.html)
+- [`FunctionGeneratedTableSpec.Builder` Javadoc](/core/javadoc/io/deephaven/engine/table/impl/util/FunctionGeneratedTableSpec.Builder.html)

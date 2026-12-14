@@ -1,0 +1,1 @@
+{"file":"reference/table-operations/create/create.md","objects":{"timeTable1":{"type":"Table","data":{"columns":[{"name":"Timestamp","type":"java.time.Instant"}],"rows":[[{"value":"2026-12-14 17:19:29.000"}]]}},"result":{"type":"Table","data":{"columns":[{"name":"X","type":"int"},{"name":"Y","type":"double"}],"rows":[[{"value":"3"},{"value":"3.2484"}]]}}}}
