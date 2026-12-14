@@ -17,6 +17,7 @@ import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableDefinition;
 import io.deephaven.engine.table.impl.BaseTable;
 import io.deephaven.engine.table.impl.QueryCompilerRequestProcessor;
+import io.deephaven.engine.table.impl.lang.FormulaMethodInvocations;
 import io.deephaven.engine.table.impl.lang.QueryLanguageParser;
 import io.deephaven.engine.table.impl.select.codegen.FormulaAnalyzer;
 import io.deephaven.engine.table.impl.select.python.ArgumentsChunked;
@@ -120,28 +121,7 @@ public abstract class AbstractConditionFilter extends WhereFilterImpl implements
         }
 
         try {
-            final QueryLanguageParser.Result result;
-            if (formulaColumns == null) {
-                result = FormulaAnalyzer.parseFormula(
-                        formula, tableDefinition.getColumnNameMap(), outerToInnerNames,
-                        compilationProcessor.getFormulaImports(), unboxArguments);
-            } else {
-                // offer the parser a column for each formula input in formulaColumns, as the formula writes the input,
-                // and no other column, so the other columns of the table being filtered cannot shadow a query-scope
-                // variable; offer the query-scope variables that the original filter read, rather than the current
-                // query scope
-                final Map<String, ColumnDefinition<?>> availableColumns = new LinkedHashMap<>();
-                for (final String formulaColumn : formulaColumns) {
-                    final ColumnDefinition<?> column = tableDefinition.getColumn(
-                            outerToInnerNames.getOrDefault(formulaColumn, formulaColumn));
-                    if (column != null) {
-                        availableColumns.put(formulaColumn, column.withName(formulaColumn));
-                    }
-                }
-                result = FormulaAnalyzer.parseFormula(formula, availableColumns, Collections.emptyMap(),
-                        compilationProcessor.getFormulaImports().withQueryScopeVariables(formulaVariables),
-                        unboxArguments);
-            }
+            final QueryLanguageParser.Result result = parse(tableDefinition, compilationProcessor.getFormulaImports());
 
             formulaShiftedColumnDefinitions = result.getShiftedColumnDefinitions();
             if (formulaShiftedColumnDefinitions != null) {
@@ -190,6 +170,45 @@ public abstract class AbstractConditionFilter extends WhereFilterImpl implements
         } catch (Exception e) {
             throw new FormulaCompilationException("Formula compilation error for: " + formula, e);
         }
+    }
+
+    /**
+     * Parse this filter's formula against {@code tableDefinition} as {@link #init(TableDefinition)} would, without
+     * generating or compiling the filter's code and without initializing this filter.
+     *
+     * @param tableDefinition the definition of the table to be filtered
+     * @return the methods and constructors that the formula invokes
+     * @throws FormulaCompilationException if the formula cannot be parsed
+     */
+    public FormulaMethodInvocations parseFormulaMethodInvocations(@NotNull final TableDefinition tableDefinition) {
+        try {
+            return parse(tableDefinition, QueryCompilerRequestProcessor.immediate().getFormulaImports())
+                    .formulaMethodInvocations();
+        } catch (Exception e) {
+            throw new FormulaCompilationException("Formula compilation error for: " + formula, e);
+        }
+    }
+
+    private QueryLanguageParser.Result parse(
+            @NotNull final TableDefinition tableDefinition,
+            @NotNull final FormulaAnalyzer.Imports imports) throws Exception {
+        if (formulaColumns == null) {
+            return FormulaAnalyzer.parseFormula(
+                    formula, tableDefinition.getColumnNameMap(), outerToInnerNames, imports, unboxArguments);
+        }
+        // offer the parser a column for each formula input in formulaColumns, as the formula writes the input, and no
+        // other column, so the other columns of the table being filtered cannot shadow a query-scope variable; offer
+        // the query-scope variables that the original filter read, rather than the current query scope
+        final Map<String, ColumnDefinition<?>> availableColumns = new LinkedHashMap<>();
+        for (final String formulaColumn : formulaColumns) {
+            final ColumnDefinition<?> column = tableDefinition.getColumn(
+                    outerToInnerNames.getOrDefault(formulaColumn, formulaColumn));
+            if (column != null) {
+                availableColumns.put(formulaColumn, column.withName(formulaColumn));
+            }
+        }
+        return FormulaAnalyzer.parseFormula(formula, availableColumns, Collections.emptyMap(),
+                imports.withQueryScopeVariables(formulaVariables), unboxArguments);
     }
 
     @Override
