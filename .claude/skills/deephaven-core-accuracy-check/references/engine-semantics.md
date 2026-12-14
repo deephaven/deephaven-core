@@ -7,7 +7,7 @@ Read this file when the page describes how tables update or compute: refreshing,
   2. Groovy only: the caller passes it to the overload that takes an explicit `ExecutionContext`.
   3. The caller opens a user context (`make_user_exec_ctx` in Python, `ExecutionContext.makeExecutionContext(false)` in Groovy) around the `transform` call.
 
-  Keep existing arrangement-1 code unless you have traced that the callback's operations never reach those components. Which operations reach them isn't obvious from their names: a multi-key `aj`, for example, compiles a hasher. Confirm any removal with the snapshotter, as described under **Now-redundant or superseded code patterns**.
+  Keep existing arrangement-1 code unless you have traced that the callback's operations never reach those components. Which operations reach them isn't obvious from their names: a multi-key `aj`, for example, compiles a hasher. Confirm any removal with the snapshotter, as described under **Now-redundant or superseded code patterns** in `references/examples.md`.
 - **Materialization vs. direct access:** Does text claiming "direct access" actually involve a copy? (`toArray()`, `to_pandas()`, `to_numpy()` all materialize data.)
 - **Update graph semantics:** Are timing guarantees accurate? (1000ms is a target interval, not a deadline. Cycles can exceed it. This applies to code comments too, such as `# Run update cycles every 100 ms`.)
 - **TableUpdate contract:** Does the description include row-shift and modified-column info? Are refilter scenarios acknowledged?
