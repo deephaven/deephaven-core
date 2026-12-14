@@ -15,6 +15,7 @@ import io.deephaven.engine.table.impl.SortingOrder;
 import io.deephaven.engine.table.impl.remote.ConstructSnapshot;
 import io.deephaven.internal.log.LoggerFactory;
 import io.deephaven.io.logger.Logger;
+import io.deephaven.util.type.TypeUtils;
 import org.apache.commons.lang3.mutable.Mutable;
 import org.apache.commons.lang3.mutable.MutableObject;
 
@@ -184,10 +185,15 @@ public class SeekRow {
 
     /**
      * A binary search over the sorted column can only find matches that compare equal to the seek value. A substring
-     * match, or a case-insensitive match against a column sorted case-sensitively, need not.
+     * match, or a case-insensitive match against a column sorted case-sensitively, need not. The seek value must also
+     * be of the column's type to compare with its values, which a {@code char} column sought by a {@link String} is
+     * not.
      */
     private boolean canBinarySearch() {
-        return !(seekValue instanceof String && (contains || insensitive));
+        if (seekValue instanceof String && (contains || insensitive)) {
+            return false;
+        }
+        return seekValue == null || TypeUtils.getBoxedType(columnSource.getType()).isInstance(seekValue);
     }
 
     int nullSafeCompare(Comparable c1, Comparable c2) {

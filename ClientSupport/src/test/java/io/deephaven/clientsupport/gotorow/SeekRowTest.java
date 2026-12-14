@@ -18,6 +18,7 @@ import org.junit.Test;
 import java.util.List;
 
 import static io.deephaven.engine.testutil.TstUtils.i;
+import static io.deephaven.engine.util.TableTools.charCol;
 import static io.deephaven.engine.util.TableTools.intCol;
 import static io.deephaven.engine.util.TableTools.newTable;
 import static io.deephaven.engine.util.TableTools.stringCol;
@@ -389,6 +390,15 @@ public class SeekRowTest {
         final Object[] seekValues = {"apple", "APPLE", "Apple", "banana", "an", "AN", "a", "zzz", "", null};
         assertSortedMatchesScan(data.sort("S"), "S", seekValues);
         assertSortedMatchesScan(data.sortDescending("S"), "S", seekValues);
+    }
+
+    @Test
+    public void sortedCharSoughtByString() {
+        final Table data = newTable(charCol("C", 'b', 'A', 'a', 'c', 'b'));
+        final Object[] seekValues = {"a", "A", "b", "B", "z"};
+        assertSortedMatchesScan(data.sort("C"), "C", seekValues);
+        assertSortedMatchesScan(data.sortDescending("C"), "C", seekValues);
+        assertEquals(2, seek(data.sort("C"), "C", "b", 0, false, false, false));
     }
 
     @Test
