@@ -458,6 +458,47 @@ public class RunChartDownsampleTest {
     }
 
     @Test
+    public void testShrinkingSourceNarrowsBins() {
+        final Random random = new Random(0);
+        final int size = 10_000;
+        final QueryTable source = testRefreshingTable(RowSetFactory.flat(size).toTracking(),
+                longCol("X", LongStream.range(0, size).toArray()),
+                doubleCol("Y", random.doubles(size).toArray()));
+        final Downsampled downsampled = new Downsampled(source, 100, null, "X", "Y");
+        downsampled.check();
+        final long wideBinWidth = downsampled.binWidth.getAsLong();
+        assertTrue(wideBinWidth > 1);
+
+        // the remaining rows cluster at one end, leaving few buckets, but the range is unchanged, so the bins stay
+        updateGraph().runWithinUnitTestCycle(() -> {
+            final RowSet removed = RowSetFactory.fromRange(100, size - 2);
+            removeRows(source, removed);
+            source.notifyListeners(i(), removed, i());
+        });
+        downsampled.check();
+        assertEquals(wideBinWidth, downsampled.binWidth.getAsLong());
+
+        // removing the last row shrinks the range to [0, 99], so the bins narrow and each X gets its own bucket
+        updateGraph().runWithinUnitTestCycle(() -> {
+            removeRows(source, i(size - 1));
+            source.notifyListeners(i(), i(size - 1), i());
+        });
+        downsampled.check();
+        assertEquals(1, downsampled.binWidth.getAsLong());
+        assertEquals(100, downsampled.result.size());
+
+        // refilling the whole range widens the bins again
+        updateGraph().runWithinUnitTestCycle(() -> {
+            final RowSet added = RowSetFactory.fromRange(100, size - 1);
+            addToTable(source, added, longCol("X", LongStream.range(100, size).toArray()),
+                    doubleCol("Y", random.doubles(size - 100).toArray()));
+            source.notifyListeners(added, i(), i());
+        });
+        downsampled.check();
+        assertEquals(wideBinWidth, downsampled.binWidth.getAsLong());
+    }
+
+    @Test
     public void testRemovalOnlyUpdate() {
         // rows 0-3 share a bucket
         final QueryTable source = testRefreshingTable(i(0, 1, 2, 3, 4).toTracking(),

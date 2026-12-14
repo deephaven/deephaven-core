@@ -55,7 +55,6 @@ import java.util.stream.Stream;
  * specific cases to be faster, but at the time of writing, this is "fast enough" for updating, appending tables with
  * 10m+ rows in them to look good in the web UI:
  * <ul>
- * <li>support automatic re-ranging, due to too many items being added/removed</li>
  * <li>read MCS on updates to decide whether or not to even check for changes</li>
  * <li>handle non-QueryTable instances</li>
  * <li>make shifting more efficient</li>
@@ -347,6 +346,12 @@ public class RunChartDownsample implements Function<Table, Table> {
          */
         private final int maxBuckets;
 
+        /**
+         * In {@link RangeMode#AUTO}, the number of buckets below which the bins are narrowed to fit the source, so that
+         * a source whose range shrinks regains its resolution.
+         */
+        private final int minBuckets;
+
         private BucketState head;
         private BucketState tail;
 
@@ -412,6 +417,7 @@ public class RunChartDownsample implements Function<Table, Table> {
             }
             allYColumnIndexes = IntStream.range(0, key.yColumnNames.length).toArray();
             maxBuckets = key.bins + key.bins / 2 + 2;
+            minBuckets = key.bins / 4;
         }
 
         @Override
@@ -438,6 +444,10 @@ public class RunChartDownsample implements Function<Table, Table> {
                     handleModified(context, upstream);
 
                     performRescans(context);
+
+                    if (rangeMode == RangeMode.AUTO && states.size() < minBuckets) {
+                        maybeNarrow(context);
+                    }
                 }
 
                 notifyResultTable(upstream);
@@ -588,6 +598,20 @@ public class RunChartDownsample implements Function<Table, Table> {
                     span(xColumnSource.getLong(rows.firstRowKey()), xColumnSource.getLong(rows.lastRowKey()));
             // a range overlaps at most span / nanosPerPx + 2 bins
             return span / nanosPerPx + 2 > maxBuckets;
+        }
+
+        /**
+         * Recomputes the bin width from the source's current X range and rebuilds every bucket if the bins are at most
+         * half as wide; a source whose rows cluster within its range keeps few buckets at any width.
+         */
+        private void maybeNarrow(final DownsampleChunkContext context) {
+            final long oldNanosPerPx = nanosPerPx;
+            rerange(false);
+            if (nanosPerPx > oldNanosPerPx / 2) {
+                nanosPerPx = oldNanosPerPx;
+                return;
+            }
+            rebuild(context);
         }
 
         /**
