@@ -184,7 +184,7 @@ public class TreeTableImpl extends HierarchicalTableImpl<TreeTable, TreeTableImp
             return withNodeOperations(makeNodeOperationsRecorder().where(Filter.and(nodeFilters)));
         }
 
-        return ConstructSnapshot.callWithLockEscalation(source, () -> {
+        return ConstructSnapshot.callWithLockRetention(source, () -> {
             final QueryTable filteredSource = (QueryTable) source.apply(new TreeTableFilter.Operator(
                     this, sourceFilters.toArray(WhereFilter.ZERO_LENGTH_WHERE_FILTER_ARRAY)));
             final QueryTable filteredTree = computeTree(filteredSource, parentIdentifierColumn);
@@ -231,7 +231,7 @@ public class TreeTableImpl extends HierarchicalTableImpl<TreeTable, TreeTableImp
     public TreeTable rebase(@NotNull final Table newSource) {
         checkRebaseDefinition("TreeTable", source, newSource);
 
-        return ConstructSnapshot.callWithLockEscalation(newSource,
+        return ConstructSnapshot.callWithLockRetention(newSource,
                 () -> makeTreeInternal((QueryTable) newSource.coalesce(),
                         identifierColumn, parentIdentifierColumn, getAttributes(),
                         nodeFilterColumns, nodeOperations, availableColumnDefinitions));
@@ -241,7 +241,7 @@ public class TreeTableImpl extends HierarchicalTableImpl<TreeTable, TreeTableImp
             @NotNull final QueryTable source,
             @NotNull final ColumnName identifierColumn,
             @NotNull final ColumnName parentIdentifierColumn) {
-        return ConstructSnapshot.callWithLockEscalation(source,
+        return ConstructSnapshot.callWithLockRetention(source,
                 () -> makeTreeInternal(source, identifierColumn, parentIdentifierColumn,
                         source.getAttributes(ak -> shouldCopyAttribute(ak, BaseTable.CopyAttributeOperation.Tree)),
                         Set.of(),

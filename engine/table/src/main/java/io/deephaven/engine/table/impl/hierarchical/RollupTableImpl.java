@@ -260,7 +260,7 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
         }
         final WhereFilter[] whereFilters = initializeAndValidateFilters(source, aggregations, Arrays.asList(filters),
                 IllegalArgumentException::new);
-        return ConstructSnapshot.callWithLockEscalation(source, () -> applyFilters(whereFilters));
+        return ConstructSnapshot.callWithLockRetention(source, () -> applyFilters(whereFilters));
     }
 
     private RollupTable applyFilters(@NotNull final WhereFilter[] whereFilters) {
@@ -660,7 +660,7 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
     @Override
     public RollupTableImpl rebase(@NotNull final Table newSource) {
         checkRebaseDefinition("RollupTable", source, newSource);
-        return ConstructSnapshot.callWithLockEscalation(newSource, () -> rebaseInternal(newSource));
+        return ConstructSnapshot.callWithLockRetention(newSource, () -> rebaseInternal(newSource));
     }
 
     private RollupTableImpl rebaseInternal(@NotNull final Table newSource) {
@@ -689,7 +689,7 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
             @NotNull final Collection<? extends Aggregation> aggregations,
             final boolean includeConstituents,
             @NotNull final Collection<? extends ColumnName> groupByColumns) {
-        final RollupTableImpl result = ConstructSnapshot.callWithLockEscalation(source, () -> makeRollupInternal(
+        final RollupTableImpl result = ConstructSnapshot.callWithLockRetention(source, () -> makeRollupInternal(
                 source.getAttributes(ak -> shouldCopyAttribute(ak, CopyAttributeOperation.Rollup)),
                 source, aggregations, includeConstituents, groupByColumns,
                 null, null, null, null, null));

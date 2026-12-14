@@ -220,10 +220,10 @@ public class ConstructSnapshot {
         private boolean acquiredLock;
 
         /**
-         * The depth of nested {@link #callWithLockEscalation(UpdateGraph, Supplier) lock escalation} calls. While
+         * The depth of nested {@link #callWithLockRetention(UpdateGraph, Supplier) lock retention} calls. While
          * non-zero, a lock acquired on behalf of a snapshot is retained after the snapshot completes.
          */
-        private int lockEscalationDepth;
+        private int lockRetentionDepth;
 
         /**
          * The last {@link LogicalClock} value that this state has observed.
@@ -294,21 +294,21 @@ public class ConstructSnapshot {
         }
 
         /**
-         * Called before running operations with lock escalation, in order to increase depth.
+         * Called before running operations with lock retention, in order to increase depth.
          *
          * @param updateGraph The {@link UpdateGraph} whose lock should be retained once acquired
          */
-        private void startLockEscalation(@NotNull final UpdateGraph updateGraph) {
+        private void startLockRetention(@NotNull final UpdateGraph updateGraph) {
             checkAndRecordUpdateGraph(updateGraph);
-            ++lockEscalationDepth;
+            ++lockRetentionDepth;
         }
 
         /**
-         * Called after running operations with lock escalation, in order to decrease depth and release the update graph
+         * Called after running operations with lock retention, in order to decrease depth and release the update graph
          * lock if it was acquired during the operations and nothing else on this thread still needs it.
          */
-        private void endLockEscalation() {
-            --lockEscalationDepth;
+        private void endLockRetention() {
+            --lockRetentionDepth;
             maybeReleaseLock();
             maybeClearUpdateGraph();
         }
@@ -329,7 +329,7 @@ public class ConstructSnapshot {
         private void maybeClearUpdateGraph() {
             // Note that we must retain the update graph while we hold a lock acquired on behalf of a nested snapshot,
             // since we need it in order to release the lock.
-            if (concurrentSnapshotDepth == 0 && lockedSnapshotDepth == 0 && lockEscalationDepth == 0
+            if (concurrentSnapshotDepth == 0 && lockedSnapshotDepth == 0 && lockRetentionDepth == 0
                     && !acquiredLock) {
                 this.updateGraph = null;
             }
@@ -432,7 +432,7 @@ public class ConstructSnapshot {
          * Release a shared update graph lock if necessary.
          */
         private void maybeReleaseLock() {
-            if (acquiredLock && concurrentSnapshotDepth == 0 && lockedSnapshotDepth == 0 && lockEscalationDepth == 0) {
+            if (acquiredLock && concurrentSnapshotDepth == 0 && lockedSnapshotDepth == 0 && lockRetentionDepth == 0) {
                 updateGraph.sharedLock().unlock();
                 acquiredLock = false;
                 updateGraph = null;
@@ -470,33 +470,33 @@ public class ConstructSnapshot {
      * @param operations The operations to run
      * @return The result of {@code operations}
      */
-    public static <T> T callWithLockEscalation(
+    public static <T> T callWithLockRetention(
             @Nullable final UpdateGraph updateGraph,
             @NotNull final Supplier<T> operations) {
         if (updateGraph == null) {
             return operations.get();
         }
         final StateImpl state = StateImpl.get();
-        state.startLockEscalation(updateGraph);
+        state.startLockRetention(updateGraph);
         try {
             return operations.get();
         } finally {
-            state.endLockEscalation();
+            state.endLockRetention();
         }
     }
 
     /**
      * Run a sequence of operations derived from {@code source}, retaining the shared update graph lock once any
-     * snapshot among them acquires it, as {@link #callWithLockEscalation(UpdateGraph, Supplier)} describes.
+     * snapshot among them acquires it, as {@link #callWithLockRetention(UpdateGraph, Supplier)} describes.
      *
      * @param source The table the operations are derived from; if it is static, {@code operations} runs directly
      * @param operations The operations to run
      * @return The result of {@code operations}
      */
-    public static <T> T callWithLockEscalation(
+    public static <T> T callWithLockRetention(
             @NotNull final Table source,
             @NotNull final Supplier<T> operations) {
-        return callWithLockEscalation(source.isRefreshing() ? source.getUpdateGraph() : null, operations);
+        return callWithLockRetention(source.isRefreshing() ? source.getUpdateGraph() : null, operations);
     }
 
     /**
@@ -1210,7 +1210,7 @@ public class ConstructSnapshot {
             return callDataSnapshotFunctionRefreshing(logPrefix, control, function, state, updateGraph, overallStart);
         } finally {
             // Release the update graph lock if a nested locked snapshot acquired it on this thread's behalf and no
-            // enclosing snapshot or lock escalation remains in progress. This is a no-op on all successful paths, but
+            // enclosing snapshot or lock retention remains in progress. This is a no-op on all successful paths, but
             // ensures that we do not leak the lock when an exception propagates out of a concurrent attempt.
             state.maybeReleaseLock();
         }
@@ -1332,7 +1332,7 @@ public class ConstructSnapshot {
             }
             if (state.acquiredLock) {
                 // A nested locked snapshot acquired the update graph lock during this attempt, and it remains held
-                // until the outermost snapshot or lock escalation on this thread completes. We must not make another
+                // until the outermost snapshot or lock retention on this thread completes. We must not make another
                 // concurrent attempt (or sleep) while holding the lock, so fall back to a locked snapshot immediately.
                 if (log.isDebugEnabled()) {
                     log.debug().append(logPrefix)
