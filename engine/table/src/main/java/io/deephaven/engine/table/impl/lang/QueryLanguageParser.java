@@ -1038,6 +1038,19 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
     }
 
     /**
+     * Whether binding {@code argExprTypes} to {@code paramTypes} boxes a primitive argument. For a variable arity
+     * executable, the last of {@code paramTypes} is the vararg's component type.
+     */
+    private static boolean boxesPrimitiveArgument(final Class<?>[] paramTypes, final Class<?>[] argExprTypes) {
+        for (int i = 0; i < argExprTypes.length; i++) {
+            if (argExprTypes[i].isPrimitive() && !paramTypes[Math.min(i, paramTypes.length - 1)].isPrimitive()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Check whether {@code e2} is more specific than {@code e1}.
      *
      * @param e1 The current best-choice executable.
@@ -1067,6 +1080,13 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
         if (bothExecutablesAreVarargs) {
             e1ParamTypes[e1ParamTypes.length - 1] = e1ParamTypes[e1ParamTypes.length - 1].getComponentType();
             e2ParamTypes[e2ParamTypes.length - 1] = e2ParamTypes[e2ParamTypes.length - 1].getComponentType();
+        }
+
+        // As in Java, an executable that boxes a primitive argument goes after one that reaches it by widening
+        final boolean e1Boxes = boxesPrimitiveArgument(e1ParamTypes, argExprTypes);
+        final boolean e2Boxes = boxesPrimitiveArgument(e2ParamTypes, argExprTypes);
+        if (e1Boxes != e2Boxes) {
+            return e1Boxes;
         }
 
         for (int i = 0; i < e1ParamTypes.length; i++) {
