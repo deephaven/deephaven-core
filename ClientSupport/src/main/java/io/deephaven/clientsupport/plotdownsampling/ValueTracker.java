@@ -100,7 +100,16 @@ public abstract class ValueTracker {
         setMaxIndex(offset, QueryConstants.NULL_LONG);
         minValueValid(offset, true);
         maxValueValid(offset, true);
+        clearValues(offset);
     }
+
+    /**
+     * Forgets the minimum and maximum values stored for the bucket at the given offset, so that a tracker of object
+     * values does not keep them reachable.
+     *
+     * @param offset the offset of the bucket state to clear
+     */
+    protected void clearValues(final int offset) {}
 
     /**
      * Indicates that a new value is being added to the original table being downsampled, and its value should be

@@ -46,6 +46,12 @@ public final class ObjectValueTracker<T extends Comparable<T>> extends ValueTrac
     }
 
     @Override
+    protected void clearValues(final int offset) {
+        setMinValue(offset, null);
+        setMaxValue(offset, null);
+    }
+
+    @Override
     public void append(int offset, long rowKey, Chunk<? extends Values> valuesChunk, int indexInChunk,
             @Nullable WritableRowSet nulls) {
         final T val = valuesChunk.<T>asObjectChunk().get(indexInChunk);

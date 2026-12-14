@@ -74,6 +74,10 @@ public class BucketState {
      * Releases the bucket's row sets. The bucket must not be used afterward.
      */
     public void close() {
+        // the slot keeps no values reachable until another bucket reuses it
+        for (final ValueTracker tracker : values) {
+            tracker.reset(offset);
+        }
         rowSet.close();
         if (nulls != null) {
             for (final WritableRowSet nullRows : nulls) {
@@ -174,12 +178,8 @@ public class BucketState {
                         // if all items are null, don't look for max/min - we can't be sure of this without null
                         // tracking
                         if (nulls[i].size() == indexSize) {
-                            // all items are null, so we can mark this as valid
-                            values[i].maxValueValid(offset, true);
-                            values[i].minValueValid(offset, true);
-                            // for sanity's sake, also mark the max and min index to be null
-                            values[i].setMaxIndex(offset, QueryConstants.NULL_LONG);
-                            values[i].setMinIndex(offset, QueryConstants.NULL_LONG);
+                            // all items are null, so the column has no minimum or maximum, and keeps no values
+                            values[i].reset(offset);
                             return false;
                         }
                     }
@@ -201,8 +201,8 @@ public class BucketState {
             if (trackNulls) {
                 nulls[columnIndex].clear();
             }
-            values[columnIndex].setMaxIndex(offset, QueryConstants.NULL_LONG);
-            values[columnIndex].setMinIndex(offset, QueryConstants.NULL_LONG);
+            // forgets the stored minimum and maximum too, which a column that is now all null would keep reachable
+            values[columnIndex].reset(offset);
         }
 
         try (final RowSequence.Iterator it = rowSet.getRowSequenceIterator()) {
