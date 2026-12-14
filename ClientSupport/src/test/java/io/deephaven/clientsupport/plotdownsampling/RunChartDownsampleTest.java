@@ -3,6 +3,9 @@
 //
 package io.deephaven.clientsupport.plotdownsampling;
 
+import io.deephaven.chunk.Chunk;
+import io.deephaven.chunk.WritableDoubleChunk;
+import io.deephaven.chunk.attributes.Values;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.table.ColumnSource;
@@ -11,6 +14,7 @@ import io.deephaven.engine.table.TableUpdate;
 import io.deephaven.engine.table.impl.InstrumentedTableUpdateListener;
 import io.deephaven.engine.table.impl.QueryTable;
 import io.deephaven.engine.table.impl.TableUpdateValidator;
+import io.deephaven.engine.table.impl.sources.DoubleArraySource;
 import io.deephaven.engine.testutil.ControlledUpdateGraph;
 import io.deephaven.engine.testutil.junit4.EngineCleanup;
 import io.deephaven.function.Numeric;
@@ -94,6 +98,25 @@ public class RunChartDownsampleTest {
         });
         downsampled.check();
         assertTrue(downsampled.result.getRowSet().containsRange(7, 7));
+    }
+
+    @Test
+    public void testReusedSlotStartsEmpty() {
+        final ValueTracker[] trackers = ValueTracker.of(List.of(new DoubleArraySource()), 4);
+        try (final WritableDoubleChunk<Values> values = WritableDoubleChunk.makeWritableChunk(1)) {
+            // noinspection unchecked
+            final Chunk<? extends Values>[] chunks = new Chunk[] {values};
+            final BucketState released = new BucketState(0, 2, trackers, true);
+            values.set(0, 100);
+            released.append(10, chunks, 0);
+            released.remove(10);
+
+            // a new bucket given the released bucket's slot must not see row 10
+            final BucketState reused = new BucketState(1, 2, trackers, true);
+            values.set(0, 50);
+            reused.append(20, chunks, 0);
+            assertEquals(i(20), reused.makeRowSet());
+        }
     }
 
     private static ControlledUpdateGraph updateGraph() {

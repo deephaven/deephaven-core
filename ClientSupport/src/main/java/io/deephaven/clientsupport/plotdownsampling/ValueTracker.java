@@ -90,6 +90,19 @@ public abstract class ValueTracker {
     }
 
     /**
+     * Marks the bucket at the given offset as holding no values: it has no minimum or maximum row, and nothing to
+     * rescan. The next non-null value appended becomes both its minimum and its maximum.
+     *
+     * @param offset the offset of the bucket state to reset
+     */
+    public final void reset(final int offset) {
+        setMinIndex(offset, QueryConstants.NULL_LONG);
+        setMaxIndex(offset, QueryConstants.NULL_LONG);
+        minValueValid(offset, true);
+        maxValueValid(offset, true);
+    }
+
+    /**
      * Indicates that a new value is being added to the original table being downsampled, and its value should be
      * considered as possibly interesting. Implementations should read the value from the chunk and specialize based on
      * that type of data.

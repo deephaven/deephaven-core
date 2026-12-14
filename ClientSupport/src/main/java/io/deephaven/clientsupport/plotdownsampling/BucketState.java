@@ -51,6 +51,10 @@ public class BucketState {
         this.offset = offset;
         this.values = valueTrackers;
         this.trackNulls = trackNulls;
+        // the slot may have belonged to a bucket that has since been released
+        for (final ValueTracker tracker : valueTrackers) {
+            tracker.reset(offset);
+        }
         if (trackNulls) {
             this.nulls = IntStream.range(0, valueTrackers.length).mapToObj(ignore -> RowSetFactory.empty())
                     .toArray(WritableRowSet[]::new);
