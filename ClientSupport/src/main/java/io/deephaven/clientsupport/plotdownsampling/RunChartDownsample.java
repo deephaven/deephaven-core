@@ -23,6 +23,7 @@ import io.deephaven.engine.table.impl.perf.QueryPerformanceRecorder;
 import io.deephaven.engine.table.impl.*;
 import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.table.impl.sources.ReinterpretUtils;
+import io.deephaven.util.annotations.VisibleForTesting;
 import io.deephaven.chunk.Chunk;
 import io.deephaven.chunk.LongChunk;
 import org.apache.commons.lang3.mutable.Mutable;
@@ -35,6 +36,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.LongSupplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -92,6 +94,18 @@ public class RunChartDownsample implements Function<Table, Table> {
 
     @Override
     public Table apply(final Table wholeTable) {
+        return apply(wholeTable, null);
+    }
+
+    /**
+     * Downsamples {@code wholeTable}, reporting the bin width of a newly created result to {@code binWidthObserver}.
+     *
+     * @param wholeTable the table to downsample
+     * @param binWidthObserver if non-null and a new result is created, receives a supplier of the current bin width
+     * @return the downsampled table
+     */
+    @VisibleForTesting
+    Table apply(final Table wholeTable, @Nullable final Consumer<LongSupplier> binWidthObserver) {
         final int minBins = findMatchingBinSize(pxCount);
 
         if (wholeTable instanceof QueryTable) {
@@ -102,7 +116,7 @@ public class RunChartDownsample implements Function<Table, Table> {
                     wholeQueryTable.sizeForInstrumentation(), () -> {
                         final DownsampleKey memoKey = new DownsampleKey(minBins, xColumnName, yColumnNames, zoomRange);
                         return wholeQueryTable.memoizeResult(memoKey,
-                                () -> makeDownsampledQueryTable(wholeQueryTable, memoKey));
+                                () -> makeDownsampledQueryTable(wholeQueryTable, memoKey, binWidthObserver));
                     });
         }
 
@@ -135,7 +149,8 @@ public class RunChartDownsample implements Function<Table, Table> {
         throw new IllegalArgumentException("Can't downsample table of type " + wholeTable.getClass());
     }
 
-    private static Table makeDownsampledQueryTable(final QueryTable wholeQueryTable, final DownsampleKey memoKey) {
+    private static Table makeDownsampledQueryTable(final QueryTable wholeQueryTable, final DownsampleKey memoKey,
+            @Nullable final Consumer<LongSupplier> binWidthObserver) {
         final OperationSnapshotControl snapshotControl =
                 wholeQueryTable.createSnapshotControlIfRefreshing(OperationSnapshotControl::new);
 
@@ -147,6 +162,9 @@ public class RunChartDownsample implements Function<Table, Table> {
             final DownsamplerListener downsampleListener = DownsamplerListener.of(wholeQueryTable, memoKey);
             downsampleListener.init(usePrev);
             result.setValue(downsampleListener.resultTable);
+            if (binWidthObserver != null) {
+                binWidthObserver.accept(() -> downsampleListener.nanosPerPx);
+            }
 
             if (snapshotControl != null) {
                 snapshotControl.setListenerAndResult(downsampleListener, downsampleListener.resultTable);
@@ -288,6 +306,9 @@ public class RunChartDownsample implements Function<Table, Table> {
             final ColumnSource xSource = sourceTable.getColumnSource(key.xColumnName);
             if (xSource.getType() == Instant.class) {
                 this.xColumnSource = ReinterpretUtils.instantToLongSource(xSource);
+            } else if (xSource.getType() == long.class) {
+                // noinspection unchecked
+                this.xColumnSource = xSource;
             } else if (xSource.allowsReinterpret(long.class)) {
                 // noinspection unchecked
                 this.xColumnSource = xSource.reinterpret(long.class);

@@ -1,0 +1,220 @@
+//
+// Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
+//
+package io.deephaven.clientsupport.plotdownsampling;
+
+import io.deephaven.engine.context.ExecutionContext;
+import io.deephaven.engine.rowset.RowSet;
+import io.deephaven.engine.table.ColumnSource;
+import io.deephaven.engine.table.Table;
+import io.deephaven.engine.table.TableUpdate;
+import io.deephaven.engine.table.impl.InstrumentedTableUpdateListener;
+import io.deephaven.engine.table.impl.QueryTable;
+import io.deephaven.engine.table.impl.TableUpdateValidator;
+import io.deephaven.engine.testutil.ControlledUpdateGraph;
+import io.deephaven.engine.testutil.junit4.EngineCleanup;
+import io.deephaven.function.Numeric;
+import io.deephaven.time.DateTimeUtils;
+import io.deephaven.util.annotations.ReferentialIntegrity;
+import org.apache.commons.lang3.mutable.MutableObject;
+import org.jetbrains.annotations.Nullable;
+import org.junit.Rule;
+import org.junit.Test;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.function.LongSupplier;
+
+import static io.deephaven.engine.testutil.TstUtils.addToTable;
+import static io.deephaven.engine.testutil.TstUtils.i;
+import static io.deephaven.engine.testutil.TstUtils.testRefreshingTable;
+import static io.deephaven.engine.util.TableTools.doubleCol;
+import static io.deephaven.engine.util.TableTools.longCol;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+public class RunChartDownsampleTest {
+
+    @Rule
+    public final EngineCleanup framework = new EngineCleanup();
+
+    /** Bucket key the oracle uses for rows before the zoom range. */
+    private static final long HEAD = Long.MIN_VALUE;
+    /** Bucket key the oracle uses for rows after the zoom range. */
+    private static final long TAIL = Long.MAX_VALUE;
+
+    @Test
+    public void testXColumnTypes() {
+        final QueryTable source = testRefreshingTable(i(0, 1, 2, 3, 4, 5, 6, 7, 8, 9).toTracking(),
+                longCol("X", 0, 1, 2, 3, 4, 1_000_000, 1_000_001, 1_000_002, 1_000_003, 1_000_004),
+                doubleCol("Y", 1, 2, 3, 4, 5, 1, 2, 3, 4, 5));
+        new Downsampled(source, 100, null, "X", "Y").check();
+        // formula columns do not support reinterpretation
+        new Downsampled(source.view("X = X + 1", "Y"), 100, null, "X", "Y").check();
+        new Downsampled(source.view("X = DateTimeUtils.epochNanosToInstant(X)", "Y"), 100, null, "X", "Y").check();
+    }
+
+    private static ControlledUpdateGraph updateGraph() {
+        return ExecutionContext.getContext().getUpdateGraph().cast();
+    }
+
+    /**
+     * A downsampled table together with what is needed to check it: the bin width the downsampler currently uses and,
+     * for a refreshing source, a validator of the result's update stream.
+     */
+    private static final class Downsampled {
+        private final Table source;
+        private final Table result;
+        private final LongSupplier binWidth;
+        private final long[] zoomRange;
+        private final String xColumn;
+        private final String[] yColumns;
+
+        private final TableUpdateValidator validator;
+        @ReferentialIntegrity
+        private final FailureListener resultFailureListener;
+        @ReferentialIntegrity
+        private final FailureListener validatorFailureListener;
+
+        private Downsampled(final Table source, final int pxCount, @Nullable final long[] zoomRange,
+                final String xColumn, final String... yColumns) {
+            this.source = source;
+            this.zoomRange = zoomRange;
+            this.xColumn = xColumn;
+            this.yColumns = yColumns;
+            final MutableObject<LongSupplier> binWidthHolder = new MutableObject<>();
+            result = new RunChartDownsample(pxCount, zoomRange, xColumn, yColumns).apply(source,
+                    binWidthHolder::setValue);
+            binWidth = binWidthHolder.getValue();
+            assertNotNull(binWidth);
+
+            if (result.isRefreshing()) {
+                validator = TableUpdateValidator.make((QueryTable) result);
+                resultFailureListener = new FailureListener();
+                result.addUpdateListener(resultFailureListener);
+                validatorFailureListener = new FailureListener();
+                validator.getResultTable().addUpdateListener(validatorFailureListener);
+            } else {
+                validator = null;
+                resultFailureListener = null;
+                validatorFailureListener = null;
+            }
+        }
+
+        private void check() {
+            if (validator != null) {
+                assertNull(resultFailureListener.failure);
+                assertNull(validatorFailureListener.failure);
+                assertFalse(validator.hasFailed());
+                validator.deepValidation();
+            }
+            assertConsistent(source, result, binWidth.getAsLong(), zoomRange, xColumn, yColumns);
+        }
+    }
+
+    private static final class FailureListener extends InstrumentedTableUpdateListener {
+        private Throwable failure;
+
+        private FailureListener() {
+            super("RunChartDownsampleTest failure listener");
+        }
+
+        @Override
+        public void onUpdate(final TableUpdate upstream) {}
+
+        @Override
+        public void onFailureInternal(final Throwable originalException, final Entry sourceEntry) {
+            failure = originalException;
+        }
+    }
+
+    /**
+     * Checks a downsampled table against its source: every result row is a source row, and for every bucket the result
+     * holds the first and last row and a row with the minimum and maximum of each Y column. A bucket without null Y
+     * values contributes at most {@code 2 + 2 * yColumns.length} rows.
+     */
+    private static void assertConsistent(final Table source, final Table result, final long binWidth,
+            @Nullable final long[] zoomRange, final String xColumn, final String... yColumns) {
+        final RowSet sourceRows = source.getRowSet();
+        final RowSet resultRows = result.getRowSet();
+        assertTrue("result rows " + resultRows + " are not all in the source " + sourceRows,
+                resultRows.subsetOf(sourceRows));
+        assertTrue("binWidth=" + binWidth, binWidth > 0);
+
+        final ColumnSource<?> xSource = source.getColumnSource(xColumn);
+        final Map<Long, List<Long>> buckets = new TreeMap<>();
+        sourceRows.forAllRowKeys(rowKey -> {
+            final long x = xSource.getType() == Instant.class
+                    ? DateTimeUtils.epochNanos((Instant) xSource.get(rowKey))
+                    : xSource.getLong(rowKey);
+            buckets.computeIfAbsent(bucketKey(x, binWidth, zoomRange), key -> new ArrayList<>()).add(rowKey);
+        });
+
+        for (final Map.Entry<Long, List<Long>> bucket : buckets.entrySet()) {
+            final List<Long> rows = bucket.getValue();
+            final String what = "bucket " + bucket.getKey() + " (binWidth=" + binWidth + ", rows=" + rows + ")";
+            assertTrue("first row missing from " + what, contains(resultRows, rows.get(0)));
+            assertTrue("last row missing from " + what, contains(resultRows, rows.get(rows.size() - 1)));
+
+            boolean hasNull = false;
+            for (final String yColumn : yColumns) {
+                final ColumnSource<?> ySource = source.getColumnSource(yColumn);
+                Comparable<Object> min = null;
+                Comparable<Object> max = null;
+                for (final long row : rows) {
+                    // noinspection unchecked
+                    final Comparable<Object> value = (Comparable<Object>) ySource.get(row);
+                    if (value == null) {
+                        hasNull = true;
+                        continue;
+                    }
+                    if (min == null || value.compareTo(min) < 0) {
+                        min = value;
+                    }
+                    if (max == null || value.compareTo(max) > 0) {
+                        max = value;
+                    }
+                }
+                if (max == null) {
+                    continue;
+                }
+                assertTrue(yColumn + " minimum " + min + " missing from " + what,
+                        containsValue(resultRows, rows, ySource, min));
+                assertTrue(yColumn + " maximum " + max + " missing from " + what,
+                        containsValue(resultRows, rows, ySource, max));
+            }
+            if (!hasNull) {
+                final long inResult = rows.stream().filter(row -> contains(resultRows, row)).count();
+                assertTrue(what + " has " + inResult + " result rows", inResult <= 2 + 2L * yColumns.length);
+            }
+        }
+    }
+
+    private static long bucketKey(final long x, final long binWidth, @Nullable final long[] zoomRange) {
+        final long bin = Numeric.lowerBin(x, binWidth);
+        if (zoomRange != null) {
+            if (bin + binWidth < zoomRange[0]) {
+                return HEAD;
+            }
+            if (bin > zoomRange[1]) {
+                return TAIL;
+            }
+        }
+        return bin;
+    }
+
+    private static boolean contains(final RowSet rowSet, final long rowKey) {
+        return rowSet.find(rowKey) >= 0;
+    }
+
+    private static boolean containsValue(final RowSet resultRows, final List<Long> rows, final ColumnSource<?> ySource,
+            final Object value) {
+        return rows.stream().anyMatch(row -> contains(resultRows, row) && value.equals(ySource.get(row)));
+    }
+}
