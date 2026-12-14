@@ -20,8 +20,8 @@ import java.util.function.Supplier;
  *
  * <p>
  * Exactly one of {@link #tableSupplier()} or {@link #retainingLastTableSupplier()} must be provided. The former always
- * produces a new table on each invocation; the latter may return an empty {@link Optional}, in which case the
- * previously produced result is retained for the next cycle rather than being regenerated.
+ * produces a new table on each invocation; the latter may return an empty {@link Optional}, in which case a non-blink
+ * result keeps its previously produced rows with no update, and a blink result is cleared.
  *
  * <p>
  * At most one of {@link #refreshInterval()} or {@link #dependencies()} may be provided. A {@link #refreshInterval()}

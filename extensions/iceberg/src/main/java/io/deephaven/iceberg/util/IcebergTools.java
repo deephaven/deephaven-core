@@ -51,7 +51,7 @@ public final class IcebergTools {
      * <li>{@code "s3.endpoint"} - the S3 endpoint to connect to.</li>
      * </ul>
      * <p>
-     * Additional properties for the specific catalog should also be included, such as as S3-specific properties for
+     * Additional properties for the specific catalog should also be included, such as S3-specific properties for
      * authentication or endpoint overriding.
      * </p>
      *
