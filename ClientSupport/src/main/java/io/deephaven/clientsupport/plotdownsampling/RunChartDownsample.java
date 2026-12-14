@@ -90,6 +90,10 @@ public class RunChartDownsample implements Function<Table, Table> {
 
     public RunChartDownsample(final int pxCount, @Nullable final long[] zoomRange, final String xColumnName,
             final String[] yColumnNames) {
+        // copied before checking, so that a caller changing its arrays cannot change this downsample or its
+        // memoization key
+        this.zoomRange = zoomRange == null ? null : zoomRange.clone();
+        this.yColumnNames = yColumnNames == null ? null : yColumnNames.clone();
         if (pxCount <= 0 || pxCount > MAX_PIXEL_COUNT) {
             throw new IllegalArgumentException(
                     "Pixel count must be between 1 and " + MAX_PIXEL_COUNT + ", was " + pxCount);
@@ -97,11 +101,11 @@ public class RunChartDownsample implements Function<Table, Table> {
         if (xColumnName == null || xColumnName.isEmpty()) {
             throw new IllegalArgumentException("No X column specified");
         }
-        if (yColumnNames == null || yColumnNames.length == 0) {
+        if (this.yColumnNames == null || this.yColumnNames.length == 0) {
             throw new IllegalArgumentException("No Y columns specified");
         }
         final Set<String> distinctYColumnNames = new HashSet<>();
-        for (final String yColumnName : yColumnNames) {
+        for (final String yColumnName : this.yColumnNames) {
             if (yColumnName == null || yColumnName.isEmpty()) {
                 throw new IllegalArgumentException("Empty Y column name");
             }
@@ -109,20 +113,18 @@ public class RunChartDownsample implements Function<Table, Table> {
                 throw new IllegalArgumentException("Duplicate Y column " + yColumnName);
             }
         }
-        if (zoomRange != null) {
-            if (zoomRange.length != 2) {
+        if (this.zoomRange != null) {
+            if (this.zoomRange.length != 2) {
                 throw new IllegalArgumentException(
-                        "Zoom range must have a start and an end, but has length " + zoomRange.length);
+                        "Zoom range must have a start and an end, but has length " + this.zoomRange.length);
             }
-            if (zoomRange[0] >= zoomRange[1]) {
-                throw new IllegalArgumentException("Zoom range start " + zoomRange[0]
-                        + " must be less than its end " + zoomRange[1]);
+            if (this.zoomRange[0] >= this.zoomRange[1]) {
+                throw new IllegalArgumentException("Zoom range start " + this.zoomRange[0]
+                        + " must be less than its end " + this.zoomRange[1]);
             }
         }
         this.pxCount = pxCount;
-        this.zoomRange = zoomRange;
         this.xColumnName = xColumnName;
-        this.yColumnNames = yColumnNames;
     }
 
     @Override
