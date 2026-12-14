@@ -114,23 +114,23 @@ public class SeekRow {
 
                     long row;
                     if (isBackward) {
-                        row = findRow(rowSet, 0, (int) startingRow);
+                        row = findRow(rowSet, 0, startingRow);
                         if (row >= 0) {
                             result.setValue(row);
                             return true;
                         }
-                        row = findRow(rowSet, (int) startingRow, (int) rowSet.size());
+                        row = findRow(rowSet, startingRow, rowSet.size());
                         if (row >= 0) {
                             result.setValue(row);
                             return true;
                         }
                     } else {
-                        row = findRow(rowSet, (int) startingRow + 1, (int) rowSet.size());
+                        row = findRow(rowSet, startingRow + 1, rowSet.size());
                         if (row >= 0) {
                             result.setValue(row);
                             return true;
                         }
-                        row = findRow(rowSet, 0, (int) startingRow + 1);
+                        row = findRow(rowSet, 0, startingRow + 1);
                         if (row >= 0) {
                             result.setValue(row);
                             return true;
@@ -159,7 +159,7 @@ public class SeekRow {
 
         while (start <= end) {
             long mid = start + (end - start) / 2;
-            Comparable midValue = (Comparable) columnSourceGet((int) index.get((int) mid));
+            Comparable midValue = (Comparable) columnSourceGet(index.get(mid));
             int compareResult = nullSafeCompare(midValue, (Comparable) seekValue);
 
             if (compareResult == 0) {
@@ -203,7 +203,7 @@ public class SeekRow {
         return usePrev ? columnSource.getPrev(rowKey) : columnSource.get(rowKey);
     }
 
-    private long findRow(RowSet index, int start, int end) {
+    private long findRow(RowSet index, long start, long end) {
         final RowSet subIndex = index.subSetByPositionRange(start, end);
 
         final RowSet.Iterator it;

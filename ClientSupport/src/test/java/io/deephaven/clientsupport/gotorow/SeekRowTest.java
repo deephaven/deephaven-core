@@ -4,11 +4,15 @@
 package io.deephaven.clientsupport.gotorow;
 
 import io.deephaven.engine.table.Table;
+import io.deephaven.engine.table.impl.SortedColumnsAttribute;
+import io.deephaven.engine.table.impl.SortingOrder;
+import io.deephaven.engine.testutil.TstUtils;
 import io.deephaven.engine.testutil.junit4.EngineCleanup;
 import io.deephaven.engine.util.TableTools;
 import org.junit.Rule;
 import org.junit.Test;
 
+import static io.deephaven.engine.testutil.TstUtils.i;
 import static io.deephaven.engine.util.TableTools.intCol;
 import static io.deephaven.engine.util.TableTools.newTable;
 import static org.junit.Assert.assertEquals;
@@ -309,5 +313,43 @@ public class SeekRowTest {
         assertSeekPositionAllRows(t, 3,
                 new int[] {4, 4, 4, 4, 0, 0, 0, 0},
                 new int[] {4, 0, 0, 0, 0, 4, 4, 4});
+    }
+
+    @Test
+    public void positionsPastIntegerMaxValue() {
+        final long size = 3_000_000_000L;
+        final Table data = TableTools.emptyTable(size).view("num = ii");
+        final Table sorted = SortedColumnsAttribute.withOrderForColumn(data, "num", SortingOrder.Ascending);
+        final long target = size - 10;
+        for (final Table t : new Table[] {data, sorted}) {
+            assertEquals(target, seek(t, "num", target, target - 5, false, false, false));
+            assertEquals(target, seek(t, "num", target, target + 5, false, false, true));
+        }
+        assertEquals(target, seek(sorted, "num", target, 0, false, false, false));
+        assertEquals(target, seek(sorted, "num", target, size - 1, false, false, true));
+    }
+
+    private static long seek(Table t, String column, Object seekValue, long startingRow, boolean insensitive,
+            boolean contains, boolean isBackward) {
+        return new SeekRow(startingRow, column, seekValue, insensitive, contains, isBackward).seek(t);
+    }
+
+    @Test
+    public void largeRowKeys() {
+        final long base = 1L << 31;
+        final Table data = TstUtils.testTable(
+                i(base - 2, base, base + 1, (1L << 32) + 7, 3L << 32, (3L << 32) + 1).toTracking(),
+                intCol("num", 1, 2, 2, 3, 5, 8));
+        final Table sorted = SortedColumnsAttribute.withOrderForColumn(data, "num", SortingOrder.Ascending);
+        for (final Table t : new Table[] {data, sorted}) {
+            assertEquals(1, seek(t, "num", 2, 0, false, false, false));
+            assertEquals(2, seek(t, "num", 2, 1, false, false, false));
+            assertEquals(1, seek(t, "num", 2, 2, false, false, false));
+            assertEquals(2, seek(t, "num", 2, 1, false, false, true));
+            assertEquals(3, seek(t, "num", 3, 0, false, false, false));
+            assertEquals(4, seek(t, "num", 5, 0, false, false, true));
+            assertEquals(5, seek(t, "num", 8, 5, false, false, false));
+            assertEquals(-1, seek(t, "num", 4, 0, false, false, false));
+        }
     }
 }
