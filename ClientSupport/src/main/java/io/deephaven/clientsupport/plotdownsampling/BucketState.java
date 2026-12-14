@@ -7,14 +7,12 @@ import io.deephaven.base.verify.Assert;
 import io.deephaven.chunk.attributes.Values;
 import io.deephaven.engine.rowset.*;
 import io.deephaven.engine.rowset.RowSetFactory;
-import io.deephaven.engine.rowset.impl.RowSetUtils;
 import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeys;
 import io.deephaven.internal.log.LoggerFactory;
 import io.deephaven.io.logger.Logger;
 import io.deephaven.util.QueryConstants;
 import io.deephaven.chunk.Chunk;
 import io.deephaven.chunk.LongChunk;
-import io.deephaven.util.mutable.MutableLong;
 
 import java.util.Arrays;
 import java.util.stream.Collectors;
@@ -256,36 +254,14 @@ public class BucketState {
                 } // Else nothing to do, entire bucket is null, and we already included first+last, more than needed
             }
 
-            for (RowSet nullsForCol : nulls) {
-                if (nullsForCol.isEmpty()) {
+            // a bucket is drawn within one pixel, where one gap looks the same as several, so only the rows around
+            // the first run of missing values in each column are kept; the first and last rows keep any gap at the
+            // bucket's edges
+            for (final RowSet nullsForCol : nulls) {
+                if (nullsForCol.isEmpty() || nullsForCol.size() == indexSize) {
                     continue;
                 }
-                try (final RowSequence.Iterator keysIterator = rowSet.getRowSequenceIterator()) {
-                    MutableLong position = new MutableLong(0);
-                    RowSetUtils.forAllInvertedLongRanges(rowSet, nullsForCol, (first, last) -> {
-                        if (first > 0) {
-                            // Advance to (first - 1)
-                            keysIterator.getNextRowSequenceWithLength(first - 1 - position.get());
-                            build.addKey(keysIterator.peekNextKey());
-                            // Advance to first
-                            keysIterator.getNextRowSequenceWithLength(1);
-                            build.addKey(keysIterator.peekNextKey());
-
-                            position.set(first);
-                        }
-
-                        if (last < indexSize - 1) {
-                            // Advance to last
-                            keysIterator.getNextRowSequenceWithLength(last - position.get());
-                            build.addKey(keysIterator.peekNextKey());
-                            // Advance to (last + 1)
-                            keysIterator.getNextRowSequenceWithLength(1);
-                            build.addKey(keysIterator.peekNextKey());
-
-                            position.set(last + 1);
-                        }
-                    });
-                }
+                addFirstGapEdges(build, nullsForCol);
             }
         } else {
             for (final ValueTracker tracker : values) {
@@ -311,6 +287,54 @@ public class BucketState {
 
         cachedRowSet = build.build();
         return cachedRowSet;
+    }
+
+    /**
+     * Adds the rows on both sides of each edge of the first run of {@code missing} rows, which are some but not all of
+     * the bucket's rows, to {@code build}. The missing rows are a subset of the bucket's, so the run goes on from one
+     * range of the bucket's row keys to the next while a range of missing rows ends the one and another starts the
+     * next.
+     */
+    private void addFirstGapEdges(final RowSetBuilderRandom build, final RowSet missing) {
+        final long runStart = missing.firstRowKey();
+        if (runStart != rowSet.firstRowKey()) {
+            try (final RowSet.SearchIterator before = rowSet.reverseIterator()) {
+                before.advance(runStart - 1);
+                build.addKey(before.currentValue());
+            }
+            build.addKey(runStart);
+        }
+        try (final RowSet.RangeIterator rows = rowSet.rangeIterator();
+                final RowSet.RangeIterator missingRanges = missing.rangeIterator()) {
+            rows.advance(runStart);
+            missingRanges.next();
+            while (true) {
+                final long runEnd = missingRanges.currentRangeEnd();
+                if (runEnd < rows.currentRangeEnd()) {
+                    // the run ends inside this range of row keys
+                    build.addKey(runEnd);
+                    build.addKey(runEnd + 1);
+                    return;
+                }
+                if (!rows.hasNext()) {
+                    // the run ends at the bucket's last row
+                    return;
+                }
+                rows.next();
+                if (!missingRanges.hasNext()) {
+                    build.addKey(runEnd);
+                    build.addKey(rows.currentRangeStart());
+                    return;
+                }
+                missingRanges.next();
+                if (missingRanges.currentRangeStart() != rows.currentRangeStart()) {
+                    // the next range of row keys starts with a value
+                    build.addKey(runEnd);
+                    build.addKey(rows.currentRangeStart());
+                    return;
+                }
+            }
+        }
     }
 
     @Override

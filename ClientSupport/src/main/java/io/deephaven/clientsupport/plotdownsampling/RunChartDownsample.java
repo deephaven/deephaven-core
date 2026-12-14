@@ -56,7 +56,6 @@ import java.util.stream.Stream;
  * 10m+ rows in them to look good in the web UI:
  * <ul>
  * <li>make shifting more efficient</li>
- * <li>make nulls result in fewer items in the result table</li>
  * </ul>
  */
 public class RunChartDownsample implements Function<Table, Table> {

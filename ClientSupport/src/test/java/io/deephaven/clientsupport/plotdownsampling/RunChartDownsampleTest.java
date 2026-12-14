@@ -584,6 +584,67 @@ public class RunChartDownsampleTest {
     }
 
     @Test
+    public void testOneGapPerBucket() {
+        // rows 0-9 share a bucket; Y has gaps at rows 2-3 and 7, and Z is missing at row 0
+        final QueryTable source = testRefreshingTable(RowSetFactory.flat(11).toTracking(),
+                longCol("X", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1_000_000),
+                doubleCol("Y", 5, 1, QueryConstants.NULL_DOUBLE, QueryConstants.NULL_DOUBLE, 2, 3, 4,
+                        QueryConstants.NULL_DOUBLE, 6, 0, 1),
+                doubleCol("Z", QueryConstants.NULL_DOUBLE, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1));
+        final Downsampled downsampled = new Downsampled(source, 100, null, "X", "Y", "Z");
+        downsampled.check();
+        // the first and last rows, the edges of Y's first gap and of Z's, and the minimums and maximums; the bucket
+        // is drawn within one pixel, so Y's second gap at row 7 adds nothing
+        assertEquals(i(0, 1, 2, 3, 4, 8, 9, 10), downsampled.result.getRowSet());
+
+        // the second gap grows to rows 6-8, and Z gets a second gap at row 4
+        updateGraph().runWithinUnitTestCycle(() -> {
+            addToTable(source, i(4, 6, 8), longCol("X", 4, 6, 8),
+                    doubleCol("Y", 2, QueryConstants.NULL_DOUBLE, QueryConstants.NULL_DOUBLE),
+                    doubleCol("Z", QueryConstants.NULL_DOUBLE, 6, 8));
+            source.notifyListeners(i(), i(), i(4, 6, 8));
+        });
+        downsampled.check();
+        assertEquals(i(0, 1, 2, 3, 4, 9, 10), downsampled.result.getRowSet());
+    }
+
+    @Test
+    public void testGapAcrossRowKeyRanges() {
+        // rows 0-43 share a bucket, with row keys in the ranges [0, 3], [10, 12], [20, 23], [30, 33] and [40, 43].
+        // Y's first gap spans three of the ranges and ends inside the last of them; Z's starts at the first row and
+        // ends with its range; W's crosses from one range into the next and ends at the last row; and V's ends with
+        // its range, before a range that starts with a value. Each column's gap edges are rows no other column needs.
+        final double missing = QueryConstants.NULL_DOUBLE;
+        final QueryTable source = testRefreshingTable(
+                i(0, 1, 2, 3, 10, 11, 12, 20, 21, 22, 23, 30, 31, 32, 33, 40, 41, 42, 43, 50).toTracking(),
+                longCol("X", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 1_000_000),
+                doubleCol("Y", 9, 5, missing, missing, missing, missing, missing, missing, 5, 5, 5, 5, 5, 5, 5, 5, 5,
+                        5, 1, 1),
+                doubleCol("Z", missing, missing, missing, missing, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 1),
+                doubleCol("W", 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, missing, missing, missing, missing, missing,
+                        1),
+                doubleCol("V", 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, missing, 5, missing, 5, 5, 5, 5, 5, 5, 1));
+        final Downsampled downsampled = new Downsampled(source, 100, null, "X", "Y", "Z", "W", "V");
+        downsampled.check();
+        // the first and last rows, which hold Y's maximum and minimum and W's and V's only value, Z's only value at
+        // row 10, and the edges of each column's first gap: Y's at rows 1-2 and 20-21, Z's at rows 3-10, W's at rows
+        // 32-33, and V's at rows 22-23 and 23-30
+        assertEquals(i(0, 1, 2, 3, 10, 20, 21, 22, 23, 30, 32, 33, 43, 50), downsampled.result.getRowSet());
+    }
+
+    @Test
+    public void testFrequentGapsStayBounded() {
+        // a null in every other row of Y and in every third row of Z
+        final Downsampled downsampled = new Downsampled(emptyTable(100_000).update("X = (long) i",
+                "Y = i % 2 == 0 ? NULL_DOUBLE : (double) (i % 1000)", "Z = i % 3 == 0 ? NULL_DOUBLE : (double) i"),
+                100, null, "X", "Y", "Z");
+        downsampled.check();
+        // first and last, two gap edges and a minimum and maximum per column, in each of at most 500 + 500 / 2 + 2
+        final long maxResultSize = (2 + 6 * 2) * (500 + 500 / 2 + 2);
+        assertTrue("result size " + downsampled.result.size(), downsampled.result.size() <= maxResultSize);
+    }
+
+    @Test
     public void testRemovalOnlyUpdate() {
         // rows 0-3 share a bucket
         final QueryTable source = testRefreshingTable(i(0, 1, 2, 3, 4).toTracking(),
