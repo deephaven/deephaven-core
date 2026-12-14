@@ -10,6 +10,8 @@ import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.rowset.RowSetBuilderRandom;
 import io.deephaven.engine.rowset.RowSetFactory;
+import io.deephaven.util.QueryConstants;
+import io.deephaven.util.SafeCloseable;
 import java.util.Random;
 import java.util.stream.LongStream;
 import static io.deephaven.engine.testutil.TstUtils.removeRows;
@@ -42,6 +44,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
 import static io.deephaven.engine.testutil.GenerateTableUpdates.DEFAULT_PROFILE;
@@ -59,6 +62,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 public class RunChartDownsampleTest {
@@ -231,6 +235,95 @@ public class RunChartDownsampleTest {
         });
         downsampled.check();
         assertEquals(i(0, 1, 2), downsampled.result.getRowSet());
+    }
+
+    @Test
+    public void testUnsortedX() {
+        // descending, and out of order within a span narrower than the bins
+        for (final long[] x : new long[][] {{3, 2, 1, 0}, {0, 5, 3, 10}}) {
+            final Table source = newTable(longCol("X", x), doubleCol("Y", 1, 2, 3, 4));
+            final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                    () -> new RunChartDownsample(100, null, "X", new String[] {"Y"}).apply(source));
+            assertTrue(e.getMessage(), e.getMessage().contains("sorted in ascending order"));
+        }
+    }
+
+    @Test
+    public void testUpdateBreaksXOrder() {
+        // rows added and X values modified in order are accepted
+        final QueryTable source = testRefreshingTable(i(0, 2, 4, 6).toTracking(),
+                longCol("X", 0, 10, 20, 30), doubleCol("Y", 1, 2, 3, 4));
+        final Downsampled downsampled = new Downsampled(source, 100, null, "X", "Y");
+        updateGraph().runWithinUnitTestCycle(() -> {
+            addToTable(source, i(3, 6), longCol("X", 15, 35), doubleCol("Y", 5, 6));
+            source.notifyListeners(i(3), i(), i(6));
+        });
+        downsampled.check();
+
+        // an added row, or a modified X, out of order with the row before or after it fails the result
+        assertUpdateFails("sorted in ascending order", table -> {
+            addToTable(table, i(3), longCol("X", 5), doubleCol("Y", 5));
+            table.notifyListeners(i(3), i(), i());
+        });
+        assertUpdateFails("sorted in ascending order", table -> {
+            addToTable(table, i(1), longCol("X", 12), doubleCol("Y", 5));
+            table.notifyListeners(i(1), i(), i());
+        });
+        assertUpdateFails("sorted in ascending order", table -> {
+            addToTable(table, i(7), longCol("X", 29), doubleCol("Y", 5));
+            table.notifyListeners(i(7), i(), i());
+        });
+        // as does one in the second of two changed ranges
+        assertUpdateFails("sorted in ascending order", table -> {
+            addToTable(table, i(1, 7), longCol("X", 5, 29), doubleCol("Y", 5, 6));
+            table.notifyListeners(i(1, 7), i(), i());
+        });
+        assertUpdateFails("sorted in ascending order", table -> {
+            addToTable(table, i(4), longCol("X", 9), doubleCol("Y", 3));
+            table.notifyListeners(i(), i(), i(4));
+        });
+        assertUpdateFails("sorted in ascending order", table -> {
+            addToTable(table, i(4), longCol("X", 31), doubleCol("Y", 3));
+            table.notifyListeners(i(), i(), i(4));
+        });
+    }
+
+    /**
+     * Applies {@code update} to a table with rows 0, 2, 4 and 6 at X = 0, 10, 20 and 30, and checks that it fails the
+     * downsampled result with a message containing {@code expectedMessage}.
+     */
+    private void assertUpdateFails(final String expectedMessage, final Consumer<QueryTable> update) {
+        final QueryTable source = testRefreshingTable(i(0, 2, 4, 6).toTracking(),
+                longCol("X", 0, 10, 20, 30), doubleCol("Y", 1, 2, 3, 4));
+        final Downsampled downsampled = new Downsampled(source, 100, null, "X", "Y");
+        try (final SafeCloseable ignored = framework.new ErrorExpectation()) {
+            updateGraph().runWithinUnitTestCycle(() -> update.accept(source));
+        }
+        final Throwable failure = downsampled.resultFailureListener.failure;
+        assertNotNull(failure);
+        assertTrue(failure.getMessage(), failure.getMessage().contains(expectedMessage));
+    }
+
+    @Test
+    public void testNullX() {
+        // a null first X sorts first, but would make the X range span almost every long
+        for (final Table source : new Table[] {
+                newTable(longCol("X", QueryConstants.NULL_LONG, 1, 2), doubleCol("Y", 1, 2, 3)),
+                newTable(longCol("X", QueryConstants.NULL_LONG, 1, 2), doubleCol("Y", 1, 2, 3))
+                        .view("X = DateTimeUtils.epochNanosToInstant(X)", "Y")}) {
+            final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                    () -> new RunChartDownsample(100, null, "X", new String[] {"Y"}).apply(source));
+            assertTrue(e.getMessage(), e.getMessage().contains("must not hold nulls"));
+        }
+
+        assertUpdateFails("must not hold nulls", table -> {
+            addToTable(table, i(0), longCol("X", QueryConstants.NULL_LONG), doubleCol("Y", 5));
+            table.notifyListeners(i(), i(), i(0));
+        });
+        assertUpdateFails("must not hold nulls", table -> {
+            addToTable(table, i(4), longCol("X", QueryConstants.NULL_LONG), doubleCol("Y", 3));
+            table.notifyListeners(i(), i(), i(4));
+        });
     }
 
     /**

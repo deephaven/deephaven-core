@@ -23,6 +23,7 @@ import io.deephaven.engine.table.impl.perf.QueryPerformanceRecorder;
 import io.deephaven.engine.table.impl.*;
 import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.table.impl.sources.ReinterpretUtils;
+import io.deephaven.util.QueryConstants;
 import io.deephaven.util.annotations.VisibleForTesting;
 import io.deephaven.chunk.Chunk;
 import io.deephaven.chunk.LongChunk;
@@ -42,9 +43,10 @@ import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 /**
- * Downsamples a table assuming its contents will be rendered in a run chart, with the each subsequent row holding a
- * later X value (i.e. is sorted on that column). Multiple Y columns can be specified, as can a range of values for the
- * X value (providing a "zoom" feature, with high resolution data in that range, and low resolution data outside of it).
+ * Downsamples a table whose contents will be rendered in a run chart. The table must be sorted in ascending order of
+ * its X column, which must not hold nulls: a table that is not is rejected, and the result fails if an update breaks
+ * the order or adds a null. Multiple Y columns can be specified, as can a range of values for the X value (providing a
+ * "zoom" feature, with high resolution data in that range, and low resolution data outside of it).
  */
 /*-
  * TODO Remaining work to make this class more efficient. This work can be done incrementally as we find we need
@@ -342,6 +344,11 @@ public class RunChartDownsample implements Function<Table, Table> {
         public void onUpdate(final TableUpdate upstream) {
             try (final DownsampleChunkContext context =
                     new DownsampleChunkContext(xColumnSource, valueColumnSources, CHUNK_SIZE)) {
+                // removals and shifts keep the rows in order, so only added and modified rows are checked
+                try (final RowSet changed = upstream.added().union(upstream.modified())) {
+                    checkXOrderAround(context, changed);
+                }
+
                 handleRemoved(context, upstream.removed());
 
                 handleShifts(upstream.shifted());
@@ -371,9 +378,10 @@ public class RunChartDownsample implements Function<Table, Table> {
         }
 
         public void init(final boolean usePrev) {
-            rerange(usePrev);
             try (final DownsampleChunkContext context =
                     new DownsampleChunkContext(xColumnSource, valueColumnSources, CHUNK_SIZE)) {
+                checkXOrder(context, usePrev ? sourceTable.getRowSet().prev() : sourceTable.getRowSet(), usePrev);
+                rerange(usePrev);
                 handleAdded(context, usePrev, sourceTable.getRowSet());
                 if (VALIDATE) {
                     Consumer<BucketState> validate = state -> {
@@ -397,6 +405,66 @@ public class RunChartDownsample implements Function<Table, Table> {
             // rowSet=").append(initialRowSet).endl();
 
             rowSet.insert(initialRowSet);
+        }
+
+        /**
+         * Checks that X is not null in the rows of {@code changed}, and does not decrease from each to the next and
+         * from the row before it, in the source's current row order.
+         */
+        private void checkXOrderAround(final DownsampleChunkContext context, final RowSet changed) {
+            if (changed.isEmpty()) {
+                return;
+            }
+            final RowSet sourceRows = sourceTable.getRowSet();
+            final long lastPosition = sourceRows.size() - 1;
+            final RowSetBuilderSequential neighborhoods = RowSetFactory.builderSequential();
+            try (final RowSet positions = sourceRows.invert(changed);
+                    final RowSet.RangeIterator ranges = positions.rangeIterator()) {
+                // the neighborhoods of two ranges one row apart share that row
+                long nextPosition = 0;
+                while (ranges.hasNext()) {
+                    ranges.next();
+                    final long last = Math.min(ranges.currentRangeEnd() + 1, lastPosition);
+                    neighborhoods.appendRange(Math.max(ranges.currentRangeStart() - 1, nextPosition), last);
+                    nextPosition = last + 1;
+                }
+            }
+            // The rows between two neighborhoods are unchanged, so they are still in order and the last row of one
+            // neighborhood is at most the first row of the next: checking the neighborhoods as one sequence finds the
+            // same violations as checking each alone.
+            try (final RowSet neighborhoodPositions = neighborhoods.build();
+                    final RowSet rows = sourceRows.subSetForPositions(neighborhoodPositions)) {
+                checkXOrder(context, rows, false);
+            }
+        }
+
+        /**
+         * Checks that X is not null and does not decrease from row to row of {@code rows}.
+         *
+         * @throws IllegalArgumentException if it is null or decreases
+         */
+        private void checkXOrder(final DownsampleChunkContext context, final RowSet rows, final boolean usePrev) {
+            long previousX = Long.MIN_VALUE;
+            try (final RowSequence.Iterator it = rows.getRowSequenceIterator()) {
+                while (it.hasMore()) {
+                    final RowSequence next = it.getNextRowSequenceWithLength(CHUNK_SIZE);
+                    final LongChunk<Values> xChunk = context.getXValues(next, usePrev);
+                    for (int ii = 0; ii < xChunk.size(); ++ii) {
+                        final long x = xChunk.get(ii);
+                        if (x == QueryConstants.NULL_LONG) {
+                            throw new IllegalArgumentException("Downsampled X column " + key.xColumnName
+                                    + " must not hold nulls, but row key " + next.asRowKeyChunk().get(ii)
+                                    + " has a null X");
+                        }
+                        if (x < previousX) {
+                            throw new IllegalArgumentException("Downsampled X column " + key.xColumnName
+                                    + " must be sorted in ascending order, but row key " + next.asRowKeyChunk().get(ii)
+                                    + " has X=" + x + " after X=" + previousX);
+                        }
+                        previousX = x;
+                    }
+                }
+            }
         }
 
         private int nextPosition() {
