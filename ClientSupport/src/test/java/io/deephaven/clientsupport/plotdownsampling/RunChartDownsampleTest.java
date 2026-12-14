@@ -8,6 +8,7 @@ import io.deephaven.chunk.WritableDoubleChunk;
 import io.deephaven.chunk.attributes.Values;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.rowset.RowSet;
+import java.util.Random;
 import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableUpdate;
@@ -15,7 +16,13 @@ import io.deephaven.engine.table.impl.InstrumentedTableUpdateListener;
 import io.deephaven.engine.table.impl.QueryTable;
 import io.deephaven.engine.table.impl.TableUpdateValidator;
 import io.deephaven.engine.table.impl.sources.DoubleArraySource;
+import io.deephaven.engine.testutil.ColumnInfo;
 import io.deephaven.engine.testutil.ControlledUpdateGraph;
+import io.deephaven.engine.testutil.generator.DoubleGenerator;
+import io.deephaven.engine.testutil.generator.IntGenerator;
+import io.deephaven.engine.testutil.generator.LongGenerator;
+import io.deephaven.engine.testutil.generator.SortedLongGenerator;
+import io.deephaven.engine.testutil.generator.TestDataGenerator;
 import io.deephaven.engine.testutil.junit4.EngineCleanup;
 import io.deephaven.function.Numeric;
 import io.deephaven.time.DateTimeUtils;
@@ -32,7 +39,11 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.LongSupplier;
 
+import static io.deephaven.engine.testutil.GenerateTableUpdates.DEFAULT_PROFILE;
+import static io.deephaven.engine.testutil.GenerateTableUpdates.generateShiftAwareTableUpdates;
 import static io.deephaven.engine.testutil.TstUtils.addToTable;
+import static io.deephaven.engine.testutil.TstUtils.getTable;
+import static io.deephaven.engine.testutil.TstUtils.initColumnInfos;
 import static io.deephaven.engine.testutil.TstUtils.i;
 import static io.deephaven.engine.testutil.TstUtils.testRefreshingTable;
 import static io.deephaven.engine.util.TableTools.doubleCol;
@@ -117,6 +128,36 @@ public class RunChartDownsampleTest {
             reused.append(20, chunks, 0);
             assertEquals(i(20), reused.makeRowSet());
         }
+    }
+
+    @Test
+    public void testShiftingSource() {
+        final Random random = new Random(0);
+        // a source whose updates shift its rows, and the sort of one whose row keys are not in X order
+        final ColumnInfo<?, ?>[] sortedColumns = randomColumns(new SortedLongGenerator(0, 100_000));
+        final QueryTable sorted = getTable(2000, random, sortedColumns);
+        final ColumnInfo<?, ?>[] columns = randomColumns(new LongGenerator(0, 100_000));
+        final QueryTable base = getTable(2000, random, columns);
+        final List<Downsampled> downsampled = List.of(
+                new Downsampled(sorted, 100, null, "X", "Y", "Z"),
+                new Downsampled(base.sort("X"), 100, null, "X", "Y", "Z"));
+        downsampled.forEach(Downsampled::check);
+        for (int step = 0; step < 100; ++step) {
+            updateGraph().runWithinUnitTestCycle(() -> {
+                generateShiftAwareTableUpdates(DEFAULT_PROFILE, 20, random, sorted, sortedColumns);
+                generateShiftAwareTableUpdates(DEFAULT_PROFILE, 20, random, base, columns);
+            });
+            downsampled.forEach(Downsampled::check);
+        }
+    }
+
+    /**
+     * The columns of a random source: a long X column from {@code xGenerator}, a double Y column with some nulls, and
+     * an int Z column.
+     */
+    private static ColumnInfo<?, ?>[] randomColumns(final TestDataGenerator<Long, Long> xGenerator) {
+        return initColumnInfos(new String[] {"X", "Y", "Z"}, xGenerator, new DoubleGenerator(0, 1, 0.1),
+                new IntGenerator(0, 999));
     }
 
     private static ControlledUpdateGraph updateGraph() {

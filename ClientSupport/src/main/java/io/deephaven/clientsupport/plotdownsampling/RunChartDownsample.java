@@ -46,13 +46,17 @@ import java.util.stream.Stream;
  * later X value (i.e. is sorted on that column). Multiple Y columns can be specified, as can a range of values for the
  * X value (providing a "zoom" feature, with high resolution data in that range, and low resolution data outside of it).
  */
-/*
+/*-
  * TODO Remaining work to make this class more efficient. This work can be done incrementally as we find we need
  * specific cases to be faster, but at the time of writing, this is "fast enough" for updating, appending tables with
- * 10m+ rows in them to look good in the web UI: o switching downsample<->passthrough is very untested, likely buggy
- * (PRESENTLY DISABLED) o support automatic re-ranging, due to too many items being added/removed o read MCS on updates
- * to decide whether or not to even check for changes o handle non-QueryTable instances o make shifting more efficient o
- * make nulls result in fewer items in the result table
+ * 10m+ rows in them to look good in the web UI:
+ * <ul>
+ * <li>support automatic re-ranging, due to too many items being added/removed</li>
+ * <li>read MCS on updates to decide whether or not to even check for changes</li>
+ * <li>handle non-QueryTable instances</li>
+ * <li>make shifting more efficient</li>
+ * <li>make nulls result in fewer items in the result table</li>
+ * </ul>
  */
 public class RunChartDownsample implements Function<Table, Table> {
     private static final Logger log = LoggerFactory.getLogger(RunChartDownsample.class);
@@ -238,9 +242,6 @@ public class RunChartDownsample implements Function<Table, Table> {
 
     private static class DownsamplerListener extends BaseTable.ListenerImpl {
 
-        private enum IndexMode {
-            PASSTHROUGH, DOWNSAMPLE
-        }
         private enum RangeMode {
             ZOOM, AUTO
         }
@@ -255,7 +256,6 @@ public class RunChartDownsample implements Function<Table, Table> {
         private final TrackingWritableRowSet rowSet;
         private final QueryTable resultTable;
         private final DownsampleKey key;
-        private IndexMode indexMode = IndexMode.DOWNSAMPLE;
         private final RangeMode rangeMode;
 
         private long nanosPerPx;
@@ -348,16 +348,11 @@ public class RunChartDownsample implements Function<Table, Table> {
 
                 handleAdded(context, upstream.added());
 
-                handleModified(context, upstream.modified(), upstream.modifiedColumnSet());
+                handleModified(context, upstream);
 
                 performRescans(context);
 
                 notifyResultTable(upstream);
-
-                // TODO Complete this so we can switch modes. In the meantime, this is wrapped in if(false)
-                // so that if other changes happen in the APIs this uses, local code won't break. When
-                // implemented, remove the operations above, and inline the method.
-                // maybeSwitchModes(upstream, context);
 
                 if (VALIDATE) {
                     if (rangeMode == RangeMode.ZOOM) {
@@ -373,111 +368,6 @@ public class RunChartDownsample implements Function<Table, Table> {
 
             }
 
-        }
-
-        @SuppressWarnings("unused")
-        protected void maybeSwitchModes(TableUpdate upstream, DownsampleChunkContext context) {
-            // Consider switching modes - this is deliberately hard to swap back and forth between
-            if (indexMode == IndexMode.PASSTHROUGH
-                    && sourceTable.size() > key.bins * 2 * (2 + key.yColumnNames.length)) {
-                log.info().append("Switching from PASSTHROUGH to DOWNSAMPLE ").append(sourceTable.size())
-                        .append(key.toString()).endl();
-                // If there are more than 4x items in the source table as there are PX to draw, convert to downsampled
-                indexMode = IndexMode.DOWNSAMPLE;
-
-                // act as if all items were just added fresh
-                rerange();
-                handleAdded(context, sourceTable.getRowSet());
-
-                Assert.assertion(this.rowSet.isEmpty(), "this.rowSet.empty()");
-
-                // notify downstream tables that the row set was swapped
-                notifyResultTable(upstream, sourceTable.getRowSet());
-            } else if (indexMode == IndexMode.DOWNSAMPLE && sourceTable.size() < key.bins) {
-                log.info().append("Switching from DOWNSAMPLE to PASSTHROUGH ").append(sourceTable.size())
-                        .append(key.toString()).endl();
-                // if the table has shrunk until there are less items in the table than there are Px to draw, just show
-                // the items
-                indexMode = IndexMode.PASSTHROUGH;
-
-                states.clear();
-
-                final RowSet addToResultTable = sourceTable.getRowSet().minus(rowSet);
-                final RowSet removed = rowSet.union(upstream.removed());
-                final RowSet modified = rowSet.union(upstream.modified());
-                rowSet.clear();
-
-                availableSlots.clear();// TODO optionally, clear out value trackers?
-                nextSlot = 1;
-
-                // notify downstream tables that the row set changed, add all missing rows from the source table, since
-                // we're un-downsampling
-                // TODO
-                final TableUpdate switchToPassThrough =
-                        new TableUpdateImpl(addToResultTable, removed, modified, upstream.shifted(),
-                                upstream.modifiedColumnSet());
-                resultTable.notifyListeners(switchToPassThrough);
-            } else if (indexMode == IndexMode.PASSTHROUGH) {
-                log.info().append("PASSTHROUGH update ").append(upstream).endl();
-                // send the event along directly
-                Assert.assertion(this.rowSet.isEmpty(), "this.rowSet.empty()");
-                resultTable.notifyListeners(upstream);
-            } else {
-                log.info().append("DOWNSAMPLE update ").append(upstream).endl();
-                // indexMode is DOWNSAMPLE
-
-                if (rangeMode == RangeMode.ZOOM) {
-                    // no need to rebucket the focused portion.
-                    // won't rebucket head or tail, for now we just have one bucket at all times
-                    // TODO reconsider this. also, implement this.
-
-                    handleRemoved(context, upstream.removed());
-
-                    handleShifts(upstream.shifted());
-
-                    handleAdded(context, upstream.added());
-
-                    handleModified(context, upstream.modified(), upstream.modifiedColumnSet());
-
-                    performRescans(context);
-
-                    notifyResultTable(upstream);
-                } else {
-                    // // Decide if it is time to re-bucket. As above, we want this to infrequently done, but we also
-                    // don't
-                    // // want to bump into the next bucket size up or down. Right now, the bucket count should start at
-                    // // 110% of the requested PX size, and can shrink to 100%, or grow to up to 150%.
-                    // // We rebucket _before_ getting any work done, since otherwise we would bucket twice in this one
-                    // pass.
-                    // // This does seem a bit silly, but we're assuming that if the last change pushed us over the edge
-                    // so
-                    // // that we need to rebucket, it still makes sense to do so. With that said, we don't use the last
-                    // // update's ranges when rebucketing, we'll start fresh.
-                    // if (we needed to rebucket last time && still need to rebucket) {
-                    // rerange();
-                    // states.clear();
-                    // rowSet.clear();
-                    // availableSlots.clear();//TODO tell the value trackers to nuke content?
-                    // nextSlot = 1;
-                    // handleAdded(sourceTable.build());
-                    //
-                    // notifyResultTable(upstream);
-                    // } else {
-                    handleRemoved(context, upstream.removed());
-
-                    handleShifts(upstream.shifted());
-
-                    handleAdded(context, upstream.added());
-
-                    handleModified(context, upstream.modified(), upstream.modifiedColumnSet());
-
-                    performRescans(context);
-
-                    notifyResultTable(upstream);
-                    // }
-
-                }
-            }
         }
 
         public void init(final boolean usePrev) {
@@ -611,9 +501,9 @@ public class RunChartDownsample implements Function<Table, Table> {
 
         }
 
-        private void handleModified(final DownsampleChunkContext context, final RowSet modified,
-                final ModifiedColumnSet modifiedColumnSet) {
+        private void handleModified(final DownsampleChunkContext context, final TableUpdate upstream) {
             // TODO use MCS here
+            final RowSet modified = upstream.modified();
             if (modified.isEmpty()/* || !modifiedColumnSet.containsAny(interestedColumns) */) {
                 return;
             }
@@ -625,11 +515,16 @@ public class RunChartDownsample implements Function<Table, Table> {
             // build the chunk GetContexts, if needed
             context.addYColumnsOfInterest(yColIndexes);
 
+            // buckets have already been shifted, so they hold post-shift keys; previous values are read at the
+            // pre-shift keys
+            final RowSet modifiedPreShift = upstream.getModifiedPreShift();
             final RowSequence.Iterator it = modified.getRowSequenceIterator();
+            final RowSequence.Iterator preShiftIt = modifiedPreShift.getRowSequenceIterator();
 
             while (it.hasMore()) {
                 final RowSequence next = it.getNextRowSequenceWithLength(CHUNK_SIZE);
-                final LongChunk<Values> oldDateChunk = context.getXValues(next, true);
+                final RowSequence nextPreShift = preShiftIt.getNextRowSequenceWithLength(CHUNK_SIZE);
+                final LongChunk<Values> oldDateChunk = context.getXValues(nextPreShift, true);
                 final LongChunk<Values> newDateChunk = context.getXValues(next, false);
                 final LongChunk<OrderedRowKeys> keyChunk = next.asRowKeyChunk();
                 final Chunk<? extends Values>[] valueChunks = context.getYValues(yColIndexes, next, false);
@@ -705,38 +600,33 @@ public class RunChartDownsample implements Function<Table, Table> {
         }
 
         /**
-         * Indicates that a change has probably happened and we should notify the result table. The contents of the
-         * change will be our state map (i.e. there is
+         * Brings the result row set up to date with the buckets, and notifies the result table of the difference.
          *
          * @param upstream the change that happened upstream
-         * @param lastRowSet the base rowSet to use when considering what items to tell the result table changed. if
-         *        this.rowSet, then update it normally, otherwise this.rowSet must be empty and this.rowSet should be
-         *        populated.
          */
-        private void notifyResultTable(final TableUpdate upstream, final RowSet lastRowSet) {
-            final RowSet resultRowSet = indexFromStates();
+        private void notifyResultTable(final TableUpdate upstream) {
+            try (final WritableRowSet newRowSet = indexFromStates();
+                    final WritableRowSet survivors = rowSet.minus(upstream.removed())) {
+                // the result keeps upstream's shifts, which are valid for any subset of the upstream rows; rows
+                // that survive upstream's removals may still leave the result
+                upstream.shifted().apply(survivors);
+                final WritableRowSet removed = survivors.minus(newRowSet);
+                upstream.shifted().unapply(removed);
+                try (final WritableRowSet removedUpstream = rowSet.intersect(upstream.removed())) {
+                    removed.subsume(removedUpstream);
+                }
+                final WritableRowSet added = newRowSet.minus(survivors);
+                final WritableRowSet modified = newRowSet.intersect(survivors);
+                modified.retain(upstream.modified());
 
-            final RowSet removed = lastRowSet.minus(resultRowSet);
-            final RowSet added = resultRowSet.minus(lastRowSet);
-            final RowSet modified = resultRowSet.intersect(lastRowSet).intersect(upstream.modified());
+                rowSet.resetTo(newRowSet);
 
-            if (lastRowSet == this.rowSet) {
-                this.rowSet.update(added, removed);
-            } else {
-                // switching modes, need to populate the rowSet
-                Assert.assertion(this.rowSet.isEmpty(), "this.rowSet.empty()");
-                this.rowSet.insert(resultRowSet);
+                resultTable.notifyListeners(new TableUpdateImpl(added, removed, modified, upstream.shifted(),
+                        upstream.modifiedColumnSet()));
             }
-            // log.info().append("After downsample update, rowSet.size=").append(rowSet.size()).append(",
-            // rowSet=").endl();//.append(rowSet).endl();
-
-            final TableUpdate update =
-                    new TableUpdateImpl(added, removed, modified, upstream.shifted(), upstream.modifiedColumnSet());
-            // log.info().append("resultTable.notifyListeners").append(update).endl();
-            resultTable.notifyListeners(update);
         }
 
-        private RowSet indexFromStates() {
+        private WritableRowSet indexFromStates() {
             // TODO this couldnt be uglier if i tried
             if (rangeMode == RangeMode.ZOOM) {
                 return Stream.concat(
@@ -759,10 +649,6 @@ public class RunChartDownsample implements Function<Table, Table> {
                 b1.addRowSet(b2.build());
                 return b1;
             }).build();
-        }
-
-        private void notifyResultTable(final TableUpdate upstream) {
-            notifyResultTable(upstream, rowSet);
         }
     }
 

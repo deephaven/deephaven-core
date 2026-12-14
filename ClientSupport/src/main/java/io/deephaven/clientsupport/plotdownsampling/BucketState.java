@@ -132,6 +132,11 @@ public class BucketState {
             tracker.shiftMaxIndex(offset, shiftData);
             tracker.shiftMinIndex(offset, shiftData);
         }
+
+        if (cachedRowSet != null) {
+            cachedRowSet.close();
+            cachedRowSet = null;
+        }
     }
 
     public void rescanIfNeeded(final DownsampleChunkContext context) {
