@@ -59,7 +59,7 @@ public final class ObjectValueTracker<T extends Comparable<T>> extends ValueTrac
         // if max and min indexes are null, then this is the first non-null value, so we always want it
         final boolean first = maxIndex(offset) == QueryConstants.NULL_LONG;
         Assert.eq(first, "first", minIndex(offset) == QueryConstants.NULL_LONG,
-                "minIndex(" + offset + ") == QueryConstants.NULL_LONG");
+                "minIndex(offset) == QueryConstants.NULL_LONG");
 
         if (first || val.compareTo(maxValue(offset)) > 0) {
             setMaxValue(offset, val);
