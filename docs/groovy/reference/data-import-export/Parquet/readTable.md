@@ -101,18 +101,18 @@ source = readTable("/data/examples/Pems/parquet/pems")
 
 ### Read from a nonlocal filesystem
 
-Deephaven current supports reading Parquet files from your local filesystem and [S3 storage](https://aws.amazon.com/s3/). The following code block uses special instructions to read a public Parquet dataset from an S3 bucket.
+Deephaven currently supports reading Parquet files from your local filesystem and [S3 storage](https://aws.amazon.com/s3/). The following code block uses special instructions to read a Parquet file from an S3-compatible bucket.
 
-```groovy docker-config=rustfs order=drivestats
+```groovy docker-config=rustfs order=gradesS3
 import io.deephaven.parquet.table.ParquetInstructions
 import io.deephaven.extensions.s3.S3Instructions
 import io.deephaven.parquet.table.ParquetTools
 import io.deephaven.extensions.s3.Credentials
 
 s3Instructions = S3Instructions.builder()
-                               .regionName('us-west-004')
-                               .endpointOverride('https://s3.us-west-004.backblazeb2.com')
-                               .credentials(Credentials.anonymous())
+                               .regionName('us-east-1')
+                               .endpointOverride('http://rustfs.example.com:9000')
+                               .credentials(Credentials.basic('example_username', 'example_password'))
                                .readAheadCount(8)
                                .readTimeout(parseDuration('PT10s'))
                                .build()
@@ -121,7 +121,7 @@ parquetInstructions = ParquetInstructions.builder()
                                 .setSpecialInstructions(s3Instructions)
                                 .build()
 
-drivestats = ParquetTools.readTable("s3://drivestats-parquet/drivestats/year=2023/month=02/2023-02-1.parquet", parquetInstructions)
+gradesS3 = ParquetTools.readTable("s3://example-bucket/grades/grades.parquet", parquetInstructions)
 ```
 
 Additionally, the `S3.maxFragmentSize` [configuration property](../../../how-to-guides/configuration/docker-application.md) can be set upon server startup. It sets the buffer size when reading Parquet from S3. The default is 5 MB. The buffer size should be set based on the largest expected fragment.

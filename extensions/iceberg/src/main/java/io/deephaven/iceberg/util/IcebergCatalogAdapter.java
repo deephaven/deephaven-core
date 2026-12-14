@@ -311,7 +311,7 @@ public class IcebergCatalogAdapter implements Closeable {
      *
      * @param tableIdentifier The identifier of the new table.
      * @param definition The {@link TableDefinition} of the new table.
-     * @return the resolver
+     * @return The {@link IcebergTableAdapter table adapter} for the new Iceberg table.
      * @throws AlreadyExistsException if the table already exists
      */
     @SuppressWarnings("unused")
@@ -332,7 +332,7 @@ public class IcebergCatalogAdapter implements Closeable {
      *
      * @param tableIdentifier The identifier of the new table.
      * @param definition The {@link TableDefinition} of the new table.
-     * @return the resolver
+     * @return The {@link IcebergTableAdapter table adapter} for the new Iceberg table.
      * @throws AlreadyExistsException if the table already exists
      */
     public IcebergTableAdapter createTable(

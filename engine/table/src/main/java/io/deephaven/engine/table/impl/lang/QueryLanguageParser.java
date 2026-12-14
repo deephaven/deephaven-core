@@ -137,8 +137,13 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
     /**
      * Verify that the source code obtained from printing the AST is the same as the source code produced by the
      * original technique of writing code to a StringBuilder while visiting nodes.
+     * <p>
+     * The verification uses JavaParser's {@link LexicalPreservingPrinter}, whose cost grows faster than quadratically
+     * with the length of long argument lists and deeply nested expressions, so it is disabled unless the
+     * {@code QueryLanguageParser.verifyAstChanges} property is set to {@code true}.
      */
-    private static final boolean VERIFY_AST_CHANGES = true;
+    private static final boolean VERIFY_AST_CHANGES =
+            Configuration.getInstance().getBooleanWithDefault("QueryLanguageParser.verifyAstChanges", false);
 
     private static final Logger log = LoggerFactory.getLogger(QueryLanguageParser.class);
     private static final String GET_ATTRIBUTE_METHOD_NAME = "getAttribute";

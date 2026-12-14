@@ -187,7 +187,9 @@ public class TreeTableImpl extends HierarchicalTableImpl<TreeTable, TreeTableImp
                 new TreeTableFilter.Operator(this, sourceFilters.toArray(WhereFilter.ZERO_LENGTH_WHERE_FILTER_ARRAY)));
         final QueryTable filteredTree = computeTree(filteredSource, parentIdentifierColumn);
         return new TreeTableImpl(getAttributes(), filteredSource, filteredTree, sourceRowLookup, identifierColumn,
-                parentIdentifierColumn, nodeFilterColumns, accumulateOperations(nodeOperations, nodeFiltersRecorder),
+                parentIdentifierColumn, nodeFilterColumns,
+                TreeNodeOperationsRecorder.accumulate(nodeOperations,
+                        (TreeNodeOperationsRecorder) nodeFiltersRecorder, getNodeDefinition()),
                 availableColumnDefinitions);
     }
 
@@ -209,20 +211,11 @@ public class TreeTableImpl extends HierarchicalTableImpl<TreeTable, TreeTableImp
             return noopResult();
         }
         return new TreeTableImpl(getAttributes(), source, tree, sourceRowLookup, identifierColumn,
-                parentIdentifierColumn, nodeFilterColumns, accumulateOperations(this.nodeOperations, nodeOperations),
+                parentIdentifierColumn, nodeFilterColumns, TreeNodeOperationsRecorder.accumulate(this.nodeOperations,
+                        (TreeNodeOperationsRecorder) nodeOperations, getNodeDefinition()),
                 ((TreeNodeOperationsRecorder) nodeOperations).getRecordedFormats().isEmpty()
                         ? availableColumnDefinitions
                         : null);
-    }
-
-    private static TreeNodeOperationsRecorder accumulateOperations(
-            @Nullable final TreeNodeOperationsRecorder existing,
-            @Nullable final NodeOperationsRecorder added) {
-        if (added == null) {
-            return existing;
-        }
-        final TreeNodeOperationsRecorder addedTyped = (TreeNodeOperationsRecorder) added;
-        return existing == null ? addedTyped : existing.withOperations(addedTyped);
     }
 
     @Override

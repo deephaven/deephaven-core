@@ -73,6 +73,7 @@ import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.*;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static io.deephaven.extensions.barrage.util.BarrageUtil.MAX_SNAPSHOT_CELL_COUNT;
@@ -171,10 +172,19 @@ public class BarrageMessageProducer extends LivenessArtifact
             BarrageMessageProducer.class, "propagationThreads", Runtime.getRuntime().availableProcessors());
 
     /**
+     * Whether each thread of the pool behind {@link #PROPAGATION_THREADS} takes chunks from a dedicated
+     * {@link io.deephaven.chunk.util.pools.MultiChunkPool MultiChunkPool}. When {@code false}, those threads take
+     * chunks from the pool shared by all threads without a dedicated pool.
+     */
+    public static final boolean PROPAGATION_DEDICATED_CHUNK_POOLS = Configuration.getInstance()
+            .getBooleanForClassWithDefault(BarrageMessageProducer.class, "propagationDedicatedChunkPools", true);
+
+    /**
      * The name under which the server binds the {@code Supplier<JobScheduler>} that producers write to their
-     * subscribers through. Each propagation phase takes a {@link JobScheduler} from it and runs its writes as one
-     * {@link JobScheduler#invokeParallel invokeParallel} on it, so the schedulers it supplies must be usable from any
-     * thread. The server's are backed by a pool sized by {@link #PROPAGATION_THREADS}.
+     * subscribers through. Each propagation phase takes a {@link JobScheduler} from it and runs its writes on it as up
+     * to two {@link JobScheduler#invokeParallel invokeParallel} calls, the viewport subscribers' writes and then the
+     * full subscribers', so the schedulers it supplies must be usable from any thread. The server's are backed by a
+     * pool sized by {@link #PROPAGATION_THREADS}.
      */
     public static final String PROPAGATION_JOB_SCHEDULER = "BarrageMessageProducer.propagationJobScheduler";
 
@@ -405,6 +415,17 @@ public class BarrageMessageProducer extends LivenessArtifact
     private long numGrowingSubscriptions = 0;
     private List<Subscription> pendingSubscriptions = new ArrayList<>();
     private final ArrayList<Subscription> activeSubscriptions = new ArrayList<>();
+    /**
+     * Subscriptions that have ended with an error their client has not yet been sent, guarded by this producer's
+     * monitor. A subscription is added when its client sends an invalid request, such as asking to change a full
+     * subscription to a viewport, or when a failure ends every subscription; it is removed once its error is sent,
+     * outside the monitor. Until then, a request from its client is ignored rather than reported as not found, so the
+     * client sees why its subscription ended.
+     * <p>
+     * Only those two events add to it, and each subscription is here only until its error is sent, so it is normally
+     * empty and is searched linearly.
+     */
+    private final List<Subscription> failingSubscriptions = new ArrayList<>();
 
     /**
      * Shared dictionary states for full subscriptions, keyed by Arrow dictionary id. Lives for the lifetime of this
@@ -556,11 +577,11 @@ public class BarrageMessageProducer extends LivenessArtifact
      * contents move to the variables prefixed with `target`. The propagation job is responsible for building the
      * snapshot(s) and sending to the client. When each snapshot is complete, the `snapshot` variables are flipped to
      * `viewport` and `subscribedColumns`.</li>
-     * <li>While the subscription viewport is growing, it may receive deltas on the rows that have already been
+     * <li>Until the subscription's snapshots are complete, it may receive deltas on the rows that have already been
      * snapshotted and sent to the client. This ensures consistency is maintained through the propagation process. When
-     * the client has received the entire contents of the `target` viewport, the growing subscription is complete. The
-     * `target` variables are promoted to `viewport` and `subscribedColumns` and the subscription is removed from the
-     * list of growing subscriptions. Only deltas will be sent to this subscriber until a change of viewport or columns
+     * the client has received the entire contents of the `target` viewport, the subscription is complete. The `target`
+     * variables are promoted to `viewport` and `subscribedColumns` and the subscription is removed from
+     * {@code growingSubscriptions}. Only deltas will be sent to this subscriber until a change of viewport or columns
      * is requested by the client.</li>
      * <li>If a subscription is updated during or after stage 3, it will be added back to the pendingSubscription list,
      * and the updated requests will sit in the `pending` variables until the next time the update propagation job
@@ -588,6 +609,16 @@ public class BarrageMessageProducer extends LivenessArtifact
         private boolean isActive = false;
         /** is this subscription deleted as far as the client is concerned? */
         private boolean pendingDelete = false;
+        /**
+         * why the client's request was invalid, such as asking to change a full subscription to a viewport; when set,
+         * the subscription is ending and its client is to be sent this error instead of a completion
+         */
+        private String rejection;
+        /**
+         * has the client been sent an error? Read and written only while holding the propagation job's run lock, by
+         * whichever of its threads sends the error.
+         */
+        private volatile boolean errorSent = false;
         /** is this subscription in our pending list? */
         private boolean hasPendingUpdate = false;
         /** do we need to send the initial snapshot? */
@@ -614,7 +645,25 @@ public class BarrageMessageProducer extends LivenessArtifact
         /** the final viewport direction for a changed subscription */
         private boolean targetReverseViewport;
 
-        /** is this subscription actively growing */
+        /**
+         * Whether this subscription still needs rows from a snapshot. A viewport subscription with a pending viewport
+         * request holds the flag until the request has every row of the viewport, one snapshot round unless the
+         * viewport is larger than the round's budget. Despite the name, a full subscription also holds the flag, from a
+         * change until the subscription holds every row. The flag:
+         * <ul>
+         * <li>is set when the propagation job accepts a new or changed subscription, and counted in
+         * {@code numGrowingSubscriptions};</li>
+         * <li>puts the subscription into the next snapshot round: the job plans a snapshot while
+         * {@code numGrowingSubscriptions} is above zero, plans positions only for flagged subscriptions, and schedules
+         * the next round immediately while any flagged subscription remains;</li>
+         * <li>keeps the subscription out of the groups of identical stable full subscribers in
+         * {@code groupPropagationTargets}, since the subscription's view differs from a stable full view;</li>
+         * <li>makes a flagged subscription with no target viewport count as full in {@link #isFullSubscription}, so the
+         * subscription's writes follow every viewport subscriber's;</li>
+         * <li>is cleared in {@code finalizeSnapshotForSubscriptions} once {@code growingRemainingViewport} is
+         * empty.</li>
+         * </ul>
+         */
         private boolean isGrowingViewport;
         /** rows still needed to satisfy this subscription target viewport */
         private WritableRowSet growingRemainingViewport = null;
@@ -670,17 +719,17 @@ public class BarrageMessageProducer extends LivenessArtifact
             @Nullable final BitSet columnsToSubscribe,
             @Nullable final RowSet initialViewport,
             final boolean reverseViewport) {
+        if (isBlinkTable && reverseViewport) {
+            GrpcUtil.safelyError(listener, Code.INVALID_ARGUMENT,
+                    "Reverse viewport is not supported for blink tables");
+            return;
+        }
         synchronized (this) {
             final boolean hasSubscription = activeSubscriptions.stream().anyMatch(item -> item.listener == listener)
                     || pendingSubscriptions.stream().anyMatch(item -> item.listener == listener);
             if (hasSubscription) {
                 throw new IllegalStateException(
                         "Asking to add a subscription for an already existing session and listener");
-            }
-            if (isBlinkTable && reverseViewport) {
-                GrpcUtil.safelyError(listener, Code.INVALID_ARGUMENT,
-                        "Reverse viewport is not supported for blink tables");
-                return;
             }
 
             final BitSet cols;
@@ -734,8 +783,18 @@ public class BarrageMessageProducer extends LivenessArtifact
         };
 
         synchronized (this) {
-            return findAndUpdate.apply(activeSubscriptions) || findAndUpdate.apply(pendingSubscriptions);
+            return findAndUpdate.apply(activeSubscriptions) || findAndUpdate.apply(pendingSubscriptions)
+                    || isFailing(listener);
         }
+    }
+
+    private boolean isFailing(final StreamObserver<BarrageMessageWriter.MessageView> listener) {
+        for (final Subscription failing : failingSubscriptions) {
+            if (failing.listener == listener) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public boolean updateSubscription(final StreamObserver<BarrageMessageWriter.MessageView> listener,
@@ -750,11 +809,17 @@ public class BarrageMessageProducer extends LivenessArtifact
             @Nullable final BitSet columnsToSubscribe,
             final boolean newReverseViewport) {
         return findAndUpdateSubscription(listener, sub -> {
+            if (sub.rejection != null) {
+                // the subscription is over; the client is about to be told why
+                return;
+            }
             if (sub.isFullSubscription()) {
                 // never allow changes to a full subscription
-                GrpcUtil.safelyError(listener, Code.INVALID_ARGUMENT,
-                        "cannot change from full subscription to viewport or vice versa");
-                removeSubscription(listener);
+                reject(sub, "cannot change from full subscription to viewport or vice versa");
+                return;
+            }
+            if (isBlinkTable && newReverseViewport) {
+                reject(sub, "Reverse viewport is not supported for blink tables");
                 return;
             }
 
@@ -763,12 +828,6 @@ public class BarrageMessageProducer extends LivenessArtifact
             }
             sub.pendingViewport = newViewport != null ? newViewport.copy() : null;
             sub.pendingReverseViewport = newReverseViewport;
-            if (isBlinkTable && newReverseViewport) {
-                GrpcUtil.safelyError(listener, Code.INVALID_ARGUMENT,
-                        "Reverse viewport is not supported for blink tables");
-                removeSubscription(listener);
-                return;
-            }
             final BitSet cols;
             if (columnsToSubscribe == null) {
                 cols = new BitSet(chunkSources.length);
@@ -783,6 +842,22 @@ public class BarrageMessageProducer extends LivenessArtifact
                         .append("scheduling update immediately, for viewport and column updates.").endl();
             }
         });
+    }
+
+    /**
+     * Deletes {@code sub} because the client asked for a change it may not make. The propagation job tells the client,
+     * as it completes the streams of other deleted subscriptions. The listener is not called here: the caller holds
+     * this producer's monitor, and a write to the listener can fail and cancel the call on the writing thread, which
+     * then closes the request handler and so needs locks that the requesting thread may hold.
+     *
+     * @param sub the subscription to delete
+     * @param reason the error message for the client
+     */
+    private void reject(final Subscription sub, final String reason) {
+        Assert.assertion(Thread.holdsLock(this), "Thread.holdsLock(this)");
+        sub.rejection = reason;
+        sub.pendingDelete = true;
+        failingSubscriptions.add(sub);
     }
 
     public void removeSubscription(final StreamObserver<BarrageMessageWriter.MessageView> listener) {
@@ -1298,14 +1373,20 @@ public class BarrageMessageProducer extends LivenessArtifact
      * send.
      */
     private void failAllSubscriptions(final Exception exception) {
+        final StatusRuntimeException apiError = errorTransformer.transform(exception);
+        final List<Subscription> failed;
         synchronized (this) {
-            final StatusRuntimeException apiError = errorTransformer.transform(exception);
-
-            Stream.concat(activeSubscriptions.stream(), pendingSubscriptions.stream()).distinct()
-                    .forEach(sub -> GrpcUtil.safelyError(sub.listener, apiError));
+            // a rejected subscription may already be out of both lists, waiting for the propagation job to send its
+            // error
+            failed = Stream.of(activeSubscriptions, pendingSubscriptions, failingSubscriptions)
+                    .flatMap(List::stream)
+                    .distinct()
+                    .collect(Collectors.toList());
 
             activeSubscriptions.clear();
             pendingSubscriptions.clear();
+            failingSubscriptions.clear();
+            failingSubscriptions.addAll(failed);
             // The counters describe the lists that were just emptied. Left stale, a growing count would have the
             // next propagation reschedule itself forever over no subscriptions.
             numFullSubscriptions = 0;
@@ -1314,6 +1395,21 @@ public class BarrageMessageProducer extends LivenessArtifact
             // thing that drains the queue. destroy() does not close these either, so without this they would be
             // held until the producer is collected and their chunks would never return to the pool.
             discardPendingDeltasAndFlush();
+        }
+
+        // Errors are sent outside the monitor: a failed write can close the stream on this thread, and closing it takes
+        // the request handler's monitor, which a thread waiting for this one in updateSubscription holds.
+        for (final Subscription subscription : failed) {
+            if (markErrorSent(subscription)) {
+                if (subscription.rejection != null) {
+                    GrpcUtil.safelyError(subscription.listener, Code.INVALID_ARGUMENT, subscription.rejection);
+                } else {
+                    GrpcUtil.safelyError(subscription.listener, apiError);
+                }
+            }
+        }
+        synchronized (this) {
+            failingSubscriptions.removeAll(failed);
         }
     }
 
@@ -1517,43 +1613,51 @@ public class BarrageMessageProducer extends LivenessArtifact
     }
 
     /**
-     * Handles updates to subscriptions and propagates snapshots and deltas to subscribed clients. Manages `growing`
-     * viewports, where a subscription receives initial data in one or more snapshots that are assembled client-side
-     * into the complete dataset.
+     * Handles updates to subscriptions and propagates snapshots and deltas to subscribed clients. A viewport request (a
+     * new viewport subscription, or a change to the positions, columns or direction of an existing viewport
+     * subscription) takes up to a whole snapshot budget of rows per snapshot, ahead of every full subscription. A full
+     * subscription `grows` toward the whole table over one or more snapshots, which are assembled client-side into the
+     * complete dataset.
      *
      * <p>
-     * Here is how a subscription viewport `grows` over multiple snapshots:
+     * Here is how a subscription is brought up to date:
      * <ol>
      * <li>When a subscription is updated (on creation or after a change to columns or viewport), a new snapshot must be
-     * created and transmitted to the client. The `growing` snapshot algorithm attempts to keep the UGP responsive by
-     * creating snapshots that consume no more than a certain percentage of the UGP cycle time. In addition, GUI
-     * responsiveness is improved by prioritizing viewport subscription client requests over full subscription clients.
+     * created and transmitted to the client. The snapshot algorithm attempts to keep the UGP responsive by creating
+     * snapshots that consume no more than a certain percentage of the UGP cycle time, and keeps the GUI responsive by
+     * serving viewport requests ahead of full subscriptions, each viewport request up to that limit.
      *
      * <p>
-     * <b>NOTE:</b> All subscriptions are initially considered to be `growing` subscriptions even if they can be
-     * satisfied in a single snapshot.</li>
+     * <b>NOTE:</b> Every updated subscription, a viewport request included, is marked {@code isGrowingViewport} until
+     * the subscription is complete; see that field. A viewport request no larger than the snapshot budget completes in
+     * its first snapshot.</li>
      * <li>When the `BarrageMessageProducer` is ready to provide a new snapshot to an updated subscription, it will
      * transfer the `pending` values (viewport rowset and direction, columns) to `target` values which are the final
-     * goals toward which the viewport grows. In addition, the `growingRemainingViewport` is created which will hold all
-     * the outstanding rows the client needs to receive in the upcoming snapshot(s). If the updated (or new)
-     * subscription is a `full` subscription, this viewport is set to range (0, Long.MAX_VALUE).
+     * goals of the subscription. In addition, the `growingRemainingViewport` is created which will hold all the
+     * outstanding rows the client needs to receive in the upcoming snapshot(s). If the updated (or new) subscription is
+     * a `full` subscription, this viewport is set to range (0, Long.MAX_VALUE).
      * <li>If a client has changed viewports, it is possible that the new viewport overlaps with the previous and some
      * rows may not need to be requested. This can only happen on the first snapshot after the change, so the
      * `isFirstSnapshot` flag is used to add these rows to the viewport on the first snapshot.</li>
      * <li>To generate the full rowset for the snapshot, a maximum number of rows to snapshot is computed and the
-     * subscriptions are processed in a prioritized order, placing viewport above full subscriptions. For each
-     * subscription (while not exceeding the snapshot maximum number of rows), rows are extracted from the
-     * `growingRemainingViewport` into `growingIncrementalViewport`. Each subscription can also leverage rows already
-     * selected for this cycle by previous subscriptions (where the direction of the viewport matches). Additionally,
-     * the `snapshotViewport` is expanded by the additional rows this client will receive this cycle. When a snapshot is
+     * subscriptions are processed in a prioritized order, placing viewport above full subscriptions and full
+     * subscriptions nearest completion first. Rows are extracted from each subscription's `growingRemainingViewport`
+     * into `growingIncrementalViewport`. Each viewport subscription takes up to the maximum of positions that hold
+     * rows, even if the viewport subscriptions together exceed the maximum. Full subscriptions share what remains of
+     * the maximum, taking only positions that hold rows. Each subscription can also leverage rows already selected for
+     * this cycle by other subscriptions (where the direction of the viewport matches). Additionally, the
+     * `snapshotViewport` is expanded by the additional rows this client will receive this cycle. When a snapshot is
      * successfully created, this `snapshotViewport` will be promoted to the `activeViewport` for this
      * subscription.</li>
      * <li>When the parent table is smaller than the viewport, it is possible to snapshot all rows in the table before
      * exhausting `growingRemainingViewport`. During the snapshot call and while the lock is held,
      * `finalizeSnapshotForSubscriptions()` is called which will detect when the subscription is complete and will
      * perform some clean up as well as updating the subscription `activeViewport` to match the initially set
-     * `targetViewport`. When the final snapshot message is sent, the client will see that the `activeViewport` matches
-     * the requested `targetViewport` and the subscription snapshotting process is complete.</li>
+     * `targetViewport`. A full subscription's remaining positions past the end of the table join the subscription's
+     * viewport there, so rows added at those positions later arrive as updates, and the subscription completes once the
+     * subscription holds every row of the table as of a snapshot. When the final snapshot message is sent, the client
+     * will see that the `activeViewport` matches the requested `targetViewport` and the subscription snapshotting
+     * process is complete.</li>
      * </ol>
      */
 
@@ -1569,8 +1673,12 @@ public class BarrageMessageProducer extends LivenessArtifact
 
         List<Subscription> deletedSubscriptions = null;
 
+        final long tableSize;
+
         // check for pending changes (under the lock)
         synchronized (this) {
+            tableSize = parentTableSize;
+
             List<Subscription> updatedSubscriptions = null;
 
             if (!pendingSubscriptions.isEmpty()) {
@@ -1685,10 +1793,19 @@ public class BarrageMessageProducer extends LivenessArtifact
         // complete the subscriptions removed above now; the early return below would otherwise skip them
         if (deletedSubscriptions != null) {
             for (final Subscription subscription : deletedSubscriptions) {
-                try {
-                    subscription.listener.onCompleted();
-                } catch (final Exception ignored) {
-                    // ignore races on cancellation
+                if (subscription.rejection != null && markErrorSent(subscription)) {
+                    GrpcUtil.safelyError(subscription.listener, Code.INVALID_ARGUMENT, subscription.rejection);
+                } else {
+                    try {
+                        subscription.listener.onCompleted();
+                    } catch (final Exception ignored) {
+                        // ignore races on cancellation
+                    }
+                }
+                if (subscription.rejection != null) {
+                    synchronized (this) {
+                        failingSubscriptions.remove(subscription);
+                    }
                 }
             }
         }
@@ -1718,18 +1835,25 @@ public class BarrageMessageProducer extends LivenessArtifact
 
             snapshotColumns = new BitSet();
 
+            final List<Subscription> growingFullSubscriptions = new ArrayList<>();
             for (final Subscription subscription : activeSubscriptions) {
                 if (subscription.isGrowingViewport) {
                     // build the column set from all columns needed by the growing subscriptions
                     snapshotColumns.or(subscription.targetColumns);
 
                     if (subscription.targetViewport == null) {
-                        growingSubscriptions.addLast(subscription); // full sub gets low priority
+                        growingFullSubscriptions.add(subscription); // full sub gets low priority
                     } else {
                         growingSubscriptions.addFirst(subscription); // viewport sub gets higher priority
                     }
                 }
             }
+
+            // Full subscriptions nearest completion come first. A full subscription that started later still needs
+            // every position an earlier full subscription needs, so the rows reserved for the subscription nearest
+            // completion serve every full subscription.
+            growingFullSubscriptions.sort(Comparator.comparingLong(sub -> sub.growingRemainingViewport.size()));
+            growingSubscriptions.addAll(growingFullSubscriptions);
 
             // we want to limit the size of the snapshot to keep the UGP responsive
             final long columnCount = Math.max(1, snapshotColumns.cardinality());
@@ -1738,11 +1862,14 @@ public class BarrageMessageProducer extends LivenessArtifact
             if (SUBSCRIPTION_GROWTH_ENABLED) {
                 final long cellCount =
                         Math.max(MIN_SNAPSHOT_CELL_COUNT, Math.min(snapshotTargetCellCount, MAX_SNAPSHOT_CELL_COUNT));
-                rowsRemaining = cellCount / columnCount;
+                // At least one row: with more columns than cells, a budget of zero rows would snapshot nothing, and
+                // the cell count is only tuned after a snapshot that includes rows, so no subscription would grow.
+                rowsRemaining = Math.max(1, cellCount / columnCount);
             } else {
                 // growth is disabled, allow unlimited snapshot size
                 rowsRemaining = Long.MAX_VALUE;
             }
+            final long rowBudget = rowsRemaining;
 
             // some builders to help generate the rowsets we need
             RowSetBuilderRandom viewportBuilder = RowSetFactory.builderRandom();
@@ -1790,47 +1917,53 @@ public class BarrageMessageProducer extends LivenessArtifact
 
                     // get the rows that we need that are already in the snapshot
                     subscription.growingIncrementalViewport = subscription.growingRemainingViewport.extract(currentSet);
-                    if (rowsRemaining > 0) {
-                        try (final WritableRowSet additional = subscription.growingRemainingViewport.copy()) {
 
-                            // shrink the set of new rows to <= `rowsRemaining` size
-                            if (additional.size() > rowsRemaining) {
-                                final long key = additional.get(rowsRemaining);
-                                additional.removeRange(key, Long.MAX_VALUE - 1);
-
-                                // update the rows remaining
-                                subscription.growingRemainingViewport.removeRange(0, key - 1);
-                            } else {
-                                // all rows are satisfied
-                                subscription.growingRemainingViewport.clear();
-                            }
-
-                            // store the rowset that applies for this exact snapshot
-                            subscription.growingIncrementalViewport.insert(additional);
-
-                            // add the new rows to the upcoming snapshot
-                            currentSet.insert(additional);
-
-                            if (subscription.targetReverseViewport) {
-                                // add this set to the global reverse viewport (for scoping)
-                                reverseViewportBuilder.addRowSet(additional);
-                            } else {
-                                // add this set to the global forward viewport (for scoping)
-                                viewportBuilder.addRowSet(additional);
-                            }
-
-                            // decrement the remaining row count
-                            rowsRemaining -= additional.size();
-                        }
+                    final RowSetBuilderRandom directionViewportBuilder =
+                            subscription.targetReverseViewport ? reverseViewportBuilder : viewportBuilder;
+                    if (subscription.targetViewport != null) {
+                        // A viewport usually feeds a UI that someone is watching, so a viewport request reserves up to
+                        // a whole budget of positions every round, whatever the other viewport requests reserved, which
+                        // caps a round's rows reserved for viewport requests at the budget times the number of
+                        // viewport requests. The positions that hold rows are charged, so the growing full
+                        // subscriptions get only what remains of the budget.
+                        final long inTable = reserveSnapshotPositions(subscription, currentSet,
+                                directionViewportBuilder, tableSize - 1, rowBudget);
+                        rowsRemaining -= inTable;
+                        // Positions past the table's end hold no rows when planned, so cost the full subscriptions
+                        // nothing, but count against the request's own cap: rows the table gains before the snapshot
+                        // land there, and the cap keeps the rows the request reserves within the budget however many
+                        // land. The request can still receive more, through positions other requests reserved.
+                        reserveSnapshotPositions(subscription, currentSet, directionViewportBuilder,
+                                Long.MAX_VALUE - 1, rowBudget - inTable);
+                    } else if (rowsRemaining > 0) {
+                        // positions past the table's end join the viewport when the snapshot is taken, at no cost
+                        rowsRemaining -= reserveSnapshotPositions(subscription, currentSet, directionViewportBuilder,
+                                tableSize - 1, rowsRemaining);
                     }
-
-                    subscription.snapshotViewport.insert(subscription.growingIncrementalViewport);
 
                     // save the column set
                     subscription.snapshotColumns = (BitSet) subscription.targetColumns.clone();
 
                     // save the forward/reverse viewport setting
                     subscription.snapshotReverseViewport = subscription.targetReverseViewport;
+                }
+
+                if (rowsRemaining < 0 && log.isDebugEnabled()) {
+                    log.debug().append(logPrefix).append("viewport requests exceeded the snapshot budget of ")
+                            .append(rowBudget).append(" rows by ").append(-rowsRemaining).append(" rows").endl();
+                }
+
+                for (final Subscription subscription : growingSubscriptions) {
+                    final WritableRowSet currentSet =
+                            subscription.targetReverseViewport ? reverseSnapshotRowSet : snapshotRowSet;
+
+                    // pick up the positions that subscriptions later in the round reserved
+                    try (final WritableRowSet reservedByOthers =
+                            subscription.growingRemainingViewport.extract(currentSet)) {
+                        subscription.growingIncrementalViewport.subsume(reservedByOthers);
+                    }
+
+                    subscription.snapshotViewport.insert(subscription.growingIncrementalViewport);
                 }
 
                 // update the postSnapshot viewports/columns to include the new viewports (excluding `full`)
@@ -1981,7 +2114,7 @@ public class BarrageMessageProducer extends LivenessArtifact
 
                 // Each subscription's snapshot is written independently of the others', so they are written in
                 // parallel; the writer is closed only once every one of them has finished.
-                forEachInParallel(snapshotTargets,
+                forEachInParallel(snapshotTargets, Subscription::isFullSubscription,
                         subscription -> propagateSnapshotForSubscription(subscription, snapshotGenerator));
             }
             recordMetric(stats -> stats.propagate, System.nanoTime() - startTm);
@@ -1998,7 +2131,9 @@ public class BarrageMessageProducer extends LivenessArtifact
         if (pendingError != null) {
             StatusRuntimeException ex = errorTransformer.transform(pendingError);
             for (final Subscription subscription : activeSubscriptions) {
-                GrpcUtil.safelyError(subscription.listener, ex);
+                if (markErrorSent(subscription)) {
+                    GrpcUtil.safelyError(subscription.listener, ex);
+                }
             }
         }
 
@@ -2016,6 +2151,47 @@ public class BarrageMessageProducer extends LivenessArtifact
         }
     }
 
+    /**
+     * Moves a growing subscription's next remaining positions into the upcoming snapshot.
+     *
+     * @param subscription the growing subscription to reserve positions for
+     * @param currentSet the snapshot positions of the subscription's viewport direction
+     * @param viewportBuilder the builder of the global viewport of the subscription's viewport direction (for scoping)
+     * @param lastPosition the last position, inclusive, that may be reserved
+     * @param maxPositions the most positions that may be reserved
+     * @return the number of positions reserved
+     */
+    private static long reserveSnapshotPositions(
+            final Subscription subscription,
+            final WritableRowSet currentSet,
+            final RowSetBuilderRandom viewportBuilder,
+            final long lastPosition,
+            final long maxPositions) {
+        // an empty table leaves no position to reserve below its end, and a spent cap leaves none to reserve at all
+        if (lastPosition < 0 || maxPositions <= 0) {
+            return 0;
+        }
+        try (final WritableRowSet additional =
+                subscription.growingRemainingViewport.subSetByKeyRange(0, lastPosition)) {
+            // shrink the set of new rows to <= `maxPositions` size
+            if (additional.size() > maxPositions) {
+                additional.removeRange(additional.get(maxPositions), Long.MAX_VALUE - 1);
+            }
+
+            // update the rows remaining
+            subscription.growingRemainingViewport.remove(additional);
+
+            // store the rowset that applies for this exact snapshot
+            subscription.growingIncrementalViewport.insert(additional);
+
+            // add the new rows to the upcoming snapshot
+            currentSet.insert(additional);
+            viewportBuilder.addRowSet(additional);
+
+            return additional.size();
+        }
+    }
+
     private void propagateToSubscribers(
             final BarrageMessage message,
             final RowSet propRowSetForMessagePrev,
@@ -2029,7 +2205,7 @@ public class BarrageMessageProducer extends LivenessArtifact
                 message, chunkWriters, this::recordWriteMetrics)) {
             // Each unit's view is written independently of the others', so they are written in parallel; the writer is
             // closed only once every one of them has finished.
-            forEachInParallel(units, unit -> {
+            forEachInParallel(units, unit -> unit.get(0).isFullSubscription(), unit -> {
                 if (unit.size() == 1) {
                     propagateSingle(bmw, unit.get(0), propRowSetForMessagePrev, propRowSetForMessage);
                 } else {
@@ -2090,10 +2266,11 @@ public class BarrageMessageProducer extends LivenessArtifact
      * {@link SubViewKey} form one unit, written once for all of them, and every other subscription is a unit by itself.
      * A stable full subscription has the whole table and shares the producer's dictionaries, so its view of a
      * propagated message is decided by its key alone. Any other subscription's view also depends on its own state: a
-     * viewport subscription is sent only its viewport's rows, a growing one only the rows it has so far, and one with a
-     * snapshot viewport the deltas before this cycle's snapshot as its previous viewport, columns and direction see
-     * them. When grouping is off, every subscription is a unit by itself. Larger units come first, so that the longest
-     * writes start first.
+     * viewport subscription is sent only its viewport's rows, a growing full subscription only the rows it has so far,
+     * and one with a snapshot viewport the deltas before this cycle's snapshot as its previous viewport, columns and
+     * direction see them. When grouping is off, every subscription is a unit by itself. Larger units come first, so
+     * that among the full units the longest writes start first; {@link #forEachInParallel} still writes every viewport
+     * unit before any full unit.
      */
     private List<List<Subscription>> groupPropagationTargets(final List<Subscription> targets) {
         final List<List<Subscription>> units = new ArrayList<>(targets.size());
@@ -2226,18 +2403,38 @@ public class BarrageMessageProducer extends LivenessArtifact
     /**
      * Runs {@code action} once for each of {@code targets}, in parallel on as many threads as the propagation job
      * scheduler supplies, and returns only once every run has finished, so that the caller may then release what they
-     * were reading. Runs for different targets happen at the same time, so {@code action} may change only the state of
-     * its own target's subscriptions and shared state that is thread-safe, such as the {@link SharedWriterDictionary}s
-     * that full subscriptions add to. Each run handles its own subscribers' failures; what this throws is a failure
-     * none of them handled, once the runs already started have finished.
+     * were reading. Every viewport target's run finishes before any full target's run begins: a viewport subscription's
+     * write is small and usually has a person waiting on the result, while a full subscription's write grows with the
+     * table. Runs for different targets happen at the same time, so {@code action} may change only the state of its own
+     * target's subscriptions and shared state that is thread-safe, such as the {@link SharedWriterDictionary}s that
+     * full subscriptions add to. Each run handles its own subscribers' failures; what this throws is a failure none of
+     * them handled, once the runs already started have finished, and no full target's run begins after a viewport
+     * target's run throws.
      */
-    private <T> void forEachInParallel(final List<T> targets, final Consumer<T> action) {
-        propagationJobSchedulerFactory.get().invokeParallel(
+    private <T> void forEachInParallel(
+            final List<T> targets,
+            final Predicate<T> isFull,
+            final Consumer<T> action) {
+        final Map<Boolean, List<T>> targetsByFull = targets.stream().collect(Collectors.partitioningBy(isFull));
+        final List<T> viewportTargets = targetsByFull.get(false);
+        final List<T> fullTargets = targetsByFull.get(true);
+
+        // Run the viewport subscriptions first.
+        final JobScheduler jobScheduler = propagationJobSchedulerFactory.get();
+        jobScheduler.invokeParallel(
                 ExecutionContext.getContext(),
-                logOutput -> logOutput.append(logPrefix).append("propagation"),
+                logOutput -> logOutput.append(logPrefix).append("viewport propagation"),
                 JobScheduler.DEFAULT_CONTEXT_FACTORY,
-                0, targets.size(),
-                (context, targetIndex, nestedErrorConsumer) -> action.accept(targets.get(targetIndex)));
+                0, viewportTargets.size(),
+                (context, targetIndex, nestedErrorConsumer) -> action.accept(viewportTargets.get(targetIndex)));
+
+        // Now all the full subs.
+        jobScheduler.invokeParallel(
+                ExecutionContext.getContext(),
+                logOutput -> logOutput.append(logPrefix).append("full propagation"),
+                JobScheduler.DEFAULT_CONTEXT_FACTORY,
+                0, fullTargets.size(),
+                (context, targetIndex, nestedErrorConsumer) -> action.accept(fullTargets.get(targetIndex)));
     }
 
     /**
@@ -2327,11 +2524,30 @@ public class BarrageMessageProducer extends LivenessArtifact
 
     /** Tells {@code subscription}'s listener that {@code failure} has ended it, and removes it. */
     private void failSubscription(final Subscription subscription, final Exception failure) {
-        try {
-            subscription.listener.onError(errorTransformer.transform(failure));
-        } catch (final Exception ignored) {
+        if (markErrorSent(subscription)) {
+            try {
+                subscription.listener.onError(errorTransformer.transform(failure));
+            } catch (final Exception ignored) {
+            }
         }
         removeSubscription(subscription.listener);
+    }
+
+    /**
+     * Records that {@code subscription} is about to be sent an error, so that it is sent only once: a write failure, a
+     * source failure and a rejected request can each try to send one. Callers run under the propagation job's run lock,
+     * which the compaction job also takes: either on the thread holding it or on a helper that thread waits for, so no
+     * two of them run at once for a subscription.
+     *
+     * @param subscription the subscription whose client is to be sent an error
+     * @return whether the caller should send its error, which is false if the client was already sent one
+     */
+    private static boolean markErrorSent(final Subscription subscription) {
+        if (subscription.errorSent) {
+            return false;
+        }
+        subscription.errorSent = true;
+        return true;
     }
 
     private void propagateSnapshotForSubscription(final Subscription subscription,
@@ -2401,7 +2617,9 @@ public class BarrageMessageProducer extends LivenessArtifact
                                 subscription.dictionaryRegistry));
 
             } catch (final Exception e) {
-                GrpcUtil.safelyError(subscription.listener, errorTransformer.transform(e));
+                if (markErrorSent(subscription)) {
+                    GrpcUtil.safelyError(subscription.listener, errorTransformer.transform(e));
+                }
                 removeSubscription(subscription.listener);
             }
         }
@@ -2686,6 +2904,19 @@ public class BarrageMessageProducer extends LivenessArtifact
         boolean rebuildViewport = false;
 
         for (final Subscription subscription : subscriptions) {
+            if (subscription.targetViewport == null && !isBlinkTable) {
+                // No row of the snapshot lies past the table's end, so a full subscription's positions there join the
+                // viewport: rows added at those positions later arrive as updates instead of in later snapshots.
+                try (final WritableRowSet pastEnd =
+                        subscription.growingRemainingViewport.subSetByKeyRange(parentTableSize, Long.MAX_VALUE - 1)) {
+                    if (!pastEnd.isEmpty()) {
+                        subscription.growingRemainingViewport.remove(pastEnd);
+                        subscription.viewport.writableCast().subsume(pastEnd);
+                        rebuildViewport = true;
+                    }
+                }
+            }
+
             // note: blink tables send empty snapshots - so we are always complete
             boolean isComplete = subscription.growingRemainingViewport.isEmpty()
                     || subscription.growingRemainingViewport.firstRowKey() >= parentTableSize

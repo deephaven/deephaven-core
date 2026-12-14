@@ -79,17 +79,14 @@ dependencies {
         because 'we want to provide MainHelper.installLogbackStopAsPostShutdownManagerHook by default'
     }
 
-    if ('true' == project.findProperty('extensions.classgraph.enabled')) {
-        runtimeOnly project(':extensions-classgraph')
-    }
-    testImplementation project(':extensions-classgraph')
+    testImplementation libs.classgraph
 
     if ('true' == project.findProperty('extensions.suanshu.enabled')) {
         runtimeOnly project(':extensions-suanshu')
     }
 
     implementation project(':extensions-validation-base')
-    implementation project(path: ':extensions-validation-method-list', configuration: 'shadow')
+    implementation project(':extensions-validation-method-list')
 
     api(project(':plugin')) {
         because 'downstream dagger compile, see deephaven-core#1722'

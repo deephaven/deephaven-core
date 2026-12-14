@@ -38,7 +38,9 @@ def buildWheel = Docker.registerDockerTask(project, 'buildWheel') { config ->
         // set up the container, env vars - things that aren't likely to change
         action.from 'deephaven/python:local-build as sources'
         action.arg 'DEEPHAVEN_VERSION'
-        action.environmentVariable 'DEEPHAVEN_VERSION', project.version.toString()
+        // -PnightlyWheels replaces the snapshot version with a dev release made from the commit.
+        action.environmentVariable 'DEEPHAVEN_VERSION',
+                project.hasProperty('nightlyWheels') ? NightlyWheelVersion.of(project) : project.version.toString()
         action.workingDir '/usr/src/app'
         action.copyFile '/src', '.'
         action.from 'sources as build'

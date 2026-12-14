@@ -110,7 +110,8 @@ public class ObjectVectorExpansionKernel<T> implements VectorExpansionKernel<Obj
         final WritableObjectChunk<ObjectVector<T>, A> result = BaseChunkReader.castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, itemsInBatch),
+                itemsInBatch,
+                totalRows,
                 WritableObjectChunk::makeWritableChunk,
                 WritableChunk::asWritableObjectChunk);
 

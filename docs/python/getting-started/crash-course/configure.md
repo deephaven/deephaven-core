@@ -69,7 +69,7 @@ Large datasets require significant memory. Deephaven runs on the Java Virtual Ma
 
 Fortunately, it's easy to give Deephaven more memory:
 
-1. On Docker Desktop, raise the memory limit under **Settings > Resources > Advanced**, as described in the [Docker Desktop settings documentation](https://docs.docker.com/desktop/settings-and-maintenance/settings/#resources). Containers can use only as much memory as Docker Desktop allows, which by default is half of your machine's memory.
+1. On Docker Desktop, raise the memory limit under **Settings > VM resources > Advanced**, as described in the [Docker Desktop settings documentation](https://docs.docker.com/desktop/settings-and-maintenance/settings/#vm-resources). Containers can use only as much memory as Docker Desktop allows, which by default is half of your machine's memory.
 2. Add the `-Xmx` flag to the `START_OPTS` environment variable you used in [Get started](./get-started.md). Separate multiple JVM options with spaces. The new `START_OPTS` value replaces the old one, so include your pre-shared key in it too.
 
 Here's the `docker run` command from [Get started](./get-started.md) with a 16 GB maximum heap added:

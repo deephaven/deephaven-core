@@ -75,6 +75,41 @@ public class TestTableAssertions {
         }
     }
 
+    /**
+     * A static table never removes its rows, so asserting that a non-empty static table is a blink table is an error,
+     * even when the table already carries the blink attribute.
+     */
+    @Test
+    public void testBlinkStatic() {
+        final QueryTable test = TstUtils.testTable(intCol("Sentinel", 1, 2));
+        final IllegalArgumentException iae = assertThrows(IllegalArgumentException.class, test::assertBlink);
+        assertEquals("assertBlink requires a refreshing or empty table; a static table never removes its rows",
+                iae.getMessage());
+        assertNull(test.getAttribute(Table.BLINK_TABLE_ATTRIBUTE));
+
+        final QueryTable marked = TstUtils.testTable(intCol("Sentinel", 1, 2));
+        marked.setAttribute(Table.BLINK_TABLE_ATTRIBUTE, true);
+        assertThrows(IllegalArgumentException.class, marked::assertBlink);
+    }
+
+    /**
+     * An empty static table passes the blink check, but is returned as is, without the blink attribute.
+     */
+    @Test
+    public void testBlinkStaticEmpty() {
+        final QueryTable test = TstUtils.testTable(intCol("Sentinel"));
+        assertSame(test, test.assertBlink());
+        assertNull(test.getAttribute(Table.BLINK_TABLE_ATTRIBUTE));
+
+        final Table empty = TableTools.emptyTable(0);
+        assertSame(empty, empty.assertBlink());
+        assertNull(empty.getAttribute(Table.BLINK_TABLE_ATTRIBUTE));
+
+        final QueryTable marked = TstUtils.testTable(intCol("Sentinel"));
+        marked.setAttribute(Table.BLINK_TABLE_ATTRIBUTE, true);
+        assertSame(marked, marked.assertBlink());
+    }
+
     @Test
     public void testAddOnly() {
         final QueryTable test = TstUtils.testRefreshingTable(intCol("Sentinel"));

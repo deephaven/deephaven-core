@@ -64,13 +64,13 @@ println d
 Here, we have two identical tables, except that table `t2` swaps columns `B` and `C`. We'll use the `itemsToSkip` parameter to ignore the column order.
 
 ```groovy order=:log
-import io.deephaven.engine.util.TableDiff.DiffItems
+import io.deephaven.engine.util.TableDiff
 
 t1 = emptyTable(10).update("A = i", "B = i", "C = i")
 t2 = emptyTable(10).update("A = i", "C = i", "B = i")
 
 
-d = diff(t1, t2, 10, EnumSet.of(DiffItems.valueOf("ColumnsOrder")))
+d = diff(t1, t2, 10, EnumSet.of(TableDiff.DiffItems.valueOf("ColumnsOrder")))
 d2 = diff(t1, t2, 10)
 
 println "d:" + d

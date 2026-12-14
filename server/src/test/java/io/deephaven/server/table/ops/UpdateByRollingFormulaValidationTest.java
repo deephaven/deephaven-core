@@ -3,6 +3,7 @@
 //
 package io.deephaven.server.table.ops;
 
+import io.deephaven.engine.table.Table;
 import io.deephaven.engine.util.TableTools;
 import io.deephaven.proto.backplane.grpc.ExportedTableCreationResponse;
 import io.deephaven.proto.backplane.grpc.TableReference;
@@ -13,6 +14,7 @@ import io.deephaven.proto.backplane.grpc.UpdateByRequest.UpdateByOperation.Updat
 import io.deephaven.proto.backplane.grpc.UpdateByRequest.UpdateByOperation.UpdateByColumn.UpdateBySpec.UpdateByRollingFormula;
 import io.deephaven.proto.backplane.grpc.UpdateByWindowScale;
 import io.deephaven.proto.backplane.grpc.UpdateByWindowScale.UpdateByWindowTicks;
+import io.deephaven.proto.backplane.grpc.UpdateByWindowScale.UpdateByWindowTime;
 import io.deephaven.proto.util.ExportTicketHelper;
 import io.grpc.Status.Code;
 import org.junit.Test;
@@ -40,13 +42,30 @@ public class UpdateByRollingFormulaValidationTest extends GrpcTableOperationTest
                 .build();
     }
 
+    private static UpdateByWindowScale timeScale(String column, long nanos) {
+        return UpdateByWindowScale.newBuilder()
+                .setTime(UpdateByWindowTime.newBuilder().setColumn(column).setNanos(nanos).build())
+                .build();
+    }
+
     private UpdateByRequest rollingFormulaRequest(String formula, String paramToken, String matchPair) {
-        final TableReference ref = ref(TableTools.emptyTable(100).view("Key=ii % 2", "Value=(int)ii"));
+        return rollingFormulaRequest(TableTools.emptyTable(100).view("Key=ii % 2", "Value=(int)ii"),
+                ticksScale(5), ticksScale(0), formula, paramToken, matchPair);
+    }
+
+    private UpdateByRequest rollingFormulaRequest(
+            Table source,
+            UpdateByWindowScale reverseWindowScale,
+            UpdateByWindowScale forwardWindowScale,
+            String formula,
+            String paramToken,
+            String matchPair) {
+        final TableReference ref = ref(source);
         final UpdateByColumn.Builder column = UpdateByColumn.newBuilder()
                 .setSpec(UpdateBySpec.newBuilder()
                         .setRollingFormula(UpdateByRollingFormula.newBuilder()
-                                .setReverseWindowScale(ticksScale(5))
-                                .setForwardWindowScale(ticksScale(0))
+                                .setReverseWindowScale(reverseWindowScale)
+                                .setForwardWindowScale(forwardWindowScale)
                                 .setFormula(formula)
                                 .setParamToken(paramToken)
                                 .build())
@@ -90,6 +109,38 @@ public class UpdateByRollingFormulaValidationTest extends GrpcTableOperationTest
     @Test
     public void rollingFormulaTokenInsideIdentifierStillSucceeds() {
         final UpdateByRequest request = rollingFormulaRequest("sum(u)", "u", "Out=Value");
+        final ExportedTableCreationResponse response = send(request);
+        assertThat(response.getSuccess()).isTrue();
+        release(response);
+    }
+
+    /**
+     * The engine compiles a param-token formula against a definition that holds only the param column, so the name of a
+     * group-by column in the formula resolves through the query scope, not to the column. Here the query scope binds
+     * {@code Key} to a {@link StringBuilder}, whose {@code length()} the validator forbids, while the {@code Key}
+     * column is a {@code String}, whose {@code length()} it permits. Validating against the group-by columns admits the
+     * request; validating against the definition the engine compiles against rejects it.
+     */
+    @Test
+    public void rollingFormulaGroupByColumnNameIsValidatedAsTheEngineResolvesIt() {
+        getExecutionContext().getQueryScope().putParam("Key", new StringBuilder("abc"));
+        final UpdateByRequest request = rollingFormulaRequest(
+                TableTools.emptyTable(100).view("Key=ii % 2 == 0 ? `A` : `B`", "Value=(int)ii"),
+                ticksScale(5), ticksScale(0), "sum(x) + Key.length()", "x", "Out=Value");
+        assertError(request, Code.INVALID_ARGUMENT, "Details Logged w/ID");
+    }
+
+    /**
+     * With a time-based window and no match pairs, the engine applies the formula to every column except the group-by
+     * columns and the timestamp column. The formula {@code sum(x)} does not compile for the {@code Instant} timestamp
+     * column, so validating that column would reject a request that the engine runs.
+     */
+    @Test
+    public void rollingFormulaTimeWindowSkipsTimestampColumn() {
+        final UpdateByRequest request = rollingFormulaRequest(
+                TableTools.emptyTable(100).view("Key=ii % 2",
+                        "Timestamp=DateTimeUtils.epochNanosToInstant(ii * 1_000_000_000L)", "Value=(int)ii"),
+                timeScale("Timestamp", 5_000_000_000L), timeScale("Timestamp", 0), "sum(x)", "x", null);
         final ExportedTableCreationResponse response = send(request);
         assertThat(response.getSuccess()).isTrue();
         release(response);

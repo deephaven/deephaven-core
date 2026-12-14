@@ -5,6 +5,12 @@ plugins {
 
 import java.util.concurrent.TimeUnit
 
+if (libs.versions.groovy.get().tokenize('.')[0].toInteger() >= 4
+        && project.property('deephavenMajorVersion').toString().trim().toInteger() < 44) {
+    throw new GradleException("Groovy ${libs.versions.groovy.get()} requires Deephaven 44.0 or later (DH-23745); " +
+            "do not cherry-pick it into ${project.version}")
+}
+
 (tasks.clean as Delete).delete(
         // Only the build rpm task outputs to the $rootDir/target directory.  Add it to the clean task.
         'target',

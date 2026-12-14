@@ -262,7 +262,9 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
         Rollup, Tree,
 
         // Copy attributes
-        RollupCopy, TreeCopy,
+        RollupCopy, TreeCopy, CrossJoinCopy,
+        // Attributes carried over on a copy of a sort.
+        SortCopy,
 
         Preview
     }
@@ -298,7 +300,8 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
 
         tempMap.put(INITIALLY_EMPTY_COALESCED_SOURCE_TABLE_ATTRIBUTE, EnumSet.complementOf(EnumSet.of(
                 CopyAttributeOperation.Rollup,
-                CopyAttributeOperation.Tree)));
+                CopyAttributeOperation.Tree,
+                CopyAttributeOperation.SortCopy)));
         tempMap.put(SORTABLE_COLUMNS_ATTRIBUTE, EnumSet.of(
                 CopyAttributeOperation.Flatten,
                 CopyAttributeOperation.Sort,
@@ -321,7 +324,7 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
                 CopyAttributeOperation.WouldMatch,
                 CopyAttributeOperation.Preview));
 
-        tempMap.put(LAYOUT_HINTS_ATTRIBUTE, EnumSet.allOf(CopyAttributeOperation.class));
+        tempMap.put(LAYOUT_HINTS_ATTRIBUTE, EnumSet.complementOf(EnumSet.of(CopyAttributeOperation.SortCopy)));
 
         tempMap.put(TOTALS_TABLE_ATTRIBUTE, EnumSet.of(
                 CopyAttributeOperation.Flatten,
@@ -349,6 +352,7 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
                 CopyAttributeOperation.LastBy,
                 CopyAttributeOperation.Tree,
                 CopyAttributeOperation.TreeCopy,
+                CopyAttributeOperation.CrossJoinCopy,
                 CopyAttributeOperation.Preview));
 
         tempMap.put(DESCRIPTION_ATTRIBUTE, EnumSet.of(
@@ -362,14 +366,15 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
                 CopyAttributeOperation.TreeCopy,
                 CopyAttributeOperation.Preview));
 
-        tempMap.put(SNAPSHOT_VIEWPORT_TYPE, EnumSet.allOf(CopyAttributeOperation.class));
+        tempMap.put(SNAPSHOT_VIEWPORT_TYPE, EnumSet.complementOf(EnumSet.of(CopyAttributeOperation.SortCopy)));
 
         // Note: The logic applying this attribute for select/update/view/updateView is in SelectAndViewAnalyzerWrapper.
         tempMap.put(ADD_ONLY_TABLE_ATTRIBUTE, EnumSet.of(
                 CopyAttributeOperation.DropColumns,
                 CopyAttributeOperation.RenameColumns,
                 CopyAttributeOperation.PartitionBy,
-                CopyAttributeOperation.Coalesce));
+                CopyAttributeOperation.Coalesce,
+                CopyAttributeOperation.CrossJoinCopy));
 
         // Note: The logic applying this attribute for select/update/view/updateView is in SelectAndViewAnalyzerWrapper.
         tempMap.put(APPEND_ONLY_TABLE_ATTRIBUTE, EnumSet.of(
@@ -378,7 +383,8 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
                 CopyAttributeOperation.FirstBy,
                 CopyAttributeOperation.Flatten,
                 CopyAttributeOperation.PartitionBy,
-                CopyAttributeOperation.Coalesce));
+                CopyAttributeOperation.Coalesce,
+                CopyAttributeOperation.CrossJoinCopy));
 
         tempMap.put(PREVIEW_PARENT_TABLE, EnumSet.of(CopyAttributeOperation.Flatten));
 
@@ -404,7 +410,13 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
                 CopyAttributeOperation.Coalesce,
                 CopyAttributeOperation.Flatten,
                 CopyAttributeOperation.Filter,
-                CopyAttributeOperation.PartitionBy));
+                CopyAttributeOperation.PartitionBy,
+                CopyAttributeOperation.SortCopy));
+
+        final EnumSet<CopyAttributeOperation> sortResultCopyAttributes = EnumSet.copyOf(LEGACY_COPY_ATTRIBUTES);
+        sortResultCopyAttributes.add(CopyAttributeOperation.SortCopy);
+        tempMap.put(SORT_ROW_REDIRECTION_ATTRIBUTE, sortResultCopyAttributes);
+        tempMap.put(SORT_REVERSE_LOOKUP_ATTRIBUTE, sortResultCopyAttributes);
 
         // Note: The logic applying this attribute for select/update/view/updateView is in SelectAndViewAnalyzerWrapper.
         tempMap.put(BLINK_TABLE_ATTRIBUTE, EnumSet.of(
@@ -418,7 +430,8 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
                 CopyAttributeOperation.DropColumns,
                 CopyAttributeOperation.RenameColumns,
                 CopyAttributeOperation.Join,
-                CopyAttributeOperation.WouldMatch));
+                CopyAttributeOperation.WouldMatch,
+                CopyAttributeOperation.CrossJoinCopy));
 
         tempMap.put(BARRAGE_PERFORMANCE_KEY_ATTRIBUTE, EnumSet.of(
                 CopyAttributeOperation.Flatten, // add flatten for now because web flattens all views
@@ -533,6 +546,13 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
 
     @Override
     public Table assertBlink() {
+        if (!isRefreshing()) {
+            if (isEmpty()) {
+                return this;
+            }
+            throw new IllegalArgumentException(
+                    "assertBlink requires a refreshing or empty table; a static table never removes its rows");
+        }
         return withAttributes(Map.of(BLINK_TABLE_ATTRIBUTE, true));
     }
 
@@ -1258,19 +1278,19 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
 
     @Override
     public Table withKeys(String... columns) {
-        return withAttributes(Map.of(Table.KEY_COLUMNS_ATTRIBUTE, formatKeyColumns(columns)));
+        return withAttributes(Map.of(Table.KEY_COLUMNS_ATTRIBUTE, formatKeyColumns("withKeys", columns)));
     }
 
     @Override
     public Table withUniqueKeys(String... columns) {
         return withAttributes(Map.of(
-                Table.KEY_COLUMNS_ATTRIBUTE, formatKeyColumns(columns),
+                Table.KEY_COLUMNS_ATTRIBUTE, formatKeyColumns("withUniqueKeys", columns),
                 Table.UNIQUE_KEYS_ATTRIBUTE, true));
     }
 
-    private String formatKeyColumns(String... columns) {
+    private String formatKeyColumns(final String methodName, String... columns) {
         if (columns == null || columns.length == 0) {
-            throw new IllegalArgumentException("withKeys() must be called with at least one key column");
+            throw new IllegalArgumentException(methodName + "() must be called with at least one key column");
         }
         checkAvailableColumns(Arrays.asList(columns));
         return String.join(",", columns);
@@ -1356,7 +1376,13 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
             }
 
             if (currentSortableSet.contains(realColumn.getSourceName())) {
+                // expressions apply in order, so later expressions that read this column read sortable data
                 newSortableSet.add(sc.getName());
+                currentSortableSet.add(sc.getName());
+            } else {
+                // the column now holds the data of a column that is not sortable
+                newSortableSet.remove(sc.getName());
+                currentSortableSet.remove(sc.getName());
             }
         }
 

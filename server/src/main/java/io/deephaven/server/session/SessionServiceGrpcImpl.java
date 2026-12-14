@@ -5,9 +5,7 @@ package io.deephaven.server.session;
 
 import com.github.f4b6a3.uuid.UuidCreator;
 import com.github.f4b6a3.uuid.exception.InvalidUuidException;
-import com.google.protobuf.ByteString;
 import com.google.rpc.Code;
-import io.deephaven.auth.AuthContext;
 import io.deephaven.auth.AuthenticationException;
 import io.deephaven.csv.util.MutableObject;
 import io.deephaven.engine.liveness.LivenessScopeStack;
@@ -76,48 +74,6 @@ public class SessionServiceGrpcImpl extends SessionServiceGrpc.SessionServiceImp
     }
 
     @Override
-    public void newSession(
-            @NotNull final HandshakeRequest request,
-            @NotNull final StreamObserver<HandshakeResponse> responseObserver) {
-        // TODO: once jsapi is updated to use flight auth, then newSession can be deprecated or removed
-        final AuthContext authContext = new AuthContext.SuperUser();
-
-        final SessionState session = service.newSession(authContext);
-        responseObserver.onNext(HandshakeResponse.newBuilder()
-                .setMetadataHeader(ByteString.copyFromUtf8(Auth2Constants.AUTHORIZATION_HEADER))
-                .setSessionToken(session.getExpiration().getBearerTokenAsByteString())
-                .setTokenDeadlineTimeMillis(session.getExpiration().deadlineMillis)
-                .setTokenExpirationDelayMillis(service.getExpirationDelayMs())
-                .build());
-
-        responseObserver.onCompleted();
-    }
-
-    @Override
-    public void refreshSessionToken(
-            @NotNull final HandshakeRequest request,
-            @NotNull final StreamObserver<HandshakeResponse> responseObserver) {
-        // TODO: once jsapi is updated to use flight auth, then newSession can be deprecated or removed
-        if (request.getAuthProtocol() != 0) {
-            responseObserver.onError(
-                    Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, "Protocol version not allowed."));
-            return;
-        }
-
-        final SessionState session = service.getCurrentSession();
-        final SessionService.TokenExpiration expiration = service.refreshToken(session);
-
-        responseObserver.onNext(HandshakeResponse.newBuilder()
-                .setMetadataHeader(ByteString.copyFromUtf8(Auth2Constants.AUTHORIZATION_HEADER))
-                .setSessionToken(expiration.getBearerTokenAsByteString())
-                .setTokenDeadlineTimeMillis(expiration.deadlineMillis)
-                .setTokenExpirationDelayMillis(service.getExpirationDelayMs())
-                .build());
-
-        responseObserver.onCompleted();
-    }
-
-    @Override
     public void closeSession(
             @NotNull final HandshakeRequest request,
             @NotNull final StreamObserver<CloseSessionResponse> responseObserver) {
@@ -144,15 +100,8 @@ public class SessionServiceGrpcImpl extends SessionServiceGrpc.SessionServiceImp
                     .onError(Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, "Release ticket not supplied"));
             return;
         }
-        final SessionState.ExportObject<?> export = session.getExportIfExists(request.getId(), "id");
-        if (export == null) {
-            responseObserver.onError(Exceptions.statusRuntimeException(Code.UNAVAILABLE, "Export not yet defined"));
-            return;
-        }
-
-        // If the export is already in a terminal state, the implementation quietly ignores the request as there
-        // are no additional resources to release.
-        export.cancel();
+        // Cancel whatever state the export is in, including one not created yet; a terminal export ignores this.
+        session.getExport(request.getId(), "id").cancel();
         responseObserver.onNext(ReleaseResponse.getDefaultInstance());
         responseObserver.onCompleted();
     }
