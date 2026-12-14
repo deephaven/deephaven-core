@@ -64,7 +64,7 @@ The generator releases its internal resources when it is exhausted, closed, or d
 - A variable holds the generator, and a loop leaves early with `break`.
 - Code reads only some rows without a `for` loop, for example with `next`.
 
-To close it, call its `close` method, or release the last reference to it with `del` or by setting the variable to `None`.
+To close it, call its `close` method, or release the last reference to it with `del` or by setting the variable to `None`. Close the generator, or release its last reference, on the same thread that first requested a row. The [shared lock](../../../conceptual/query-engine/engine-locking.md#shared-lock) belongs to that thread, so closing the generator from a different thread does not release the lock, and no [refreshing table](../../../conceptual/table-types.md) on that [update graph](../../../conceptual/dag.md#update-graph-cycles) can update.
 
 ## Examples
 
