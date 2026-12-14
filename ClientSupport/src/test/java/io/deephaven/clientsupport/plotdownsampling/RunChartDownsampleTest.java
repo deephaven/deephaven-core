@@ -38,7 +38,6 @@ import io.deephaven.engine.testutil.generator.LongGenerator;
 import io.deephaven.engine.testutil.generator.SortedLongGenerator;
 import io.deephaven.engine.testutil.generator.TestDataGenerator;
 import io.deephaven.engine.testutil.junit4.EngineCleanup;
-import io.deephaven.function.Numeric;
 import io.deephaven.time.DateTimeUtils;
 import io.deephaven.util.annotations.ReferentialIntegrity;
 import org.apache.commons.lang3.mutable.MutableObject;
@@ -46,13 +45,14 @@ import org.jetbrains.annotations.Nullable;
 import org.junit.Rule;
 import org.junit.Test;
 
+import java.math.BigInteger;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
@@ -83,10 +83,10 @@ public class RunChartDownsampleTest {
     @Rule
     public final EngineCleanup framework = new EngineCleanup();
 
-    /** Bucket key the oracle uses for rows before the zoom range. */
-    private static final long HEAD = Long.MIN_VALUE;
-    /** Bucket key the oracle uses for rows after the zoom range. */
-    private static final long TAIL = Long.MAX_VALUE;
+    /** The oracle's keys for the buckets before and after the zoom range; other buckets are keyed by bin start. */
+    private enum ZoomBucket {
+        HEAD, TAIL
+    }
 
     @Test
     public void testXColumnTypes() {
@@ -823,6 +823,32 @@ public class RunChartDownsampleTest {
     }
 
     @Test
+    public void testZoomTailAtLongMax() {
+        // X=Long.MAX_VALUE is in the tail; rows 0-2 are in the head, whose maximum is row 1, and the bin of row 3
+        // ends where the zoom range starts
+        final Downsampled downsampled = new Downsampled(
+                newTable(longCol("X", -4, -3, -2, -1, 0, 1, Long.MAX_VALUE), doubleCol("Y", 1, 5, 2, 3, 4, 6, 100)),
+                100, new long[] {0, 1}, "X", "Y");
+        downsampled.check();
+        assertTrue(downsampled.result.getRowSet().containsRange(1, 1));
+        assertTrue(downsampled.result.getRowSet().containsRange(6, 6));
+    }
+
+    @Test
+    public void testZoomNearLongMin() {
+        // with a bin width of 3, the first bin starts below Long.MIN_VALUE; rows 0-1 are in the zoom range, and rows
+        // 2-4 are in the tail, whose first row is row 2
+        final long min = Long.MIN_VALUE;
+        final Downsampled downsampled = new Downsampled(
+                newTable(longCol("X", min + 1, min + 2, min + 2000, min + 2001, min + 2002),
+                        doubleCol("Y", 100, 0, 5, 1, 10)),
+                100, new long[] {min + 1, min + 1001}, "X", "Y");
+        downsampled.check();
+        assertEquals(3, downsampled.binWidth.getAsLong());
+        assertEquals(i(0, 1, 2, 3, 4), downsampled.result.getRowSet());
+    }
+
+    @Test
     public void testInvalidArguments() {
         final String[] y = {"Y"};
         assertThrows(IllegalArgumentException.class, () -> new RunChartDownsample(0, null, "X", y));
@@ -1004,7 +1030,7 @@ public class RunChartDownsampleTest {
         assertTrue("binWidth=" + binWidth, binWidth > 0);
 
         final ColumnSource<?> xSource = source.getColumnSource(xColumn);
-        final Map<Long, List<Long>> buckets = new TreeMap<>();
+        final Map<Object, List<Long>> buckets = new LinkedHashMap<>();
         sourceRows.forAllRowKeys(rowKey -> {
             final long x = xSource.getType() == Instant.class
                     ? DateTimeUtils.epochNanos((Instant) xSource.get(rowKey))
@@ -1012,7 +1038,7 @@ public class RunChartDownsampleTest {
             buckets.computeIfAbsent(bucketKey(x, binWidth, zoomRange), key -> new ArrayList<>()).add(rowKey);
         });
 
-        for (final Map.Entry<Long, List<Long>> bucket : buckets.entrySet()) {
+        for (final Map.Entry<Object, List<Long>> bucket : buckets.entrySet()) {
             final List<Long> rows = bucket.getValue();
             final String what = "bucket " + bucket.getKey() + " (binWidth=" + binWidth + ", rows=" + rows + ")";
             assertTrue("first row missing from " + what, contains(resultRows, rows.get(0)));
@@ -1042,7 +1068,7 @@ public class RunChartDownsampleTest {
                 // a chart draws a run of missing values as a gap, and one gap looks the same as several within the
                 // pixel a bucket is drawn in, so the result keeps the rows on both sides of each edge of the first
                 // run; the head and tail buckets do not keep gaps
-                if (bucket.getKey() != HEAD && bucket.getKey() != TAIL) {
+                if (!(bucket.getKey() instanceof ZoomBucket)) {
                     int runStart = 0;
                     while (runStart < rows.size() && !isMissing(ySource.get(rows.get(runStart)))) {
                         ++runStart;
@@ -1104,17 +1130,22 @@ public class RunChartDownsampleTest {
                 || value instanceof Float && !Float.isFinite((Float) value);
     }
 
-    private static long bucketKey(final long x, final long binWidth, @Nullable final long[] zoomRange) {
-        final long bin = Numeric.lowerBin(x, binWidth);
+    /**
+     * The bucket that {@code x} belongs in: the start of its bin, computed exactly since it may not fit in a long, or
+     * the head or tail bucket for a bin that ends before or starts after the zoom range.
+     */
+    private static Object bucketKey(final long x, final long binWidth, @Nullable final long[] zoomRange) {
+        final BigInteger width = BigInteger.valueOf(binWidth);
+        final BigInteger binStart = BigInteger.valueOf(x).subtract(BigInteger.valueOf(x).mod(width));
         if (zoomRange != null) {
-            if (bin + binWidth < zoomRange[0]) {
-                return HEAD;
+            if (binStart.add(width).compareTo(BigInteger.valueOf(zoomRange[0])) < 0) {
+                return ZoomBucket.HEAD;
             }
-            if (bin > zoomRange[1]) {
-                return TAIL;
+            if (binStart.compareTo(BigInteger.valueOf(zoomRange[1])) > 0) {
+                return ZoomBucket.TAIL;
             }
         }
-        return bin;
+        return binStart;
     }
 
     private static boolean contains(final RowSet rowSet, final long rowKey) {

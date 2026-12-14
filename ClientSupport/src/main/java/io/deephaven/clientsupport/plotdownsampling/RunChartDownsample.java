@@ -11,7 +11,6 @@ import io.deephaven.engine.table.TableUpdate;
 import io.deephaven.engine.table.impl.TableUpdateImpl;
 import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeys;
 import io.deephaven.internal.log.LoggerFactory;
-import io.deephaven.function.Numeric;
 import io.deephaven.hash.KeyedLongObjectHash;
 import io.deephaven.hash.KeyedLongObjectHashMap;
 import io.deephaven.hash.KeyedLongObjectKey;
@@ -670,7 +669,7 @@ public class RunChartDownsample implements Function<Table, Table> {
                     BucketState bucket = null;
                     for (int indexInChunk = 0; indexInChunk < xValueChunk.size(); indexInChunk++) {
                         final long xValue = xValueChunk.get(indexInChunk);
-                        final long bin = Numeric.lowerBin(xValue, nanosPerPx);
+                        final long bin = binOf(xValue);
 
                         if (lastBin != bin || bucket == null) {
                             bucket = getOrCreateBucket(bin);
@@ -700,7 +699,7 @@ public class RunChartDownsample implements Function<Table, Table> {
                     long lastBin = 0;
                     BucketState bucket = null;
                     for (int i = 0; i < dateChunk.size(); i++) {
-                        final long bin = Numeric.lowerBin(dateChunk.get(i), nanosPerPx);
+                        final long bin = binOf(dateChunk.get(i));
 
                         if (lastBin != bin || bucket == null) {
                             bucket = getBucket(bin);
@@ -750,8 +749,8 @@ public class RunChartDownsample implements Function<Table, Table> {
                     long lastBin = 0;
                     BucketState bucket = null;
                     for (int indexInChunk = 0; indexInChunk < oldDateChunk.size(); indexInChunk++) {
-                        final long bin = Numeric.lowerBin(oldDateChunk.get(indexInChunk), nanosPerPx);
-                        final long newBin = Numeric.lowerBin(newDateChunk.get(indexInChunk), nanosPerPx);
+                        final long bin = binOf(oldDateChunk.get(indexInChunk));
+                        final long newBin = binOf(newDateChunk.get(indexInChunk));
 
                         if (lastBin != bin || bucket == null) {
                             bucket = getBucket(bin);
@@ -770,29 +769,48 @@ public class RunChartDownsample implements Function<Table, Table> {
             }
         }
 
-        private BucketState getOrCreateBucket(final long bin) {
-            if (rangeMode == RangeMode.ZOOM) {
-                if (bin + nanosPerPx < key.zoomRange[0]) {
-                    return head;
-                }
-                if (bin > key.zoomRange[1]) {
-                    return tail;
-                }
+        /**
+         * The index of the bin holding {@code x}: bin {@code i} starts at {@code i * nanosPerPx}. Near the ends of the
+         * long range that start may not fit in a long, so bins are identified by index.
+         */
+        private long binOf(final long x) {
+            return Math.floorDiv(x, nanosPerPx);
+        }
+
+        /**
+         * In {@link RangeMode#ZOOM}, the head bucket for a bin that ends before the zoom range, or the tail bucket for
+         * a bin that starts after it; otherwise null.
+         */
+        @Nullable
+        private BucketState zoomBucket(final long bin) {
+            if (rangeMode != RangeMode.ZOOM) {
+                return null;
             }
-            return states.putIfAbsent(bin, bucketStateFactory);
+            // the bin ends before the zoom range when (bin + 1) * nanosPerPx < zoomRange[0]; with zoomRange[0] in bin
+            // zoomStartBin, that is any earlier bin, unless zoomRange[0] starts its bin
+            final long zoomStartBin = binOf(key.zoomRange[0]);
+            final boolean zoomStartsBin = Math.floorMod(key.zoomRange[0], nanosPerPx) == 0;
+            if (bin < zoomStartBin && (!zoomStartsBin || bin < zoomStartBin - 1)) {
+                return head;
+            }
+            // the bin starts after the zoom range when bin * nanosPerPx > zoomRange[1]
+            if (bin > binOf(key.zoomRange[1])) {
+                return tail;
+            }
+            return null;
+        }
+
+        private BucketState getOrCreateBucket(final long bin) {
+            final BucketState zoomBucket = zoomBucket(bin);
+            return zoomBucket != null ? zoomBucket : states.putIfAbsent(bin, bucketStateFactory);
         }
 
         private BucketState getBucket(final long bin) {
-            // long bin = Numeric.lowerBin(xValue, nanosPerPx);
-            if (rangeMode == RangeMode.ZOOM) {
-                if (bin + nanosPerPx < key.zoomRange[0]) {
-                    return head;
-                }
-                if (bin > key.zoomRange[1]) {
-                    return tail;
-                }
+            final BucketState zoomBucket = zoomBucket(bin);
+            if (zoomBucket != null) {
+                return zoomBucket;
             }
-            BucketState bucket = states.get(bin);
+            final BucketState bucket = states.get(bin);
             if (bucket == null) {
                 throw new IllegalStateException("Failed to find state for bucket " + bin);
             }
