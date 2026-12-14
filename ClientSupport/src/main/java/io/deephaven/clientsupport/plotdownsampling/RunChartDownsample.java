@@ -49,14 +49,6 @@ import java.util.stream.Stream;
  * the order or adds a null. Multiple Y columns can be specified, as can a range of values for the X value (providing a
  * "zoom" feature, with high resolution data in that range, and low resolution data outside of it).
  */
-/*-
- * TODO Remaining work to make this class more efficient. This work can be done incrementally as we find we need
- * specific cases to be faster, but at the time of writing, this is "fast enough" for updating, appending tables with
- * 10m+ rows in them to look good in the web UI:
- * <ul>
- * <li>make shifting more efficient</li>
- * </ul>
- */
 public class RunChartDownsample implements Function<Table, Table> {
     private static final Logger log = LoggerFactory.getLogger(RunChartDownsample.class);
 
