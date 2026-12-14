@@ -155,6 +155,28 @@ public class RunChartDownsampleTest {
     }
 
     @Test
+    public void testValidateWithoutYContexts() {
+        final Table source = newTable(longCol("X", 0, 1, 2), doubleCol("Y", 3, 1, 2), doubleCol("Z", 1, 2, 3));
+        final List<ColumnSource<?>> ySources = List.of(source.getColumnSource("Y"), source.getColumnSource("Z"));
+        final ValueTracker[] trackers = ValueTracker.of(ySources, 3);
+        final BucketState bucket = new BucketState(0, 2, trackers, true);
+        final int[] allYColumns = {0, 1};
+        try (final DownsampleChunkContext context =
+                new DownsampleChunkContext(source.getColumnSource("X", long.class), ySources, 16)) {
+            context.addYColumnsOfInterest(allYColumns);
+            final Chunk<? extends Values>[] chunks = context.getYValues(allYColumns, source.getRowSet(), false);
+            for (int ii = 0; ii < 3; ++ii) {
+                bucket.append(ii, chunks, ii);
+            }
+        }
+        // a fresh context, as after an update that read no Y values
+        try (final DownsampleChunkContext context =
+                new DownsampleChunkContext(source.getColumnSource("X", long.class), ySources, 16)) {
+            bucket.validate(false, context, allYColumns);
+        }
+    }
+
+    @Test
     public void testShiftingSource() {
         final Random random = new Random(0);
         // a source whose updates shift its rows, and the sort of one whose row keys are not in X order
@@ -846,6 +868,23 @@ public class RunChartDownsampleTest {
         downsampled.check();
         assertEquals(3, downsampled.binWidth.getAsLong());
         assertEquals(i(0, 1, 2, 3, 4), downsampled.result.getRowSet());
+    }
+
+    @Test
+    public void testValidateMode() {
+        final boolean oldValidate = RunChartDownsample.VALIDATE;
+        RunChartDownsample.VALIDATE = true;
+        try {
+            testZoomedShiftingSource();
+            testYColumnTypes();
+            testMemoizedResults();
+            testShiftingSource();
+            testObjectNullTransitions();
+            testNaNValues();
+            testOneGapPerBucket();
+        } finally {
+            RunChartDownsample.VALIDATE = oldValidate;
+        }
     }
 
     @Test

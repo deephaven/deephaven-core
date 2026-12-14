@@ -63,7 +63,8 @@ public class RunChartDownsample implements Function<Table, Table> {
     public static final int CHUNK_SIZE = Configuration.getInstance().getIntegerWithDefault("chunkSize", 1 << 14);
 
     /** Enable this to add additional checks at runtime. */
-    private static final boolean VALIDATE =
+    @VisibleForTesting
+    static boolean VALIDATE =
             Configuration.getInstance().getBooleanForClassWithDefault(RunChartDownsample.class, "validate", false);
     private static final String BUCKET_SIZES_KEY = RunChartDownsample.class.getSimpleName() + ".bucketsizes";
     /**
@@ -438,8 +439,12 @@ public class RunChartDownsample implements Function<Table, Table> {
 
                 if (VALIDATE) {
                     if (rangeMode == RangeMode.ZOOM) {
-                        head.validate(false, context, allYColumnIndexes);
-                        tail.validate(false, context, allYColumnIndexes);
+                        // the head and tail buckets may be empty
+                        for (final BucketState bucket : new BucketState[] {head, tail}) {
+                            if (bucket.getRowSet().isNonempty()) {
+                                bucket.validate(false, context, allYColumnIndexes);
+                            }
+                        }
                     }
                     states.values().forEach(state -> state.validate(false, context, allYColumnIndexes));
                     if (!rowSet.subsetOf(sourceTable.getRowSet())) {
@@ -460,6 +465,10 @@ public class RunChartDownsample implements Function<Table, Table> {
                 handleAdded(context, usePrev, sourceTable.getRowSet());
                 if (VALIDATE) {
                     Consumer<BucketState> validate = state -> {
+                        // the head and tail buckets may be empty
+                        if (state.getRowSet().isEmpty()) {
+                            return;
+                        }
                         // prebuild the RowSet so we can log details
                         state.makeRowSet();
 

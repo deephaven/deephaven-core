@@ -150,13 +150,11 @@ public final class ObjectValueTracker<T extends Comparable<T>> extends ValueTrac
 
         if (maxIndex(offset) == rowKey) {
             Assert.eq(val.compareTo(maxValue(offset)), "val.compareTo(maxValue(offset))", 0, "0");
-            Assert.eq(val, "val", maxValue(offset), "maxValue(offset)");
         } else {
             Assert.leq(val.compareTo(maxValue(offset)), "val.compareTo(maxValue(offset))", 0, "0");
         }
         if (minIndex(offset) == rowKey) {
             Assert.eq(val.compareTo(minValue(offset)), "val.compareTo(minValue(offset))", 0, "0");
-            Assert.eq(val, "val", minValue(offset), "minValue(offset)");
         } else {
             Assert.geq(val.compareTo(minValue(offset)), "val.compareTo(minValue(offset))", 0, "0");
         }

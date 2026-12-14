@@ -347,6 +347,8 @@ public class BucketState {
     }
 
     public void validate(final boolean usePrev, final DownsampleChunkContext context, int[] allYColumnIndexes) {
+        // an update that needed no Y values, or only some, has not created every column's context
+        context.addYColumnsOfInterest(allYColumnIndexes);
         try (final RowSequence.Iterator it = rowSet.getRowSequenceIterator()) {
             while (it.hasMore()) {
                 final RowSequence next = it.getNextRowSequenceWithLength(RunChartDownsample.CHUNK_SIZE);
