@@ -25,6 +25,7 @@ import io.deephaven.engine.table.TableUpdate;
 import io.deephaven.engine.table.impl.InstrumentedTableUpdateListener;
 import io.deephaven.engine.table.impl.QueryTable;
 import io.deephaven.engine.table.impl.TableUpdateValidator;
+import io.deephaven.engine.table.impl.UncoalescedTableImpl;
 import io.deephaven.engine.table.impl.sources.DoubleArraySource;
 import io.deephaven.engine.testutil.ColumnInfo;
 import io.deephaven.engine.testutil.ControlledUpdateGraph;
@@ -163,6 +164,21 @@ public class RunChartDownsampleTest {
                 generateShiftAwareTableUpdates(DEFAULT_PROFILE, 20, random, base, columns);
             });
             downsampled.forEach(Downsampled::check);
+        }
+    }
+
+    @Test
+    public void testUncoalescedSource() {
+        final Random random = new Random(0);
+        final ColumnInfo<?, ?>[] columns = randomColumns(new LongGenerator(0, 100_000));
+        final QueryTable base = getTable(2000, random, columns);
+        final Downsampled downsampled =
+                new Downsampled(new TestUncoalescedTable(base.sort("X")), 100, null, "X", "Y", "Z");
+        downsampled.check();
+        for (int step = 0; step < 20; ++step) {
+            updateGraph().runWithinUnitTestCycle(
+                    () -> generateShiftAwareTableUpdates(DEFAULT_PROFILE, 20, random, base, columns));
+            downsampled.check();
         }
     }
 
@@ -664,6 +680,29 @@ public class RunChartDownsampleTest {
                 validator.deepValidation();
             }
             assertConsistent(source, result, binWidth.getAsLong(), zoomRange, xColumn, yColumns);
+        }
+    }
+
+    /**
+     * A table that is not a {@link QueryTable} until coalesced.
+     */
+    private static final class TestUncoalescedTable extends UncoalescedTableImpl<TestUncoalescedTable> {
+        private final Table delegate;
+
+        private TestUncoalescedTable(final Table delegate) {
+            super(delegate.getDefinition(), "TestUncoalescedTable");
+            this.delegate = delegate;
+            setRefreshing(delegate.isRefreshing());
+        }
+
+        @Override
+        protected Table doCoalesce() {
+            return delegate;
+        }
+
+        @Override
+        protected TestUncoalescedTable copy(final Map<String, Object> attributes) {
+            return new TestUncoalescedTable(delegate);
         }
     }
 

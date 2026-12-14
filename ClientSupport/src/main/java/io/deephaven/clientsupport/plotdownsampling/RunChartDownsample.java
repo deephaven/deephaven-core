@@ -56,7 +56,6 @@ import java.util.stream.Stream;
  * 10m+ rows in them to look good in the web UI:
  * <ul>
  * <li>read MCS on updates to decide whether or not to even check for changes</li>
- * <li>handle non-QueryTable instances</li>
  * <li>make shifting more efficient</li>
  * <li>make nulls result in fewer items in the result table</li>
  * </ul>
@@ -156,10 +155,11 @@ public class RunChartDownsample implements Function<Table, Table> {
     Table apply(final Table wholeTable, @Nullable final Consumer<DownsampleState> stateObserver) {
         final int minBins = findMatchingBinSize(pxCount);
 
-        if (wholeTable instanceof QueryTable) {
-            validateColumns(wholeTable);
+        final Table coalesced = wholeTable.coalesce();
+        if (coalesced instanceof QueryTable) {
+            validateColumns(coalesced);
 
-            final QueryTable wholeQueryTable = (QueryTable) wholeTable;
+            final QueryTable wholeQueryTable = (QueryTable) coalesced;
 
             return QueryPerformanceRecorder.withNugget(
                     "downsample(" + minBins + ", " + xColumnName + " {" + Arrays.toString(yColumnNames) + "})",
@@ -170,33 +170,7 @@ public class RunChartDownsample implements Function<Table, Table> {
                     });
         }
 
-        // TODO restore this to support non-QueryTable types
-        // if (wholeTable instanceof BaseTable) {
-        // BaseTable baseTable = (BaseTable) wholeTable;
-        // final OperationSnapshotControl snapshotControl =
-        // baseTable.createSnapshotControlIfRefreshing(OperationSnapshotControl::new);
-        //
-        // final Mutable<QueryTable> result = new MutableObject<>();
-        //
-        // baseTable.initializeWithSnapshot("downsample", snapshotControl, (prevRequested, beforeClock) -> {
-        // final boolean usePrev = prevRequested && baseTable.isRefreshing();
-        // final WritableRowSet rowSetToUse = usePrev ? baseTable.build().copyPrev() : baseTable.build();
-        //
-        // // process existing rows
-        // handleAdded(rowSetToUse, columnSourceToBin, getNanosPerPx(minBins, usePrev, rowSetToUse, columnSourceToBin),
-        // valueColumnSource, states, usePrev);
-        //
-        // // construct the initial row set and table
-        // //TODO copy def, columns that we actually need here
-        // QueryTable resultTable = new QueryTable(buildIndexFromGroups(states), baseTable.getColumnSourceMap());
-        // result.setValue(resultTable);
-        //
-        // return true;
-        // });
-        // return result.getValue();
-        // }
-
-        throw new IllegalArgumentException("Can't downsample table of type " + wholeTable.getClass());
+        throw new IllegalArgumentException("Can't downsample table of type " + coalesced.getClass());
     }
 
     private static Table makeDownsampledQueryTable(final QueryTable wholeQueryTable, final DownsampleKey memoKey,
