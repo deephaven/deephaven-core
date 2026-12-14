@@ -126,24 +126,40 @@ public class ParallelTimsort {
         final int size = valuesToPermute.size();
         try (final WritableIntChunk<ChunkPositions> positions = WritableIntChunk.makeWritableChunk(size)) {
             positions.setSize(size);
-            sortTree(size, segments,
-                    (start, length) -> {
-                        try (final MultiColumnSortKernel<PERMUTE_VALUES_ATTR> context =
-                                contextFactory.apply(length)) {
-                            for (int ii = start; ii < start + length; ++ii) {
-                                positions.set(ii, ii);
-                            }
-                            context.sortPositions(positions, valuesToSort, start, length);
-                        }
-                    },
-                    (start1, length1, length2) -> {
-                        try (final MultiColumnSortKernel<PERMUTE_VALUES_ATTR> context =
-                                contextFactory.apply(length1 + length2)) {
-                            context.mergePositions(positions, valuesToSort, start1, length1, length2);
-                        }
-                    });
+            sortPositions(contextFactory, positions, valuesToSort, segments);
             gatherRowKeysParallel(valuesToPermute, positions, size, segments);
         }
+    }
+
+    /**
+     * Fill the positions chunk with the positions of the values in the valuesToSort chunks (comparing each column in
+     * turn) in sorted order, using the given number of parallel segments. The values chunks are not modified.
+     *
+     * @param contextFactory creates a sort kernel context for a task, given the size of the range it operates on
+     * @param positions the chunk to fill; its size is the number of values to sort
+     * @param valuesToSort one chunk per sort key column
+     * @param segments the number of segments to sort independently; must be at least two
+     */
+    public static <PERMUTE_VALUES_ATTR extends Any> void sortPositions(
+            final IntFunction<MultiColumnSortKernel<PERMUTE_VALUES_ATTR>> contextFactory,
+            final WritableIntChunk<ChunkPositions> positions,
+            final WritableChunk<? extends Any>[] valuesToSort,
+            final int segments) {
+        sortTree(positions.size(), segments,
+                (start, length) -> {
+                    try (final MultiColumnSortKernel<PERMUTE_VALUES_ATTR> context = contextFactory.apply(length)) {
+                        for (int ii = start; ii < start + length; ++ii) {
+                            positions.set(ii, ii);
+                        }
+                        context.sortPositions(positions, valuesToSort, start, length);
+                    }
+                },
+                (start1, length1, length2) -> {
+                    try (final MultiColumnSortKernel<PERMUTE_VALUES_ATTR> context =
+                            contextFactory.apply(length1 + length2)) {
+                        context.mergePositions(positions, valuesToSort, start1, length1, length2);
+                    }
+                });
     }
 
     /**

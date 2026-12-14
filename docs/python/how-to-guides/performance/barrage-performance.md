@@ -275,6 +275,10 @@ How the setting behaves:
 
 The same threads copy a [shared write](#share-one-write-among-identical-subscribers) to its subscribers. With `1` or less, the server copies a shared write to one subscriber after another.
 
+The following property sets where the extra threads get their chunks, the blocks of column values that a write reads:
+
+- `-DBarrageMessageProducer.propagationDedicatedChunkPools`: Whether each extra thread has a dedicated chunk pool, its own cache of reusable chunks. With `false`, the extra threads use the chunk pool shared by every thread without a dedicated pool, which uses less memory in total, but the threads contend for access to it. See [`dedicatedChunkPools`](../../conceptual/periodic-update-graph-configuration.md#dedicatedchunkpools). Default: `true`.
+
 > [!NOTE]
 > An update can take several propagation phases, such as a snapshot for new subscribers and a delta for the others, and each records its own `PropagateNanos` sample. With parallel writes a phase can take much less than the sum of its writes' `WriteNanos`. A single subscriber's write still runs on one thread, while a shared write can copy to its subscribers on several.
 

@@ -72,7 +72,6 @@ Use [`ParquetTools.readTable`](../../reference/data-import-export/Parquet/readTa
 ```groovy test-set=3 order=gradesInferred,gradesProvided
 import io.deephaven.parquet.table.ParquetTools
 import io.deephaven.parquet.table.ParquetInstructions
-import io.deephaven.parquet.table.ParquetInstructions.ParquetFileLayout
 
 // directory layout may be inferred
 gradesInferred = ParquetTools.readTable("/data/examples/ParquetExamples/grades_kv/")
@@ -80,7 +79,7 @@ gradesInferred = ParquetTools.readTable("/data/examples/ParquetExamples/grades_k
 // or provided by user, skipping the check for a _metadata file
 gradesProvided = ParquetTools.readTable(
     "/data/examples/ParquetExamples/grades_kv/",
-    ParquetInstructions.builder().setFileLayout(ParquetFileLayout.KV_PARTITIONED).build()
+    ParquetInstructions.builder().setFileLayout(ParquetInstructions.ParquetFileLayout.KV_PARTITIONED).build()
 )
 ```
 
@@ -90,7 +89,7 @@ To read through the metadata files, pass [`ParquetFileLayout.METADATA_PARTITIONE
 // read through the metadata files
 gradesMetadata = ParquetTools.readTable(
     "/data/examples/ParquetExamples/grades_kv_meta/",
-    ParquetInstructions.builder().setFileLayout(ParquetFileLayout.METADATA_PARTITIONED).build()
+    ParquetInstructions.builder().setFileLayout(ParquetInstructions.ParquetFileLayout.METADATA_PARTITIONED).build()
 )
 ```
 
@@ -101,7 +100,6 @@ Use `ParquetTools.readTable` to read a key-value partitioned Parquet directory f
 ```groovy test-set=4 order=gradesInferred,gradesProvided docker-config=rustfs
 import io.deephaven.parquet.table.ParquetTools
 import io.deephaven.parquet.table.ParquetInstructions
-import io.deephaven.parquet.table.ParquetInstructions.ParquetFileLayout
 import io.deephaven.extensions.s3.S3Instructions
 import io.deephaven.extensions.s3.Credentials
 
@@ -123,7 +121,7 @@ gradesInferred = ParquetTools.readTable(
 gradesProvided = ParquetTools.readTable(
     "s3://example-bucket/grades_kv/",
     ParquetInstructions.builder()
-        .setFileLayout(ParquetFileLayout.KV_PARTITIONED)
+        .setFileLayout(ParquetInstructions.ParquetFileLayout.KV_PARTITIONED)
         .setSpecialInstructions(
             S3Instructions.builder()
                 .regionName("us-east-1")
@@ -142,7 +140,7 @@ To read an S3-hosted dataset through its metadata files, pass `ParquetFileLayout
 gradesMetadata = ParquetTools.readTable(
     "s3://example-bucket/grades_kv_meta/",
     ParquetInstructions.builder()
-        .setFileLayout(ParquetFileLayout.METADATA_PARTITIONED)
+        .setFileLayout(ParquetInstructions.ParquetFileLayout.METADATA_PARTITIONED)
         .setSpecialInstructions(
             S3Instructions.builder()
                 .regionName("us-east-1")
@@ -165,7 +163,6 @@ Read local flat partitioned Parquet directories into Deephaven tables with `Parq
 ```groovy test-set=5 order=gradesInferred,gradesProvided
 import io.deephaven.parquet.table.ParquetTools
 import io.deephaven.parquet.table.ParquetInstructions
-import io.deephaven.parquet.table.ParquetInstructions.ParquetFileLayout
 
 // directory layout may be inferred
 gradesInferred = ParquetTools.readTable("/data/examples/ParquetExamples/grades_flat/")
@@ -173,7 +170,7 @@ gradesInferred = ParquetTools.readTable("/data/examples/ParquetExamples/grades_f
 // or provided by user, skipping the check for a _metadata file
 gradesProvided = ParquetTools.readTable(
     "/data/examples/ParquetExamples/grades_flat/",
-    ParquetInstructions.builder().setFileLayout(ParquetFileLayout.FLAT_PARTITIONED).build()
+    ParquetInstructions.builder().setFileLayout(ParquetInstructions.ParquetFileLayout.FLAT_PARTITIONED).build()
 )
 ```
 
@@ -183,7 +180,7 @@ To read through the metadata files, pass `ParquetFileLayout.METADATA_PARTITIONED
 // read through the metadata files
 gradesMetadata = ParquetTools.readTable(
     "/data/examples/ParquetExamples/grades_flat_meta/",
-    ParquetInstructions.builder().setFileLayout(ParquetFileLayout.METADATA_PARTITIONED).build()
+    ParquetInstructions.builder().setFileLayout(ParquetInstructions.ParquetFileLayout.METADATA_PARTITIONED).build()
 )
 ```
 
@@ -194,7 +191,6 @@ Use `ParquetTools.readTable` to read a flat partitioned Parquet directory from S
 ```groovy test-set=6 order=gradesInferred,gradesProvided docker-config=rustfs
 import io.deephaven.parquet.table.ParquetTools
 import io.deephaven.parquet.table.ParquetInstructions
-import io.deephaven.parquet.table.ParquetInstructions.ParquetFileLayout
 import io.deephaven.extensions.s3.S3Instructions
 import io.deephaven.extensions.s3.Credentials
 
@@ -216,7 +212,7 @@ gradesInferred = ParquetTools.readTable(
 gradesProvided = ParquetTools.readTable(
     "s3://example-bucket/grades_flat/",
     ParquetInstructions.builder()
-        .setFileLayout(ParquetFileLayout.FLAT_PARTITIONED)
+        .setFileLayout(ParquetInstructions.ParquetFileLayout.FLAT_PARTITIONED)
         .setSpecialInstructions(
             S3Instructions.builder()
                 .regionName("us-east-1")

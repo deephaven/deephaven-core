@@ -111,7 +111,8 @@ public class FloatVectorExpansionKernel implements VectorExpansionKernel<FloatVe
         final WritableObjectChunk<FloatVector, A> result = BaseChunkReader.castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, itemsInBatch),
+                itemsInBatch,
+                totalRows,
                 WritableObjectChunk::makeWritableChunk,
                 WritableChunk::asWritableObjectChunk);
 

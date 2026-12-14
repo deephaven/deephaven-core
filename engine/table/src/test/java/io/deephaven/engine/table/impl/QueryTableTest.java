@@ -1108,6 +1108,7 @@ public class QueryTableTest extends QueryTableTestBase {
 
     @Test
     public void testIndexRetentionThroughGC() {
+        final QueryTable parentTable;
         final Table childTable;
 
         // We don't need this liveness scope for liveness management, but rather to opt out of the enclosing scope's
@@ -1116,7 +1117,7 @@ public class QueryTableTest extends QueryTableTestBase {
             final Map<String, Object> retained = new HashMap<>();
             final Random random = new Random(0);
             final int size = 500;
-            final QueryTable parentTable = getTable(false, size, random,
+            parentTable = getTable(false, size, random,
                     initColumnInfos(new String[] {"S1", "S2"},
                             new SetGenerator<>("aa", "bb", "cc", "dd", "AA", "BB", "CC", "DD"),
                             new SetGenerator<>("aaa", "bbb", "ccc", "ddd", "AAA", "BBB", "CCC", "DDD")));
@@ -1138,8 +1139,18 @@ public class QueryTableTest extends QueryTableTestBase {
             // Explicitly release the references.
             retained.clear();
         }
-        // After a GC, the child table should not have the indexes.
+        // The parent table holds the static indexes through a GC until they are removed for it, and the child table,
+        // which shares its row set, finds them.
         System.gc();
+        Assert.assertTrue(DataIndexer.hasDataIndex(childTable, "S1"));
+        Assert.assertTrue(DataIndexer.hasDataIndex(childTable, "S2"));
+
+        // The indexes are not held for the child table, so removing them for it leaves them held for the parent.
+        Assert.assertFalse(DataIndexer.removeDataIndex(childTable, "S1"));
+        Assert.assertTrue(DataIndexer.hasDataIndex(childTable, "S1"));
+
+        Assert.assertTrue(DataIndexer.removeDataIndex(parentTable, "S1"));
+        Assert.assertTrue(DataIndexer.removeDataIndex(parentTable, "S2"));
         Assert.assertFalse(DataIndexer.hasDataIndex(childTable, "S1"));
         Assert.assertFalse(DataIndexer.hasDataIndex(childTable, "S2"));
     }

@@ -118,18 +118,20 @@ Docker images set the following environment variables by default. The first thre
 
 These properties control the core server behavior.
 
-| Property                     | Description                                                                                                                       | Default                       |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
-| `http.host`                  | Network interface to bind to (IP address or hostname)                                                                             | All interfaces                |
-| `http.port`                  | Port the server listens on. Defaults to `443` when `ssl.identity.type` is set, which turns on [SSL](#ssltls-configuration).       | `10000`                       |
-| `http.targetUrl`             | User-accessible target URL (useful behind proxies)                                                                                | Auto-computed from host/port  |
-| `http.session.durationMs`    | Session duration in milliseconds                                                                                                  | `300000` (5 minutes)          |
-| `storage.path`               | Root directory for the web UI's notebooks and layouts                                                                             | `<deephaven.dataDir>/storage` |
-| `deephaven.console.type`     | Script language for the server's console session: `python` or `groovy`. The language must be installed.                           | `python`                      |
-| `grpc.maxInboundMessageSize` | Maximum size in bytes of a gRPC message the server accepts from a client                                                          | `104857600` (100 MiB)         |
-| `scheduler.poolSize`         | Size of the scheduler thread pool                                                                                                 | `4`                           |
-| `proxy.hint`                 | Hint that the server runs behind a proxy. When `true`, `http.websockets` defaults to `none` and `http.http1` defaults to `false`. | Not set                       |
-| `shutdown.timeoutMs`         | Milliseconds to wait for graceful shutdown                                                                                        | `10000`                       |
+| Property                                  | Description                                                                                                                                            | Default                       |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------- |
+| `http.host`                               | Network interface to bind to (IP address or hostname)                                                                                                  | All interfaces                |
+| `http.port`                               | Port the server listens on. Defaults to `443` when `ssl.identity.type` is set, which turns on [SSL](#ssltls-configuration).                            | `10000`                       |
+| `http.targetUrl`                          | User-accessible target URL (useful behind proxies)                                                                                                     | Auto-computed from host/port  |
+| `http.session.durationMs`                 | Session duration in milliseconds                                                                                                                       | `300000` (5 minutes)          |
+| `storage.path`                            | Root directory for the web UI's notebooks and layouts                                                                                                  | `<deephaven.dataDir>/storage` |
+| `deephaven.console.type`                  | Script language for the server's console session: `python` or `groovy`. The language must be installed.                                                | `python`                      |
+| `grpc.maxInboundMessageSize`              | Maximum size in bytes of a gRPC message the server accepts from a client                                                                               | `104857600` (100 MiB)         |
+| `scheduler.poolSize`                      | Size of the scheduler thread pool                                                                                                                      | `4`                           |
+| `scheduler.concurrentDedicatedChunkPools` | Whether each scheduler thread pool thread has a [dedicated chunk pool](../../conceptual/periodic-update-graph-configuration.md#dedicatedchunkpools)    | `true`                        |
+| `scheduler.serialDedicatedChunkPools`     | Whether the scheduler's single serial thread has a [dedicated chunk pool](../../conceptual/periodic-update-graph-configuration.md#dedicatedchunkpools) | `true`                        |
+| `proxy.hint`                              | Hint that the server runs behind a proxy. When `true`, `http.websockets` defaults to `none` and `http.http1` defaults to `false`.                      | Not set                       |
+| `shutdown.timeoutMs`                      | Milliseconds to wait for graceful shutdown                                                                                                             | `10000`                       |
 
 ### Session initialization scripts
 
