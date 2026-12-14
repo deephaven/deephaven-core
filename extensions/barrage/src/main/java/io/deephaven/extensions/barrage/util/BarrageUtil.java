@@ -1252,8 +1252,12 @@ public class BarrageUtil {
                     }
                 }
             } else {
-                // Otherwise, send the data type as is, but we will serialize to a string
+                // Otherwise, send the data type as is, but we will serialize to a string; an array of such values is
+                // sent as a list of strings, so a reader must build String components
                 putMetadata(metadata, ATTR_TYPE_TAG, dataType.getCanonicalName());
+                if (componentType != null) {
+                    putMetadata(metadata, ATTR_COMPONENT_TYPE_TAG, String.class.getCanonicalName());
+                }
             }
 
             // Only one of these will be true, if any are true the column will not be visible

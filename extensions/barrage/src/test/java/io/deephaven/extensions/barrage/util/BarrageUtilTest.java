@@ -23,6 +23,7 @@ import io.deephaven.extensions.barrage.BarrageMessageWriter;
 import io.deephaven.extensions.barrage.BarrageMessageWriterImpl;
 import io.deephaven.extensions.barrage.BarragePerformanceLog;
 import io.deephaven.extensions.barrage.BarrageSubscriptionOptions;
+import io.deephaven.extensions.barrage.chunk.DefaultChunkReaderFactory;
 import io.deephaven.extensions.barrage.ColumnEncoding;
 import io.deephaven.parquet.table.ParquetInstructions;
 import io.deephaven.parquet.table.ParquetTools;
@@ -892,6 +893,31 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
                 new Schema(List.of(a, new Field("Bee", b.getFieldType(), b.getChildren()), c)),
                 "fields that match no column [Bee]");
         assertAttributeRejected(base, new Schema(List.of(a, b, b, c)), "fields named more than once [B]");
+    }
+
+    /**
+     * An array of a type the server sends through {@code toString()}, such as {@code Object[]}, travels as a list of
+     * strings. The export tags the column's component type as {@code String}, with or without a
+     * {@link Table#BARRAGE_SCHEMA_ATTRIBUTE}, so a Java client builds a String reader for the list's elements instead
+     * of asking for an Object reader that does not exist.
+     */
+    @Test
+    public void testObjectArrayColumnTagsStringComponent() {
+        final Table base = emptyTable(2).update("O = new Object[] {1, `a`}");
+        final Table annotated = base.withAttributes(
+                Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder.from(base).build()));
+        for (final Table table : List.of(base, annotated)) {
+            final Schema schema = BarrageUtil.schemaFromTable(table);
+            assertThat(schema.getFields().get(0).getMetadata())
+                    .containsEntry("deephaven:type", "java.lang.Object[]")
+                    .containsEntry("deephaven:componentType", "java.lang.String");
+            final org.apache.arrow.flatbuf.Schema flatbufSchema =
+                    SchemaHelper.flatbufSchema(ByteBuffer.wrap(schema.serializeAsMessage()));
+            final BarrageUtil.ConvertedArrowSchema converted = BarrageUtil.convertArrowSchema(flatbufSchema);
+            assertThat(converted.tableDef.getColumns().get(0).getComponentType()).isEqualTo(String.class);
+            converted.computeChunkReaders(DefaultChunkReaderFactory.INSTANCE, flatbufSchema,
+                    BarrageSubscriptionOptions.builder().build());
+        }
     }
 
     @Test
