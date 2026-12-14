@@ -46,11 +46,19 @@ public final class ShortValueTracker extends ValueTracker {
         source.set(maxValuePosition(offset), value);
     }
 
+    /**
+     * Whether a plot draws {@code val} as a gap rather than a point. Such values are tracked with the nulls, and never
+     * become a minimum or maximum.
+     */
+    private static boolean isMissing(short val) {
+        return val == NULL_SHORT;
+    }
+
     @Override
     public void append(int offset, long rowKey, Chunk<? extends Values> valuesChunk, int indexInChunk,
             @Nullable WritableRowSet nulls) {
         final short val = valuesChunk.asShortChunk().get(indexInChunk);
-        if (val == NULL_SHORT) {
+        if (isMissing(val)) {
             if (nulls != null) {
                 nulls.insert(rowKey);
             }
@@ -78,7 +86,7 @@ public final class ShortValueTracker extends ValueTracker {
     public void update(int offset, long rowKey, Chunk<? extends Values> valuesChunk, int indexInChunk,
             @Nullable WritableRowSet nulls) {
         short val = valuesChunk.asShortChunk().get(indexInChunk);
-        if (val == NULL_SHORT) {
+        if (isMissing(val)) {
             if (nulls != null) {
                 nulls.insert(rowKey);
             }
@@ -139,7 +147,7 @@ public final class ShortValueTracker extends ValueTracker {
     public void validate(int offset, long rowKey, Chunk<? extends Values> valuesChunk, int indexInChunk,
             @Nullable RowSet nulls) {
         short val = valuesChunk.asShortChunk().get(indexInChunk);
-        if (val == NULL_SHORT) {
+        if (isMissing(val)) {
             // can't check if our min/max is valid, or anything about positions, only can confirm that this rowKey is in
             // nulls
             if (nulls != null) {

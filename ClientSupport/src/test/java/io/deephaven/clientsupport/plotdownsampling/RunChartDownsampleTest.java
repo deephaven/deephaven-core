@@ -64,6 +64,7 @@ import static io.deephaven.engine.testutil.TstUtils.initColumnInfos;
 import static io.deephaven.engine.testutil.TstUtils.i;
 import static io.deephaven.engine.testutil.TstUtils.testRefreshingTable;
 import static io.deephaven.engine.util.TableTools.doubleCol;
+import static io.deephaven.engine.util.TableTools.floatCol;
 import static io.deephaven.engine.util.TableTools.emptyTable;
 import static io.deephaven.engine.util.TableTools.newTable;
 import static io.deephaven.engine.util.TableTools.stringCol;
@@ -647,6 +648,49 @@ public class RunChartDownsampleTest {
     }
 
     @Test
+    public void testNaNValues() {
+        // rows 0-5 share a bucket; a NaN first value must not hide the bucket's minimum (-7) or maximum (9)
+        final QueryTable source = testRefreshingTable(RowSetFactory.flat(7).toTracking(),
+                longCol("X", 0, 1, 2, 3, 4, 5, 1_000_000),
+                doubleCol("Y", Double.NaN, 5, -7, 9, 2, 3, 1),
+                floatCol("F", Float.NaN, 5, -7, 9, 2, 3, 1));
+        final Downsampled auto = new Downsampled(source, 100, null, "X", "Y", "F");
+        final Downsampled zoomed = new Downsampled(source, 100, new long[] {500_000, 600_000}, "X", "Y", "F");
+        auto.check();
+        zoomed.check();
+        assertTrue(auto.result.getRowSet().containsRange(2, 3));
+
+        // the maximum becomes NaN, a NaN becomes the minimum, and a null becomes NaN
+        updateGraph().runWithinUnitTestCycle(() -> {
+            addToTable(source, i(0, 3, 4), longCol("X", 0, 3, 4),
+                    doubleCol("Y", -8, Double.NaN, QueryConstants.NULL_DOUBLE),
+                    floatCol("F", -8, Float.NaN, QueryConstants.NULL_FLOAT));
+            source.notifyListeners(i(), i(), i(0, 3, 4));
+        });
+        auto.check();
+        zoomed.check();
+        updateGraph().runWithinUnitTestCycle(() -> {
+            addToTable(source, i(4), longCol("X", 4), doubleCol("Y", Double.NaN), floatCol("F", Float.NaN));
+            source.notifyListeners(i(), i(), i(4));
+        });
+        auto.check();
+        zoomed.check();
+    }
+
+    @Test
+    public void testInfiniteValues() {
+        // rows 0-4 share a bucket, whose finite minimum is row 0 and maximum is row 2; a chart draws an infinite value
+        // as a gap
+        final Downsampled downsampled = new Downsampled(testRefreshingTable(RowSetFactory.flat(6).toTracking(),
+                longCol("X", 0, 1, 2, 3, 4, 1_000_000),
+                doubleCol("Y", 1, Double.POSITIVE_INFINITY, 7, Double.NEGATIVE_INFINITY, 3, 1),
+                floatCol("F", 1, Float.POSITIVE_INFINITY, 7, Float.NEGATIVE_INFINITY, 3, 1)), 100, null, "X", "Y",
+                "F");
+        downsampled.check();
+        assertEquals(i(0, 1, 2, 4, 5), downsampled.result.getRowSet());
+    }
+
+    @Test
     public void testRemovalOnlyUpdate() {
         // rows 0-3 share a bucket
         final QueryTable source = testRefreshingTable(i(0, 1, 2, 3, 4).toTracking(),
@@ -837,11 +881,12 @@ public class RunChartDownsampleTest {
     }
 
     /**
-     * The columns of a random source: a long X column from {@code xGenerator}, a double Y column with some nulls, and
-     * an int Z column.
+     * The columns of a random source: a long X column from {@code xGenerator}, a double Y column with some nulls, NaNs
+     * and infinities, and an int Z column.
      */
     private static ColumnInfo<?, ?>[] randomColumns(final TestDataGenerator<Long, Long> xGenerator) {
-        return initColumnInfos(new String[] {"X", "Y", "Z"}, xGenerator, new DoubleGenerator(0, 1, 0.1),
+        return initColumnInfos(new String[] {"X", "Y", "Z"}, xGenerator,
+                new DoubleGenerator(0, 1, 0.1, 0.04, 0.02, 0.02),
                 new IntGenerator(0, 999));
     }
 
@@ -1054,7 +1099,9 @@ public class RunChartDownsampleTest {
      * Whether a chart draws {@code value} as a gap.
      */
     private static boolean isMissing(final Object value) {
-        return value == null;
+        return value == null
+                || value instanceof Double && !Double.isFinite((Double) value)
+                || value instanceof Float && !Float.isFinite((Float) value);
     }
 
     private static long bucketKey(final long x, final long binWidth, @Nullable final long[] zoomRange) {
