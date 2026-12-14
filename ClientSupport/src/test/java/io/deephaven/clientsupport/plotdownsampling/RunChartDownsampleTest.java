@@ -13,6 +13,9 @@ import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.util.QueryConstants;
 import io.deephaven.util.SafeCloseable;
 import java.util.Random;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.LongStream;
 import static io.deephaven.engine.testutil.TstUtils.removeRows;
 import static io.deephaven.engine.util.TableTools.intCol;
@@ -324,6 +327,43 @@ public class RunChartDownsampleTest {
             addToTable(table, i(4), longCol("X", QueryConstants.NULL_LONG), doubleCol("Y", 3));
             table.notifyListeners(i(), i(), i(4));
         });
+    }
+
+    @Test
+    public void testConcurrentInstantiation() throws Exception {
+        final Random random = new Random(0);
+        final QueryTable source = testRefreshingTable(RowSetFactory.flat(1000).toTracking(),
+                longCol("X", LongStream.range(0, 1000).toArray()),
+                doubleCol("Y", random.doubles(1000).toArray()));
+        final ExecutionContext executionContext = ExecutionContext.getContext();
+        final ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            updateGraph().startCycleForUnitTests(false);
+            // the source changes but has not yet notified, so the downsample must start from its previous values:
+            // row 0, the first of its bucket, is removed, row 999 moves from X=999 to X=1999, and rows are appended
+            removeRows(source, i(0));
+            addToTable(source, i(999), longCol("X", 1999), doubleCol("Y", 0.5));
+            final RowSet added = RowSetFactory.fromRange(1000, 1009);
+            addToTable(source, added, longCol("X", LongStream.range(2000, 2010).toArray()),
+                    doubleCol("Y", random.doubles(10).toArray()));
+            final Downsampled downsampled = pool.submit(() -> {
+                try (final SafeCloseable ignored = executionContext.open()) {
+                    return new Downsampled(source, 100, null, "X", "Y");
+                }
+            }).get(10, TimeUnit.SECONDS);
+            // the bin width fits the previous X range [0, 999], not the current [1, 2009]
+            assertTrue("binWidth=" + downsampled.binWidth.getAsLong(), downsampled.binWidth.getAsLong() <= 3);
+            assertTrue(downsampled.result.getRowSet().prev().containsRange(0, 0));
+            assertEquals(downsampled.result.getRowSet(), downsampled.result.getRowSet().prev());
+
+            source.notifyListeners(added, i(0), i(999));
+            updateGraph().markSourcesRefreshedForUnitTests();
+            updateGraph().completeCycleForUnitTests();
+            downsampled.check();
+            assertFalse(downsampled.result.getRowSet().containsRange(0, 0));
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     /**

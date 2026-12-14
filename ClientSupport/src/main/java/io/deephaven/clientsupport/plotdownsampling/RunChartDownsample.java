@@ -405,6 +405,8 @@ public class RunChartDownsample implements Function<Table, Table> {
             // rowSet=").append(initialRowSet).endl();
 
             rowSet.insert(initialRowSet);
+            // a result created mid-cycle from previous values must also report them as its previous rows
+            rowSet.initializePreviousValue();
         }
 
         /**
