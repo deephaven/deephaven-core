@@ -600,10 +600,10 @@ public class GroovyDeephavenSession extends AbstractScriptSession<GroovySnapshot
             memberName = null;
         }
         if (alias == null) {
-            return Optional.of(new ImportEntry("static " + body,
+            return Optional.of(new ImportEntry(memberName != null ? memberName : simpleName(body),
                     imports -> imports.addStaticImport(typeName, memberName)));
         }
-        return Optional.of(new ImportEntry("static " + body + " as " + alias,
+        return Optional.of(new ImportEntry(alias,
                 imports -> imports.addStaticImport(alias, typeName, memberName)));
     }
 

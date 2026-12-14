@@ -180,6 +180,23 @@ public class TestGroovyDeephavenSession {
     }
 
     @Test
+    public void testLaterStaticImportReplacesEarlierStaticImportWithSameName() {
+        session.evaluateScript("import static java.lang.Integer.MAX_VALUE\nx = MAX_VALUE").throwIfError();
+        session.evaluateScript("import static java.lang.Long.MAX_VALUE\ny = MAX_VALUE").throwIfError();
+        session.evaluateScript("z = MAX_VALUE").throwIfError();
+        assertEquals(Integer.MAX_VALUE, fetch("x", Integer.class).intValue());
+        assertEquals(Long.MAX_VALUE, fetch("y", Long.class).longValue());
+        assertEquals(Long.MAX_VALUE, fetch("z", Long.class).longValue());
+    }
+
+    @Test
+    public void testLaterStaticMethodImportReplacesEarlierWithSameName() {
+        session.evaluateScript("import static java.lang.Math.abs\nx = abs(-1)").throwIfError();
+        session.evaluateScript("import static java.lang.StrictMath.abs\ny = abs(-2)").throwIfError();
+        assertEquals(2, fetch("y", Integer.class).intValue());
+    }
+
+    @Test
     public void testImportReplacesDefaultImportWithSameSimpleName() {
         session.evaluateScript("import java.sql.Array\nx = Array.class.getName()").throwIfError();
         assertEquals("java.sql.Array", fetch("x", String.class));
