@@ -55,7 +55,6 @@ import java.util.stream.Stream;
  * specific cases to be faster, but at the time of writing, this is "fast enough" for updating, appending tables with
  * 10m+ rows in them to look good in the web UI:
  * <ul>
- * <li>read MCS on updates to decide whether or not to even check for changes</li>
  * <li>make shifting more efficient</li>
  * <li>make nulls result in fewer items in the result table</li>
  * </ul>
@@ -338,6 +337,12 @@ public class RunChartDownsample implements Function<Table, Table> {
 
         private final int[] allYColumnIndexes;
 
+        /** Selects the X column in the source's modified column sets. */
+        private final ModifiedColumnSet xColumnModified;
+
+        /** Selects each Y column, by index, in the source's modified column sets. */
+        private final ModifiedColumnSet[] yColumnsModified;
+
         private final KeyedLongObjectHashMap<BucketState> states =
                 new KeyedLongObjectHashMap<>(new KeyedLongObjectKey.BasicLax<BucketState>() {
                     @Override
@@ -390,6 +395,9 @@ public class RunChartDownsample implements Function<Table, Table> {
                 rangeMode = RangeMode.AUTO;
             }
             allYColumnIndexes = IntStream.range(0, key.yColumnNames.length).toArray();
+            xColumnModified = sourceTable.newModifiedColumnSet(key.xColumnName);
+            yColumnsModified = Arrays.stream(key.yColumnNames).map(sourceTable::newModifiedColumnSet)
+                    .toArray(ModifiedColumnSet[]::new);
             maxBuckets = key.bins + key.bins / 2 + 2;
             minBuckets = key.bins / 4;
         }
@@ -398,9 +406,13 @@ public class RunChartDownsample implements Function<Table, Table> {
         public void onUpdate(final TableUpdate upstream) {
             try (final DownsampleChunkContext context =
                     new DownsampleChunkContext(xColumnSource, valueColumnSources, CHUNK_SIZE)) {
-                // removals and shifts keep the rows in order, so only added and modified rows are checked
-                try (final RowSet changed = upstream.added().union(upstream.modified())) {
-                    checkXOrderAround(context, changed);
+                // removals and shifts keep the rows in order, so only added rows and rows whose X changed are checked
+                if (upstream.modifiedColumnSet().containsAny(xColumnModified)) {
+                    try (final RowSet changed = upstream.added().union(upstream.modified())) {
+                        checkXOrderAround(context, changed);
+                    }
+                } else {
+                    checkXOrderAround(context, upstream.added());
                 }
 
                 if (rangeMode == RangeMode.AUTO && spansTooManyBins()) {
@@ -703,15 +715,21 @@ public class RunChartDownsample implements Function<Table, Table> {
         }
 
         private void handleModified(final DownsampleChunkContext context, final TableUpdate upstream) {
-            // TODO use MCS here
             final RowSet modified = upstream.modified();
-            if (modified.isEmpty()/* || !modifiedColumnSet.containsAny(interestedColumns) */) {
+            if (modified.isEmpty()) {
                 return;
             }
 
-            // figure out which columns we're interested in that were changed
-            // TODO wire this into the context, and the current MCS
-            final int[] yColIndexes = allYColumnIndexes;
+            // a row whose X changed may move to another bucket, and appending it there needs every Y value; otherwise
+            // only the changed Y columns are read
+            final ModifiedColumnSet modifiedColumns = upstream.modifiedColumnSet();
+            final boolean xModified = modifiedColumns.containsAny(xColumnModified);
+            final int[] yColIndexes = xModified ? allYColumnIndexes
+                    : IntStream.range(0, yColumnsModified.length)
+                            .filter(yi -> modifiedColumns.containsAny(yColumnsModified[yi])).toArray();
+            if (!xModified && yColIndexes.length == 0) {
+                return;
+            }
 
             // build the chunk GetContexts, if needed
             context.addYColumnsOfInterest(yColIndexes);
@@ -724,8 +742,9 @@ public class RunChartDownsample implements Function<Table, Table> {
                 while (it.hasMore()) {
                     final RowSequence next = it.getNextRowSequenceWithLength(CHUNK_SIZE);
                     final RowSequence nextPreShift = preShiftIt.getNextRowSequenceWithLength(CHUNK_SIZE);
-                    final LongChunk<Values> oldDateChunk = context.getXValues(nextPreShift, true);
                     final LongChunk<Values> newDateChunk = context.getXValues(next, false);
+                    final LongChunk<Values> oldDateChunk =
+                            xModified ? context.getXValues(nextPreShift, true) : newDateChunk;
                     final LongChunk<OrderedRowKeys> keyChunk = next.asRowKeyChunk();
                     final Chunk<? extends Values>[] valueChunks = context.getYValues(yColIndexes, next, false);
 

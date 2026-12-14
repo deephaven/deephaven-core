@@ -10,6 +10,7 @@ import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.rowset.RowSetBuilderRandom;
 import io.deephaven.engine.rowset.RowSetFactory;
+import io.deephaven.engine.rowset.RowSetShiftData;
 import io.deephaven.util.QueryConstants;
 import io.deephaven.util.SafeCloseable;
 import java.util.Random;
@@ -20,10 +21,12 @@ import java.util.stream.LongStream;
 import static io.deephaven.engine.testutil.TstUtils.removeRows;
 import static io.deephaven.engine.util.TableTools.intCol;
 import io.deephaven.engine.table.ColumnSource;
+import io.deephaven.engine.table.ModifiedColumnSet;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableUpdate;
 import io.deephaven.engine.table.impl.InstrumentedTableUpdateListener;
 import io.deephaven.engine.table.impl.QueryTable;
+import io.deephaven.engine.table.impl.TableUpdateImpl;
 import io.deephaven.engine.table.impl.TableUpdateValidator;
 import io.deephaven.engine.table.impl.UncoalescedTableImpl;
 import io.deephaven.engine.table.impl.sources.DoubleArraySource;
@@ -512,6 +515,70 @@ public class RunChartDownsampleTest {
         });
         downsampled.check();
         assertEquals(wideBinWidth, downsampled.binWidth.getAsLong());
+    }
+
+    @Test
+    public void testUnrelatedColumnModified() {
+        final QueryTable source = testRefreshingTable(i(0, 1, 2, 3, 4).toTracking(),
+                longCol("X", 0, 1, 2, 3, 1_000_000), doubleCol("Y", 1, 5, 3, 2, 4), intCol("Z", 1, 2, 3, 4, 5));
+        final Downsampled downsampled = new Downsampled(source, 100, null, "X", "Y");
+        downsampled.check();
+        final RowSet before = downsampled.result.getRowSet().copy();
+
+        // only Z, which the downsample does not track, changes
+        updateGraph().runWithinUnitTestCycle(() -> {
+            addToTable(source, i(0, 1, 2), longCol("X", 0, 1, 2), doubleCol("Y", 1, 5, 3), intCol("Z", 10, 20, 30));
+            notifyModified(source, i(0, 1, 2), "Z");
+        });
+        downsampled.check();
+        assertEquals(before, downsampled.result.getRowSet());
+    }
+
+    @Test
+    public void testModifiedColumnSubsets() {
+        // two clusters of X values, far enough apart to land in different buckets
+        final QueryTable source = testRefreshingTable(i(0, 1, 2, 3, 4, 5, 6, 7, 8, 9).toTracking(),
+                longCol("X", 0, 1, 2, 3, 4, 1_000_000, 1_000_001, 1_000_002, 1_000_003, 1_000_004),
+                doubleCol("Y1", 1, 2, 3, 4, 5, 1, 2, 3, 4, 5),
+                doubleCol("Y2", 15, 14, 13, 12, 11, 15, 14, 13, 12, 11));
+        final Downsampled downsampled = new Downsampled(source, 100, null, "X", "Y1", "Y2");
+        downsampled.check();
+
+        // only Y2, which is not the first Y column, changes: row 2 becomes its bucket's Y2 maximum
+        updateGraph().runWithinUnitTestCycle(() -> {
+            addToTable(source, i(2), longCol("X", 2), doubleCol("Y1", 3), doubleCol("Y2", 100));
+            notifyModified(source, i(2), "Y2");
+        });
+        downsampled.check();
+        assertTrue(downsampled.result.getRowSet().containsRange(2, 2));
+
+        // both Y columns change, in different rows: row 6 becomes its bucket's Y1 maximum and row 8 its Y2 minimum
+        updateGraph().runWithinUnitTestCycle(() -> {
+            addToTable(source, i(6, 8), longCol("X", 1_000_001, 1_000_003), doubleCol("Y1", 100, 4),
+                    doubleCol("Y2", 14, -100));
+            notifyModified(source, i(6, 8), "Y1", "Y2");
+        });
+        downsampled.check();
+        assertTrue(downsampled.result.getRowSet().containsRange(6, 6));
+        assertTrue(downsampled.result.getRowSet().containsRange(8, 8));
+
+        // only X changes, moving row 4 to a new bucket between the clusters, which needs both of its Y values
+        updateGraph().runWithinUnitTestCycle(() -> {
+            addToTable(source, i(4), longCol("X", 500_000), doubleCol("Y1", 5), doubleCol("Y2", 11));
+            notifyModified(source, i(4), "X");
+        });
+        downsampled.check();
+        assertTrue(downsampled.result.getRowSet().containsRange(4, 4));
+    }
+
+    /**
+     * Notifies the listeners of {@code source} that the {@code modified} rows changed in only the named columns.
+     */
+    private static void notifyModified(final QueryTable source, final RowSet modified, final String... columns) {
+        final ModifiedColumnSet modifiedColumns = source.getModifiedColumnSetForUpdates();
+        modifiedColumns.clear();
+        modifiedColumns.setAll(columns);
+        source.notifyListeners(new TableUpdateImpl(i(), i(), modified, RowSetShiftData.EMPTY, modifiedColumns));
     }
 
     @Test
