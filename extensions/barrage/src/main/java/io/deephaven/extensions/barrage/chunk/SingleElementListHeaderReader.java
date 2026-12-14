@@ -3,7 +3,6 @@
 //
 package io.deephaven.extensions.barrage.chunk;
 
-import io.deephaven.base.verify.Assert;
 import io.deephaven.chunk.WritableChunk;
 import io.deephaven.chunk.attributes.Values;
 import io.deephaven.extensions.barrage.BarrageOptions;
@@ -59,26 +58,75 @@ public class SingleElementListHeaderReader<READ_CHUNK_TYPE extends WritableChunk
             is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, validityBufferLength));
         }
 
-        // offsets:
-        if (offsetsBufferLength > 0) {
-            Assert.geq(offsetsBufferLength, "offsetsBufferLength", Integer.BYTES * 2, "Integer.BYTES * 2");
-            final int startOffset = is.readInt(); // read the first offset; should be zero
-            final int endOffset = is.readInt(); // read the first offset; should be zero
-            offsetsBufferLength -= Integer.BYTES * 2;
-
-            totalRows = endOffset - startOffset;
-            if (outChunk != null && outChunk.capacity() - outChunk.size() < totalRows) {
-                throw new IllegalStateException("outChunk is not large enough (capacity: " + outChunk.capacity()
-                        + " existing size: " + outChunk.size() + " numRowsToAppend: " + totalRows + ")");
-            }
-
-            // skip any remaining buffer
-            if (offsetsBufferLength > 0) {
-                is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, offsetsBufferLength));
-            }
+        // offsets: the header is a list of exactly one element, which Arrow encodes with two offsets; the writer always
+        // sends both, even for an empty component
+        if (nodeInfo.numElements != 1) {
+            throw new InvalidWireDataException(
+                    DEBUG_NAME + ": the header declares " + nodeInfo.numElements + " lists instead of one");
+        }
+        WireValidation.checkBufferLength(DEBUG_NAME, "offsets", offsetsBufferLength, Integer.BYTES * 2);
+        final int startOffset = is.readInt(); // read the first offset; must be zero
+        final int endOffset = is.readInt(); // read the second offset; the number of rows
+        offsetsBufferLength -= Integer.BYTES * 2;
+        // The component is read whole, so the header's list must start at the component's first row; the writer
+        // always sends a start offset of zero.
+        if (startOffset != 0 || endOffset < 0) {
+            throw new InvalidWireDataException(DEBUG_NAME + ": the header's list runs from offset " + startOffset
+                    + " to offset " + endOffset);
         }
 
+        totalRows = endOffset;
+        if (outChunk != null && outChunk.capacity() - outChunk.size() < totalRows) {
+            throw new IllegalStateException("outChunk is not large enough (capacity: " + outChunk.capacity()
+                    + " existing size: " + outChunk.size() + " numRowsToAppend: " + totalRows + ")");
+        }
+
+        // skip any remaining buffer
+        if (offsetsBufferLength > 0) {
+            is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, offsetsBufferLength));
+        }
+
+        // No buffer bounds the header's row count, so the component's own field node, which its buffers do bound,
+        // must declare the same count before the component sizes its chunk.
+        final Iterator<ChunkWriter.FieldNodeInfo> componentNodeIter =
+                new RowCountCheckingIterator(fieldNodeIter, totalRows);
+
         // note that the out chunk already accounts for columns-as-a-list single-element list headers
-        return componentReader.readChunk(fieldNodeIter, bufferInfoIter, is, outChunk, outOffset, totalRows);
+        return componentReader.readChunk(componentNodeIter, bufferInfoIter, is, outChunk, outOffset, totalRows);
+    }
+
+    /**
+     * Passes field nodes through, after checking that the first one, the component's own node, declares the row count
+     * the header declares.
+     */
+    private static final class RowCountCheckingIterator implements Iterator<ChunkWriter.FieldNodeInfo> {
+        private final Iterator<ChunkWriter.FieldNodeInfo> fieldNodeIter;
+        private final int expectedRows;
+        private boolean checked;
+
+        private RowCountCheckingIterator(
+                final Iterator<ChunkWriter.FieldNodeInfo> fieldNodeIter,
+                final int expectedRows) {
+            this.fieldNodeIter = fieldNodeIter;
+            this.expectedRows = expectedRows;
+        }
+
+        @Override
+        public boolean hasNext() {
+            return fieldNodeIter.hasNext();
+        }
+
+        @Override
+        public ChunkWriter.FieldNodeInfo next() {
+            final ChunkWriter.FieldNodeInfo nodeInfo = fieldNodeIter.next();
+            if (!checked) {
+                checked = true;
+                if (nodeInfo.numElements != expectedRows) {
+                    throw new InvalidWireDataException(DEBUG_NAME + ": the header declares " + expectedRows
+                            + " rows, but the column declares " + nodeInfo.numElements);
+                }
+            }
+            return nodeInfo;
+        }
     }
 }

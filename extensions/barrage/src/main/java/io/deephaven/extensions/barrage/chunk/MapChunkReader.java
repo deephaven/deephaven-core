@@ -51,78 +51,92 @@ public class MapChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, Va
         final long offsetsBufferLength = bufferInfoIter.nextLong();
         final long structValidityBufferLength = bufferInfoIter.nextLong();
 
+        // the offsets must cover every declared element before the element count sizes any allocation
+        // count in long arithmetic: an element count of Integer.MAX_VALUE would overflow an int offset count
+        final long offsetCount = nodeInfo.numElements + 1L;
+        final long offBufRead = nodeInfo.numElements == 0 ? 0 : offsetCount * Integer.BYTES;
+        WireValidation.checkBufferLength(DEBUG_NAME, "offsets", offsetsBufferLength, offBufRead);
+        final int numOffsets = LongSizedDataStructure.intSize(DEBUG_NAME, offsetCount);
+
         final WritableObjectChunk<T, Values> chunk = BaseChunkReader.castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, nodeInfo.numElements),
+                nodeInfo.numElements,
+                totalRows,
                 WritableObjectChunk::makeWritableChunk,
                 WritableChunk::asWritableObjectChunk);
 
-        if (nodeInfo.numElements == 0) {
-            // must consume any advertised inner payload even though there "aren't any rows"
-            is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME,
-                    validityBufferLength + offsetsBufferLength + structValidityBufferLength));
-            try (final WritableChunk<Values> ignored =
-                    keyReader.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0);
-                    final WritableChunk<Values> ignored2 =
-                            valueReader.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0)) {
-                return chunk;
-            }
-        }
-
-        final int numValidityLongs = (nodeInfo.numElements + 63) / 64;
-        final int numOffsets = nodeInfo.numElements + 1;
-        try (final WritableLongChunk<Values> isValid = WritableLongChunk.makeWritableChunk(numValidityLongs);
-                final WritableIntChunk<ChunkPositions> offsets = WritableIntChunk.makeWritableChunk(numOffsets)) {
-
-            readValidityBuffer(is, numValidityLongs, validityBufferLength, isValid, DEBUG_NAME);
-
-            // Read offsets:
-            final long offBufRead = (long) numOffsets * Integer.BYTES;
-            if (offsetsBufferLength < offBufRead) {
-                throw new IllegalStateException(
-                        "map offset buffer is too short for the expected number of elements");
-            }
-            readIntBuffer(is, offsets, numOffsets);
-            if (offBufRead < offsetsBufferLength) {
-                is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, offsetsBufferLength - offBufRead));
+        try {
+            if (nodeInfo.numElements == 0) {
+                // must consume any advertised inner payload even though there "aren't any rows"
+                is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME,
+                        validityBufferLength + offsetsBufferLength + structValidityBufferLength));
+                try (final WritableChunk<Values> ignored =
+                        keyReader.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0);
+                        final WritableChunk<Values> ignored2 =
+                                valueReader.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0)) {
+                    return chunk;
+                }
             }
 
-            // it doesn't make sense to have a struct validity buffer for a map
-            if (structValidityBufferLength > 0) {
-                is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, structValidityBufferLength));
-            }
+            final int numValidityLongs = (nodeInfo.numElements + 63) / 64;
+            try (final WritableLongChunk<Values> isValid = WritableLongChunk.makeWritableChunk(numValidityLongs);
+                    final WritableIntChunk<ChunkPositions> offsets = WritableIntChunk.makeWritableChunk(numOffsets)) {
 
-            try (final WritableChunk<Values> keysPrim =
-                    keyReader.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0);
-                    final WritableChunk<Values> valuesPrim =
-                            valueReader.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0);
-                    final ChunkBoxer.BoxerKernel keyBoxer =
-                            ChunkBoxer.getBoxer(keysPrim.getChunkType(), keysPrim.size());
-                    final ChunkBoxer.BoxerKernel valueBoxer =
-                            ChunkBoxer.getBoxer(valuesPrim.getChunkType(), valuesPrim.size())) {
-                final ObjectChunk<Object, ? extends Values> keys = keyBoxer.box(keysPrim).asObjectChunk();
-                final ObjectChunk<Object, ? extends Values> values = valueBoxer.box(valuesPrim).asObjectChunk();
+                readValidityBuffer(is, numValidityLongs, validityBufferLength, isValid, DEBUG_NAME);
 
-                long nextValid = 0;
-                for (int ii = 0; ii < nodeInfo.numElements; nextValid >>= 1, ++ii) {
-                    if ((ii % 64) == 0) {
-                        nextValid = ~isValid.get(ii / 64);
-                    }
-                    if ((nextValid & 0x1) == 0x1) {
-                        chunk.set(outOffset + ii, null);
-                    } else {
-                        final Map<Object, Object> row = new LinkedHashMap<>();
-                        for (int jj = offsets.get(ii); jj < offsets.get(ii + 1); ++jj) {
-                            row.put(keys.get(jj), values.get(jj));
+                // Read offsets, checking the order of the offsets while decoding them:
+                final int lastOffset = readOffsetBuffer(is, offsets, numOffsets);
+                if (offBufRead < offsetsBufferLength) {
+                    is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, offsetsBufferLength - offBufRead));
+                }
+
+                // it doesn't make sense to have a struct validity buffer for a map
+                if (structValidityBufferLength > 0) {
+                    is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, structValidityBufferLength));
+                }
+
+                try (final WritableChunk<Values> keysPrim =
+                        keyReader.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0);
+                        final WritableChunk<Values> valuesPrim =
+                                valueReader.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0);
+                        final ChunkBoxer.BoxerKernel keyBoxer =
+                                ChunkBoxer.getBoxer(keysPrim.getChunkType(), keysPrim.size());
+                        final ChunkBoxer.BoxerKernel valueBoxer =
+                                ChunkBoxer.getBoxer(valuesPrim.getChunkType(), valuesPrim.size())) {
+                    // every row's entries must lie within both the keys and the values before the rows are built
+                    WireValidation.checkOffsets(offsets, nodeInfo.numElements,
+                            Math.min(keysPrim.size(), valuesPrim.size()), lastOffset);
+
+                    final ObjectChunk<Object, ? extends Values> keys = keyBoxer.box(keysPrim).asObjectChunk();
+                    final ObjectChunk<Object, ? extends Values> values = valueBoxer.box(valuesPrim).asObjectChunk();
+
+                    long nextValid = 0;
+                    for (int ii = 0; ii < nodeInfo.numElements; nextValid >>= 1, ++ii) {
+                        if ((ii % 64) == 0) {
+                            nextValid = ~isValid.get(ii / 64);
                         }
-                        // noinspection unchecked
-                        chunk.set(outOffset + ii, (T) row);
+                        if ((nextValid & 0x1) == 0x1) {
+                            chunk.set(outOffset + ii, null);
+                        } else {
+                            final Map<Object, Object> row = new LinkedHashMap<>();
+                            for (int jj = offsets.get(ii); jj < offsets.get(ii + 1); ++jj) {
+                                row.put(keys.get(jj), values.get(jj));
+                            }
+                            // noinspection unchecked
+                            chunk.set(outOffset + ii, (T) row);
+                        }
                     }
                 }
             }
-        }
 
-        return chunk;
+            return chunk;
+        } catch (final Throwable t) {
+            // a rejected column returns no chunk, so release the output if this reader allocated it
+            if (outChunk == null) {
+                chunk.close();
+            }
+            throw t;
+        }
     }
 }

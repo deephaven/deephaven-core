@@ -133,6 +133,7 @@ class MergedDataIndex extends AbstractDataIndex implements DataIndexer.Retainabl
         if (columnSourceManager.locationTable().isRefreshing()) {
             throw new UnsupportedOperationException("Refreshing location tables are not currently supported");
         }
+        retainReferenceIfStatic();
 
         // Defer the actual index table creation until it is needed
     }
