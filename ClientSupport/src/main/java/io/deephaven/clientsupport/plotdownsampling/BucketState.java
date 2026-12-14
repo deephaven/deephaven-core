@@ -173,16 +173,12 @@ public class BucketState {
                 })
                 .toArray();
 
-        // This next line appears to be necessary, but is deliberately commented out, since it will have no effect.
-        // Normally, any use of a ChunkContext to get Y values should first have a call to useYValues to ensure
-        // that those contexts are ready. In this case, we already know that the contexts exists, so there is no
-        // need to populate them - if they didn't exist, we wouldn't need to rescan that column, when that column
-        // was first marked as needing a rescan, we already created the context.
-        /* context.addYColumnsOfInterest(cols); */
-
         if (cols.length == 0) {
             return;
         }
+
+        // a removal alone can invalidate a minimum or maximum, so the context may not have read these columns yet
+        context.addYColumnsOfInterest(cols);
 
         // As this is a complete rescan, we first pretend that this bucket has never seen any values, and mark all
         // positions as "null". We must have at least one value in the given context, so we know it will be marked

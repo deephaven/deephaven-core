@@ -456,6 +456,23 @@ public class RunChartDownsampleTest {
         assertTrue(downsampled.binWidth.getAsLong() > initialBinWidth);
     }
 
+    @Test
+    public void testRemovalOnlyUpdate() {
+        // rows 0-3 share a bucket
+        final QueryTable source = testRefreshingTable(i(0, 1, 2, 3, 4).toTracking(),
+                longCol("X", 0, 1, 2, 3, 1_000_000), doubleCol("Y", 1, 5, 3, 2, 4));
+        final Downsampled downsampled = new Downsampled(source, 100, null, "X", "Y");
+        downsampled.check();
+
+        // removing the maximum, with nothing added or modified, requires a rescan
+        updateGraph().runWithinUnitTestCycle(() -> {
+            removeRows(source, i(1));
+            source.notifyListeners(i(), i(1), i());
+        });
+        downsampled.check();
+        assertTrue(downsampled.result.getRowSet().containsRange(2, 2));
+    }
+
     /**
      * The columns of a random source: a long X column from {@code xGenerator}, a double Y column with some nulls, and
      * an int Z column.
