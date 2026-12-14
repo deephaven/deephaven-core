@@ -648,7 +648,6 @@ public class RunChartDownsample implements Function<Table, Table> {
                         // item moved between buckets
                         bucket.remove(rowIndex);
                         getOrCreateBucket(newBin).append(rowIndex, valueChunks, indexInChunk);
-                        return;
                     } else {
                         bucket.update(rowIndex, valueChunks, indexInChunk);
                     }
