@@ -60,6 +60,7 @@ import static io.deephaven.engine.testutil.TstUtils.testRefreshingTable;
 import static io.deephaven.engine.util.TableTools.doubleCol;
 import static io.deephaven.engine.util.TableTools.emptyTable;
 import static io.deephaven.engine.util.TableTools.newTable;
+import static io.deephaven.engine.util.TableTools.stringCol;
 import static io.deephaven.engine.util.TableTools.longCol;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -525,6 +526,35 @@ public class RunChartDownsampleTest {
                 () -> new RunChartDownsample(100, null, "D", new String[] {"X"}).apply(source));
         assertThrows(IllegalArgumentException.class,
                 () -> new RunChartDownsample(100, null, "X", new String[] {"A"}).apply(source));
+    }
+
+    @Test
+    public void testObjectNullTransitions() {
+        // rows 0-2 share a bucket in auto mode, and are in the zoom head
+        final QueryTable source = testRefreshingTable(i(0, 1, 2, 3, 4).toTracking(),
+                longCol("X", 0, 1, 2, 550_000, 1_000_000),
+                stringCol("S", "m", "z", null, "q", "r"),
+                stringCol("T", "m", null, null, "q", "r"));
+        final Downsampled auto = new Downsampled(source, 100, null, "X", "S", "T");
+        final Downsampled zoomed = new Downsampled(source, 100, new long[] {500_000, 600_000}, "X", "S", "T");
+        auto.check();
+        zoomed.check();
+
+        // the maximum of S becomes null; T becomes entirely null in the bucket
+        updateGraph().runWithinUnitTestCycle(() -> {
+            addToTable(source, i(0, 1), longCol("X", 0, 1), stringCol("S", "m", null), stringCol("T", null, null));
+            source.notifyListeners(i(), i(), i(0, 1));
+        });
+        auto.check();
+        zoomed.check();
+
+        // a null T becomes the bucket's only non-null value
+        updateGraph().runWithinUnitTestCycle(() -> {
+            addToTable(source, i(1), longCol("X", 1), stringCol("S", (String) null), stringCol("T", "a"));
+            source.notifyListeners(i(), i(), i(1));
+        });
+        auto.check();
+        zoomed.check();
     }
 
     /**
