@@ -51,7 +51,7 @@ public class SeekRow {
                 ConstructSnapshot.makeSnapshotControl(false, table.isRefreshing(), (NotificationStepSource) table),
                 ((nestedUsePrev, beforeClockValue) -> {
                     final Optional<SortingOrder> order = SortedColumnsAttribute.getOrderForColumn(table, columnName);
-                    final RowSet rowSet = table.getRowSet();
+                    final RowSet rowSet = nestedUsePrev ? table.getRowSet().prev() : table.getRowSet();
                     columnSource = table.getColumnSource(columnName);
                     usePrev = nestedUsePrev;
 

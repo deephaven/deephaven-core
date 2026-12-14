@@ -3,18 +3,22 @@
 //
 package io.deephaven.clientsupport.gotorow;
 
+import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.impl.SortedColumnsAttribute;
 import io.deephaven.engine.table.impl.SortingOrder;
+import io.deephaven.engine.testutil.ControlledUpdateGraph;
 import io.deephaven.engine.testutil.TstUtils;
 import io.deephaven.engine.testutil.junit4.EngineCleanup;
 import io.deephaven.engine.util.TableTools;
+import io.deephaven.util.SafeCloseable;
 import org.junit.Rule;
 import org.junit.Test;
 
 import static io.deephaven.engine.testutil.TstUtils.i;
 import static io.deephaven.engine.util.TableTools.intCol;
 import static io.deephaven.engine.util.TableTools.newTable;
+import static io.deephaven.engine.util.TableTools.stringCol;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
@@ -351,5 +355,31 @@ public class SeekRowTest {
             assertEquals(5, seek(t, "num", 8, 5, false, false, false));
             assertEquals(-1, seek(t, "num", 4, 0, false, false, false));
         }
+    }
+
+    @Test
+    public void seekDuringUpdateUsesPreviousState() {
+        final Table data = TstUtils.testRefreshingTable(i(10, 20, 30).toTracking(),
+                stringCol("S", "a", "b", "c"));
+        final Table sorted = SortedColumnsAttribute.withOrderForColumn(data, "S", SortingOrder.Ascending);
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+
+        try (final SafeCloseable ignored = updateGraph::completeCycleForUnitTests) {
+            updateGraph.startCycleForUnitTests(false);
+            TstUtils.removeRows(data, i(10));
+            for (final Table t : new Table[] {data, sorted}) {
+                assertEquals(2, seek(t, "S", "c", 0, false, false, false));
+                assertEquals(0, seek(t, "S", "a", 2, false, false, false));
+            }
+            assertEquals(2, seek(data, "S", "c", 0, false, true, false));
+            assertEquals(1, seek(data, "S", "B", 0, true, false, true));
+            updateGraph.markSourcesRefreshedForUnitTests();
+        }
+
+        for (final Table t : new Table[] {data, sorted}) {
+            assertEquals(1, seek(t, "S", "c", 0, false, false, false));
+            assertEquals(-1, seek(t, "S", "a", 0, false, false, false));
+        }
+        assertEquals(0, seek(data, "S", "B", 1, true, false, true));
     }
 }
