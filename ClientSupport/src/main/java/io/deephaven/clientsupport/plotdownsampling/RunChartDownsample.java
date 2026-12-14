@@ -37,7 +37,6 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.LongSupplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -104,14 +103,26 @@ public class RunChartDownsample implements Function<Table, Table> {
     }
 
     /**
-     * Downsamples {@code wholeTable}, reporting the bin width of a newly created result to {@code binWidthObserver}.
+     * The state of a downsampled result, for tests to observe.
+     */
+    @VisibleForTesting
+    interface DownsampleState {
+        /** The current bin width. */
+        long binWidth();
+
+        /** The number of bucket slots allocated so far, including released ones. */
+        int slotCount();
+    }
+
+    /**
+     * Downsamples {@code wholeTable}, reporting the state of a newly created result to {@code stateObserver}.
      *
      * @param wholeTable the table to downsample
-     * @param binWidthObserver if non-null and a new result is created, receives a supplier of the current bin width
+     * @param stateObserver if non-null and a new result is created, receives its state
      * @return the downsampled table
      */
     @VisibleForTesting
-    Table apply(final Table wholeTable, @Nullable final Consumer<LongSupplier> binWidthObserver) {
+    Table apply(final Table wholeTable, @Nullable final Consumer<DownsampleState> stateObserver) {
         final int minBins = findMatchingBinSize(pxCount);
 
         if (wholeTable instanceof QueryTable) {
@@ -122,7 +133,7 @@ public class RunChartDownsample implements Function<Table, Table> {
                     wholeQueryTable.sizeForInstrumentation(), () -> {
                         final DownsampleKey memoKey = new DownsampleKey(minBins, xColumnName, yColumnNames, zoomRange);
                         return wholeQueryTable.memoizeResult(memoKey,
-                                () -> makeDownsampledQueryTable(wholeQueryTable, memoKey, binWidthObserver));
+                                () -> makeDownsampledQueryTable(wholeQueryTable, memoKey, stateObserver));
                     });
         }
 
@@ -156,7 +167,7 @@ public class RunChartDownsample implements Function<Table, Table> {
     }
 
     private static Table makeDownsampledQueryTable(final QueryTable wholeQueryTable, final DownsampleKey memoKey,
-            @Nullable final Consumer<LongSupplier> binWidthObserver) {
+            @Nullable final Consumer<DownsampleState> stateObserver) {
         final OperationSnapshotControl snapshotControl =
                 wholeQueryTable.createSnapshotControlIfRefreshing(OperationSnapshotControl::new);
 
@@ -168,8 +179,8 @@ public class RunChartDownsample implements Function<Table, Table> {
             final DownsamplerListener downsampleListener = DownsamplerListener.of(wholeQueryTable, memoKey);
             downsampleListener.init(usePrev);
             result.setValue(downsampleListener.resultTable);
-            if (binWidthObserver != null) {
-                binWidthObserver.accept(() -> downsampleListener.nanosPerPx);
+            if (stateObserver != null) {
+                stateObserver.accept(downsampleListener);
             }
 
             if (snapshotControl != null) {
@@ -242,7 +253,7 @@ public class RunChartDownsample implements Function<Table, Table> {
                 .orElse(minBins);
     }
 
-    private static class DownsamplerListener extends BaseTable.ListenerImpl {
+    private static class DownsamplerListener extends BaseTable.ListenerImpl implements DownsampleState {
 
         private enum RangeMode {
             ZOOM, AUTO
@@ -261,6 +272,12 @@ public class RunChartDownsample implements Function<Table, Table> {
         private final RangeMode rangeMode;
 
         private long nanosPerPx;
+
+        /**
+         * In {@link RangeMode#AUTO}, the number of bins the source's X range may span before the bins are widened to
+         * fit it, so that appends do not grow the result without bound.
+         */
+        private final int maxBuckets;
 
         private BucketState head;
         private BucketState tail;
@@ -338,6 +355,7 @@ public class RunChartDownsample implements Function<Table, Table> {
                 rangeMode = RangeMode.AUTO;
             }
             allYColumnIndexes = IntStream.range(0, key.yColumnNames.length).toArray();
+            maxBuckets = key.bins + key.bins / 2 + 2;
         }
 
         @Override
@@ -349,15 +367,22 @@ public class RunChartDownsample implements Function<Table, Table> {
                     checkXOrderAround(context, changed);
                 }
 
-                handleRemoved(context, upstream.removed());
+                if (rangeMode == RangeMode.AUTO && spansTooManyBins()) {
+                    // bucketing the update at the current width would first make a bucket for every bin it covers,
+                    // so rebuild every bucket at a width that fits the source instead
+                    rerange(false);
+                    rebuild(context);
+                } else {
+                    handleRemoved(context, upstream.removed());
 
-                handleShifts(upstream.shifted());
+                    handleShifts(upstream.shifted());
 
-                handleAdded(context, upstream.added());
+                    handleAdded(context, upstream.added());
 
-                handleModified(context, upstream);
+                    handleModified(context, upstream);
 
-                performRescans(context);
+                    performRescans(context);
+                }
 
                 notifyResultTable(upstream);
 
@@ -486,6 +511,44 @@ public class RunChartDownsample implements Function<Table, Table> {
             availableSlots.insert(position);
         }
 
+        @Override
+        public long binWidth() {
+            return nanosPerPx;
+        }
+
+        @Override
+        public int slotCount() {
+            return nextSlot;
+        }
+
+        /**
+         * Whether the source's X range spans more bins of the current width than the result allows. The X column is
+         * sorted, so the range runs from the first row to the last.
+         */
+        private boolean spansTooManyBins() {
+            final RowSet rows = sourceTable.getRowSet();
+            if (rows.isEmpty()) {
+                return false;
+            }
+            final double span =
+                    span(xColumnSource.getLong(rows.firstRowKey()), xColumnSource.getLong(rows.lastRowKey()));
+            // a range overlaps at most span / nanosPerPx + 2 bins
+            return span / nanosPerPx + 2 > maxBuckets;
+        }
+
+        /**
+         * Releases every bucket and buckets the whole source again at the current width.
+         */
+        private void rebuild(final DownsampleChunkContext context) {
+            log.debug().append("Rebucketing ").append(key.toString()).append(" with ").append(states.size())
+                    .append(" buckets, nanosPerPx ").append(nanosPerPx).endl();
+            for (final BucketState bucket : states.values()) {
+                releasePosition(bucket.getOffset());
+            }
+            states.clear();
+            handleAdded(context, sourceTable.getRowSet());
+        }
+
         private void rerange(final boolean usePrev) {
             // read the first and last value in the source table, and work out our new nanosPerPx value
             final long first;
@@ -506,10 +569,19 @@ public class RunChartDownsample implements Function<Table, Table> {
                 }
             }
 
-            // take the difference between first and last, divide by the requested number of bins, and add 10% so we
-            // can lose some without reranging right away; the difference is taken in floating point so that it cannot
-            // overflow, and a bin is at least one unit wide
-            nanosPerPx = Math.max(1, (long) (1.1 * ((double) last - (double) first) / key.bins));
+            // divide the span by the requested number of bins, and add 10% so we can lose some without reranging right
+            // away; rounding up keeps the number of buckets within the requested bins
+            nanosPerPx = Math.max(1, (long) Math.ceil(1.1 * span(first, last) / key.bins));
+        }
+
+        /**
+         * The difference between {@code first} and {@code last}, exact unless it overflows a long, when it is taken in
+         * floating point instead.
+         */
+        private static double span(final long first, final long last) {
+            final long exactSpan = last - first;
+            final boolean overflowed = ((last ^ first) & (last ^ exactSpan)) < 0;
+            return overflowed ? (double) last - (double) first : exactSpan;
         }
 
         private void handleAdded(final DownsampleChunkContext context, final boolean usePrev,

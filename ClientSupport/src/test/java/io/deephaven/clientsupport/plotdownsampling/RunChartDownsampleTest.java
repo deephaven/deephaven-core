@@ -366,6 +366,96 @@ public class RunChartDownsampleTest {
         }
     }
 
+    @Test
+    public void testAppendingSourceStaysBounded() {
+        final Random random = new Random(0);
+        final int batch = 1000;
+        final QueryTable source = testRefreshingTable(RowSetFactory.flat(batch).toTracking(),
+                longCol("X", LongStream.range(0, batch).toArray()),
+                doubleCol("Y", random.doubles(batch).toArray()));
+        final Downsampled downsampled = new Downsampled(source, 100, null, "X", "Y");
+        downsampled.check();
+        final long maxResultSize = (2 + 2) * (500 + 500 / 2 + 2);
+        for (int step = 1; step <= 50; ++step) {
+            final long first = (long) step * batch;
+            updateGraph().runWithinUnitTestCycle(() -> {
+                final RowSet added = RowSetFactory.fromRange(first, first + batch - 1);
+                addToTable(source, added, longCol("X", LongStream.range(first, first + batch).toArray()),
+                        doubleCol("Y", random.doubles(batch).toArray()));
+                source.notifyListeners(added, i(), i());
+            });
+            downsampled.check();
+            assertTrue("result size " + downsampled.result.size(), downsampled.result.size() <= maxResultSize);
+        }
+    }
+
+    @Test
+    public void testLargeBatchStaysBounded() {
+        final Random random = new Random(0);
+        // a batch spanning far more bins than the result allows, on an empty source and then on one that emptied
+        final int batch = 100_000;
+        final QueryTable source = testRefreshingTable(i().toTracking(), longCol("X"), doubleCol("Y"));
+        final Downsampled downsampled = new Downsampled(source, 100, null, "X", "Y");
+        final int initialSlots = downsampled.state.slotCount();
+        for (int round = 0; round < 2; ++round) {
+            updateGraph().runWithinUnitTestCycle(() -> {
+                final RowSet added = RowSetFactory.flat(batch);
+                addToTable(source, added, longCol("X", LongStream.range(0, batch).toArray()),
+                        doubleCol("Y", random.doubles(batch).toArray()));
+                source.notifyListeners(added, i(), i());
+            });
+            downsampled.check();
+            // the bins fit the batch before it is bucketed, so it reuses the slots allocated up front
+            assertEquals(initialSlots, downsampled.state.slotCount());
+
+            updateGraph().runWithinUnitTestCycle(() -> {
+                final RowSet removed = RowSetFactory.flat(batch);
+                removeRows(source, removed);
+                source.notifyListeners(i(), removed, i());
+            });
+            downsampled.check();
+        }
+    }
+
+    @Test
+    public void testDenseNarrowSourceStaysBounded() {
+        // four rows per X value, each of which is the first, last, minimum or maximum of its bucket
+        final Downsampled downsampled = new Downsampled(emptyTable(3604).update("X = (long) (i / 4)",
+                "Y = i % 4 == 0 ? 1.0 : i % 4 == 1 ? 3.0 : i % 4 == 2 ? 0.0 : 2.0"), 100, null, "X", "Y");
+        downsampled.check();
+        final long maxResultSize = (2 + 2) * (500 + 500 / 2 + 2);
+        assertTrue("result size " + downsampled.result.size(), downsampled.result.size() <= maxResultSize);
+    }
+
+    @Test
+    public void testLargeOffsetNarrowSourceStaysBounded() {
+        // a narrow span far from zero, which a double cannot resolve
+        final Downsampled downsampled = new Downsampled(emptyTable(4004).update(
+                "X = 8_000_000_000_000_000_000L - 500 + (long) (i / 4)",
+                "Y = i % 4 == 0 ? 1.0 : i % 4 == 1 ? 3.0 : i % 4 == 2 ? 0.0 : 2.0"), 100, null, "X", "Y");
+        downsampled.check();
+        final long maxResultSize = (2 + 2) * (500 + 500 / 2 + 2);
+        assertTrue("result size " + downsampled.result.size(), downsampled.result.size() <= maxResultSize);
+    }
+
+    @Test
+    public void testGrowingShiftingSource() {
+        final Random random = new Random(0);
+        final ColumnInfo<?, ?>[] columns = randomColumns(new LongGenerator(0, 100_000));
+        final QueryTable base = getTable(2000, random, columns);
+        final Downsampled downsampled = new Downsampled(base.sort("X"), 100, null, "X", "Y", "Z");
+        downsampled.check();
+        final long initialBinWidth = downsampled.binWidth.getAsLong();
+        for (int step = 0; step < 100; ++step) {
+            final ColumnInfo<?, ?>[] grown = randomColumns(new LongGenerator(0, 100_000L * (step + 2)));
+            updateGraph().runWithinUnitTestCycle(
+                    () -> generateShiftAwareTableUpdates(DEFAULT_PROFILE, 400, random, base, grown));
+            downsampled.check();
+        }
+        // the bins were widened along the way
+        assertTrue(downsampled.binWidth.getAsLong() > initialBinWidth);
+    }
+
     /**
      * The columns of a random source: a long X column from {@code xGenerator}, a double Y column with some nulls, and
      * an int Z column.
@@ -386,6 +476,7 @@ public class RunChartDownsampleTest {
     private static final class Downsampled {
         private final Table source;
         private final Table result;
+        private final RunChartDownsample.DownsampleState state;
         private final LongSupplier binWidth;
         private final long[] zoomRange;
         private final String xColumn;
@@ -403,11 +494,12 @@ public class RunChartDownsampleTest {
             this.zoomRange = zoomRange;
             this.xColumn = xColumn;
             this.yColumns = yColumns;
-            final MutableObject<LongSupplier> binWidthHolder = new MutableObject<>();
+            final MutableObject<RunChartDownsample.DownsampleState> stateHolder = new MutableObject<>();
             result = new RunChartDownsample(pxCount, zoomRange, xColumn, yColumns).apply(source,
-                    binWidthHolder::setValue);
-            binWidth = binWidthHolder.getValue();
-            assertNotNull(binWidth);
+                    stateHolder::setValue);
+            state = stateHolder.get();
+            assertNotNull(state);
+            binWidth = state::binWidth;
 
             if (result.isRefreshing()) {
                 validator = TableUpdateValidator.make((QueryTable) result);
