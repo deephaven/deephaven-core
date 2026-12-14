@@ -1721,19 +1721,19 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
         }
 
         final Node origParent = n.getParentNode().orElseThrow();
-        final MethodCallExpr unaryOpOverloadMethod = new MethodCallExpr(opName, n.getExpression());
+        Expression operand = n.getExpression();
+        if (n.getOperator() == UnaryExpr.Operator.MINUS && TypeUtils.isBoxedType(ret)) {
+            // unbox to the operand's own primitive type, so that we and javac resolve the same overload
+            operand = new MethodCallExpr(operand, TypeUtils.getUnboxedType(ret).getName() + "Value");
+        }
+        final MethodCallExpr unaryOpOverloadMethod = new MethodCallExpr(opName, operand);
         replaceChildExpression(origParent, n, unaryOpOverloadMethod);
 
         nothingPrintedAssertion.run();
 
         // Descend into the new method call expression. This should not make further changes,
         // since the original expression was visited by getTypeWithCaching at the beginning of this method.
-        final Class<?> result = unaryOpOverloadMethod.accept(this, printer);
-
-        // Verify that the operator overload method returns the original expected type:
-        Assert.equals(ret, "ret", result, "result");
-
-        return ret;
+        return unaryOpOverloadMethod.accept(this, printer);
     }
 
     @Override
@@ -2395,6 +2395,18 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
     public Class<?> visit(MethodCallExpr n, VisitArgs printer) {
 
         final VisitArgs scopePrinter = VisitArgs.create();
+
+        if (n.getScope().filter(sc -> sc instanceof CastExpr).isPresent()) {
+            // resolving a cast may rewrite it into a method call; a cast that remains binds less tightly than member
+            // access, so as a scope it needs parentheses
+            getTypeWithCaching(n.getScope().get());
+            final Expression scope = n.getScope().get();
+            if (scope instanceof CastExpr) {
+                final EnclosedExpr enclosedScope = new EnclosedExpr(scope);
+                n.setScope(enclosedScope);
+                scope.setParentNode(enclosedScope);
+            }
+        }
 
         final Class<?> scopeType = n.getScope().map(sc -> {
             Class<?> result = sc.accept(this, scopePrinter);

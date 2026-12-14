@@ -67,16 +67,15 @@ The last three forms differ in how they take the flags and stamp columns:
 - [`snapshotWhen(trigger, features, stampColumns...)`](../../reference/table-operations/snapshot/snapshot-when.md): a collection of flags, such as `[SnapshotWhenOptions.Flag.INCREMENTAL]`, followed by the stamp columns.
 - [`snapshotWhen(trigger, options)`](../../reference/table-operations/snapshot/snapshot-when.md): a [`SnapshotWhenOptions`](../../reference/table-operations/snapshot/snapshot-when.md#snapshotwhenoptions) object that holds both the flags and the stamp columns. Create it with [`SnapshotWhenOptions.of`](../../reference/table-operations/snapshot/snapshot-when.md#snapshotwhenoptions).
 
-The following calls use the `source` and renamed `trigger` tables from the example above. They import [`SnapshotWhenOptions`](../../reference/table-operations/snapshot/snapshot-when.md#snapshotwhenoptions) and its `Flag` enum, then pass concrete flags and stamp columns:
+The following calls use the `source` and renamed `trigger` tables from the example above. They import [`SnapshotWhenOptions`](../../reference/table-operations/snapshot/snapshot-when.md#snapshotwhenoptions), then pass concrete flags and stamp columns:
 
 ```groovy syntax
 import io.deephaven.api.snapshot.SnapshotWhenOptions
-import io.deephaven.api.snapshot.SnapshotWhenOptions.Flag
 
-result = source.snapshotWhen(trigger, Flag.INITIAL)
-result = source.snapshotWhen(trigger, Flag.INCREMENTAL)
-result = source.snapshotWhen(trigger, Flag.HISTORY)
-result = source.snapshotWhen(trigger, [Flag.INCREMENTAL], "SnapshotTime = TriggerTimestamp")
+result = source.snapshotWhen(trigger, SnapshotWhenOptions.Flag.INITIAL)
+result = source.snapshotWhen(trigger, SnapshotWhenOptions.Flag.INCREMENTAL)
+result = source.snapshotWhen(trigger, SnapshotWhenOptions.Flag.HISTORY)
+result = source.snapshotWhen(trigger, [SnapshotWhenOptions.Flag.INCREMENTAL], "SnapshotTime = TriggerTimestamp")
 result = source.snapshotWhen(trigger, SnapshotWhenOptions.of(true, true, false, "SnapshotTime = TriggerTimestamp"))
 ```
 

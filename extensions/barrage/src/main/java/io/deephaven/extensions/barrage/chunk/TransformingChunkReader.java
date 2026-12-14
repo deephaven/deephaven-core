@@ -51,7 +51,10 @@ public class TransformingChunkReader<INPUT_CHUNK_TYPE extends WritableChunk<Valu
             final int totalRows) throws IOException {
         try (final INPUT_CHUNK_TYPE wireValues = wireChunkReader.readChunk(fieldNodeIter, bufferInfoIter, is)) {
             final OUTPUT_CHUNK_TYPE chunk = castOrCreateChunk(
-                    outChunk, outOffset, Math.max(totalRows, wireValues.size()), chunkFactory, castFunction);
+                    outChunk,
+                    outOffset,
+                    wireValues.size(),
+                    totalRows, chunkFactory, castFunction);
             if (outChunk == null) {
                 // if we're not given an output chunk then we better be writing at the front of the new one
                 Assert.eqZero(outOffset, "outOffset");

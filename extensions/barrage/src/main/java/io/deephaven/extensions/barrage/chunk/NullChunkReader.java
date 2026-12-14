@@ -36,11 +36,12 @@ public class NullChunkReader<READ_CHUNK_TYPE extends WritableChunk<Values>> exte
         final WritableChunk<Values> chunk = castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, nodeInfo.numElements),
+                nodeInfo.numElements,
+                totalRows,
                 resultType::makeWritableChunk,
                 c -> c);
 
-        chunk.fillWithNullValue(0, nodeInfo.numElements);
+        chunk.fillWithNullValue(outOffset, nodeInfo.numElements);
 
         // noinspection unchecked
         return (READ_CHUNK_TYPE) chunk;
