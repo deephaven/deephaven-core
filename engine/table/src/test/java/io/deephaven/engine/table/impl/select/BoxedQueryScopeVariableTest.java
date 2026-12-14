@@ -205,7 +205,7 @@ public class BoxedQueryScopeVariableTest {
         }
     }
 
-    // Both return long, so the result shows which overload javac binds, whichever one the parser ranks first.
+    // Both return long, so the result shows which overload javac binds.
     public static final class WidenOrBox {
         public static long li(final long x) {
             return 200 + x;
