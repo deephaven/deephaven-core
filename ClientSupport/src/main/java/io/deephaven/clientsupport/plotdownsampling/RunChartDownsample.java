@@ -481,11 +481,9 @@ public class RunChartDownsample implements Function<Table, Table> {
             }
 
             Assert.assertion(rowSet.isEmpty(), "this.rowSet.empty()");
-            final RowSet initialRowSet = indexFromStates();
-            // log.info().append("initial downsample rowSet.size()=").append(initialRowSet.size()).append(",
-            // rowSet=").append(initialRowSet).endl();
-
-            rowSet.insert(initialRowSet);
+            try (final WritableRowSet initialRowSet = indexFromStates()) {
+                rowSet.subsume(initialRowSet);
+            }
             // a result created mid-cycle from previous values must also report them as its previous rows
             rowSet.initializePreviousValue();
         }
@@ -600,6 +598,7 @@ public class RunChartDownsample implements Function<Table, Table> {
                     .append(" buckets, nanosPerPx ").append(nanosPerPx).endl();
             for (final BucketState bucket : states.values()) {
                 releasePosition(bucket.getOffset());
+                bucket.close();
             }
             states.clear();
             handleAdded(context, sourceTable.getRowSet());
@@ -642,7 +641,7 @@ public class RunChartDownsample implements Function<Table, Table> {
 
         private void handleAdded(final DownsampleChunkContext context, final boolean usePrev,
                 final RowSet addedRowSet) {
-            final RowSet rowSet = usePrev ? addedRowSet.trackingCast().copyPrev() : addedRowSet;
+            final RowSet rowSet = usePrev ? addedRowSet.trackingCast().prev() : addedRowSet;
             if (rowSet.isEmpty()) {
                 return;
             }
@@ -651,24 +650,25 @@ public class RunChartDownsample implements Function<Table, Table> {
             final int[] all = this.allYColumnIndexes;
             context.addYColumnsOfInterest(all);
 
-            final RowSequence.Iterator it = rowSet.getRowSequenceIterator();
-            while (it.hasMore()) {
-                final RowSequence next = it.getNextRowSequenceWithLength(CHUNK_SIZE);
-                final LongChunk<Values> xValueChunk = context.getXValues(next, usePrev);
-                final LongChunk<OrderedRowKeys> keyChunk = next.asRowKeyChunk();
-                final Chunk<? extends Values>[] valueChunks = context.getYValues(all, next, usePrev);
+            try (final RowSequence.Iterator it = rowSet.getRowSequenceIterator()) {
+                while (it.hasMore()) {
+                    final RowSequence next = it.getNextRowSequenceWithLength(CHUNK_SIZE);
+                    final LongChunk<Values> xValueChunk = context.getXValues(next, usePrev);
+                    final LongChunk<OrderedRowKeys> keyChunk = next.asRowKeyChunk();
+                    final Chunk<? extends Values>[] valueChunks = context.getYValues(all, next, usePrev);
 
-                long lastBin = 0;
-                BucketState bucket = null;
-                for (int indexInChunk = 0; indexInChunk < xValueChunk.size(); indexInChunk++) {
-                    final long xValue = xValueChunk.get(indexInChunk);
-                    final long bin = Numeric.lowerBin(xValue, nanosPerPx);
+                    long lastBin = 0;
+                    BucketState bucket = null;
+                    for (int indexInChunk = 0; indexInChunk < xValueChunk.size(); indexInChunk++) {
+                        final long xValue = xValueChunk.get(indexInChunk);
+                        final long bin = Numeric.lowerBin(xValue, nanosPerPx);
 
-                    if (lastBin != bin || bucket == null) {
-                        bucket = getOrCreateBucket(bin);
-                        lastBin = bin;
+                        if (lastBin != bin || bucket == null) {
+                            bucket = getOrCreateBucket(bin);
+                            lastBin = bin;
+                        }
+                        bucket.append(keyChunk.get(indexInChunk), valueChunks, indexInChunk);
                     }
-                    bucket.append(keyChunk.get(indexInChunk), valueChunks, indexInChunk);
                 }
             }
         }
@@ -682,23 +682,23 @@ public class RunChartDownsample implements Function<Table, Table> {
                 return;
             }
 
-            final RowSequence.Iterator it = removed.getRowSequenceIterator();
+            try (final RowSequence.Iterator it = removed.getRowSequenceIterator()) {
+                while (it.hasMore()) {
+                    final RowSequence next = it.getNextRowSequenceWithLength(CHUNK_SIZE);
+                    final LongChunk<Values> dateChunk = context.getXValues(next, true);
+                    final LongChunk<OrderedRowKeys> keyChunk = next.asRowKeyChunk();
 
-            while (it.hasMore()) {
-                final RowSequence next = it.getNextRowSequenceWithLength(CHUNK_SIZE);
-                final LongChunk<Values> dateChunk = context.getXValues(next, true);
-                final LongChunk<OrderedRowKeys> keyChunk = next.asRowKeyChunk();
+                    long lastBin = 0;
+                    BucketState bucket = null;
+                    for (int i = 0; i < dateChunk.size(); i++) {
+                        final long bin = Numeric.lowerBin(dateChunk.get(i), nanosPerPx);
 
-                long lastBin = 0;
-                BucketState bucket = null;
-                for (int i = 0; i < dateChunk.size(); i++) {
-                    final long bin = Numeric.lowerBin(dateChunk.get(i), nanosPerPx);
-
-                    if (lastBin != bin || bucket == null) {
-                        bucket = getBucket(bin);
-                        lastBin = bin;
+                        if (lastBin != bin || bucket == null) {
+                            bucket = getBucket(bin);
+                            lastBin = bin;
+                        }
+                        bucket.remove(keyChunk.get(i));
                     }
-                    bucket.remove(keyChunk.get(i));
                 }
             }
 
@@ -721,34 +721,34 @@ public class RunChartDownsample implements Function<Table, Table> {
             // buckets have already been shifted, so they hold post-shift keys; previous values are read at the
             // pre-shift keys
             final RowSet modifiedPreShift = upstream.getModifiedPreShift();
-            final RowSequence.Iterator it = modified.getRowSequenceIterator();
-            final RowSequence.Iterator preShiftIt = modifiedPreShift.getRowSequenceIterator();
+            try (final RowSequence.Iterator it = modified.getRowSequenceIterator();
+                    final RowSequence.Iterator preShiftIt = modifiedPreShift.getRowSequenceIterator()) {
+                while (it.hasMore()) {
+                    final RowSequence next = it.getNextRowSequenceWithLength(CHUNK_SIZE);
+                    final RowSequence nextPreShift = preShiftIt.getNextRowSequenceWithLength(CHUNK_SIZE);
+                    final LongChunk<Values> oldDateChunk = context.getXValues(nextPreShift, true);
+                    final LongChunk<Values> newDateChunk = context.getXValues(next, false);
+                    final LongChunk<OrderedRowKeys> keyChunk = next.asRowKeyChunk();
+                    final Chunk<? extends Values>[] valueChunks = context.getYValues(yColIndexes, next, false);
 
-            while (it.hasMore()) {
-                final RowSequence next = it.getNextRowSequenceWithLength(CHUNK_SIZE);
-                final RowSequence nextPreShift = preShiftIt.getNextRowSequenceWithLength(CHUNK_SIZE);
-                final LongChunk<Values> oldDateChunk = context.getXValues(nextPreShift, true);
-                final LongChunk<Values> newDateChunk = context.getXValues(next, false);
-                final LongChunk<OrderedRowKeys> keyChunk = next.asRowKeyChunk();
-                final Chunk<? extends Values>[] valueChunks = context.getYValues(yColIndexes, next, false);
+                    long lastBin = 0;
+                    BucketState bucket = null;
+                    for (int indexInChunk = 0; indexInChunk < oldDateChunk.size(); indexInChunk++) {
+                        final long bin = Numeric.lowerBin(oldDateChunk.get(indexInChunk), nanosPerPx);
+                        final long newBin = Numeric.lowerBin(newDateChunk.get(indexInChunk), nanosPerPx);
 
-                long lastBin = 0;
-                BucketState bucket = null;
-                for (int indexInChunk = 0; indexInChunk < oldDateChunk.size(); indexInChunk++) {
-                    final long bin = Numeric.lowerBin(oldDateChunk.get(indexInChunk), nanosPerPx);
-                    final long newBin = Numeric.lowerBin(newDateChunk.get(indexInChunk), nanosPerPx);
-
-                    if (lastBin != bin || bucket == null) {
-                        bucket = getBucket(bin);
-                        lastBin = bin;
-                    }
-                    final long rowIndex = keyChunk.get(indexInChunk);
-                    if (bin != newBin) {
-                        // item moved between buckets
-                        bucket.remove(rowIndex);
-                        getOrCreateBucket(newBin).append(rowIndex, valueChunks, indexInChunk);
-                    } else {
-                        bucket.update(rowIndex, valueChunks, indexInChunk);
+                        if (lastBin != bin || bucket == null) {
+                            bucket = getBucket(bin);
+                            lastBin = bin;
+                        }
+                        final long rowIndex = keyChunk.get(indexInChunk);
+                        if (bin != newBin) {
+                            // item moved between buckets
+                            bucket.remove(rowIndex);
+                            getOrCreateBucket(newBin).append(rowIndex, valueChunks, indexInChunk);
+                        } else {
+                            bucket.update(rowIndex, valueChunks, indexInChunk);
+                        }
                     }
                 }
             }
@@ -804,6 +804,7 @@ public class RunChartDownsample implements Function<Table, Table> {
                     // if it has no keys at all, remove it so we quit checking it
                     iterator.remove();
                     releasePosition(bucket.getOffset());
+                    bucket.close();
                 } else {
                     bucket.rescanIfNeeded(context);
                 }

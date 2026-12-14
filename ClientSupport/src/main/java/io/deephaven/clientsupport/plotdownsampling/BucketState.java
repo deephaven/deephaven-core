@@ -72,6 +72,22 @@ public class BucketState {
         }
     }
 
+    /**
+     * Releases the bucket's row sets. The bucket must not be used afterward.
+     */
+    public void close() {
+        rowSet.close();
+        if (nulls != null) {
+            for (final WritableRowSet nullRows : nulls) {
+                nullRows.close();
+            }
+        }
+        if (cachedRowSet != null) {
+            cachedRowSet.close();
+            cachedRowSet = null;
+        }
+    }
+
     public RowSet getRowSet() {
         return rowSet;
     }
@@ -191,19 +207,20 @@ public class BucketState {
             values[columnIndex].setMinIndex(offset, QueryConstants.NULL_LONG);
         }
 
-        final RowSequence.Iterator it = rowSet.getRowSequenceIterator();
-        while (it.hasMore()) {
-            final RowSequence next = it.getNextRowSequenceWithLength(RunChartDownsample.CHUNK_SIZE);
-            // LongChunk<Values> dateChunk = context.getXValues(next, false);
-            final LongChunk<OrderedRowKeys> keyChunk = next.asRowKeyChunk();
-            final Chunk<? extends Values>[] valueChunks = context.getYValues(cols, next, false);
+        try (final RowSequence.Iterator it = rowSet.getRowSequenceIterator()) {
+            while (it.hasMore()) {
+                final RowSequence next = it.getNextRowSequenceWithLength(RunChartDownsample.CHUNK_SIZE);
+                // LongChunk<Values> dateChunk = context.getXValues(next, false);
+                final LongChunk<OrderedRowKeys> keyChunk = next.asRowKeyChunk();
+                final Chunk<? extends Values>[] valueChunks = context.getYValues(cols, next, false);
 
-            // find the max in this chunk, compare with existing, loop.
-            // this loop uses the prepared "which columns actually need testing" array
-            for (int indexInChunk = 0; indexInChunk < keyChunk.size(); indexInChunk++) {
-                for (final int columnIndex : cols) {
-                    values[columnIndex].append(offset, keyChunk.get(indexInChunk), valueChunks[columnIndex],
-                            indexInChunk, trackNulls ? nulls[columnIndex] : null);
+                // find the max in this chunk, compare with existing, loop.
+                // this loop uses the prepared "which columns actually need testing" array
+                for (int indexInChunk = 0; indexInChunk < keyChunk.size(); indexInChunk++) {
+                    for (final int columnIndex : cols) {
+                        values[columnIndex].append(offset, keyChunk.get(indexInChunk), valueChunks[columnIndex],
+                                indexInChunk, trackNulls ? nulls[columnIndex] : null);
+                    }
                 }
             }
         }
@@ -243,31 +260,32 @@ public class BucketState {
                 if (nullsForCol.isEmpty()) {
                     continue;
                 }
-                RowSequence.Iterator keysIterator = rowSet.getRowSequenceIterator();
-                MutableLong position = new MutableLong(0);
-                RowSetUtils.forAllInvertedLongRanges(rowSet, nullsForCol, (first, last) -> {
-                    if (first > 0) {
-                        // Advance to (first - 1)
-                        keysIterator.getNextRowSequenceWithLength(first - 1 - position.get());
-                        build.addKey(keysIterator.peekNextKey());
-                        // Advance to first
-                        keysIterator.getNextRowSequenceWithLength(1);
-                        build.addKey(keysIterator.peekNextKey());
+                try (final RowSequence.Iterator keysIterator = rowSet.getRowSequenceIterator()) {
+                    MutableLong position = new MutableLong(0);
+                    RowSetUtils.forAllInvertedLongRanges(rowSet, nullsForCol, (first, last) -> {
+                        if (first > 0) {
+                            // Advance to (first - 1)
+                            keysIterator.getNextRowSequenceWithLength(first - 1 - position.get());
+                            build.addKey(keysIterator.peekNextKey());
+                            // Advance to first
+                            keysIterator.getNextRowSequenceWithLength(1);
+                            build.addKey(keysIterator.peekNextKey());
 
-                        position.set(first);
-                    }
+                            position.set(first);
+                        }
 
-                    if (last < indexSize - 1) {
-                        // Advance to last
-                        keysIterator.getNextRowSequenceWithLength(last - position.get());
-                        build.addKey(keysIterator.peekNextKey());
-                        // Advance to (last + 1)
-                        keysIterator.getNextRowSequenceWithLength(1);
-                        build.addKey(keysIterator.peekNextKey());
+                        if (last < indexSize - 1) {
+                            // Advance to last
+                            keysIterator.getNextRowSequenceWithLength(last - position.get());
+                            build.addKey(keysIterator.peekNextKey());
+                            // Advance to (last + 1)
+                            keysIterator.getNextRowSequenceWithLength(1);
+                            build.addKey(keysIterator.peekNextKey());
 
-                        position.set(last + 1);
-                    }
-                });
+                            position.set(last + 1);
+                        }
+                    });
+                }
             }
         } else {
             for (final ValueTracker tracker : values) {
@@ -305,45 +323,46 @@ public class BucketState {
     }
 
     public void validate(final boolean usePrev, final DownsampleChunkContext context, int[] allYColumnIndexes) {
-        final RowSequence.Iterator it = rowSet.getRowSequenceIterator();
-        while (it.hasMore()) {
-            final RowSequence next = it.getNextRowSequenceWithLength(RunChartDownsample.CHUNK_SIZE);
-            final LongChunk<OrderedRowKeys> keyChunk = next.asRowKeyChunk();
-            final Chunk<? extends Values>[] valueChunks =
-                    context.getYValues(allYColumnIndexes, next, usePrev);
+        try (final RowSequence.Iterator it = rowSet.getRowSequenceIterator()) {
+            while (it.hasMore()) {
+                final RowSequence next = it.getNextRowSequenceWithLength(RunChartDownsample.CHUNK_SIZE);
+                final LongChunk<OrderedRowKeys> keyChunk = next.asRowKeyChunk();
+                final Chunk<? extends Values>[] valueChunks =
+                        context.getYValues(allYColumnIndexes, next, usePrev);
 
 
-            for (int indexInChunk = 0; indexInChunk < keyChunk.size(); indexInChunk++) {
-                for (final int columnIndex : allYColumnIndexes) {
-                    try {
-                        if (trackNulls) {
-                            if (nulls[columnIndex].size() == rowSet.size()) {
-                                // all entries are null
-                                Assert.eq(values[columnIndex].maxIndex(offset),
-                                        "values[" + columnIndex + "].maxIndex(" + offset + ")",
-                                        QueryConstants.NULL_LONG);
-                                Assert.eq(values[columnIndex].minIndex(offset),
-                                        "values[" + columnIndex + "].minIndex(" + offset + ")",
-                                        QueryConstants.NULL_LONG);
-                            } else {
-                                // must have non-null max and min
-                                Assert.neq(values[columnIndex].maxIndex(offset),
-                                        "values[" + columnIndex + "].maxIndex(" + offset + ")",
-                                        QueryConstants.NULL_LONG);
-                                Assert.neq(values[columnIndex].minIndex(offset),
-                                        "values[" + columnIndex + "].minIndex(" + offset + ")",
-                                        QueryConstants.NULL_LONG);
-                            }
-                        } // else we really can't assert anything specific
-                        values[columnIndex].validate(offset, keyChunk.get(indexInChunk), valueChunks[columnIndex],
-                                indexInChunk, trackNulls ? nulls[columnIndex] : null);
-                    } catch (final RuntimeException e) {
-                        final String msg =
-                                "Bad data! indexInChunk=" + indexInChunk + ", col=" + columnIndex + ", usePrev="
-                                        + usePrev + ", offset=" + offset + ", indexInChunk="
-                                        + keyChunk.get(indexInChunk);
-                        log.error().append(msg).append(", rowSet=").append(rowSet).endl();
-                        throw new IllegalStateException(msg, e);
+                for (int indexInChunk = 0; indexInChunk < keyChunk.size(); indexInChunk++) {
+                    for (final int columnIndex : allYColumnIndexes) {
+                        try {
+                            if (trackNulls) {
+                                if (nulls[columnIndex].size() == rowSet.size()) {
+                                    // all entries are null
+                                    Assert.eq(values[columnIndex].maxIndex(offset),
+                                            "values[" + columnIndex + "].maxIndex(" + offset + ")",
+                                            QueryConstants.NULL_LONG);
+                                    Assert.eq(values[columnIndex].minIndex(offset),
+                                            "values[" + columnIndex + "].minIndex(" + offset + ")",
+                                            QueryConstants.NULL_LONG);
+                                } else {
+                                    // must have non-null max and min
+                                    Assert.neq(values[columnIndex].maxIndex(offset),
+                                            "values[" + columnIndex + "].maxIndex(" + offset + ")",
+                                            QueryConstants.NULL_LONG);
+                                    Assert.neq(values[columnIndex].minIndex(offset),
+                                            "values[" + columnIndex + "].minIndex(" + offset + ")",
+                                            QueryConstants.NULL_LONG);
+                                }
+                            } // else we really can't assert anything specific
+                            values[columnIndex].validate(offset, keyChunk.get(indexInChunk), valueChunks[columnIndex],
+                                    indexInChunk, trackNulls ? nulls[columnIndex] : null);
+                        } catch (final RuntimeException e) {
+                            final String msg =
+                                    "Bad data! indexInChunk=" + indexInChunk + ", col=" + columnIndex + ", usePrev="
+                                            + usePrev + ", offset=" + offset + ", indexInChunk="
+                                            + keyChunk.get(indexInChunk);
+                            log.error().append(msg).append(", rowSet=").append(rowSet).endl();
+                            throw new IllegalStateException(msg, e);
+                        }
                     }
                 }
             }
