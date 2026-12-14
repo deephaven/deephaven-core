@@ -22,6 +22,7 @@ import io.deephaven.util.type.TypeUtils;
 import org.apache.commons.lang3.mutable.Mutable;
 import org.apache.commons.lang3.mutable.MutableObject;
 
+import java.math.BigDecimal;
 import java.util.*;
 import java.util.function.Predicate;
 
@@ -227,9 +228,9 @@ public class SeekRow {
 
     /**
      * Makes the test of whether a column value matches the seek value, by the query language's equality, under which
-     * -0.0 equals 0.0. Unlike that equality, NaN matches NaN, so that a seek can find it. The typed tests apply only to
-     * a column of the seek value's type, whose non-null values they cast without checking; values of any other column
-     * match by {@code equals}.
+     * -0.0 equals 0.0 and a {@link BigDecimal} 1.0 equals 1.00. Unlike that equality, NaN matches NaN, so that a seek
+     * can find it. The typed tests apply only to a column of the seek value's type, whose non-null values they cast
+     * without checking; values of any other column match by {@code equals}.
      */
     private static Predicate<Object> makeMatcher(final Object useSeek, final Class<?> columnType) {
         if (useSeek instanceof Double && columnType == double.class) {
@@ -245,6 +246,10 @@ public class SeekRow {
                 return value -> value != null && Float.isNaN((Float) value);
             }
             return value -> value != null && QueryLanguageFunctionUtils.eq(seekFloat, (float) (Float) value);
+        }
+        if (useSeek instanceof BigDecimal && BigDecimal.class.isAssignableFrom(columnType)) {
+            final BigDecimal seekDecimal = (BigDecimal) useSeek;
+            return value -> QueryLanguageFunctionUtils.eq(seekDecimal, (BigDecimal) value);
         }
         return value -> QueryLanguageFunctionUtils.eq(useSeek, value);
     }

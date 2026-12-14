@@ -15,10 +15,12 @@ import io.deephaven.util.SafeCloseable;
 import org.junit.Rule;
 import org.junit.Test;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 import static io.deephaven.engine.testutil.TstUtils.i;
 import static io.deephaven.engine.util.TableTools.charCol;
+import static io.deephaven.engine.util.TableTools.col;
 import static io.deephaven.engine.util.TableTools.doubleCol;
 import static io.deephaven.engine.util.TableTools.floatCol;
 import static io.deephaven.engine.util.TableTools.intCol;
@@ -430,6 +432,20 @@ public class SeekRowTest {
         assertEquals(-1, seek(ints, "num", Double.NaN, 0, false, false, false));
         assertEquals(-1, seek(ints.sort("num"), "num", 1.0, 0, false, false, false));
         assertEquals(-1, seek(ints, "num", Float.NaN, 0, false, false, true));
+    }
+
+    @Test
+    public void sortedBigDecimalMatchesScan() {
+        final Table data = newTable(col("B", new BigDecimal("1.00"), new BigDecimal("2"), new BigDecimal("1.0"),
+                new BigDecimal("1"), null, new BigDecimal("1.0")));
+        final Object[] seekValues = {new BigDecimal("1.0"), new BigDecimal("1.00"), new BigDecimal("1"),
+                new BigDecimal("2.0"), new BigDecimal("2"), new BigDecimal("3")};
+        assertSortedMatchesScan(data.sort("B"), "B", seekValues);
+        assertSortedMatchesScan(data.sortDescending("B"), "B", seekValues);
+
+        // as in the query language, a BigDecimal 1.0 equals 1.00
+        assertEquals(2, seek(data, "B", new BigDecimal("1"), 0, false, false, false));
+        assertEquals(0, seek(data, "B", new BigDecimal("1.0"), 5, false, false, false));
     }
 
     @Test
