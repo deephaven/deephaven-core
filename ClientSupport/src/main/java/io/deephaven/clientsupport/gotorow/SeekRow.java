@@ -61,15 +61,19 @@ public class SeekRow {
                     usePrev = nestedUsePrev;
 
                     if (order.isPresent() && canBinarySearch()) {
-                        final Comparable currValue = (Comparable) columnSourceGet(rowSet.get(startingRow));
+                        // past the end, the scan finds the first match forward and the last match backward,
+                        // as it would from the last row forward or from the first row backward
+                        final long start = startingRow < rowSet.size() ? startingRow
+                                : isBackward ? 0 : Math.max(0, rowSet.size() - 1);
+                        final Comparable currValue = (Comparable) columnSourceGet(rowSet.get(start));
                         int compareResult = nullSafeCompare(currValue, (Comparable) seekValue);
 
                         if (isBackward) {
                             // current row is seek value, check prev row
-                            if (compareResult == 0 && startingRow > 0) {
-                                final Comparable prevValue = (Comparable) columnSourceGet(rowSet.get(startingRow - 1));
+                            if (compareResult == 0 && start > 0) {
+                                final Comparable prevValue = (Comparable) columnSourceGet(rowSet.get(start - 1));
                                 if (nullSafeCompare(prevValue, (Comparable) seekValue) == 0) {
-                                    result.setValue(startingRow - 1);
+                                    result.setValue(start - 1);
                                     return true;
                                 }
                                 // prev row is not the seek value, loop to back and find the last value
@@ -79,22 +83,22 @@ public class SeekRow {
                                 // current row is greater than seek value and ascending
                                 // current row is less than seek value and descending
                                 // which means seek value is above the current row, find the last occurrence
-                                result.setValue(findEdgeOccurrence(rowSet, 0, startingRow, false,
+                                result.setValue(findEdgeOccurrence(rowSet, 0, start, false,
                                         order.get() == SortingOrder.Ascending));
                                 return true;
                             }
                             // seek value is below the current row
                             // loop to back and find the last value
-                            result.setValue(findEdgeOccurrence(rowSet, startingRow, rowSet.size() - 1, false,
+                            result.setValue(findEdgeOccurrence(rowSet, start, rowSet.size() - 1, false,
                                     order.get() == SortingOrder.Ascending));
                             return true;
 
                         } else {
                             // current row is seek value, check next row
-                            if (compareResult == 0 && startingRow < rowSet.size() - 1) {
-                                final Comparable nextValue = (Comparable) columnSourceGet(rowSet.get(startingRow + 1));
+                            if (compareResult == 0 && start < rowSet.size() - 1) {
+                                final Comparable nextValue = (Comparable) columnSourceGet(rowSet.get(start + 1));
                                 if (nullSafeCompare(nextValue, (Comparable) seekValue) == 0) {
-                                    result.setValue(startingRow + 1);
+                                    result.setValue(start + 1);
                                     return true;
                                 }
                                 // next row is not the seek value, loop to start and find the first value
@@ -105,13 +109,13 @@ public class SeekRow {
                                 // current row is greater than seek value and descending
                                 // which means seek value is below the current row, find the first occurrence
                                 result.setValue(
-                                        findEdgeOccurrence(rowSet, startingRow, rowSet.size() - 1, true,
+                                        findEdgeOccurrence(rowSet, start, rowSet.size() - 1, true,
                                                 order.get() == SortingOrder.Ascending));
                                 return true;
                             }
                             // seek value is above the current row
                             // loop to start and find the first value
-                            result.setValue(findEdgeOccurrence(rowSet, 0, startingRow, true,
+                            result.setValue(findEdgeOccurrence(rowSet, 0, start, true,
                                     order.get() == SortingOrder.Ascending));
                             return true;
                         }

@@ -355,7 +355,7 @@ public class SeekRowTest {
         final Table unmarked = sorted.withoutAttributes(List.of(Table.SORTED_COLUMNS_ATTRIBUTE));
         assertTrue(SortedColumnsAttribute.getOrderForColumn(unmarked, column).isEmpty());
         for (final Object seekValue : seekValues) {
-            for (long start = 0; start < sorted.size(); start++) {
+            for (long start = 0; start <= sorted.size() + 1; start++) {
                 for (final boolean insensitive : new boolean[] {false, true}) {
                     for (final boolean contains : new boolean[] {false, true}) {
                         for (final boolean isBackward : new boolean[] {false, true}) {
