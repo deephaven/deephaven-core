@@ -226,7 +226,8 @@ public class SeekRow {
                 }
             }
             // noinspection ConstantConditions
-            if (contains && value != null && ((String) value).contains((String) useSeek)) {
+            if (contains && useSeek instanceof String && value != null
+                    && ((String) value).contains((String) useSeek)) {
                 return Require.geqZero(index.find(key), "index.find(key)");
             }
             if (value == useSeek || (useSeek != null && useSeek.equals(value))) {

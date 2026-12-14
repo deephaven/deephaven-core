@@ -339,6 +339,15 @@ public class SeekRowTest {
     }
 
     @Test
+    public void containsOnNonStringColumn() {
+        final Table data = newTable(intCol("num", 3, 1, 2, 1));
+        assertEquals(1, seek(data, "num", 1, 3, false, true, false));
+        assertEquals(1, seek(data, "num", 1, 3, true, true, false));
+        assertEquals(3, seek(data, "num", 1, 1, false, true, true));
+        assertEquals(0, seek(data.sort("num"), "num", 1, 3, false, true, false));
+    }
+
+    @Test
     public void largeRowKeys() {
         final long base = 1L << 31;
         final Table data = TstUtils.testTable(
