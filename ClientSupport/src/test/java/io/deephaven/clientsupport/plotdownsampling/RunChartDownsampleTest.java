@@ -60,6 +60,24 @@ public class RunChartDownsampleTest {
         new Downsampled(source.view("X = DateTimeUtils.epochNanosToInstant(X)", "Y"), 100, null, "X", "Y").check();
     }
 
+    @Test
+    public void testModifiedRowMovesBucket() {
+        // two clusters of X values, far enough apart to land in different buckets
+        final QueryTable source = testRefreshingTable(i(0, 1, 2, 3, 4, 5, 6, 7, 8, 9).toTracking(),
+                longCol("X", 0, 1, 2, 3, 4, 1_000_000, 1_000_001, 1_000_002, 1_000_003, 1_000_004),
+                doubleCol("Y", 1, 2, 3, 4, 5, 1, 2, 3, 4, 5));
+        final Downsampled downsampled = new Downsampled(source, 100, null, "X", "Y");
+        downsampled.check();
+
+        // row 4 moves to a new bucket between the clusters
+        updateGraph().runWithinUnitTestCycle(() -> {
+            addToTable(source, i(4), longCol("X", 500_000), doubleCol("Y", 5));
+            source.notifyListeners(i(), i(), i(4));
+        });
+        downsampled.check();
+        assertTrue(downsampled.result.getRowSet().containsRange(3, 4));
+    }
+
     private static ControlledUpdateGraph updateGraph() {
         return ExecutionContext.getContext().getUpdateGraph().cast();
     }
