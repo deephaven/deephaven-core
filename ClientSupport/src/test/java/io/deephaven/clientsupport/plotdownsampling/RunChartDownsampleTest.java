@@ -69,7 +69,9 @@ import static io.deephaven.engine.util.TableTools.longCol;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -621,6 +623,96 @@ public class RunChartDownsampleTest {
             source.notifyListeners(i(), i(0, 3), i());
         });
         downsampled.check();
+    }
+
+    @Test
+    public void testYColumnTypes() {
+        final Random random = new Random(0);
+        final ColumnInfo<?, ?>[] columns = randomColumns(new LongGenerator(0, 100_000));
+        final QueryTable base = getTable(2000, random, columns);
+        // every Y type, null wherever Y is
+        final Table source = base.sort("X").view("X", "Y",
+                "B = isNull(Y) ? NULL_BYTE : (byte) (Z % 128)",
+                "S = isNull(Y) ? NULL_SHORT : (short) Z",
+                "I = isNull(Y) ? NULL_INT : Z",
+                "L = isNull(Y) ? NULL_LONG : Z * 1_000_000_000L",
+                "F = isNull(Y) ? NULL_FLOAT : (float) Y",
+                "C = isNull(Y) ? NULL_CHAR : (char) ('a' + Z % 26)",
+                "Str = isNull(Y) ? null : Integer.toString(Z)",
+                "Bool = isNull(Y) ? null : Z % 2 == 0",
+                "T = isNull(Y) ? null : DateTimeUtils.epochNanosToInstant(Z)");
+        final String[] yColumns = {"Y", "B", "S", "I", "L", "F", "C", "Str", "Bool", "T"};
+        final Downsampled auto = new Downsampled(source, 100, null, "X", yColumns);
+        final Downsampled zoomed = new Downsampled(source, 100, new long[] {30_000, 70_000}, "X", yColumns);
+        auto.check();
+        zoomed.check();
+        for (int step = 0; step < 50; ++step) {
+            updateGraph().runWithinUnitTestCycle(
+                    () -> generateShiftAwareTableUpdates(DEFAULT_PROFILE, 20, random, base, columns));
+            auto.check();
+            zoomed.check();
+        }
+    }
+
+    @Test
+    public void testSourcesThatRemoveFromTheFront() {
+        // the tail of an appending source, and a rolling source that removes its oldest rows as it appends
+        final Random random = new Random(0);
+        final int batch = 50;
+        final QueryTable appending = testRefreshingTable(RowSetFactory.flat(1000).toTracking(),
+                longCol("X", LongStream.range(0, 1000).toArray()), doubleCol("Y", random.doubles(1000).toArray()));
+        final QueryTable rolling = testRefreshingTable(RowSetFactory.flat(1000).toTracking(),
+                longCol("X", LongStream.range(0, 1000).toArray()), doubleCol("Y", random.doubles(1000).toArray()));
+        final Table tail = appending.tail(500);
+        final List<Downsampled> downsampled = List.of(
+                new Downsampled(tail, 100, null, "X", "Y"),
+                new Downsampled(tail, 100, new long[] {1500, 2000}, "X", "Y"),
+                new Downsampled(rolling, 100, null, "X", "Y"),
+                new Downsampled(rolling, 100, new long[] {1500, 2000}, "X", "Y"));
+        downsampled.forEach(Downsampled::check);
+        for (int step = 0; step < 40; ++step) {
+            final long first = 1000L + (long) step * batch;
+            updateGraph().runWithinUnitTestCycle(() -> {
+                final RowSet added = RowSetFactory.fromRange(first, first + batch - 1);
+                final long[] x = LongStream.range(first, first + batch).toArray();
+                addToTable(appending, added, longCol("X", x), doubleCol("Y", random.doubles(batch).toArray()));
+                appending.notifyListeners(added, i(), i());
+
+                final RowSet removed = RowSetFactory.fromRange(first - 1000, first - 1000 + batch - 1);
+                removeRows(rolling, removed);
+                final RowSet rollingAdded = added.copy();
+                addToTable(rolling, rollingAdded, longCol("X", x), doubleCol("Y", random.doubles(batch).toArray()));
+                rolling.notifyListeners(rollingAdded, removed, i());
+            });
+            downsampled.forEach(Downsampled::check);
+        }
+    }
+
+    @Test
+    public void testMemoizedResults() {
+        final boolean oldMemoize = QueryTable.setMemoizeResults(true);
+        try {
+            final QueryTable source = testRefreshingTable(i(0, 1, 2, 3).toTracking(),
+                    longCol("X", 0, 1, 2, 3), doubleCol("Y", 1, 2, 3, 4), intCol("Z", 4, 3, 2, 1));
+            final Table result = new RunChartDownsample(100, null, "X", new String[] {"Y"}).apply(source);
+            final Table zoomed = new RunChartDownsample(100, new long[] {1, 2}, "X", new String[] {"Y"}).apply(source);
+            assertNotSame(result, zoomed);
+
+            // equal requests share a result, including pixel counts that round up to the same number of bins
+            assertSame(result, new RunChartDownsample(100, null, "X", new String[] {"Y"}).apply(source));
+            assertSame(result, new RunChartDownsample(400, null, "X", new String[] {"Y"}).apply(source));
+            assertSame(zoomed,
+                    new RunChartDownsample(100, new long[] {1, 2}, "X", new String[] {"Y"}).apply(source));
+
+            // any other difference does not
+            assertNotSame(result, new RunChartDownsample(600, null, "X", new String[] {"Y"}).apply(source));
+            assertNotSame(result, new RunChartDownsample(100, null, "X", new String[] {"Y", "Z"}).apply(source));
+            assertNotSame(result, new RunChartDownsample(100, null, "X", new String[] {"Z"}).apply(source));
+            assertNotSame(zoomed,
+                    new RunChartDownsample(100, new long[] {1, 3}, "X", new String[] {"Y"}).apply(source));
+        } finally {
+            QueryTable.setMemoizeResults(oldMemoize);
+        }
     }
 
     @Test
