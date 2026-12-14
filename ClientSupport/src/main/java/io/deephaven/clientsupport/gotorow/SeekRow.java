@@ -12,14 +12,18 @@ import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.impl.NotificationStepSource;
 import io.deephaven.engine.table.impl.SortedColumnsAttribute;
 import io.deephaven.engine.table.impl.SortingOrder;
+import io.deephaven.engine.table.impl.lang.QueryLanguageFunctionUtils;
 import io.deephaven.engine.table.impl.remote.ConstructSnapshot;
 import io.deephaven.internal.log.LoggerFactory;
 import io.deephaven.io.logger.Logger;
+import io.deephaven.util.compare.DoubleComparisons;
+import io.deephaven.util.compare.FloatComparisons;
 import io.deephaven.util.type.TypeUtils;
 import org.apache.commons.lang3.mutable.Mutable;
 import org.apache.commons.lang3.mutable.MutableObject;
 
 import java.util.*;
+import java.util.function.Predicate;
 
 public class SeekRow {
     private final long startingRow;
@@ -206,8 +210,39 @@ public class SeekRow {
         if (c2 == null) {
             return 1;
         }
+        // sort() orders -0.0 and 0.0 as equal
+        if (c1 instanceof Double && c2 instanceof Double) {
+            return DoubleComparisons.compare((Double) c1, (Double) c2);
+        }
+        if (c1 instanceof Float && c2 instanceof Float) {
+            return FloatComparisons.compare((Float) c1, (Float) c2);
+        }
         // noinspection unchecked
         return c1.compareTo(c2);
+    }
+
+    /**
+     * Makes the test of whether a column value matches the seek value, by the query language's equality, under which
+     * -0.0 equals 0.0. Unlike that equality, NaN matches NaN, so that a seek can find it. The typed tests apply only to
+     * a column of the seek value's type, whose non-null values they cast without checking; values of any other column
+     * match by {@code equals}.
+     */
+    private static Predicate<Object> makeMatcher(final Object useSeek, final Class<?> columnType) {
+        if (useSeek instanceof Double && columnType == double.class) {
+            final double seekDouble = (Double) useSeek;
+            if (Double.isNaN(seekDouble)) {
+                return value -> value != null && Double.isNaN((Double) value);
+            }
+            return value -> value != null && QueryLanguageFunctionUtils.eq(seekDouble, (double) (Double) value);
+        }
+        if (useSeek instanceof Float && columnType == float.class) {
+            final float seekFloat = (Float) useSeek;
+            if (Float.isNaN(seekFloat)) {
+                return value -> value != null && Float.isNaN((Float) value);
+            }
+            return value -> value != null && QueryLanguageFunctionUtils.eq(seekFloat, (float) (Float) value);
+        }
+        return value -> QueryLanguageFunctionUtils.eq(useSeek, value);
     }
 
     private Object columnSourceGet(long rowKey) {
@@ -226,6 +261,7 @@ public class SeekRow {
 
         final Object useSeek =
                 (seekValue instanceof String && insensitive) ? ((String) seekValue).toLowerCase() : seekValue;
+        final Predicate<Object> matcher = makeMatcher(useSeek, columnSource.getType());
 
         for (; it.hasNext();) {
             long key = it.nextLong();
@@ -241,7 +277,7 @@ public class SeekRow {
                     && ((String) value).contains((String) useSeek)) {
                 return Require.geqZero(index.find(key), "index.find(key)");
             }
-            if (value == useSeek || (useSeek != null && useSeek.equals(value))) {
+            if (matcher.test(value)) {
                 return Require.geqZero(index.find(key), "index.find(key)");
             }
         }

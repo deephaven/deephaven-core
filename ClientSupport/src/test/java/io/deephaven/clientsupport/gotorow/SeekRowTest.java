@@ -19,9 +19,13 @@ import java.util.List;
 
 import static io.deephaven.engine.testutil.TstUtils.i;
 import static io.deephaven.engine.util.TableTools.charCol;
+import static io.deephaven.engine.util.TableTools.doubleCol;
+import static io.deephaven.engine.util.TableTools.floatCol;
 import static io.deephaven.engine.util.TableTools.intCol;
 import static io.deephaven.engine.util.TableTools.newTable;
 import static io.deephaven.engine.util.TableTools.stringCol;
+import static io.deephaven.util.QueryConstants.NULL_DOUBLE;
+import static io.deephaven.util.QueryConstants.NULL_FLOAT;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
@@ -399,6 +403,33 @@ public class SeekRowTest {
         assertSortedMatchesScan(data.sort("C"), "C", seekValues);
         assertSortedMatchesScan(data.sortDescending("C"), "C", seekValues);
         assertEquals(2, seek(data.sort("C"), "C", "b", 0, false, false, false));
+    }
+
+    @Test
+    public void sortedSignedZeroMatchesScan() {
+        final Table data = newTable(doubleCol("D", 0.0, -0.0, 1.0, -0.0, Double.NaN, 0.0, NULL_DOUBLE, -1.0, 0.0,
+                Double.NaN, NULL_DOUBLE));
+        final Object[] seekValues = {0.0, -0.0, 1.0, -1.0, Double.NaN, 2.0, null};
+        assertSortedMatchesScan(data.sort("D"), "D", seekValues);
+        assertSortedMatchesScan(data.sortDescending("D"), "D", seekValues);
+
+        final Table floats = newTable(floatCol("F", 0.0f, -0.0f, 1.0f, -0.0f, Float.NaN, 0.0f, NULL_FLOAT));
+        final Object[] floatSeekValues = {0.0f, -0.0f, 1.0f, Float.NaN, 2.0f, null};
+        assertSortedMatchesScan(floats.sort("F"), "F", floatSeekValues);
+        assertSortedMatchesScan(floats.sortDescending("F"), "F", floatSeekValues);
+
+        // as in the query language, -0.0 equals 0.0; a seek for NaN finds NaN
+        final Table unsorted = newTable(doubleCol("D", 1.0, -0.0, 0.0, Double.NaN));
+        assertEquals(1, seek(unsorted, "D", 0.0, 0, false, false, false));
+        assertEquals(2, seek(unsorted, "D", -0.0, 1, false, false, false));
+        assertEquals(3, seek(unsorted, "D", Double.NaN, 0, false, false, false));
+        assertEquals(3, seek(unsorted.sort("D"), "D", Double.NaN, 0, false, false, false));
+
+        // a floating point seek value matches nothing in a column of another type
+        final Table ints = newTable(intCol("num", 1, 2));
+        assertEquals(-1, seek(ints, "num", Double.NaN, 0, false, false, false));
+        assertEquals(-1, seek(ints.sort("num"), "num", 1.0, 0, false, false, false));
+        assertEquals(-1, seek(ints, "num", Float.NaN, 0, false, false, true));
     }
 
     @Test
