@@ -473,6 +473,31 @@ public class RunChartDownsampleTest {
         assertTrue(downsampled.result.getRowSet().containsRange(2, 2));
     }
 
+    @Test
+    public void testFirstBinAfterAnotherBin() {
+        // rows 0-2 are in a bin before bin 0, rows 3-5 are in bin 0
+        final QueryTable source = testRefreshingTable(i(0, 1, 2, 3, 4, 5, 6).toTracking(),
+                longCol("X", -1000, -999, -998, 0, 1, 2, 1_000_000),
+                doubleCol("Y", 1, 2, 3, 1, 2, 3, 1));
+        final Downsampled downsampled = new Downsampled(source, 100, null, "X", "Y");
+        downsampled.check();
+
+        // a modified chunk with a bin-0 row after a row from another bin
+        updateGraph().runWithinUnitTestCycle(() -> {
+            addToTable(source, i(1, 4), longCol("X", -999, 1), doubleCol("Y", 2, 100));
+            source.notifyListeners(i(), i(), i(1, 4));
+        });
+        downsampled.check();
+        assertTrue(downsampled.result.getRowSet().containsRange(4, 4));
+
+        // a removed chunk with a bin-0 row after a row from another bin
+        updateGraph().runWithinUnitTestCycle(() -> {
+            removeRows(source, i(0, 3));
+            source.notifyListeners(i(), i(0, 3), i());
+        });
+        downsampled.check();
+    }
+
     /**
      * The columns of a random source: a long X column from {@code xGenerator}, a double Y column with some nulls, and
      * an int Z column.

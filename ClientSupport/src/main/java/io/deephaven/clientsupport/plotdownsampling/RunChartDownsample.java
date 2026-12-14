@@ -633,13 +633,14 @@ public class RunChartDownsample implements Function<Table, Table> {
                 final LongChunk<Values> dateChunk = context.getXValues(next, true);
                 final LongChunk<OrderedRowKeys> keyChunk = next.asRowKeyChunk();
 
-                final long lastBin = 0;
+                long lastBin = 0;
                 BucketState bucket = null;
                 for (int i = 0; i < dateChunk.size(); i++) {
                     final long bin = Numeric.lowerBin(dateChunk.get(i), nanosPerPx);
 
                     if (lastBin != bin || bucket == null) {
                         bucket = getBucket(bin);
+                        lastBin = bin;
                     }
                     bucket.remove(keyChunk.get(i));
                 }
@@ -675,7 +676,7 @@ public class RunChartDownsample implements Function<Table, Table> {
                 final LongChunk<OrderedRowKeys> keyChunk = next.asRowKeyChunk();
                 final Chunk<? extends Values>[] valueChunks = context.getYValues(yColIndexes, next, false);
 
-                final long lastBin = 0;
+                long lastBin = 0;
                 BucketState bucket = null;
                 for (int indexInChunk = 0; indexInChunk < oldDateChunk.size(); indexInChunk++) {
                     final long bin = Numeric.lowerBin(oldDateChunk.get(indexInChunk), nanosPerPx);
@@ -683,6 +684,7 @@ public class RunChartDownsample implements Function<Table, Table> {
 
                     if (lastBin != bin || bucket == null) {
                         bucket = getBucket(bin);
+                        lastBin = bin;
                     }
                     final long rowIndex = keyChunk.get(indexInChunk);
                     if (bin != newBin) {
