@@ -21,9 +21,10 @@ file.
 - `examples/pending-object.ts`: what `getObject` returns, a `PendingTable<Table> | Promise<any>` union, and how to
   await, narrow and chain on it. Type-checked only.
 
-To type-check the examples locally against the definitions generated from the current sources:
+To type-check the examples locally against the definitions generated from the current sources, from the repository
+root:
 
 ```
 ./gradlew :web-client-api:typescriptDefinitions
-npx -p typescript@5.9.3 tsc -p examples/tsconfig.json
+npx -p typescript@5.9.3 tsc -p web/client-api/types/examples/tsconfig.json
 ```
