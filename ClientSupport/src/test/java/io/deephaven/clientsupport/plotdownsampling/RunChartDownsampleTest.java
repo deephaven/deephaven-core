@@ -8,7 +8,12 @@ import io.deephaven.chunk.WritableDoubleChunk;
 import io.deephaven.chunk.attributes.Values;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.rowset.RowSet;
+import io.deephaven.engine.rowset.RowSetBuilderRandom;
+import io.deephaven.engine.rowset.RowSetFactory;
 import java.util.Random;
+import java.util.stream.LongStream;
+import static io.deephaven.engine.testutil.TstUtils.removeRows;
+import static io.deephaven.engine.util.TableTools.intCol;
 import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableUpdate;
@@ -149,6 +154,52 @@ public class RunChartDownsampleTest {
             });
             downsampled.forEach(Downsampled::check);
         }
+    }
+
+    @Test
+    public void testZoomedShiftingSource() {
+        final Random random = new Random(0);
+        final ColumnInfo<?, ?>[] columns = randomColumns(new LongGenerator(0, 100_000));
+        final QueryTable base = getTable(2000, random, columns);
+        final Downsampled downsampled =
+                new Downsampled(base.sort("X"), 100, new long[] {30_000, 70_000}, "X", "Y", "Z");
+        downsampled.check();
+        for (int step = 0; step < 100; ++step) {
+            updateGraph().runWithinUnitTestCycle(
+                    () -> generateShiftAwareTableUpdates(DEFAULT_PROFILE, 20, random, base, columns));
+            downsampled.check();
+        }
+
+        // empty the head and tail, adding a row inside the zoom range
+        updateGraph().runWithinUnitTestCycle(() -> {
+            final RowSet inside = RowSetFactory.fromKeys(base.getRowSet().lastRowKey() + 1);
+            final ColumnSource<?> xSource = base.getColumnSource("X");
+            final RowSetBuilderRandom outsideBuilder = RowSetFactory.builderRandom();
+            base.getRowSet().forAllRowKeys(rowKey -> {
+                final long x = xSource.getLong(rowKey);
+                if (x < 30_000 || x > 70_000) {
+                    outsideBuilder.addKey(rowKey);
+                }
+            });
+            final RowSet outside = outsideBuilder.build();
+            removeRows(base, outside);
+            addToTable(base, inside, longCol("X", 50_000), doubleCol("Y", 0.5), intCol("Z", 1));
+            base.notifyListeners(inside, outside, i());
+        });
+        downsampled.check();
+        assertTrue(downsampled.result.getRowSet().isNonempty());
+
+        // and refill them
+        updateGraph().runWithinUnitTestCycle(() -> {
+            final long first = base.getRowSet().lastRowKey() + 1;
+            final RowSet added = RowSetFactory.fromRange(first, first + 19);
+            addToTable(base, added,
+                    longCol("X", LongStream.range(0, 20).map(ii -> ii < 10 ? ii * 1000 : 90_000 + ii * 100).toArray()),
+                    columns[1].generateUpdateColumnHolder(added, random),
+                    columns[2].generateUpdateColumnHolder(added, random));
+            base.notifyListeners(added, i(), i());
+        });
+        downsampled.check();
     }
 
     /**

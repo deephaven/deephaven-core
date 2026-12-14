@@ -580,8 +580,15 @@ public class RunChartDownsample implements Function<Table, Table> {
         }
 
         private void handleShifts(final RowSetShiftData shiftData) {
+            if (shiftData.empty()) {
+                return;
+            }
             for (final BucketState bucketState : states.values()) {
                 bucketState.shift(shiftData);
+            }
+            if (rangeMode == RangeMode.ZOOM) {
+                head.shift(shiftData);
+                tail.shift(shiftData);
             }
         }
 
@@ -595,6 +602,16 @@ public class RunChartDownsample implements Function<Table, Table> {
                     releasePosition(bucket.getOffset());
                 } else {
                     bucket.rescanIfNeeded(context);
+                }
+            }
+            if (rangeMode == RangeMode.ZOOM) {
+                // the head and tail buckets are kept even when empty
+                for (final BucketState bucket : new BucketState[] {head, tail}) {
+                    if (bucket.getRowSet().isEmpty()) {
+                        bucket.resetValues();
+                    } else {
+                        bucket.rescanIfNeeded(context);
+                    }
                 }
             }
         }

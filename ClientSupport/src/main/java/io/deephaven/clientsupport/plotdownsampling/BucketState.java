@@ -52,14 +52,23 @@ public class BucketState {
         this.values = valueTrackers;
         this.trackNulls = trackNulls;
         // the slot may have belonged to a bucket that has since been released
-        for (final ValueTracker tracker : valueTrackers) {
-            tracker.reset(offset);
-        }
+        resetValues();
         if (trackNulls) {
             this.nulls = IntStream.range(0, valueTrackers.length).mapToObj(ignore -> RowSetFactory.empty())
                     .toArray(WritableRowSet[]::new);
         } else {
             this.nulls = null;
+        }
+    }
+
+    /**
+     * Forgets the minimum and maximum of every column, as for a bucket with no rows. Must only be called while the
+     * bucket is empty.
+     */
+    public void resetValues() {
+        Assert.assertion(rowSet.isEmpty(), "rowSet.isEmpty()");
+        for (final ValueTracker tracker : values) {
+            tracker.reset(offset);
         }
     }
 
@@ -201,6 +210,16 @@ public class BucketState {
                             indexInChunk, trackNulls ? nulls[columnIndex] : null);
                 }
             }
+        }
+
+        // the scan found the minimum and maximum of each column, or that it holds only nulls
+        for (final int columnIndex : cols) {
+            values[columnIndex].maxValueValid(offset, true);
+            values[columnIndex].minValueValid(offset, true);
+        }
+        if (cachedRowSet != null) {
+            cachedRowSet.close();
+            cachedRowSet = null;
         }
     }
 
