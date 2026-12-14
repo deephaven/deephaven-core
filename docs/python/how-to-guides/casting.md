@@ -88,14 +88,14 @@ How you cast a value from Python depends on where it comes from: a [Python varia
 
 ### Python variables
 
-Python `int` and `float` [variables](./python-variables.md) reach the [query string](./query-string-overview.md) as boxed Java objects, such as `java.lang.Byte` or `java.lang.Double`. The **Boxed to primitive** rule under [Type casts](#type-casts) decides which casts work on them.
+Python `int` and `float` [variables](./python-variables.md) reach the [query string](./query-string-overview.md) as Java [primitive types](./data-types.md#primitive-types), such as `byte` or `double`. The **Between primitives** rule under [Type casts](#type-casts) decides how casts on them widen or narrow the value.
 
 NumPy integer scalars, such as `numpy.int64`, arrive as [PyObjects](./pyobjects.md) instead. A numeric cast on one converts the value through Python, as the **From a PyObject** rule under [Type casts](#type-casts) describes.
 
-The following query creates two columns from a [Python variable](./python-variables.md). A Python `int` becomes the smallest Java integer type that holds its value, so `a = 1` arrives as a `java.lang.Byte`:
+The following query creates two columns from a [Python variable](./python-variables.md). A Python `int` becomes the smallest Java integer type that holds its value, so `a = 1` arrives as a `byte`:
 
 - `ByteA` uses the variable directly, so it is a `byte` column.
-- `IntA` casts the variable to a [Java primitive](./data-types.md#primitive-types) `int`. The cast works because `int` is wider than `byte`.
+- `IntA` casts the variable to a [Java primitive](./data-types.md#primitive-types) `int`, which widens the `byte`.
 
 ```python order=source,source_meta
 from deephaven import empty_table
@@ -111,36 +111,14 @@ source = empty_table(1).update(
 source_meta = source.meta_table
 ```
 
-A cast fails when the target primitive is narrower than the boxed type. For example, a Python `float` becomes a [`java.lang.Double`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Double.html), which can't be cast directly to `float`. The following query fails with an error:
-
-```python should-fail
-from deephaven import empty_table
-
-a = 3.14
-
-source = empty_table(1).update(
-    [
-        "DoubleA = a",
-        "FloatA = (float)a",
-    ]
-)
-source_meta = source.meta_table
-```
-
-The error message reads:
-
-```text
-Value: table update operation failed. : Incompatible types; java.lang.Double cannot be converted to float
-```
-
-To get a `float` column, unbox the value to `double` first, then narrow it: `(float)(double)a`. The following query works:
+A narrowing cast works the same way. A Python `float` arrives as a `double`, so `(float)a` narrows it to a `float` column:
 
 ```python order=source,source_meta
 from deephaven import empty_table
 
 a = 3.14
 
-source = empty_table(1).update(["DoubleA = a", "FloatA = (float)(double)a"])
+source = empty_table(1).update(["DoubleA = a", "FloatA = (float)a"])
 source_meta = source.meta_table
 ```
 
