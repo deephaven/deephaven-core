@@ -36,7 +36,7 @@ The source table columns to convert. If not specified, all columns are converted
 Which `dtype_backend` to use. The default is "numpy_nullable".
 
 - `"numpy_nullable"` uses pandas nullable data types.
-- `None` builds each column from a NumPy array. Unless `conv_null` is `False`, numeric, `char`, and Boolean columns still get pandas nullable dtypes.
+- `None` builds each column from a NumPy array. Unless `conv_null` is `False`, numeric, `char`, Boolean, and String columns still get pandas nullable dtypes.
 - `"pyarrow"` uses PyArrow data types as the backend.
 
 Both "numpy_nullable" and "pyarrow" automatically convert Deephaven nulls to pandas NA and enable pandas extension types. Extension types are needed to support types beyond NumPy's type system. Extension types support operations such as properly mapping Java Strings to Python strings.
