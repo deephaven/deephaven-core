@@ -111,7 +111,8 @@ public class BoxedBooleanArrayExpansionKernel implements ArrayExpansionKernel<Bo
         final WritableObjectChunk<Boolean[], A> result = BaseChunkReader.castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, itemsInBatch),
+                itemsInBatch,
+                totalRows,
                 WritableObjectChunk::makeWritableChunk,
                 WritableChunk::asWritableObjectChunk);
 

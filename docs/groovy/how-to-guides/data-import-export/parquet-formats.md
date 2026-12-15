@@ -87,10 +87,9 @@ The following example reads a `UINT_64` column as a `long`, rejecting any value 
 ```groovy skip-test
 import io.deephaven.parquet.table.ParquetInstructions
 import io.deephaven.parquet.table.ParquetTools
-import io.deephaven.parquet.table.ParquetInstructions.UnsignedLongTarget
 
 instructionsInstance = ParquetInstructions.builder()
-    .setUnsignedLongTarget("UInt64Column", UnsignedLongTarget.LONG)
+    .setUnsignedLongTarget("UInt64Column", ParquetInstructions.UnsignedLongTarget.LONG)
     .build()
 
 result = ParquetTools.readTable("/data/unsigned.parquet", instructionsInstance)

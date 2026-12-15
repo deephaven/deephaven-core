@@ -14,6 +14,7 @@ import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.table.MultiJoinFactory;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.impl.util.ColumnHolder;
+import io.deephaven.engine.testutil.TstUtils;
 import io.deephaven.engine.testutil.junit4.EngineCleanup;
 import io.deephaven.engine.util.TableTools;
 import io.deephaven.test.types.OutOfBandTest;
@@ -25,7 +26,9 @@ import org.junit.Test;
 import org.junit.experimental.categories.Category;
 
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import static io.deephaven.engine.testutil.TstUtils.assertTableEquals;
 import static io.deephaven.engine.util.TableTools.doubleCol;
@@ -524,6 +527,61 @@ public class QueryTableFloatingPointZeroTest {
                     Aggregation.AggSortedLast("X", "YLast=Y")));
             assertTableEquals(expected, actual);
         }
+    }
+
+    @Test
+    public void testFloatSortedFirstLastManyColumnsAggResults() {
+        checkSortedFirstLastManyColumns(floatCol("X", -0.0f, 0.0f));
+    }
+
+    @Test
+    public void testDoubleSortedFirstLastManyColumnsAggResults() {
+        checkSortedFirstLastManyColumns(doubleCol("X", -0.0, 0.0));
+    }
+
+    /**
+     * With any number of sort columns, the two zeros of the first sort column tie, so the last sort column D decides:
+     * the row with D = 0 (Y = 1) is first and the row with D = 1 (Y = 0) is last, as in a sort by the same columns.
+     */
+    private static void checkSortedFirstLastManyColumns(final ColumnHolder<?> signedZeros) {
+        final Table expected = newTable(intCol("YFirst", 1), intCol("YLast", 0));
+        for (int numSortColumns = 2; numSortColumns <= 5; ++numSortColumns) {
+            final ColumnHolder<?>[] columns = new ColumnHolder[numSortColumns + 1];
+            final String[] sortColumns = new String[numSortColumns];
+            columns[0] = signedZeros;
+            sortColumns[0] = "X";
+            for (int ci = 1; ci < numSortColumns - 1; ++ci) {
+                sortColumns[ci] = "C" + ci;
+                columns[ci] = intCol(sortColumns[ci], 7, 7);
+            }
+            sortColumns[numSortColumns - 1] = "D";
+            columns[numSortColumns - 1] = intCol("D", 1, 0);
+            columns[numSortColumns] = intCol("Y", 0, 1);
+            final List<Aggregation> aggregations = List.of(
+                    Aggregation.AggSortedFirst(Arrays.asList(sortColumns), "YFirst=Y"),
+                    Aggregation.AggSortedLast(Arrays.asList(sortColumns), "YLast=Y"));
+
+            final Table staticSource = newTable(columns);
+            // the expected rows are those the sort puts first and last
+            assertTableEquals(expected.view("YFirst"), staticSource.sort(sortColumns).head(1).view("YFirst=Y"));
+            final Table refreshing = TstUtils.testRefreshingTable(columns);
+            final Map<String, Table> sources = new LinkedHashMap<>();
+            sources.put("static", staticSource);
+            sources.put("refreshing", refreshing);
+            sources.put("add only", refreshing.withAttributes(Map.of(Table.ADD_ONLY_TABLE_ATTRIBUTE, true)));
+            sources.put("blink", refreshing.withAttributes(Map.of(Table.BLINK_TABLE_ATTRIBUTE, true)));
+            for (final Map.Entry<String, Table> source : sources.entrySet()) {
+                assertTableEquals(source.getKey() + ", " + numSortColumns + " sort columns", expected,
+                        source.getValue().aggBy(aggregations));
+            }
+        }
+
+        // a rollup's root re-aggregates its children by their sort columns and their source row keys, one more column
+        final Table grouped = newTable(intCol("K", 0, 1), signedZeros, intCol("C1", 7, 7), intCol("D", 1, 0),
+                intCol("Y", 0, 1));
+        final Table root = grouped.rollup(List.of(
+                Aggregation.AggSortedFirst(List.of("X", "C1", "D"), "X", "C1", "D", "YFirst=Y")), "K").getRoot();
+        assertTableEquals(expected.view("YFirst"), root.view("YFirst"));
     }
 
     @Test

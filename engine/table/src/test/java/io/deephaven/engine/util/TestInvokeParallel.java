@@ -278,6 +278,26 @@ public class TestInvokeParallel {
         }
     }
 
+    /** An invocation of no tasks returns at once, without making a task context or submitting a job. */
+    @Test
+    public void testNoTasksMakesNoContextAndSubmitsNoJob() {
+        final AtomicInteger submissions = new AtomicInteger();
+        final AtomicInteger contexts = new AtomicInteger();
+        final ExecutorJobScheduler scheduler = new ExecutorJobScheduler(runnable -> {
+            submissions.incrementAndGet();
+            runnable.run();
+        }, 4);
+        invoke(scheduler, () -> {
+            contexts.incrementAndGet();
+            return JobScheduler.DEFAULT_CONTEXT_FACTORY.get();
+        }, 0, (context, idx, nec) -> {
+            throw new IllegalStateException("no task should run");
+        });
+
+        assertThat(submissions.get()).isZero();
+        assertThat(contexts.get()).isZero();
+    }
+
     /** Every task must have finished by the time the invocation returns. */
     @Test
     public void testReturnsOnlyAfterEveryTaskHasRun() {

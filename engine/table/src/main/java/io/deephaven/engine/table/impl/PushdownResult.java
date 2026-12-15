@@ -47,6 +47,16 @@ public final class PushdownResult implements SafeCloseable {
             Configuration.getInstance().getLongWithDefault("PredicatePushdown.tableKeyLookupCost", 6_000L);
 
     /**
+     * Finds the matching rows of a filter with row set operations, without reading values: by computing the row keys of
+     * a match or range on a time table's timestamp column from the start time and period, or by intersecting the
+     * selection with the row set behind a {@code wouldMatch} column.
+     * <p>
+     * Complexity/access: O(values + selection ranges) / In-Memory Data, resolves "yes", "no"
+     */
+    public static final long TABLE_ROW_SET_COST =
+            Configuration.getInstance().getLongWithDefault("PredicatePushdown.tableRowSetCost", 6_000L);
+
+    /**
      * Binary searches sorted data at the Table-level.
      * <p>
      * Complexity/access: O(log(rows)) / In-Memory or Storage Data, resolves "yes", "no"

@@ -9,13 +9,13 @@ If locking is not explicitly specified, this method will automatically lock to e
 ## Syntax
 
 ```python syntax
-iter_chunk_tuple(cols: Optional[Union[str, Sequence[str]]] = None, tuple_name: str = "Deephaven", chunk_size: int = 2048) -> Generator[Tuple[np.ndarray, ...], None, None]
+iter_chunk_tuple(cols: str | Sequence[str] | None = None, tuple_name: str = "Deephaven", chunk_size: int = 2048) -> Generator[tuple[np.ndarray, ...], None, None]
 ```
 
 ## Parameters
 
 <ParamTable>
-<Param name="cols" type="Union[str, Sequence[Str]]" Optional>
+<Param name="cols" type="str | Sequence[Str] | None" Optional>
 
 The columns to read. If not given, all columns are read. The default is `None`, which reads all columns.
 
@@ -35,6 +35,8 @@ The number of rows to read at a time. The default is 2048.
 ## Returns
 
 A generator that yields a named tuple for each row in the table.
+
+The generator raises an error when it reads a [null](../../query-language/types/nulls.md) in a `Boolean` or `String` column, because NumPy `bool` and `str` arrays have no null value. Filter out the nulls with [`where`](../../table-operations/filter/where.md) first, or use [`iter_tuple`](./iter-tuple.md), which returns `None` for a null.
 
 ## Examples
 
@@ -68,7 +70,7 @@ for chunk in source.iter_chunk_tuple(cols=["X", "Z"]):
     print(f"Column Z: {z}")
 ```
 
-The following example iterates over two of three columns a table, unpacking the rows in the for loop itself. Because the column are specified in the function call, it is tolerant of schema ordering changes.
+The following example iterates over two of three columns in a table and unpacks each chunk's column arrays in the for loop itself. Because the columns are specified in the function call, the code is tolerant of schema ordering changes.
 
 ```python
 from deephaven import empty_table

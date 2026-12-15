@@ -209,4 +209,44 @@ final class RunContainerRangeIterator implements SearchRangeIterator {
         assert (start != -1);
         return true;
     }
+
+    @Override
+    public boolean gallopSearch(final ContainerUtil.TargetComparator comp) {
+        if (comp.directionFrom(start) < 0) {
+            return false;
+        }
+        int low = pos;
+        int lowStart = start;
+        // Runs at or after high start at a value comparing below the target; nbrruns itself is never probed.
+        int high = parent.nbrruns;
+        int step = 1;
+        while (step < high - low) {
+            final int probe = low + step;
+            final int probeStart = runStart(probe);
+            if (comp.directionFrom(probeStart) < 0) {
+                high = probe;
+                break;
+            }
+            low = probe;
+            lowStart = probeStart;
+            step *= 2;
+        }
+        while (high - low > 1) {
+            final int mid = (low + high) >>> 1;
+            final int midStart = runStart(mid);
+            if (comp.directionFrom(midStart) < 0) {
+                high = mid;
+            } else {
+                low = mid;
+                lowStart = midStart;
+            }
+        }
+        final boolean sameRun = low == pos;
+        pos = low;
+        end = runLast(pos) + 1;
+        start = sameRun
+                ? ContainerUtil.gallopRangeSearch(lowStart, end, comp)
+                : ContainerUtil.rangeSearch(lowStart, end, comp);
+        return true;
+    }
 }

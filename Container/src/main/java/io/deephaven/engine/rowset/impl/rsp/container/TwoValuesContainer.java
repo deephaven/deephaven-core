@@ -537,6 +537,12 @@ public final class TwoValuesContainer extends ImmutableContainer {
         }
 
         @Override
+        public boolean gallopSearch(final ContainerUtil.TargetComparator comp) {
+            // At most two values: nothing to gallop over.
+            return search(comp);
+        }
+
+        @Override
         public int start() {
             return (pos == 0) ? v1AsInt() : v2AsInt();
         }

@@ -50,7 +50,8 @@ public abstract class UnboundResolver implements ResolverProvider {
     public abstract Map<String, ColumnInstructions> columnInstructions();
 
     /**
-     * The schema to use for inference. By default, is {@link SchemaProvider#fromCurrent()}.
+     * The schema to use for mapping the definition's columns to Iceberg fields. By default, is
+     * {@link SchemaProvider#fromCurrent()}.
      */
     @Value.Default
     public SchemaProvider schema() {

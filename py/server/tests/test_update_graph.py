@@ -3,6 +3,7 @@
 #
 
 import unittest
+from unittest import mock
 
 from deephaven import DHError, merge, time_table
 from deephaven import update_graph as ug
@@ -244,6 +245,26 @@ class UpdateGraphTestCase(BaseTestCase):
         ug.auto_locking = True
         joined_pt_proxy = proxy.natural_join(proxy2, on="X")
         del joined_pt_proxy
+
+    def test_no_auto_locking_snapshot(self) -> None:
+        # Java reads the data with a consistent snapshot, so snapshot needs no lock on a refreshing table.
+        with ug.shared_lock(self.test_update_graph):
+            test_table = time_table("PT00:00:00.001").update(["X=i", "Y=i%13"])
+        self.assertTrue(test_table.is_refreshing)
+
+        # With auto_locking off (see setUp) and no lock held, the call must still succeed. The old code passed this
+        # too, because auto_locking off skips the lock. The spy below checks the change.
+        snapshot_table = test_table.snapshot()
+        self.assertFalse(snapshot_table.is_refreshing)
+
+        # With auto_locking on, the call must not take the lock.
+        ug.auto_locking = True
+        with mock.patch.object(
+            ug, "shared_lock", wraps=ug.shared_lock
+        ) as shared_lock_spy:
+            snapshot_table = test_table.snapshot()
+        shared_lock_spy.assert_not_called()
+        self.assertFalse(snapshot_table.is_refreshing)
 
 
 if __name__ == "__main__":

@@ -27,7 +27,7 @@ result = source.snapshotWhen(trigger)
 
 ![The ticking `source`, `trigger`, and `result` tables above](../../assets/how-to/snapshot-when-basic.gif)
 
-The `trigger` time table adds its first row right away, so the first snapshot appears almost immediately. After that, `result` and its downstream tables change once every 5 seconds instead of every second. This design pattern is useful for reducing the amount of data that must be processed.
+The `trigger` time table adds its first row right away, so the first snapshot appears almost immediately. After that, `result` and its downstream tables change once every 5 seconds instead of every second.
 
 Each snapshot replaces the entire result, so every update sends all rows of `source` downstream. To pass along only the rows that changed since the previous snapshot, pass the [`INCREMENTAL`](/core/javadoc/io/deephaven/api/snapshot/SnapshotWhenOptions.Flag.html#INCREMENTAL) flag. The flag needs `import io.deephaven.api.snapshot.SnapshotWhenOptions` at the top of your script:
 
@@ -67,16 +67,15 @@ The last three forms differ in how they take the flags and stamp columns:
 - [`snapshotWhen(trigger, features, stampColumns...)`](../../reference/table-operations/snapshot/snapshot-when.md): a collection of flags, such as `[SnapshotWhenOptions.Flag.INCREMENTAL]`, followed by the stamp columns.
 - [`snapshotWhen(trigger, options)`](../../reference/table-operations/snapshot/snapshot-when.md): a [`SnapshotWhenOptions`](../../reference/table-operations/snapshot/snapshot-when.md#snapshotwhenoptions) object that holds both the flags and the stamp columns. Create it with [`SnapshotWhenOptions.of`](../../reference/table-operations/snapshot/snapshot-when.md#snapshotwhenoptions).
 
-The following calls use the `source` and renamed `trigger` tables from the example above. They import [`SnapshotWhenOptions`](../../reference/table-operations/snapshot/snapshot-when.md#snapshotwhenoptions) and its `Flag` enum, then pass concrete flags and stamp columns:
+The following calls use the `source` and renamed `trigger` tables from the example above. They import [`SnapshotWhenOptions`](../../reference/table-operations/snapshot/snapshot-when.md#snapshotwhenoptions), then pass concrete flags and stamp columns:
 
 ```groovy syntax
 import io.deephaven.api.snapshot.SnapshotWhenOptions
-import io.deephaven.api.snapshot.SnapshotWhenOptions.Flag
 
-result = source.snapshotWhen(trigger, Flag.INITIAL)
-result = source.snapshotWhen(trigger, Flag.INCREMENTAL)
-result = source.snapshotWhen(trigger, Flag.HISTORY)
-result = source.snapshotWhen(trigger, [Flag.INCREMENTAL], "SnapshotTime = TriggerTimestamp")
+result = source.snapshotWhen(trigger, SnapshotWhenOptions.Flag.INITIAL)
+result = source.snapshotWhen(trigger, SnapshotWhenOptions.Flag.INCREMENTAL)
+result = source.snapshotWhen(trigger, SnapshotWhenOptions.Flag.HISTORY)
+result = source.snapshotWhen(trigger, [SnapshotWhenOptions.Flag.INCREMENTAL], "SnapshotTime = TriggerTimestamp")
 result = source.snapshotWhen(trigger, SnapshotWhenOptions.of(true, true, false, "SnapshotTime = TriggerTimestamp"))
 ```
 

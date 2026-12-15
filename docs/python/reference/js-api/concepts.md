@@ -31,7 +31,7 @@ A `TableData` instance offers several ways to read values:
 
 ### Viewports
 
-The usual mode of operation is to subscribe to a viewport and display it in a UI. To create a viewport subscription, call [`Table.createViewportSubscription()`](/core/client-api/javascript/classes/dh.Table.html#createViewportSubscription) with an options object:
+The usual mode of operation is to subscribe to a viewport and display it in a UI. To create a viewport subscription, call [`Table.createViewportSubscription()`](/core/client-api/javascript/classes/dh.Table.html#createviewportsubscription) with an options object:
 
 - The `rows` property sets the rows to include. It is either a [`RangeSet`](/core/client-api/javascript/classes/dh.RangeSet.html) or an object with `first` and `last` properties.
 - The `columns` property sets the columns to include.
@@ -39,7 +39,7 @@ The usual mode of operation is to subscribe to a viewport and display it in a UI
 Both properties are required. The method returns a [`TableViewportSubscription`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html). This object is the source of the viewport's data:
 
 - It fires the `"updated"` event whenever data from the server arrives. The `Table` instance does not fire this event for the subscription.
-- Its [`getViewportData()`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html#getViewportData) method returns a promise of the most recent data available. The data is a [`ViewportData`](/core/client-api/javascript/interfaces/dh.ViewportData.html) instance. It also has an `offset` property, which is the position of its first row within the table.
+- Its [`getViewportData()`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html#getviewportdata) method returns a promise of the most recent data available. The data is a [`ViewportData`](/core/client-api/javascript/interfaces/dh.ViewportData.html) instance. It also has an `offset` property, which is the position of its first row within the table.
 - Its [`update()`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html#update) method changes the rows and columns of the viewport. It takes the same `rows` and `columns` properties.
 - Its [`close()`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html#close) method stops the subscription and releases its resources.
 
@@ -74,7 +74,7 @@ A viewport subscription reads the table as it was when the subscription was crea
 
 For some applications, it does not make sense to subscribe to only a limited range of rows, because the entire table is needed. In a browser-based JS application, charts are probably the most common example of this. Take care to avoid inundating the client with data. JS is a singly threaded language, and millions of rows could pause it for seconds, depending on how many columns are being read.
 
-To create a full-table subscription, call [`Table.createSubscription()`](/core/client-api/javascript/classes/dh.Table.html#createSubscription) with an options object. Its `columns` property is required and sets the columns to include. The method returns a [`TableSubscription`](/core/client-api/javascript/classes/dh.TableSubscription.html), which has:
+To create a full-table subscription, call [`Table.createSubscription()`](/core/client-api/javascript/classes/dh.Table.html#createsubscription) with an options object. Its `columns` property is required and sets the columns to include. The method returns a [`TableSubscription`](/core/client-api/javascript/classes/dh.TableSubscription.html), which has:
 
 - An `"updated"` event that fires when data is available.
 - A [`close()`](/core/client-api/javascript/classes/dh.TableSubscription.html#close) method that stops the subscription.

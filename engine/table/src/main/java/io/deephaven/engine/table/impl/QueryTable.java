@@ -417,6 +417,10 @@ public class QueryTable extends BaseTable<QueryTable> {
     private static final AtomicReferenceFieldUpdater<QueryTable, Map> CACHED_OPERATIONS_UPDATER =
             AtomicReferenceFieldUpdater.newUpdater(QueryTable.class, Map.class, "cachedOperations");
     private static final Map<MemoizedOperationKey, MemoizedResult<?>> EMPTY_CACHED_OPERATIONS = Collections.emptyMap();
+    @SuppressWarnings("rawtypes")
+    private static final AtomicReferenceFieldUpdater<QueryTable, List> HELD_REFERENTS_UPDATER =
+            AtomicReferenceFieldUpdater.newUpdater(QueryTable.class, List.class, "heldReferents");
+    private static final List<Object> EMPTY_HELD_REFERENTS = Collections.emptyList();
 
     private final TrackingRowSet rowSet;
     private final LinkedHashMap<String, ColumnSource<?>> columns;
@@ -429,6 +433,13 @@ public class QueryTable extends BaseTable<QueryTable> {
     // Cached results
     @SuppressWarnings("FieldMayBeFinal") // Set via CACHED_OPERATIONS_UPDATER
     private volatile Map<MemoizedOperationKey, MemoizedResult<?>> cachedOperations = EMPTY_CACHED_OPERATIONS;
+
+    /**
+     * Objects this table holds for as long as it is reachable, or until each is released; see
+     * {@link #holdReferent(Object)}.
+     */
+    @SuppressWarnings("FieldMayBeFinal") // Set via HELD_REFERENTS_UPDATER
+    private volatile List<Object> heldReferents = EMPTY_HELD_REFERENTS;
 
     /**
      * Creates a new table, inferring a definition but creating a new column source map.
@@ -1452,6 +1463,19 @@ public class QueryTable extends BaseTable<QueryTable> {
     }
 
     private QueryTable whereInternal(final WhereFilter... filters) {
+        return whereInternal(true, filters);
+    }
+
+    /**
+     * Filters this table without checking the filter is safe to refresh; the caller has checked it.
+     */
+    QueryTable whereSkippingRefreshValidation(final WhereFilter filter) {
+        try (final SafeCloseable ignored = ExecutionContext.getContext().withUpdateGraph(getUpdateGraph()).open()) {
+            return whereInternal(false, filter);
+        }
+    }
+
+    private QueryTable whereInternal(final boolean validateSafeForRefresh, final WhereFilter... filters) {
         if (filters.length == 0) {
             return (QueryTable) prepareReturnThis();
         }
@@ -1546,13 +1570,29 @@ public class QueryTable extends BaseTable<QueryTable> {
                         return (QueryTable) ShiftedColumnsFactory.where(this, Arrays.asList(extractedFilters));
                     }
 
+                    // validate after the shifted-column branch: it rewrites constant array offsets into shifted
+                    // columns, which are safe, and checks the rewritten filters against this table itself
+                    if (validateSafeForRefresh && isRefreshing()) {
+                        for (final WhereFilter filter : extractedFilters) {
+                            filter.validateSafeForRefresh(this);
+                        }
+                    }
+
                     return memoizeResult(MemoizedOperationKey.filter(extractedFilters), () -> {
-                        try (final SafeCloseable ignored = WhereFilter.beginOperations(this, extractedFilters)) {
+                        // Holds the data indexes that the lookup finds, which the initial filter uses, until the
+                        // initialization is complete, rather than leaving them managed by the enclosing scope. The
+                        // listener does not use them.
+                        final LivenessScope dataIndexOwner = new LivenessScope(true);
+                        try (final SafeCloseable ignored = dataIndexOwner::release;
+                                final SafeCloseable ignored2 = WhereFilter.beginOperations(this, extractedFilters)) {
                             // Identify which data indexes we might use during this operation and create a map
                             // from filter to data index.
-                            final Map<WhereFilter, DataIndex> filterDataIndexMap = USE_DATA_INDEX_FOR_WHERE
-                                    ? WhereListener.extractFilterDataIndexMap(this, extractedFilters)
-                                    : Collections.emptyMap();
+                            final Map<WhereFilter, DataIndex> filterDataIndexMap;
+                            try (final SafeCloseable ignored3 = LivenessScopeStack.open(dataIndexOwner, false)) {
+                                filterDataIndexMap = USE_DATA_INDEX_FOR_WHERE
+                                        ? WhereListener.extractFilterDataIndexMap(this, extractedFilters)
+                                        : Collections.emptyMap();
+                            }
                             // Need to add the data index tables to the dependency list of the snapshot control.
                             final Collection<NotificationQueue.Dependency> dataIndexDependencies =
                                     USE_DATA_INDEX_FOR_WHERE
@@ -3063,6 +3103,7 @@ public class QueryTable extends BaseTable<QueryTable> {
             if (columnsToSortBy.length == 1 && !ComparatorSortColumn.hasComparator(columnsToSortBy[0])) {
                 final String columnName = columnsToSortBy[0].column().name();
                 final SortingOrder order = SortingOrder.from(columnsToSortBy[0]);
+                assertSortable(columnName);
                 if (SortedColumnsAttribute.isSortedBy(this, columnName, order)) {
                     return prepareReturnThis();
                 }
@@ -3365,11 +3406,18 @@ public class QueryTable extends BaseTable<QueryTable> {
 
             final boolean attributesCompatible = memoKey.attributesCompatible(parent.getAttributes(), getAttributes());
             final Supplier<R> computeCachedOperation = attributesCompatible ? () -> {
-                final R parentResult = parent.memoizeResult(memoKey, operation);
+                final Supplier<R> parentOperation = memoKey.parentCopyTypeIsResultAttributes()
+                        ? withParentAttributes(operation, memoKey)
+                        : operation;
+                final R parentResult = parent.memoizeResult(memoKey, parentOperation);
                 if (parentResult instanceof QueryTable) {
                     final QueryTable myResult = ((QueryTable) parentResult).copy(StandardOptions.COPY_NONE);
-                    copyAttributes((QueryTable) parentResult, myResult, memoKey.getParentCopyType());
                     copyAttributes(myResult, memoKey.copyType());
+                    final boolean parentResultAttributesPrevail = memoKey.parentCopyTypeIsResultAttributes();
+                    copyAttributes((QueryTable) parentResult, myResult,
+                            attributeName -> shouldCopyAttribute(attributeName, memoKey.getParentCopyType())
+                                    && (parentResultAttributesPrevail
+                                            || !shouldCopyAttribute(attributeName, memoKey.copyType())));
                     // noinspection unchecked
                     return (R) myResult;
                 }
@@ -3377,6 +3425,34 @@ public class QueryTable extends BaseTable<QueryTable> {
             } : operation;
 
             return super.memoizeResult(memoKey, computeCachedOperation);
+        }
+
+        /**
+         * Wrap {@code operation}, which computes a result on this table, so that the result has the parent's attributes
+         * and can be memoized as the parent's result.
+         *
+         * @param operation the operation on this table
+         * @param memoKey the key of the operation
+         * @return a supplier of the operation's result with the parent's attributes
+         */
+        private <R> Supplier<R> withParentAttributes(final Supplier<R> operation, final MemoizedOperationKey memoKey) {
+            return () -> {
+                final R result = operation.get();
+                if (!(result instanceof QueryTable)) {
+                    return result;
+                }
+                final QueryTable resultTable = (QueryTable) result;
+                final Predicate<String> copiedFromSource = attributeName -> shouldCopyAttribute(attributeName,
+                        memoKey.copyType()) && !shouldCopyAttribute(attributeName, memoKey.getParentCopyType());
+                final Map<String, Object> parentResultAttributes =
+                        new HashMap<>(resultTable.getAttributes(copiedFromSource.negate()));
+                parentResultAttributes.putAll(parent.getAttributes(copiedFromSource));
+                if (parentResultAttributes.equals(resultTable.getAttributes())) {
+                    return result;
+                }
+                // noinspection unchecked
+                return (R) resultTable.copy(parentResultAttributes);
+            };
         }
     }
 
@@ -3431,6 +3507,53 @@ public class QueryTable extends BaseTable<QueryTable> {
     private Map<MemoizedOperationKey, MemoizedResult<?>> ensureCachedOperations() {
         // noinspection unchecked
         return FieldUtils.ensureField(this, CACHED_OPERATIONS_UPDATER, EMPTY_CACHED_OPERATIONS, ConcurrentHashMap::new);
+    }
+
+    /**
+     * Hold {@code referent} for as long as this table is reachable, or until {@link #releaseReferent(Object)
+     * releaseReferent} releases it, so that it is reachable for as long as this table is. Holding an object that this
+     * table already holds has no effect; objects are compared by identity.
+     *
+     * @param referent The object to hold
+     */
+    @InternalUseOnly
+    public void holdReferent(@NotNull final Object referent) {
+        // noinspection unchecked
+        final List<Object> localHeldReferents = FieldUtils.ensureField(this, HELD_REFERENTS_UPDATER,
+                EMPTY_HELD_REFERENTS, () -> new ArrayList<>(1));
+        // noinspection SynchronizationOnLocalVariableOrMethodParameter
+        synchronized (localHeldReferents) {
+            for (final Object heldReferent : localHeldReferents) {
+                if (heldReferent == referent) {
+                    return;
+                }
+            }
+            localHeldReferents.add(referent);
+        }
+    }
+
+    /**
+     * Stop holding {@code referent}, if this table {@link #holdReferent(Object) holds} it.
+     *
+     * @param referent The object to release
+     * @return Whether this table held {@code referent}
+     */
+    @InternalUseOnly
+    public boolean releaseReferent(@NotNull final Object referent) {
+        final List<Object> localHeldReferents = heldReferents;
+        if (localHeldReferents == EMPTY_HELD_REFERENTS) {
+            return false;
+        }
+        // noinspection SynchronizationOnLocalVariableOrMethodParameter
+        synchronized (localHeldReferents) {
+            for (final Iterator<Object> it = localHeldReferents.iterator(); it.hasNext();) {
+                if (it.next() == referent) {
+                    it.remove();
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     @NotNull

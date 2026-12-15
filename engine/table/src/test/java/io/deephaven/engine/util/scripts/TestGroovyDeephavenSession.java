@@ -35,8 +35,8 @@ import org.junit.Test;
 
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static io.deephaven.engine.testutil.TstUtils.assertTableEquals;
@@ -134,6 +134,75 @@ public class TestGroovyDeephavenSession {
     }
 
     @Test
+    public void testNestedClassImport() {
+        session.evaluateScript("import java.util.Map.Entry\nx = Entry.class.getName()").throwIfError();
+        assertEquals("java.util.Map$Entry", fetch("x", String.class));
+    }
+
+    @Test
+    public void testNestedClassImportInTwoScripts() {
+        session.evaluateScript("import java.util.Map.Entry\nx = Entry.class.getName()").throwIfError();
+        session.evaluateScript("import java.util.Map.Entry\ny = Entry.class.getName()").throwIfError();
+        assertEquals("java.util.Map$Entry", fetch("y", String.class));
+    }
+
+    @Test
+    public void testNestedClassImportedByEarlierScript() {
+        session.evaluateScript("import java.util.Map.Entry").throwIfError();
+        session.evaluateScript("x = Entry.class.getName()").throwIfError();
+        assertEquals("java.util.Map$Entry", fetch("x", String.class));
+    }
+
+    @Test
+    public void testLaterImportReplacesEarlierImportWithSameSimpleName() {
+        session.evaluateScript("import java.sql.Date\nx = Date.class.getName()").throwIfError();
+        session.evaluateScript("import java.util.Date\ny = Date.class.getName()").throwIfError();
+        session.evaluateScript("z = Date.class.getName()").throwIfError();
+        assertEquals("java.sql.Date", fetch("x", String.class));
+        assertEquals("java.util.Date", fetch("y", String.class));
+        assertEquals("java.util.Date", fetch("z", String.class));
+    }
+
+    @Test
+    public void testAnonymousClassCannotReadScriptVariable() {
+        session.evaluateScript("x = 5\n"
+                + "reader = new java.util.function.Supplier() { Object get() { return x } }").throwIfError();
+        final java.util.function.Supplier<?> reader = fetch("reader", java.util.function.Supplier.class);
+        Assert.assertThrows(groovy.lang.MissingPropertyException.class, reader::get);
+    }
+
+    @Test
+    public void testAnonymousClassReadsCapturedLocal() {
+        session.evaluateScript("x = 5\n"
+                + "def localX = x\n"
+                + "reader = new java.util.function.Supplier() { Object get() { return localX } }").throwIfError();
+        assertEquals(5, fetch("reader", java.util.function.Supplier.class).get());
+    }
+
+    @Test
+    public void testLaterStaticImportReplacesEarlierStaticImportWithSameName() {
+        session.evaluateScript("import static java.lang.Integer.MAX_VALUE\nx = MAX_VALUE").throwIfError();
+        session.evaluateScript("import static java.lang.Long.MAX_VALUE\ny = MAX_VALUE").throwIfError();
+        session.evaluateScript("z = MAX_VALUE").throwIfError();
+        assertEquals(Integer.MAX_VALUE, fetch("x", Integer.class).intValue());
+        assertEquals(Long.MAX_VALUE, fetch("y", Long.class).longValue());
+        assertEquals(Long.MAX_VALUE, fetch("z", Long.class).longValue());
+    }
+
+    @Test
+    public void testLaterStaticMethodImportReplacesEarlierWithSameName() {
+        session.evaluateScript("import static java.lang.Math.abs\nx = abs(-1)").throwIfError();
+        session.evaluateScript("import static java.lang.StrictMath.abs\ny = abs(-2)").throwIfError();
+        assertEquals(2, fetch("y", Integer.class).intValue());
+    }
+
+    @Test
+    public void testImportReplacesDefaultImportWithSameSimpleName() {
+        session.evaluateScript("import java.sql.Array\nx = Array.class.getName()").throwIfError();
+        assertEquals("java.sql.Array", fetch("x", String.class));
+    }
+
+    @Test
     public void testScriptResultOrder() {
         final ScriptSession.Changes changes = session.evaluateScript("x=emptyTable(10)\n" +
                 "z=emptyTable(10)\n" +
@@ -150,12 +219,20 @@ public class TestGroovyDeephavenSession {
     @Test
     public void testUnloadedWildcardPackageImport() {
         // Pick three packages we won't have loaded directly - a JRE package, a third party package (from a jar), and a
-        // package in the current source set
-        for (String packageString : Set.of("java.util", "groovy.time", "io.deephaven.engine.util.scripts.wontbeused")) {
+        // package in the current source set - each with a class to use by its simple name after the import
+        final Map<String, String> packageToClass = Map.of(
+                "javax.sql.rowset", "RowSetMetaDataImpl",
+                "groovy.inspect", "Inspector",
+                "io.deephaven.engine.util.scripts.wontbeused", "WontBeUsed");
+        for (final Map.Entry<String, String> entry : packageToClass.entrySet()) {
+            final String packageString = entry.getKey();
             if (this.getClass().getClassLoader().getDefinedPackage(packageString) != null) {
                 Assert.fail("Package '" + packageString + "' is already loaded, test with a more obscure package.");
             }
             session.evaluateScript("import " + packageString + ".*").throwIfError();
+            session.evaluateScript("unloadedClass = " + entry.getValue()).throwIfError();
+            final Class<?> unloadedClass = session.getQueryScope().readParamValue("unloadedClass");
+            assertEquals(packageString + "." + entry.getValue(), unloadedClass.getName());
         }
     }
 
@@ -288,6 +365,9 @@ public class TestGroovyDeephavenSession {
                 "import io.deephaven.engine. util.TableTools; // has a space",
                 // nonexistent package
                 "import io.deephaven.engine.xxx.util.TableTools",
+                // nonexistent wildcard packages
+                "import io.deephaven.engine.xxx.util.*",
+                "import java.util.xxx.*",
                 // nonexistent classname
                 "import io.deephaven.engine.util.TablexxxTools",
                 // includes "static" but is (correctly) not stripped out
@@ -399,13 +479,13 @@ public class TestGroovyDeephavenSession {
 
         // special package import cases
         // this package is unknown
-        // DHC change in behavior: as a fix for #1129, we now use classgraph to find packages with no loaded classes
+        // DHC change in behavior: as a fix for #1129, we find packages with no loaded classes
         assertNotNull("expect failure for unknown package: com.google.common.html",
                 session.createImport(GroovyDeephavenSession.removeComments("import com.google.common.html.*;")));
         // Now load the class
         assertNotNull("expect to find class: com.google.common.html.HtmlEscapers", session.createImport(
                 GroovyDeephavenSession.removeComments("import com.google.common.html.HtmlEscapers;")));
-        // confirm non-classgraph package finding works
+        // confirm package finding works once a class is loaded
         assertNotNull("expect to find package: com.google.common.html",
                 session.createImport(GroovyDeephavenSession.removeComments("import com.google.common.html.*;")));
 

@@ -365,6 +365,12 @@ public final class SingletonContainer extends ImmutableContainer {
             hasNext = false;
             return comp.directionFrom(intValue) >= 0;
         }
+
+        @Override
+        public boolean gallopSearch(final ContainerUtil.TargetComparator comp) {
+            // At most two values: nothing to gallop over.
+            return search(comp);
+        }
     }
 
     @Override

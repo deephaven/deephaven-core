@@ -197,6 +197,27 @@ final class BitmapContainerRangeIterator implements SearchRangeIterator {
 
     @Override
     public boolean search(final ContainerUtil.TargetComparator comp) {
+        return search(comp, false);
+    }
+
+    @Override
+    public boolean gallopSearch(final ContainerUtil.TargetComparator comp) {
+        return search(comp, true);
+    }
+
+    /**
+     * The first value in the bitmap at or after {@code v}; a value at or after {@code v} must be present.
+     */
+    private int nextValueAtOrAfter(final int v) {
+        int word = v >>> 6;
+        long masked = bitmap[word] & maskForAllBitsSetFromOffsetToHigher(v & 63);
+        while (masked == 0) {
+            masked = bitmap[++word];
+        }
+        return 64 * word + lowestBit(masked);
+    }
+
+    private boolean search(final ContainerUtil.TargetComparator comp, final boolean gallop) {
         if (start == -1) {
             if (!hasNext()) {
                 return false;
@@ -221,10 +242,33 @@ final class BitmapContainerRangeIterator implements SearchRangeIterator {
             hasNext = false;
             return true;
         }
-        // (i,ioffset) will be our cursor to the lower words with invariant directionToTarget >= 0.
-        int i = start >>> 6; // v / 64.
-        int ioffset = start & 63; // v % 64.
         int iv = start;
+        if (gallop) {
+            // Probe values 1, 2, 4, ... past iv, each at the next value present, until one compares below the target.
+            int step = 1;
+            while (step < jv - iv) {
+                final int probe = nextValueAtOrAfter(iv + step);
+                if (probe >= jv) {
+                    break;
+                }
+                c = comp.directionFrom(probe);
+                if (c < 0) {
+                    jv = probe;
+                    break;
+                }
+                if (c == 0) {
+                    setTo(probe >>> 6, probe & 63);
+                    return true;
+                }
+                iv = probe;
+                step *= 2;
+            }
+            j = jv >>> 6;
+            joffset = jv & 63;
+        }
+        // (i,ioffset) will be our cursor to the lower words with invariant directionToTarget >= 0.
+        int i = iv >>> 6;
+        int ioffset = iv & 63;
         while (true) {
             int mv = (iv + jv) / 2;
             int m = mv >>> 6; // mv / 64.

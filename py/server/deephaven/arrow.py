@@ -147,7 +147,7 @@ def to_table(pa_table: pa.Table, cols: Sequence[str] | None = None) -> Table:
 
     Args:
         pa_table(pa.Table): the pyarrow table
-        cols (Optional[Sequence[str]]): the pyarrow table column names, default is None which means including all columns
+        cols (Sequence[str] | None): the pyarrow table column names, default is None which means including all columns
 
     Returns:
         a new table
@@ -234,14 +234,19 @@ class _ConverterStream(io.RawIOBase):
 def to_arrow(table: Table, cols: Sequence[str] | None = None) -> pa.Table:
     """Creates a pyarrow table from a Deephaven table.
 
+    For a refreshing table, the result is a snapshot taken at the time of the call. Some columns of the result may be
+    dictionary-encoded or run-end-encoded. The server chooses these encodings, unless the table has a BarrageSchema
+    attribute and cols is None or empty, in which case the encodings in that schema are used. A nonempty cols selects
+    the columns with Table.view, which drops the BarrageSchema attribute.
+
     Args:
         table (Table): the Deephaven table
-        cols (Optional[Sequence[str]]): the table column names, default is None which means including all columns
+        cols (Sequence[str] | None): the table column names, default is None which means including all columns
 
     Returns:
         a pyarrow table
 
-    Raise:
+    Raises:
         DHError
     """
     try:
