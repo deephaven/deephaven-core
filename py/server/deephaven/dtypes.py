@@ -366,11 +366,13 @@ def array(
             return _instant_array(seq)
 
         if isinstance(seq, np.ndarray):
-            if dtype == bool_ and seq.dtype == np.object_:
-                # astype(np.int8) fails on the None in an object array. A list works, because jpy maps each bool
-                # or None to a Boolean.
-                seq = seq.tolist()
-            elif dtype == bool_:
+            if dtype == bool_:
+                if seq.dtype == np.object_:
+                    # astype(np.int8) fails on a None in an object array, so map None to NULL_BYTE first. Keep the
+                    # byte path: jpy would turn a NULL_BYTE in the array into True.
+                    seq = np.array(
+                        [NULL_BYTE if v is None else v for v in seq], dtype=np.int8
+                    )
                 bytes_ = seq.astype(dtype=np.int8)
                 j_bytes = array(byte, bytes_)
                 seq = _JPrimitiveArrayConversionUtility.translateArrayByteToBoolean(

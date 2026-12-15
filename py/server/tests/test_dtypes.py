@@ -348,6 +348,10 @@ class DTypesTestCase(BaseTestCase):
         self.assertEqual("[Ljava.lang.Boolean;", j_array.getClass().getName())
         self.assertEqual([True, None, False], [j_array[i] for i in range(len(j_array))])
 
+        np_array = np.array([1, NULL_BYTE, 0], dtype=np.object_)
+        j_array = dtypes.array(dtypes.bool_, np_array)
+        self.assertEqual([True, None, False], [j_array[i] for i in range(len(j_array))])
+
     def test_np_ndim_array(self):
         np_array = np.ndarray([1, 2, 3], np.int32)
         with self.assertRaises(ValueError):
