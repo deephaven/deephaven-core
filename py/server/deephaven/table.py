@@ -4247,9 +4247,9 @@ def keyed_transpose(
 class TailInitializationFilter:
     """Filters an add-only source table to retain only its most recent rows, using either
     a timestamp window or a row count. Intended for queries that restart against a large
-    append-only dataset and need to skip rows that are too old to be relevant.
+    add-only dataset and need to skip rows that are too old to be relevant.
 
-    Rows appended to the source after the initial filter are passed through unchanged.
+    Rows added to the source after the initial filter are passed through unchanged.
     """
 
     @staticmethod
@@ -4269,7 +4269,9 @@ class TailInitializationFilter:
             a new Table
 
         Raises:
-            DHError
+            DHError: if the table is not add-only, ``ts_col`` is missing or is not an Instant column, ``period`` is
+                None or cannot be converted to a duration, or the filter finds a null timestamp or rows that are
+                out of order in a partition
         """
         try:
             j_duration = to_j_duration(period)
@@ -4291,13 +4293,13 @@ class TailInitializationFilter:
 
         Args:
             table (Table): the add-only source table to filter
-            row_count (int): the number of most-recent rows to keep per partition
+            row_count (int): the number of most recent rows to keep per partition; must not be negative
 
         Returns:
             a new Table
 
         Raises:
-            DHError
+            DHError: if the table is not add-only or ``row_count`` is negative
         """
         try:
             with auto_locking_ctx(table):
