@@ -275,11 +275,11 @@ def test_udf(col: {nullable}) -> bool: # Optional enables auto DH null conversio
                 ]
             )
             cases = {
-                "np.bool_ | None": ("B", ["np.True_", "None"]),
-                "Optional[np.bool_]": ("B", ["np.True_", "None"]),
-                "dtypes.bool_ | None": ("B", ["np.True_", "None"]),
-                "np.str_ | None": ("S", ["np.str_('a')", "None"]),
-                "Optional[np.str_]": ("S", ["np.str_('a')", "None"]),
+                "np.bool_ | None": ("B", [repr(np.True_), "None"]),
+                "Optional[np.bool_]": ("B", [repr(np.True_), "None"]),
+                "dtypes.bool_ | None": ("B", [repr(np.True_), "None"]),
+                "np.str_ | None": ("S", [repr(np.str_("a")), "None"]),
+                "Optional[np.str_]": ("S", [repr(np.str_("a")), "None"]),
                 # A Python str in the Union wins over the slower np.str_.
                 "np.str_ | str | None": ("S", ["'a'", "None"]),
             }

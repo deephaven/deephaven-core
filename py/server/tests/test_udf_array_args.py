@@ -295,6 +295,17 @@ def test_udf(x, y: np.ndarray[{_J_TYPE_NP_DTYPE_MAP[j_dtype]}]) -> np.bool_:
                 self.assertEqual(expected, to_numpy(t1, ["R"]).ravel()[0])
                 self.assertEqual(expected, to_numpy(t1, ["R2"]).ravel()[0])
 
+        # A null array reaches the UDF as one None argument.
+        t = empty_table(1).update(["NBA = (Boolean[]) null", "NSA = (String[]) null"])
+        for th in ("object", "Any", ""):
+            for col in ("NBA", "NSA"):
+                with self.subTest(f"null {col}, {th or 'no hint'}"):
+                    hint = f": {th}" if th else ""
+                    exec(f"def f(a{hint}) -> str:\n    return repr(a)", globals())
+                    t1 = t.update([f"R = f({col})", f"R2 = `` + f({col})"])
+                    self.assertEqual("None", to_numpy(t1, ["R"]).ravel()[0])
+                    self.assertEqual("None", to_numpy(t1, ["R2"]).ravel()[0])
+
     def test_unsupported(self):
         unsupported = {
             "Sequence",

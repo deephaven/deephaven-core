@@ -390,8 +390,9 @@ public class PyCallableWrapperJpyImpl implements PyCallableWrapper {
     public Object call(Object... args) {
         // A single reference-array argument, such as a Boolean[] or String[] column, is itself an Object[], so Java
         // passes it as the whole varargs array and its elements would become separate Python arguments. The compiler
-        // builds a plain Object[] for every other call, so a narrower array class means one array argument.
-        if (args != null && args.getClass() != Object[].class) {
+        // builds a plain Object[] for every other call, so a narrower array class means one array argument. A null
+        // array in that position arrives as a null args, which means one None argument.
+        if (args == null || args.getClass() != Object[].class) {
             args = new Object[] {args};
         }
         PyObject pyCallable = this.pyUdfWrapper != null ? this.pyUdfWrapper : this.pyCallable;
