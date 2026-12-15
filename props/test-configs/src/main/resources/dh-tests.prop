@@ -86,6 +86,9 @@ SystemicObjectTracker.enabled=true
 Liveness.countLogEnabled=false
 Liveness.cleanupLogEnabled=false
 
+# Check that the printed AST matches the parser's generated source
+QueryLanguageParser.verifyAstChanges=true
+
 # Force more parallelism
 QueryTable.minimumParallelSelectRows=1024
 QueryTable.forceParallelWhere=true

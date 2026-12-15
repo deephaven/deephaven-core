@@ -109,8 +109,8 @@ public abstract class KafkaPublishOptions {
     }
 
     /**
-     * The topic column. When set, uses the the given {@link CharSequence}-compatible column from {@link #table()} as
-     * the first source for setting the Kafka record topic. When not present, or if the column value is null,
+     * The topic column. When set, uses the given {@link CharSequence}-compatible column from {@link #table()} as the
+     * first source for setting the Kafka record topic. When not present, or if the column value is null,
      * {@link #topic()} will be used.
      *
      * @return the topic column name
@@ -118,9 +118,9 @@ public abstract class KafkaPublishOptions {
     public abstract Optional<ColumnName> topicColumn();
 
     /**
-     * The partition column. When set, uses the the given {@code int} column from {@link #table()} as the first source
-     * for setting the Kafka record partition. When not present, or if the column value is null, {@link #partition()}
-     * will be used if present. If a valid partition number is specified, that partition will be used when sending the
+     * The partition column. When set, uses the given {@code int} column from {@link #table()} as the first source for
+     * setting the Kafka record partition. When not present, or if the column value is null, {@link #partition()} will
+     * be used if present. If a valid partition number is specified, that partition will be used when sending the
      * record. Otherwise, the Kafka producer's default partitioner chooses the partition.
      *
      * @return the partition column name
@@ -128,12 +128,12 @@ public abstract class KafkaPublishOptions {
     public abstract Optional<ColumnName> partitionColumn();
 
     /**
-     * The timestamp column. When set, uses the the given {@link Instant} column from {@link #table()} as the first
-     * source for setting the Kafka record timestamp. When not present, or if the column value is null, the producer
-     * will stamp the record with its current time. The timestamp eventually used by Kafka depends on the timestamp type
-     * configured for the topic. If the topic is configured to use CreateTime, the timestamp in the producer record will
-     * be used by the broker. If the topic is configured to use LogAppendTime, the timestamp in the producer record will
-     * be overwritten by the broker with the broker local time when it appends the message to its log.
+     * The timestamp column. When set, uses the given {@link Instant} column from {@link #table()} as the first source
+     * for setting the Kafka record timestamp. When not present, or if the column value is null, the producer will stamp
+     * the record with its current time. The timestamp eventually used by Kafka depends on the timestamp type configured
+     * for the topic. If the topic is configured to use CreateTime, the timestamp in the producer record will be used by
+     * the broker. If the topic is configured to use LogAppendTime, the timestamp in the producer record will be
+     * overwritten by the broker with the broker local time when it appends the message to its log.
      *
      * @return the timestamp column name
      */

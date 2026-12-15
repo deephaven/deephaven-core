@@ -41,11 +41,7 @@ def _column_to_numpy_array(col_def: ColumnDefinition, j_array: jpy.JType) -> np.
         DHError
     """
     try:
-        return _j_array_to_numpy_array(
-            col_def.data_type, j_array, conv_null=False, type_promotion=False
-        )
-    except DHError:
-        raise
+        return _j_array_to_numpy_array(col_def.data_type, j_array)
     except Exception as e:
         raise DHError(
             e, f"failed to create a numpy array for the column {col_def.name}"
@@ -53,30 +49,23 @@ def _column_to_numpy_array(col_def: ColumnDefinition, j_array: jpy.JType) -> np.
 
 
 def _columns_to_2d_numpy_array(
-    col_def: ColumnDefinition, j_arrays: list[jpy.JType]
+    col_defs: list[ColumnDefinition], j_arrays: list[jpy.JType]
 ) -> np.ndarray:
-    """Produces a 2d numpy array from the given Java arrays of the same component type and the Table column
-    definition"""
+    """Produces a 2d numpy array from the given Java arrays of the same component type and their Table column
+    definitions"""
+    # Each array gets its own column definition, so an error names the column it came from.
     try:
-        if col_def.data_type.is_primitive:
-            np_array = np.empty(
-                shape=(len(j_arrays[0]), len(j_arrays)), dtype=col_def.data_type.np_type
-            )
-            for i, j_array in enumerate(j_arrays):
-                np_array[:, i] = np.frombuffer(j_array, col_def.data_type.np_type)
-            return np_array
-        else:
-            np_arrays = []
-            for j_array in j_arrays:
-                np_arrays.append(
-                    _column_to_numpy_array(col_def=col_def, j_array=j_array)
-                )
-            return np.stack(np_arrays, axis=1)
+        np_arrays = [
+            _column_to_numpy_array(col_def=c, j_array=j_array)
+            for c, j_array in zip(col_defs, j_arrays, strict=True)
+        ]
+        return np.stack(np_arrays, axis=1)
     except DHError:
         raise
     except Exception as e:
         raise DHError(
-            e, f"failed to create a numpy array for the column {col_def.name}"
+            e,
+            f"failed to create a numpy array for the columns {[c.name for c in col_defs]}",
         ) from e
 
 
@@ -94,13 +83,14 @@ def to_numpy(table: Table, cols: Sequence[str] | None = None) -> np.ndarray:
 
     Args:
         table (Table): the source table
-        cols (Optional[Sequence[str]]): the names of the columns; if None, all columns are included, default is
+        cols (Sequence[str] | None): the names of the columns; if None, all columns are included, default is
             None
     Returns:
         a numpy ndarray
 
-    Raise:
-        DHError
+    Raises:
+        DHError: if the columns have different types, or a Boolean or String column holds a null, which a NumPy bool
+            or str array can't hold
     """
 
     try:
@@ -124,7 +114,7 @@ def to_numpy(table: Table, cols: Sequence[str] | None = None) -> np.ndarray:
             j_arrays.append(
                 _JColumnVectors.of(table.j_table, col_def.name).copyToArray()
             )
-        return _columns_to_2d_numpy_array(col_defs[0], j_arrays)
+        return _columns_to_2d_numpy_array(col_defs, j_arrays)
     except DHError:
         raise
     except Exception as e:

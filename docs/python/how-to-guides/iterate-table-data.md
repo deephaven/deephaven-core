@@ -85,9 +85,9 @@ for x, y in source.iter_chunk_tuple(chunk_size=5):
 
 Null values in primitive columns arrive as Deephaven's [null constants](../reference/query-language/types/nulls.md), not as `None` or `NaN`. For example, a null `int` value arrives as `-2147483648`, the value of `NULL_INT`. This applies to both the row-based and chunk-based methods.
 
-Null values in object columns arrive differently in the two kinds of method. The row-based methods return `None`. The chunk-based methods convert each column to a NumPy array, so a null `String` arrives as the string `"None"`, a null `Instant` arrives as `NaT`, and a null `Boolean` arrives as `True`. If a `String` or `Boolean` column can contain nulls, use a row-based method, or filter out the nulls with [`where`](../reference/table-operations/filter/where.md) before you iterate.
+Null values in object columns arrive differently in the two kinds of method. The row-based methods return `None`. The chunk-based methods convert each column to a NumPy array, so a null `Instant` arrives as `NaT`. NumPy `bool` and `str` arrays have no null value, so a chunk-based method raises an error when it reads a null in a `Boolean` or `String` column. If a `String` or `Boolean` column can contain nulls, use a row-based method, or filter out the nulls with [`where`](../reference/table-operations/filter/where.md) before you iterate.
 
-The following example iterates over a table that has a null in its second row, first one row at a time and then one chunk at a time:
+The following example iterates over a table that has a null in its second row, first one row at a time and then one chunk at a time. The chunk-based loop reads only `I`, because `S` holds a null:
 
 ```python order=:log,source
 from deephaven import empty_table
@@ -97,7 +97,7 @@ source = empty_table(3).update(["I = i == 1 ? NULL_INT : i", "S = i == 1 ? null 
 for row in source.iter_dict():
     print(row)
 
-for chunk in source.iter_chunk_dict():
+for chunk in source.iter_chunk_dict(cols="I"):
     print(chunk)
 ```
 

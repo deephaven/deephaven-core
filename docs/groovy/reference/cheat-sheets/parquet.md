@@ -41,7 +41,7 @@ writeTable(source, "/data/output_GZIP.parquet", ParquetTools.GZIP)
 // The base name "data" names each file data.parquet, so a rerun overwrites the files instead of adding more
 partitionedInstructions = ParquetInstructions.builder().setBaseNameForPartitionedParquetData("data").build()
 ParquetTools.writeKeyValuePartitionedTable(
-    source.partitionBy("X"), "/data/partitioned_output", partitionedInstructions)
+    source.partitionBy("X"), "/data/cheat_sheet_partitioned", partitionedInstructions)
 ```
 
 ### Compression codecs
@@ -73,7 +73,7 @@ sourceReadGzip = readTable("/data/output_GZIP.parquet")
 pems = readTable("/data/examples/Pems/parquet/pems")
 
 // Read a key-value partitioned directory
-partitioned = readTable("/data/partitioned_output")
+partitioned = readTable("/data/cheat_sheet_partitioned")
 ```
 
 [`readTable`](../data-import-export/Parquet/readTable.md) detects the codec from the file, so reading `/data/output_GZIP.parquet` needs no codec setting.
@@ -92,7 +92,7 @@ Without a `_metadata` file:
 
 - [`readTable`](../data-import-export/Parquet/readTable.md) loads every `.parquet` file under the directory and skips names that start with `.`.
 - It takes the schema from one of those files, so all the files should share a schema.
-- Each `key=value` subdirectory becomes a partitioning column, and every subdirectory that holds Parquet files must use a `key=value` name. Reading `/data/partitioned_output` adds the partitioning column `X` from the `X=A/`, `X=B/`, and `X=C/` directories that [`writeKeyValuePartitionedTable`](../data-import-export/Parquet/writeKeyValuePartitionedTable.md) created.
+- Each `key=value` subdirectory becomes a partitioning column, and every subdirectory that holds Parquet files must use a `key=value` name. Reading `/data/cheat_sheet_partitioned` adds the partitioning column `X` from the `X=A/`, `X=B/`, and `X=C/` directories that [`writeKeyValuePartitionedTable`](../data-import-export/Parquet/writeKeyValuePartitionedTable.md) created.
 
 ### Read a directory that receives new files
 
@@ -103,7 +103,7 @@ import io.deephaven.parquet.table.ParquetInstructions
 import static io.deephaven.parquet.table.ParquetTools.readTable
 
 refreshingInstructions = ParquetInstructions.builder().setIsRefreshing(true).build()
-refreshing = readTable("/data/partitioned_output", refreshingInstructions)
+refreshing = readTable("/data/cheat_sheet_partitioned", refreshingInstructions)
 ```
 
 ### Read legacy string columns

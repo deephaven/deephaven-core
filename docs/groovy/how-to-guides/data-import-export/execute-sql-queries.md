@@ -105,10 +105,7 @@ numbers = emptyTable(5).update("X = i")
 result = Sql.evaluate("SELECT X, X / 2 AS Half FROM numbers")
 ```
 
-Deephaven doesn't support every SQL feature. A query that uses `OFFSET`, `COUNT(col)`, `CAST` to any other type (such as `DECIMAL` or `VARCHAR`), a string function or operator such as `LIKE`, or `ORDER BY` with `ASC NULLS LAST` or `DESC NULLS FIRST` throws an `UnsupportedOperationException`. A query that uses the remainder operator `%` fails to parse.
-
-> [!WARNING]
-> Outer joins (`LEFT`, `RIGHT`, and `FULL`) do not throw. Deephaven runs them as [inner joins](../joins-exact-relational.md), so the result drops unmatched rows.
+Deephaven doesn't support every SQL feature. A query that uses `OFFSET`, `COUNT(col)`, `CAST` to any other type (such as `DECIMAL` or `VARCHAR`), a string function or operator such as `LIKE`, `ORDER BY` with `ASC NULLS LAST` or `DESC NULLS FIRST`, an outer join (`LEFT`, `RIGHT`, or `FULL`), or a subquery inside an expression (such as `IN (SELECT ...)`, `EXISTS (SELECT ...)`, or a scalar subquery) throws an `UnsupportedOperationException`. A query that uses the remainder operator `%` fails to parse.
 
 ## Read query results from an external database
 

@@ -256,7 +256,7 @@ def j_lambda(
         func (Callable): Any Python Callable or object with an 'apply' method that accepts the same arguments
             (number and type) the target Java lambda type
         lambda_jtype (jpy.JType): The Java lambda interface to wrap the provided callable in
-        return_dtype (Optional[DType]): The expected return type if conversion should be applied.  None (the default) does not
+        return_dtype (DType | None): The expected return type if conversion should be applied.  None (the default) does not
             attempt to convert the return value and returns a Java Object.
     """
     coerce_to_type = return_dtype.qst_type.clazz() if return_dtype is not None else None
@@ -273,7 +273,7 @@ def to_sequence(v: Any | None = None, wrapped: bool = False) -> Sequence[Any]:
     for the convenience of the users, e.g. both x= "abc" and x = ["abc"] are valid arguments.
 
     Args:
-        v (Optional[Any]): the input value(s) to be converted to a sequence
+        v (Any | None): the input value(s) to be converted to a sequence
         wrapped (bool): if True, the input value(s) will remain wrapped in a JPy object; otherwise, the input
             value(s) will be unwrapped. Defaults to False.
 
@@ -304,7 +304,7 @@ def to_str_sequence(v: str | Sequence[str], what: str = "value") -> Sequence[str
     reject rather than as an empty sequence, and every element must be a string.
 
     Args:
-        v (Union[str, Sequence[str]]): one string, or a sequence of strings
+        v (str | Sequence[str]): one string, or a sequence of strings
         what (str): what each value is, for the error message. Defaults to "value"
 
     Returns:
@@ -338,23 +338,24 @@ def _j_array_to_sequence(j_array: jpy.JType) -> Sequence[Any]:
     return tuple(wrap_j_object(j_array[i]) for i in range(len(j_array)))
 
 
-def _j_array_to_numpy_array(
-    dtype: DType, j_array: jpy.JType, conv_null: bool, type_promotion: bool = False
-) -> np.ndarray:
+_NULL_IN_NUMPY_ARRAY_MSG = (
+    "the {} data has a null, which a NumPy {} array can't hold. Filter out the nulls first, or read the data in a "
+    "way that keeps nulls, such as to_pandas, iter_dict or iter_tuple."
+)
+
+
+def _j_array_to_numpy_array(dtype: DType, j_array: jpy.JType) -> np.ndarray:
     """Produces a numpy array from the DType and given Java array.
 
     Args:
         dtype (DType): The dtype of the Java array
         j_array (jpy.JType): The Java array to convert
-        conv_null (bool): If True, convert nulls to the null value for the dtype
-        type_promotion (bool): Ignored when conv_null is False. When conv_null is True, see the description for the same
-            named parameter in dh_nulls_to_nan().
 
     Returns:
         np.ndarray: The numpy array or None if the Java array is None
 
     Raises:
-        DHError
+        DHError: if a Boolean or String array holds a null
     """
 
     if dtype.is_primitive:
@@ -364,11 +365,17 @@ def _j_array_to_numpy_array(
         np_long_array = np.frombuffer(longs, np.int64)
         np_array = np_long_array.view(np.dtype(dtype.np_type))
     elif dtype == dtypes.bool_:
-        # dh nulls will be preserved and show up as True b/c the underlying byte array isn't modified
         bytes_ = _JPrimitiveArrayConversionUtility.translateArrayBooleanToByte(j_array)
+        # A NumPy bool array can't hold a null. Without this check a null reads as True, because its byte isn't 0.
+        if (np.frombuffer(bytes_, np.int8) == _NULL_BOOLEAN_AS_BYTE).any():
+            raise DHError(message=_NULL_IN_NUMPY_ARRAY_MSG.format("Boolean", "bool"))
         np_array = np.frombuffer(bytes_, dtype.np_type)
     elif dtype == dtypes.string:
-        np_array = np.array(j_array, dtypes.string.np_type)
+        # jpy turns a null String into None. Without this check it reads as the string 'None'.
+        np_obj_array = np.array(j_array, np.object_)
+        if np.equal(np_obj_array, None).any():  # type: ignore[call-overload]
+            raise DHError(message=_NULL_IN_NUMPY_ARRAY_MSG.format("String", "str"))
+        np_array = np_obj_array.astype(dtypes.string.np_type)
     elif dtype.np_type is not np.object_:
         try:
             np_array = np.frombuffer(j_array, dtype.np_type)
@@ -376,9 +383,6 @@ def _j_array_to_numpy_array(
             np_array = np.array(j_array, np.object_)
     else:
         np_array = np.array(j_array, np.object_)
-
-    if conv_null:
-        return dh_null_to_nan(np_array, type_promotion)
 
     return np_array
 
@@ -450,7 +454,13 @@ def _j_array_to_series(dtype: DType, j_array: jpy.JType, conv_null: bool) -> pd.
         s.mask(s == _NULL_BOOLEAN_AS_BYTE, inplace=True)
         return s.astype(pd.BooleanDtype())
 
-    np_array = _j_array_to_numpy_array(dtype, j_array, conv_null=False)
+    if conv_null and dtype == dtypes.string:
+        # jpy turns a null String into None, and the string dtype turns None into pd.NA.
+        return pd.Series(
+            data=np.array(j_array, dtype=np.object_), dtype=pd.StringDtype()
+        )
+
+    np_array = _j_array_to_numpy_array(dtype, j_array)
     if (
         conv_null
         and (nv := _PRIMITIVE_DTYPE_NULL_MAP.get(dtype)) is not None
@@ -475,7 +485,7 @@ def j_table_definition(
     """Deprecated for removal next release, prefer TableDefinition. Produce a Deephaven TableDefinition from user input.
 
     Args:
-        table_definition (Optional[TableDefinitionLike]): the table definition as a dictionary of column
+        table_definition (TableDefinitionLike | None): the table definition as a dictionary of column
             names and their corresponding data types or a list of Column objects
 
     Returns:

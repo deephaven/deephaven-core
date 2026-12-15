@@ -41,7 +41,7 @@ def read_sql(
                 return dharrow.to_table(pa_table)
             except Exception as e:
                 raise DHError(
-                    e, message="failed to get a Arrow table from ConnectorX."
+                    e, message="failed to get an Arrow table from ConnectorX."
                 ) from e
         elif driver == "odbc":
             import turbodbc

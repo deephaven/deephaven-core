@@ -17,6 +17,11 @@ public interface SslConfigModule {
      * The client SSL configuration is the first of {@link ServerConfig#outboundSsl()}, {@link ServerConfig#ssl()}, or
      * {@link SSLConfig#empty()}. In addition, {@link TrustJdk} is mixed-in.
      *
+     * <p>
+     * A server configuration built from configuration properties always has {@link ServerConfig#outboundSsl()}, even
+     * when no "outbound.ssl." property is set, so the server's own {@link ServerConfig#ssl()} is not used for client
+     * connections in that case.
+     *
      * @param config the server configuration
      * @return the client SSL configuration
      */

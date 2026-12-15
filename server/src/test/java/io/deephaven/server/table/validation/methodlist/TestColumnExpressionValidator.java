@@ -12,12 +12,14 @@ import io.deephaven.base.verify.AssertionFailure;
 import io.deephaven.client.impl.FilterAdapter;
 import io.deephaven.configuration.Configuration;
 import io.deephaven.engine.context.ExecutionContext;
+import io.deephaven.engine.context.QueryCompiler;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableDefinition;
 import io.deephaven.engine.table.impl.select.ConditionFilter;
 import io.deephaven.engine.table.impl.select.SelectColumn;
 import io.deephaven.engine.table.impl.select.SelectColumnFactory;
 import io.deephaven.engine.table.impl.select.WhereFilter;
+import io.deephaven.engine.table.impl.select.WhereFilterFactory;
 import io.deephaven.engine.testutil.junit4.EngineCleanup;
 import io.deephaven.engine.util.GroovyDeephavenSession;
 import io.deephaven.engine.util.TableTools;
@@ -396,6 +398,50 @@ public class TestColumnExpressionValidator {
                 new ParsingColumnExpressionValidator(List.of(new MethodListInvocationValidator(
                         List.of("java.lang.Object toString()", "java.lang.String length()",
                                 "io.deephaven.engine.table.impl.lang.QueryLanguageFunctionUtils *(..)")))));
+    }
+
+    // A boxed query-scope variable is read as its primitive; the cast that re-boxes it to call a method records no
+    // method, so the call needs no permission beyond the method itself.
+    @Test
+    public void testMethodOnBoxedScopeVariable() {
+        ExecutionContext.getContext().getQueryScope().putParam("bi", Integer.valueOf(3));
+        final ColumnExpressionValidator validator = new ParsingColumnExpressionValidator(
+                List.of(new MethodListInvocationValidator(
+                        List.of("java.lang.Object toString()", "java.lang.Object equals(java.lang.Object)",
+                                "io.deephaven.engine.table.impl.lang.QueryLanguageFunctionUtils *(..)"))));
+        final Table input = TableTools.emptyTable(1);
+        final List<String> failures = new ArrayList<>();
+        try {
+            allowedSelectMethod("X = bi.toString()", validator, input);
+        } catch (RuntimeException e) {
+            failures.add("select X = bi.toString(): " + e.getMessage());
+        }
+        try {
+            validator.validateSelectFilters(new String[] {"bi.toString().equals(`3`)"}, input.getDefinition());
+        } catch (RuntimeException e) {
+            failures.add("filter bi.toString().equals(`3`): " + e.getMessage());
+        }
+        Assert.assertEquals("expressions rejected", List.of(), failures);
+    }
+
+    @Test
+    public void testQuotedTimeLiteralsInsideStringLiteral() {
+        final Table input = TableTools.emptyTable(1).update("A=`A`");
+        final List<String> failures = new ArrayList<>();
+        for (final ColumnExpressionValidator validator : List.of(new MethodNameColumnExpressionValidator(),
+                ExpressionValidatorModule.getParsingColumnExpressionValidatorFromConfiguration(
+                        Configuration.getInstance()))) {
+            for (final String expression : List.of(
+                    "B = `it's Bob's`",
+                    "B = A.startsWith(`it's`) && 'PT1s' == 'PT1s'")) {
+                try {
+                    allowedSelectMethod(expression, validator, input);
+                } catch (RuntimeException e) {
+                    failures.add(validator.getClass().getSimpleName() + ": " + expression + ": " + e);
+                }
+            }
+        }
+        Assert.assertEquals("expressions rejected", List.of(), failures);
     }
 
     @Test
@@ -1109,5 +1155,53 @@ public class TestColumnExpressionValidator {
         Assert.assertEquals(1, allowedMethodCount.get());
         Assert.assertEquals(1, disallowedMethodCount.get());
         Assert.assertEquals(1, nullMethodCount.get());
+    }
+
+    @Test
+    public void testConditionFilterCompiledOnce() {
+        final Table input = TableTools.emptyTable(10).update("A = ii", "S = `ss` + ii");
+        final ParsingColumnExpressionValidator validator = new ParsingColumnExpressionValidator(List.of(
+                new MethodListInvocationValidator(List.of("java.lang.String length()",
+                        "io.deephaven.engine.table.impl.lang.QueryLanguageFunctionUtils *(..)"))));
+
+        final ExecutionContext outer = ExecutionContext.getContext();
+        final QueryCompiler delegate = outer.getQueryCompiler();
+        final MutableInt requests = new MutableInt(0);
+        final QueryCompiler counting = (compilerRequests, resolvers) -> {
+            requests.add(compilerRequests.length);
+            delegate.compile(compilerRequests, resolvers);
+        };
+        try (final SafeCloseable ignored = ExecutionContext.newBuilder()
+                .captureQueryLibrary()
+                .captureQueryScope()
+                .setQueryCompiler(counting)
+                .setUpdateGraph(outer.getUpdateGraph())
+                .setOperationInitializer(outer.getOperationInitializer())
+                .build().open()) {
+            // validating parses the filter without compiling it
+            final WhereFilter[] filters = validator.validateSelectFilters(
+                    new String[] {"S.length() > 2 && A % 3 == 1"}, input.getDefinition());
+            Assert.assertEquals(1, filters.length);
+            Assert.assertTrue(filters[0] instanceof ConditionFilter);
+            Assert.assertEquals(0, requests.get());
+
+            validator.validateWhereFilters(List.of(WhereFilter.of(Filter.not(Filter.and(
+                    WhereFilterFactory.getExpression("S.length() < 3"),
+                    WhereFilterFactory.getExpression("A > 4"))))), input.getDefinition());
+            Assert.assertEquals(0, requests.get());
+
+            // the engine compiles the filter once, when the where initializes it
+            final Table result = input.where(Filter.and(filters));
+            Assert.assertEquals(1, requests.get());
+            Assert.assertEquals(3, result.size());
+
+            // a rejected filter is not compiled either
+            final IllegalStateException ise = Assert.assertThrows(IllegalStateException.class,
+                    () -> validator.validateSelectFilters(new String[] {"S.isEmpty()"}, input.getDefinition()));
+            Assert.assertEquals(
+                    "User expressions are not permitted to use method isEmpty() on class java.lang.String",
+                    ise.getMessage());
+            Assert.assertEquals(1, requests.get());
+        }
     }
 }
