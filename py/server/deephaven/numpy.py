@@ -53,23 +53,13 @@ def _columns_to_2d_numpy_array(
 ) -> np.ndarray:
     """Produces a 2d numpy array from the given Java arrays of the same component type and their Table column
     definitions"""
-    # The caller checks that all the columns have the same data type.
-    dtype = col_defs[0].data_type
     # Each array gets its own column definition, so an error names the column it came from.
     try:
-        if dtype.is_primitive:
-            np_array = np.empty(
-                shape=(len(j_arrays[0]), len(j_arrays)), dtype=dtype.np_type
-            )
-            for i, (c, j_array) in enumerate(zip(col_defs, j_arrays, strict=True)):
-                np_array[:, i] = _column_to_numpy_array(col_def=c, j_array=j_array)
-            return np_array
-        else:
-            np_arrays = [
-                _column_to_numpy_array(col_def=c, j_array=j_array)
-                for c, j_array in zip(col_defs, j_arrays, strict=True)
-            ]
-            return np.stack(np_arrays, axis=1)
+        np_arrays = [
+            _column_to_numpy_array(col_def=c, j_array=j_array)
+            for c, j_array in zip(col_defs, j_arrays, strict=True)
+        ]
+        return np.stack(np_arrays, axis=1)
     except DHError:
         raise
     except Exception as e:
