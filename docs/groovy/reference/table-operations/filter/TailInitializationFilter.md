@@ -8,7 +8,7 @@ title: TailInitializationFilter
 
 Use `TailInitializationFilter` when a query restarts mid-day against a large [add-only](../../../conceptual/table-types.md#specialization-2-add-only) table and only recent rows matter at startup.
 
-It also helps when a large dataset periodically appends a complete new copy of its data and a downstream [`lastBy`](../group-and-aggregate/lastBy.md) keeps only the latest copy. If every copy lands in the same [partition](#how-the-filter-chooses-rows) and the retained window covers the latest copy, the initial [`lastBy`](../group-and-aggregate/lastBy.md) skips the older copies. Their rows would not appear in its result anyway.
+It also helps when a large dataset periodically appends a complete new copy of its data and a downstream [`lastBy`](../group-and-aggregate/lastBy.md) keeps only the latest copy. If every copy lands in the same [partition](#how-the-filter-chooses-rows) and the retained window covers the latest copy, the initial [`lastBy`](../group-and-aggregate/lastBy.md) skips the older copies that fall outside the window. Their rows would not appear in its result anyway.
 
 If each copy is written to its own file or location, each copy is a separate partition. The filter then keeps the most recent rows of every copy, so it skips none of them.
 
