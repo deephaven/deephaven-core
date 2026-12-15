@@ -47,10 +47,10 @@ Otherwise, `False`. For example, `remove_data_index` returns `False` in these ca
 
 A `True` result does not always mean that operations stop finding the index. See [When an index is removed](#when-an-index-is-removed).
 
-`remove_data_index` raises a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError) in these cases:
+If the table has not yet assembled its rows from its source, such as a [Parquet table](../../how-to-guides/data-import-export/parquet-import.md) that no operation has read from yet, `remove_data_index` returns `False` without checking the key columns. Otherwise, it raises a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError) in these cases:
 
 - The index is one that the table's source provides, such as an index [saved with a Parquet table](../../how-to-guides/data-indexes.md#persist-data-indexes-with-parquet) or the index Deephaven creates for a [partitioning column](../../how-to-guides/data-indexes.md#partitioning-columns-as-data-indexes).
-- A key column does not exist. The exception is a table that has never had a [data index](../../how-to-guides/data-indexes.md): no data index has been created for it or for any table that shares its [row set](../../conceptual/table-update-model.md#describing-table-updates), and its source provides none. For such a table, `remove_data_index` returns `False`.
+- A key column does not exist, and the table is [set up for indexing](./data-index.md#returns). For a table that is not, `remove_data_index` returns `False`.
 
 ## When an index is removed
 

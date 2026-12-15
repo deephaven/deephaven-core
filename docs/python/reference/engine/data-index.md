@@ -60,7 +60,7 @@ If `create_if_absent` is `False`, `data_index` returns `None` in any of these ca
 
 Once a table is set up for indexing, a missing key column raises a `DHError` instead of returning `None`. A table is set up for indexing the first time any of these happens to it or to a table that shares its [row set](../../conceptual/table-update-model.md#describing-table-updates):
 
-- `data_index` is called on it with `create_if_absent=True`, even if the call fails because a column is missing.
+- `data_index` is called on it with `create_if_absent=True` and at least one key column, even if the call fails because a column is missing.
 - It is [written to Parquet with index columns](../../how-to-guides/data-indexes.md#persist-data-indexes-with-parquet).
 - It is a [partitioned Parquet table](../../how-to-guides/data-import-export/parquet-import.md#read-partitioned-parquet-directories), which has an index on each partitioning column.
 - It is a [static](../../conceptual/table-types.md) Parquet table whose files have [saved indexes](../../how-to-guides/data-indexes.md#persist-data-indexes-with-parquet).
@@ -92,7 +92,7 @@ Table operations do not take a [data index](../../how-to-guides/data-indexes.md)
 Computing an index builds its backing [`table`](/core/pydoc/code/deephaven.experimental.data_index.html#deephaven.experimental.data_index.DataIndex.table) of unique keys and their row keys. [`where`](../table-operations/filter/where.md) uses a table-level index only after the index is computed, and never computes one itself. It can still use the index saved in each Parquet file directly. See [Persist data indexes with Parquet](../../how-to-guides/data-indexes.md#persist-data-indexes-with-parquet) in the Data indexes guide. The time at which an index is computed depends on where the index comes from and on `create_if_absent`:
 
 - When `create_if_absent` is `True` and the table's source does not provide the index, `data_index` computes the index before it returns, unless the index is already computed. Operations can use the index right away. The `data_index` call includes the time to compute the index.
-- When the table's source provides the index, such as an index [saved with a Parquet table](../../how-to-guides/data-indexes.md#persist-data-indexes-with-parquet), the index is computed the first time a join, sort, aggregation, or [`where_in`](../table-operations/filter/where-in.md) needs it, or when code reads its [`table`](/core/pydoc/code/deephaven.experimental.data_index.html#deephaven.experimental.data_index.DataIndex.table) property.
+- When the table's source provides the index, the index on a [partitioning column](../../how-to-guides/data-indexes.md#partitioning-columns-as-data-indexes) is already computed. Any other index that the source provides, such as an index [saved with a Parquet table](../../how-to-guides/data-indexes.md#persist-data-indexes-with-parquet), is computed the first time a join, sort, aggregation, or [`where_in`](../table-operations/filter/where-in.md) needs it, or when code reads its [`table`](/core/pydoc/code/deephaven.experimental.data_index.html#deephaven.experimental.data_index.DataIndex.table) property.
 - When `create_if_absent` is `False`, the returned index may not be computed yet. Reading its [`table`](/core/pydoc/code/deephaven.experimental.data_index.html#deephaven.experimental.data_index.DataIndex.table) property computes it.
 
 Which index an operation can use depends on its key columns:

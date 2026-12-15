@@ -48,10 +48,10 @@ Otherwise, `false`. For example, `removeDataIndex` returns `false` in these case
 
 A `true` result does not always mean that operations stop finding the index. See [When an index is removed](#when-an-index-is-removed).
 
-`removeDataIndex` throws an exception in these cases:
+If the table has not yet assembled its rows from its source, such as a [Parquet table](../../how-to-guides/data-import-export/parquet-import.md) that no operation has read from yet, `removeDataIndex` returns `false` without checking the key columns. Otherwise, it throws an exception in these cases:
 
 - `IllegalArgumentException`: The index is one that the table's source provides, such as an index [saved with a Parquet table](../../how-to-guides/data-indexes.md#persist-data-indexes-with-parquet) or the index Deephaven creates for a [partitioning column](../../how-to-guides/data-indexes.md#partitioning-columns-as-data-indexes).
-- [`NoSuchColumnException`](/core/javadoc/io/deephaven/engine/table/impl/NoSuchColumnException.html): A key column does not exist. The exception is a table that has never had a [data index](../../how-to-guides/data-indexes.md): no data index has been created for it or for any table that shares its [row set](../../conceptual/table-update-model.md#describing-table-updates), and its source provides none. For such a table, `removeDataIndex` returns `false`.
+- [`NoSuchColumnException`](/core/javadoc/io/deephaven/engine/table/impl/NoSuchColumnException.html): A key column does not exist, and the table is [set up for indexing](./getDataIndex.md#returns). For a table that is not, `removeDataIndex` returns `false`.
 
 ## When an index is removed
 

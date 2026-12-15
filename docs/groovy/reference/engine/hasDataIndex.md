@@ -35,7 +35,7 @@ Returns `true` if the table has a [usable](./getDataIndex.md#returns) [data inde
 
 A table can have a data index that [`getOrCreateDataIndex`](./getOrCreateDataIndex.md) did not create for it. Deephaven creates one for each [partitioning column](../../how-to-guides/data-indexes.md#partitioning-columns-as-data-indexes), registers [indexes saved with Parquet files](../../how-to-guides/data-indexes.md#persist-data-indexes-with-parquet), and some derived tables [inherit their parent's indexes](../../how-to-guides/data-indexes.md#data-index-inheritance).
 
-`hasDataIndex` throws a [`NoSuchColumnException`](/core/javadoc/io/deephaven/engine/table/impl/NoSuchColumnException.html) if a key column does not exist in the table. This does not apply to a table that has never had a [data index](../../how-to-guides/data-indexes.md), either for itself or for any table that shares its [row set](../../conceptual/table-update-model.md#describing-table-updates), such as the result of [`update`](../table-operations/select/update.md) or [`view`](../table-operations/select/view.md) on it. For such a table, `hasDataIndex` returns `false` instead, even when a column name is misspelled.
+`hasDataIndex` throws a [`NoSuchColumnException`](/core/javadoc/io/deephaven/engine/table/impl/NoSuchColumnException.html) if a key column does not exist in the table. This does not apply to a table that is not yet [set up for indexing](./getDataIndex.md#returns). For such a table, `hasDataIndex` returns `false` instead, even when a column name is misspelled.
 
 The result describes the table at the time of the call. A later call for the same key column(s) can return `false` in these cases:
 
