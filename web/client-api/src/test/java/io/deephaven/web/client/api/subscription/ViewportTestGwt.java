@@ -57,6 +57,8 @@ public class ViewportTestGwt extends AbstractAsyncGwtTestCase {
                             ".format_columns(['I=I>2 ? GREEN : RED', 'I = Decimal(`0.00%`)', 'Timestamp = Date(`yyyy_MM_dd`)'])")
             .script("blinkOne",
                     "time_table(\"PT00:00:01\").update([\"I=i\", \"J=1\"]).last_by(by=\"J\").where(\"I%2 != 0\")")
+            // Many rows each cycle, so a viewport past the first row has data
+            .script("blinkTable", "time_table(\"PT0.01S\", blink_table=True)")
             .script("big", "empty_table(1_000_000).update_view(['I=i', 'Str=``+I']).where('I % 2 == 0')")
             .script("small", "big.head(100)")
             .script("arrays", "small.update('A = I % 4').group_by('A').update('J = I.toArray()')")
@@ -693,6 +695,35 @@ public class ViewportTestGwt extends AbstractAsyncGwtTestCase {
                         assertEquals(0, data.getRows().length);
                         return Promise.resolve(table);
                     });
+                })
+                .then(this::finish).catch_(this::report);
+    }
+
+    public void testBlinkViewportPastFirstRow() {
+        connect(tables)
+                .then(table("blinkTable"))
+                .then(table -> {
+                    delayTestFinish(10_000);
+                    Column timestamp = table.findColumn("Timestamp");
+                    table.setViewport(10, 19, null);
+                    // the first update after the subscription is empty; wait for one with a full viewport
+                    return waitForEventWhere(table, JsTable.EVENT_UPDATED, (Event<ViewportData> e) -> {
+                        ViewportData viewport = e.getDetail();
+                        if (viewport.getRows().length == 0) {
+                            return false;
+                        }
+                        assertEquals(10, viewport.getRows().length);
+                        assertEquals(10d, viewport.getOffset());
+                        for (int ii = 0; ii < 10; ii++) {
+                            TableData.Row row = viewport.getRows().getAt(ii);
+                            assertEquals(10L + ii, row.getIndex().getWrapped());
+                            Any value = row.get(timestamp);
+                            assertNotNull("row " + ii, value);
+                            assertEquals(value, viewport.get(10L + ii).get(timestamp));
+                            assertEquals(value, viewport.getData(ii, timestamp));
+                        }
+                        return true;
+                    }, 8000);
                 })
                 .then(this::finish).catch_(this::report);
     }

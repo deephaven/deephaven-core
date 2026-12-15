@@ -164,6 +164,12 @@ public abstract class WebBarrageSubscription {
 
         private final Mode mode;
 
+        /**
+         * With a server viewport, the table positions of the rows held, which the server sends as offsets within the
+         * viewport; empty for a full subscription.
+         */
+        private RangeSet viewportPositions = RangeSet.empty();
+
         public BlinkImpl(ClientTableState state, ViewportChangedHandler viewportChangedHandler,
                 DataChangedHandler dataChangedHandler, WebColumnData[] dataSinks) {
             super(state, viewportChangedHandler, dataChangedHandler, dataSinks);
@@ -182,13 +188,19 @@ public abstract class WebBarrageSubscription {
                 assert message.modColumnData[i].rowsModified.isEmpty();
             }
 
-            if (message.rowsIncluded.isEmpty()) {
+            // The last rows received stay until more arrive, except that a new viewport drops rows held for the old one
+            if (message.rowsIncluded.isEmpty() && !(message.isSnapshot && serverViewport != null)) {
                 return;
             }
 
             long addedRows = message.rowsIncluded.size();
             RangeSet destinationRowSet;
-            if (mode == Mode.APPEND) {
+            if (addedRows == 0) {
+                destinationRowSet = RangeSet.empty();
+                if (mode == Mode.BLINK) {
+                    capacity = 0;
+                }
+            } else if (mode == Mode.APPEND) {
                 destinationRowSet = RangeSet.ofRange(capacity, capacity + addedRows - 1);
                 capacity += addedRows;
             } else {
@@ -210,10 +222,23 @@ public abstract class WebBarrageSubscription {
 
             currentRowSet.clear();
 
-            currentRowSet.addRangeSet(message.rowsAdded);
-            state.setSize(message.rowsAdded.size());
-            dataChangedHandler.onDataChanged(message.rowsAdded, message.rowsRemoved, RangeSet.empty(), message.shifted,
-                    new BitSet(0));
+            if (serverViewport == null) {
+                currentRowSet.addRangeSet(message.rowsAdded);
+                state.setSize(message.rowsAdded.size());
+                dataChangedHandler.onDataChanged(message.rowsAdded, message.rowsRemoved, RangeSet.empty(),
+                        message.shifted, new BitSet(0));
+                return;
+            }
+
+            // A viewport's rows are read by table position, like a non-blink viewport's
+            final RangeSet prevViewportPositions = viewportPositions;
+            viewportPositions = viewportPositions(serverViewport, serverReverseViewport, message.tableSize);
+            if (message.tableSize > 0) {
+                currentRowSet.addRange(new Range(0, message.tableSize - 1));
+            }
+            state.setSize(message.tableSize);
+            dataChangedHandler.onDataChanged(viewportPositions.copy(), prevViewportPositions, RangeSet.empty(),
+                    message.shifted, new BitSet(0));
         }
 
         @Override
@@ -221,7 +246,14 @@ public abstract class WebBarrageSubscription {
             if (!isSubscribedColumn(col)) {
                 throw new NoSuchElementException("No column at index " + col);
             }
-            return destSources[col].get(key);
+            if (serverViewport == null) {
+                return destSources[col].get(key);
+            }
+            long pos = viewportPositions.find(key);
+            if (pos < 0) {
+                return null;
+            }
+            return destSources[col].get(pos);
         }
     }
 
