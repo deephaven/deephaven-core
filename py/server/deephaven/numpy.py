@@ -55,16 +55,16 @@ def _columns_to_2d_numpy_array(
     definitions"""
     # The caller checks that all the columns have the same data type.
     dtype = col_defs[0].data_type
+    # Each array gets its own column definition, so an error names the column it came from.
     try:
         if dtype.is_primitive:
             np_array = np.empty(
                 shape=(len(j_arrays[0]), len(j_arrays)), dtype=dtype.np_type
             )
-            for i, j_array in enumerate(j_arrays):
-                np_array[:, i] = np.frombuffer(j_array, dtype.np_type)
+            for i, (c, j_array) in enumerate(zip(col_defs, j_arrays, strict=True)):
+                np_array[:, i] = _column_to_numpy_array(col_def=c, j_array=j_array)
             return np_array
         else:
-            # Each array gets its own column definition, so an error names the column it came from.
             np_arrays = [
                 _column_to_numpy_array(col_def=c, j_array=j_array)
                 for c, j_array in zip(col_defs, j_arrays, strict=True)
