@@ -314,12 +314,12 @@ Beyond [query-string](./query-string-overview.md) filters, Deephaven provides ut
 
 ### `TailInitializationFilter`
 
-[`TailInitializationFilter`](/core/pydoc/code/deephaven.table.html#deephaven.table.TailInitializationFilter) keeps only the most recent rows when a query initializes, so downstream operations start from a smaller input. After that, every new row passes. Use it when a query restarts mid-day against a large [add-only](../conceptual/table-types.md#specialization-2-add-only) table and only recent rows matter at startup.
+[`TailInitializationFilter`](../reference/table-operations/filter/TailInitializationFilter.md) keeps only the most recent rows when a query initializes, so downstream operations start from a smaller input. After that, every new row passes. Use it when a query restarts mid-day against a large [add-only](../conceptual/table-types.md#specialization-2-add-only) table and only recent rows matter at startup.
 
 It works per partition. A partition is one region of the source table, such as one file, or one contiguous range of row keys.
 
-- [`most_recent`](/core/pydoc/code/deephaven.table.html#deephaven.table.TailInitializationFilter.most_recent) keeps rows within a time period of each partition's newest timestamp. Each partition must be sorted by the timestamp column, with no null timestamps.
-- [`most_recent_rows`](/core/pydoc/code/deephaven.table.html#deephaven.table.TailInitializationFilter.most_recent_rows) keeps the last rows of each partition by position.
+- [`most_recent`](../reference/table-operations/filter/TailInitializationFilter.md#most_recent) keeps rows within a time period of each partition's newest timestamp. Each partition must be sorted by the timestamp column, with no null timestamps.
+- [`most_recent_rows`](../reference/table-operations/filter/TailInitializationFilter.md#most_recent_rows) keeps the last rows of each partition by position.
 
 See the [`TailInitializationFilter`](../reference/table-operations/filter/TailInitializationFilter.md) reference page for usage examples.
 

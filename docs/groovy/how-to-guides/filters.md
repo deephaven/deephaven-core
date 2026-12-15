@@ -282,12 +282,12 @@ Beyond [query-string](./query-string-overview.md) filters, Deephaven provides ut
 
 ### `TailInitializationFilter`
 
-[`TailInitializationFilter`](/core/javadoc/io/deephaven/engine/table/impl/util/TailInitializationFilter.html) keeps only the most recent rows when a query initializes, so downstream operations start from a smaller input. After that, every new row passes. Use it when a query restarts mid-day against a large [add-only](../conceptual/table-types.md#specialization-2-add-only) table and only recent rows matter at startup.
+[`TailInitializationFilter`](../reference/table-operations/filter/TailInitializationFilter.md) keeps only the most recent rows when a query initializes, so downstream operations start from a smaller input. After that, every new row passes. Use it when a query restarts mid-day against a large [add-only](../conceptual/table-types.md#specialization-2-add-only) table and only recent rows matter at startup.
 
 It works per partition. A partition is one region of the source table, such as one file, or one contiguous range of row keys.
 
-- [`mostRecent`](/core/javadoc/io/deephaven/engine/table/impl/util/TailInitializationFilter.html) keeps rows within a time period of each partition's newest timestamp. Each partition must be sorted by the timestamp column, with no null timestamps.
-- [`mostRecentRows`](/core/javadoc/io/deephaven/engine/table/impl/util/TailInitializationFilter.html) keeps the last rows of each partition by position.
+- [`mostRecent`](../reference/table-operations/filter/TailInitializationFilter.md#mostrecent-period) keeps rows within a time period of each partition's newest timestamp. Each partition must be sorted by the timestamp column, with no null timestamps.
+- [`mostRecentRows`](../reference/table-operations/filter/TailInitializationFilter.md#mostrecentrows) keeps the last rows of each partition by position.
 
 See the [`TailInitializationFilter`](../reference/table-operations/filter/TailInitializationFilter.md) reference page for usage examples.
 
