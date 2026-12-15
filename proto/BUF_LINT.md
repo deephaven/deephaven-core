@@ -45,8 +45,10 @@ Most of the volume is in `table.proto` (198) and `console.proto` (95).
   commit, so only the PR's own changes are compared.
 - On a push to `main` or `rc/v*`, against the commit before the push (`github.event.before`).
 
-It is skipped when the commit compared against has no `buf.yaml` (for example, the PR that adds it), when a
-push creates a branch, or when a PR has the `buf skip breaking` label, for intentional breaks.
+It is skipped when a push creates a branch, or when a PR has the `buf skip breaking` label, for intentional breaks.
+
+Rollout: the commit compared against must have a `buf.yaml`, or buf cannot compile it. The PR that adds `buf.yaml`
+needs the `buf skip breaking` label, and the first push to `main` after it merges will fail the breaking check once.
 
 Run locally: `buf breaking --against '.git#ref=main' --against-config buf.yaml`.
 
