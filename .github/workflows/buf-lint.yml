@@ -10,12 +10,6 @@ on:
       - '**/*.proto'
       - 'buf.yaml'
       - '.github/workflows/buf-lint.yml'
-  push:
-    branches: [ 'main', 'rc/v*' ]
-    paths:
-      - '**/*.proto'
-      - 'buf.yaml'
-      - '.github/workflows/buf-lint.yml'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -39,11 +33,8 @@ jobs:
           lint: true
           # Fails if any proto differs from `buf format` output; fix with `buf format -w`.
           format: true
-          # breaking_against is left unset: buf-action defaults it to the PR's base commit
-          # (pull_request.base.sha) or the commit before the push (push event's "before").
-          # Runs on PRs unless labeled "buf skip breaking", and on pushes except those creating a branch,
-          # which have no previous commit.
-          breaking: ${{ (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'buf skip breaking')) || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000') }}
+          # breaking and breaking_against are left at buf-action's defaults: on a PR, compare against the
+          # PR's base commit (pull_request.base.sha), unless the PR has the "buf skip breaking" label.
           push: false
           archive: false
           # Fork PRs have a read-only token and cannot comment

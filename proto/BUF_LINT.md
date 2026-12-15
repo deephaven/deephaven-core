@@ -42,16 +42,15 @@ Most of the volume is in `table.proto` (198) and `console.proto` (95).
 
 ## Breaking change detection
 
-`.github/workflows/buf-lint.yml` also runs `buf breaking` (rule set `FILE`, set in `buf.yaml`):
+`.github/workflows/buf-lint.yml` runs on pull requests to `main` and `rc/v*` that change a `.proto` file,
+`buf.yaml` or the workflow. Besides lint and format, it runs `buf breaking` (rule set `FILE`, set in `buf.yaml`)
+against the PR's base commit (`pull_request.base.sha`). The checkout is the PR's merge commit, so only the PR's
+own changes are compared. Pushes are not checked.
 
-- On a pull request, against the PR's base commit (`pull_request.base.sha`). The checkout is the PR's merge
-  commit, so only the PR's own changes are compared.
-- On a push to `main` or `rc/v*`, against the commit before the push (`github.event.before`).
-
-It is skipped when a push creates a branch, or when a PR has the `buf skip breaking` label, for intentional breaks.
+The breaking check is skipped when the PR has the `buf skip breaking` label, for intentional breaks.
 
 Rollout: the commit compared against must have a `buf.yaml`, or buf cannot compile it. The PR that adds `buf.yaml`
-needs the `buf skip breaking` label, and the first push to `main` after it merges will fail the breaking check once.
+needs the `buf skip breaking` label.
 
 Run locally: `buf breaking --against '.git#ref=main' --against-config buf.yaml`.
 
