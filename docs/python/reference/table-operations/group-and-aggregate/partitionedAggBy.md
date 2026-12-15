@@ -4,11 +4,11 @@ title: partitioned_agg_by
 
 `partitioned_agg_by` is a convenience method that performs an [`agg_by`](./aggBy.md) operation on the source table and wraps the result in a [`PartitionedTable`](/core/pydoc/code/deephaven.table.html#deephaven.table.PartitionedTable). The [partitioned table](../../../how-to-guides/partitioned-tables.md)'s underlying table has one row per group, with these columns:
 
-- The key columns.
-- One column for each aggregation result.
-- A constituent column, whose cells are tables that hold each group's rows.
+- The key columns
+- One column for each aggregation result
+- A constituent column, whose cells are tables that hold each group's rows
 
-A partition aggregation, created by [`agg.partition`](./AggPartition.md), produces the constituent column. If `aggs` does not include one, `partitioned_agg_by` adds one named `__CONSTITUENT__`. To name the constituent column or leave the key columns out of the constituent tables, include a [`agg.partition`](./AggPartition.md) in `aggs`.
+A partition aggregation, created by [`agg.partition`](./AggPartition.md), produces the constituent column. If `aggs` does not include one, `partitioned_agg_by` adds one named `__CONSTITUENT__`. To name the constituent column or leave the key columns out of the constituent tables, include an [`agg.partition`](./AggPartition.md) in `aggs`.
 
 Use `partitioned_agg_by` instead of [`partition_by`](./partitionBy.md) when each group's row in the [partitioned table](../../../how-to-guides/partitioned-tables.md) should also carry aggregated values, such as a per-group [median](./AggMed.md), alongside its constituent table.
 

@@ -4,11 +4,11 @@ title: partitionedAggBy
 
 `partitionedAggBy` is a convenience method that performs an [`aggBy`](./aggBy.md) operation on the source table and wraps the result in a [`PartitionedTable`](/core/javadoc/io/deephaven/engine/table/PartitionedTable.html). The [partitioned table](../../../how-to-guides/partitioned-tables.md)'s underlying table has one row per group, with these columns:
 
-- The key columns.
-- One column for each aggregation result.
-- A constituent column, whose cells are tables that hold each group's rows.
+- The key columns
+- One column for each aggregation result
+- A constituent column, whose cells are tables that hold each group's rows
 
-A partition aggregation, created by [`AggPartition`](./AggPartition.md), produces the constituent column. If `aggregations` does not include one, `partitionedAggBy` adds one named `__CONSTITUENT__`. To name the constituent column or leave the key columns out of the constituent tables, include a [`AggPartition`](./AggPartition.md) in `aggregations`.
+A partition aggregation, created by [`AggPartition`](./AggPartition.md), produces the constituent column. If `aggregations` does not include one, `partitionedAggBy` adds one named `__CONSTITUENT__`. To name the constituent column or leave the key columns out of the constituent tables, include an [`AggPartition`](./AggPartition.md) in `aggregations`.
 
 Use `partitionedAggBy` instead of [`partitionBy`](./partitionBy.md) when each group's row in the [partitioned table](../../../how-to-guides/partitioned-tables.md) should also carry aggregated values, such as a per-group [median](./AggMed.md), alongside its constituent table.
 

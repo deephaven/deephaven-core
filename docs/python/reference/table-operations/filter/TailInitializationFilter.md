@@ -171,7 +171,7 @@ result = TailInitializationFilter.most_recent_rows(source, 2)
 result_filtered = TailInitializationFilter.most_recent_rows(filtered, 2)
 ```
 
-`where` keeps the original row keys, so `filtered` has four ranges: 1-4, 6-9, 11-14, and 16-19. `result` contains the last 2 rows of `source`, seconds 18 and 19. `result_filtered` keeps the last 2 rows of each range, so it contains 8 rows: seconds 3, 4, 8, 9, 13, 14, 18, and 19.
+[`where`](./where.md) keeps the original row keys, so `filtered` has four ranges: 1-4, 6-9, 11-14, and 16-19. `result` contains the last 2 rows of `source`, seconds 18 and 19. `result_filtered` keeps the last 2 rows of each range, so it contains 8 rows: seconds 3, 4, 8, 9, 13, 14, 18, and 19.
 
 ## Related documentation
 

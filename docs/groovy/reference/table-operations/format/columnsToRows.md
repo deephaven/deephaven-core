@@ -6,8 +6,8 @@ The `columnsToRows` method converts a table's columns into rows, reshaping a wid
 
 The input columns that become rows are the transposed columns. The result has:
 
-- A label column, which identifies the transposed column that each value came from. By default it holds the column's name. The `labels` parameter supplies other labels.
-- One or more value columns, which hold the values from the transposed columns.
+- A label column identifies the transposed column that each value came from. By default it holds the column's name. The `labels` parameter supplies other labels.
+- One or more value columns hold the values from the transposed columns.
 
 Each row of the source table becomes one output row for each label.
 
@@ -80,9 +80,9 @@ Used by the third overload, with `valueColumns` and `labels`. An array of arrays
 
 A new table with one row for each combination of source row and label. If `source` is [refreshing](../../../conceptual/table-types.md), the result is too: it updates as rows are added to, removed from, or modified in `source`. The result contains these columns, in this order:
 
-- Every source column that is not transposed, in source order. Each value repeats on every row produced from its source row.
-- `labelColumn`, a `String` column that holds the label.
-- Each value column, which has the same type as the transposed columns that feed it. On each row, it holds the value from the transposed column that matches that row's label, as described under `labels` and `transposeColumns`.
+- Every source column that is not transposed appears first, in source order. Each value repeats on every row produced from its source row.
+- `labelColumn` is a `String` column that holds the label.
+- Each value column has the same type as the transposed columns that feed it. On each row, it holds the value from the transposed column that matches that row's label, as described under `labels` and `transposeColumns`.
 
 ## Examples
 
