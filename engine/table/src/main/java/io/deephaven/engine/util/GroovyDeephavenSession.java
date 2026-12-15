@@ -183,6 +183,9 @@ public class GroovyDeephavenSession extends AbstractScriptSession<GroovySnapshot
             @Nullable final Listener changeListener,
             final RunScripts runScripts) throws IOException {
 
+        // Console imports, including the defaults, live in ConsoleImports so that a later import can replace an
+        // earlier one with the same name. Loaded .groovy files only ever get the defaults, which are all top-level
+        // classes, so a single reused ImportCustomizer is safe there.
         final ConsoleImports consoleImports = new ConsoleImports();
         final ImportCustomizer loadedGroovyScriptImports = new ImportCustomizer();
 
@@ -303,6 +306,10 @@ public class GroovyDeephavenSession extends AbstractScriptSession<GroovySnapshot
         imports.addStaticStars(DEFAULT_STATIC_STAR_IMPORTS);
     }
 
+    /**
+     * Applies the console imports with a new {@link ImportCustomizer} for each compilation. Groovy 6 rejects a script
+     * that imports a nested class when a reused {@link ImportCustomizer} already holds that class.
+     */
     private static final class ConsoleImports extends CompilationCustomizer {
         private final Map<String, GroovyImport> imports = new LinkedHashMap<>();
 
