@@ -28,7 +28,7 @@ source = empty_table(10).update("X = i")
 source_index = data_index(source, ["X"])
 ```
 
-You don't need to keep a variable that refers to the index. The table keeps the index that [`data_index`](../reference/engine/data-index.md) creates until you remove it with [`remove_data_index`](../reference/engine/remove-data-index.md). On a [refreshing](../conceptual/table-types.md) table, releasing the [liveness scope](../conceptual/liveness-scope-concept.md) that manages the index also releases the index.
+You don't need to keep a variable that refers to the index. The table keeps the index that [`data_index`](../reference/engine/data-index.md) creates until you remove it with [`remove_data_index`](../reference/engine/remove-data-index.md). On a [refreshing](../conceptual/table-types.md) table, releasing the [liveness scope](../conceptual/liveness-scope-concept.md) that manages the index also releases the index, unless a table operation that uses the index, such as a refreshing [`where_in`](../reference/table-operations/filter/where-in.md), still manages it.
 
 > [!IMPORTANT]
 > If the table has no index on those key columns, [`data_index`](../reference/engine/data-index.md) computes one before it returns it: it builds the index's backing [`table`](/core/pydoc/code/deephaven.experimental.data_index.html#deephaven.experimental.data_index.DataIndex.table) of unique keys and their [row sets](../conceptual/table-update-model.md#describing-table-updates). On a large table, this takes time. If the table already has an index on those key columns, [`data_index`](../reference/engine/data-index.md) returns that index instead of computing a new one.

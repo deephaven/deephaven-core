@@ -63,7 +63,7 @@ Once an index is removed:
 - Operations no longer find it, and [`data_index`](./data-index.md) creates a new one.
 - Operations that already use the removed index continue to use it.
 - On a [static](../../conceptual/table-types.md#static-tables) table, the removed index is reclaimed once nothing else references it.
-- On a [refreshing](../../conceptual/table-types.md) table, the removed index can keep its backing [`table`](/core/pydoc/code/deephaven.experimental.data_index.html#deephaven.experimental.data_index.DataIndex.table) of keys and [row sets](../../conceptual/table-update-model.md#describing-table-updates) up to date until the [liveness scopes](../../conceptual/liveness-scope-concept.md) that manage it release it. To control when a refreshing index stops updating, create it inside a [`liveness_scope`](./liveness-scope.md).
+- On a [refreshing](../../conceptual/table-types.md) table, the removed index can keep its backing [`table`](/core/pydoc/code/deephaven.experimental.data_index.html#deephaven.experimental.data_index.DataIndex.table) of keys and [row sets](../../conceptual/table-update-model.md#describing-table-updates) up to date until every [liveness scope](../../conceptual/liveness-scope-concept.md) and table operation that manages it releases it. To control when a refreshing index stops updating, create it inside a [`liveness_scope`](./liveness-scope.md).
 
 ## Examples
 

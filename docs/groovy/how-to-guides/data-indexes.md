@@ -27,7 +27,7 @@ source = emptyTable(10).update("X = i")
 sourceIndex = getOrCreateDataIndex(source, "X")
 ```
 
-You don't need to keep a variable that refers to the index. The table keeps the index that [`getOrCreateDataIndex`](../reference/engine/getOrCreateDataIndex.md) creates until you remove it with [`removeDataIndex`](../reference/engine/removeDataIndex.md). On a [refreshing](../conceptual/table-types.md) table, releasing the [liveness scope](../conceptual/liveness-scope-concept.md) that manages the index also releases the index.
+You don't need to keep a variable that refers to the index. The table keeps the index that [`getOrCreateDataIndex`](../reference/engine/getOrCreateDataIndex.md) creates until you remove it with [`removeDataIndex`](../reference/engine/removeDataIndex.md). On a [refreshing](../conceptual/table-types.md) table, releasing the [liveness scope](../conceptual/liveness-scope-concept.md) that manages the index also releases the index, unless a table operation that uses the index, such as a refreshing [`whereIn`](../reference/table-operations/filter/where-in.md), still manages it.
 
 > [!IMPORTANT]
 > If the table has no index on those key columns, [`getOrCreateDataIndex`](../reference/engine/getOrCreateDataIndex.md) computes one before it returns it: it builds the index's backing [`table`](/core/javadoc/io/deephaven/engine/table/BasicDataIndex.html#table()) of unique keys and their [row sets](../conceptual/table-update-model.md#describing-table-updates). On a large table, this takes time. If the table already has an index on those key columns, [`getOrCreateDataIndex`](../reference/engine/getOrCreateDataIndex.md) returns that index instead of computing a new one.
