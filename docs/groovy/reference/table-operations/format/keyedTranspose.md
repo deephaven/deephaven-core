@@ -149,6 +149,7 @@ These rules can turn data values into column names that are hard to read. For ex
 - [`aggBy`](../group-and-aggregate/aggBy.md)
 - [`AggCount`](../group-and-aggregate/AggCount.md)
 - [`AggSum`](../group-and-aggregate/AggSum.md)
+- [`columnsToRows`](./columnsToRows.md)
 - [`intCol`](../create/intCol.md)
 - [`join`](../join/join.md)
 - [`newTable`](../create/newTable.md)

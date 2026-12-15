@@ -15,6 +15,8 @@ Use [`keyedTranspose`](../reference/table-operations/format/keyedTranspose.md) w
 - **Compare series side by side**: Give each metric, sensor, or symbol its own column, with one row per timestamp.
 - **Prepare data for visualization**: Produce the one-column-per-series wide format that some charts expect.
 
+To reshape a table the other way, from wide format to long format, use [`columnsToRows`](../reference/table-operations/format/columnsToRows.md).
+
 ## Basic usage
 
 The simplest use case involves specifying:
@@ -468,5 +470,6 @@ result = KeyedTranspose.keyedTranspose(
 - [`timeTable`](../reference/table-operations/create/timeTable.md)
 - [`update`](../reference/table-operations/select/update.md)
 - [`renameColumns`](../reference/table-operations/select/rename-columns.md)
+- [`columnsToRows`](../reference/table-operations/format/columnsToRows.md)
 - [Input tables](./input-tables.md)
 - [Table types](../conceptual/table-types.md)
