@@ -37,6 +37,12 @@ the following:
   `TicketResolver`s have no service `authWiring`; they authorize through `TicketResolver.Authorization`
   instead — `transform` (to apply ACLs when resolving a ticket) and `authorizePublishRequest` (when
   publishing to a ticket).
+- **Require a session unless the proto says otherwise.** Services bound through a generated
+  `ServiceAuthWiring` refuse a call without a session with `UNAUTHENTICATED` before any hook runs. A
+  method that must answer before login declares `option (allowed_before_authentication) = true` in
+  its `.proto` (see `deephaven_core/proto/auth.proto`). Services with `contextual_auth` (the table
+  services) don't pass through that check, so their handlers must call
+  `sessionService.getCurrentSession()` themselves.
 - **Surface failures as `INVALID_ARGUMENT`.** Throw via `Exceptions.statusRuntimeException` or a plain
   `IllegalArgumentException`; work performed inside a `SessionState` export is sanitized to
   "Details Logged w/ID" (INVALID_ARGUMENT) by the `ObfuscatingErrorTransformer`, so assert on the

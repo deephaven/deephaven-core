@@ -1,0 +1,4 @@
+#!/usr/bin/env sh
+
+# protoc-gen-auth-wiring
+exec java -cp '/authzPlugin/*' io.deephaven.auth.codegen.CombinedAuthWiring

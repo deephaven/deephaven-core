@@ -209,7 +209,7 @@ Report comprehensively:
 | C++ client | `cpp-client/` (see `cpp-client/DESIGN.md`) |
 | R client | `R/` (see `R/DESIGN.md`) |
 | Data connectors | `extensions/` (parquet, kafka, iceberg, s3, csv, jdbc, json, arrow, etc.) |
-| Authentication | `authentication/`, `authorization/` |
+| Authentication | `authentication/`, `proto/proto-backplane-grpc-auth/`, `authorization-codegen/` |
 | Configuration | `Configuration/`, `props/` |
 | Engine dev guidance | `.github/instructions/query-engine.instructions.md` |
 | gRPC dev guidance | `.github/instructions/grpc-services.instructions.md` |
@@ -361,8 +361,8 @@ Report comprehensively:
 - **Entry points**: `authentication/src/main/java/io/deephaven/auth/`
 - **Example providers**: `authentication/example-providers/`
 
-### authorization/ — Authorization framework
-- **Entry points**: `authorization/src/main/java/io/deephaven/auth/`
+### proto/proto-backplane-grpc-auth/ — Authorization framework
+- **Entry points**: `proto/proto-backplane-grpc-auth/src/main/java/io/deephaven/auth/ServiceAuthWiring.java`; the per-service wiring in `io.deephaven.auth.codegen.impl` is generated at build time by `authorization-codegen/`
 
 ## Specialized modules
 

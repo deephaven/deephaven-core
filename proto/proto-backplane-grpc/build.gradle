@@ -13,11 +13,13 @@ configurations {
   download {
     transitive = false
   }
+  authzPlugin {}
 
   js {}
   python {}
   go {}
   protoDocs {}
+  authWiring {}
 }
 
 dependencies {
@@ -48,6 +50,8 @@ dependencies {
   download libs.deephaven.barrage.core
   download libs.arrow.flight.core
 
+  authzPlugin project(path: ':authorization-codegen', configuration: 'shadow')
+
   testImplementation libs.junit4
 }
 
@@ -63,6 +67,12 @@ TaskProvider<Task> generateProtobuf = Docker.registerDockerTask(project, 'genera
         include('BrowserFlight.proto').into('dependencies')
         include('Flight.proto').into('dependencies')
       }
+    }
+    from(configurations.authzPlugin) {
+      into '/authzPlugin'
+    }
+    from('src/main/sh/') {
+      into '/authzPlugin'
     }
   }
 
@@ -83,10 +93,13 @@ def syncProtocJava = tasks.register('syncProtocJava', Sync) {
   into layout.buildDirectory.dir('generated/sources/protoc/java/main')
 }
 
-// Provide js, go, python output as distinct artifacts - the java output will be consumed in this project by
-// declaring it as a new sourceset, see below. This could definitely be more precisely stated, but given that
-// all are generated in the same docker image creation step, we don't need to get too clever here.
+// Provide js, go, python and authorization wiring output as distinct artifacts - the java output will be consumed in
+// this project by declaring it as a new sourceset, see below. This could definitely be more precisely stated, but given
+// that all are generated in the same docker image creation step, we don't need to get too clever here.
 artifacts {
+  authWiring(protoOutputDir.get().dir('auth-wiring')) {
+    builtBy generateProtobuf
+  }
   js(protoOutputDir.get().dir('js')) {
     builtBy generateProtobuf
   }

@@ -1,11 +1,20 @@
 FROM deephaven/protoc-base:local-build
 
+RUN set -eux; \
+    apt-get -qq update; \
+    apt-get install -qq -y --no-install-recommends openjdk-17-jre-headless
+
+COPY authzPlugin /authzPlugin
+
+RUN chmod +x /authzPlugin/protoc-gen-auth-wiring
+
 COPY src/main/proto /includes
 
 COPY dependencies /dependencies
 
 RUN set -eux; \
   mkdir -p /generated/java; \
+  mkdir -p /generated/auth-wiring; \
   mkdir -p /generated/js; \
   mkdir -p /generated/go; \
   mkdir -p /generated/python; \
@@ -16,12 +25,15 @@ RUN set -eux; \
   mkdir -p /generated/proto-doc/multi-md; \
   /opt/protoc/bin/protoc \
     --plugin=protoc-gen-grpc=/opt/java/bin/protoc-gen-grpc-java \
+    --plugin=protoc-gen-dh-auth=/authzPlugin/protoc-gen-auth-wiring \
     --java_out=/generated/java \
     --grpc_out=/generated/java \
+    --dh-auth_out=/generated/auth-wiring \
     -I/dependencies \
     -I/includes \
     /dependencies/BrowserFlight.proto \
     /includes/deephaven_core/proto/ticket.proto \
+    /includes/deephaven_core/proto/auth.proto \
     /includes/deephaven_core/proto/console.proto \
     /includes/deephaven_core/proto/object.proto \
     /includes/deephaven_core/proto/session.proto \
@@ -41,6 +53,7 @@ RUN set -eux; \
     /dependencies/BrowserFlight.proto \
     /dependencies/Flight.proto \
     /includes/deephaven_core/proto/ticket.proto \
+    /includes/deephaven_core/proto/auth.proto \
     /includes/deephaven_core/proto/console.proto \
     /includes/deephaven_core/proto/object.proto \
     /includes/deephaven_core/proto/session.proto \
@@ -57,6 +70,7 @@ RUN set -eux; \
     --mypy_out=/generated/python \
     -I/includes \
     /includes/deephaven_core/proto/ticket.proto \
+    /includes/deephaven_core/proto/auth.proto \
     /includes/deephaven_core/proto/console.proto \
     /includes/deephaven_core/proto/object.proto \
     /includes/deephaven_core/proto/session.proto \
@@ -76,6 +90,7 @@ RUN set -eux; \
     --go-grpc_opt=module=github.com/deephaven/deephaven-core/go \
     -I/includes \
     /includes/deephaven_core/proto/ticket.proto \
+    /includes/deephaven_core/proto/auth.proto \
     /includes/deephaven_core/proto/console.proto \
     /includes/deephaven_core/proto/object.proto \
     /includes/deephaven_core/proto/session.proto \
@@ -109,6 +124,12 @@ RUN set -eux; \
     --doc_opt=html,ticket.html \
     -I/includes \
     /includes/deephaven_core/proto/ticket.proto; \
+  /opt/protoc/bin/protoc \
+    --plugin=protoc-gen-doc=/usr/local/bin/protoc-gen-doc \
+    --doc_out=generated/proto-doc/multi-html \
+    --doc_opt=html,auth.html \
+    -I/includes \
+    /includes/deephaven_core/proto/auth.proto; \
   /opt/protoc/bin/protoc \
     --plugin=protoc-gen-doc=/usr/local/bin/protoc-gen-doc \
     --doc_out=generated/proto-doc/multi-html \
@@ -176,6 +197,12 @@ RUN set -eux; \
     --doc_opt=markdown,ticket.md \
     -I/includes \
     /includes/deephaven_core/proto/ticket.proto; \
+  /opt/protoc/bin/protoc \
+    --plugin=protoc-gen-doc=/usr/local/bin/protoc-gen-doc \
+    --doc_out=generated/proto-doc/multi-md \
+    --doc_opt=markdown,auth.md \
+    -I/includes \
+    /includes/deephaven_core/proto/auth.proto; \
   /opt/protoc/bin/protoc \
     --plugin=protoc-gen-doc=/usr/local/bin/protoc-gen-doc \
     --doc_out=generated/proto-doc/multi-md \

@@ -121,6 +121,7 @@ include 'grpc-java:grpc-mtls'
 
 include 'DHProcess'
 include 'proto:proto-backplane-grpc'
+include 'proto:proto-backplane-grpc-auth'
 include 'proto:proto-backplane-grpc-flight'
 include 'proto:raw-js-openapi'
 
@@ -504,7 +505,6 @@ project(':hotspot-impl').projectDir = file('hotspot-impl')
 
 include ':authentication'
 include ':authorization-codegen'
-include ':authorization'
 
 include(':authentication:example-providers')
 include(':authentication:example-providers:mtls')
