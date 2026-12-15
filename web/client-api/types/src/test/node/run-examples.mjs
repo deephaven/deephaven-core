@@ -48,6 +48,7 @@ if (fixtures.error) {
 
 const examples = load(dh, session);
 const lines = [];
+let passed = 0;
 let failed = 0;
 for (const name of names.filter(n => !SKIPPED.has(n))) {
     // Some examples warn on purpose, to show a handled failure
@@ -56,6 +57,7 @@ for (const name of names.filter(n => !SKIPPED.has(n))) {
     console.warn = (...args) => warnings.push(args.map(String).join(" "));
     try {
         await withTimeout(examples[name](new AbortController().signal), TIMEOUT_MS);
+        passed++;
         lines.push(`PASS ${name}`);
     } catch (e) {
         failed++;
@@ -65,7 +67,7 @@ for (const name of names.filter(n => !SKIPPED.has(n))) {
     }
     lines.push(...warnings.map(w => `     warn: ${w}`));
 }
-lines.push(`${names.length - SKIPPED.size - failed} passed, ${failed} failed, ${SKIPPED.size} skipped`);
+lines.push(`${passed} passed, ${failed} failed, ${names.length - passed - failed} skipped`);
 
 const report = lines.join("\n");
 console.log(report);
