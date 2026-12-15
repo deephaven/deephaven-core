@@ -751,7 +751,7 @@ public interface Table extends
      * @param aggregations The {@link Aggregation aggregations} to apply
      * @param preserveEmpty Whether to keep result rows for groups that are initially empty or become empty as a result
      *        of updates. Each aggregation operator defines its own value for empty groups.
-     * @param initialGroups A table whose distinct combinations of values for the {@code groupByColumns} should be used
+     * @param initialGroups A table whose distinct combinations of values for the {@code keyColumnNames} should be used
      *        to create an initial set of aggregation groups. All other columns are ignored. This is useful in
      *        combination with {@code preserveEmpty == true} to ensure that particular groups appear in the result
      *        table, or with {@code preserveEmpty == false} to control the encounter order for a collection of groups
