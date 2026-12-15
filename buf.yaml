@@ -1,0 +1,64 @@
+# Buf lint configuration for the Deephaven protobuf APIs.
+#
+# Run locally with `buf lint` from the repository root (Buf CLI: https://buf.build/docs/installation).
+#
+# The existing protos predate Buf's STANDARD lint rules, and renaming packages, messages, enum values,
+# or RPC types would break the published wire/JSON names and every generated client (Java, Python, C++,
+# Go, JS, R, C#). The findings below are therefore accepted for the *existing* files so that CI fails
+# only on *new* violations in new files. See proto/BUF_LINT.md for the full audit.
+version: v2
+modules:
+  - path: proto/proto-backplane-grpc/src/main/proto
+  - path: engine/api-proto/src/main/proto
+lint:
+  use:
+    - STANDARD
+  except:
+    # Package layout / versioning: the packages (io.deephaven.proto.backplane.grpc, ...) are part of the
+    # public gRPC service names and cannot be moved or versioned without breaking all clients.
+    - PACKAGE_VERSION_SUFFIX
+    - PACKAGE_DIRECTORY_MATCH
+    - DIRECTORY_SAME_PACKAGE
+    # Each file sets its own per-language go_package for the Go client's generated layout.
+    - PACKAGE_SAME_GO_PACKAGE
+  ignore_only:
+    ENUM_VALUE_PREFIX:
+      - engine/api-proto/src/main/proto/deephaven_core/engine/table_definition.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/console.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/hierarchicaltable.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/partitionedtable.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/session.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/storage.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/table.proto
+    ENUM_ZERO_VALUE_SUFFIX:
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/console.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/hierarchicaltable.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/inputtable.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/partitionedtable.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/session.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/storage.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/table.proto
+    RPC_REQUEST_RESPONSE_UNIQUE:
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/console.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/hierarchicaltable.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/object.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/partitionedtable.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/table.proto
+    RPC_REQUEST_STANDARD_NAME:
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/config.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/console.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/hierarchicaltable.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/inputtable.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/object.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/session.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/table.proto
+    RPC_RESPONSE_STANDARD_NAME:
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/application.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/config.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/console.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/hierarchicaltable.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/inputtable.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/object.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/partitionedtable.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/session.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/table.proto

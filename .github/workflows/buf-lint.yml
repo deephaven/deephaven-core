@@ -1,0 +1,42 @@
+name: Buf Lint
+
+on:
+  pull_request:
+    branches: [ 'main', 'rc/v*' ]
+    paths:
+      - '**/*.proto'
+      - 'buf.yaml'
+      - '.github/workflows/buf-lint.yml'
+  push:
+    branches: [ 'main' ]
+    paths:
+      - '**/*.proto'
+      - 'buf.yaml'
+      - '.github/workflows/buf-lint.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write # buf-action posts a summary comment on the PR
+
+jobs:
+  buf-lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Buf lint
+        uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1.7.0
+        with:
+          # Lint only; no BSR token needed, so nothing is pushed.
+          lint: true
+          format: false
+          breaking: false
+          push: false
+          archive: false
+          # Fork PRs have a read-only token and cannot comment
+          pr_comment: ${{ github.event.pull_request.head.repo.full_name == github.repository }}

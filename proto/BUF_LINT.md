@@ -1,0 +1,39 @@
+# Buf lint audit of the Deephaven protobufs
+
+Config: [`/buf.yaml`](../buf.yaml) (Buf v2 workspace, `STANDARD` rules). Modules:
+
+- `proto/proto-backplane-grpc/src/main/proto` (11 files, the gRPC/Barrage backplane API)
+- `engine/api-proto/src/main/proto` (`table_definition.proto`)
+
+Not linted: third-party/vendored protos (`csharp/.../flight.proto`) and test-only protos under `extensions/*/src/test/proto`.
+
+Run locally: `buf lint` (or `nix shell nixpkgs#buf -c buf lint`).
+
+## Findings with no exceptions (408 total under `STANDARD`)
+
+| Rule | Count | Disposition |
+|---|---:|---|
+| `ENUM_VALUE_PREFIX` | 166 | Exception. Fixing renames enum values in every generated client; JSON names change too. |
+| `RPC_REQUEST_RESPONSE_UNIQUE` | 68 | Exception. 55 are in `table.proto` (many RPCs share one request or response type); also `AutoComplete*` in `console.proto`, and `object`, `hierarchicaltable` and `partitionedtable`. Splitting types is an API change. |
+| `RPC_RESPONSE_STANDARD_NAME` | 65 | Exception. Same cause as `RPC_REQUEST_STANDARD_NAME` (e.g. `FieldsChangeUpdate` returned by `ListFields`). |
+| `RPC_REQUEST_STANDARD_NAME` | 37 | Exception. Renaming messages changes generated class names (e.g. `AuthenticationConstantsRequest`). |
+| `ENUM_ZERO_VALUE_SUFFIX` | 27 | Exception. Zero values are `NOT_SET_*` etc.; renaming to `_UNSPECIFIED` is wire-compatible but source-breaking. Candidate to fix in new enums. |
+| `PACKAGE_VERSION_SUFFIX` | 12 | Exception. Packages (`io.deephaven.proto.backplane.grpc`, ...) are part of the public service names. |
+| `PACKAGE_DIRECTORY_MATCH` | 12 | Exception. Directory is `deephaven_core/...`; packages are Java-style. Moving files changes import paths for all clients. |
+| `DIRECTORY_SAME_PACKAGE` | 11 | Exception. `console.proto` uses `...backplane.script.grpc`; the rest use `...backplane.grpc`. |
+| `PACKAGE_SAME_GO_PACKAGE` | 10 | Exception. Each file has its own `go_package` for the Go client layout. |
+
+Most of the volume is in `table.proto` (198) and `console.proto` (95).
+
+## How the exceptions are scoped
+
+- The four package-layout rules are disabled globally (they would fire on every new file in these packages).
+- The five naming rules are ignored per *file* for files that already violate them. Violations in any new `.proto` file fail CI.
+  Trade-off: new violations added to an already-exempt file are not caught. If that matters, the next step is to
+  fix the cheap ones (`_UNSPECIFIED` zero values for new enums) and drop that file from the list.
+
+## Candidates to actually fix (decision needed)
+
+1. New enums: use `<ENUM>_UNSPECIFIED = 0` and prefixed values. Zero-value renames are wire-compatible.
+2. New RPCs: unique request/response types named `<Rpc>Request` / `<Rpc>Response`.
+3. Consider adding `buf breaking` against `main` (not set up here) so the exceptions above can't turn into silent API breaks.
