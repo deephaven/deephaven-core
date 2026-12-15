@@ -2,12 +2,12 @@
 title: has_data_index
 ---
 
-`has_data_index` checks if a table has a [`DataIndex`](/core/pydoc/code/deephaven.experimental.data_index.html#deephaven.experimental.data_index.DataIndex) for the given key column(s).
+`has_data_index` checks if a table has a [data index](../../how-to-guides/data-indexes.md) ([`DataIndex`](/core/pydoc/code/deephaven.experimental.data_index.html#deephaven.experimental.data_index.DataIndex)) for the given key column(s). A data index maps each key value to the rows that contain it, and many table operations can use one if it is present. To retrieve the index itself without creating one, use [`data_index`](./data-index.md) with `create_if_absent=False`. `has_data_index` is in the [`deephaven.experimental.data_index`](/core/pydoc/code/deephaven.experimental.data_index.html) module.
 
 ## Syntax
 
 ```python syntax
-has_data_index(table: Table, key_cols: list[str]) -> bool
+has_data_index(table: Table, key_cols: Sequence[str]) -> bool
 ```
 
 ## Parameters
@@ -18,20 +18,30 @@ has_data_index(table: Table, key_cols: list[str]) -> bool
 The table to check.
 
 </Param>
-<Param name="key_cols" type="list[str]">
+<Param name="key_cols" type="Sequence[str]">
 
-The names of the key column(s) indexed.
+The names of the key column(s) to check.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-A `bool` indicating whether or not the table has a `DataIndex` for the given key column(s).
+`True` if the table has a [usable](./data-index.md#returns) [`DataIndex`](/core/pydoc/code/deephaven.experimental.data_index.html#deephaven.experimental.data_index.DataIndex) whose key columns are exactly `key_cols`, in any order; `False` otherwise, including when `key_cols` is empty.
+
+A table can have a data index that [`data_index`](./data-index.md) did not create for it. Deephaven creates one for each [partitioning column](../../how-to-guides/data-indexes.md#partitioning-columns-as-data-indexes), registers [indexes saved with Parquet files](../../how-to-guides/data-indexes.md#persist-data-indexes-with-parquet), and some derived tables [inherit their parent's indexes](../../how-to-guides/data-indexes.md#data-index-inheritance).
+
+`has_data_index` raises an error if a name in `key_cols` is not a column of the table. This does not apply to a table that has never had a [data index](../../how-to-guides/data-indexes.md), either for itself or for any table that shares its [row set](../../conceptual/table-update-model.md#describing-table-updates), such as the result of [`update`](../table-operations/select/update.md) or [`view`](../table-operations/select/view.md) on it. For such a table, `has_data_index` returns `False` instead, even when a column name is misspelled.
+
+The result describes the table at the time of the call. A later call for the same key column(s) can return `False` in these cases:
+
+- [`remove_data_index`](./remove-data-index.md) removed the index.
+- On a [refreshing](../../conceptual/table-types.md) table, the index's backing table failed during an update.
+- On a refreshing table, the [liveness scopes](../../conceptual/liveness-scope-concept.md) that manage the index released it.
 
 ## Examples
 
-The following example checks if a table has an index for one or two key columns.
+The following example uses [`data_index`](./data-index.md) to create an index on `Key1` and then checks three sets of key columns. Only the check for `Key1` returns `True`. The check for `Key2` alone and the check for `Key1` and `Key2` together both return `False`, because `has_data_index` looks only for an index whose key columns are exactly the given columns.
 
 ```python order=:log,source
 from deephaven.experimental.data_index import data_index, has_data_index
@@ -39,13 +49,23 @@ from deephaven import empty_table
 
 source = empty_table(10).update(["Key1 = i % 3", "Key2 = i % 2", "Value = i"])
 
-index = data_index(source, ["Key1"])
+data_index(source, ["Key1"])
 
-print(has_data_index(source, ["Key1"]))
-print(has_data_index(source, ["Key1", "Key2"]))
+print(f"Index exists on Key1: {has_data_index(source, ['Key1'])}")
+print(f"Index exists on Key2: {has_data_index(source, ['Key2'])}")
+print(f"Index exists on Key1, Key2: {has_data_index(source, ['Key1', 'Key2'])}")
 ```
 
 ## Related documentation
 
+- [Incremental update model](../../conceptual/table-update-model.md)
+- [Liveness scopes](../../conceptual/liveness-scope-concept.md)
+- [Table types](../../conceptual/table-types.md)
+- [Data indexes](../../how-to-guides/data-indexes.md)
 - [`data_index`](./data-index.md)
-- [Pydoc](https://docs.deephaven.io/core/pydoc/code/deephaven.experimental.data_index.html#deephaven.experimental.data_index.has_data_index)
+- [`empty_table`](../table-operations/create/emptyTable.md)
+- [`remove_data_index`](./remove-data-index.md)
+- [`update`](../table-operations/select/update.md)
+- [`view`](../table-operations/select/view.md)
+- [`DataIndex` Pydoc](/core/pydoc/code/deephaven.experimental.data_index.html#deephaven.experimental.data_index.DataIndex)
+- [`has_data_index` Pydoc](/core/pydoc/code/deephaven.experimental.data_index.html#deephaven.experimental.data_index.has_data_index)
