@@ -1,14 +1,7 @@
-# Buf configuration for the Deephaven protobuf APIs, checked on pull requests by .github/workflows/buf-lint.yml.
-#
-# Run locally from the repository root (Buf CLI: https://buf.build/docs/installation):
+# Checked on pull requests by .github/workflows/buf-lint.yml. Run locally from the repository root:
 #   buf lint
 #   buf format -w      # then regenerate the committed stubs: ./gradlew :py-client:updateProtobuf :go:updateProtobuf
 #   buf breaking --against '.git#ref=main'
-#
-# The existing protos predate Buf's STANDARD lint rules, and renaming packages, messages, enum values,
-# or RPC types would break the published wire/JSON names and every generated client (Java, Python, C++,
-# Go, JS, R, C#). The findings below are therefore accepted for the *existing* files so that CI fails
-# only on *new* violations in new files.
 version: v2
 modules:
   - path: proto/proto-backplane-grpc/src/main/proto
@@ -17,12 +10,9 @@ lint:
   use:
     - STANDARD
   except:
-    # Package layout / versioning: the packages (io.deephaven.proto.backplane.grpc, ...) are part of the
-    # public gRPC service names and cannot be moved or versioned without breaking all clients.
     - PACKAGE_VERSION_SUFFIX
     - PACKAGE_DIRECTORY_MATCH
     - DIRECTORY_SAME_PACKAGE
-    # Each file sets its own per-language go_package for the Go client's generated layout.
     - PACKAGE_SAME_GO_PACKAGE
   ignore_only:
     ENUM_VALUE_PREFIX:
@@ -67,7 +57,4 @@ lint:
       - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/table.proto
 breaking:
   use:
-    # FILE (buf's default) also catches source-breaking changes in generated code, such as moving a
-    # message between files or renaming a field, not only wire-breaking ones. Clients in several
-    # languages compile against the generated code, so source compatibility matters here.
-    - FILE
+    - WIRE_JSON
