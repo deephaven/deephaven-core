@@ -1,11 +1,14 @@
-# Buf lint configuration for the Deephaven protobuf APIs.
+# Buf configuration for the Deephaven protobuf APIs, checked on pull requests by .github/workflows/buf-lint.yml.
 #
-# Run locally with `buf lint` from the repository root (Buf CLI: https://buf.build/docs/installation).
+# Run locally from the repository root (Buf CLI: https://buf.build/docs/installation):
+#   buf lint
+#   buf format -w      # then regenerate the committed stubs: ./gradlew :py-client:updateProtobuf :go:updateProtobuf
+#   buf breaking --against '.git#ref=main'
 #
 # The existing protos predate Buf's STANDARD lint rules, and renaming packages, messages, enum values,
 # or RPC types would break the published wire/JSON names and every generated client (Java, Python, C++,
 # Go, JS, R, C#). The findings below are therefore accepted for the *existing* files so that CI fails
-# only on *new* violations in new files. See proto/BUF_LINT.md for the full audit.
+# only on *new* violations in new files.
 version: v2
 modules:
   - path: proto/proto-backplane-grpc/src/main/proto
