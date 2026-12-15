@@ -42,7 +42,7 @@ groovy = "6.0.1"
 grpc = "1.85.1"
 netty = "4.2.21.Final"
 
-protobuf-gwt='4.33.4-1'
+protobuf-gwt='4.33.4-2'
 grpc-gwt='1.84.0-1'
 
 grpc-web-gwt-fetch='1.4.0'
