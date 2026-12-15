@@ -41,6 +41,8 @@ Which `dtype_backend` to use. The default is "numpy_nullable".
 
 Both "numpy_nullable" and "pyarrow" automatically convert Deephaven nulls to pandas NA and enable pandas extension types. Extension types are needed to support types beyond NumPy's type system. Extension types support operations such as properly mapping Java Strings to Python strings.
 
+With `None` and `conv_null=True`, or with `"numpy_nullable"` on pandas 3.0.0 or later, a [`NaN`](../query-language/types/NaNs.md) in a `float` or `double` column also becomes `pandas.NA`. To keep `NaN` and null apart, use `"pyarrow"`.
+
 </Param>
 <Param name="conv_null" type="bool" optional>
 
