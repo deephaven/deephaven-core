@@ -1,4 +1,4 @@
-name: Buf Lint
+name: Buf
 
 on:
   pull_request:
@@ -8,7 +8,7 @@ on:
       - 'buf.yaml'
       - '.github/workflows/buf-lint.yml'
   push:
-    branches: [ 'main' ]
+    branches: [ 'main', 'rc/v*' ]
     paths:
       - '**/*.proto'
       - 'buf.yaml'
@@ -23,19 +23,45 @@ permissions:
   pull-requests: write # buf-action posts a summary comment on the PR
 
 jobs:
-  buf-lint:
+  buf:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Buf lint
+      # buf-action compares against the PR's base commit, or the commit before the push. That commit
+      # must have a buf.yaml describing its module roots, or buf cannot compile it. Skip the breaking
+      # check when it does not (the change that introduces buf.yaml, or a push creating a new branch).
+      - name: Decide whether to run breaking change detection
+        id: against
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AGAINST: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          SKIP_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'buf skip breaking') }}
+        run: |
+          if [ "${SKIP_LABEL}" = "true" ]; then
+            echo "Label 'buf skip breaking' is set; skipping breaking change detection."
+            echo "breaking=false" >> "$GITHUB_OUTPUT"
+          elif [ -z "${AGAINST}" ] || [ "${AGAINST}" = "0000000000000000000000000000000000000000" ]; then
+            echo "No previous commit to compare against; skipping breaking change detection."
+            echo "breaking=false" >> "$GITHUB_OUTPUT"
+          elif gh api "repos/${GITHUB_REPOSITORY}/contents/buf.yaml?ref=${AGAINST}" --silent 2>/dev/null; then
+            echo "Comparing against ${AGAINST}."
+            echo "breaking=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "${AGAINST} has no buf.yaml; skipping breaking change detection."
+            echo "breaking=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Buf lint and breaking
         uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1.7.0
         with:
-          # Lint only; no BSR token needed, so nothing is pushed.
+          # No BSR token is needed, and nothing is pushed.
           lint: true
           format: false
-          breaking: false
+          # breaking_against is left unset: buf-action defaults it to the PR's base commit
+          # (pull_request.base.sha) or the commit before the push (push event's "before").
+          breaking: ${{ steps.against.outputs.breaking }}
           push: false
           archive: false
           # Fork PRs have a read-only token and cannot comment

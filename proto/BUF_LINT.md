@@ -36,4 +36,16 @@ Most of the volume is in `table.proto` (198) and `console.proto` (95).
 
 1. New enums: use `<ENUM>_UNSPECIFIED = 0` and prefixed values. Zero-value renames are wire-compatible.
 2. New RPCs: unique request/response types named `<Rpc>Request` / `<Rpc>Response`.
-3. Consider adding `buf breaking` against `main` (not set up here) so the exceptions above can't turn into silent API breaks.
+
+## Breaking change detection
+
+`.github/workflows/buf-lint.yml` also runs `buf breaking` (rule set `FILE`, set in `buf.yaml`):
+
+- On a pull request, against the PR's base commit (`pull_request.base.sha`). The checkout is the PR's merge
+  commit, so only the PR's own changes are compared.
+- On a push to `main` or `rc/v*`, against the commit before the push (`github.event.before`).
+
+It is skipped when the commit compared against has no `buf.yaml` (for example, the PR that adds it), when a
+push creates a branch, or when a PR has the `buf skip breaking` label, for intentional breaks.
+
+Run locally: `buf breaking --against '.git#ref=main'`.

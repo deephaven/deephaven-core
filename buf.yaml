@@ -62,3 +62,9 @@ lint:
       - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/partitionedtable.proto
       - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/session.proto
       - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/table.proto
+breaking:
+  use:
+    # FILE (buf's default) also catches source-breaking changes in generated code, such as moving a
+    # message between files or renaming a field, not only wire-breaking ones. Clients in several
+    # languages compile against the generated code, so source compatibility matters here.
+    - FILE
