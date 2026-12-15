@@ -48,4 +48,9 @@ Most of the volume is in `table.proto` (198) and `console.proto` (95).
 It is skipped when the commit compared against has no `buf.yaml` (for example, the PR that adds it), when a
 push creates a branch, or when a PR has the `buf skip breaking` label, for intentional breaks.
 
-Run locally: `buf breaking --against '.git#ref=main'`.
+Run locally: `buf breaking --against '.git#ref=main' --against-config buf.yaml`.
+
+`--against-config buf.yaml` makes buf read the `main` tree with this checkout's `buf.yaml`. It is required while
+`main` has no `buf.yaml`: without it, buf treats the whole repository as one module, cannot resolve the
+`deephaven_core/...` imports, and fails with "imported file does not exist". Once `buf.yaml` is on `main` the flag
+can be dropped; keep it out if a change moves the module roots, since the old tree must then use its own config.
