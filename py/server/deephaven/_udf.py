@@ -103,7 +103,20 @@ class _ParsedParam:
                         self.arg_converter = effective_type
 
                         # Optional typehint on primitive types requires checking for DH nulls
-                        if "N" in self.encoded_types:
+                        if (
+                            "N" in self.encoded_types
+                            and arg_type_str in {"?", "U"}
+                            and effective_type is not bool
+                        ):
+                            # jpy turns a null Boolean or String into None. Without this check, a NumPy hint gets
+                            # np.bool_(None), which is False, or np.str_(None), which is 'None'.
+                            self.arg_converter = partial(
+                                lambda t, x: None if x is None else t(x),
+                                effective_type,
+                            )
+                            # NumPy scalar types are slow, so keep looking for a Python str or bool in the Union.
+                            continue
+                        elif "N" in self.encoded_types:
                             if null_value := _PRIMITIVE_DTYPE_NULL_MAP.get(
                                 dtypes.from_np_dtype(np.dtype(arg_type_str))
                             ):

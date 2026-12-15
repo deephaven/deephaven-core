@@ -388,6 +388,12 @@ public class PyCallableWrapperJpyImpl implements PyCallableWrapper {
     // In non-vectorized mode, we want to call the udf decorated function or the original function.
     @Override
     public Object call(Object... args) {
+        // A single reference-array argument, such as a Boolean[] or String[] column, is itself an Object[], so Java
+        // passes it as the whole varargs array and its elements would become separate Python arguments. The compiler
+        // builds a plain Object[] for every other call, so a narrower array class means one array argument.
+        if (args != null && args.getClass() != Object[].class) {
+            args = new Object[] {args};
+        }
         PyObject pyCallable = this.pyUdfWrapper != null ? this.pyUdfWrapper : this.pyCallable;
         return PythonScopeJpyImpl.convert(pyCallable.callMethod("__call__", args));
     }
