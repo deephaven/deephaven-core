@@ -13,6 +13,7 @@ import io.deephaven.web.shared.data.Range;
 import io.deephaven.web.shared.data.RangeSet;
 import io.deephaven.web.shared.data.ShiftedRange;
 import jsinterop.base.Any;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Arrays;
 import java.util.BitSet;
@@ -98,6 +99,29 @@ public abstract class WebBarrageSubscription {
         serverViewport = viewport;
         serverColumns = columns == null || columns.cardinality() == numColumns() ? null : columns;
         serverReverseViewport = reverseViewport;
+    }
+
+    /**
+     * The table positions a viewport covers in a table of the given size, in ascending order. The server sends a
+     * viewport's rows in this order, reversed or not.
+     *
+     * @param viewport the viewport's positions, counted from the end of the table when reversed; null for none
+     * @param reversed whether the viewport is reversed
+     * @param tableSize the size of the table
+     * @return the table positions within the viewport
+     */
+    protected static RangeSet viewportPositions(@Nullable RangeSet viewport, boolean reversed, long tableSize) {
+        if (viewport == null || tableSize <= 0) {
+            return RangeSet.empty();
+        }
+        if (reversed) {
+            return RangeSet.ofRange(0, tableSize - 1).subsetForPositions(viewport, true);
+        }
+        final RangeSet positions = viewport.copy();
+        if (!positions.isEmpty() && positions.getLastRow() >= tableSize) {
+            positions.removeRange(new Range(tableSize, positions.getLastRow()));
+        }
+        return positions;
     }
 
     protected int numColumns() {
@@ -434,6 +458,8 @@ public abstract class WebBarrageSubscription {
 
     public static class ViewportImpl extends WebBarrageSubscription {
         private long tableSize = 0;
+        /** The table positions of the rows held, which the server sends as offsets within the viewport. */
+        private RangeSet viewportPositions = RangeSet.empty();
 
         public ViewportImpl(ClientTableState state, ViewportChangedHandler viewportChangedHandler,
                 DataChangedHandler dataChangedHandler, WebColumnData[] dataSinks) {
@@ -458,14 +484,14 @@ public abstract class WebBarrageSubscription {
         public void applyUpdates(WebBarrageMessage message) {
             final BitSet prevServerColumns = serverColumns == null ? null : (BitSet) serverColumns.clone();
             assert message.tableSize >= 0;
-            final long prevTableSize = tableSize;
             tableSize = message.tableSize;
 
-            final RangeSet prevServerViewport = serverViewport.copy();
             if (message.isSnapshot) {
                 updateServerViewport(message.snapshotRowSet, message.snapshotColumns, message.snapshotRowSetIsReversed);
                 viewportChangedHandler.onServerViewportChanged(serverViewport, serverColumns, serverReverseViewport);
             }
+            final RangeSet prevViewportPositions = viewportPositions;
+            viewportPositions = viewportPositions(serverViewport, serverReverseViewport, tableSize);
 
             // Update the currentRowSet; we're guaranteed to be flat
             assert currentRowSet.isFlat();
@@ -514,16 +540,8 @@ public abstract class WebBarrageSubscription {
             }
 
             state.setSize(message.tableSize);
-            final RangeSet rowsAdded = serverViewport == null ? RangeSet.empty() : serverViewport.copy();
-            if (!rowsAdded.isEmpty() && rowsAdded.getLastRow() >= tableSize) {
-                rowsAdded.removeRange(new Range(tableSize, rowsAdded.getLastRow()));
-            }
-            final RangeSet rowsRemoved = prevServerViewport == null ? RangeSet.empty() : prevServerViewport.copy();
-            if (!rowsRemoved.isEmpty() && rowsRemoved.getLastRow() >= prevTableSize) {
-                rowsRemoved.removeRange(new Range(prevTableSize, rowsRemoved.getLastRow()));
-            }
             dataChangedHandler.onDataChanged(
-                    rowsAdded, rowsRemoved, RangeSet.empty(), new ShiftedRange[0],
+                    viewportPositions.copy(), prevViewportPositions, RangeSet.empty(), new ShiftedRange[0],
                     serverColumns == null ? null : (BitSet) serverColumns.clone());
         }
 
@@ -532,7 +550,7 @@ public abstract class WebBarrageSubscription {
             if (!isSubscribedColumn(col)) {
                 throw new NoSuchElementException("No column at index " + col);
             }
-            long pos = serverViewport.find(key);
+            long pos = viewportPositions.find(key);
             if (pos < 0) {
                 return null;
             }
