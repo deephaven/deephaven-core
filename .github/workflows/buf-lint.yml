@@ -32,12 +32,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Buf lint and breaking
+      - name: Buf lint, format and breaking
         uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1.7.0
         with:
           # No BSR token is needed, and nothing is pushed.
           lint: true
-          format: false
+          # Fails if any proto differs from `buf format` output; fix with `buf format -w`.
+          format: true
           # breaking_against is left unset: buf-action defaults it to the PR's base commit
           # (pull_request.base.sha) or the commit before the push (push event's "before").
           # Runs on PRs unless labeled "buf skip breaking", and on pushes except those creating a branch,

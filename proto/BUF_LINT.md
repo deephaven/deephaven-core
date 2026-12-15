@@ -9,6 +9,9 @@ Not linted: third-party/vendored protos (`csharp/.../flight.proto`) and test-onl
 
 Run locally: `buf lint` (or `nix shell nixpkgs#buf -c buf lint`).
 
+CI also runs `buf format`: every linted proto must match its output. Fix with `buf format -w`, then regenerate the
+committed Go and Python stubs (`./gradlew :py-client:updateProtobuf :go:updateProtobuf`), since `quick` compares them.
+
 ## Findings with no exceptions (408 total under `STANDARD`)
 
 | Rule | Count | Disposition |
