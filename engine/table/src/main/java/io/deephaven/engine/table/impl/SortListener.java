@@ -58,7 +58,7 @@ public class SortListener extends BaseTable.ListenerImpl {
      * <p>
      * Not final only so that tests and benchmarks can change it. Production code must not assign it.
      */
-    public static boolean REBALANCE_BOUNDED_SPREAD = Configuration.getInstance()
+    static boolean REBALANCE_BOUNDED_SPREAD = Configuration.getInstance()
             .getBooleanWithDefault("QueryTable.intradaySort.rebalance.boundedSpread", true);
     /**
      * The keys of the window that starts spread mode when positive; otherwise the square root of the result's size,
@@ -66,7 +66,7 @@ public class SortListener extends BaseTable.ListenerImpl {
      * <p>
      * Not final only so that tests and benchmarks can change it. Production code must not assign it.
      */
-    public static int REBALANCE_SPREAD_WINDOW = Configuration.getInstance()
+    static int REBALANCE_SPREAD_WINDOW = Configuration.getInstance()
             .getIntegerWithDefault("QueryTable.intradaySort.rebalance.spreadWindow", 128);
     /**
      * Past the window that started spread mode, a gap is skipped while the backlog fits in the free keys of this many
@@ -74,7 +74,7 @@ public class SortListener extends BaseTable.ListenerImpl {
      * <p>
      * Not final only so that tests and benchmarks can change it. Production code must not assign it.
      */
-    public static int REBALANCE_SPREAD_LOOKAHEAD_WINDOWS = Configuration.getInstance()
+    static int REBALANCE_SPREAD_LOOKAHEAD_WINDOWS = Configuration.getInstance()
             .getIntegerWithDefault("QueryTable.intradaySort.rebalance.spreadLookaheadWindows", 1);
     /**
      * When true, after placing a key the placement loop gallops over the following keys against the result row after
@@ -83,7 +83,7 @@ public class SortListener extends BaseTable.ListenerImpl {
      * <p>
      * Not final only so that tests and benchmarks can change it. Production code must not assign it.
      */
-    public static boolean PLACE_RUNS_BEFORE_NEXT_ROW = Configuration.getInstance()
+    static boolean PLACE_RUNS_BEFORE_NEXT_ROW = Configuration.getInstance()
             .getBooleanWithDefault("QueryTable.intradaySort.placeRunsBeforeNextRow", true);
     public static final boolean REBALANCE_EFFORT_TRACKER_ENABLED = Configuration.getInstance()
             .getBooleanWithDefault("QueryTable.intradaySort.rebalance.effortTracker.enabled", false);

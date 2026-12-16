@@ -66,7 +66,7 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
      * <p>
      * Not final only so that tests and benchmarks can change it. Production code must not assign it.
      */
-    public static int INITIAL_LAYOUT_RUN_SIZE = Configuration.getInstance()
+    static int INITIAL_LAYOUT_RUN_SIZE = Configuration.getInstance()
             .getIntegerWithDefault("QueryTable.intradaySort.initialLayout.runSize", 1024);
     /**
      * Keys from the start of one run of a refreshing sort's initial layout to the start of the next; a stride smaller
@@ -74,7 +74,7 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
      * <p>
      * Not final only so that tests and benchmarks can change it. Production code must not assign it.
      */
-    public static int INITIAL_LAYOUT_STRIDE = Configuration.getInstance()
+    static int INITIAL_LAYOUT_STRIDE = Configuration.getInstance()
             .getIntegerWithDefault("QueryTable.intradaySort.initialLayout.stride", 16384);
     /**
      * Rows per sub-run of a refreshing sort's initial layout. Sub-runs leave free keys inside each run. They are off by
@@ -126,7 +126,7 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
      * <p>
      * Not final only so that tests and benchmarks can change it. Production code must not assign it.
      */
-    public static int INITIAL_LAYOUT_SUB_RUN_SIZE = Configuration.getInstance()
+    static int INITIAL_LAYOUT_SUB_RUN_SIZE = Configuration.getInstance()
             .getIntegerWithDefault("QueryTable.intradaySort.initialLayout.subRunSize", 0);
     /**
      * Keys from the start of one sub-run of a refreshing sort's initial layout to the start of the next, within a run.
@@ -134,7 +134,7 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
      * <p>
      * Not final only so that tests and benchmarks can change it. Production code must not assign it.
      */
-    public static int INITIAL_LAYOUT_SUB_RUN_STRIDE = Configuration.getInstance()
+    static int INITIAL_LAYOUT_SUB_RUN_STRIDE = Configuration.getInstance()
             .getIntegerWithDefault("QueryTable.intradaySort.initialLayout.subRunStride", 0);
 
     static final Map<String, Object> IDENTITY_REDIRECTION_ATTRIBUTES;
