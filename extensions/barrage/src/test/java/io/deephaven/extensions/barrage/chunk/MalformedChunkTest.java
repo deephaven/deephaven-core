@@ -633,7 +633,126 @@ public class MalformedChunkTest {
                 .hasMessageContaining("union row 0 refers to element 5 of child 0, which has 1 elements");
     }
 
+    @Test
+    public void unionReaderRejectsATypeIdTheSchemaDoesNotDeclare() {
+        final UnionChunkReader<Object> reader = new UnionChunkReader<>(UnionChunkReader.Mode.Sparse,
+                List.of(new IntChunkReader(OPTIONS)), Map.of((byte) 0, 0));
+        // one row of type 3, then a child of one int
+        final ByteBuffer body = ByteBuffer.allocate(5).order(ByteOrder.LITTLE_ENDIAN).put((byte) 3).putInt(42);
+        assertRejectedReleasingChunks(() -> read(reader, List.of(node(1), node(1)), new long[] {1, 0, 4},
+                new LittleEndianDataInputStream(new ByteArrayInputStream(body.array())), null, 0, 0))
+                .hasMessageContaining("union row 0 has type id 3, which the union's schema does not declare");
+    }
+
     // endregion List offsets
+
+    // region Decoder details
+
+    @Test
+    public void fixedWidthReaderReadsTheValidityOfAColumnWithoutDeephavenNulls() throws IOException {
+        // the options ask for Deephaven nulls, but the column has no null sentinel, so its nulls are in the validity
+        // buffer, which the reader must read
+        final BarrageOptions dhNulls = BarrageSubscriptionOptions.builder().useDeephavenNulls(true).build();
+        final FixedWidthChunkReader<Integer> reader =
+                new FixedWidthChunkReader<>(Integer.BYTES, false, dhNulls, DataInput::readInt);
+        final ByteBuffer body = ByteBuffer.allocate(8 + 12).order(ByteOrder.LITTLE_ENDIAN)
+                .putLong(0b101).putInt(7).putInt(8).putInt(9);
+        try (final WritableObjectChunk<Integer, Values> chunk = read(reader,
+                List.of(new ChunkWriter.FieldNodeInfo(3, 1)),
+                new long[] {8, 12}, new LittleEndianDataInputStream(new ByteArrayInputStream(body.array())), null, 0,
+                0)) {
+            assertThat(chunk.size()).isEqualTo(3);
+            assertThat(chunk.get(0)).isEqualTo(7);
+            assertThat(chunk.get(1)).isNull();
+            assertThat(chunk.get(2)).isEqualTo(9);
+        }
+    }
+
+    /** A body of a one-byte validity buffer, {@code validity}, followed by {@code ints}. */
+    private static DataInput validityByteAndInts(final int validity, final int... ints) {
+        final ByteBuffer body = ByteBuffer.allocate(1 + ints.length * 4).order(ByteOrder.LITTLE_ENDIAN);
+        body.put((byte) validity);
+        IntStream.of(ints).forEach(body::putInt);
+        return new LittleEndianDataInputStream(new ByteArrayInputStream(body.array()));
+    }
+
+    @Test
+    public void readersReadAValidityBufferThatEndsPartwayThroughAWord() throws IOException {
+        // three ints whose one-byte validity buffer marks the middle row null; the byte must not be skipped as a
+        // short buffer, which would leave the null row valid
+        try (final WritableChunk<Values> chunk = read(new IntChunkReader(OPTIONS), List.of(node(3)),
+                new long[] {1, 12}, validityByteAndInts(0b101, 7, 8, 9), null, 0, 0)) {
+            assertThat(chunk.asIntChunk().get(0)).isEqualTo(7);
+            assertThat(chunk.asIntChunk().get(1)).isEqualTo(NULL_INT);
+            assertThat(chunk.asIntChunk().get(2)).isEqualTo(9);
+        }
+        final FixedWidthChunkReader<Integer> boxed =
+                new FixedWidthChunkReader<>(Integer.BYTES, false, OPTIONS, DataInput::readInt);
+        try (final WritableObjectChunk<Integer, Values> chunk = read(boxed, List.of(node(3)),
+                new long[] {1, 12}, validityByteAndInts(0b101, 7, 8, 9), null, 0, 0)) {
+            assertThat(chunk.get(0)).isEqualTo(7);
+            assertThat(chunk.get(1)).isNull();
+            assertThat(chunk.get(2)).isEqualTo(9);
+        }
+        // three strings over the payload "ab", with the same one-byte validity buffer
+        final VarBinaryChunkReader<String> strings = new VarBinaryChunkReader<>(
+                (buf, offset, length) -> new String(buf, offset, length, StandardCharsets.UTF_8));
+        final ByteBuffer stringBody = ByteBuffer.allocate(1 + 16 + 2).order(ByteOrder.LITTLE_ENDIAN)
+                .put((byte) 0b101).putInt(0).putInt(1).putInt(1).putInt(2).put("ab".getBytes(StandardCharsets.UTF_8));
+        try (final WritableObjectChunk<String, Values> chunk = read(strings, List.of(node(3)), new long[] {1, 16, 2},
+                new LittleEndianDataInputStream(new ByteArrayInputStream(stringBody.array())), null, 0, 0)) {
+            assertThat(chunk.get(0)).isEqualTo("a");
+            assertThat(chunk.get(1)).isNull();
+            assertThat(chunk.get(2)).isEqualTo("b");
+        }
+    }
+
+    /**
+     * Reads {@code numElements} booleans, all valid, whose payload is {@code payload} exactly, with no padding after
+     * it, followed by the marker int 42 that the next column would start with.
+     */
+    private static void assertBooleansReadExactlyTheirPayload(final int numElements, final byte... payload)
+            throws IOException {
+        final ByteBuffer body = ByteBuffer.allocate(payload.length + 4).order(ByteOrder.LITTLE_ENDIAN)
+                .put(payload).putInt(42);
+        final DataInput is = new LittleEndianDataInputStream(new ByteArrayInputStream(body.array()));
+        try (final WritableChunk<Values> chunk = read(new BooleanChunkReader(), List.of(node(numElements)),
+                new long[] {0, payload.length}, is, null, 0, 0)) {
+            assertThat(chunk.size()).isEqualTo(numElements);
+            for (int ii = 0; ii < numElements; ++ii) {
+                final boolean expected = ((payload[ii / 8] >> (ii % 8)) & 1) == 1;
+                assertThat(chunk.asByteChunk().get(ii)).as("row " + ii)
+                        .isEqualTo(expected ? (byte) 1 : (byte) 0);
+            }
+        }
+        assertThat(is.readInt()).as("the next column's first bytes").isEqualTo(42);
+    }
+
+    @Test
+    public void booleanReaderReadsAPayloadThatIsNotPaddedToAWord() throws IOException {
+        // the reader checks for one byte per eight elements, so it must read no more than that
+        assertBooleansReadExactlyTheirPayload(3, (byte) 0b101);
+        assertBooleansReadExactlyTheirPayload(70, (byte) 0x0F, (byte) 0xF0, (byte) 0x55, (byte) 0xAA, (byte) 0x01,
+                (byte) 0x80, (byte) 0xFF, (byte) 0x00, (byte) 0b10_0101);
+    }
+
+    @Test
+    public void dictionaryCannotGrowPastTheLargestIndex() throws ReflectiveOperationException {
+        try (final DictionaryReaderValues values = new DictionaryReaderValues(ChunkType.Int);
+                final WritableIntChunk<Values> delta = WritableIntChunk.makeWritableChunk(2)) {
+            // a stream of delta batches that has already appended all but one value an index can address
+            final java.lang.reflect.Field size = DictionaryReaderValues.class.getDeclaredField("size");
+            size.setAccessible(true);
+            size.setInt(values, Integer.MAX_VALUE - 1);
+            assertThatThrownBy(() -> values.append(delta))
+                    .isInstanceOf(InvalidWireDataException.class)
+                    .hasMessageContaining("cannot grow by 2 values");
+            assertThat(values.size()).isEqualTo(Integer.MAX_VALUE - 1);
+            size.setInt(values, 0);
+        }
+    }
+
+    // endregion Decoder details
 
     // region Columns-as-list header: the columns-as-list header's row count must match the column it wraps
 

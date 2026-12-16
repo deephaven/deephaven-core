@@ -142,7 +142,8 @@ public class UnionChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, 
                     final byte coi = columnsOfInterest.get(ii);
                     final Integer mappedIndex = typeToIndex.get(coi);
                     if (mappedIndex == null) {
-                        throw new IllegalStateException("union column uses unexpected column of interest: " + coi);
+                        throw new InvalidWireDataException("union row " + ii + " has type id " + coi
+                                + ", which the union's schema does not declare");
                     }
                     final int offset;
                     if (offsets != null) {

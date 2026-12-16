@@ -1249,14 +1249,129 @@ public class BarrageUtil {
     }
 
     /**
+     * The deepest nesting of fields that a peer's schema may declare, as in Arrow's own IPC reader. Converting a schema
+     * and building its readers both recurse once per level, so the depth must be bounded before either runs.
+     */
+    static final int MAX_SCHEMA_NESTING_DEPTH = 64;
+
+    /**
+     * Checks the shape of a peer's schema before Arrow converts it, or readers are made for its fields: no field may
+     * nest deeper than {@link #MAX_SCHEMA_NESTING_DEPTH}, and the fields and metadata must form a tree. A flatbuffer
+     * can point several child slots at one field, or several metadata entries at one string, so that converting the
+     * schema, which builds a tree and copies every field's name, metadata and type parameters, would visit
+     * exponentially many fields, or copy one string many times over.
+     * <p>
+     * In a tree, every field's table and the strings and vectors that the field or the schema holds are bytes of their
+     * own, so the walk charges each field and each schema metadata entry what it holds against the schema's bytes, and
+     * a schema that holds more than its bytes do is rejected. The charge counts only table headers and the contents of
+     * strings and vectors, which is less than the bytes that a writer that shares no table or string spends.
+     *
+     * @throws io.grpc.StatusRuntimeException with {@code INVALID_ARGUMENT} when the schema's shape is invalid, or its
+     *         flatbuffer cannot be read
+     */
+    static void checkSchemaShape(@NotNull final org.apache.arrow.flatbuf.Schema schema) {
+        if (schema.getByteBuffer() == null) {
+            // a message's header accessor leaves the schema unset, and returns null, when the message has no header
+            throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
+                    "Invalid Arrow schema: the message has no schema header");
+        }
+        final long[] byteBudget = {schema.getByteBuffer().capacity()};
+        try {
+            final int numMetadata = vectorLength("schema metadata entries", schema.customMetadataLength());
+            for (int ii = 0; ii < numMetadata; ++ii) {
+                chargeKeyValue(byteBudget, schema.customMetadata(ii));
+            }
+            final int numFields = vectorLength("fields", schema.fieldsLength());
+            for (int ii = 0; ii < numFields; ++ii) {
+                checkFieldShape(schema.fields(ii), 1, byteBudget);
+            }
+        } catch (final IllegalArgumentException | IndexOutOfBoundsException e) {
+            // a string or vector whose declared length runs past the buffer
+            throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, "Invalid Arrow schema: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Checks {@code field}, at {@code depth} (a top-level field is at depth 1), and its children, charging each field
+     * the bytes that the field holds against {@code byteBudget}. The recursion is itself bounded by
+     * {@link #MAX_SCHEMA_NESTING_DEPTH}.
+     */
+    private static void checkFieldShape(
+            final org.apache.arrow.flatbuf.Field field,
+            final int depth,
+            final long[] byteBudget) {
+        if (depth > MAX_SCHEMA_NESTING_DEPTH) {
+            throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
+                    "Invalid Arrow schema: fields nest more than " + MAX_SCHEMA_NESTING_DEPTH + " levels deep");
+        }
+        chargeSchemaBytes(byteBudget, Integer.BYTES + byteLength(field.nameAsByteBuffer()));
+        final int numMetadata = vectorLength("field metadata entries", field.customMetadataLength());
+        for (int ii = 0; ii < numMetadata; ++ii) {
+            chargeKeyValue(byteBudget, field.customMetadata(ii));
+        }
+        // every Arrow type is a table, even one without parameters, and converting the field reads the table
+        if (field.type(new com.google.flatbuffers.Table()) == null) {
+            throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
+                    "Invalid Arrow schema: a field of type " + field.typeType() + " has no type table");
+        }
+        // the types whose tables hold a string or a vector; every other type's table has a fixed size
+        if (field.typeType() == org.apache.arrow.flatbuf.Type.Timestamp) {
+            final org.apache.arrow.flatbuf.Timestamp timestamp =
+                    (org.apache.arrow.flatbuf.Timestamp) field.type(new org.apache.arrow.flatbuf.Timestamp());
+            chargeSchemaBytes(byteBudget, Integer.BYTES + byteLength(timestamp.timezoneAsByteBuffer()));
+        } else if (field.typeType() == org.apache.arrow.flatbuf.Type.Union) {
+            final org.apache.arrow.flatbuf.Union union =
+                    (org.apache.arrow.flatbuf.Union) field.type(new org.apache.arrow.flatbuf.Union());
+            final int numTypeIds = vectorLength("union type ids", union.typeIdsLength());
+            chargeSchemaBytes(byteBudget, Integer.BYTES + (long) numTypeIds * Integer.BYTES);
+        }
+        final int numChildren = vectorLength("children", field.childrenLength());
+        for (int ii = 0; ii < numChildren; ++ii) {
+            checkFieldShape(field.children(ii), depth + 1, byteBudget);
+        }
+    }
+
+    /** Returns {@code length}, the declared length of a flatbuffer vector of {@code what}, after checking its sign. */
+    private static int vectorLength(final String what, final int length) {
+        if (length < 0) {
+            throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
+                    "Invalid Arrow schema: declares " + length + " " + what);
+        }
+        return length;
+    }
+
+    private static void chargeKeyValue(final long[] byteBudget, final KeyValue keyValue) {
+        chargeSchemaBytes(byteBudget, Integer.BYTES + byteLength(keyValue.keyAsByteBuffer())
+                + byteLength(keyValue.valueAsByteBuffer()));
+    }
+
+    /**
+     * The length of a flatbuffer string or vector, or zero when the table omits it. A declared length that runs past
+     * the buffer makes the flatbuffer accessor throw, and a negative one leaves the contents empty.
+     */
+    private static long byteLength(@Nullable final ByteBuffer contents) {
+        return contents == null ? 0 : contents.remaining();
+    }
+
+    private static void chargeSchemaBytes(final long[] byteBudget, final long bytes) {
+        byteBudget[0] -= bytes;
+        if (byteBudget[0] < 0) {
+            throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
+                    "Invalid Arrow schema: its fields and metadata do not form a tree that its bytes can hold");
+        }
+    }
+
+    /**
      * Converts a schema that a peer sent. Arrow rejects a type it does not support, such as a decimal whose bit width
      * is not 128 or 256, with an unchecked exception; the peer is at fault, so the rejection becomes
      * {@code INVALID_ARGUMENT}. The schema's fields convert again, one at a time, once this conversion succeeds.
      */
-    private static Schema convertFlatbufSchema(@NotNull final org.apache.arrow.flatbuf.Schema schema) {
+    static Schema convertFlatbufSchema(@NotNull final org.apache.arrow.flatbuf.Schema schema) {
+        checkSchemaShape(schema);
         try {
             return Schema.convertSchema(schema);
-        } catch (final IllegalArgumentException | UnsupportedOperationException e) {
+        } catch (final IllegalArgumentException | UnsupportedOperationException | IndexOutOfBoundsException e) {
+            // an index error comes of an enum value that Arrow looks up without checking, such as a time unit
             throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, "Invalid Arrow schema: " + e.getMessage());
         }
     }

@@ -207,6 +207,12 @@ final class DictionaryReaderValues implements SafeCloseable {
      * retains ownership of {@code chunk}.
      */
     void append(@NotNull final Chunk<Values> chunk) {
+        // a dictionary index is an int, so a dictionary cannot grow past the largest int; a stream of delta batches
+        // would otherwise overflow the size, and every later lookup would resolve to the wrong chunk
+        if ((long) size + chunk.size() > Integer.MAX_VALUE) {
+            throw new InvalidWireDataException("dictionary of " + size + " values cannot grow by " + chunk.size()
+                    + " values past " + Integer.MAX_VALUE + " values");
+        }
         int srcOffset = 0;
         int remaining = chunk.size();
         while (remaining > 0) {

@@ -64,19 +64,9 @@ public class VarBinaryChunkReader<T> extends BaseChunkReader<WritableObjectChunk
             final int numValidityWords = (numElements + 63) / 64;
             try (final WritableLongChunk<Values> isValid = WritableLongChunk.makeWritableChunk(numValidityWords);
                     final WritableIntChunk<Values> offsets = WritableIntChunk.makeWritableChunk(numElements + 1)) {
-                // Read validity buffer:
-                int jj = 0;
-                for (; jj < Math.min(numValidityWords, validityBuffer / 8); ++jj) {
-                    isValid.set(jj, is.readLong());
-                }
-                final long valBufRead = jj * 8L;
-                if (valBufRead < validityBuffer) {
-                    is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, validityBuffer - valBufRead));
-                }
-                // we support short validity buffers
-                for (; jj < numValidityWords; ++jj) {
-                    isValid.set(jj, -1); // -1 is bit-wise representation of all ones
-                }
+                // Read validity buffer, as every other reader does: a buffer that ends partway through a word still
+                // holds the word's low bytes, and a short buffer leaves the rows past the buffer valid
+                readValidityBuffer(is, numValidityWords, validityBuffer, isValid, DEBUG_NAME);
 
                 // Read offsets:
                 readIntBuffer(is, offsets, numElements + 1);

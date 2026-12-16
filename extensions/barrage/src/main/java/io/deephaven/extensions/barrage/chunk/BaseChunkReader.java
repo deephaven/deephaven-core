@@ -208,7 +208,14 @@ public abstract class BaseChunkReader<READ_CHUNK_TYPE extends WritableChunk<Valu
         for (; jj < Math.min(numValidityLongs, validityBufferLength / 8); ++jj) {
             isValid.set(jj, is.readLong());
         }
-        final long valBufRead = jj * 8L;
+        long valBufRead = jj * 8L;
+        // a buffer that ends partway through a word still holds the word's low bytes, which must not be skipped: a
+        // skipped word would leave its null rows valid
+        if (jj < numValidityLongs && valBufRead < validityBufferLength) {
+            final int numBytes = (int) (validityBufferLength - valBufRead);
+            isValid.set(jj++, readPartialValidityWord(is, numBytes));
+            valBufRead += numBytes;
+        }
         if (valBufRead < validityBufferLength) {
             is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, validityBufferLength - valBufRead));
         }
@@ -216,5 +223,18 @@ public abstract class BaseChunkReader<READ_CHUNK_TYPE extends WritableChunk<Valu
         for (; jj < numValidityLongs; ++jj) {
             isValid.set(jj, -1); // -1 is bit-wise representation of all ones
         }
+    }
+
+    /**
+     * Reads the last word of a validity buffer that ends partway through the word. The buffer holds the word's low
+     * {@code numBytes} bytes, from 1 to 7, and the rows past the buffer are valid, as the rows past a short validity
+     * buffer are.
+     */
+    private static long readPartialValidityWord(@NotNull final DataInput is, final int numBytes) throws IOException {
+        long word = -1L << (numBytes * 8);
+        for (int bb = 0; bb < numBytes; ++bb) {
+            word |= (is.readByte() & 0xFFL) << (bb * 8);
+        }
+        return word;
     }
 }

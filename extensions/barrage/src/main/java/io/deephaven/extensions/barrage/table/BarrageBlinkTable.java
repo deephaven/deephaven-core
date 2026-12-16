@@ -25,6 +25,7 @@ import io.deephaven.io.log.LogLevel;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayDeque;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ScheduledExecutorService;
@@ -85,6 +86,7 @@ public class BarrageBlinkTable extends BarrageTable {
                 throw new IllegalStateException("Barrage blink table cannot modify rows");
             }
         }
+        checkColumnData(update);
 
         if (update.rowsIncluded.isEmpty()) {
             return;
@@ -138,9 +140,16 @@ public class BarrageBlinkTable extends BarrageTable {
         final RowSet removed = RowSetFactory.flat(numRowsLastRefresh);
         numRowsLastRefresh = 0;
 
-        for (final BarrageMessage update : localPendingUpdates) {
+        final Iterator<BarrageMessage> updates = localPendingUpdates.iterator();
+        while (updates.hasNext()) {
+            final BarrageMessage update = updates.next();
             final long startTm = System.nanoTime();
-            processUpdate(update);
+            try {
+                processUpdate(update);
+            } catch (final Throwable err) {
+                releaseFailedBatch(update, updates, localPendingUpdates);
+                throw err;
+            }
             update.close();
             recordMetric(stats -> stats.processUpdate, System.nanoTime() - startTm);
         }

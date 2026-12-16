@@ -3,6 +3,7 @@
 //
 package io.deephaven.extensions.barrage.util;
 
+import com.google.flatbuffers.FlatBufferBuilder;
 import com.google.protobuf.CodedOutputStream;
 import com.google.protobuf.WireFormat;
 import io.deephaven.chunk.ChunkType;
@@ -13,6 +14,12 @@ import io.deephaven.extensions.barrage.BarrageSubscriptionOptions;
 import io.deephaven.extensions.barrage.chunk.InvalidWireDataException;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
+import org.apache.arrow.flatbuf.Endianness;
+import org.apache.arrow.flatbuf.KeyValue;
+import org.apache.arrow.flatbuf.Message;
+import org.apache.arrow.flatbuf.MessageHeader;
+import org.apache.arrow.flatbuf.MetadataVersion;
+import org.apache.arrow.flatbuf.Type;
 import org.apache.arrow.flight.impl.Flight;
 import org.apache.arrow.vector.types.pojo.ArrowType;
 import org.apache.arrow.vector.types.pojo.DictionaryEncoding;
@@ -33,6 +40,7 @@ import java.nio.ByteOrder;
 import java.util.List;
 import java.util.Map;
 import java.util.PrimitiveIterator;
+import java.util.function.ToIntFunction;
 import java.util.zip.DeflaterOutputStream;
 import java.util.zip.InflaterInputStream;
 
@@ -294,6 +302,283 @@ public class MalformedMessageTest {
                 null)))), "has Null values");
     }
 
+    /** A schema of one column whose lists nest {@code depth} levels deep. */
+    private static Schema nestedListSchema(final int depth) {
+        Field field = Field.nullable("x", new ArrowType.Int(32, true));
+        for (int level = 0; level < depth; ++level) {
+            field = new Field("x", FieldType.nullable(ArrowType.List.INSTANCE), List.of(field));
+        }
+        return new Schema(List.of(field));
+    }
+
+    @Test
+    public void converterRejectsASchemaThatNestsTooDeeply() {
+        // 64 lists around an int nest 65 levels
+        assertInvalidArgument(() -> converterFor(nestedListSchema(BarrageUtil.MAX_SCHEMA_NESTING_DEPTH)),
+                "fields nest more than " + BarrageUtil.MAX_SCHEMA_NESTING_DEPTH + " levels deep");
+        converterFor(nestedListSchema(3));
+    }
+
+    /**
+     * A schema message whose one column is {@code depth} levels of structs around an int, where each struct's two
+     * children are the same flatbuffer table, so that the schema's tree has 2^depth leaves but its bytes hold one table
+     * per level. The int leaf carries one metadata value of {@code leafMetadataBytes} bytes.
+     */
+    private static byte[] sharedChildrenSchemaMetadata(final int depth, final int leafMetadataBytes) {
+        return sharedChildrenSchemaMetadata(depth, builder -> {
+            final int intType = org.apache.arrow.flatbuf.Int.createInt(builder, 32, true);
+            int leafMetadata = 0;
+            if (leafMetadataBytes > 0) {
+                final int keyValue = KeyValue.createKeyValue(builder, builder.createString("k"),
+                        builder.createString("v".repeat(leafMetadataBytes)));
+                leafMetadata =
+                        org.apache.arrow.flatbuf.Field.createCustomMetadataVector(builder, new int[] {keyValue});
+            }
+            return org.apache.arrow.flatbuf.Field.createField(builder, builder.createString("i"), true, Type.Int,
+                    intType, 0, 0, leafMetadata);
+        });
+    }
+
+    /** As {@link #sharedChildrenSchemaMetadata(int, int)}, around the leaf field that {@code leaf} builds. */
+    private static byte[] sharedChildrenSchemaMetadata(final int depth, final ToIntFunction<FlatBufferBuilder> leaf) {
+        final FlatBufferBuilder builder = new FlatBufferBuilder();
+        int child = leaf.applyAsInt(builder);
+        for (int level = 0; level < depth; ++level) {
+            final int children =
+                    org.apache.arrow.flatbuf.Field.createChildrenVector(builder, new int[] {child, child});
+            org.apache.arrow.flatbuf.Struct_.startStruct_(builder);
+            final int structType = org.apache.arrow.flatbuf.Struct_.endStruct_(builder);
+            child = org.apache.arrow.flatbuf.Field.createField(builder, builder.createString("s"), true,
+                    Type.Struct_, structType, 0, children, 0);
+        }
+        final int fields = org.apache.arrow.flatbuf.Schema.createFieldsVector(builder, new int[] {child});
+        final int schema =
+                org.apache.arrow.flatbuf.Schema.createSchema(builder, Endianness.Little, fields, 0, 0);
+        builder.finish(Message.createMessage(builder, MetadataVersion.V5, MessageHeader.Schema, schema, 0, 0));
+        return builder.sizedByteArray();
+    }
+
+    @Test(timeout = 30_000)
+    public void converterRejectsASchemaWhoseFieldsShareChildren() {
+        // converting this schema would visit 2^40 fields
+        final ArrowToTableConverter converter = new ArrowToTableConverter();
+        assertInvalidArgument(
+                () -> converter.setSchema(WireMessages.ipc(sharedChildrenSchemaMetadata(40, 0), new byte[0])),
+                "do not form a tree");
+    }
+
+    @Test(timeout = 30_000)
+    public void converterRejectsASchemaWhoseSharedFieldsRepeatLargeMetadata() {
+        // 2^10 fields is fewer than the schema's bytes hold, but converting this schema would copy the leaf's 64 KiB
+        // of metadata 2^10 times
+        final ArrowToTableConverter converter = new ArrowToTableConverter();
+        assertInvalidArgument(
+                () -> converter.setSchema(WireMessages.ipc(sharedChildrenSchemaMetadata(10, 1 << 16), new byte[0])),
+                "do not form a tree");
+    }
+
+    @Test(timeout = 30_000)
+    public void converterRejectsASchemaWhoseMetadataSharesAValue() {
+        // 2^10 schema metadata entries share one 64 KiB value string; converting the schema would copy the value
+        // 2^10 times
+        final FlatBufferBuilder builder = new FlatBufferBuilder();
+        final int value = builder.createString("v".repeat(1 << 16));
+        final int[] keyValues = new int[1 << 10];
+        for (int ii = 0; ii < keyValues.length; ++ii) {
+            keyValues[ii] = KeyValue.createKeyValue(builder, builder.createString("k" + ii), value);
+        }
+        final int metadata = org.apache.arrow.flatbuf.Schema.createCustomMetadataVector(builder, keyValues);
+        final int fields = org.apache.arrow.flatbuf.Schema.createFieldsVector(builder, new int[0]);
+        final int schema =
+                org.apache.arrow.flatbuf.Schema.createSchema(builder, Endianness.Little, fields, metadata, 0);
+        builder.finish(Message.createMessage(builder, MetadataVersion.V5, MessageHeader.Schema, schema, 0, 0));
+        final ArrowToTableConverter converter = new ArrowToTableConverter();
+        assertInvalidArgument(
+                () -> converter.setSchema(WireMessages.ipc(builder.sizedByteArray(), new byte[0])),
+                "do not form a tree");
+    }
+
+    /** The marker that {@link #negativeUnionTypeIdsLeaf} stores as the union's one type id, to find its length. */
+    private static final int TYPE_ID_MARKER = 0x5A5A5A5A;
+
+    private static int negativeUnionTypeIdsLeaf(final FlatBufferBuilder builder) {
+        final int typeIds =
+                org.apache.arrow.flatbuf.Union.createTypeIdsVector(builder, new int[] {TYPE_ID_MARKER});
+        final int unionType =
+                org.apache.arrow.flatbuf.Union.createUnion(builder, org.apache.arrow.flatbuf.UnionMode.Sparse, typeIds);
+        return org.apache.arrow.flatbuf.Field.createField(builder, builder.createString("u"), true, Type.Union,
+                unionType, 0, 0, 0);
+    }
+
+    @Test(timeout = 30_000)
+    public void converterRejectsAUnionWithANegativeTypeIdCount() {
+        // a negative count must not credit the byte budget, which would let shared children visit exponentially many
+        // fields
+        final byte[] metadata = sharedChildrenSchemaMetadata(40, MalformedMessageTest::negativeUnionTypeIdsLeaf);
+        final ByteBuffer buffer = ByteBuffer.wrap(metadata).order(ByteOrder.LITTLE_ENDIAN);
+        int patched = 0;
+        for (int ii = 0; ii + 8 <= metadata.length; ii += 4) {
+            if (buffer.getInt(ii) == 1 && buffer.getInt(ii + 4) == TYPE_ID_MARKER) {
+                buffer.putInt(ii, -1024);
+                ++patched;
+            }
+        }
+        assertThat(patched).isEqualTo(1);
+        final ArrowToTableConverter converter = new ArrowToTableConverter();
+        assertInvalidArgument(() -> converter.setSchema(WireMessages.ipc(metadata, new byte[0])),
+                "declares -1024 union type ids");
+    }
+
+    @Test
+    public void converterRejectsANegativeFieldCount() {
+        final FlatBufferBuilder builder = new FlatBufferBuilder();
+        final int intType = org.apache.arrow.flatbuf.Int.createInt(builder, 32, true);
+        final int field = org.apache.arrow.flatbuf.Field.createField(builder, builder.createString("i"), true,
+                Type.Int, intType, 0, 0, 0);
+        final int fields = org.apache.arrow.flatbuf.Schema.createFieldsVector(builder, new int[] {field});
+        final int schema = org.apache.arrow.flatbuf.Schema.createSchema(builder, Endianness.Little, fields, 0, 0);
+        builder.finish(Message.createMessage(builder, MetadataVersion.V5, MessageHeader.Schema, schema, 0, 0));
+        final byte[] metadata = builder.sizedByteArray();
+        // a builder's offsets count back from the end of the buffer; the vector starts with its length
+        final ByteBuffer buffer = ByteBuffer.wrap(metadata).order(ByteOrder.LITTLE_ENDIAN);
+        assertThat(buffer.getInt(metadata.length - fields)).isEqualTo(1);
+        buffer.putInt(metadata.length - fields, -5);
+
+        assertInvalidArgument(() -> new ArrowToTableConverter().setSchema(WireMessages.ipc(metadata, new byte[0])),
+                "declares -5 fields");
+        try (final BarrageMessageReaderImpl reader = new BarrageMessageReaderImpl()) {
+            assertThatThrownBy(() -> parse(reader,
+                    new WireMessages.KnownLengthStream(WireMessages.flightData(null, metadata, -1, null))))
+                    .isInstanceOf(GrpcMarshallingException.class)
+                    .rootCause().hasMessageContaining("declares -5 fields");
+        }
+    }
+
+    @Test
+    public void converterRejectsAFieldWithoutItsTypeTable() {
+        for (final byte typeType : new byte[] {Type.Timestamp, Type.Union, Type.Int}) {
+            final FlatBufferBuilder builder = new FlatBufferBuilder();
+            // the field names its type but omits the type's table
+            final int field = org.apache.arrow.flatbuf.Field.createField(builder, builder.createString("t"), true,
+                    typeType, 0, 0, 0, 0);
+            final int fields = org.apache.arrow.flatbuf.Schema.createFieldsVector(builder, new int[] {field});
+            final int schema =
+                    org.apache.arrow.flatbuf.Schema.createSchema(builder, Endianness.Little, fields, 0, 0);
+            builder.finish(Message.createMessage(builder, MetadataVersion.V5, MessageHeader.Schema, schema, 0, 0));
+            assertInvalidArgument(() -> new ArrowToTableConverter().setSchema(
+                    WireMessages.ipc(builder.sizedByteArray(), new byte[0])), "has no type table");
+        }
+    }
+
+    /** Returns an action that decodes one row of a schema-typed binary column, whose value is {@code value}. */
+    private static Runnable decodeSchemaValue(final byte[] value) {
+        final ArrowToTableConverter converter = converterFor(new Schema(List.of(new Field("s",
+                new FieldType(true, ArrowType.Binary.INSTANCE, null,
+                        Map.of(BarrageUtil.ATTR_DH_PREFIX + BarrageUtil.ATTR_TYPE_TAG, Schema.class.getName())),
+                null))));
+        final int dataLength = (value.length + 7) & ~7;
+        final ByteBuffer body = ByteBuffer.allocate(8 + dataLength).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(0).putInt(value.length).put(value);
+        final BarrageProtoUtil.MessageInfo mi = ArrowToTableConverter.parseArrowIpcMessage(WireMessages.ipc(
+                WireMessages.recordBatchMetadata(1, new long[][] {node(1, 0)},
+                        new long[][] {buffer(0, 0), buffer(0, 8), buffer(8, dataLength)}, 8 + dataLength),
+                body.array()));
+        return () -> converter.createBarrageMessage(mi, 1).close();
+    }
+
+    /** An encapsulated IPC message: a continuation marker, the padded length, then the flatbuffer. */
+    private static byte[] encapsulated(final byte[] flatbuffer) {
+        final int paddedLength = (flatbuffer.length + 7) & ~7;
+        return ByteBuffer.allocate(8 + paddedLength).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(-1).putInt(paddedLength).put(flatbuffer).array();
+    }
+
+    @Test(timeout = 30_000)
+    public void converterRejectsASchemaValueWhoseFieldsShareChildren() {
+        // a schema-typed binary column's value is itself a schema, which Arrow converts as the column is read
+        assertInvalidArgument(decodeSchemaValue(encapsulated(sharedChildrenSchemaMetadata(40, 0))),
+                "do not form a tree");
+    }
+
+    @Test
+    public void converterRejectsASchemaValueThatDeclaresMoreMetadataThanItHolds() {
+        // eight bytes that declare two gigabytes of metadata must not allocate two gigabytes
+        final byte[] value = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(-1).putInt(0x7ffffff8).array();
+        assertInvalidArgument(decodeSchemaValue(value), "a schema value is not a serialized schema");
+    }
+
+    @Test
+    public void converterRejectsASchemaValueWhoseMetadataIsTooShortForAFlatbuffer() {
+        // the continuation marker and a metadata length of one, then the one byte: too short for a flatbuffer's root
+        final byte[] value = ByteBuffer.allocate(9).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(-1).putInt(1).put((byte) 0).array();
+        assertInvalidArgument(decodeSchemaValue(value), "is not a flatbuffer message");
+    }
+
+    @Test
+    public void converterRejectsASchemaValueThatIsNotASchemaMessage() {
+        // a metadata length of zero after the continuation marker, and a negative metadata length without the marker
+        assertInvalidArgument(decodeSchemaValue(ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(-1).putInt(0).array()), "the message declares 0 bytes of metadata");
+        assertInvalidArgument(decodeSchemaValue(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(-8).array()), "the message declares -8 bytes of metadata");
+        // a record batch message where a schema message belongs
+        assertInvalidArgument(
+                decodeSchemaValue(encapsulated(WireMessages.recordBatchMetadata(0, new long[0][], new long[0][], 0))),
+                "the message header type is " + MessageHeader.RecordBatch);
+        // a schema message whose flatbuffer omits the schema header
+        assertInvalidArgument(decodeSchemaValue(encapsulated(messageWithoutItsHeader(MessageHeader.Schema))),
+                "The schema message has no schema header");
+    }
+
+    /** A message of {@code headerType} whose header is missing. */
+    private static byte[] messageWithoutItsHeader(final byte headerType) {
+        final FlatBufferBuilder builder = new FlatBufferBuilder();
+        builder.finish(Message.createMessage(builder, MetadataVersion.V5, headerType, 0, 0, 0));
+        return builder.sizedByteArray();
+    }
+
+    @Test
+    public void converterRejectsMessagesWithoutTheirHeaders() {
+        assertInvalidArgument(() -> new ArrowToTableConverter().setSchema(
+                WireMessages.ipc(messageWithoutItsHeader(MessageHeader.Schema), new byte[0])),
+                "the message has no schema header");
+        assertInvalidArgument(() -> converterFor(INT_SCHEMA).addRecordBatch(
+                WireMessages.ipc(messageWithoutItsHeader(MessageHeader.RecordBatch), new byte[0])),
+                "the message has no record batch header");
+        assertInvalidArgument(() -> converterFor(INT_SCHEMA).addRecordBatch(
+                WireMessages.ipc(messageWithoutItsHeader(MessageHeader.DictionaryBatch), new byte[0])),
+                "the message has no dictionary batch header");
+    }
+
+    @Test
+    public void converterRejectsASchemaValueOfATypeArrowDoesNotSupport() {
+        assertInvalidArgument(
+                decodeSchemaValue(encapsulated(WireMessages.schemaMetadata(decimalSchema(40, 2, null)))),
+                "Invalid Arrow schema");
+    }
+
+    @Test
+    public void converterRejectsATimestampOfAnUnknownUnit() {
+        final FlatBufferBuilder builder = new FlatBufferBuilder();
+        final int timestamp = org.apache.arrow.flatbuf.Timestamp.createTimestamp(builder, (short) -1, 0);
+        final int field = org.apache.arrow.flatbuf.Field.createField(builder, builder.createString("t"), true,
+                Type.Timestamp, timestamp, 0, 0, 0);
+        final int fields = org.apache.arrow.flatbuf.Schema.createFieldsVector(builder, new int[] {field});
+        final int schema = org.apache.arrow.flatbuf.Schema.createSchema(builder, Endianness.Little, fields, 0, 0);
+        builder.finish(Message.createMessage(builder, MetadataVersion.V5, MessageHeader.Schema, schema, 0, 0));
+        assertInvalidArgument(() -> new ArrowToTableConverter().setSchema(
+                WireMessages.ipc(builder.sizedByteArray(), new byte[0])), "Invalid Arrow schema");
+    }
+
+    @Test
+    public void converterAcceptsAFieldWithLargeMetadata() {
+        // a field of a tree holds its metadata in bytes of its own, however large the metadata is
+        converterFor(new Schema(List.of(new Field("x", new FieldType(true, new ArrowType.Int(32, true), null,
+                Map.of("k", "v".repeat(1 << 20))), null))));
+    }
+
     @Test
     public void converterChecksTheColumnsAsListHeaderAgainstTheColumn() {
         final ArrowToTableConverter converter = new ArrowToTableConverter();
@@ -384,6 +669,40 @@ public class MalformedMessageTest {
                     .isInstanceOf(GrpcMarshallingException.class)
                     .hasRootCauseInstanceOf(InvalidWireDataException.class)
                     .rootCause().hasMessageContaining("declares a body of 1048576 bytes");
+        }
+    }
+
+    @Test(timeout = 30_000)
+    public void streamReaderRejectsASchemaWhoseFieldsShareChildren() {
+        // making the readers converts each field, which would visit 2^40 fields of this schema
+        try (final BarrageMessageReaderImpl reader = new BarrageMessageReaderImpl()) {
+            final byte[] message = WireMessages.flightData(null, sharedChildrenSchemaMetadata(40, 0), -1, null);
+            assertThatThrownBy(() -> parse(reader, new WireMessages.KnownLengthStream(message)))
+                    .isInstanceOf(GrpcMarshallingException.class)
+                    .hasRootCauseInstanceOf(StatusRuntimeException.class)
+                    .rootCause().hasMessageContaining("do not form a tree");
+        }
+    }
+
+    @Test
+    public void streamReaderRejectsASchemaMessageWithoutItsHeader() {
+        try (final BarrageMessageReaderImpl reader = new BarrageMessageReaderImpl()) {
+            final byte[] message =
+                    WireMessages.flightData(null, messageWithoutItsHeader(MessageHeader.Schema), -1, null);
+            assertThatThrownBy(() -> parse(reader, new WireMessages.KnownLengthStream(message)))
+                    .isInstanceOf(GrpcMarshallingException.class)
+                    .hasRootCauseInstanceOf(StatusRuntimeException.class)
+                    .rootCause().hasMessageContaining("the message has no schema header");
+        }
+    }
+
+    @Test
+    public void streamReaderRejectsARecordBatchWithoutItsHeader() {
+        try (final BarrageMessageReaderImpl reader = readerFor(LONG_SCHEMA)) {
+            final byte[] message = WireMessages.flightData(WireMessages.updateMetadata(RowSetFactory.flat(1)),
+                    messageWithoutItsHeader(MessageHeader.RecordBatch), 0, new byte[0]);
+            assertThatThrownBy(() -> parse(reader, new WireMessages.KnownLengthStream(message)))
+                    .hasStackTraceContaining("the message has no record batch header");
         }
     }
 

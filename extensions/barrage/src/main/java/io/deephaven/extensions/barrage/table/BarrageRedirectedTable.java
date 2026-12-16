@@ -35,6 +35,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayDeque;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ScheduledExecutorService;
@@ -151,6 +152,7 @@ public class BarrageRedirectedTable extends BarrageTable {
         if (update.isSnapshot) {
             updateServerViewport(update.snapshotRowSet, update.snapshotColumns, update.snapshotRowSetIsReversed);
         }
+        checkColumnData(update);
 
         // make sure that these RowSet updates make some sense compared with each other, and our current view of the
         // table
@@ -392,12 +394,19 @@ public class BarrageRedirectedTable extends BarrageTable {
         UpdateCoalescer coalescer = null;
         boolean acknowledged = false;
         try {
-            for (final BarrageMessage update : localPendingUpdates) {
+            final Iterator<BarrageMessage> updates = localPendingUpdates.iterator();
+            while (updates.hasNext()) {
+                final BarrageMessage update = updates.next();
                 final long startTm = System.nanoTime();
                 // A snapshot carrying no viewport is how the server acknowledges that a full subscription is
                 // satisfied.
                 acknowledged |= update.isSnapshot && update.snapshotRowSet == null;
-                coalescer = processUpdate(update, coalescer);
+                try {
+                    coalescer = processUpdate(update, coalescer);
+                } catch (final Throwable err) {
+                    releaseFailedBatch(update, updates, localPendingUpdates);
+                    throw err;
+                }
                 update.close();
                 recordMetric(stats -> stats.processUpdate, System.nanoTime() - startTm);
             }

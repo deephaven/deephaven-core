@@ -1061,7 +1061,14 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
             final ArrowType arrowType,
             final BarrageTypeInfo<Field> typeInfo,
             final BarrageOptions options) {
-        return new VarBinaryChunkReader<>(ArrowIpcUtil::deserialize);
+        return new VarBinaryChunkReader<>((buf, offset, length) -> {
+            try {
+                return ArrowIpcUtil.deserialize(buf, offset, length);
+            } catch (final IOException e) {
+                // the value is the peer's: a value that does not hold a whole schema message is invalid wire data
+                throw new InvalidWireDataException("a schema value is not a serialized schema: " + e.getMessage());
+            }
+        });
     }
 
     private static ChunkReader<WritableObjectChunk<LocalTime, Values>> timeToLocalTime(

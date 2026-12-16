@@ -5,7 +5,9 @@ package io.deephaven.extensions.barrage.table;
 
 import com.google.common.annotations.VisibleForTesting;
 import io.deephaven.base.verify.Assert;
+import io.deephaven.chunk.Chunk;
 import io.deephaven.chunk.ChunkType;
+import io.deephaven.chunk.attributes.Values;
 import io.deephaven.chunk.util.pools.ChunkPoolConstants;
 import io.deephaven.configuration.Configuration;
 import io.deephaven.engine.context.ExecutionContext;
@@ -28,6 +30,7 @@ import io.deephaven.engine.updategraph.*;
 import io.deephaven.extensions.barrage.BarragePerformanceLog;
 import io.deephaven.extensions.barrage.BarrageSubscriptionPerformanceLogger;
 import io.deephaven.extensions.barrage.BarrageSubscriptionPerformanceLogger.StatType;
+import io.deephaven.extensions.barrage.chunk.InvalidWireDataException;
 import io.deephaven.extensions.barrage.util.BarrageUtil;
 import io.deephaven.internal.log.LoggerFactory;
 import io.deephaven.io.log.LogEntry;
@@ -352,6 +355,67 @@ public abstract class BarrageTable extends QueryTable implements BarrageMessage.
 
     protected boolean isSubscribedColumn(int i) {
         return serverColumns == null || serverColumns.get(i);
+    }
+
+    /**
+     * Checks that each subscribed column of {@code update} carries exactly one value for each row the update adds, and
+     * for each row the update modifies in that column. An update applies its rows before its values, so the check must
+     * run before the update changes the row set, the redirection or any column source; otherwise a message that breaks
+     * the check leaves the table half updated, or copies values into the wrong rows.
+     * <p>
+     * A snapshot can change which columns are subscribed, so the check runs after the snapshot's viewport has been
+     * applied.
+     *
+     * @param update the update to check
+     * @throws InvalidWireDataException if a subscribed column carries a different number of values
+     */
+    protected void checkColumnData(final BarrageMessage update) {
+        if (update.rowsIncluded.isNonempty()) {
+            for (int ii = 0; ii < update.addColumnData.length; ++ii) {
+                if (isSubscribedColumn(ii)) {
+                    checkColumnSize("added", ii, update.addColumnData[ii].data, update.rowsIncluded.size());
+                }
+            }
+        }
+        for (int ii = 0; ii < update.modColumnData.length; ++ii) {
+            final BarrageMessage.ModColumnData column = update.modColumnData[ii];
+            if (column.rowsModified.isNonempty() && isSubscribedColumn(ii)) {
+                checkColumnSize("modified", ii, column.data, column.rowsModified.size());
+            }
+        }
+    }
+
+    /**
+     * Releases the updates of a batch that failed: {@code failed}, which raised the failure, and every update after it,
+     * which {@code rest} has yet to return; the updates before it were released as they were applied. Then empties
+     * {@code updates}, which the next refresh expects to find drained.
+     *
+     * @param failed the update whose application failed
+     * @param rest the batch's iterator, positioned after {@code failed}
+     * @param updates the batch
+     */
+    protected static void releaseFailedBatch(
+            final BarrageMessage failed,
+            final Iterator<BarrageMessage> rest,
+            final ArrayDeque<BarrageMessage> updates) {
+        failed.close();
+        rest.forEachRemaining(BarrageMessage::close);
+        updates.clear();
+    }
+
+    private static void checkColumnSize(
+            final String rowKind,
+            final int columnIndex,
+            final List<Chunk<Values>> data,
+            final long numRows) {
+        long numValues = 0;
+        for (final Chunk<Values> chunk : data) {
+            numValues += chunk.size();
+        }
+        if (numValues != numRows) {
+            throw new InvalidWireDataException("column " + columnIndex + " carries " + numValues + " values for "
+                    + numRows + " " + rowKind + " rows");
+        }
     }
 
     /**

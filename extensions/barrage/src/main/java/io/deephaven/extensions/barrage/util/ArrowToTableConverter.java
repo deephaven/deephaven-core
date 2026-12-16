@@ -128,6 +128,10 @@ public class ArrowToTableConverter {
      */
     protected void addDictionaryBatch(@NotNull final BarrageProtoUtil.MessageInfo mi) {
         final DictionaryBatch dictBatch = (DictionaryBatch) mi.header.header(new DictionaryBatch());
+        if (dictBatch == null || dictBatch.data() == null) {
+            throw invalidArgument("DictionaryBatch",
+                    new InvalidWireDataException("the message has no dictionary batch header with values"));
+        }
         final long dictId = dictBatch.id();
         final boolean dictIsDelta = dictBatch.isDelta();
         final RecordBatch valuesBatch = dictBatch.data();
@@ -245,6 +249,10 @@ public class ArrowToTableConverter {
         // to make a copy of it to use after the return of this method.
         final BarrageMessage msg = new BarrageMessage();
         final RecordBatch batch = (RecordBatch) mi.header.header(new RecordBatch());
+        if (batch == null) {
+            throw invalidArgument("RecordBatch",
+                    new InvalidWireDataException("the message has no record batch header"));
+        }
 
         msg.rowsRemoved = RowSetFactory.empty();
         msg.shifted = RowSetShiftData.EMPTY;
