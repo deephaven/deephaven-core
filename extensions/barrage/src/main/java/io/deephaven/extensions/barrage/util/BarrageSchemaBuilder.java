@@ -700,9 +700,11 @@ public final class BarrageSchemaBuilder {
                             + " branches, not " + field.getChildren().size());
                 }
                 final int[] typeIds = ((ArrowType.Union) field.getType()).getTypeIds();
-                if (typeIds != null && typeIds.length != field.getChildren().size()) {
+                // the union writer and reader map each branch through the type ids, so the ids must be given
+                if (typeIds == null || typeIds.length != field.getChildren().size()) {
                     throw notWritable(column, type, field, "a union needs one type id per branch, but has "
-                            + typeIds.length + " type ids for " + field.getChildren().size() + " branches");
+                            + (typeIds == null ? "none" : typeIds.length + " type ids") + " for "
+                            + field.getChildren().size() + " branches");
                 }
                 // a reader maps each type id to the branch that declares the id, so the ids must be distinct values
                 // that fit the type-id byte

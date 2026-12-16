@@ -814,8 +814,9 @@ public class BarrageUtil {
 
     /**
      * Checks the children of a run-end encoded field against the Arrow format: exactly a {@code run_ends} and a
-     * {@code values} child, with {@code run_ends} a signed 16, 32, or 64 bit integer. The writer and the reader size
-     * the run ends from the {@code run_ends} type, so a field that breaks the rule fails only when data is sent.
+     * {@code values} child, with {@code run_ends} a signed 16, 32, or 64 bit integer that is not dictionary encoded.
+     * The writer and the reader size the run ends from the {@code run_ends} type, and the writer sends plain run ends,
+     * so a field that breaks the rule fails only when data is sent.
      *
      * @param field a run-end encoded field
      * @return what breaks the rule, or {@code null} when the children follow the rule
@@ -830,6 +831,9 @@ public class BarrageUtil {
         if (!(runEnds instanceof ArrowType.Int) || !((ArrowType.Int) runEnds).getIsSigned()
                 || ((ArrowType.Int) runEnds).getBitWidth() < 16) {
             return "run_ends must be a signed 16, 32, or 64 bit integer, not " + runEnds;
+        }
+        if (children.get(0).getDictionary() != null) {
+            return "run_ends must not be dictionary encoded";
         }
         return null;
     }

@@ -964,6 +964,24 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("run_ends must be a signed");
         }
+        // the writer sends plain run ends, so a dictionary-encoded run_ends child, at the top level or nested, fails
+        final Field dictRunEnds = new Field("run_ends", new FieldType(false, new ArrowType.Int(32, true),
+                new org.apache.arrow.vector.types.pojo.DictionaryEncoding(0, false, new ArrowType.Int(32, true))),
+                null);
+        final Field topLevelDictRunEnds = new Field("U", FieldType.nullable(ArrowType.RunEndEncoded.INSTANCE),
+                List.of(dictRunEnds, new Field("values", FieldType.nullable(new ArrowType.Int(32, true)), null)));
+        assertThatThrownBy(() -> BarrageUtil.schemaCheckCompatibility(new Schema(List.of(topLevelDictRunEnds)),
+                TableDefinition.of(ColumnDefinition.ofInt("U"))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("run_ends must not be dictionary encoded");
+        final Field nestedDictRunEnds = new Field("SA", FieldType.nullable(ArrowType.List.INSTANCE), List.of(
+                new Field("item", FieldType.notNullable(ArrowType.RunEndEncoded.INSTANCE), List.of(dictRunEnds,
+                        new Field("values", FieldType.nullable(ArrowType.Utf8.INSTANCE), null)))));
+        final TableDefinition stringArrays = TableDefinition.of(ColumnDefinition.fromGenericType("SA", String[].class));
+        assertThatThrownBy(() -> checkBuilt(BarrageSchemaBuilder.from(stringArrays).putField(nestedDictRunEnds),
+                stringArrays))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("run_ends must not be dictionary encoded");
         // every signed width Arrow allows passes
         for (final int bitWidth : new int[] {16, 32, 64}) {
             final Schema valid = new Schema(List.of(topLevelRunEnd("U", new ArrowType.Int(bitWidth, true))));
@@ -1001,6 +1019,11 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
         assertThatThrownBy(() -> checkBuilt(BarrageSchemaBuilder.from(DEFINITION).putField(union), DEFINITION))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("a union needs one type id per branch, but has 1 type ids for 2 branches");
+        // a union without type ids, which the builder never makes, gives the writer no id to send for a branch
+        assertThatThrownBy(() -> checkBuilt(BarrageSchemaBuilder.from(DEFINITION).putField(unionWithTypeIds(null)),
+                DEFINITION))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("a union needs one type id per branch, but has none for 2 branches");
         // both branches would send type id 0, and a reader would read every row as the last branch
         assertUnionTypeIdsRejected(new int[] {0, 0}, "[0, 0]");
         // a type id is a signed byte on the wire
