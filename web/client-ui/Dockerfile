@@ -1,4 +1,4 @@
-FROM deephaven/node:local-build
+FROM dh.invalid/deephaven/node:local-build
 WORKDIR /usr/src/app
 
 # Most of the time, these versions are the same, except in cases where a patch only affects one of the packages

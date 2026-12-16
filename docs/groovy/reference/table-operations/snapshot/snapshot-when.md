@@ -128,11 +128,11 @@ result = source.snapshotWhen(trigger, myOpts)
 In the following example, the `INCREMENTAL` flag is set. Thus, only the rows of `source` that were added or modified since the last snapshot get the latest `Y` value. Earlier rows keep the `Y` value from the snapshot that captured them. Contrast this with the previous example, where every row in `result` shows the latest `Y` value.
 
 ```groovy ticking-table order=null
-import io.deephaven.api.snapshot.SnapshotWhenOptions.Flag
+import io.deephaven.api.snapshot.SnapshotWhenOptions
 
 source = timeTable("PT1S").updateView("X = i")
 trigger = timeTable("PT5S").updateView("Y = Math.sin(0.1 * i)")
-result = source.snapshotWhen(trigger, [Flag.INCREMENTAL], "Y")
+result = source.snapshotWhen(trigger, [SnapshotWhenOptions.Flag.INCREMENTAL], "Y")
 ```
 
 ![The above `source`, `trigger`, and `result` tables](../../../assets/reference/table-operations/snapshot-when-4.gif)
@@ -140,11 +140,11 @@ result = source.snapshotWhen(trigger, [Flag.INCREMENTAL], "Y")
 In the following example, the `HISTORY` flag is set. Therefore, `snapshotWhen` appends a copy of _every_ row in `source` to `result` each time `trigger` adds a row, regardless of whether `source` has changed.
 
 ```groovy ticking-table order=null
-import io.deephaven.api.snapshot.SnapshotWhenOptions.Flag
+import io.deephaven.api.snapshot.SnapshotWhenOptions
 
 source = timeTable("PT1S").updateView("X = i")
 trigger = timeTable("PT5S").updateView("Y = Math.sin(0.1 * i)")
-result = source.snapshotWhen(trigger, [Flag.HISTORY], "Y")
+result = source.snapshotWhen(trigger, [SnapshotWhenOptions.Flag.HISTORY], "Y")
 ```
 
 ![The above `source`, `trigger`, and `result` tables](../../../assets/reference/table-operations/snapshot-when-3.gif)

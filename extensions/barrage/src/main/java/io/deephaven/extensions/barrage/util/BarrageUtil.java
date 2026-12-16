@@ -36,12 +36,17 @@ import io.deephaven.engine.table.GridAttributes;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableDefinition;
 import io.deephaven.engine.table.impl.BaseTable;
+import io.deephaven.engine.table.impl.UncoalescedTable;
 import io.deephaven.engine.table.impl.ComparatorRegistry;
 import io.deephaven.engine.table.impl.remote.ConstructSnapshot;
 import io.deephaven.engine.table.impl.sources.ReinterpretUtils;
 import io.deephaven.engine.table.impl.util.BarrageMessage;
 import io.deephaven.engine.table.impl.NotificationStepSource;
+import io.deephaven.engine.exceptions.CancellationException;
+import io.deephaven.engine.exceptions.SnapshotUnsuccessfulException;
+import io.deephaven.engine.updategraph.ClockInconsistencyException;
 import io.deephaven.engine.updategraph.UpdateGraph;
+import io.deephaven.engine.updategraph.UpdateGraphWaitForbiddenException;
 import io.deephaven.engine.updategraph.impl.PeriodicUpdateGraph;
 import io.deephaven.extensions.barrage.BarrageMessageWriter;
 import io.deephaven.extensions.barrage.BarrageMessageWriterImpl;
@@ -1857,15 +1862,36 @@ public class BarrageUtil {
     }
 
     /**
-     * Returns the encodings the server's auto-detection picks for {@code table}'s columns. Each detection runs only
-     * when the detection's configuration property enables the detection ({@code BarrageUtil.ree.autoDetectEnabled},
-     * {@code BarrageUtil.dictionary.autoDetectEnabled}, and the related sampling properties), so with every detection
-     * disabled the result is empty and no table data is read.
+     * Chooses the wire encodings for {@code table} from the table's structure and from a sample of the table's data.
+     * Each detection runs only when the detection's configuration property enables the detection
+     * ({@code BarrageUtil.ree.autoDetectEnabled}, {@code BarrageUtil.dictionary.autoDetectEnabled}, and the related
+     * sampling properties), so with every detection disabled the result is empty and no table data is read.
+     * <p>
+     * An {@link UncoalescedTable} is neither coalesced nor sampled here, and gets no inferred encodings. Building a
+     * schema must not coalesce a table: an export response or a schema request for a partitioned source table would
+     * otherwise size every location and read data from locations that a later filter would have pruned, and an
+     * unreadable location would fail the request. An existing coalesced result is not sampled either, so the schema of
+     * an uncoalesced table does not depend on whether something else coalesced the table first. Paths that send data
+     * coalesce the table and then build the schema of the coalesced table.
      *
-     * @param table the table to detect encodings for
-     * @return the detected encoding of each column that gets one
+     * @param table the table to choose encodings for
+     * @return the chosen encodings, keyed by column name
      */
     static Map<String, ColumnEncoding> inferEncodings(@NotNull final Table table) {
+        if (table instanceof UncoalescedTable) {
+            return Map.of();
+        }
+        return inferEncodingsFromCoalescedTable(table);
+    }
+
+    /**
+     * Chooses the wire encodings for {@code table}, a coalesced table whose row set and column sources can be read
+     * directly, from the table's structure and from a sample of the table's data.
+     *
+     * @param table the table to choose encodings for
+     * @return the chosen encodings, keyed by column name
+     */
+    private static Map<String, ColumnEncoding> inferEncodingsFromCoalescedTable(@NotNull final Table table) {
         final Map<String, ColumnEncoding> encodings = new HashMap<>();
 
         // Structural REE detection inspects only attributes and source types; no snapshot required.
@@ -1963,8 +1989,8 @@ public class BarrageUtil {
     }
 
     /**
-     * Marks columns that are structurally constant for run-end encoding: single-value (or null) sources, and the key
-     * columns of a merged partitioned table (constant per region).
+     * Marks columns that are structurally constant for run-end encoding: single-value (or null) sources. Other columns
+     * get run-end encoding only when sampling finds long runs.
      */
     static void detectStructuralRunEndEncoding(
             @NotNull final Table table,
@@ -1975,14 +2001,6 @@ public class BarrageUtil {
                 encodings.put(name, ColumnEncoding.RUN_END_ENCODED_INT32);
             }
         });
-
-        // Partition tables that have been merged will have constant key columns per region.
-        if (Boolean.TRUE.equals(table.getAttribute(Table.MERGED_TABLE_ATTRIBUTE))
-                && table.hasAttribute(Table.KEY_COLUMNS_ATTRIBUTE)) {
-            for (final String col : ((String) table.getAttribute(Table.KEY_COLUMNS_ATTRIBUTE)).split(",")) {
-                encodings.put(col, ColumnEncoding.RUN_END_ENCODED_INT32);
-            }
-        }
     }
 
     /**
@@ -1998,7 +2016,15 @@ public class BarrageUtil {
             @NotNull final RowSet sampleRowSet,
             @NotNull final Map<String, ColumnEncoding> encodings) {
         table.getColumnSourceMap().forEach((name, source) -> {
-            if (!SymbolTableSource.hasSymbolTable(source, sampleRowSet)) {
+            final boolean hasSymbolTable;
+            try {
+                hasSymbolTable = SymbolTableSource.hasSymbolTable(source, sampleRowSet);
+            } catch (final RuntimeException failure) {
+                throwIfCancellationOrSnapshotControl(failure);
+                logEncodingDetectionFailure(table, name, "dictionary encoding detection", failure);
+                return;
+            }
+            if (!hasSymbolTable) {
                 return;
             }
             // Augment rather than replace.
@@ -2066,6 +2092,11 @@ public class BarrageUtil {
                         }
                         useRee |= (double) numRuns / chunk.size() < REE_RUN_RATIO_THRESHOLD;
                     }
+                } catch (final RuntimeException failure) {
+                    // Leave the column with the encodings chosen before its data was read.
+                    throwIfCancellationOrSnapshotControl(failure);
+                    logEncodingDetectionFailure(table, name, "encoding sampling", failure);
+                    return;
                 }
                 if (useRee || useDict) {
                     encodings.put(name, ColumnEncoding.of(
@@ -2083,6 +2114,42 @@ public class BarrageUtil {
      */
     private static boolean isDictionaryCandidate(@NotNull final Class<?> type) {
         return !type.isArray() && !Vector.class.isAssignableFrom(type) && !Map.class.isAssignableFrom(type);
+    }
+
+    /**
+     * Rethrows {@code failure} when a column's encoding detection must not fall back to no encoding: a cancellation or
+     * interruption, which must stop the work, or an exception that drives the {@link ConstructSnapshot} protocol the
+     * detection runs under, which the snapshot must see to retry the attempt or to fall back to the update graph lock.
+     *
+     * @param failure the failure from reading a column during encoding detection
+     */
+    private static void throwIfCancellationOrSnapshotControl(@NotNull final RuntimeException failure) {
+        if (CancellationException.isCancellation(failure)
+                || failure instanceof ConstructSnapshot.NoSnapshotAllowedException
+                || failure instanceof ClockInconsistencyException
+                || failure instanceof SnapshotUnsuccessfulException
+                || failure instanceof UpdateGraphWaitForbiddenException) {
+            throw failure;
+        }
+    }
+
+    /**
+     * Logs that reading {@code columnName} of {@code table} failed while choosing the column's encoding. Choosing an
+     * encoding is an optimization, so the column is sent without the encoding the failed step would have chosen.
+     *
+     * @param table the table whose encodings are being chosen
+     * @param columnName the column whose data could not be read
+     * @param step the detection step that failed
+     * @param failure the failure
+     */
+    private static void logEncodingDetectionFailure(
+            @NotNull final Table table,
+            @NotNull final String columnName,
+            @NotNull final String step,
+            @NotNull final RuntimeException failure) {
+        log.warn().append("BarrageUtil: ").append(step).append(" failed for column ").append(columnName)
+                .append(" of table ").append(table.getDescription())
+                .append("; sending the column without the encoding that step would choose: ").append(failure).endl();
     }
 
     public static Field arrowFieldFor(

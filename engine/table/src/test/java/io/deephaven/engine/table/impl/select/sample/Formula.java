@@ -79,7 +79,7 @@ public class Formula extends io.deephaven.engine.table.impl.select.Formula {
     private final io.deephaven.engine.table.ColumnSource<java.lang.Long> II;
     private final io.deephaven.engine.table.ColumnSource<java.lang.Integer> I;
     private final io.deephaven.vector.LongVector II_;
-    private final java.lang.Integer q;
+    private final int q;
     private final Map<Object, Object> __lazyResultCache;
 
 
@@ -93,7 +93,7 @@ public class Formula extends io.deephaven.engine.table.impl.select.Formula {
         II = __columnsToData.get("II");
         I = __columnsToData.get("I");
         II_ = new io.deephaven.engine.table.vectors.LongVectorColumnWrapper(__columnsToData.get("II"), __rowSet);
-        q = (java.lang.Integer) __params[0].getValue();
+        q = (int) __params[0].getValue();
         __lazyResultCache = __lazy ? new ConcurrentHashMap<>() : null;
     }
 
@@ -190,7 +190,7 @@ public class Formula extends io.deephaven.engine.table.impl.select.Formula {
 
     private long applyFormulaPerItem(int i, long ii, long II, int I) {
         try {
-            return plus(plus(multiply(I, II), multiply(q.intValue(), ii)), II_.get(longCast(minus(i, 1))));
+            return plus(plus(multiply(I, II), multiply(q, ii)), II_.get(longCast(minus(i, 1))));
         } catch (java.lang.Exception __e) {
             throw new io.deephaven.engine.table.impl.select.FormulaEvaluationException("In formula: " + __columnName + " = " + "I * II + q * ii + II_[i - 1]", __e);
         }

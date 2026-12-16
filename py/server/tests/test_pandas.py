@@ -488,6 +488,20 @@ class PandasTestCase(BaseTestCase):
                 dh_table = to_table(df)
                 self.assert_table_equals(t, dh_table)
 
+    def test_to_pandas_string_null(self) -> None:
+        t = new_table([string_col("S", ["a", None])])
+
+        df = to_pandas(t, dtype_backend=None)
+        self.assertIsInstance(df["S"].dtype, pd.StringDtype)
+        self.assertEqual("a", df["S"][0])
+        self.assertIs(pd.NA, df["S"][1])
+        self.assert_table_equals(t, to_table(df))
+
+        # Without null conversion, the column is a NumPy str array, which has no null.
+        with self.assertRaises(DHError) as cm:
+            to_pandas(t, dtype_backend=None, conv_null=False)
+        self.assertIn("the String data has a null", str(cm.exception))
+
     def test_to_table_readonly(self):
         source = new_table(
             cols=[
