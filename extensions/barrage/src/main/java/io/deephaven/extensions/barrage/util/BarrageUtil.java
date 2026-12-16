@@ -1248,15 +1248,15 @@ public class BarrageUtil {
             // BARRAGE_SCHEMA_ATTRIBUTE, so an attribute holding the default fields exports exactly what no attribute
             // does. A caller who sends a different component type puts the tag on the attribute's field, and that
             // metadata wins below.
-            // A value of a type the server does not send natively is sent through toString(), so a list of such
-            // values arrives as a list of strings, nested as deeply as the column's arrays. The component tag names
-            // the type a reader builds for the list's elements. When the column's own type cannot hold that component
-            // type (a UUID[] cannot hold Strings), the type tag names the array of the component type instead, so a
-            // reader can build a column definition from the two tags.
+            // A value of a type with neither native support nor a registered writer is sent through toString(), so a
+            // list of such values arrives as a list of strings, nested as deeply as the column's arrays. The component
+            // tag names the type a reader builds for the list's elements. When the column's own type cannot hold that
+            // component type (a UUID[] cannot hold Strings), the type tag names the array of the component type
+            // instead, so a reader can build a column definition from the two tags.
             if (componentType == null) {
                 putMetadata(metadata, ATTR_TYPE_TAG, dataType.getCanonicalName());
             } else {
-                final Class<?> sentComponentType = typeSentFor(componentType);
+                final Class<?> sentComponentType = typeSentFor(componentType, elementField(baseField));
                 final Class<?> sentType = dataType.isArray() && !componentType.isAssignableFrom(sentComponentType)
                         ? Array.newInstance(sentComponentType, 0).getClass()
                         : dataType;
@@ -1744,21 +1744,63 @@ public class BarrageUtil {
     }
 
     /**
-     * Returns the type a reader receives for values of {@code type}: {@code type} itself when the server sends the type
-     * natively, {@code String} when the server sends each value through {@code toString()}, and for an array, the array
-     * of the type received for the array's component type, so {@code UUID[][]} is received as {@code String[][]}.
+     * Returns the type a reader receives for values of {@code type} sent as {@code field}: {@code type} itself when the
+     * server sends the type natively or a writer is registered for the type and {@code field}'s wire type,
+     * {@code String} when the server sends each value through {@code toString()}, and for an array, the array of the
+     * type received for the array's component type, so {@code UUID[][]} is received as {@code String[][]}.
      *
      * @param type the type of the values sent
+     * @param field the field the values are sent as, or {@code null} when unknown
      * @return the type a reader receives for the values
      */
-    private static Class<?> typeSentFor(@NotNull final Class<?> type) {
+    private static Class<?> typeSentFor(@NotNull final Class<?> type, @Nullable final Field field) {
         if (type.isArray() && !type.getComponentType().isPrimitive()) {
-            final Class<?> sentComponentType = typeSentFor(type.getComponentType());
+            final Class<?> sentComponentType = typeSentFor(type.getComponentType(), elementField(field));
             return sentComponentType == type.getComponentType()
                     ? type
                     : Array.newInstance(sentComponentType, 0).getClass();
         }
-        return isTypeNativelySupported(type) ? type : String.class;
+        if (isTypeNativelySupported(type)) {
+            return type;
+        }
+        final Field valuesField = runEndValues(field);
+        return valuesField != null
+                && DefaultChunkWriterFactory.INSTANCE.hasRegisteredWriter(valuesField.getType().getTypeID(), type)
+                        ? type
+                        : String.class;
+    }
+
+    /**
+     * Returns the element field of {@code field}, a list sent for an array or {@code Vector}, looking through a run-end
+     * encoding, or {@code null} when {@code field} is {@code null} or is not a list with one element child.
+     */
+    @Nullable
+    private static Field elementField(@Nullable final Field field) {
+        final Field list = runEndValues(field);
+        if (list == null || list.getChildren().size() != 1) {
+            return null;
+        }
+        switch (list.getType().getTypeID()) {
+            case List:
+            case ListView:
+            case FixedSizeList:
+                return list.getChildren().get(0);
+            default:
+                return null;
+        }
+    }
+
+    /**
+     * Returns the values child of a run-end encoded {@code field}, or {@code field} itself when {@code field} is not
+     * run-end encoded or is malformed.
+     */
+    @Nullable
+    private static Field runEndValues(@Nullable final Field field) {
+        if (field != null && field.getType().getTypeID() == ArrowType.ArrowTypeID.RunEndEncoded
+                && field.getChildren().size() == 2) {
+            return field.getChildren().get(1);
+        }
+        return field;
     }
 
     private static boolean isTypeNativelySupported(final Class<?> typ) {

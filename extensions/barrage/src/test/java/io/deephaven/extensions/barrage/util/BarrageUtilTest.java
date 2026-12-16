@@ -27,6 +27,7 @@ import io.deephaven.engine.table.impl.UncoalescedTable;
 import io.deephaven.engine.table.impl.UncoalescedTableImpl;
 import io.deephaven.engine.table.impl.sources.ObjectArraySource;
 import io.deephaven.engine.table.impl.util.BarrageMessage;
+import io.deephaven.engine.table.impl.util.ColumnHolder;
 import io.deephaven.engine.table.impl.sources.NullValueColumnSource;
 import io.deephaven.engine.table.impl.sources.regioned.SymbolTableSource;
 import io.deephaven.engine.testutil.ControlledUpdateGraph;
@@ -38,6 +39,9 @@ import io.deephaven.extensions.barrage.BarrageMessageWriterImpl;
 import io.deephaven.extensions.barrage.BarragePerformanceLog;
 import io.deephaven.extensions.barrage.BarrageSubscriptionOptions;
 import io.deephaven.extensions.barrage.chunk.DefaultChunkReaderFactory;
+import io.deephaven.extensions.barrage.chunk.DefaultChunkWriterFactory;
+import io.deephaven.extensions.barrage.chunk.VarBinaryChunkReader;
+import io.deephaven.extensions.barrage.chunk.VarBinaryChunkWriter;
 import io.deephaven.extensions.barrage.ColumnEncoding;
 import io.deephaven.parquet.table.ParquetInstructions;
 import io.deephaven.parquet.table.ParquetTools;
@@ -64,6 +68,7 @@ import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -966,6 +971,50 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
             assertThat(converted.tableDef.getColumn("O").getComponentType()).isEqualTo(String.class);
             assertThat(converted.tableDef.getColumn("U").getDataType()).isEqualTo(String[].class);
             assertThat(converted.tableDef.getColumn("OO").getComponentType()).isEqualTo(String[].class);
+            converted.computeChunkReaders(DefaultChunkReaderFactory.INSTANCE, flatbufSchema,
+                    BarrageSubscriptionOptions.builder().build());
+        }
+    }
+
+    /** A type only this test registers a writer and a reader for, so the registration affects no other test. */
+    public static final class RegisteredType {
+        private final String text;
+
+        RegisteredType(final String text) {
+            this.text = text;
+        }
+
+        @Override
+        public String toString() {
+            return text;
+        }
+    }
+
+    /**
+     * A type with a registered writer is sent by that writer, not through {@code toString()}, so an array of the type
+     * keeps the type in the export's type tags, and a client reads the elements with the matching registered reader.
+     */
+    @Test
+    public void testArrayOfRegisteredTypeKeepsTheTypeTags() {
+        DefaultChunkWriterFactory.INSTANCE.register(ArrowType.ArrowTypeID.Utf8, RegisteredType.class,
+                typeInfo -> new VarBinaryChunkWriter<RegisteredType>(typeInfo.arrowField().isNullable(),
+                        (out, item) -> out.write(item.text.getBytes(StandardCharsets.UTF_8))));
+        DefaultChunkReaderFactory.INSTANCE.register(ArrowType.ArrowTypeID.Utf8, RegisteredType.class,
+                (arrowType, typeInfo, options) -> new VarBinaryChunkReader<>(
+                        (buf, off, len) -> new RegisteredType(new String(buf, off, len, StandardCharsets.UTF_8))));
+        final Table base = newTable(new ColumnHolder<>("R", RegisteredType[].class, RegisteredType.class,
+                false, new RegisteredType[][] {{new RegisteredType("a")}}));
+        final Table annotated = base.withAttributes(
+                Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder.from(base).build()));
+        for (final Table table : List.of(base, annotated)) {
+            final Schema schema = BarrageUtil.schemaFromTable(table);
+            assertThat(schema.getFields().get(0).getMetadata())
+                    .containsEntry("deephaven:type", RegisteredType[].class.getCanonicalName())
+                    .containsEntry("deephaven:componentType", RegisteredType.class.getCanonicalName());
+            final org.apache.arrow.flatbuf.Schema flatbufSchema =
+                    SchemaHelper.flatbufSchema(ByteBuffer.wrap(schema.serializeAsMessage()));
+            final BarrageUtil.ConvertedArrowSchema converted = BarrageUtil.convertArrowSchema(flatbufSchema);
+            assertThat(converted.tableDef.getColumn("R").getComponentType()).isEqualTo(RegisteredType.class);
             converted.computeChunkReaders(DefaultChunkReaderFactory.INSTANCE, flatbufSchema,
                     BarrageSubscriptionOptions.builder().build());
         }
