@@ -561,7 +561,7 @@ public class ParquetTools {
         final List<DataIndex> dataIndexes = new ArrayList<>(indexColumns.size() * tables.length);
         for (final Table table : tables) {
             for (final List<String> indexCols : indexColumns) {
-                dataIndexes.add(DataIndexer.getOrCreateDataIndex(table, indexCols));
+                dataIndexes.add(DataIndexer.getOrCreateTransientDataIndex(table, indexCols));
             }
         }
         return dataIndexes;
@@ -763,7 +763,12 @@ public class ParquetTools {
         if (dataIndexer == null) {
             return EMPTY_INDEXES;
         }
-        final List<DataIndex> dataIndexes = dataIndexer.dataIndexes(true);
+        final List<DataIndex> dataIndexes;
+        // Only the indexes' key columns are needed, so the lookup does not leave the indexes managed by the enclosing
+        // scope.
+        try (final SafeCloseable ignored = LivenessScopeStack.open()) {
+            dataIndexes = dataIndexer.dataIndexes(true);
+        }
         if (dataIndexes.isEmpty()) {
             return EMPTY_INDEXES;
         }

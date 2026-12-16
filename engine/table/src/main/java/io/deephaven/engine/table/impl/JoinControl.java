@@ -3,6 +3,7 @@
 //
 package io.deephaven.engine.table.impl;
 
+import io.deephaven.engine.liveness.LivenessManager;
 import io.deephaven.engine.liveness.LivenessScopeStack;
 import io.deephaven.engine.table.DataIndex;
 import io.deephaven.engine.table.Table;
@@ -57,8 +58,18 @@ public class JoinControl {
         return DEFAULT_TARGET_LOAD_FACTOR;
     }
 
+    /**
+     * Get the data index the join should use for {@code sources} of {@code table}, if any.
+     *
+     * @param table The table whose index to use
+     * @param sources The key column sources of {@code table}
+     * @param owner Manages a refreshing result, which the join uses during its initialization; the join releases it
+     *        once the initialization is complete, so the index stays live while the join uses it without the join
+     *        extending its life afterward
+     * @return The data index to use, or {@code null} if the join should not use one
+     */
     @Nullable
-    DataIndex dataIndexToUse(Table table, ColumnSource<?>[] sources) {
+    DataIndex dataIndexToUse(Table table, ColumnSource<?>[] sources, @NotNull final LivenessManager owner) {
         // Configuration property that serves as an escape hatch
         if (!QueryTable.USE_DATA_INDEX_FOR_JOINS) {
             return null;
@@ -66,13 +77,17 @@ public class JoinControl {
         final DataIndexer indexer = DataIndexer.existingOf(table.getRowSet());
         return indexer == null ? null
                 : LivenessScopeStack.computeEnclosed(
-                        // DataIndexer will only give us valid, live data indexes.
-                        () -> indexer.getDataIndex(sources),
-                        // Ensure that we use an enclosing scope to manage the data index if needed.
+                        () -> {
+                            // DataIndexer will only give us valid, live data indexes, managed by the enclosed scope
+                            // if refreshing; the owner manages it before that scope releases it.
+                            final DataIndex dataIndex = indexer.getDataIndex(sources);
+                            if (dataIndex != null && dataIndex.isRefreshing()) {
+                                owner.manage(dataIndex);
+                            }
+                            return dataIndex;
+                        },
                         table.isRefreshing(),
-                        // Don't keep the data index managed. Joins hold the update graph lock, so the index can't go
-                        // stale,
-                        // and we'll only use it during instantiation.
+                        // The owner, rather than the enclosing scope, keeps the data index live
                         di -> false);
     }
 

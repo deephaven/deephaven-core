@@ -108,7 +108,8 @@ public class ShortArrayExpansionKernel implements ArrayExpansionKernel<short[]> 
         final WritableObjectChunk<short[], A> result = BaseChunkReader.castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, itemsInBatch),
+                itemsInBatch,
+                totalRows,
                 WritableObjectChunk::makeWritableChunk,
                 WritableChunk::asWritableObjectChunk);
 

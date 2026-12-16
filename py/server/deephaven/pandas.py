@@ -173,9 +173,9 @@ def to_pandas(
             timestamp types, and requires pandas 2.0.0 or later. Other types use pyarrow's default conversion.
             Deephaven nulls become pd.NA in the columns that use these dtypes. Columns that use pyarrow's default
             conversion get its missing-value marker instead, such as NaT for timestamp columns with "numpy_nullable".
-            None reads the column data into NumPy-backed Series; when conv_null is
-            True, boolean, char, and numeric columns then use pandas nullable dtypes so that Deephaven nulls become
-            pd.NA. Default is "numpy_nullable".
+            None reads the column data into NumPy-backed Series; when conv_null is True, boolean, char, numeric, and
+            string columns then use pandas nullable dtypes so that Deephaven nulls become pd.NA. Default is
+            "numpy_nullable".
         conv_null (bool): when dtype_backend is set to None, whether to check for Deephaven nulls in the data and
             automatically replace them with pd.NA. default is True.
 

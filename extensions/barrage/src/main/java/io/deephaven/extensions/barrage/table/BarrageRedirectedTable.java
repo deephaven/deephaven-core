@@ -412,6 +412,10 @@ public class BarrageRedirectedTable extends BarrageTable {
                 // publish.
                 incomplete = false;
                 maybeEnablePrevTracking();
+                // The rows applied while incomplete may have changed this table on this cycle, which publishes no
+                // update. Record the step before the subscription completes, so that a concurrent snapshot reads the
+                // current values rather than the previous ones.
+                setLastNotificationStep(getUpdateGraph().clock().currentStep());
             }
             return null;
         } finally {

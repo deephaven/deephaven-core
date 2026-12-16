@@ -186,7 +186,6 @@ Here's a conceptual example:
 ```groovy skip-test
 import io.deephaven.engine.table.ColumnSource
 import io.deephaven.engine.table.ChunkSource
-import io.deephaven.engine.table.ChunkSource.FillContext
 import io.deephaven.engine.rowset.RowSequence
 import io.deephaven.chunk.WritableChunk
 import io.deephaven.chunk.attributes.Values
@@ -213,7 +212,7 @@ class CustomFileColumnSource implements ColumnSource<Double> {
     }
     
     @Override
-    void fillChunk(FillContext context, WritableChunk<? super Values> destination, RowSequence rowSequence) {
+    void fillChunk(ChunkSource.FillContext context, WritableChunk<? super Values> destination, RowSequence rowSequence) {
         // Efficiently read multiple values at once
         // Implementation depends on your file format
     }

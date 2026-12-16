@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 
 import deephaven.dtypes as dtypes
-from deephaven import new_table, read_csv, time_table
+from deephaven import DHError, new_table, read_csv, time_table
 from deephaven import update_graph as ug
 from deephaven.column import (
     bool_col,
@@ -443,6 +443,40 @@ class TableIteratorTestCase(BaseTestCase):
         with self.subTest("duplicate column"):
             with self.assertRaises(ValueError):
                 list(test_table.iter_dict(cols=["A", "A"]))
+
+    def test_iteration_in_chunks_bool_str_null_raises(self) -> None:
+        t = new_table(
+            [
+                bool_col("B", [True, None, False]),
+                string_col("S", ["a", None, "None"]),
+                int_col("I", [1, 2, 3]),
+            ]
+        )
+        # NumPy bool and str arrays have no null. A null must not read as True or 'None'.
+        for col, type_name in [("B", "Boolean"), ("S", "String")]:
+            with self.subTest(col=col):
+                with self.assertRaises(DHError) as cm:
+                    list(t.iter_chunk_dict(cols=col))
+                self.assertIn(f"the {type_name} data has a null", str(cm.exception))
+                with self.assertRaises(DHError) as cm:
+                    list(t.iter_chunk_tuple(cols=col))
+                self.assertIn(f"the {type_name} data has a null", str(cm.exception))
+
+        # The row iterators keep the null as None.
+        self.assertEqual(
+            [(True, "a"), (None, None), (False, "None")],
+            [(r["B"], r["S"]) for r in t.iter_dict()],
+        )
+        # A column without nulls still reads in chunks.
+        self.assertEqual(
+            [1, 2, 3], [v for c in t.iter_chunk_dict(cols="I") for v in c["I"]]
+        )
+
+        no_nulls = t.where("!isNull(B)")
+        chunk = next(no_nulls.iter_chunk_dict())
+        self.assertEqual(np.bool_, chunk["B"].dtype.type)
+        self.assertEqual([True, False], chunk["B"].tolist())
+        self.assertEqual(["a", "None"], chunk["S"].tolist())
 
     def test_iteration_errors(self):
         test_table = time_table("PT00:00:00.001").update(["from = i%11"])

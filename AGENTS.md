@@ -10,8 +10,9 @@ data. The core engine is Java; it is consumed from Python, Groovy, and a set of 
 (Java, Python, C++, JS, Go, R) that communicate over gRPC + Apache Arrow Flight + the Barrage
 streaming protocol.
 
-This is a large Gradle multi-project monorepo (200+ subprojects). Java 11–25 is required;
-the build uses Gradle toolchain auto-provisioning to fetch the right JDK.
+This is a large Gradle multi-project monorepo (200+ subprojects). Java 17 is the minimum runtime;
+the build compiles with a JDK 21 toolchain, which Gradle auto-provisions, and the nightly runs the
+tests on Java 17, 21, 25 and 27.
 
 ## Build & Run
 

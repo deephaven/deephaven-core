@@ -4,15 +4,26 @@
 package io.deephaven.extensions.barrage.util;
 
 import com.google.flatbuffers.FlatBufferBuilder;
+import com.google.protobuf.ByteString;
+import io.deephaven.UncheckedDeephavenException;
 import io.deephaven.base.FileUtils;
+import io.deephaven.chunk.Chunk;
+import io.deephaven.chunk.attributes.Values;
 import io.deephaven.engine.context.ExecutionContext;
+import io.deephaven.engine.exceptions.CancellationException;
+import io.deephaven.engine.rowset.RowSequence;
+import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.table.ColumnDefinition;
 import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableDefinition;
 import io.deephaven.engine.rowset.WritableRowSet;
+import io.deephaven.engine.table.impl.DeferredViewTable;
 import io.deephaven.engine.table.impl.QueryTable;
+import io.deephaven.engine.table.impl.UncoalescedTable;
+import io.deephaven.engine.table.impl.UncoalescedTableImpl;
+import io.deephaven.engine.table.impl.sources.ObjectArraySource;
 import io.deephaven.engine.table.impl.sources.NullValueColumnSource;
 import io.deephaven.engine.table.impl.sources.regioned.SymbolTableSource;
 import io.deephaven.engine.testutil.ControlledUpdateGraph;
@@ -26,6 +37,8 @@ import io.deephaven.extensions.barrage.BarrageSubscriptionOptions;
 import io.deephaven.extensions.barrage.ColumnEncoding;
 import io.deephaven.parquet.table.ParquetInstructions;
 import io.deephaven.parquet.table.ParquetTools;
+import io.deephaven.proto.backplane.grpc.ExportedTableCreationResponse;
+import io.deephaven.proto.backplane.grpc.Ticket;
 import io.deephaven.proto.flight.util.MessageHelper;
 import io.deephaven.proto.flight.util.SchemaHelper;
 import io.deephaven.vector.IntVector;
@@ -38,10 +51,12 @@ import org.apache.arrow.vector.types.pojo.DictionaryEncoding;
 import org.apache.arrow.vector.types.pojo.Field;
 import org.apache.arrow.vector.types.pojo.FieldType;
 import org.apache.arrow.vector.types.pojo.Schema;
+import org.jetbrains.annotations.NotNull;
 import org.junit.Test;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -50,12 +65,16 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 import static io.deephaven.engine.util.TableTools.*;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 @SuppressWarnings("NewClassNamingConvention")
 
@@ -76,8 +95,9 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
     }
 
     @Test
-    public void testMergedTableKeyColumnsGetREE() {
-        // Tests detectStructuralRunEndEncoding directly: merged key columns always get REE
+    public void testMergedTableKeyColumnsGetNoStructuralREE() {
+        // The keyColumns attribute names the columns that identify a row, not columns that are constant per merged
+        // constituent, so structural detection leaves the key columns of a merged table to sampling.
         final Table table = newTable(
                 stringCol("Symbol", "AAPL", "AAPL", "MSFT"),
                 intCol("Exchange", 1, 1, 2),
@@ -90,10 +110,7 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
         final Map<String, ColumnEncoding> encodings = new java.util.HashMap<>();
         BarrageUtil.detectStructuralRunEndEncoding(table, encodings);
 
-        assertThat(encodings.get("Symbol")).isEqualTo(ColumnEncoding.RUN_END_ENCODED_INT32);
-        assertThat(encodings.get("Exchange")).isEqualTo(ColumnEncoding.RUN_END_ENCODED_INT32);
-        assertThat(encodings).doesNotContainKey("Price");
-        assertThat(encodings).doesNotContainKey("Size");
+        assertThat(encodings).isEmpty();
     }
 
     @Test
@@ -255,14 +272,13 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
     }
 
     @Test
-    public void testStructuralReeComposesWithSampledDictForMergedKeyColumn() {
+    public void testSamplingAddsDictionaryToColumnAlreadyMarkedRee() {
         // Mirror-image regression anchor to testStructuralDictionaryComposesWithSampledReeForClusteredSymbolColumn.
         //
-        // A merged-partitioned-table key column is constant per region, so detectStructuralRunEndEncoding marks it
-        // REE. But across regions it repeats a small set of String values, so it is also an ideal dictionary
-        // candidate -- the doubly-encoded RunEndEncoded<Dictionary<...>> form. Structural REE runs first and writes
-        // the column, so the later sampling pass must AUGMENT that marking with the dictionary facet rather than
-        // short-circuiting on encodings.containsKey(name).
+        // A column that an earlier pass marked REE can also repeat a small set of String values, which makes the
+        // column an ideal dictionary candidate -- the doubly-encoded RunEndEncoded<Dictionary<...>> form. The sampling
+        // pass must AUGMENT the REE marking with the dictionary facet rather than short-circuiting on
+        // encodings.containsKey(name).
         //
         // 4 distinct symbols in 4 contiguous runs of 25: low cardinality (dictionary wins) and long runs (REE wins).
         final int N = 100;
@@ -283,22 +299,15 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
                 .as("sampling on the clustered symbol column should compose REE+Dict")
                 .isEqualTo(reeAndDict);
 
-        // Mark Symbol as a merged-table key column so structural REE fires on it.
-        final Table table = base.withAttributes(Map.of(
-                Table.MERGED_TABLE_ATTRIBUTE, Boolean.TRUE,
-                Table.KEY_COLUMNS_ATTRIBUTE, "Symbol"));
-
-        // Full inferEncodings order: structural REE first, then structural dictionary, then sampling on the same map.
+        // An earlier pass has marked the run-end facet; then structural dictionary and sampling run on the same map,
+        // in inferEncodings order.
         final Map<String, ColumnEncoding> pipeline = new java.util.HashMap<>();
-        BarrageUtil.detectStructuralRunEndEncoding(table, pipeline);
-        assertThat(pipeline.get("Symbol"))
-                .as("structural REE marks the run-end facet first")
-                .isEqualTo(ColumnEncoding.RUN_END_ENCODED_INT32);
-        try (final WritableRowSet sample = BarrageUtil.buildEncodingSampleRowSet(table.getRowSet())) {
+        pipeline.put("Symbol", ColumnEncoding.RUN_END_ENCODED_INT32);
+        try (final WritableRowSet sample = BarrageUtil.buildEncodingSampleRowSet(base.getRowSet())) {
             assertThat(sample).as("table should be large enough to sample").isNotNull();
             // The in-memory column is not symbol-table backed, so the dictionary facet comes from sampling.
-            BarrageUtil.detectStructuralDictionaryEncoding(table, sample, pipeline);
-            BarrageUtil.sampleColumnsForEncoding(table, pipeline, false, sample, true, true);
+            BarrageUtil.detectStructuralDictionaryEncoding(base, sample, pipeline);
+            BarrageUtil.sampleColumnsForEncoding(base, pipeline, false, sample, true, true);
         }
 
         // Sampling augments the structural REE marking with the dictionary facet: doubly-encoded REE+Dict.
@@ -472,20 +481,15 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
 
     @Test
     public void testExplicitBarrageSchemaAttributeSuppressesAutoREE() {
-        final Table base = newTable(
-                stringCol("Symbol", "AAPL", "MSFT"),
-                intCol("Exchange", 1, 2));
-        final Schema plainSchema = BarrageUtil.schemaFromTable(base);
+        // A single-value column gets structural REE unless an explicit schema says otherwise.
+        final Table base = emptyTable(100).update("X = 42");
+        assertFieldIsREE(BarrageUtil.schemaFromTable(base), "X");
+        final Schema plainSchema = BarrageUtil.makeSchema(
+                BarrageUtil.DEFAULT_SNAPSHOT_OPTIONS, base.getDefinition(), base.getAttributes(), base.isFlat());
 
-        final Table table = base.withAttributes(Map.of(
-                Table.MERGED_TABLE_ATTRIBUTE, Boolean.TRUE,
-                Table.KEY_COLUMNS_ATTRIBUTE, "Symbol,Exchange",
-                Table.BARRAGE_SCHEMA_ATTRIBUTE, plainSchema));
+        final Table table = base.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, plainSchema));
 
-        final Schema schema = BarrageUtil.schemaFromTable(table);
-
-        assertFieldIsNotREE(schema, "Symbol");
-        assertFieldIsNotREE(schema, "Exchange");
+        assertFieldIsNotREE(BarrageUtil.schemaFromTable(table), "X");
     }
 
     @Test
@@ -519,10 +523,7 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
         // Verify the flatbuf IPC path: Int32 run_ends regardless of batch size.
         // Uses explicit encodings to bypass the global REE_AUTO_DETECT_ENABLED flag.
         final Table table = newTable(
-                stringCol("Symbol", "AAPL", "AAPL"))
-                .withAttributes(Map.of(
-                        Table.MERGED_TABLE_ATTRIBUTE, Boolean.TRUE,
-                        Table.KEY_COLUMNS_ATTRIBUTE, "Symbol"));
+                stringCol("Symbol", "AAPL", "AAPL"));
 
         final BarrageSubscriptionOptions options = BarrageSubscriptionOptions.builder()
                 .batchSize(Short.MAX_VALUE + 1)
@@ -549,10 +550,7 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
         // Uses explicit encodings to bypass the global REE_AUTO_DETECT_ENABLED flag.
         final Table table = newTable(
                 stringCol("Symbol", "AAPL", "AAPL"),
-                intCol("Exchange", 1, 1))
-                .withAttributes(Map.of(
-                        Table.MERGED_TABLE_ATTRIBUTE, Boolean.TRUE,
-                        Table.KEY_COLUMNS_ATTRIBUTE, "Symbol"));
+                intCol("Exchange", 1, 1));
 
         final Map<String, ColumnEncoding> encodings = Map.of("Symbol", ColumnEncoding.RUN_END_ENCODED_INT32);
         final Schema schema = BarrageUtil.makeSchema(
@@ -581,10 +579,7 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
                 stringCol("Symbol", "AAPL", "AAPL", "MSFT"),
                 intCol("Exchange", 1, 1, 2),
                 doubleCol("Price", 100.0, 101.0, 200.0),
-                longCol("Size", 100L, 200L, 150L))
-                .withAttributes(Map.of(
-                        Table.MERGED_TABLE_ATTRIBUTE, Boolean.TRUE,
-                        Table.KEY_COLUMNS_ATTRIBUTE, "Symbol,Exchange"));
+                longCol("Size", 100L, 200L, 150L));
 
         final Map<String, ColumnEncoding> encodings = Map.of(
                 "Symbol", ColumnEncoding.RUN_END_ENCODED_INT32,
@@ -1163,4 +1158,353 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
                 .as("field %s dictionary index bit width", columnName)
                 .isEqualTo(expectedIndexBitWidth);
     }
+
+    // region encoding inference must not coalesce, and must survive unreadable data
+
+    @Test
+    public void testUncoalescedTableIsNotCoalescedForSchema() {
+        // Building a schema for an uncoalesced table (an export response, a schema request) must not coalesce the
+        // table: coalescing a partitioned source table sizes every location and the sampling reads data from locations
+        // a later filter would prune. No encodings are chosen.
+        final NeverCoalescedTable table = new NeverCoalescedTable(Map.of());
+
+        assertThat(BarrageUtil.inferEncodings(table)).isEmpty();
+
+        final Schema schema = BarrageUtil.schemaFromTable(table);
+        assertFieldIsNotREE(schema, "Key");
+        assertFieldIsNotREE(schema, "Value");
+
+        final ExportedTableCreationResponse response = buildTableCreationResponse(table);
+        assertThat(response.getSize()).isEqualTo(Long.MIN_VALUE);
+        assertThat(response.getSchemaHeader().isEmpty()).isFalse();
+    }
+
+    @Test
+    public void testUncoalescedTableIgnoresMemoizedCoalescedResult() {
+        // The schema of an uncoalesced table must not depend on whether something else coalesced the table first, so
+        // an existing coalesced result is not sampled either. Value repeats in runs of 100 rows, so sampling the
+        // coalesced result directly chooses run-end encoding.
+        final Table coalesced = emptyTable(1024).update("Key = `K`", "Value = (int) (k / 100)");
+        assertThat(BarrageUtil.inferEncodings(coalesced).get("Value")).isEqualTo(ColumnEncoding.RUN_END_ENCODED_INT32);
+
+        final MemoizedUncoalescedTable table = new MemoizedUncoalescedTable();
+        table.memoize(coalesced);
+
+        assertThat(BarrageUtil.inferEncodings(table)).isEmpty();
+    }
+
+    @Test
+    public void testSamplingFailureFallsBackToNoEncoding() {
+        // Choosing an encoding is an optimization: a column whose data cannot be read is sent without an inferred
+        // encoding, and the other columns keep theirs.
+        final Table table = tableWithBrokenColumn(new FailingReadSource(
+                new UncheckedDeephavenException("unreadable location"), false, true));
+
+        final Map<String, ColumnEncoding> encodings = BarrageUtil.inferEncodings(table);
+
+        assertThat(encodings).doesNotContainKey("Broken");
+        assertThat(encodings.get("Run")).isEqualTo(ColumnEncoding.RUN_END_ENCODED_INT32);
+        assertFieldIsNotREE(BarrageUtil.schemaFromTable(table), "Broken");
+    }
+
+    @Test
+    public void testSymbolTableProbeFailureFallsBackToSampling() {
+        // A failed symbol table probe drops only the structural dictionary hint; sampling still reads the column and
+        // finds two clustered values, which earn both run-end and dictionary encoding.
+        final FailingReadSource broken = new FailingReadSource(
+                new UncheckedDeephavenException("unreadable symbol table"), true, false);
+        broken.ensureCapacity(1024);
+        for (int ii = 0; ii < 1024; ++ii) {
+            broken.set(ii, (ii / 100) % 2 == 0 ? "A" : "B");
+        }
+        final Table table = tableWithBrokenColumn(broken);
+
+        assertThat(BarrageUtil.inferEncodings(table).get("Broken"))
+                .isEqualTo(ColumnEncoding.of(ColumnEncoding.RunEndWidth.INT32, ColumnEncoding.DictWidth.INT32));
+    }
+
+    @Test
+    public void testSamplingCancellationIsNotSwallowed() {
+        // A cancelled request must stop, not carry on as though the column were unreadable.
+        final Table table = tableWithBrokenColumn(new FailingReadSource(
+                new CancellationException("cancelled"), false, true));
+
+        final Throwable thrown = catchThrowable(() -> BarrageUtil.inferEncodings(table));
+
+        assertThat(CancellationException.isCancellation(thrown)).as("cancellation propagates: %s", thrown).isTrue();
+    }
+
+    @Test
+    public void testForcedSchemaOnPartitionedSourceTableReachesCoalescedTable() {
+        // The export header comes from the uncoalesced table, while DoGet, snapshots and subscriptions build the
+        // schema from the coalesced table. A forced schema must reach both, or the client is told one encoding and
+        // sent another. Inference would choose 32-bit dictionary indices for the Parquet symbol table column, so the
+        // forced 16-bit indices show which schema was used.
+        withPartitionedSourceTable(source -> {
+            final Schema forcedSchema = forcedSymSchema(source);
+            final Table forced = source.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, forcedSchema));
+            assertThat(forced).isInstanceOf(UncoalescedTable.class);
+            assertFieldIsDictionary(BarrageUtil.schemaFromTable(forced), "Sym", 16);
+
+            final Table coalesced = forced.coalesce();
+            assertThat(coalesced.getAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE)).isSameAs(forcedSchema);
+            assertFieldIsDictionary(BarrageUtil.schemaFromTable(coalesced), "Sym", 16);
+
+            // A partition filter keeps the attribute on the filtered source table, then coalesces that table.
+            final Table today = forced.where("Date = `2026-12-15`");
+            assertThat(today).isNotInstanceOf(UncoalescedTable.class);
+            assertThat(today.getAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE)).isSameAs(forcedSchema);
+            assertFieldIsDictionary(BarrageUtil.schemaFromTable(today), "Sym", 16);
+
+            assertThat(source.coalesce().hasAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE)).isFalse();
+        });
+    }
+
+    @Test
+    public void testForcedSchemaOnDeferredViewCopyStaysOffOriginal() {
+        // A copy of a deferred view coalesces to the original's memoized coalesced table. The copy's forced schema
+        // must reach the copy's coalesced table without reaching the original's, and a further copy that removes the
+        // forced schema must not get the schema back from the forced copy's coalesced table.
+        withPartitionedSourceTable(source -> {
+            final Table deferred = source.where("Val > 10");
+            assertThat(deferred).isInstanceOf(DeferredViewTable.class);
+            final Table forced = deferred.withAttributes(
+                    Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, forcedSymSchema(source)));
+
+            assertFieldIsDictionary(BarrageUtil.schemaFromTable(forced), "Sym", 16);
+            assertFieldIsDictionary(BarrageUtil.schemaFromTable(forced.coalesce()), "Sym", 16);
+
+            final Table deferredCoalesced = deferred.coalesce();
+            assertThat(deferredCoalesced.hasAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE)).isFalse();
+            assertFieldIsDictionary(BarrageUtil.schemaFromTable(deferredCoalesced), "Sym", 32);
+
+            final Table unforced = forced.withoutAttributes(List.of(Table.BARRAGE_SCHEMA_ATTRIBUTE));
+            assertThat(unforced).isInstanceOf(DeferredViewTable.class);
+            final Table unforcedCoalesced = unforced.coalesce();
+            assertThat(unforcedCoalesced.hasAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE)).isFalse();
+            assertFieldIsDictionary(BarrageUtil.schemaFromTable(unforcedCoalesced), "Sym", 32);
+        });
+    }
+
+    @Test
+    public void testUnreadablePartitionDoesNotFailSchema() {
+        testUnreadablePartitionDoesNotFailSchema(false);
+        testUnreadablePartitionDoesNotFailSchema(true);
+    }
+
+    private void testUnreadablePartitionDoesNotFailSchema(final boolean refreshing) {
+        // DH-24823: an old partition whose data files cannot be read failed every fetch of the source table, because
+        // building the schema sampled data from every partition. The partition is sized while intact, as an old
+        // partition was when first discovered, and then truncated so that reading the partition's data fails.
+        withPartitionedSourceTable(refreshing, (source, dataDir) -> {
+            assertThat(source).isInstanceOf(UncoalescedTable.class);
+            assertThat(source.isRefreshing()).isEqualTo(refreshing);
+            final Table coalesced = source.coalesce();
+            assertThat(coalesced.size()).isEqualTo(1000);
+
+            final File[] oldPartitionFiles = new File(dataDir, "Date=2026-11-13").listFiles();
+            assertThat(oldPartitionFiles).hasSize(1);
+            try (final RandomAccessFile oldPartitionFile = new RandomAccessFile(oldPartitionFiles[0], "rw")) {
+                // Keep only the leading magic bytes.
+                oldPartitionFile.setLength(4);
+            } catch (final IOException e) {
+                throw new UncheckedIOException(e);
+            }
+            for (final String columnName : List.of("Sym", "Val")) {
+                final ColumnSource<?> columnSource = coalesced.getColumnSource(columnName);
+                final Throwable readFailure = catchThrowable(() -> {
+                    try (final ColumnSource.GetContext context = columnSource.makeGetContext(1000)) {
+                        columnSource.getChunk(context, coalesced.getRowSet());
+                    }
+                });
+                assertThat(readFailure).as("reading %s from the truncated partition fails", columnName).isNotNull();
+            }
+
+            // The export response for the source table neither coalesces the source table nor reads data.
+            assertThat(buildTableCreationResponse(source).getSchemaHeader().isEmpty()).isFalse();
+
+            // The coalesced table's sample spans the truncated partition, so the unreadable columns get no sampled
+            // encoding, and the schema is still built.
+            assertThat(buildTableCreationResponse(coalesced).getSchemaHeader().isEmpty()).isFalse();
+            final Map<String, ColumnEncoding> coalescedEncodings = BarrageUtil.inferEncodings(coalesced);
+            assertThat(coalescedEncodings).doesNotContainKey("Val");
+            // The symbol table probe reads only Parquet metadata, which the location read while intact.
+            assertThat(coalescedEncodings.get("Sym")).isEqualTo(ColumnEncoding.DICTIONARY_ENCODED_INT32);
+
+            // A partition filter prunes the truncated partition before anything reads data.
+            final Table today = source.where("Date = `2026-12-15`");
+            assertThat(today.size()).isEqualTo(500);
+            assertThat(buildTableCreationResponse(today).getSchemaHeader().isEmpty()).isFalse();
+            assertThat(BarrageUtil.inferEncodings(today).get("Sym")).isEqualTo(ColumnEncoding.DICTIONARY_ENCODED_INT32);
+        });
+    }
+
+    private static ExportedTableCreationResponse buildTableCreationResponse(final Table table) {
+        return ExportUtil.buildTableCreationResponse(
+                Ticket.newBuilder().setTicket(ByteString.copyFromUtf8("e/1")).build(), table);
+    }
+
+    /**
+     * Runs {@code test} against a static key-value partitioned Parquet table, an uncoalesced source table with two
+     * {@code Date} partitions, a symbol table backed {@code Sym} column and a {@code Val} column.
+     */
+    private static void withPartitionedSourceTable(final Consumer<Table> test) {
+        withPartitionedSourceTable(false, (source, dataDir) -> test.accept(source));
+    }
+
+    /**
+     * Runs {@code test} against a key-value partitioned Parquet table, an uncoalesced source table with two
+     * {@code Date} partitions ({@code 2026-11-13} and {@code 2026-12-15}, 500 rows each), a symbol table backed
+     * {@code Sym} column and a {@code Val} column. The test also receives the directory that holds the table's files.
+     */
+    private static void withPartitionedSourceTable(final boolean refreshing, final BiConsumer<Table, File> test) {
+        final TableDefinition definition = TableDefinition.of(
+                ColumnDefinition.ofString("Date").withPartitioning(),
+                ColumnDefinition.ofString("Sym"),
+                ColumnDefinition.ofLong("Val"));
+        final File dataDir;
+        try {
+            dataDir = Files.createTempDirectory(BarrageUtilTest.class.getName()).toFile();
+        } catch (final IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        try {
+            ParquetTools.writeKeyValuePartitionedTable(
+                    emptyTable(1000).update(
+                            "Date = (k % 2 == 0) ? `2026-11-13` : `2026-12-15`",
+                            "Sym = `S` + (k % 5)",
+                            "Val = k"),
+                    dataDir.getPath(),
+                    ParquetInstructions.builder().setTableDefinition(definition).build());
+            test.accept(ParquetTools.readTable(dataDir.getPath(), ParquetInstructions.builder()
+                    .setFileLayout(ParquetInstructions.ParquetFileLayout.KV_PARTITIONED)
+                    .setTableDefinition(definition)
+                    .setIsRefreshing(refreshing)
+                    .build()), dataDir);
+        } finally {
+            TrackedFileHandleFactory.getInstance().closeAll();
+            FileUtils.deleteRecursively(dataDir);
+        }
+    }
+
+    /** Returns a schema for {@code table} that forces {@code Sym} to a dictionary with 16-bit indices. */
+    private static Schema forcedSymSchema(final Table table) {
+        return BarrageUtil.makeSchema(BarrageSubscriptionOptions.builder().build(), table.getDefinition(),
+                Collections.emptyMap(), false, Map.of("Sym", ColumnEncoding.DICTIONARY_ENCODED_INT16));
+    }
+
+    /**
+     * Returns a static 1024-row table with a {@code Run} column (runs of 100 rows, so sampling chooses run-end
+     * encoding) and a {@code Broken} column backed by {@code broken}.
+     */
+    private static Table tableWithBrokenColumn(final FailingReadSource broken) {
+        final Table base = emptyTable(1024).update("Run = (int) (k / 100)");
+        final Map<String, ColumnSource<?>> columns = new LinkedHashMap<>();
+        columns.put("Run", base.getColumnSource("Run"));
+        columns.put("Broken", broken);
+        return new QueryTable(RowSetFactory.flat(1024).toTracking(), columns);
+    }
+
+    /**
+     * A String column source that reports a symbol table probe or a chunk read failing, as a column of a location whose
+     * files cannot be read does.
+     */
+    private static final class FailingReadSource extends ObjectArraySource<String>
+            implements SymbolTableSource<String> {
+
+        private final RuntimeException failure;
+        private final boolean failSymbolTableProbe;
+        private final boolean failChunkReads;
+
+        private FailingReadSource(
+                final RuntimeException failure,
+                final boolean failSymbolTableProbe,
+                final boolean failChunkReads) {
+            super(String.class);
+            this.failure = failure;
+            this.failSymbolTableProbe = failSymbolTableProbe;
+            this.failChunkReads = failChunkReads;
+        }
+
+        @Override
+        public boolean hasSymbolTable(@NotNull final RowSet sourceRowSet) {
+            if (failSymbolTableProbe) {
+                throw failure;
+            }
+            return false;
+        }
+
+        @Override
+        public Table getStaticSymbolTable(@NotNull final RowSet sourceRowSet, final boolean useLookupCaching) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Table getSymbolTable(@NotNull final QueryTable sourceTable, final boolean useLookupCaching) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Chunk<Values> getChunk(@NotNull final GetContext context, @NotNull final RowSequence rowSequence) {
+            if (failChunkReads) {
+                throw failure;
+            }
+            return super.getChunk(context, rowSequence);
+        }
+
+        @Override
+        public Chunk<? extends Values> getPrevChunk(@NotNull final GetContext context,
+                @NotNull final RowSequence rowSequence) {
+            if (failChunkReads) {
+                throw failure;
+            }
+            return super.getPrevChunk(context, rowSequence);
+        }
+    }
+
+    private static final TableDefinition UNCOALESCED_DEFINITION = TableDefinition.of(
+            ColumnDefinition.ofString("Key"),
+            ColumnDefinition.ofInt("Value"));
+
+    /** An uncoalesced table that fails the test if anything coalesces it. */
+    private static final class NeverCoalescedTable extends UncoalescedTable<NeverCoalescedTable> {
+
+        private NeverCoalescedTable(final Map<String, Object> attributes) {
+            super(UNCOALESCED_DEFINITION, "NeverCoalescedTable", new HashMap<>(attributes));
+        }
+
+        @Override
+        public Table coalesce() {
+            throw new AssertionError("NeverCoalescedTable must not be coalesced");
+        }
+
+        @Override
+        protected NeverCoalescedTable copy(final Map<String, Object> attributes) {
+            return new NeverCoalescedTable(attributes);
+        }
+    }
+
+    /** An uncoalesced table whose coalesced result is memoized up front, and that fails the test if coalesced again. */
+    private static final class MemoizedUncoalescedTable extends UncoalescedTableImpl<MemoizedUncoalescedTable> {
+
+        private MemoizedUncoalescedTable() {
+            super(UNCOALESCED_DEFINITION, "MemoizedUncoalescedTable");
+        }
+
+        private void memoize(final Table coalesced) {
+            setCoalesced(coalesced);
+        }
+
+        @Override
+        protected Table doCoalesce() {
+            throw new AssertionError("MemoizedUncoalescedTable must not be coalesced again");
+        }
+
+        @Override
+        protected MemoizedUncoalescedTable copy(final Map<String, Object> attributes) {
+            return new MemoizedUncoalescedTable();
+        }
+    }
+
+    // endregion encoding inference must not coalesce, and must survive unreadable data
 }

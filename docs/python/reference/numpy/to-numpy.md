@@ -35,6 +35,8 @@ The names of columns in the source table to be included in the result. The defau
 
 A `numpy.ndarray` from the given Java array and the Table column definition.
 
+`to_numpy` raises an error when a `Boolean` or `String` column holds a [null](../query-language/types/nulls.md), because NumPy `bool` and `str` arrays have no null value. Filter out the nulls with [`where`](../table-operations/filter/where.md) first, or use [`to_pandas`](../pandas/to-pandas.md) to keep them.
+
 ## Examples
 
 In the following example, we create a basic Deephaven table and convert it to a `numpy.ndarray`, then print the result.
