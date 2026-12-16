@@ -85,6 +85,8 @@ import java.util.stream.IntStream;
 import static io.deephaven.engine.table.impl.remote.ConstructSnapshot.SNAPSHOT_CHUNK_SIZE;
 import static io.deephaven.engine.testutil.TstUtils.*;
 import static io.deephaven.engine.util.TableTools.col;
+import static io.deephaven.engine.util.TableTools.intCol;
+import static io.deephaven.engine.util.TableTools.stringCol;
 import static org.junit.Assert.*;
 
 /**
@@ -461,7 +463,7 @@ public class BarrageMessageTypeRoundTripTest extends BarrageMessageRoundTripTest
                 new IntGenerator(0, 100),
                 new SetGenerator<>("x", "y", "z"));
         final QueryTable sourceTable = getTable(size / 4, random, columnInfo);
-        sourceTable.setAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder.from(sourceTable)
+        sourceTable.setAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder.from(sourceTable.getDefinition())
                 .putColumn("intCol", new ArrowType.Int(64, true))
                 .putEncoding("Sym", ColumnEncoding.DICTIONARY_ENCODED_INT16)
                 .putEncoding("Status", ColumnEncoding.RUN_END_ENCODED_INT32)
@@ -510,7 +512,7 @@ public class BarrageMessageTypeRoundTripTest extends BarrageMessageRoundTripTest
                 new SetGenerator<>("open", "closed"),
                 new IntGenerator(0, 100));
         final QueryTable sourceTable = getTable(size / 4, random, columnInfo);
-        sourceTable.setAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder.from(sourceTable)
+        sourceTable.setAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder.from(sourceTable.getDefinition())
                 .putColumn("intCol", new ArrowType.Int(64, true))
                 .putEncoding("Sym", ColumnEncoding.DICTIONARY_ENCODED_INT16)
                 .build());
@@ -558,7 +560,7 @@ public class BarrageMessageTypeRoundTripTest extends BarrageMessageRoundTripTest
                 new SetGenerator<>("open", "closed"));
         final QueryTable sourceTable = getTable(size / 4, random, columnInfo);
         // Status is left out
-        sourceTable.setAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder.from(sourceTable)
+        sourceTable.setAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder.from(sourceTable.getDefinition())
                 .removeColumn("Status")
                 .putEncoding("Sym", ColumnEncoding.DICTIONARY_ENCODED_INT16)
                 .build());
@@ -584,6 +586,53 @@ public class BarrageMessageTypeRoundTripTest extends BarrageMessageRoundTripTest
     }
 
     /**
+     * An update that modifies only a column the {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} leaves out changes nothing a
+     * subscriber can see, so the producer sends no message for the update; an update that also modifies a sent column
+     * is still sent.
+     */
+    @Test
+    public void testUpdateOfOnlyAnOmittedColumnSendsNoMessage() {
+        final QueryTable sourceTable = testRefreshingTable(i(0, 1, 2, 3).toTracking(),
+                intCol("intCol", 0, 1, 2, 3),
+                stringCol("Status", "open", "open", "closed", "open"));
+        sourceTable.setAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE,
+                BarrageSchemaBuilder.from(sourceTable.getDefinition()).removeColumn("Status").build());
+
+        final RemoteNugget nugget = new RemoteNugget(() -> sourceTable);
+        final BitSet allCols = new BitSet();
+        allCols.set(0);
+        final RemoteClient client = nugget.newClient(null, allCols, "omitted-column");
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        flushProducerTable();
+        nugget.flushClientEvents();
+        updateGraph.runWithinUnitTestCycle(updateSourceCombiner::run);
+        assertEquals(0, client.pendingMessageCount());
+
+        for (int step = 0; step < 3; ++step) {
+            final String status = step % 2 == 0 ? "closed" : "open";
+            updateGraph.runWithinUnitTestCycle(() -> {
+                // intCol keeps its values; only Status changes
+                addToTable(sourceTable, i(1, 3), intCol("intCol", 1, 3), stringCol("Status", status, status));
+                sourceTable.notifyListeners(new TableUpdateImpl(i(), i(), i(1, 3), RowSetShiftData.EMPTY,
+                        sourceTable.newModifiedColumnSet("Status")));
+            });
+            flushProducerTable();
+            assertEquals("step " + step, 0, client.pendingMessageCount());
+        }
+
+        updateGraph.runWithinUnitTestCycle(() -> {
+            addToTable(sourceTable, i(2), intCol("intCol", 20), stringCol("Status", "open"));
+            sourceTable.notifyListeners(new TableUpdateImpl(i(), i(), i(2), RowSetShiftData.EMPTY,
+                    sourceTable.newModifiedColumnSet("intCol", "Status")));
+        });
+        flushProducerTable();
+        assertEquals(1, client.pendingMessageCount());
+        nugget.flushClientEvents();
+        updateGraph.runWithinUnitTestCycle(updateSourceCombiner::run);
+        nugget.validate("after a sent column changed");
+    }
+
+    /**
      * A {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} with a field that names no table column must fail the subscription. The
      * server's error transformer hides the details from the client, which sees only an error id, while the exception
      * the server logs names the field.
@@ -595,7 +644,7 @@ public class BarrageMessageTypeRoundTripTest extends BarrageMessageRoundTripTest
                 new SetGenerator<>("a", "b", "c"),
                 new IntGenerator(0, 100));
         final QueryTable sourceTable = getTable(10, new Random(4), columnInfo);
-        sourceTable.setAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder.from(sourceTable)
+        sourceTable.setAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder.from(sourceTable.getDefinition())
                 .putColumn("Secret", new ArrowType.Int(32, true))
                 .build());
 

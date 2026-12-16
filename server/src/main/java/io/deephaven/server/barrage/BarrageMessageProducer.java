@@ -898,7 +898,8 @@ public class BarrageMessageProducer extends LivenessArtifact
                                 + parent.getUpdateGraph().clock().currentStep());
                     }
 
-                    final boolean shouldEnqueueDelta = !activeSubscriptions.isEmpty();
+                    final boolean shouldEnqueueDelta =
+                            !activeSubscriptions.isEmpty() && !modifiesOnlyUnsentColumns(upstream);
                     if (shouldEnqueueDelta) {
                         final long startTm = System.nanoTime();
                         enqueueUpdate(upstream);
@@ -994,11 +995,27 @@ public class BarrageMessageProducer extends LivenessArtifact
         }
     }
 
+    /**
+     * Whether {@code upstream} only modifies rows, and only in columns the schema leaves out. No subscriber can receive
+     * such a column, so the update changes nothing a subscriber sees, and the producer records no delta for the update
+     * rather than send each subscriber a message with no data.
+     *
+     * @param upstream the parent table's update
+     * @return whether the update changes no column the export sends
+     */
+    private boolean modifiesOnlyUnsentColumns(final TableUpdate upstream) {
+        if (upstream.added().isNonempty() || upstream.removed().isNonempty() || upstream.shifted().nonempty()
+                || upstream.modified().isEmpty() || upstream.modifiedColumnSet() == ModifiedColumnSet.ALL) {
+            return false;
+        }
+        return columnMap.toSchemaColumns(upstream.modifiedColumnSet().extractAsBitSet()).isEmpty();
+    }
+
     private void enqueueUpdate(final TableUpdate upstream) {
         Assert.assertion(Thread.holdsLock(this), "enqueueUpdate must hold lock!");
 
         final WritableRowSet addsToRecord;
-        final RowSet modsToRecord;
+        RowSet modsToRecord;
         final TrackingRowSet rowSet = parent.getRowSet();
 
         if (isBlinkTable) {
@@ -1184,6 +1201,11 @@ public class BarrageMessageProducer extends LivenessArtifact
         } else {
             modifiedColumns = columnMap.toSchemaColumns(upstream.modifiedColumnSet().extractAsBitSet());
             modifiedColumns.and(activeColumns);
+        }
+        if (modifiedColumns.isEmpty() && modsToRecord.isNonempty()) {
+            // the modified columns are all unsubscribed or left out of the schema, so no subscriber is sent the rows
+            modsToRecord.close();
+            modsToRecord = RowSetFactory.empty();
         }
 
         // noinspection unchecked
