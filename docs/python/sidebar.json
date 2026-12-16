@@ -1436,6 +1436,10 @@
                 "label": "Arrow",
                 "items": [
                   {
+                    "label": "BarrageSchemaBuilder",
+                    "path": "reference/arrow/barrage-schema-builder.md"
+                  },
+                  {
                     "label": "read_feather",
                     "path": "reference/arrow/read-feather.md"
                   },

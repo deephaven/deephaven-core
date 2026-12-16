@@ -66,8 +66,9 @@ table can be attached to another table of the same shape. Checks against a table
 
 | Starting point | Seeds |
 | --- | --- |
-| `from(Table)`, `from(TableDefinition)` | One column per table column, with the default wire type for the column's Java type, and no encodings. An `ObjectVector<Instant>` column defaults to `List<Timestamp>`, as the export sends. |
-| `from(Table, true)` | The same columns, plus the encodings the server's auto-detection picks for the table, sampled once, when the builder is created. |
+| `from(Table)` | The table's `BARRAGE_SCHEMA_ATTRIBUTE`, imported as `from(Schema)` imports a schema, when the table has one; otherwise the same columns as `from(TableDefinition)`. |
+| `from(TableDefinition)` | One column per table column, with the default wire type for the column's Java type, and no encodings. An `ObjectVector<Instant>` column defaults to `List<Timestamp>`, as the export sends. `from(table.getDefinition())` ignores an attribute the table has. |
+| `from(Table, true)` | As `from(Table)`, plus, for a table without the attribute, the encodings the server's auto-detection picks for the table, sampled once, when the builder is created. A table with the attribute keeps the attribute's encodings, as the export does. |
 | `from(Schema)` | One column per schema field, in schema order, with each field's wire type and encoding. A run-end or dictionary encoded field stays encoded the same way; the dictionary id is not kept. |
 | `empty()` | No columns. Each `putColumn` adds a column, in call order. |
 
@@ -319,7 +320,8 @@ metadata as an export without an attribute, for every default column type, with 
 | The export translates column positions instead of exporting a view | A view adds a table, and a listener on a ticking table, for each export of a reordered attribute. Translating positions touches only the export's own column arrays, and for the usual table, with no attribute or one in table order, translates nothing |
 | `build()` numbers every dictionary; a seeded dictionary id is not kept | Unique ids without the caller tracking the ids auto-detection or an earlier schema used |
 | A top-level `deephaven:type` only through `putField` | The export writes each column as the column source's type, so a top-level class changes only what a receiving Deephaven reader creates, which is rare |
-| `from(Table)` and `from(TableDefinition)` both exist | `from(table, true)` needs the table to sample data; the definition form serves callers with no table yet |
+| `from(Table)` and `from(TableDefinition)` both exist | `from(Table)` starts from what the table exports, which is the attribute when the table has one, so a change to an uploaded or annotated table keeps the rest of the schema; `from(table, true)` needs the table to sample data. The definition form starts over from the columns, and serves callers with no table yet |
+| Every dictionary is sent unordered | The server writes a dictionary's values in the order the values first appear, and appends values as later batches tick, so an `ordered` flag would claim an order the data does not have |
 | Encodings apply to whole columns; `WireType` has no encoding on a child | One place to set an encoding (`putEncoding`) and one to read it (`schemaColumnEncoding`) keeps the API simple. A nested encoding stays possible through `putField` or a pyarrow type, and `schemaCheckCompatibility` rejects the nested encodings the writers cannot send |
 | No encoding shortcuts such as `dictionaryEncode(name)` | The `ColumnEncoding` constants cover every case; shortcuts can come later if the docs read poorly without shortcuts |
 | A separate Python module, `deephaven.barrage_schema` | `deephaven.barrage` loads client session classes at import, and `deephaven.arrow` is about pyarrow tables, not export schemas |
@@ -335,8 +337,6 @@ metadata as an export without an attribute, for every default column type, with 
   `schemaCheckCompatibility` rejects one. A dictionary in a union branch or map value has no test. Not planned: the encodings
   mainly shrink Deephaven-to-Deephaven traffic, where whole-column encodings suffice, and exports of nested encodings
   to other Arrow clients are rare.
-- **Documentation.** The how-to guides still build schemas by hand; a follow-up rewrites those snippets with the
-  builder.
 
 ## Tests
 
@@ -348,6 +348,10 @@ In `extensions/barrage/src/test/java/io/deephaven/extensions/barrage/util/` unle
 | Attaching the default schema changes nothing on the wire | `BarrageSchemaBuilderTest.testAttachedDefaultChangesNothingOnTheWire` |
 | A run-end attribute column keeps the reader type | `BarrageSchemaBuilderTest.testRunEndEncodedAttributeColumnKeepsReaderType` |
 | `from(Schema)` round-trips wire types and encodings and strips generated metadata | `BarrageSchemaBuilderTest.testFromSchemaRoundTripsWireTypesAndEncodings`, `testFromSchemaRenumbersDictionaries`, `testFromReceivedSchemaDropsGeneratedMetadata` |
+| `from(Table)` starts from a table's attribute; the definition starts over | `BarrageSchemaBuilderTest.testFromTableStartsFromTheSchemaAttribute`; Python `test_table_with_attribute_starts_from_attribute` |
+| Every dictionary is sent unordered, top level and nested | `BarrageSchemaBuilderTest.testDictionariesAreSentUnordered` |
+| An update that modifies only an omitted column sends no message | `server/.../BarrageMessageTypeRoundTripTest.testUpdateOfOnlyAnOmittedColumnSendsNoMessage` |
+| A field naming no column, or snapshot column data of the wrong length, fails `SchemaColumnMap` | `BarrageUtilTest.testSchemaColumnMapRejectsAFieldWithNoColumn`, `testSchemaOrderRejectsColumnDataOfTheWrongLength` |
 | `putColumn` removes the encoding; `putEncoding` keeps the wire type | `BarrageSchemaBuilderTest.testPutColumnRemovesEncoding`, `testEncodingChangesKeepWireType` |
 | Builder reads and `removeColumn` | `BarrageSchemaBuilderTest.testGetColumnNamesIsACopyInOrder`, `testHasColumn`, `testRemoveColumn` |
 | Schema reads, including the encodings auto-detection picked | `BarrageSchemaBuilderTest.testSchemaColumnEncoding`, `testSchemaColumnEncodingReportsAutoDetection`, `testSchemaWireFieldIsUnencoded`; Python `test_column_encoding`, `test_column_encoding_of_export_schema`, `test_wire_field` |
