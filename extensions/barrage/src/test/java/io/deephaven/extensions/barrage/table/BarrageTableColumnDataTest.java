@@ -7,11 +7,18 @@ import io.deephaven.chunk.ChunkType;
 import io.deephaven.chunk.WritableLongChunk;
 import io.deephaven.chunk.attributes.Values;
 import io.deephaven.engine.context.ExecutionContext;
+import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.rowset.RowSetShiftData;
+import io.deephaven.engine.rowset.WritableRowSet;
 import io.deephaven.engine.table.ColumnDefinition;
+import io.deephaven.engine.table.ModifiedColumnSet;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableDefinition;
+import io.deephaven.engine.table.TableUpdate;
+import io.deephaven.engine.table.TableUpdateListener;
+import io.deephaven.engine.table.impl.InstrumentedTableUpdateListenerAdapter;
+import io.deephaven.engine.table.impl.sources.NullValueColumnSource;
 import io.deephaven.engine.table.impl.util.BarrageMessage;
 import io.deephaven.engine.testutil.ControlledUpdateGraph;
 import io.deephaven.engine.testutil.TstUtils;
@@ -19,16 +26,22 @@ import io.deephaven.engine.testutil.testcase.RefreshingTableTestCase;
 import io.deephaven.engine.updategraph.UpdateSourceCombiner;
 import io.deephaven.extensions.barrage.chunk.InvalidWireDataException;
 import io.deephaven.extensions.barrage.util.BarrageUtil;
+import org.apache.arrow.vector.types.pojo.ArrowType;
+import org.apache.arrow.vector.types.pojo.Field;
+import org.apache.arrow.vector.types.pojo.Schema;
 import org.junit.Test;
 
+import java.lang.ref.Reference;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static io.deephaven.engine.util.TableTools.longCol;
 import static io.deephaven.engine.util.TableTools.newTable;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -92,6 +105,89 @@ public class BarrageTableColumnDataTest extends RefreshingTableTestCase {
         deliver(table, addRows(true, 0));
         assertRejected(table, addRows(false, 4, 10, 11, 12), "carries 3 values for 4 added rows");
         assertEquals("the rejected update must not add rows", 0, table.getRowSet().size());
+    }
+
+    @Test
+    public void testNullColumnStoresNothingAndReadsNull() {
+        // a column of the Arrow Null type stores nothing, so an update may carry no values for it
+        final BarrageUtil.ConvertedArrowSchema schema = BarrageUtil.convertArrowSchema(new Schema(List.of(
+                Field.nullable("N", ArrowType.Null.INSTANCE),
+                Field.nullable("A", new ArrowType.Int(64, true)))));
+        final BarrageTable table = BarrageTable.make(null, updateSourceCombiner,
+                ExecutionContext.getContext().getUpdateGraph(), null, schema, true, null);
+        table.addSourceToRegistrar();
+        assertTrue(table.getColumnSource("N") instanceof NullValueColumnSource);
+
+        final BarrageMessage message = addRows(true, 3, 10, 11, 12);
+        message.snapshotColumns.set(1);
+        message.addColumnData = new BarrageMessage.AddColumnData[] {nullAddColumn(), message.addColumnData[0]};
+        message.modColumnData = new BarrageMessage.ModColumnData[] {
+                nullModColumn(RowSetFactory.empty()), message.modColumnData[0]};
+        deliver(table, message);
+
+        assertEquals(0, delayedErrors.size());
+        assertEquals(3, table.size());
+        table.getRowSet().forAllRowKeys(rowKey -> assertNull(table.getColumnSource("N").get(rowKey)));
+        assertEquals(10L, table.getColumnSource("A").getLong(table.getRowSet().firstRowKey()));
+
+        // a modification of the Null column carries no values either: the table copies nothing, and still tells
+        // listeners which rows and which column the modification names
+        final WritableRowSet modifiedRows = RowSetFactory.empty();
+        final AtomicBoolean nullColumnModified = new AtomicBoolean();
+        final ModifiedColumnSet nullColumnSet = table.newModifiedColumnSet("N");
+        final TableUpdateListener listener = new InstrumentedTableUpdateListenerAdapter("modified rows", table, false) {
+            @Override
+            public void onUpdate(final TableUpdate upstream) {
+                modifiedRows.insert(upstream.modified());
+                nullColumnModified.set(upstream.modifiedColumnSet().containsAny(nullColumnSet));
+            }
+        };
+        table.addUpdateListener(listener);
+
+        final BarrageMessage modify = new BarrageMessage();
+        modify.firstSeq = modify.lastSeq = 1;
+        modify.rowsAdded = RowSetFactory.empty();
+        modify.rowsIncluded = RowSetFactory.empty();
+        modify.rowsRemoved = RowSetFactory.empty();
+        modify.shifted = RowSetShiftData.EMPTY;
+        modify.addColumnData = new BarrageMessage.AddColumnData[] {nullAddColumn(), addColumn()};
+        final BarrageMessage.ModColumnData unmodifiedLongs = new BarrageMessage.ModColumnData();
+        unmodifiedLongs.type = long.class;
+        unmodifiedLongs.chunkType = ChunkType.Long;
+        unmodifiedLongs.rowsModified = RowSetFactory.empty();
+        unmodifiedLongs.data = new ArrayList<>();
+        modify.modColumnData = new BarrageMessage.ModColumnData[] {
+                nullModColumn(RowSetFactory.fromKeys(0, 2)), unmodifiedLongs};
+        deliver(table, modify);
+
+        assertEquals(0, delayedErrors.size());
+        assertEquals(RowSetFactory.fromKeys(0, 2), modifiedRows);
+        assertTrue(nullColumnModified.get());
+        table.getRowSet().forAllRowKeys(rowKey -> assertNull(table.getColumnSource("N").get(rowKey)));
+        for (int rowKey = 0; rowKey < 3; ++rowKey) {
+            assertEquals(10L + rowKey, table.getColumnSource("A").getLong(rowKey));
+        }
+        // the table refers to the listener only weakly
+        Reference.reachabilityFence(listener);
+    }
+
+    /** The added values of a column of the Arrow Null type, which an update does not carry. */
+    private static BarrageMessage.AddColumnData nullAddColumn() {
+        final BarrageMessage.AddColumnData column = new BarrageMessage.AddColumnData();
+        column.type = Object.class;
+        column.chunkType = ChunkType.Object;
+        column.data = new ArrayList<>();
+        return column;
+    }
+
+    /** A modification of {@code rowsModified} in a column of the Arrow Null type, which carries no values. */
+    private static BarrageMessage.ModColumnData nullModColumn(final RowSet rowsModified) {
+        final BarrageMessage.ModColumnData column = new BarrageMessage.ModColumnData();
+        column.type = Object.class;
+        column.chunkType = ChunkType.Object;
+        column.rowsModified = rowsModified;
+        column.data = new ArrayList<>();
+        return column;
     }
 
     private void assertRejectedUnchanged(

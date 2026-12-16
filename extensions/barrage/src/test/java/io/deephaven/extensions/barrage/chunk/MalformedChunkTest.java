@@ -330,6 +330,29 @@ public class MalformedChunkTest {
                 .hasMessageContaining("2 run ends but 1 run values");
     }
 
+    private static final RunEndEncodedChunkReader NULL_RUNS = new RunEndEncodedChunkReader(
+            new IntChunkReader(OPTIONS), new NullChunkReader<>(int.class), ChunkType.Int);
+
+    @Test
+    public void runEndEncodedReaderChecksNullValuesAgainstTheRunCountBeforeAllocating() {
+        // the Null values child has no buffers, and declares a billion values for the one run; a chunk of a billion
+        // nulls would exhaust the test heap
+        assertRejectedReleasingChunks(() -> read(NULL_RUNS, List.of(node(3), node(1), node(HUGE)),
+                new long[] {0, 4}, intsOf(3), null, 0, 0))
+                .hasMessageContaining("1 run ends but " + HUGE + " run values");
+    }
+
+    @Test
+    public void runEndEncodedReaderExpandsRunsOfNullValues() throws IOException {
+        try (final WritableChunk<Values> chunk = read(NULL_RUNS, List.of(node(5), node(2), node(2)),
+                new long[] {0, 8}, intsOf(2, 5), null, 0, 0)) {
+            assertThat(chunk.size()).isEqualTo(5);
+            for (int ii = 0; ii < 5; ++ii) {
+                assertThat(chunk.asIntChunk().get(ii)).as("row " + ii).isEqualTo(NULL_INT);
+            }
+        }
+    }
+
     @Test
     public void runEndEncodedReaderChecksLongRunEndsBeforeNarrowingThem() {
         // 2^32 + 5 narrows to 5, which would match the row count
@@ -622,6 +645,17 @@ public class MalformedChunkTest {
     }
 
     @Test
+    public void mapReaderReadsNullValuesOnlyForTheKeysItHolds() {
+        // one map whose offsets claim a billion entries, with no keys and a billion Null values: the values must not
+        // be read past the keys, which no bytes back
+        final MapChunkReader<Object> reader =
+                new MapChunkReader<>(new IntChunkReader(OPTIONS), new NullChunkReader<>(Object.class));
+        assertRejectedReleasingChunks(() -> read(reader, List.of(node(1), node(1), node(0), node(HUGE)),
+                new long[] {0, 8, 0, 0, 0}, intsOf(0, HUGE), null, 0, 0))
+                .hasMessageContaining("passes the end of the child, which has 0");
+    }
+
+    @Test
     public void unionReaderRejectsOffsetsOutsideTheChild() {
         final UnionChunkReader<Object> reader = new UnionChunkReader<>(UnionChunkReader.Mode.Dense,
                 List.of(new IntChunkReader(OPTIONS)), Map.of((byte) 0, 0));
@@ -631,6 +665,122 @@ public class MalformedChunkTest {
         assertRejectedReleasingChunks(() -> read(reader, List.of(node(1), node(1)), new long[] {1, 4, 0, 4},
                 new LittleEndianDataInputStream(new ByteArrayInputStream(body.array())), null, 0, 0))
                 .hasMessageContaining("union row 0 refers to element 5 of child 0, which has 1 elements");
+    }
+
+    @Test
+    public void listReaderReadsOnlyTheNullsItsRowsHold() throws IOException {
+        // one row of two nulls, which starts a billion elements into a Null child: the unused span must not be
+        // allocated, since no buffer backs it
+        final ListChunkReader<int[]> reader = new ListChunkReader<>(ListChunkReader.Mode.VARIABLE, 0,
+                IntArrayExpansionKernel.INSTANCE, new NullChunkReader<>(int.class));
+        try (final WritableObjectChunk<int[], Values> chunk = read(reader, List.of(node(1), node(HUGE + 2)),
+                new long[] {0, 8}, intsOf(HUGE, HUGE + 2), null, 0, 0)) {
+            assertThat(chunk.size()).isEqualTo(1);
+            assertThat(chunk.get(0)).containsExactly(NULL_INT, NULL_INT);
+        }
+        // the rows must still lie within the length that the Null child declares
+        assertRejectedReleasingChunks(() -> read(reader, List.of(node(1), node(HUGE + 1)),
+                new long[] {0, 8}, intsOf(HUGE, HUGE + 2), null, 0, 0))
+                .hasMessageContaining("passes the end of the child");
+    }
+
+    @Test
+    public void listViewReaderReadsOnlyTheNullsItsRowsHold() throws IOException {
+        // two views of a Null child, one of two nulls a billion elements in and one of a single null at the start
+        final ListChunkReader<int[]> reader = new ListChunkReader<>(ListChunkReader.Mode.VIEW, 0,
+                IntArrayExpansionKernel.INSTANCE, new NullChunkReader<>(int.class));
+        try (final WritableObjectChunk<int[], Values> chunk = read(reader, List.of(node(2), node(HUGE + 2)),
+                new long[] {0, 8, 8}, intsOf(HUGE, 0, 2, 1), null, 0, 0)) {
+            assertThat(chunk.size()).isEqualTo(2);
+            assertThat(chunk.get(0)).containsExactly(NULL_INT, NULL_INT);
+            assertThat(chunk.get(1)).containsExactly(NULL_INT);
+        }
+        assertRejectedReleasingChunks(() -> read(reader, List.of(node(2), node(HUGE + 1)),
+                new long[] {0, 8, 8}, intsOf(HUGE, 0, 2, 1), null, 0, 0))
+                .hasMessageContaining("does not lie within the child");
+    }
+
+    /** A body of one validity word, {@code validity}, followed by {@code ints}. */
+    private static DataInput validityAndInts(final long validity, final int... ints) {
+        final ByteBuffer body = ByteBuffer.allocate(8 + ints.length * 4).order(ByteOrder.LITTLE_ENDIAN);
+        body.putLong(validity);
+        IntStream.of(ints).forEach(body::putInt);
+        return new LittleEndianDataInputStream(new ByteArrayInputStream(body.array()));
+    }
+
+    @Test
+    public void listReaderReadsNoNullsForANullRow() throws IOException {
+        // a null row spanning a billion elements of a Null child, then a valid row of two: the null row's result is
+        // null, so its span must not be allocated
+        final ListChunkReader<int[]> reader = new ListChunkReader<>(ListChunkReader.Mode.VARIABLE, 0,
+                IntArrayExpansionKernel.INSTANCE, new NullChunkReader<>(int.class));
+        try (final WritableObjectChunk<int[], Values> chunk = read(reader, List.of(node(2), node(HUGE + 2)),
+                new long[] {8, 12}, validityAndInts(0b10, 0, HUGE, HUGE + 2), null, 0, 0)) {
+            assertThat(chunk.size()).isEqualTo(2);
+            assertThat(chunk.get(0)).isNull();
+            assertThat(chunk.get(1)).containsExactly(NULL_INT, NULL_INT);
+        }
+        // the null row's span must still lie within the length that the Null child declares
+        assertRejectedReleasingChunks(() -> read(reader, List.of(node(2), node(HUGE + 1)),
+                new long[] {8, 12}, validityAndInts(0b10, 0, HUGE, HUGE + 2), null, 0, 0))
+                .hasMessageContaining("passes the end of the child");
+    }
+
+    @Test
+    public void listViewReaderReadsNoNullsForANullRow() throws IOException {
+        // a null view of a billion elements of a Null child, then a valid view of one
+        final ListChunkReader<int[]> reader = new ListChunkReader<>(ListChunkReader.Mode.VIEW, 0,
+                IntArrayExpansionKernel.INSTANCE, new NullChunkReader<>(int.class));
+        try (final WritableObjectChunk<int[], Values> chunk = read(reader, List.of(node(2), node(HUGE + 1)),
+                new long[] {8, 8, 8}, validityAndInts(0b10, 0, HUGE, HUGE, 1), null, 0, 0)) {
+            assertThat(chunk.size()).isEqualTo(2);
+            assertThat(chunk.get(0)).isNull();
+            assertThat(chunk.get(1)).containsExactly(NULL_INT);
+        }
+        assertRejectedReleasingChunks(() -> read(reader, List.of(node(2), node(HUGE - 1)),
+                new long[] {8, 8, 8}, validityAndInts(0b10, 0, HUGE, HUGE, 1), null, 0, 0))
+                .hasMessageContaining("does not lie within the child");
+    }
+
+    @Test
+    public void listReadersReadNoNullsForANullRowOfAOneByteValidityBuffer() throws IOException {
+        // the null row's validity bit is in a one-byte buffer, which must not be skipped as a short buffer
+        final ListChunkReader<int[]> list = new ListChunkReader<>(ListChunkReader.Mode.VARIABLE, 0,
+                IntArrayExpansionKernel.INSTANCE, new NullChunkReader<>(int.class));
+        try (final WritableObjectChunk<int[], Values> chunk = read(list, List.of(node(1), node(HUGE)),
+                new long[] {1, 8}, validityByteAndInts(0, 0, HUGE), null, 0, 0)) {
+            assertThat(chunk.get(0)).isNull();
+        }
+        final ListChunkReader<int[]> view = new ListChunkReader<>(ListChunkReader.Mode.VIEW, 0,
+                IntArrayExpansionKernel.INSTANCE, new NullChunkReader<>(int.class));
+        try (final WritableObjectChunk<int[], Values> chunk = read(view, List.of(node(1), node(HUGE)),
+                new long[] {1, 4, 4}, validityByteAndInts(0, 0, HUGE), null, 0, 0)) {
+            assertThat(chunk.get(0)).isNull();
+        }
+    }
+
+    /** Reads one dense union row of type 0 at {@code offset}, whose only child is a Null child of {@code length}. */
+    private static WritableObjectChunk<Object, Values> readDenseUnionOfNull(final int offset, final int length)
+            throws IOException {
+        final UnionChunkReader<Object> reader = new UnionChunkReader<>(UnionChunkReader.Mode.Dense,
+                List.of(new NullChunkReader<>(Object.class)), Map.of((byte) 0, 0));
+        final ByteBuffer body = ByteBuffer.allocate(5).order(ByteOrder.LITTLE_ENDIAN).put((byte) 0).putInt(offset);
+        return read(reader, List.of(node(1), node(length)), new long[] {1, 4},
+                new LittleEndianDataInputStream(new ByteArrayInputStream(body.array())), null, 0, 0);
+    }
+
+    @Test
+    public void unionReaderReadsANullChildAtTheRowsOffset() throws IOException {
+        // a dense union's offsets reach as far as the child's length, not the union's row count; a row that selects
+        // the Null child is null, without a chunk of nulls as long as the offset reaches
+        for (final int offset : new int[] {2, HUGE}) {
+            try (final WritableObjectChunk<Object, Values> chunk = readDenseUnionOfNull(offset, offset + 1)) {
+                assertThat(chunk.size()).isEqualTo(1);
+                assertThat(chunk.get(0)).isNull();
+            }
+        }
+        assertRejectedReleasingChunks(() -> readDenseUnionOfNull(3, 3).close())
+                .hasMessageContaining("union row 0 refers to element 3 of child 0, which has 3 elements");
     }
 
     @Test

@@ -302,6 +302,107 @@ public class MalformedMessageTest {
                 null)))), "has Null values");
     }
 
+    private static final Schema NULL_SCHEMA = new Schema(List.of(Field.nullable("n", ArrowType.Null.INSTANCE)));
+
+    @Test
+    public void converterDoesNotDecodeANullColumn() {
+        // two billion rows of a Null column, which has no buffers: decoding them would allocate a chunk of two billion
+        // nulls, which the test JVM's heap cannot hold
+        final int numRows = Integer.MAX_VALUE - 8;
+        final ArrowToTableConverter converter = converterFor(NULL_SCHEMA);
+        final BarrageProtoUtil.MessageInfo mi = ArrowToTableConverter.parseArrowIpcMessage(WireMessages.ipc(
+                WireMessages.recordBatchMetadata(numRows, new long[][] {node(numRows, numRows)}, new long[0][], 0),
+                new byte[0]));
+        try (final BarrageMessage msg = converter.createBarrageMessage(mi, 1)) {
+            assertThat(msg.length).isEqualTo(numRows);
+            assertThat(msg.addColumnData[0].data).isEmpty();
+        }
+    }
+
+    @Test
+    public void converterReadsAListOfNullsAtTheLengthItsOffsetsUse() {
+        // the child declares a billion nulls, which no buffer bounds, but the one row's offsets use none of them
+        final ArrowToTableConverter converter = converterFor(new Schema(List.of(new Field("x",
+                FieldType.nullable(ArrowType.List.INSTANCE),
+                List.of(Field.nullable("item", ArrowType.Null.INSTANCE))))));
+        final BarrageProtoUtil.MessageInfo mi = ArrowToTableConverter.parseArrowIpcMessage(WireMessages.ipc(
+                WireMessages.recordBatchMetadata(1, new long[][] {node(1, 0), node(1 << 30, 1 << 30)},
+                        new long[][] {buffer(0, 0), buffer(0, 8)}, 8),
+                new byte[8]));
+        try (final BarrageMessage msg = converter.createBarrageMessage(mi, 1)) {
+            assertThat(msg.length).isEqualTo(1);
+            assertThat((Object[]) msg.addColumnData[0].data.get(0).asObjectChunk().get(0)).isEmpty();
+        }
+    }
+
+    @Test
+    public void converterRejectsAFixedSizeListOfNulls() {
+        assertInvalidArgument(() -> converterFor(new Schema(List.of(new Field("x",
+                FieldType.nullable(new ArrowType.FixedSizeList(2)),
+                List.of(Field.nullable("item", ArrowType.Null.INSTANCE)))))), "Fixed-size list of Null elements");
+    }
+
+    @Test
+    public void converterRejectsAMapWithNullKeys() {
+        assertInvalidArgument(() -> converterFor(new Schema(List.of(new Field("m",
+                FieldType.nullable(new ArrowType.Map(false)),
+                List.of(new Field("entries", FieldType.notNullable(ArrowType.Struct.INSTANCE), List.of(
+                        Field.nullable("key", ArrowType.Null.INSTANCE),
+                        Field.nullable("value", new ArrowType.Int(32, true))))))))),
+                "Map with Null keys");
+    }
+
+    private static Schema runEndEncodedSchema(final Field runEnds, final Field values) {
+        return new Schema(List.of(new Field("r", FieldType.nullable(new ArrowType.RunEndEncoded()),
+                List.of(runEnds, values))));
+    }
+
+    @Test
+    public void converterRejectsRunEndsThatAreNotIntegers() {
+        // run ends of the Null type have no buffers to bound the run count
+        assertInvalidArgument(() -> converterFor(runEndEncodedSchema(
+                Field.nullable("run_ends", ArrowType.Null.INSTANCE),
+                Field.nullable("values", new ArrowType.Int(32, true)))),
+                "run ends must be 16, 32 or 64 bit integers");
+    }
+
+    @Test
+    public void converterChecksRunEndEncodedNullValuesAgainstTheRunCount() {
+        // one run, whose Null values child declares two billion values that no buffer bounds; a chunk of two billion
+        // nulls would exhaust the test JVM's heap
+        final int numValues = Integer.MAX_VALUE - 8;
+        final ArrowToTableConverter converter = converterFor(runEndEncodedSchema(
+                Field.notNullable("run_ends", new ArrowType.Int(32, true)),
+                Field.nullable("values", ArrowType.Null.INSTANCE)));
+        final byte[] body = new byte[8];
+        body[0] = 1;
+        assertInvalidArgument(() -> converter.addRecordBatch(WireMessages.ipc(
+                WireMessages.recordBatchMetadata(1,
+                        new long[][] {node(1, 0), node(1, 0), node(numValues, numValues)},
+                        new long[][] {buffer(0, 0), buffer(0, 8)}, 8),
+                body)), "1 run ends but " + numValues + " run values");
+    }
+
+    @Test
+    public void converterChecksAFixedSizeListAgainstItsChildBeforeStoringValidity() {
+        // a billion rows of one int each, with an empty child and no validity buffer
+        final ArrowToTableConverter converter = converterFor(new Schema(List.of(new Field("x",
+                FieldType.nullable(new ArrowType.FixedSizeList(1)),
+                List.of(Field.nullable("item", new ArrowType.Int(32, true)))))));
+        assertInvalidArgument(() -> converter.addRecordBatch(WireMessages.ipc(
+                WireMessages.recordBatchMetadata(1 << 30, new long[][] {node(1 << 30, 0), node(0, 0)},
+                        new long[][] {buffer(0, 0), buffer(0, 0), buffer(0, 0)}, 0),
+                new byte[0])), "fixed-size list of");
+    }
+
+    @Test
+    public void converterChecksTheLengthOfANullColumn() {
+        final ArrowToTableConverter converter = converterFor(NULL_SCHEMA);
+        assertInvalidArgument(() -> converter.addRecordBatch(WireMessages.ipc(
+                WireMessages.recordBatchMetadata(6, new long[][] {node(5, 5)}, new long[0][], 0),
+                new byte[0])), "Inconsistent num records per column: 6 != 5");
+    }
+
     /** A schema of one column whose lists nest {@code depth} levels deep. */
     private static Schema nestedListSchema(final int depth) {
         Field field = Field.nullable("x", new ArrowType.Int(32, true));
@@ -595,6 +696,47 @@ public class MalformedMessageTest {
                 WireMessages.recordBatchMetadata(1, new long[][] {node(1, 0), node(2, 0)},
                         new long[][] {buffer(0, 0), buffer(0, 8), buffer(8, 0), buffer(8, 8)}, 16),
                 body)), "the header declares 1073741824 rows, but the column declares 2");
+    }
+
+    /**
+     * A columns-as-list batch of one Null column, whose header declares {@code headerRows} rows and whose field node
+     * declares {@code columnRows}.
+     */
+    private static ByteBuffer columnsAsListNullBatch(final int headerRows, final int columnRows) {
+        final byte[] body = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(0).putInt(headerRows).array();
+        return WireMessages.ipc(
+                WireMessages.recordBatchMetadata(1, new long[][] {node(1, 0), node(columnRows, columnRows)},
+                        new long[][] {buffer(0, 0), buffer(0, 8)}, 8),
+                body);
+    }
+
+    private static ArrowToTableConverter columnsAsListNullConverter() {
+        final ArrowToTableConverter converter = new ArrowToTableConverter();
+        converter.options = BarrageSubscriptionOptions.builder().columnsAsList(true).build();
+        converter.setSchema(WireMessages.ipc(WireMessages.schemaMetadata(new Schema(List.of(new Field("n",
+                FieldType.nullable(ArrowType.List.INSTANCE),
+                List.of(Field.nullable("item", ArrowType.Null.INSTANCE)))))), new byte[0]));
+        return converter;
+    }
+
+    @Test
+    public void converterCountsAColumnsAsListNullColumnWithoutDecodingIt() {
+        // two billion rows of a Null column under its list header, from eight body bytes: decoding them would allocate
+        // a chunk of two billion nulls, which the test JVM's heap cannot hold
+        final int numRows = Integer.MAX_VALUE - 8;
+        final BarrageProtoUtil.MessageInfo mi =
+                ArrowToTableConverter.parseArrowIpcMessage(columnsAsListNullBatch(numRows, numRows));
+        try (final BarrageMessage msg = columnsAsListNullConverter().createBarrageMessage(mi, 1)) {
+            assertThat(msg.length).isEqualTo(numRows);
+            assertThat(msg.addColumnData[0].data).isEmpty();
+        }
+    }
+
+    @Test
+    public void converterChecksTheColumnsAsListHeaderAgainstANullColumn() {
+        final ArrowToTableConverter converter = columnsAsListNullConverter();
+        assertInvalidArgument(() -> converter.addRecordBatch(columnsAsListNullBatch(6, 5)),
+                "the header declares 6 rows, but the column declares 5");
     }
 
     // endregion ArrowToTableConverter

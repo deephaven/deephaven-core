@@ -1168,6 +1168,15 @@ public class BarrageUtil {
             this.arrowSchema = arrowSchema;
         }
 
+        /**
+         * Whether column {@code columnIndex} has the Arrow Null type: every value of such a column is null, so the
+         * column needs no storage, and its values need not be decoded.
+         */
+        public boolean isNullColumn(final int columnIndex) {
+            final Field field = arrowSchema.getFields().get(columnIndex);
+            return field.getType().getTypeID() == ArrowType.ArrowTypeID.Null && field.getDictionary() == null;
+        }
+
         public ChunkType[] computeWireChunkTypes() {
             return tableDef.getColumnStream()
                     .map(def -> {

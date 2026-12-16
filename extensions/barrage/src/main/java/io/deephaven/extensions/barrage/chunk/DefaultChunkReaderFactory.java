@@ -347,6 +347,11 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
                 throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
                         "Fixed-size list declares a list size of " + fixedSizeLength + "; the size must be positive");
             }
+            // every row of a fixed-size list of Null elements is the same array of nulls, which no buffer bounds
+            if (field.getChildren().get(0).getType().getTypeID() == ArrowType.ArrowTypeID.Null) {
+                throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
+                        "Fixed-size list of Null elements; every row is the same array of nulls");
+            }
         }
 
         final BarrageTypeInfo<Field> componentTypeInfo;
@@ -402,6 +407,11 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
             @Nullable final Map<Long, ChunkReader<? extends WritableChunk<Values>>> dictValuesReaders) {
         // TODO (DH-18680): user controlled destination map type (such as immutable map)
         final Field structField = field.getChildren().get(0);
+        // a map's keys must not be null; with keys of the Null type, neither child's buffers would bound the entries
+        if (structField.getChildren().get(0).getType().getTypeID() == ArrowType.ArrowTypeID.Null) {
+            throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
+                    "Map with Null keys; a map's keys must not be null");
+        }
         final BarrageTypeInfo<Field> keyTypeInfo = BarrageUtil.getDefaultType(structField.getChildren().get(0));
         final BarrageTypeInfo<Field> valueTypeInfo = BarrageUtil.getDefaultType(structField.getChildren().get(1));
 
@@ -419,6 +429,14 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
             @NotNull final BarrageOptions options,
             @Nullable final DictionaryReaderRegistry registry,
             @Nullable final Map<Long, ChunkReader<? extends WritableChunk<Values>>> dictValuesReaders) {
+        // the run ends' buffers bound the run count, so the run ends must be integers; a run ends child of a type that
+        // has no buffers, such as the Null type, would let a batch declare runs that no bytes back
+        final ArrowType runEndsType = field.getChildren().get(0).getType();
+        if (runEndsType.getTypeID() != ArrowType.ArrowTypeID.Int) {
+            throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
+                    "Run-end-encoded field '" + field.getName() + "' has run ends of type " + runEndsType
+                            + "; run ends must be 16, 32 or 64 bit integers");
+        }
         final BarrageTypeInfo<Field> runEndsTypeInfo = BarrageUtil.getDefaultType(field.getChildren().get(0));
         // Like the writer, read the values child as the requested Deephaven type, which may be a reinterpreted type
         // (e.g. long for an Instant column), and expand runs into that chunk type rather than the field's default type.

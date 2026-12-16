@@ -103,7 +103,7 @@ public class BarrageBlinkTable extends BarrageTable {
 
         // update the column sources (in manageable batch sizes)
         for (int ii = 0; ii < update.addColumnData.length; ++ii) {
-            if (isSubscribedColumn(ii)) {
+            if (isSubscribedColumn(ii) && !isNullColumn(ii)) {
                 final BarrageMessage.AddColumnData column = update.addColumnData[ii];
                 try (final ChunkSink.FillFromContext fillContext =
                         destSources[ii].makeFillFromContext(addBatchSize);

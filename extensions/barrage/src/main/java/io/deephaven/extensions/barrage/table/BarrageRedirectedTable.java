@@ -233,7 +233,7 @@ public class BarrageRedirectedTable extends BarrageTable {
 
                 // update the column sources (in manageable batch sizes)
                 for (int ii = 0; ii < update.addColumnData.length; ++ii) {
-                    if (isSubscribedColumn(ii)) {
+                    if (isSubscribedColumn(ii) && !isNullColumn(ii)) {
                         final BarrageMessage.AddColumnData column = update.addColumnData[ii];
                         try (final ChunkSink.FillFromContext fillContext =
                                 destSources[ii].makeFillFromContext(addBatchSize);
@@ -269,6 +269,10 @@ public class BarrageRedirectedTable extends BarrageTable {
                 // perform the modification operations in batches for efficiency
                 final int modBatchSize = (int) Math.min(column.rowsModified.size(), BATCH_SIZE);
                 modifiedColumnSet.setColumnWithIndex(ii);
+                if (isNullColumn(ii)) {
+                    // the column's values are all null, before and after the modification
+                    continue;
+                }
 
                 try (final ChunkSource.FillContext redirContext = rowRedirection.makeFillContext(modBatchSize, null);
                         final ChunkSink.FillFromContext fillContext = destSources[ii].makeFillFromContext(modBatchSize);

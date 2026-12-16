@@ -38,6 +38,19 @@ public final class WireValidation {
     }
 
     /**
+     * Checks that a run-end-encoded column has one run value per run end.
+     *
+     * @param numRunEnds the number of run ends
+     * @param numRunValues the number of run values
+     */
+    public static void checkRunCount(final int numRunEnds, final int numRunValues) {
+        if (numRunEnds != numRunValues) {
+            throw new InvalidWireDataException("run-end-encoded column has " + numRunEnds + " run ends but "
+                    + numRunValues + " run values");
+        }
+    }
+
+    /**
      * Checks a run-end-encoded column's run ends, so that the runs cover every row exactly once: there must be one run
      * end per run value, each run end must be greater than the one before it (and the first greater than zero), and the
      * last must equal the row count. A null run end fails the check, since every null sentinel is negative.
@@ -48,10 +61,7 @@ public final class WireValidation {
      * @param numRows the row count the run-end-encoded field node declares
      */
     public static void checkRunEnds(final Chunk<?> runEnds, final int numRunValues, final int numRows) {
-        if (runEnds.size() != numRunValues) {
-            throw new InvalidWireDataException("run-end-encoded column has " + runEnds.size() + " run ends but "
-                    + numRunValues + " run values");
-        }
+        checkRunCount(runEnds.size(), numRunValues);
         // dispatch on the chunk type once, outside the per-run loop
         final int size = runEnds.size();
         long previous = 0;
