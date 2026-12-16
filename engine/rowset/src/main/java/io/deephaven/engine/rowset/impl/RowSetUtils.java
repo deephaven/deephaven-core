@@ -4,7 +4,6 @@
 package io.deephaven.engine.rowset.impl;
 
 import io.deephaven.base.log.LogOutput;
-import io.deephaven.configuration.Configuration;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeyRanges;
 import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeys;
@@ -116,13 +115,6 @@ public class RowSetUtils {
          */
         int directionToTargetFrom(final long value);
     }
-
-    /**
-     * When true, forward searches that continue from a search iterator's current position gallop rather than bisect to
-     * the end of the row set.
-     */
-    public static boolean GALLOP_SEARCH = Configuration.getInstance()
-            .getBooleanForClassWithDefault(RowSetUtils.class, "gallopSearch", true);
 
     /**
      * Same contract as {@link #rangeSearch(long, long, Comparator)}, galloping forward from {@code begin}.

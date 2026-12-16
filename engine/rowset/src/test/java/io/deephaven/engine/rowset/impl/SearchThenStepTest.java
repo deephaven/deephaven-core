@@ -4,8 +4,6 @@
 package io.deephaven.engine.rowset.impl;
 
 import io.deephaven.engine.rowset.RowSet;
-import org.junit.After;
-import org.junit.Before;
 import org.junit.Test;
 
 import java.util.ArrayList;
@@ -22,35 +20,13 @@ import static org.junit.Assert.assertEquals;
  * Stepping a {@link RowSet.SearchIterator} after {@link RowSet.SearchIterator#binarySearchValue}: {@code nextLong()}
  * returns the key that follows the one the search returned, that key becomes the current value, and a later search
  * continues from it. The sort listener's placement of runs of added rows relies on this. Row sets cover a single range,
- * sorted ranges and RSP, with and without {@link RowSetUtils#GALLOP_SEARCH}.
+ * sorted ranges and RSP.
  */
 public class SearchThenStepTest {
     private static final long BASE = 1L << 30;
 
-    private boolean savedGallopSearch;
-
-    @Before
-    public void setUp() {
-        savedGallopSearch = RowSetUtils.GALLOP_SEARCH;
-    }
-
-    @After
-    public void tearDown() {
-        RowSetUtils.GALLOP_SEARCH = savedGallopSearch;
-    }
-
     @Test
-    public void testBinary() {
-        checkAll(false);
-    }
-
-    @Test
-    public void testGallop() {
-        checkAll(true);
-    }
-
-    private static void checkAll(final boolean gallop) {
-        RowSetUtils.GALLOP_SEARCH = gallop;
+    public void testSearchThenStep() {
         final Random random = new Random(0x57E9);
         for (int trial = 0; trial < 300; ++trial) {
             final int numRanges = 1 + random.nextInt(40);
