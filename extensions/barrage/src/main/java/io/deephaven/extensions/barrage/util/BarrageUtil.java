@@ -1229,7 +1229,7 @@ public class BarrageUtil {
             @NotNull final org.apache.arrow.flatbuf.Schema schema,
             @Nullable final BarrageOptions options) {
         return convertArrowSchema(
-                Schema.convertSchema(schema),
+                convertFlatbufSchema(schema),
                 options,
                 schema.fieldsLength(),
                 i -> Field.convertField(schema.fields(i)),
@@ -1246,6 +1246,19 @@ public class BarrageUtil {
                         visitor.accept(keyValue.key(), keyValue.value());
                     }
                 });
+    }
+
+    /**
+     * Converts a schema that a peer sent. Arrow rejects a type it does not support, such as a decimal whose bit width
+     * is not 128 or 256, with an unchecked exception; the peer is at fault, so the rejection becomes
+     * {@code INVALID_ARGUMENT}. The schema's fields convert again, one at a time, once this conversion succeeds.
+     */
+    private static Schema convertFlatbufSchema(@NotNull final org.apache.arrow.flatbuf.Schema schema) {
+        try {
+            return Schema.convertSchema(schema);
+        } catch (final IllegalArgumentException | UnsupportedOperationException e) {
+            throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, "Invalid Arrow schema: " + e.getMessage());
+        }
     }
 
     public static ConvertedArrowSchema convertArrowSchema(final Schema schema) {

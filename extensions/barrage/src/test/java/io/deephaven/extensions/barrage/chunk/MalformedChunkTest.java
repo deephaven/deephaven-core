@@ -576,6 +576,41 @@ public class MalformedChunkTest {
                 .hasMessageContaining("row 0 runs from byte 0 to byte 9, outside the 4-byte payload");
     }
 
+    /**
+     * Reads three var-binary rows, the middle one null, over the payload {@code "abcd"}, with {@code offsets} (four of
+     * them).
+     */
+    private static WritableObjectChunk<String, Values> readVarBinaryAroundANull(final int... offsets)
+            throws IOException {
+        final VarBinaryChunkReader<String> reader = new VarBinaryChunkReader<>(
+                (buf, offset, length) -> new String(buf, offset, length, StandardCharsets.UTF_8));
+        final ByteBuffer body = ByteBuffer.allocate(8 + 16 + 4).order(ByteOrder.LITTLE_ENDIAN).putLong(0b101);
+        for (final int offset : offsets) {
+            body.putInt(offset);
+        }
+        body.put("abcd".getBytes(StandardCharsets.UTF_8));
+        return read(reader, List.of(node(3)), new long[] {8, 16, 4},
+                new LittleEndianDataInputStream(new ByteArrayInputStream(body.array())), null, 0, 0);
+    }
+
+    @Test
+    public void varBinaryReaderReadsRowsAroundANull() throws IOException {
+        try (final WritableObjectChunk<String, Values> chunk = readVarBinaryAroundANull(0, 2, 2, 4)) {
+            assertThat(chunk.size()).isEqualTo(3);
+            assertThat(chunk.get(0)).isEqualTo("ab");
+            assertThat(chunk.get(1)).isNull();
+            assertThat(chunk.get(2)).isEqualTo("cd");
+        }
+    }
+
+    @Test
+    public void varBinaryReaderRejectsRowsThatOverlapAcrossANull() {
+        // both non-null rows read the whole payload; the null row between them lets the offsets step back, so
+        // checking each row's own offsets would let every other row repeat the payload
+        assertRejectedReleasingChunks(() -> readVarBinaryAroundANull(0, 4, 0, 4))
+                .hasMessageContaining("row 2 starts at byte 0, before the previous non-null row ends at byte 4");
+    }
+
     @Test
     public void mapReaderRejectsOffsetsOutsideTheEntries() {
         final MapChunkReader<Object> reader =

@@ -15,6 +15,7 @@ import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import org.apache.arrow.flight.impl.Flight;
 import org.apache.arrow.vector.types.pojo.ArrowType;
+import org.apache.arrow.vector.types.pojo.DictionaryEncoding;
 import org.apache.arrow.vector.types.pojo.Field;
 import org.apache.arrow.vector.types.pojo.FieldType;
 import org.apache.arrow.vector.types.pojo.Schema;
@@ -25,7 +26,12 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.List;
+import java.util.Map;
 import java.util.PrimitiveIterator;
 import java.util.zip.DeflaterOutputStream;
 import java.util.zip.InflaterInputStream;
@@ -201,6 +207,91 @@ public class MalformedMessageTest {
             assertThat(msg.addColumnData[0].data.get(0).asIntChunk().get(0)).isEqualTo(7);
             assertThat(msg.addColumnData[0].data.get(0).asIntChunk().get(1)).isEqualTo(9);
         }
+    }
+
+    private static Schema decimalSchema(final int bitWidth, final int scale, final Class<?> type) {
+        final Map<String, String> metadata = type == null
+                ? Map.of()
+                : Map.of(BarrageUtil.ATTR_DH_PREFIX + BarrageUtil.ATTR_TYPE_TAG, type.getCanonicalName());
+        return new Schema(List.of(new Field("x",
+                new FieldType(true, new ArrowType.Decimal(10, scale, bitWidth), null, metadata), null)));
+    }
+
+    @Test
+    public void converterRejectsADecimalWidthArrowDoesNotSupport() {
+        // Arrow rejects these widths as it converts the schema; the rejection must reach the peer as INVALID_ARGUMENT
+        for (final int bitWidth : new int[] {0, -128, 40, 512}) {
+            assertInvalidArgument(() -> converterFor(decimalSchema(bitWidth, 2, null)), "Invalid Arrow schema");
+        }
+    }
+
+    @Test
+    public void converterRejectsADecimalScaleTooLargeToReadAsABigInteger() {
+        assertInvalidArgument(() -> converterFor(decimalSchema(128, 39, BigInteger.class)), "Decimal scale 39");
+        assertInvalidArgument(() -> converterFor(decimalSchema(256, -77, BigInteger.class)), "Decimal scale -77");
+        assertInvalidArgument(() -> converterFor(decimalSchema(128, Integer.MIN_VALUE, BigInteger.class)),
+                "Decimal scale " + Integer.MIN_VALUE);
+        // the widest scales a width allows are accepted
+        converterFor(decimalSchema(128, -38, BigInteger.class));
+        converterFor(decimalSchema(256, 76, BigInteger.class));
+    }
+
+    @Test
+    public void converterReadsADecimalOfAnyScaleAsABigDecimal() {
+        // a BigDecimal holds the unscaled value and the scale as they are, so no scale is too large
+        assertThat(decodeDecimal(1, -39, BigDecimal.class)).isEqualTo(new BigDecimal("1E+39"));
+        assertThat(decodeDecimal(7, Integer.MAX_VALUE, BigDecimal.class))
+                .isEqualTo(BigDecimal.valueOf(7, Integer.MAX_VALUE));
+        assertThat(decodeDecimal(7, Integer.MIN_VALUE, BigDecimal.class))
+                .isEqualTo(BigDecimal.valueOf(7, Integer.MIN_VALUE));
+    }
+
+    /** Decodes one 128-bit decimal of {@code unscaled} at {@code scale}, read as {@code type}. */
+    private static Object decodeDecimal(final long unscaled, final int scale, final Class<?> type) {
+        final ArrowToTableConverter converter = converterFor(decimalSchema(128, scale, type));
+        final ByteBuffer body = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
+                .putLong(unscaled).putLong(unscaled < 0 ? -1 : 0);
+        final BarrageProtoUtil.MessageInfo mi = ArrowToTableConverter.parseArrowIpcMessage(WireMessages.ipc(
+                WireMessages.recordBatchMetadata(1, new long[][] {node(1, 0)},
+                        new long[][] {buffer(0, 0), buffer(0, 16)}, 16),
+                body.array()));
+        try (final BarrageMessage msg = converter.createBarrageMessage(mi, 1)) {
+            return msg.addColumnData[0].data.get(0).asObjectChunk().get(0);
+        }
+    }
+
+    @Test
+    public void converterScalesDecimalsReadAsBigIntegers() {
+        assertThat(decodeDecimal(1234, 2, BigInteger.class)).isEqualTo(BigInteger.valueOf(12));
+        assertThat(decodeDecimal(-1234, 2, BigInteger.class)).isEqualTo(BigInteger.valueOf(-12));
+        // a negative scale multiplies the unscaled value
+        assertThat(decodeDecimal(12, -2, BigInteger.class)).isEqualTo(BigInteger.valueOf(1200));
+        assertThat(decodeDecimal(12, 0, BigInteger.class)).isEqualTo(BigInteger.valueOf(12));
+        assertThat(decodeDecimal(1234, 2, BigDecimal.class)).isEqualTo(new BigDecimal("12.34"));
+    }
+
+    @Test
+    public void converterRejectsAFixedSizeBinaryWidthThatIsNotPositive() {
+        assertInvalidArgument(() -> converterFor(new Schema(List.of(Field.nullable("x",
+                new ArrowType.FixedSizeBinary(-4))))), "byte width of -4");
+        // every value of a zero-width column is the same empty array, which no bytes bound
+        assertInvalidArgument(() -> converterFor(new Schema(List.of(Field.nullable("x",
+                new ArrowType.FixedSizeBinary(0))))), "byte width of 0");
+    }
+
+    @Test
+    public void converterRejectsAnEmptyFixedSizeList() {
+        assertInvalidArgument(() -> converterFor(new Schema(List.of(new Field("x",
+                FieldType.nullable(new ArrowType.FixedSizeList(0)),
+                List.of(Field.nullable("item", new ArrowType.Int(32, true))))))), "list size of 0");
+    }
+
+    @Test
+    public void converterRejectsADictionaryOfNullValues() {
+        assertInvalidArgument(() -> converterFor(new Schema(List.of(new Field("x",
+                new FieldType(true, ArrowType.Null.INSTANCE,
+                        new DictionaryEncoding(1, false, new ArrowType.Int(32, true))),
+                null)))), "has Null values");
     }
 
     @Test
