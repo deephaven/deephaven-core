@@ -151,12 +151,12 @@ class RowGroupInfo(JObjectWrapper):
 
         Args:
             groups (list[str]): Grouping column name(s)
-            max_rows: (int | None) The maximum number of rows in each RowGroup
+            max_rows (int | None): The maximum number of rows in each RowGroup
 
         Returns:
             RowGroupInfo: The RowGroupInfo object
         """
-        if max_rows:
+        if max_rows is not None:
             return cls(_JRowGroupInfo.byGroups(max_rows, _j_string_array(groups)))
         else:
             return cls(_JRowGroupInfo.byGroups(_j_string_array(groups)))
@@ -170,7 +170,6 @@ def _build_parquet_instructions(
     is_legacy_parquet: bool = False,
     target_page_size: int | None = None,
     is_refreshing: bool = False,
-    for_read: bool = True,
     force_build: bool = False,
     generate_metadata_files: bool | None = None,
     base_name: str | None = None,
@@ -204,20 +203,19 @@ def _build_parquet_instructions(
     builder = _JParquetInstructions.builder()
     if col_instructions is not None:
         for ci in col_instructions:
-            if for_read and not ci.parquet_column_name:
-                raise ValueError("must specify the parquet column name for read.")
-            if not for_read and not ci.column_name:
-                raise ValueError("must specify the table column name for write.")
+            if not ci.column_name or not ci.parquet_column_name:
+                raise ValueError(
+                    "ColumnInstruction requires both column_name and parquet_column_name."
+                )
 
             builder.addColumnNameMapping(ci.parquet_column_name, ci.column_name)
-            if ci.column_name:
-                if ci.codec_name:
-                    builder.addColumnCodec(ci.column_name, ci.codec_name, ci.codec_args)
-                builder.useDictionary(ci.column_name, ci.use_dictionary)
-                if ci.unsigned_long_target is not None:
-                    builder.setUnsignedLongTarget(
-                        ci.column_name, ci.unsigned_long_target.value
-                    )
+            if ci.codec_name:
+                builder.addColumnCodec(ci.column_name, ci.codec_name, ci.codec_args)
+            builder.useDictionary(ci.column_name, ci.use_dictionary)
+            if ci.unsigned_long_target is not None:
+                builder.setUnsignedLongTarget(
+                    ci.column_name, ci.unsigned_long_target.value
+                )
 
     if compression_codec_name:
         builder.setCompressionCodecName(compression_codec_name)
@@ -249,7 +247,7 @@ def _build_parquet_instructions(
     if table_definition is not None:
         builder.setTableDefinition(TableDefinition(table_definition).j_table_definition)
 
-    if index_columns:
+    if index_columns is not None:
         builder.addAllIndexColumns(_j_list_of_list_of_string(index_columns))
 
     if row_group_info:
@@ -313,7 +311,6 @@ def read(
             col_instructions=col_instructions,
             is_legacy_parquet=is_legacy_parquet,
             is_refreshing=is_refreshing,
-            for_read=True,
             force_build=True,
             special_instructions=special_instructions,
             file_layout=file_layout,
@@ -408,7 +405,6 @@ def write(
             max_dictionary_keys=max_dictionary_keys,
             max_dictionary_size=max_dictionary_size,
             target_page_size=target_page_size,
-            for_read=False,
             generate_metadata_files=generate_metadata_files,
             table_definition=table_definition,
             index_columns=index_columns,
@@ -503,7 +499,6 @@ def write_partitioned(
             max_dictionary_keys=max_dictionary_keys,
             max_dictionary_size=max_dictionary_size,
             target_page_size=target_page_size,
-            for_read=False,
             generate_metadata_files=generate_metadata_files,
             base_name=base_name,
             table_definition=table_definition,
@@ -581,7 +576,6 @@ def batch_write(
             max_dictionary_keys=max_dictionary_keys,
             max_dictionary_size=max_dictionary_size,
             target_page_size=target_page_size,
-            for_read=False,
             generate_metadata_files=generate_metadata_files,
             table_definition=table_definition,
             index_columns=index_columns,

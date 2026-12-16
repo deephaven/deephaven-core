@@ -26,6 +26,7 @@ from deephaven.column import (
 )
 from deephaven.constants import NULL_LONG
 from deephaven.experimental import s3
+from deephaven.experimental.data_index import data_index
 from deephaven.pandas import to_pandas, to_table
 from deephaven.parquet import (
     ColumnInstruction,
@@ -950,6 +951,43 @@ class ParquetTestCase(BaseTestCase):
         self.assert_table_equals(second_table, from_disk_second_table)
         self.verify_index_files(".dh_metadata/indexes/x", expected_num_index_files=2)
         self.verify_index_files(".dh_metadata/indexes/y,z", expected_num_index_files=2)
+
+    def test_write_with_empty_index_columns(self):
+        table = empty_table(20).update(["Key = i % 4", "V = i"])
+        data_index(table, ["Key"])
+
+        default_dir = os.path.join(self.temp_dir.name, "default")
+        write(table, os.path.join(default_dir, "t.parquet"))
+        self.verify_index_files(os.path.join(default_dir, ".dh_metadata/indexes/Key"))
+
+        empty_dir = os.path.join(self.temp_dir.name, "empty")
+        write(table, os.path.join(empty_dir, "t.parquet"), index_columns=[])
+        self.assertEqual(os.listdir(empty_dir), ["t.parquet"])
+
+    def test_column_instruction_requires_both_names(self):
+        table = empty_table(5).update(["x = i"])
+        path = os.path.join(self.temp_dir.name, "t.parquet")
+        write(table, path)
+
+        for ci in (
+            ColumnInstruction(column_name="x"),
+            ColumnInstruction(parquet_column_name="x"),
+            ColumnInstruction(),
+        ):
+            for op in (
+                lambda: write(table, path, col_instructions=[ci]),
+                lambda: read(path, col_instructions=[ci]),
+            ):
+                with self.subTest(ci=ci), self.assertRaises(DHError) as cm:
+                    op()
+                self.assertIn(
+                    "requires both column_name and parquet_column_name",
+                    str(cm.exception),
+                )
+
+    def test_row_group_info_by_groups_rejects_zero_max_rows(self):
+        with self.assertRaises(Exception):
+            RowGroupInfo.by_groups(["x"], max_rows=0)
 
     def test_write_with_definition(self):
         table = empty_table(3).update(
