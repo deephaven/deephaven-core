@@ -648,7 +648,7 @@ public class BarrageUtil {
         final boolean encodingsFromAttribute = table.hasAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE);
         final Schema baseSchema = encodingsFromAttribute
                 ? attributeBaseSchema(table.getAttributes(), table.getDefinition())
-                : BarrageSchemaBuilder.from(table, REE_AUTO_DETECT_ENABLED || DICT_AUTO_DETECT_ENABLED).build();
+                : BarrageSchemaBuilder.from(table, true).build();
         final Schema schema =
                 makeExportSchema(options, table.getDefinition(), table.getAttributes(), table.isFlat(), baseSchema);
         logSchemaForTable(table, baseSchema, encodingsFromAttribute, schema);
@@ -905,7 +905,9 @@ public class BarrageUtil {
         }
         throw new IllegalStateException(Table.BARRAGE_SCHEMA_ATTRIBUTE
                 + " must name each field after a different table column; " + mismatch + ". Table columns: "
-                + columnNames + ". Build the attribute with BarrageSchemaBuilder.from(table) to keep the two in step,"
+                + columnNames
+                + ". Build the attribute with BarrageSchemaBuilder.from(table.getDefinition()) to keep the two in"
+                + " step,"
                 + " and run BarrageUtil.schemaCheckCompatibility(schema, table) to list every problem.");
     }
 
@@ -1855,8 +1857,13 @@ public class BarrageUtil {
     }
 
     /**
-     * Samples {@code sampleSize} rows from {@code rowSet} and returns the ratio of estimated run count to rows sampled.
-     * A ratio near 0 means the column is highly repetitive; 1.0 means every consecutive pair differs.
+     * Returns the encodings the server's auto-detection picks for {@code table}'s columns. Each detection runs only
+     * when the detection's configuration property enables the detection ({@code BarrageUtil.ree.autoDetectEnabled},
+     * {@code BarrageUtil.dictionary.autoDetectEnabled}, and the related sampling properties), so with every detection
+     * disabled the result is empty and no table data is read.
+     *
+     * @param table the table to detect encodings for
+     * @return the detected encoding of each column that gets one
      */
     static Map<String, ColumnEncoding> inferEncodings(@NotNull final Table table) {
         final Map<String, ColumnEncoding> encodings = new HashMap<>();

@@ -163,10 +163,14 @@ class BarrageSchemaBuilder(JObjectWrapper):
 
     The starting point decides the builder's columns:
 
-    * a Table or a TableDefinition: one column per table column, each with the wire type a default export uses for the
-      column's type, and no encoding. With a Table and ``auto_detect_encoding=True``, each column also starts with the
-      encoding the server's auto-detection picks for the table when the builder is created; the detection reads the
-      table's data once, and the result is fixed in the built schema.
+    * a Table: what the table exports. A table with a ``BARRAGE_SCHEMA_ATTRIBUTE`` starts from the attribute, imported
+      as a schema source is, so a change keeps the rest of the attribute, and ``auto_detect_encoding`` is ignored. A
+      table without the attribute starts as its TableDefinition does; with ``auto_detect_encoding=True``, each column
+      also starts with the encoding the server's auto-detection picks for the table when the builder is created; the
+      detection reads the table's data once, and the result is fixed in the built schema.
+    * a TableDefinition: one column per table column, each with the wire type a default export uses for the column's
+      type, and no encoding. Pass ``table.definition`` to start over from a table's columns and ignore the table's
+      ``BARRAGE_SCHEMA_ATTRIBUTE``.
     * a pyarrow Schema, or a Java Arrow Schema such as ``table.j_table.getAttribute(BARRAGE_SCHEMA_ATTRIBUTE)``: the
       schema's columns, wire types, and encodings. A run-end or dictionary encoded field becomes a column with the
       values type and that encoding, so the built schema sends the column encoded the same way.
@@ -189,8 +193,8 @@ class BarrageSchemaBuilder(JObjectWrapper):
         Args:
             source (Table | TableDefinition | pa.Schema | jpy.JType | None): the starting point; see the class
                 documentation
-            auto_detect_encoding (bool): with a Table, whether each column starts with the encoding the server's
-                auto-detection picks; default False
+            auto_detect_encoding (bool): with a Table that has no ``BARRAGE_SCHEMA_ATTRIBUTE``, whether each column
+                starts with the encoding the server's auto-detection picks; default False
 
         Raises:
             TypeError: if auto_detect_encoding is True without a Table, or source is not a supported type

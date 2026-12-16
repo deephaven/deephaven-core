@@ -122,6 +122,30 @@ class BarrageSchemaTestCase(BaseTestCase):
             builder.remove_column("Sym")
         self.assertIn("No column Sym", str(cm.exception))
 
+    def test_table_with_attribute_starts_from_attribute(self):
+        attribute = (
+            BarrageSchemaBuilder(self.source)
+            .remove_column("Block")
+            .put_encoding("Sym", ColumnEncoding(dictionary=DictWidth.INT16))
+            .build()
+        )
+        annotated = self.source.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: attribute})
+        builder = BarrageSchemaBuilder(annotated)
+        self.assertEqual(["Sym", "Value"], builder.column_names)
+        self.assertEqual(
+            ColumnEncoding(dictionary=DictWidth.INT16),
+            column_encoding(builder.build(), "Sym"),
+        )
+        # the attribute's encodings win over auto-detection
+        self.assertEqual(
+            ["Sym", "Value"],
+            BarrageSchemaBuilder(annotated, auto_detect_encoding=True).column_names,
+        )
+        # the definition starts over from the table's columns
+        fresh = BarrageSchemaBuilder(annotated.definition)
+        self.assertEqual(["Sym", "Block", "Value"], fresh.column_names)
+        self.assertIsNone(column_encoding(fresh.build(), "Sym"))
+
     def test_export_follows_schema_order(self):
         schema = (
             BarrageSchemaBuilder()

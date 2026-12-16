@@ -203,6 +203,39 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
         assertThat(encodings(built)).isEqualTo(Map.of("Val", ColumnEncoding.RUN_END_ENCODED_INT64));
     }
 
+    /**
+     * {@code from(table)} on a table with a {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} starts from the attribute, so a
+     * change keeps the rest of the attribute, and auto-detection does not override the attribute's encodings.
+     * {@code from(table.getDefinition())} starts over from the table's columns.
+     */
+    @Test
+    public void testFromTableStartsFromTheSchemaAttribute() {
+        final Table table = emptyTable(5_000).update("Rep = (int) (ii / 500)", "Val = ii", "S = `s` + (ii % 3)");
+        final Schema attribute = BarrageSchemaBuilder.from(table)
+                .removeColumn("Rep")
+                .putColumn("Val", MILLIS)
+                .putEncoding("S", ColumnEncoding.DICTIONARY_ENCODED_INT16)
+                .build();
+        final Table annotated = table.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, attribute));
+
+        assertThat(BarrageSchemaBuilder.from(annotated).build()).isEqualTo(attribute);
+        assertThat(BarrageSchemaBuilder.from(annotated, true).build()).isEqualTo(attribute);
+        assertThat(BarrageSchemaBuilder.from(annotated).getColumnNames()).containsExactly("Val", "S");
+
+        // the definition form, or a table without the attribute, starts over from the table's columns
+        assertThat(BarrageSchemaBuilder.from(annotated.getDefinition()).getColumnNames())
+                .containsExactly("Rep", "Val", "S");
+        assertThat(encodings(BarrageSchemaBuilder.from(annotated.getDefinition()).build())).isEmpty();
+        assertThat(BarrageSchemaBuilder
+                .from(annotated.withoutAttributes(List.of(Table.BARRAGE_SCHEMA_ATTRIBUTE)), true).build())
+                .isEqualTo(BarrageSchemaBuilder.from(table, true).build());
+
+        final Table notASchema = table.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, "not a schema"));
+        assertThatThrownBy(() -> BarrageSchemaBuilder.from(notASchema))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("must hold an Arrow Schema, not java.lang.String");
+    }
+
     @Test
     public void testFromSchemaRoundTripsWireTypesAndEncodings() {
         final Schema original = BarrageSchemaBuilder.empty()
@@ -226,6 +259,28 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
                 dictionaryField("B", 3)));
         final Schema rebuilt = BarrageSchemaBuilder.from(schema).build();
         assertThat(rebuilt.getFields()).extracting(field -> field.getDictionary().getId()).containsExactly(0L, 1L);
+    }
+
+    /**
+     * The server writes a dictionary's values in the order the values first appear, so the built schema sends every
+     * dictionary unordered, at the top level and nested, even when the imported schema says the dictionary is ordered.
+     */
+    @Test
+    public void testDictionariesAreSentUnordered() {
+        final ArrowType.Int index = new ArrowType.Int(32, true);
+        final Field top = new Field("T",
+                new FieldType(true, ArrowType.Utf8.INSTANCE, new DictionaryEncoding(4, true, index)), List.of());
+        final Field element = new Field("item",
+                new FieldType(true, ArrowType.Utf8.INSTANCE, new DictionaryEncoding(5, true, index)), List.of());
+        final Field list = new Field("L", FieldType.nullable(ArrowType.List.INSTANCE), List.of(element));
+
+        final Schema fromSchema = BarrageSchemaBuilder.from(new Schema(List.of(top, list))).build();
+        assertThat(fromSchema.findField("T").getDictionary().isOrdered()).isFalse();
+        assertThat(fromSchema.findField("L").getChildren().get(0).getDictionary().isOrdered()).isFalse();
+
+        final Schema putField = BarrageSchemaBuilder.empty().putField(top).putField(list).build();
+        assertThat(putField.findField("T").getDictionary().isOrdered()).isFalse();
+        assertThat(putField.findField("L").getChildren().get(0).getDictionary().isOrdered()).isFalse();
     }
 
     @Test

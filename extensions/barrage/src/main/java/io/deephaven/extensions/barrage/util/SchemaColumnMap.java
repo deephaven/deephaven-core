@@ -3,6 +3,7 @@
 //
 package io.deephaven.extensions.barrage.util;
 
+import io.deephaven.base.verify.Assert;
 import io.deephaven.chunk.Chunk;
 import io.deephaven.chunk.attributes.Values;
 import io.deephaven.chunk.util.pools.PoolableChunk;
@@ -10,6 +11,7 @@ import io.deephaven.engine.table.ColumnDefinition;
 import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableDefinition;
+import io.deephaven.engine.table.impl.NoSuchColumnException;
 import io.deephaven.engine.table.impl.util.BarrageMessage;
 import org.apache.arrow.vector.types.pojo.Field;
 import org.apache.arrow.vector.types.pojo.Schema;
@@ -59,7 +61,7 @@ public final class SchemaColumnMap {
      * @param definition the exported table's definition
      * @param schema the schema the export sends
      * @return the map
-     * @throws IllegalStateException if a field of {@code schema} names no column of {@code definition}
+     * @throws NoSuchColumnException if a field of {@code schema} names no column of {@code definition}
      */
     public static SchemaColumnMap of(@NotNull final TableDefinition definition, @NotNull final Schema schema) {
         final List<String> columnNames = definition.getColumnNames();
@@ -73,8 +75,7 @@ public final class SchemaColumnMap {
             final String name = fields.get(sp).getName();
             final Integer tablePosition = tablePositionByName.get(name);
             if (tablePosition == null) {
-                throw new IllegalStateException("The schema field " + name + " names no table column; columns are "
-                        + columnNames);
+                throw new NoSuchColumnException(columnNames, name);
             }
             tablePositions[sp] = tablePosition;
         }
@@ -185,16 +186,21 @@ public final class SchemaColumnMap {
 
     /**
      * Rearranges the column data of {@code message}, a snapshot of the table, from table order to schema order, and
-     * releases the data of the columns the schema leaves out. The snapshot should hold only sent columns, as one taken
-     * with {@link #toTableColumns(BitSet)} does.
+     * releases the data of the columns the schema leaves out. The snapshot must hold one column data entry per table
+     * column, as {@code ConstructSnapshot} builds a snapshot, and should hold data only for sent columns, as a snapshot
+     * taken with {@link #toTableColumns(BitSet)} does.
      *
      * @param message a snapshot of the table, whose column data is in table order
+     * @throws io.deephaven.base.verify.AssertionFailure if the message's column data does not hold one entry per table
+     *         column
      */
     public void toSchemaOrder(@NotNull final BarrageMessage message) {
         if (identity) {
             return;
         }
-        if (message.addColumnData != null && message.addColumnData.length == schemaPositions.length) {
+        if (message.addColumnData != null) {
+            Assert.eq(message.addColumnData.length, "message.addColumnData.length",
+                    schemaPositions.length, "number of table columns");
             final BarrageMessage.AddColumnData[] adds = new BarrageMessage.AddColumnData[tablePositions.length];
             for (int sp = 0; sp < adds.length; ++sp) {
                 adds[sp] = message.addColumnData[tablePositions[sp]];
@@ -206,7 +212,9 @@ public final class SchemaColumnMap {
             }
             message.addColumnData = adds;
         }
-        if (message.modColumnData != null && message.modColumnData.length == schemaPositions.length) {
+        if (message.modColumnData != null) {
+            Assert.eq(message.modColumnData.length, "message.modColumnData.length",
+                    schemaPositions.length, "number of table columns");
             final BarrageMessage.ModColumnData[] mods = new BarrageMessage.ModColumnData[tablePositions.length];
             for (int sp = 0; sp < mods.length; ++sp) {
                 mods[sp] = message.modColumnData[tablePositions[sp]];

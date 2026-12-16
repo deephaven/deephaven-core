@@ -5,6 +5,7 @@ package io.deephaven.extensions.barrage.util;
 
 import com.google.flatbuffers.FlatBufferBuilder;
 import io.deephaven.base.FileUtils;
+import io.deephaven.base.verify.AssertionFailure;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.table.ColumnDefinition;
@@ -12,7 +13,9 @@ import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableDefinition;
 import io.deephaven.engine.rowset.WritableRowSet;
+import io.deephaven.engine.table.impl.NoSuchColumnException;
 import io.deephaven.engine.table.impl.QueryTable;
+import io.deephaven.engine.table.impl.util.BarrageMessage;
 import io.deephaven.engine.table.impl.sources.NullValueColumnSource;
 import io.deephaven.engine.table.impl.sources.regioned.SymbolTableSource;
 import io.deephaven.engine.testutil.ControlledUpdateGraph;
@@ -895,6 +898,44 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
         assertAttributeRejected(base, new Schema(List.of(a, b, b, c)), "fields named more than once [B]");
     }
 
+    @Test
+    public void testSchemaColumnMapRejectsAFieldWithNoColumn() {
+        final Table base = newTable(intCol("A", 1), stringCol("B", "x"));
+        final Schema schema = new Schema(List.of(BarrageUtil.schemaFromTable(base).findField("A"),
+                new Field("D", FieldType.nullable(new ArrowType.Int(32, true)), null)));
+        final NoSuchColumnException error = org.junit.Assert.assertThrows(NoSuchColumnException.class,
+                () -> SchemaColumnMap.of(base.getDefinition(), schema));
+        assertThat(error.getMessage()).contains("[D]").contains("A, B");
+    }
+
+    /**
+     * A snapshot whose column data does not hold one entry per table column cannot be put in schema order, so
+     * {@link SchemaColumnMap#toSchemaOrder} fails instead of sending the data under the wrong fields.
+     */
+    @Test
+    public void testSchemaOrderRejectsColumnDataOfTheWrongLength() {
+        final Table base = newTable(intCol("A", 1), stringCol("B", "x"), doubleCol("C", 1.0));
+        final List<Field> fields = BarrageUtil.schemaFromTable(base).getFields();
+        final SchemaColumnMap columnMap = SchemaColumnMap.of(base.getDefinition(),
+                new Schema(List.of(fields.get(2), fields.get(0))));
+
+        final BarrageMessage adds = new BarrageMessage();
+        adds.addColumnData = new BarrageMessage.AddColumnData[2];
+        org.junit.Assert.assertThrows(AssertionFailure.class, () -> columnMap.toSchemaOrder(adds));
+
+        final BarrageMessage mods = new BarrageMessage();
+        mods.addColumnData = new BarrageMessage.AddColumnData[3];
+        mods.modColumnData = new BarrageMessage.ModColumnData[2];
+        org.junit.Assert.assertThrows(AssertionFailure.class, () -> columnMap.toSchemaOrder(mods));
+
+        final BarrageMessage snapshot = new BarrageMessage();
+        snapshot.addColumnData = new BarrageMessage.AddColumnData[3];
+        snapshot.modColumnData = new BarrageMessage.ModColumnData[3];
+        columnMap.toSchemaOrder(snapshot);
+        assertThat(snapshot.addColumnData).hasSize(2);
+        assertThat(snapshot.modColumnData).hasSize(2);
+    }
+
     /**
      * An array of a type the server sends through {@code toString()}, such as {@code Object[]}, travels as a list of
      * strings. The export tags the column's component type as {@code String}, with or without a
@@ -1017,7 +1058,7 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
         assertThat(error.getMessage())
                 .contains(messages)
                 .contains("Table columns: [A, B, C]")
-                .contains("BarrageSchemaBuilder.from(table)")
+                .contains("BarrageSchemaBuilder.from(table.getDefinition())")
                 .contains("BarrageUtil.schemaCheckCompatibility(schema, table)");
     }
 

@@ -57,10 +57,14 @@ import java.util.stream.Collectors;
  *
  * <h2>Starting points</h2>
  * <ul>
- * <li>{@link #from(Table)} and {@link #from(TableDefinition)}: one column per table column, each with the wire type a
- * default export uses for the column's Java type, and no encoding.</li>
- * <li>{@link #from(Table, boolean)} with {@code true}: as {@link #from(Table)}, plus the encodings the server's
- * auto-detection picks for the table when the builder is created.</li>
+ * <li>{@link #from(Table)}: the table's {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} when the table has one, imported as
+ * {@link #from(Schema)} imports a schema, so a change to an annotated table keeps the rest of the attribute; otherwise
+ * one column per table column, as {@link #from(TableDefinition)}.</li>
+ * <li>{@link #from(TableDefinition)}: one column per table column, each with the wire type a default export uses for
+ * the column's Java type, and no encoding. Pass {@code table.getDefinition()} to start over from the table's columns
+ * and ignore an attribute the table already has.</li>
+ * <li>{@link #from(Table, boolean)} with {@code true}: as {@link #from(Table)}, plus, for a table without an attribute,
+ * the encodings the server's auto-detection picks for the table when the builder is created.</li>
  * <li>{@link #from(Schema)}: the columns, wire types, and encodings of an existing schema, such as the attribute of an
  * uploaded table.</li>
  * <li>{@link #empty()}: no columns.</li>
@@ -87,10 +91,15 @@ import java.util.stream.Collectors;
  * <h2>Metadata</h2> {@link #build()} adds only the metadata that changes what the server writes: {@code deephaven:type}
  * on a union branch, map key, or map value whose Java class differs from the Arrow type's default. The export adds the
  * remaining {@code deephaven:} metadata (descriptions, sortability, the column's Java type) from the table. A field
- * passed to {@link #putField(Field)} keeps the metadata the caller gave the field, but the export replaces a
- * {@code deephaven:} key it generates, such as {@code deephaven:description}, with the value from the table; set those
- * through the table's attributes instead. {@code deephaven:type}, {@code deephaven:componentType}, and keys outside the
- * {@code deephaven:} prefix reach the client as given.
+ * passed to {@link #putField(Field)} keeps the metadata the caller gave the field, but the export removes every
+ * {@code deephaven:} key the export generates (such as {@code deephaven:description} or {@code deephaven:isSortable})
+ * from the attribute's fields and then adds the values the table supplies; a key the table supplies no value for is not
+ * sent. Set those keys through the table's attributes instead. {@code deephaven:type}, {@code deephaven:componentType},
+ * and keys outside the {@code deephaven:} prefix reach the client as given.
+ * <p>
+ * Every dictionary is sent unordered ({@code ordered=false}), at the top level and nested, whatever the field passed to
+ * {@link #putField(Field)} or the schema passed to {@link #from(Schema)} says: the server writes a dictionary's values
+ * in the order the values first appear in the data, so the dictionary's order carries no meaning.
  */
 public final class BarrageSchemaBuilder {
 
@@ -118,21 +127,34 @@ public final class BarrageSchemaBuilder {
     // region starting points
 
     /**
-     * Starts from {@code table}'s columns, each with the wire type a default export uses for the column's Java type,
-     * and no encoding. Same as {@link #from(TableDefinition) from(table.getDefinition())}.
+     * Starts from what {@code table} exports today, without auto-detection: the table's
+     * {@link Table#BARRAGE_SCHEMA_ATTRIBUTE}, imported as {@link #from(Schema)} imports a schema, when the table has
+     * one; otherwise {@code table}'s columns, each with the wire type a default export uses for the column's Java type,
+     * and no encoding, as {@link #from(TableDefinition) from(table.getDefinition())} gives. To start over from the
+     * table's columns and ignore the attribute, call {@code from(table.getDefinition())}.
      *
      * @param table the table
      * @return the builder
+     * @throws IllegalArgumentException if the table's {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} is not a {@link Schema},
+     *         or is a schema {@link #from(Schema)} rejects
      */
     public static BarrageSchemaBuilder from(@NotNull final Table table) {
         return from(table, false);
     }
 
     /**
-     * Starts from {@code table}'s columns, each with the wire type a default export uses for the column's Java type.
-     * With {@code autoDetectEncoding}, each column also starts with the encoding the server's auto-detection picks for
-     * the table, under the same configuration ({@code BarrageUtil.ree.autoDetectEnabled},
-     * {@code BarrageUtil.dictionary.autoDetectEnabled}, and the related sampling properties).
+     * Starts from what {@code table} exports. A table with a {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} starts from the
+     * attribute, imported as {@link #from(Schema)} imports a schema, and {@code autoDetectEncoding} is ignored: the
+     * export follows an attached attribute exactly, with auto-detection off, so the attribute's encodings are the ones
+     * the table exports. To start over from the table's columns instead, call {@link #from(TableDefinition)
+     * from(table.getDefinition())}, or, to also redo the detection,
+     * {@code from(table.withoutAttributes(List.of(Table.BARRAGE_SCHEMA_ATTRIBUTE)), true)}.
+     * <p>
+     * A table without the attribute starts from the table's columns, each with the wire type a default export uses for
+     * the column's Java type. With {@code autoDetectEncoding}, each column also starts with the encoding the server's
+     * auto-detection picks for the table, under the same configuration ({@code BarrageUtil.ree.autoDetectEnabled},
+     * {@code BarrageUtil.dictionary.autoDetectEnabled}, and the related sampling properties), so a builder started with
+     * {@code true} and built unchanged sends what an export of the table without the attribute sends.
      * <p>
      * The detection reads the table's data once, when the builder is created, and the result is fixed in the built
      * schema. A table exported without the attribute is detected again at each export instead. A table with too few
@@ -141,11 +163,22 @@ public final class BarrageSchemaBuilder {
      * override a detected encoding.
      *
      * @param table the table
-     * @param autoDetectEncoding whether to start each column with the auto-detected encoding
+     * @param autoDetectEncoding whether to start each column of a table without the attribute with the auto-detected
+     *        encoding
      * @return the builder
+     * @throws IllegalArgumentException if the table's {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} is not a {@link Schema},
+     *         or is a schema {@link #from(Schema)} rejects
      */
     public static BarrageSchemaBuilder from(@NotNull final Table table, final boolean autoDetectEncoding) {
         Objects.requireNonNull(table, "table");
+        final Object attribute = table.getAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE);
+        if (attribute != null) {
+            if (!(attribute instanceof Schema)) {
+                throw new IllegalArgumentException(Table.BARRAGE_SCHEMA_ATTRIBUTE + " must hold an Arrow Schema, not "
+                        + attribute.getClass().getName());
+            }
+            return from((Schema) attribute);
+        }
         final BarrageSchemaBuilder builder = from(table.getDefinition());
         if (autoDetectEncoding) {
             BarrageUtil.inferEncodings(table).forEach((name, encoding) -> {
@@ -186,12 +219,13 @@ public final class BarrageSchemaBuilder {
      * {@link #putEncoding(String, ColumnEncoding)} and {@link #clearEncoding(String)} change an imported encoding, and
      * {@link #putColumn(String, WireType)} removes the encoding along with the old wire type.
      * <p>
-     * Dictionary ids in {@code schema} are not kept: {@link #build()} numbers every dictionary from 0. The schema's own
-     * metadata is not kept either, since the export builds schema metadata from the table's attributes. Field metadata
-     * is kept, except the {@code deephaven:} keys a server generates at export (descriptions, sortability, and so on),
-     * which a schema received from a server carries and which describe the table the schema came from. The export
-     * imports an attached attribute the same way, so those keys always come from the exported table.
-     * {@code deephaven:type} and {@code deephaven:componentType} are kept.
+     * Dictionary ids and {@code ordered} flags in {@code schema} are not kept: {@link #build()} numbers every
+     * dictionary from 0 and sends every dictionary unordered. The schema's own metadata is not kept either, since the
+     * export builds schema metadata from the table's attributes. Field metadata is kept, except the {@code deephaven:}
+     * keys a server generates at export (descriptions, sortability, and so on), which a schema received from a server
+     * carries and which describe the table the schema came from. The export imports an attached attribute the same way,
+     * so those keys always come from the exported table. {@code deephaven:type} and {@code deephaven:componentType} are
+     * kept.
      *
      * @param schema the schema
      * @return the builder
@@ -540,7 +574,8 @@ public final class BarrageSchemaBuilder {
                 }
                 renumbered = new Field(renumbered.getName(),
                         new FieldType(renumbered.isNullable(), renumbered.getType(),
-                                new DictionaryEncoding(nextDictId.getAndIncrement(), dictionary.isOrdered(),
+                                // the server writes values in first-seen order, so no dictionary is ordered
+                                new DictionaryEncoding(nextDictId.getAndIncrement(), false,
                                         dictionary.getIndexType()),
                                 renumbered.getMetadata()),
                         renumbered.getChildren());
