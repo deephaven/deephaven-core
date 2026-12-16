@@ -27,7 +27,7 @@ Formula validation happens when any Deephaven client API sends a gRPC request to
 - Add or format columns in [rollup tables](../how-to-guides/rollup-table.md).
 - Specify grouping columns in [`headBy`](../reference/table-operations/group-and-aggregate/headBy.md) or [`tailBy`](../reference/table-operations/group-and-aggregate/tailBy.md). The server validates these strings, but both methods accept only existing column names, not calculated grouping expressions.
 
-Validation does **not** apply to code you run in the console or script editor. To prevent that code from running, disable the [console service](../how-to-guides/configuration/console-service.md#configuration).
+Validation does **not** apply to Groovy code that runs on the server. That includes code you run in the console or script editor and [Application Mode](../how-to-guides/application-mode.md) scripts. To prevent clients from running code in the console, disable the [console service](../how-to-guides/configuration/console-service.md#configuration).
 
 ## How validation works
 
@@ -210,7 +210,11 @@ For example:
 
 Two symbols match more than one name or type, in more places than the examples above show:
 
-- `*`: A wildcard within a name. In a method name, or in one segment of a class or parameter type name, it matches any run of characters but never crosses a `.`: `to*Case` matches `toUpperCase` and `toLowerCase`, and `java.lang.*` matches every class in `java.lang`, but not arrays of them, which `java.lang.*[]` matches. In a class name, a segment also matches the binary name of a nested class, so `java.util.*` also matches `java.util.Map$Entry`. A parameter of only `*` matches any one parameter type, including primitive and array types, while a parameter of `*..*` matches any one type that is not an array (write `*..*[]` for a one-dimensional array), and a method name of only `*` matches constructors as well as methods.
+- `*`: A wildcard. What it matches depends on where you use it:
+  - In a method name, it matches any run of characters: `to*Case` matches `toUpperCase` and `toLowerCase`. A method name of only `*` matches constructors as well as methods.
+  - In a class or parameter type name, it matches any run of characters except a `.`. For example, `java.util.*` matches every class in `java.util`, including nested classes such as `java.util.Map.Entry`. To match every class, use `*..*`. A class name of only `*` is rejected.
+  - As a whole parameter, `*` matches any one parameter type, including primitive and array types, while `*..*` matches any one type that is not an array.
+  - Within a parameter type name, it does not match arrays. Add `[]` for each array dimension: `java.lang.*[]` matches a one-dimensional array of any class in `java.lang`, and `*..*[]` matches any one-dimensional array.
 - `..`: In a parameter list, match any number of parameters of any type; a parameter list may contain at most one `..`. In a class name, match any number of package or enclosing class names — `java.util..*` matches every class in `java.util` and its sub-packages, and `java.util..Entry` matches `java.util.Map.Entry`, while `java.util.*` does not include sub-packages.
 
 ### Inherited methods
@@ -235,10 +239,10 @@ ColumnExpressionValidator.allowedMethods.primitives=java.lang.Character *(..);ja
 # Methods and constructors declared by String (safe because strings are immutable)
 ColumnExpressionValidator.allowedMethods.basic=java.lang.String *(..)
 
-# Methods and constructors declared by the number and math classes, and overrides of those methods in subclasses
+# Methods and constructors declared by BigInteger, BigDecimal, and Number, and overrides of those methods in subclasses
 ColumnExpressionValidator.allowedMethods.numbers=java.math.BigInteger *(..);java.math.BigDecimal *(..);java.lang.Number *(..)
 
-# Methods and constructors declared by the date and time classes
+# Methods and constructors declared by Instant, LocalTime, LocalDate, and ZonedDateTime
 ColumnExpressionValidator.allowedMethods.time=java.time.Instant *(..);java.time.LocalTime *(..);java.time.LocalDate *(..);java.time.ZonedDateTime *(..)
 
 # Common Object methods that are permitted
@@ -279,7 +283,7 @@ ColumnExpressionValidator.allowedMethods.math_context=java.math.MathContext <con
 When writing pointcut patterns, follow these recommendations:
 
 - **Prefer exact signatures for classes whose methods have side effects.** A pattern such as `*(..)` permits every method and constructor on the class, including ones you didn't review.
-- **Never write a wildcard pattern on `java.lang.Object`.** `java.lang.Object *(..)` permits all of `Object`'s own methods, such as `getClass`, and every override of them on every class, including user classes, such as each class's `toString` and `equals`.
+- **Never write a wildcard pattern on `java.lang.Object`.** `java.lang.Object *(..)` permits every method that `Object` declares, such as `getClass`, and every override of those methods, on any object a formula can reach. The defaults already permit `toString`, `equals`, and `hashCode`.
 - **Remember that a pattern also covers overrides.** A pattern that names an interface or a class that isn't final also permits every override of the methods it matches, in any subclass or implementation on the classpath, including user classes. For example, `java.util.List size()` also permits `size` on `ArrayList` and every other `List` implementation.
 - **Add a property with a new label rather than redefining a default one.** Redefining a default label, such as `numbers`, removes the patterns it held.
 
@@ -302,7 +306,7 @@ squares = source.update(["Y = com.example.formulas.MathUtils.square(X)"])
 env = source.update(["Home = java.lang.System.getenv(`HOME`)"])
 ```
 
-When a formula calls a method that isn't permitted, the client receives an error of the form `Details Logged w/ID '<id>'`, and the server log records the reason under that ID. For the rejected formula above, the reason is:
+When a formula calls a method that isn't permitted, the server returns an error of the form `Details Logged w/ID '<id>'` and records the reason in its log under that ID. The Python client raises a `DHError` such as `failed to finish UpdateOp operation`. The ID is in the gRPC error that caused it, earlier in the same traceback. For the rejected formula above, the server log gives this reason:
 
 ```text
 User expressions are not permitted to use static method getenv(java.lang.String) on class java.lang.System
@@ -325,6 +329,7 @@ With this setting, Deephaven ignores the `ColumnExpressionValidator.annotationSe
 ## Related documentation
 
 - [Aggregations in Deephaven](./aggregations.md)
+- [Application Mode](../how-to-guides/application-mode.md)
 - [Arrays](../how-to-guides/work-with-arrays.md)
 - [Built-in query language functions](../how-to-guides/built-in-functions.md)
 - [Configuration properties reference](../how-to-guides/configuration/configuration-properties.md)
