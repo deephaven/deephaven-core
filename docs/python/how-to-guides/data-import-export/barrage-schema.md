@@ -37,7 +37,7 @@ The [`deephaven.barrage_schema`](/core/pydoc/code/deephaven.barrage_schema.html)
    - `put_column(name, data_type)` sets a column's wire type, as a [pyarrow](https://arrow.apache.org/docs/python/) type such as `pa.string()`, `pa.dense_union([...])`, or `pa.map_(pa.string(), pa.string())`.
    - `put_encoding(name, encoding)` sets a column's encoding, a `ColumnEncoding` such as `ColumnEncoding(run_end=RunEndWidth.INT32)`. Set the wire type first and the encoding last: `put_column` removes the column's encoding, since an encoding is chosen for a wire type.
    - `remove_column(name)` leaves a column out of the export.
-3. Call `build()`, and attach the schema with [`with_attributes`](../../reference/table-operations/create/withAttributes.md) as the last step before export: `table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})`. Most table operations drop the attribute, as the note below lists.
+3. Call [`build`](../../reference/arrow/barrage-schema-builder.md#methods), and attach the schema with [`with_attributes`](../../reference/table-operations/create/withAttributes.md) as the last step before export: `table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})`. Most table operations drop the attribute, as the note below lists.
 
 The schema decides which columns Deephaven sends, and in what order: Deephaven sends the schema's fields in the schema's order, and doesn't send a table column the schema leaves out. Each field must name a different column of the table. To check a schema against the table before an export fails, call `check_compatibility(schema, table)`, which lists every problem at once.
 
@@ -59,7 +59,7 @@ The table, not the schema, supplies the display metadata Deephaven sends with ea
 ### Choose a starting point
 
 - `BarrageSchemaBuilder(table)` starts from what the table exports now. For a table without a schema attribute, that is one column per table column with the default wire type and no encoding. For a table that already has a schema attribute, such as a table uploaded over [Arrow Flight](./arrow-flight.md), the builder starts from the attribute, so a change keeps the rest of the attribute.
-- `BarrageSchemaBuilder(table, auto_detect_encoding=True)` also starts each column with the encoding [auto-detection](#encoding-auto-detection) picks for the table. The detection reads the table's data once, when the builder is created, and the result is fixed in the schema.
+- `BarrageSchemaBuilder(table, auto_detect_encoding=True)` also starts each column with the encoding [auto-detection](#encoding-auto-detection) picks for the table. The detection reads the table's data once, when the builder is created, and the result is fixed in the schema. A table that already has a schema attribute starts from the attribute and skips the detection; to detect again, start from `table.without_attributes(BARRAGE_SCHEMA_ATTRIBUTE)`.
 - `BarrageSchemaBuilder(table.definition)` starts over from the table's columns, and ignores a schema attribute the table already has.
 - `BarrageSchemaBuilder(schema)` starts from an existing pyarrow or Java schema, and `BarrageSchemaBuilder()` starts with no columns, for a schema built column by column.
 
@@ -274,7 +274,7 @@ schema = (
 dict_table = table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})
 ```
 
-`build()` gives each dictionary its own id, so you don't track the ids other columns use. Deephaven sends every dictionary unordered: the server adds values to a dictionary in the order the values first appear in the data.
+[`build`](../../reference/arrow/barrage-schema-builder.md#methods) gives each dictionary its own id, so you don't track the ids other columns use. Deephaven sends every dictionary unordered: the server adds values to a dictionary in the order the values first appear in the data.
 
 To confirm that Deephaven sends `Status` dictionary encoded, run the check in [Verify the encoding from a subscriber](#verify-the-encoding-from-a-subscriber) against `dict_table`.
 

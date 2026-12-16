@@ -1004,6 +1004,10 @@ public class BarrageMessageProducer extends LivenessArtifact
      * @return whether the update changes no column the export sends
      */
     private boolean modifiesOnlyUnsentColumns(final TableUpdate upstream) {
+        if (columnMap.isIdentity()) {
+            // the schema sends every column, so no update modifies only unsent columns
+            return false;
+        }
         if (upstream.added().isNonempty() || upstream.removed().isNonempty() || upstream.shifted().nonempty()
                 || upstream.modified().isEmpty() || upstream.modifiedColumnSet() == ModifiedColumnSet.ALL) {
             return false;

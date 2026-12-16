@@ -29,7 +29,7 @@ The starting point:
 </Param>
 <Param name="auto_detect_encoding" type="bool" optional>
 
-With a `Table` that has no `BARRAGE_SCHEMA_ATTRIBUTE`, whether each column starts with the encoding the server's auto-detection picks for the table when the builder is created. Default is `False`. Raises a `TypeError` with any other source.
+With a `Table` that has no `BARRAGE_SCHEMA_ATTRIBUTE`, whether each column starts with the encoding the server's auto-detection picks for the table when the builder is created. Default is `False`. With a `Table` that has a `BARRAGE_SCHEMA_ATTRIBUTE`, the builder starts from that schema and ignores `auto_detect_encoding`. Setting `auto_detect_encoding` to `True` with a source that is not a `Table` raises a `TypeError`.
 
 </Param>
 </ParamTable>
@@ -45,7 +45,7 @@ A `BarrageSchemaBuilder`. Each change method returns the builder, so calls chain
 - `clear_encoding(name)` removes a column's encoding.
 - `remove_column(name)` leaves a column out of the schema, so Deephaven doesn't send the column.
 - `column_names` is the list of the builder's columns, in order, and `name in builder` checks for a column.
-- `build()` returns the schema, as a Java Arrow `Schema`, ready for `table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})`. `build()` gives each dictionary its own id and sends every dictionary unordered.
+- `build()` returns the schema, as a Java Arrow `Schema`, ready for `table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})`. `build` gives each dictionary its own id and sends every dictionary unordered.
 - `build_pyarrow()` returns the same schema as a pyarrow `Schema`, for inspection.
 
 `ColumnEncoding(run_end=..., dictionary=...)` takes a `RunEndWidth` (`INT16`, `INT32`, or `INT64`), a `DictWidth` (`INT8`, `INT16`, `INT32`, or `INT64`), or both.
