@@ -39,7 +39,7 @@ When a client sends a formula over gRPC, the server:
    - Pointcut patterns that match method signatures.
 3. Permits a call if either rule set allows it, and rejects the expression if any call is not permitted.
 
-The validator always rejects a formula sent over gRPC that calls a Python function or Groovy closure from the [query scope](../how-to-guides/query-scope.md) by name, such as `myFunc(X)`. No annotation or pointcut setting permits these calls.
+The default `parsed` validator always rejects a formula sent over gRPC that calls a Python function or Groovy closure from the [query scope](../how-to-guides/query-scope.md) by name, such as `myFunc(X)`. No annotation or pointcut setting permits these calls.
 
 You enable annotation values and pointcut patterns with `ColumnExpressionValidator` properties, in a [configuration file](../how-to-guides/configuration/config-file.md) or as JVM flags. See [Configuration properties](../how-to-guides/configuration/configuration-properties.md) for how to set properties in each deployment.
 
@@ -318,7 +318,7 @@ A rejected constructor call produces a message that starts with `User expression
 
 Deephaven 0.39.x and earlier validated formulas against a simple allowlist of method names. Deephaven 0.40.0 replaced that allowlist with the [annotation](#permit-your-own-code-with-annotations) and [pointcut expression](#permit-library-methods-with-pointcut-expressions) rules on this page.
 
-The method-name allowlist is less secure and less flexible than the annotation and pointcut rules. If you still need it, revert to the old behavior with:
+The method-name allowlist is less secure and less flexible than the annotation and pointcut rules. It checks only the name of each method, so it permits a call to a Python function, a Groovy closure, or a method of a Python object if the name is on the list. If you still need it, revert to the old behavior with:
 
 ```properties
 ColumnExpressionValidator=method_name
