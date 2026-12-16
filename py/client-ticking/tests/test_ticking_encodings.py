@@ -17,22 +17,23 @@ _TABLES_SCRIPT = f"""
 import pyarrow as pa
 from deephaven import empty_table
 from deephaven.barrage_schema import (
-    BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder, ColumnEncoding, DictWidth, RunEndWidth)
+    BARRAGE_SCHEMA_ATTRIBUTE, ColumnEncoding, DictWidth, RunEndWidth, build_schema)
 
 def _with_barrage_encodings(table):
-    # A builder started from the table has no encodings, so the encodings named here are the only ones
+    # A schema started from the table has no encodings, so the encodings named here are the only ones
     dictionary = ColumnEncoding(dictionary=DictWidth.INT32)
     run_end = ColumnEncoding(run_end=RunEndWidth.INT32)
-    schema = (
-        BarrageSchemaBuilder(table)
-        .put_encoding("Sym", dictionary)
-        .put_encoding("Block", run_end)
-        .put_encoding("Both", ColumnEncoding(run_end=RunEndWidth.INT32, dictionary=DictWidth.INT32))
-        .put_column("Tags", pa.list_(pa.dictionary(pa.int32(), pa.string())))
-        .put_encoding("Dbl", run_end)
-        .put_encoding("Num", dictionary)
-        .put_encoding("Ts", run_end)
-        .build()
+    schema = build_schema(
+        table,
+        column_types={{"Tags": pa.list_(pa.dictionary(pa.int32(), pa.string()))}},
+        encodings={{
+            "Sym": dictionary,
+            "Block": run_end,
+            "Both": ColumnEncoding(run_end=RunEndWidth.INT32, dictionary=DictWidth.INT32),
+            "Dbl": run_end,
+            "Num": dictionary,
+            "Ts": run_end,
+        }},
     )
     return table.with_attributes({{BARRAGE_SCHEMA_ATTRIBUTE: schema}})
 

@@ -7,36 +7,40 @@ Flight. Attach the built schema to a table under the ``BARRAGE_SCHEMA_ATTRIBUTE`
 .. code-block:: python
 
     from deephaven.barrage_schema import (
-        BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder, ColumnEncoding, DictWidth, RunEndWidth, check_compatibility)
+        BARRAGE_SCHEMA_ATTRIBUTE, ColumnEncoding, DictWidth, RunEndWidth, build_schema)
     import pyarrow as pa
 
-    schema = (
-        BarrageSchemaBuilder(table)
-        .put_column("Value", pa.dense_union([pa.field("str_val", pa.string()), pa.field("double_val", pa.float64())]))
-        .put_encoding("Sym", ColumnEncoding(dictionary=DictWidth.INT16))
-        .put_encoding("Status", ColumnEncoding(run_end=RunEndWidth.INT32))
-        .build()
+    schema = build_schema(
+        table,
+        column_types={
+            "Value": pa.dense_union([pa.field("str_val", pa.string()), pa.field("double_val", pa.float64())])
+        },
+        encodings={
+            "Sym": ColumnEncoding(dictionary=DictWidth.INT16),
+            "Status": ColumnEncoding(run_end=RunEndWidth.INT32),
+        },
     )
-    check_compatibility(schema, table)
+    schema.check_compatibility(table)
     exported = table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})
 
 Each column has a wire type (the Arrow type the column is sent as) and an optional encoding (run-end encoding,
-dictionary encoding, or both). Set a column's wire type first and the column's encoding after: ``put_column`` replaces
-the column, so the call sets the wire type and removes any encoding, while ``put_encoding`` changes only the encoding.
-An encoding is chosen for a wire type, so a new wire type starts unencoded.
+dictionary encoding, or both). ``build_schema`` sets the wire types in ``column_types`` first and the encodings in
+``encodings`` after, so an encoding always applies to the column's final wire type.
 
 An attached schema is followed exactly: the server's encoding auto-detection is off for the whole table, so a column
 the schema leaves unencoded is sent unencoded. The schema lists the columns the server sends, in the order sent: a
-table column the schema leaves out is not sent, and ``remove_column`` leaves a column out. Each field must name a
-different table column; the server rejects any other schema at export. Pass the built schema to
-``check_compatibility`` to check the schema against the table the schema is for and get every problem at once.
+table column the schema leaves out is not sent, and ``build_schema``'s ``exclude`` leaves a column out. Each field must
+name a different table column; the server rejects any other schema at export. ``BarrageSchema.check_compatibility``
+checks a schema against the table the schema is for and reports every problem at once.
 
-``column_encoding`` and ``wire_field`` read a column back from any schema, and ``export_schema`` returns the schema an
-export of a table sends, which shows the encodings auto-detection picks for a table without an attached schema.
+``BarrageSchema.column_encoding`` and ``BarrageSchema.wire_field`` read a column back from any schema, and
+``export_schema`` returns the schema an export of a table sends, which shows the encodings auto-detection picks for a
+table without an attached schema.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 
@@ -82,6 +86,9 @@ class RunEndWidth(Enum):
     INT64 = _JRunEndWidth.INT64
     """64-bit run ends."""
 
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}.{self.name}"
+
 
 class DictWidth(Enum):
     """The width of a dictionary-encoded column's index. The dictionary can hold at most as many distinct values as the
@@ -95,6 +102,9 @@ class DictWidth(Enum):
     """32-bit indices."""
     INT64 = _JDictWidth.INT64
     """64-bit indices."""
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}.{self.name}"
 
 
 @dataclass(frozen=True)
@@ -124,8 +134,8 @@ class ColumnEncoding:
             )
         if self.run_end is None and self.dictionary is None:
             raise TypeError(
-                "a ColumnEncoding needs run_end, dictionary, or both; use BarrageSchemaBuilder.clear_encoding to "
-                "remove a column's encoding"
+                "a ColumnEncoding needs run_end, dictionary, or both; map the column to None in build_schema's "
+                "encodings to send the column unencoded"
             )
 
     @property
@@ -158,221 +168,69 @@ def _column_encoding_from_j(j_encoding: jpy.JType) -> ColumnEncoding:
     )
 
 
-class BarrageSchemaBuilder(JObjectWrapper):
-    """Builds the Arrow schema for ``BARRAGE_SCHEMA_ATTRIBUTE``.
+class BarrageSchema(JObjectWrapper):
+    """An Arrow schema for ``BARRAGE_SCHEMA_ATTRIBUTE``: one field per column the server sends, in the order sent.
 
-    The starting point decides the builder's columns:
-
-    * a Table: what the table exports. A table with a ``BARRAGE_SCHEMA_ATTRIBUTE`` starts from the attribute, imported
-      as a schema source is, so a change keeps the rest of the attribute, and ``auto_detect_encoding`` is ignored. A
-      table without the attribute starts as its TableDefinition does; with ``auto_detect_encoding=True``, each column
-      also starts with the encoding the server's auto-detection picks for the table when the builder is created; the
-      detection reads the table's data once, and the result is fixed in the built schema.
-    * a TableDefinition: one column per table column, each with the wire type a default export uses for the column's
-      type, and no encoding. Pass ``table.definition`` to start over from a table's columns and ignore the table's
-      ``BARRAGE_SCHEMA_ATTRIBUTE``.
-    * a pyarrow Schema, or a Java Arrow Schema such as ``table.j_table.getAttribute(BARRAGE_SCHEMA_ATTRIBUTE)``: the
-      schema's columns, wire types, and encodings. A run-end or dictionary encoded field becomes a column with the
-      values type and that encoding, so the built schema sends the column encoded the same way.
-    * nothing: no columns.
-
-    The starting point only seeds the columns: the builder keeps no table, so a schema seeded from one table can be
-    attached to another. ``put_column`` with a new name adds the column at the end.
+    ``build_schema`` and ``export_schema`` return a BarrageSchema, ``table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE:
+    schema})`` attaches one to a table, and ``table.attributes()[BARRAGE_SCHEMA_ATTRIBUTE]`` reads one back.
+    ``BarrageSchema.from_pyarrow`` reads a pyarrow Schema.
     """
 
-    j_object_type = _JBarrageSchemaBuilder
+    j_object_type = _JSchema
 
-    def __init__(
-        self,
-        source: Table | TableDefinition | pa.Schema | jpy.JType | None = None,
-        *,
-        auto_detect_encoding: bool = False,
-    ):
-        """Creates a builder.
+    def __init__(self, j_schema: jpy.JType):
+        """Wraps a Java Arrow Schema.
 
         Args:
-            source (Table | TableDefinition | pa.Schema | jpy.JType | None): the starting point; see the class
-                documentation
-            auto_detect_encoding (bool): with a Table that has no ``BARRAGE_SCHEMA_ATTRIBUTE``, whether each column
-                starts with the encoding the server's auto-detection picks; default False
+            j_schema (jpy.JType): the Java Arrow Schema
 
         Raises:
-            TypeError: if auto_detect_encoding is True without a Table, or source is not a supported type
-            DHError
+            TypeError: if j_schema is not a Java Arrow Schema
         """
-        if auto_detect_encoding and not isinstance(source, Table):
-            raise TypeError("auto_detect_encoding needs a Table source")
+        if not (
+            isinstance(j_schema, jpy.JType) and _JSchema.jclass.isInstance(j_schema)
+        ):
+            raise TypeError(
+                f"j_schema must be a Java Arrow Schema, not {type(j_schema).__name__}"
+            )
+        self.j_schema = jpy.cast(j_schema, _JSchema)
+
+    @staticmethod
+    def from_pyarrow(schema: pa.Schema) -> BarrageSchema:
+        """Reads a pyarrow Schema as a BarrageSchema, with every field's type, children, nullability, metadata, and
+        encoding.
+
+        Args:
+            schema (pa.Schema): the pyarrow Schema
+
+        Returns:
+            the BarrageSchema
+
+        Raises:
+            TypeError: if schema is not a pyarrow Schema
+            DHError: if Deephaven cannot read a field's type
+        """
+        if not isinstance(schema, pa.Schema):
+            raise TypeError(
+                f"schema must be a pyarrow Schema, not {type(schema).__name__}"
+            )
         try:
-            if source is None:
-                self.j_builder = _JBarrageSchemaBuilder.empty()
-            elif isinstance(source, Table):
-                self.j_builder = _j_from(source.j_table, auto_detect_encoding)
-            elif isinstance(source, TableDefinition):
-                self.j_builder = _j_from(source.j_table_definition)
-            elif isinstance(source, pa.Schema):
-                self.j_builder = _j_from(_j_schema_from_pa(source))
-            elif isinstance(source, jpy.JType) and _JSchema.jclass.isInstance(source):
-                self.j_builder = _j_from(jpy.cast(source, _JSchema))
-            else:
-                raise TypeError(
-                    f"source must be a Table, a TableDefinition, a pyarrow Schema, a Java Arrow Schema, or None, "
-                    f"not {type(source).__name__}"
-                )
-        except TypeError:
-            raise
+            return BarrageSchema(_j_schema_from_pa(schema))
         except Exception as e:
-            raise DHError(e, "failed to create a BarrageSchemaBuilder.") from e
+            raise DHError(e, "failed to read the pyarrow Schema.") from e
 
     @property
     def j_object(self) -> jpy.JType:
-        return self.j_builder
+        return self.j_schema
 
     @property
     def column_names(self) -> list[str]:
-        """The names of the builder's columns, in schema order."""
-        return list(self.j_builder.getColumnNames().toArray())
+        """The names of the schema's columns, in the order sent."""
+        return [str(field.getName()) for field in self.j_schema.getFields().toArray()]
 
-    def __contains__(self, name: object) -> bool:
-        """Whether the builder has a column named name: whether put_column would replace a column or add one."""
-        return isinstance(name, str) and bool(self.j_builder.hasColumn(name))
-
-    def __repr__(self) -> str:
-        return str(self.j_builder.toString())
-
-    def remove_column(self, name: str) -> BarrageSchemaBuilder:
-        """Removes a column, for example a column the table the schema is for does not have.
-
-        Args:
-            name (str): the column name
-
-        Returns:
-            this builder
-
-        Raises:
-            DHError: if the builder has no column name
-        """
-        try:
-            self.j_builder.removeColumn(name)
-            return self
-        except Exception as e:
-            raise DHError(e, f"failed to remove column {name}.") from e
-
-    def put_column(
-        self, name: str, data_type: pa.DataType | pa.Field
-    ) -> BarrageSchemaBuilder:
-        """Replaces a column with a pyarrow type and no encoding: an encoding set before, read from a source schema, or
-        picked by auto-detection is removed, since an encoding is chosen for a wire type. Call put_encoding after
-        put_column to encode the column.
-
-        Union, map, and list types come with their children, for example ``pa.dense_union([...])`` or
-        ``pa.map_(pa.string(), pa.string())``. A union branch, map key, or map value whose values are a Java class other
-        than the Arrow type's default names the class in the child's metadata, for example
-        ``pa.field("zdt", pa.timestamp("ns", "America/New_York"), metadata={"deephaven:type":
-        "java.time.ZonedDateTime"})``.
-
-        A ``pa.Field`` also keeps the field's nullability and metadata, so a field can carry a top-level
-        ``deephaven:type`` to have a receiving Deephaven reader create a column of another type.
-
-        A ``pa.run_end_encoded(...)`` or ``pa.dictionary(...)`` type sets both the wire type (the values type) and the
-        encoding, with the dictionary id chosen at ``build()``. Run ends must be ``pa.int16()``, ``pa.int32()``, or
-        ``pa.int64()``, and a dictionary index must be a signed integer type.
-
-        Args:
-            name (str): the column name
-            data_type (pa.DataType | pa.Field): the wire type; for a Field, the field's name is replaced by name, and
-                the field's nullability and metadata are kept
-
-        Returns:
-            this builder
-
-        Raises:
-            DHError
-        """
-        try:
-            field = (
-                data_type.with_name(name)
-                if isinstance(data_type, pa.Field)
-                else pa.field(name, data_type)
-            )
-            j_field = jpy.cast(
-                _j_schema_from_pa(pa.schema([field])).getFields().get(0), _JField
-            )
-            is_encoded = (
-                j_field.getType().getTypeID().equals(_JArrowTypeID.RunEndEncoded)
-                or j_field.getDictionary() is not None
-            )
-            # a Field states nullability and metadata, which only putField keeps
-            if is_encoded or isinstance(data_type, pa.Field):
-                self.j_builder.putField(j_field)
-            else:
-                self.j_builder.putColumn(name, _JWireType.of(j_field))
-            return self
-        except Exception as e:
-            raise DHError(e, f"failed to put column {name}.") from e
-
-    def put_encoding(self, name: str, encoding: ColumnEncoding) -> BarrageSchemaBuilder:
-        """Sets a column's encoding, replacing any previous encoding; the column's wire type is kept. Call after any
-        put_column for the column, since put_column removes the encoding.
-
-        Args:
-            name (str): the column name
-            encoding (ColumnEncoding): the encoding; use clear_encoding to remove an encoding
-
-        Returns:
-            this builder
-
-        Raises:
-            TypeError: if encoding is not a ColumnEncoding
-            DHError
-        """
-        if not isinstance(encoding, ColumnEncoding):
-            raise TypeError(
-                f"encoding must be a ColumnEncoding, not {type(encoding).__name__}; use clear_encoding to remove "
-                f"an encoding"
-            )
-        try:
-            self.j_builder.putEncoding(name, encoding.j_column_encoding)
-            return self
-        except Exception as e:
-            raise DHError(e, f"failed to put the encoding of column {name}.") from e
-
-    def clear_encoding(self, name: str) -> BarrageSchemaBuilder:
-        """Removes a column's encoding, so the column is sent as the column's wire type.
-
-        Args:
-            name (str): the column name
-
-        Returns:
-            this builder
-
-        Raises:
-            DHError
-        """
-        try:
-            self.j_builder.clearEncoding(name)
-            return self
-        except Exception as e:
-            raise DHError(e, f"failed to clear the encoding of column {name}.") from e
-
-    def build(self) -> jpy.JType:
-        """Builds the schema: one field per column, in order, with each column's encoding applied and every dictionary
-        numbered from 0. Checks only what needs no table; pass the result to check_compatibility to check the schema
-        against the table the schema is for.
-
-        Returns:
-            the Java Arrow Schema, ready for ``table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})``
-
-        Raises:
-            DHError
-        """
-        try:
-            return self.j_builder.build()
-        except Exception as e:
-            raise DHError(e, "failed to build the Barrage schema.") from e
-
-    def build_pyarrow(self) -> pa.Schema:
-        """Builds the schema, as build does, and returns the schema as a pyarrow Schema, for inspection. Attach the
-        result of build, not this pyarrow Schema, to a table.
+    def to_pyarrow(self) -> pa.Schema:
+        """Returns the schema as a pyarrow Schema, for inspection. Attach the BarrageSchema, not this pyarrow Schema, to
+        a table.
 
         Returns:
             the pyarrow Schema
@@ -381,22 +239,231 @@ class BarrageSchemaBuilder(JObjectWrapper):
             DHError
         """
         try:
-            return _pa_schema_from_j(self.j_builder.build())
+            return _pa_schema_from_j(self.j_schema)
         except Exception as e:
-            raise DHError(e, "failed to build the Barrage schema.") from e
+            raise DHError(e, "failed to convert the Barrage schema to pyarrow.") from e
+
+    def column_encoding(self, name: str) -> ColumnEncoding | None:
+        """Returns a column's encoding: the run-end encoding, dictionary encoding, or both that the column's field
+        applies over the wire type.
+
+        Args:
+            name (str): the column name
+
+        Returns:
+            the encoding, or None when the column is sent unencoded
+
+        Raises:
+            DHError: if the schema has no field name
+        """
+        try:
+            j_optional = _JBarrageUtil.schemaColumnEncoding(self.j_schema, name)
+        except Exception as e:
+            raise DHError(e, f"failed to get the encoding of column {name}.") from e
+        return (
+            _column_encoding_from_j(j_optional.get())
+            if j_optional.isPresent()
+            else None
+        )
+
+    def wire_field(self, name: str) -> pa.Field:
+        """Returns a column's unencoded field: the wire type, with children, nullability, and metadata, without the
+        run-end or top-level dictionary encoding ``column_encoding`` returns.
+
+        Args:
+            name (str): the column name
+
+        Returns:
+            the unencoded field
+
+        Raises:
+            DHError: if the schema has no field name
+        """
+        try:
+            j_field = _JBarrageUtil.schemaWireField(self.j_schema, name)
+            return _pa_schema_from_j(_JSchema(_JList.of(j_field))).field(0)
+        except Exception as e:
+            raise DHError(e, f"failed to get the wire field of column {name}.") from e
+
+    def check_compatibility(self, table: Table | TableDefinition) -> None:
+        """Checks the schema as the ``BARRAGE_SCHEMA_ATTRIBUTE`` of a table, and reports every problem at once: the
+        schema fields must each name a different table column, and a column the schema leaves out is not sent; the
+        server must be able to write each column's type as the column's wire type; and each encoding must apply to the
+        column, so no array, vector, or map column may be dictionary encoded.
+
+        Args:
+            table (Table | TableDefinition): the table the schema is for, or the table's definition
+
+        Raises:
+            TypeError: if table is not a Table or a TableDefinition
+            DHError: listing every problem found
+        """
+        if isinstance(table, Table):
+            j_definition = table.j_table.getDefinition()
+        elif isinstance(table, TableDefinition):
+            j_definition = table.j_table_definition
+        else:
+            raise TypeError(
+                f"table must be a Table or a TableDefinition, not {type(table).__name__}"
+            )
+        try:
+            _JBarrageUtil.schemaCheckCompatibility(self.j_schema, j_definition)
+        except Exception as e:
+            raise DHError(e, "the Barrage schema does not fit the table.") from e
 
 
-def _j_schema(schema: jpy.JType | pa.Schema) -> jpy.JType:
-    if isinstance(schema, pa.Schema):
-        return _j_schema_from_pa(schema)
-    if isinstance(schema, jpy.JType) and _JSchema.jclass.isInstance(schema):
-        return jpy.cast(schema, _JSchema)
+def _j_builder(
+    source: Table | TableDefinition | BarrageSchema | pa.Schema | None,
+    auto_detect_encoding: bool,
+) -> jpy.JType:
+    if source is None:
+        return _JBarrageSchemaBuilder.empty()
+    if isinstance(source, Table):
+        return _j_from(source.j_table, auto_detect_encoding)
+    if isinstance(source, TableDefinition):
+        return _j_from(source.j_table_definition)
+    if isinstance(source, BarrageSchema):
+        return _j_from(source.j_schema)
+    if isinstance(source, pa.Schema):
+        return _j_from(_j_schema_from_pa(source))
     raise TypeError(
-        f"schema must be a Java Arrow Schema or a pyarrow Schema, not {type(schema).__name__}"
+        f"source must be a Table, a TableDefinition, a BarrageSchema, a pyarrow Schema, or None, "
+        f"not {type(source).__name__}"
     )
 
 
-def export_schema(table: Table) -> jpy.JType:
+def _put_column(j_builder: jpy.JType, name: str, data_type: pa.DataType | pa.Field):
+    field = (
+        data_type.with_name(name)
+        if isinstance(data_type, pa.Field)
+        else pa.field(name, data_type)
+    )
+    j_field = jpy.cast(
+        _j_schema_from_pa(pa.schema([field])).getFields().get(0), _JField
+    )
+    is_encoded = (
+        j_field.getType().getTypeID().equals(_JArrowTypeID.RunEndEncoded)
+        or j_field.getDictionary() is not None
+    )
+    # a Field states nullability and metadata, which only putField keeps
+    if is_encoded or isinstance(data_type, pa.Field):
+        j_builder.putField(j_field)
+    else:
+        j_builder.putColumn(name, _JWireType.of(j_field))
+
+
+def build_schema(
+    source: Table | TableDefinition | BarrageSchema | pa.Schema | None = None,
+    *,
+    column_types: Mapping[str, pa.DataType | pa.Field] | None = None,
+    encodings: Mapping[str, ColumnEncoding | None] | None = None,
+    exclude: str | Sequence[str] | None = None,
+    auto_detect_encoding: bool = False,
+) -> BarrageSchema:
+    """Builds the schema for ``BARRAGE_SCHEMA_ATTRIBUTE``: the source's columns, with the wire types in
+    ``column_types`` set first, the encodings in ``encodings`` applied to the final wire types, and the columns in
+    ``exclude`` left out. Every dictionary is numbered from 0. The build checks only what needs no table; pass the
+    result's ``check_compatibility`` the table the schema is for.
+
+    The source decides the starting columns:
+
+    * a Table: what the table exports. A table with a ``BARRAGE_SCHEMA_ATTRIBUTE`` starts from the attribute, so a
+      change keeps the rest of the attribute, and ``auto_detect_encoding`` is ignored. A table without the attribute
+      starts as its TableDefinition does; with ``auto_detect_encoding=True``, each column also starts with the encoding
+      the server's auto-detection picks for the table now; the detection reads the table's data once, and the result
+      is fixed in the built schema.
+    * a TableDefinition: one column per table column, each with the wire type a default export uses for the column's
+      type, and no encoding. Pass ``table.definition`` to start over from a table's columns and ignore the table's
+      ``BARRAGE_SCHEMA_ATTRIBUTE``.
+    * a BarrageSchema or a pyarrow Schema: the schema's columns, wire types, and encodings. A run-end or dictionary
+      encoded field becomes a column with the values type and that encoding, so the built schema sends the column
+      encoded the same way.
+    * None: no columns, so ``column_types`` lists every column.
+
+    The source only seeds the columns, so a schema seeded from one table can be attached to another.
+
+    Args:
+        source (Table | TableDefinition | BarrageSchema | pa.Schema | None): the starting point; default None
+        column_types (Mapping[str, pa.DataType | pa.Field] | None): the wire type of each column to replace or add;
+            new columns are added at the end, in the mapping's order. A new wire type starts unencoded, since an encoding is chosen for
+            a wire type: the source's encoding of the column is removed. Union, map, and list types come with their
+            children, for example ``pa.dense_union([...])`` or ``pa.map_(pa.string(), pa.string())``; a union branch,
+            map key, or map value whose values are a Java class other than the Arrow type's default names the class
+            in the child's ``deephaven:type`` metadata. A ``pa.Field`` also keeps the field's nullability and
+            metadata, and the field's name is replaced by the column name. A ``pa.run_end_encoded(...)`` or
+            ``pa.dictionary(...)`` type sets both the wire type (the values type) and the encoding; run ends must be
+            ``pa.int16()``, ``pa.int32()``, or ``pa.int64()``, a dictionary index must be a signed integer type, and a
+            run-end encoded column takes the nullability of the type's values, which pyarrow always makes nullable.
+            For a non-nullable run-end encoded column, give a non-nullable ``pa.Field`` of the values type here and the
+            run-end encoding in ``encodings``.
+        encodings (Mapping[str, ColumnEncoding | None] | None): the encoding of each column, replacing the column's
+            encoding; None sends the column unencoded. Applied after ``column_types``.
+        exclude (str | Sequence[str] | None): the columns to leave out of the schema, so the server does not send them
+        auto_detect_encoding (bool): with a Table that has no ``BARRAGE_SCHEMA_ATTRIBUTE``, whether each column starts
+            with the encoding the server's auto-detection picks; default False
+
+    Returns:
+        the BarrageSchema, ready for ``table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})``
+
+    Raises:
+        TypeError: if an argument has the wrong type, or auto_detect_encoding is True without a Table source
+        ValueError: if exclude names a column that column_types or encodings also names
+        DHError: if a column in encodings or exclude is not in the schema, or Deephaven cannot read a wire type
+    """
+    if auto_detect_encoding and not isinstance(source, Table):
+        raise TypeError("auto_detect_encoding needs a Table source")
+    column_types = {} if column_types is None else column_types
+    encodings = {} if encodings is None else encodings
+    if not isinstance(column_types, Mapping):
+        raise TypeError(
+            f"column_types must be a mapping of column names to pyarrow types, not {type(column_types).__name__}"
+        )
+    if not isinstance(encodings, Mapping):
+        raise TypeError(
+            f"encodings must be a mapping of column names to ColumnEncoding, not {type(encodings).__name__}"
+        )
+    for name, data_type in column_types.items():
+        if not isinstance(data_type, (pa.DataType, pa.Field)):
+            raise TypeError(
+                f"column_types[{name!r}] must be a pyarrow DataType or Field, not {type(data_type).__name__}"
+            )
+    for name, encoding in encodings.items():
+        if encoding is not None and not isinstance(encoding, ColumnEncoding):
+            raise TypeError(
+                f"encodings[{name!r}] must be a ColumnEncoding or None, not {type(encoding).__name__}"
+            )
+    exclude = (
+        []
+        if exclude is None
+        else [exclude]
+        if isinstance(exclude, str)
+        else list(exclude)
+    )
+    both = [name for name in exclude if name in column_types or name in encodings]
+    if both:
+        raise ValueError(
+            f"exclude names columns that column_types or encodings also names: {both}"
+        )
+
+    try:
+        j_builder = _j_builder(source, auto_detect_encoding)
+        for name, data_type in column_types.items():
+            _put_column(j_builder, name, data_type)
+        for name, encoding in encodings.items():
+            if encoding is None:
+                j_builder.clearEncoding(name)
+            else:
+                j_builder.putEncoding(name, encoding.j_column_encoding)
+        for name in exclude:
+            j_builder.removeColumn(name)
+        return BarrageSchema(j_builder.build())
+    except TypeError:
+        raise
+    except Exception as e:
+        raise DHError(e, "failed to build the Barrage schema.") from e
+
+
+def export_schema(table: Table) -> BarrageSchema:
     """Returns the schema an export of a table sends: the attached ``BARRAGE_SCHEMA_ATTRIBUTE``, or, for a table
     without one, the default wire types with the encodings the server's auto-detection picks for the table's current
     data.
@@ -405,91 +472,12 @@ def export_schema(table: Table) -> jpy.JType:
         table (Table): the table
 
     Returns:
-        the Java Arrow Schema
+        the BarrageSchema
 
     Raises:
         DHError
     """
     try:
-        return _JBarrageUtil.schemaFromTable(table.j_table)
+        return BarrageSchema(_JBarrageUtil.schemaFromTable(table.j_table))
     except Exception as e:
         raise DHError(e, "failed to get the export schema of the table.") from e
-
-
-def column_encoding(schema: jpy.JType | pa.Schema, name: str) -> ColumnEncoding | None:
-    """Returns a column's encoding in a schema: the run-end encoding, dictionary encoding, or both that the column's
-    field applies over the wire type.
-
-    Args:
-        schema (jpy.JType | pa.Schema): the schema, such as the result of ``BarrageSchemaBuilder.build``, a table's
-            ``BARRAGE_SCHEMA_ATTRIBUTE``, or ``export_schema(table)``
-        name (str): the column name
-
-    Returns:
-        the encoding, or None when the column is sent unencoded
-
-    Raises:
-        TypeError: if schema is not a Java Arrow Schema or a pyarrow Schema
-        DHError: if the schema has no field name
-    """
-    j_schema = _j_schema(schema)
-    try:
-        j_optional = _JBarrageUtil.schemaColumnEncoding(j_schema, name)
-    except Exception as e:
-        raise DHError(e, f"failed to get the encoding of column {name}.") from e
-    return _column_encoding_from_j(j_optional.get()) if j_optional.isPresent() else None
-
-
-def wire_field(schema: jpy.JType | pa.Schema, name: str) -> pa.Field:
-    """Returns a column's unencoded field in a schema: the wire type, with children, nullability, and metadata, without
-    the run-end or top-level dictionary encoding ``column_encoding`` returns.
-
-    Args:
-        schema (jpy.JType | pa.Schema): the schema
-        name (str): the column name
-
-    Returns:
-        the unencoded field
-
-    Raises:
-        TypeError: if schema is not a Java Arrow Schema or a pyarrow Schema
-        DHError: if the schema has no field name
-    """
-    j_schema = _j_schema(schema)
-    try:
-        j_field = _JBarrageUtil.schemaWireField(j_schema, name)
-        return _pa_schema_from_j(_JSchema(_JList.of(j_field))).field(0)
-    except Exception as e:
-        raise DHError(e, f"failed to get the wire field of column {name}.") from e
-
-
-def check_compatibility(
-    schema: jpy.JType | pa.Schema, table: Table | TableDefinition
-) -> None:
-    """Checks a schema as the ``BARRAGE_SCHEMA_ATTRIBUTE`` of a table, and reports every problem at once: the schema
-    fields must each name a different table column, and a column the schema leaves out is not sent; the server must be
-    able to write each column's type as the column's wire type; and each encoding must apply to the column, so no
-    array, vector, or map column may be dictionary encoded.
-
-    Args:
-        schema (jpy.JType | pa.Schema): the schema, such as the result of ``BarrageSchemaBuilder.build``
-        table (Table | TableDefinition): the table the schema is for, or the table's definition
-
-    Raises:
-        TypeError: if schema is not a Java Arrow Schema or a pyarrow Schema, or table is not a Table or a
-            TableDefinition
-        DHError: listing every problem found
-    """
-    j_schema = _j_schema(schema)
-    if isinstance(table, Table):
-        j_definition = table.j_table.getDefinition()
-    elif isinstance(table, TableDefinition):
-        j_definition = table.j_table_definition
-    else:
-        raise TypeError(
-            f"table must be a Table or a TableDefinition, not {type(table).__name__}"
-        )
-    try:
-        _JBarrageUtil.schemaCheckCompatibility(j_schema, j_definition)
-    except Exception as e:
-        raise DHError(e, "the Barrage schema does not fit the table.") from e

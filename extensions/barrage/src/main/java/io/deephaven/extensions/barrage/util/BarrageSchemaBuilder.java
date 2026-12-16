@@ -314,8 +314,10 @@ public final class BarrageSchemaBuilder {
     /**
      * Replaces the column named {@code field.getName()} with {@code field}: the field's type, children, nullability,
      * and metadata become the column's wire type, and the field's run-end or dictionary encoding, if any, becomes the
-     * column's encoding. The field's dictionary id is not kept. Use for a field that the other methods cannot describe,
-     * such as a top-level field with {@code deephaven:type} metadata. A new name adds the column at the end.
+     * column's encoding. A run-end encoded field's column takes the nullability of the {@code values} child, since the
+     * {@code values} child holds the nulls. The field's dictionary id is not kept. Use for a field that the other
+     * methods cannot describe, such as a top-level field with {@code deephaven:type} metadata. A new name adds the
+     * column at the end.
      *
      * @param field the field
      * @return this builder

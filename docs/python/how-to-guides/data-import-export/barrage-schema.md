@@ -26,20 +26,19 @@ Annotate the schema when you are:
 
 You don't always need to annotate a column to get an encoding. Starting in version 43.0, the [server properties](../configuration/configuration-properties.md#how-to-set-properties) [`BarrageUtil.ree.autoDetectEnabled` and `BarrageUtil.dictionary.autoDetectEnabled`](../configuration/configuration-properties.md#barrage-encoding) are both on by default. In 42.x releases, both properties exist but are off by default. While either is enabled, an [Arrow Flight](./arrow-flight.md) client can receive run-end encoded or dictionary-encoded columns from a table you never annotated.
 
-Once a table has a schema attribute, the server follows that schema exactly, whatever these properties are set to. It doesn't auto-detect an encoding for any column of that table, so a column the schema leaves unencoded is sent unencoded. To keep the encodings auto-detection picks today and change only some columns, start the builder with `BarrageSchemaBuilder(table, auto_detect_encoding=True)`, as [Choose a starting point](#choose-a-starting-point) describes.
+Once a table has a schema attribute, the server follows that schema exactly, whatever these properties are set to. It doesn't auto-detect an encoding for any column of that table, so a column the schema leaves unencoded is sent unencoded. To keep the encodings auto-detection picks today and change only some columns, build the schema with `build_schema(table, auto_detect_encoding=True, ...)`, as [Choose a starting point](#choose-a-starting-point) describes.
 
 ## Steps to annotate a schema
 
-The [`deephaven.barrage_schema`](/core/pydoc/code/deephaven.barrage_schema.html) module builds the schema for you with [`BarrageSchemaBuilder`](/core/pydoc/code/deephaven.barrage_schema.html#deephaven.barrage_schema.BarrageSchemaBuilder):
+The [`deephaven.barrage_schema`](/core/pydoc/code/deephaven.barrage_schema.html) module builds the schema for you with [`build_schema`](../../reference/arrow/build-schema.md):
 
-1. Start the builder from the table: `BarrageSchemaBuilder(table)`. The builder holds one column per table column, each with the wire type Deephaven sends by default.
-2. Change the columns you need:
-   - `put_column(name, data_type)` sets a column's wire type, as a [pyarrow](https://arrow.apache.org/docs/python/) type such as `pa.string()`, `pa.dense_union([...])`, or `pa.map_(pa.string(), pa.string())`.
-   - `put_encoding(name, encoding)` sets a column's encoding, a `ColumnEncoding` such as `ColumnEncoding(run_end=RunEndWidth.INT32)`. Set the wire type first and the encoding last: `put_column` removes the column's encoding, since an encoding is chosen for a wire type.
-   - `remove_column(name)` leaves a column out of the export.
-3. Call [`build`](../../reference/arrow/barrage-schema-builder.md#methods), and attach the schema with [`with_attributes`](../../reference/table-operations/create/withAttributes.md) as the last step before export: `table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})`. Most table operations drop the attribute, as the note below lists.
+1. Call `build_schema(table, ...)`. The schema starts with one column per table column, each with the wire type Deephaven sends by default, and the keyword arguments change the columns you need:
+   - `column_types` maps a column to its wire type, as a [pyarrow](https://arrow.apache.org/docs/python/) type such as `pa.string()`, `pa.dense_union([...])`, or `pa.map_(pa.string(), pa.string())`.
+   - `encodings` maps a column to its encoding, a `ColumnEncoding` such as `ColumnEncoding(run_end=RunEndWidth.INT32)`. `build_schema` applies the encodings after the wire types, so an encoding always applies to the column's new wire type.
+   - `exclude` lists the columns to leave out of the export.
+2. Attach the schema with [`with_attributes`](../../reference/table-operations/create/withAttributes.md) as the last step before export: `table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})`. Most table operations drop the attribute, as the note below lists.
 
-The schema decides which columns Deephaven sends, and in what order: Deephaven sends the schema's fields in the schema's order, and doesn't send a table column the schema leaves out. Each field must name a different column of the table. To check a schema against the table before an export fails, call `check_compatibility(schema, table)`, which lists every problem at once.
+The schema decides which columns Deephaven sends, and in what order: Deephaven sends the schema's fields in the schema's order, and doesn't send a table column the schema leaves out. Each field must name a different column of the table. To check a schema against the table before an export fails, call `schema.check_compatibility(table)`, which lists every problem at once.
 
 The table, not the schema, supplies the display metadata Deephaven sends with each column, such as the column's description and whether the column is sortable. Set those through the table's attributes instead of on the schema.
 
@@ -58,10 +57,12 @@ The table, not the schema, supplies the display metadata Deephaven sends with ea
 
 ### Choose a starting point
 
-- `BarrageSchemaBuilder(table)` starts from what the table exports now. For a table without a schema attribute, that is one column per table column with the default wire type and no encoding. For a table that already has a schema attribute, such as a table uploaded over [Arrow Flight](./arrow-flight.md), the builder starts from the attribute, so a change keeps the rest of the attribute.
-- `BarrageSchemaBuilder(table, auto_detect_encoding=True)` also starts each column with the encoding [auto-detection](#encoding-auto-detection) picks for the table. The detection reads the table's data once, when the builder is created, and the result is fixed in the schema. A table that already has a schema attribute starts from the attribute and skips the detection; to detect again, start from `table.without_attributes(BARRAGE_SCHEMA_ATTRIBUTE)`.
-- `BarrageSchemaBuilder(table.definition)` starts over from the table's columns, and ignores a schema attribute the table already has.
-- `BarrageSchemaBuilder(schema)` starts from an existing pyarrow or Java schema, and `BarrageSchemaBuilder()` starts with no columns, for a schema built column by column.
+The first argument of `build_schema` decides the starting columns:
+
+- `build_schema(table)` starts from what the table exports now. For a table without a schema attribute, that is one column per table column with the default wire type and no encoding. For a table that already has a schema attribute, such as a table uploaded over [Arrow Flight](./arrow-flight.md), the schema starts from the attribute, so a change keeps the rest of the attribute.
+- `build_schema(table, auto_detect_encoding=True)` also starts each column with the encoding [auto-detection](#encoding-auto-detection) picks for the table. The detection reads the table's data once, when `build_schema` runs, and the result is fixed in the schema. A table that already has a schema attribute starts from the attribute and skips the detection; to detect again, start from `table.without_attributes(BARRAGE_SCHEMA_ATTRIBUTE)`.
+- `build_schema(table.definition)` starts over from the table's columns, and ignores a schema attribute the table already has.
+- `build_schema(schema)` starts from an existing `BarrageSchema` or pyarrow schema, and `build_schema(column_types={...})` starts with no columns, for a schema that lists every column.
 
 A starting point only seeds the columns, so a schema built from one table can be attached to another table with the same columns.
 
@@ -73,11 +74,7 @@ Deephaven writes each value to the first branch whose type is the value's Java c
 
 ```python test-set=barrage-schema order=table,union_table
 from deephaven import empty_table
-from deephaven.barrage_schema import (
-    BARRAGE_SCHEMA_ATTRIBUTE,
-    BarrageSchemaBuilder,
-    check_compatibility,
-)
+from deephaven.barrage_schema import BARRAGE_SCHEMA_ATTRIBUTE, build_schema
 import pyarrow as pa
 
 # Table creation: even rows hold a String, odd rows hold a Double
@@ -89,17 +86,15 @@ table = empty_table(20).update(
 )
 
 # Send Value as a dense union of String and Double
-schema = (
-    BarrageSchemaBuilder(table)
-    .put_column(
-        "Value",
-        pa.dense_union(
+schema = build_schema(
+    table,
+    column_types={
+        "Value": pa.dense_union(
             [pa.field("str_val", pa.string()), pa.field("double_val", pa.float64())]
-        ),
-    )
-    .build()
+        )
+    },
 )
-check_compatibility(schema, table)
+schema.check_compatibility(table)
 
 # Attach the schema. with_attributes returns a new table to export and leaves the original unchanged.
 union_table = table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})
@@ -113,7 +108,7 @@ The following example creates a table with a column of `Map<String, String>`. Th
 
 ```python test-set=barrage-schema order=table,map_string_table
 from deephaven import empty_table
-from deephaven.barrage_schema import BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder
+from deephaven.barrage_schema import BARRAGE_SCHEMA_ATTRIBUTE, build_schema
 import pyarrow as pa
 
 # Table creation: each row holds a Map<String, String>
@@ -124,11 +119,7 @@ table = empty_table(20).update(
     ]
 )
 
-schema = (
-    BarrageSchemaBuilder(table)
-    .put_column("Map", pa.map_(pa.string(), pa.string()))
-    .build()
-)
+schema = build_schema(table, column_types={"Map": pa.map_(pa.string(), pa.string())})
 
 # Attach the schema. with_attributes returns a new table to export and leaves the original unchanged.
 map_string_table = table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})
@@ -144,7 +135,7 @@ This example demonstrates using `Union` for values in a `Map` with `String` keys
 
 ```python test-set=barrage-schema order=table,map_union_table
 from deephaven import empty_table
-from deephaven.barrage_schema import BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder
+from deephaven.barrage_schema import BARRAGE_SCHEMA_ATTRIBUTE, build_schema
 import pyarrow as pa
 
 # Table creation: each map holds a String, a Double, a Long, and an Integer value
@@ -163,11 +154,7 @@ value_union = pa.dense_union(
         pa.field("int_val", pa.int32()),
     ]
 )
-schema = (
-    BarrageSchemaBuilder(table)
-    .put_column("Map", pa.map_(pa.string(), value_union))
-    .build()
-)
+schema = build_schema(table, column_types={"Map": pa.map_(pa.string(), value_union)})
 
 # Attach the schema. with_attributes returns a new table to export and leaves the original unchanged.
 map_union_table = table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})
@@ -200,19 +187,17 @@ The following example run-end encodes the `Status` column, which holds runs of `
 from deephaven import empty_table
 from deephaven.barrage_schema import (
     BARRAGE_SCHEMA_ATTRIBUTE,
-    BarrageSchemaBuilder,
     ColumnEncoding,
     RunEndWidth,
+    build_schema,
 )
 
 table = empty_table(100).update(
     ["Status = (ii % 10 < 7) ? `OPEN` : `CLOSED`", "Value = (int) ii"]
 )
 
-schema = (
-    BarrageSchemaBuilder(table)
-    .put_encoding("Status", ColumnEncoding(run_end=RunEndWidth.INT32))
-    .build()
+schema = build_schema(
+    table, encodings={"Status": ColumnEncoding(run_end=RunEndWidth.INT32)}
 )
 
 # Attach the schema. with_attributes returns a new table to export and leaves the original unchanged.
@@ -252,9 +237,9 @@ The following example dictionary encodes the `Status` column, which holds only t
 from deephaven import empty_table
 from deephaven.barrage_schema import (
     BARRAGE_SCHEMA_ATTRIBUTE,
-    BarrageSchemaBuilder,
     ColumnEncoding,
     DictWidth,
+    build_schema,
 )
 
 table = empty_table(100).update(
@@ -264,17 +249,15 @@ table = empty_table(100).update(
     ]
 )
 
-schema = (
-    BarrageSchemaBuilder(table)
-    .put_encoding("Status", ColumnEncoding(dictionary=DictWidth.INT32))
-    .build()
+schema = build_schema(
+    table, encodings={"Status": ColumnEncoding(dictionary=DictWidth.INT32)}
 )
 
 # Attach the schema. with_attributes returns a new table to export and leaves the original unchanged.
 dict_table = table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})
 ```
 
-[`build`](../../reference/arrow/barrage-schema-builder.md#methods) gives each dictionary its own id, so you don't track the ids other columns use. Deephaven sends every dictionary unordered: the server adds values to a dictionary in the order the values first appear in the data.
+[`build_schema`](../../reference/arrow/build-schema.md) gives each dictionary its own id, so you don't track the ids other columns use. Deephaven sends every dictionary unordered: the server adds values to a dictionary in the order the values first appear in the data.
 
 To confirm that Deephaven sends `Status` dictionary encoded, run the check in [Verify the encoding from a subscriber](#verify-the-encoding-from-a-subscriber) against `dict_table`.
 
@@ -286,32 +269,30 @@ A column can be both run-end encoded and dictionary encoded: Deephaven sends eac
 from deephaven import empty_table
 from deephaven.barrage_schema import (
     BARRAGE_SCHEMA_ATTRIBUTE,
-    BarrageSchemaBuilder,
     ColumnEncoding,
     DictWidth,
     RunEndWidth,
-    column_encoding,
+    build_schema,
 )
 
 table = empty_table(100).update(
     ["Status = (ii % 10 < 7) ? `OPEN` : `CLOSED`", "Value = (int) ii"]
 )
 
-schema = (
-    BarrageSchemaBuilder(table)
-    .put_encoding(
-        "Status", ColumnEncoding(run_end=RunEndWidth.INT32, dictionary=DictWidth.INT32)
-    )
-    .build()
+schema = build_schema(
+    table,
+    encodings={
+        "Status": ColumnEncoding(run_end=RunEndWidth.INT32, dictionary=DictWidth.INT32)
+    },
 )
 
 # Read back the encoding the schema gives Status
-print(column_encoding(schema, "Status"))
+print(schema.column_encoding("Status"))
 
 both_table = table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})
 ```
 
-`column_encoding` reads a column's encoding back from any schema. Pass it `export_schema(table)` to see the encodings [auto-detection](#encoding-auto-detection) picks for a table you didn't annotate.
+`column_encoding` reads a column's encoding back from any schema. Call it on `export_schema(table)` to see the encodings [auto-detection](#encoding-auto-detection) picks for a table you didn't annotate.
 
 ## Verify the encoding from a subscriber
 
@@ -324,47 +305,39 @@ To check the encoding from a subscriber:
 3. Subscribe to `ree_table` over a [URI](../use-uris.md) with [`resolve`](../../reference/data-import-export/uri.md), from a second Deephaven instance or from the same one.
 4. Read the attribute from the table that [`resolve`](../../reference/data-import-export/uri.md) returns. Don't read it from a derived table. Most operations drop the attribute, as [Steps to annotate a schema](#steps-to-annotate-a-schema) describes.
 
-The following code subscribes and prints the encoding of each column:
+The following code subscribes and prints the encoding and wire type of each column:
 
 ```python skip-test
 from deephaven.barrage_schema import BARRAGE_SCHEMA_ATTRIBUTE
 from deephaven.uri import resolve
-import jpy
-
-ArrowTypeID = jpy.get_type("org.apache.arrow.vector.types.pojo.ArrowType$ArrowTypeID")
 
 # Subscribe to the exported table; client_table is a live Barrage subscription
 client_table = resolve("dh+plain://localhost:10000/scope/ree_table")
 
-# The schema the server actually exported with, as an org.apache.arrow.vector.types.pojo.Schema
-wire_schema = client_table.j_table.getAttribute(BARRAGE_SCHEMA_ATTRIBUTE)
+# The schema the server actually exported with, as a BarrageSchema
+wire_schema = client_table.attributes()[BARRAGE_SCHEMA_ATTRIBUTE]
 
-for field in wire_schema.getFields().toArray():
-    ree = field.getType().getTypeID() == ArrowTypeID.RunEndEncoded
-    # A dictionary lives on the field itself, or on the REE values child when doubly encoded
-    values_field = field.getChildren().get(1) if ree else field
-    run_ends = f" run_ends={field.getChildren().get(0).getType()}" if ree else ""
+for name in wire_schema.column_names:
     print(
-        f"{field.getName()}: run_end_encoded={str(ree).lower()}{run_ends}"
-        f" dictionary_encoded={str(values_field.getDictionary() is not None).lower()}"
-        f" arrow_type={values_field.getType()}"
+        f"{name}: encoding={wire_schema.column_encoding(name)}"
+        f" wire_type={wire_schema.wire_field(name).type}"
     )
 ```
 
 This prints:
 
 ```text
-Status: run_end_encoded=true run_ends=Int(32, true) dictionary_encoded=false arrow_type=Utf8
-Value: run_end_encoded=false dictionary_encoded=false arrow_type=Int(32, true)
+Status: encoding=ColumnEncoding(run_end=RunEndWidth.INT32, dictionary=None) wire_type=string
+Value: encoding=None wire_type=int32
 ```
 
-`Status` arrived as `RunEndEncoded` with `Int32` run ends, exactly as annotated, while Deephaven sent `Value` unencoded. Running the same check against `dict_table` from the [dictionary-encoded example](#example-dictionary-encode-a-column) prints `dictionary_encoded=true` for `Status` instead.
+`Status` arrived run-end encoded with `Int32` run ends, exactly as annotated, while Deephaven sent `Value` unencoded. Running the same check against `dict_table` from the [dictionary-encoded example](#example-dictionary-encode-a-column) prints `ColumnEncoding(run_end=None, dictionary=DictWidth.INT32)` for `Status` instead.
 
-The same check works on a static table you did not annotate: it shows which encodings [auto-detection](#encoding-auto-detection) picked. With both auto-detection properties turned off, it prints `false` for `run_end_encoded` and `dictionary_encoded` on every column.
+The same check works on a static table you did not annotate: it shows which encodings [auto-detection](#encoding-auto-detection) picked. With both auto-detection properties turned off, it prints `encoding=None` for every column.
 
 Don't rely on this check for a ticking table you didn't annotate. The server picks encodings by sampling the table's current data each time it computes a schema, so the encoding this check reports can differ from the one the subscription uses. Subscriptions at the same update interval share one schema, computed when the first subscription started. A subscription at a different update interval gets its own. The [server log](#verify-the-encoding-from-the-server-log) records each computation. For an encoding that stays fixed, and that this check reports exactly, annotate the table.
 
-Use `print(wire_schema.toJson())` to dump the entire export schema, including each field's `deephaven:type` metadata, which records the Deephaven column type the field came from.
+Use `print(wire_schema.j_object.toJson())` to dump the entire export schema, including each field's `deephaven:type` metadata, which records the Deephaven column type the field came from.
 
 > [!NOTE]
 > Because both encodings are transport-only, the subscriber's `Status` column is still a `String` and its [`TableDefinition`](/core/pydoc/code/deephaven.table.html#deephaven.table.TableDefinition) is the same either way. The schema attribute is the only place that shows how Deephaven sent the bytes.

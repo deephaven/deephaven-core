@@ -146,19 +146,19 @@ Count: [[1,2,null,4]]
 
 To choose each column's wire type on export, attach a Flight schema to the table. The schema you attach overrides the default schema, which Deephaven generates from the table's column types.
 
-- Build the schema with [`BarrageSchemaBuilder`](/core/pydoc/code/deephaven.barrage_schema.html#deephaven.barrage_schema.BarrageSchemaBuilder) from the [`deephaven.barrage_schema`](/core/pydoc/code/deephaven.barrage_schema.html) module, which starts from the wire types Deephaven sends by default, so you change only the columns you need.
+- Build the schema with [`build_schema`](../../reference/arrow/build-schema.md) from the [`deephaven.barrage_schema`](/core/pydoc/code/deephaven.barrage_schema.html) module, which starts from the wire types Deephaven sends by default, so you change only the columns you need.
 - Attach it with [`with_attributes`](../../reference/table-operations/create/withAttributes.md) under the key `BARRAGE_SCHEMA_ATTRIBUTE` from the same module, which holds the attribute name `BarrageSchema` ([`Table.BARRAGE_SCHEMA_ATTRIBUTE`](/core/javadoc/io/deephaven/engine/table/Table.html#BARRAGE_SCHEMA_ATTRIBUTE) in Java).
 
 The following example changes the wire type of column `D` from `Int(64, signed)` to `Timestamp(MILLISECOND)`. Deephaven's default `long` writer treats each value as nanoseconds and converts it to milliseconds on the wire:
 
 ```python order=null
 from deephaven import empty_table
-from deephaven.barrage_schema import BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder
+from deephaven.barrage_schema import BARRAGE_SCHEMA_ATTRIBUTE, build_schema
 import pyarrow as pa
 
 t = empty_table(32).update("D = ii * 1_000_000_000L")
 
-schema = BarrageSchemaBuilder(t).put_column("D", pa.timestamp("ms")).build()
+schema = build_schema(t, column_types={"D": pa.timestamp("ms")})
 
 t = t.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})
 ```
@@ -186,7 +186,7 @@ Most table operations drop this attribute, even when they keep every column's ty
 
 [Row-position filters](../use-filters.md#filter-by-row-position), such as [`head`](../../reference/table-operations/filter/head.md) and [`tail`](../../reference/table-operations/filter/tail.md), drop it.
 
-To preserve the original wire types after any other operation, start a builder from the uploaded table, which starts from the stored schema: `BarrageSchemaBuilder(uploaded)`. Adjust the builder to the result table's columns, for example with `remove_column` for a dropped column, check the schema with `check_compatibility(schema, result)`, and attach the schema to the result with [`with_attributes`](../../reference/table-operations/create/withAttributes.md). Deephaven sends the schema's fields in the schema's order and doesn't send a column the schema leaves out; each field must name a column of the result table.
+To preserve the original wire types after any other operation, build a schema from the uploaded table, which starts from the stored schema: `build_schema(uploaded, ...)`. Adjust the schema to the result table's columns, for example with `exclude` for a dropped column, check the schema with `schema.check_compatibility(result)`, and attach the schema to the result with [`with_attributes`](../../reference/table-operations/create/withAttributes.md). Deephaven sends the schema's fields in the schema's order and doesn't send a column the schema leaves out; each field must name a column of the result table.
 
 ## Turn off the default `toString` export
 

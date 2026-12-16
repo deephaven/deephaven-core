@@ -7,10 +7,10 @@ from collections.abc import Sequence
 
 from deephaven.barrage_schema import (
     BARRAGE_SCHEMA_ATTRIBUTE,
-    BarrageSchemaBuilder,
     ColumnEncoding,
     DictWidth,
     RunEndWidth,
+    build_schema,
 )
 from deephaven.table import Table
 
@@ -23,15 +23,15 @@ def with_barrage_encodings(
 ) -> Table:
     """Returns the table with a Barrage schema attribute that dictionary encodes dict_cols, run-end encodes ree_cols,
     and run-end encodes ree_dict_cols over dictionary encoded values."""
-    # A builder started from the table definition has no encodings, so the encodings named here are the only ones
-    builder = BarrageSchemaBuilder(table.definition)
+    encodings = {}
     for name in dict_cols:
-        builder.put_encoding(name, ColumnEncoding(dictionary=DictWidth.INT32))
+        encodings[name] = ColumnEncoding(dictionary=DictWidth.INT32)
     for name in ree_cols:
-        builder.put_encoding(name, ColumnEncoding(run_end=RunEndWidth.INT32))
+        encodings[name] = ColumnEncoding(run_end=RunEndWidth.INT32)
     for name in ree_dict_cols:
-        builder.put_encoding(
-            name,
-            ColumnEncoding(run_end=RunEndWidth.INT32, dictionary=DictWidth.INT32),
+        encodings[name] = ColumnEncoding(
+            run_end=RunEndWidth.INT32, dictionary=DictWidth.INT32
         )
-    return table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: builder.build()})
+    # A schema started from the table definition has no encodings, so the encodings named here are the only ones
+    schema = build_schema(table.definition, encodings=encodings)
+    return table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})

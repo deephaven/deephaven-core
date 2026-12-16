@@ -1436,8 +1436,8 @@
                 "label": "Arrow",
                 "items": [
                   {
-                    "label": "BarrageSchemaBuilder",
-                    "path": "reference/arrow/barrage-schema-builder.md"
+                    "label": "build_schema",
+                    "path": "reference/arrow/build-schema.md"
                   },
                   {
                     "label": "read_feather",
