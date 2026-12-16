@@ -56,6 +56,7 @@ import org.junit.Test;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -67,6 +68,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
@@ -1172,8 +1174,7 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
         assertFieldIsNotREE(schema, "Key");
         assertFieldIsNotREE(schema, "Value");
 
-        final ExportedTableCreationResponse response = ExportUtil.buildTableCreationResponse(
-                Ticket.newBuilder().setTicket(ByteString.copyFromUtf8("e/1")).build(), table);
+        final ExportedTableCreationResponse response = buildTableCreationResponse(table);
         assertThat(response.getSize()).isEqualTo(Long.MIN_VALUE);
         assertThat(response.getSchemaHeader().isEmpty()).isFalse();
     }
@@ -1285,11 +1286,78 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
         });
     }
 
+    @Test
+    public void testUnreadablePartitionDoesNotFailSchema() {
+        testUnreadablePartitionDoesNotFailSchema(false);
+        testUnreadablePartitionDoesNotFailSchema(true);
+    }
+
+    private void testUnreadablePartitionDoesNotFailSchema(final boolean refreshing) {
+        // DH-24823: an old partition whose data files cannot be read failed every fetch of the source table, because
+        // building the schema sampled data from every partition. The partition is sized while intact, as an old
+        // partition was when first discovered, and then truncated so that reading the partition's data fails.
+        withPartitionedSourceTable(refreshing, (source, dataDir) -> {
+            assertThat(source).isInstanceOf(UncoalescedTable.class);
+            assertThat(source.isRefreshing()).isEqualTo(refreshing);
+            final Table coalesced = source.coalesce();
+            assertThat(coalesced.size()).isEqualTo(1000);
+
+            final File[] oldPartitionFiles = new File(dataDir, "Date=2026-11-13").listFiles();
+            assertThat(oldPartitionFiles).hasSize(1);
+            try (final RandomAccessFile oldPartitionFile = new RandomAccessFile(oldPartitionFiles[0], "rw")) {
+                // Keep only the leading magic bytes.
+                oldPartitionFile.setLength(4);
+            } catch (final IOException e) {
+                throw new UncheckedIOException(e);
+            }
+            for (final String columnName : List.of("Sym", "Val")) {
+                final ColumnSource<?> columnSource = coalesced.getColumnSource(columnName);
+                final Throwable readFailure = catchThrowable(() -> {
+                    try (final ColumnSource.GetContext context = columnSource.makeGetContext(1000)) {
+                        columnSource.getChunk(context, coalesced.getRowSet());
+                    }
+                });
+                assertThat(readFailure).as("reading %s from the truncated partition fails", columnName).isNotNull();
+            }
+
+            // The export response for the source table neither coalesces the source table nor reads data.
+            assertThat(buildTableCreationResponse(source).getSchemaHeader().isEmpty()).isFalse();
+
+            // The coalesced table's sample spans the truncated partition, so the unreadable columns get no sampled
+            // encoding, and the schema is still built.
+            assertThat(buildTableCreationResponse(coalesced).getSchemaHeader().isEmpty()).isFalse();
+            final Map<String, ColumnEncoding> coalescedEncodings = BarrageUtil.inferEncodings(coalesced);
+            assertThat(coalescedEncodings).doesNotContainKey("Val");
+            // The symbol table probe reads only Parquet metadata, which the location read while intact.
+            assertThat(coalescedEncodings.get("Sym")).isEqualTo(ColumnEncoding.DICTIONARY_ENCODED_INT32);
+
+            // A partition filter prunes the truncated partition before anything reads data.
+            final Table today = source.where("Date = `2026-12-15`");
+            assertThat(today.size()).isEqualTo(500);
+            assertThat(buildTableCreationResponse(today).getSchemaHeader().isEmpty()).isFalse();
+            assertThat(BarrageUtil.inferEncodings(today).get("Sym")).isEqualTo(ColumnEncoding.DICTIONARY_ENCODED_INT32);
+        });
+    }
+
+    private static ExportedTableCreationResponse buildTableCreationResponse(final Table table) {
+        return ExportUtil.buildTableCreationResponse(
+                Ticket.newBuilder().setTicket(ByteString.copyFromUtf8("e/1")).build(), table);
+    }
+
     /**
-     * Runs {@code test} against a key-value partitioned Parquet table, an uncoalesced source table with two
+     * Runs {@code test} against a static key-value partitioned Parquet table, an uncoalesced source table with two
      * {@code Date} partitions, a symbol table backed {@code Sym} column and a {@code Val} column.
      */
     private static void withPartitionedSourceTable(final Consumer<Table> test) {
+        withPartitionedSourceTable(false, (source, dataDir) -> test.accept(source));
+    }
+
+    /**
+     * Runs {@code test} against a key-value partitioned Parquet table, an uncoalesced source table with two
+     * {@code Date} partitions ({@code 2026-11-13} and {@code 2026-12-15}, 500 rows each), a symbol table backed
+     * {@code Sym} column and a {@code Val} column. The test also receives the directory that holds the table's files.
+     */
+    private static void withPartitionedSourceTable(final boolean refreshing, final BiConsumer<Table, File> test) {
         final TableDefinition definition = TableDefinition.of(
                 ColumnDefinition.ofString("Date").withPartitioning(),
                 ColumnDefinition.ofString("Sym"),
@@ -1311,7 +1379,8 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
             test.accept(ParquetTools.readTable(dataDir.getPath(), ParquetInstructions.builder()
                     .setFileLayout(ParquetInstructions.ParquetFileLayout.KV_PARTITIONED)
                     .setTableDefinition(definition)
-                    .build()));
+                    .setIsRefreshing(refreshing)
+                    .build()), dataDir);
         } finally {
             TrackedFileHandleFactory.getInstance().closeAll();
             FileUtils.deleteRecursively(dataDir);
