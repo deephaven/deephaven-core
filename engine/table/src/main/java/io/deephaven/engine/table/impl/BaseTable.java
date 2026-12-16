@@ -428,7 +428,9 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
                 CopyAttributeOperation.Flatten, // add flatten for now because web flattens all views
                 CopyAttributeOperation.Preview));
 
+        // kept only by operations whose result has the same columns as the table that carries the schema
         tempMap.put(BARRAGE_SCHEMA_ATTRIBUTE, EnumSet.of(
+                CopyAttributeOperation.Coalesce,
                 CopyAttributeOperation.Filter,
                 CopyAttributeOperation.FirstBy,
                 CopyAttributeOperation.Flatten,
