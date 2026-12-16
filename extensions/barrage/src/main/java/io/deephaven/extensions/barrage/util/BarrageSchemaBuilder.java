@@ -553,7 +553,8 @@ public final class BarrageSchemaBuilder {
      * @param field the column's unencoded field
      * @param nextDictId the next free dictionary id
      * @return the field with renumbered nested dictionaries
-     * @throws IllegalArgumentException if a nested dictionary index is unsigned
+     * @throws IllegalArgumentException if a nested dictionary index is unsigned, or a nested dictionary is over a list,
+     *         union, map, or other complex wire type, which the export cannot send as a dictionary
      */
     private static Field renumberNestedDictionaries(
             @NotNull final String column,
@@ -567,6 +568,12 @@ public final class BarrageSchemaBuilder {
             Field renumbered = renumberNestedDictionaries(column, child, nextDictId);
             final DictionaryEncoding dictionary = renumbered.getDictionary();
             if (dictionary != null) {
+                // as for a column's own encoding, a dictionary entry must be a single value
+                if (renumbered.getType().isComplex()) {
+                    throw new IllegalArgumentException("Column " + column + ": field " + child.getName()
+                            + ": dictionary encoding does not apply to a " + renumbered.getType().getTypeID()
+                            + " wire type");
+                }
                 if (!dictionary.getIndexType().getIsSigned()) {
                     throw new IllegalArgumentException("Column " + column + ": field " + child.getName()
                             + " has an unsigned dictionary index (" + dictionary.getIndexType()

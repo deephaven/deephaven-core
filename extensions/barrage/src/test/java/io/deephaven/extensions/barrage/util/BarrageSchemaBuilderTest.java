@@ -706,6 +706,22 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
         assertThatThrownBy(() -> BarrageSchemaBuilder.empty().putField(unsigned).build())
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("unsigned dictionary index");
+
+        // a nested dictionary over a list, as for a column's own encoding, is rejected by build() and by the check
+        final DictionaryEncoding anyDictionary = new DictionaryEncoding(0, false, new ArrowType.Int(32, true));
+        final Field innerList = new Field("item", new FieldType(true, ArrowType.List.INSTANCE, anyDictionary),
+                List.of(new Field("item", new FieldType(true, ArrowType.Utf8.INSTANCE, anyDictionary), List.of())));
+        final Field listOfDictionaryLists =
+                new Field("SS", FieldType.nullable(ArrowType.List.INSTANCE), List.of(innerList));
+        assertThatThrownBy(() -> BarrageSchemaBuilder.empty().putField(listOfDictionaryLists).build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Column SS: field item: dictionary encoding does not apply to a List wire type");
+        final TableDefinition stringArrays =
+                TableDefinition.of(ColumnDefinition.fromGenericType("SS", String[][].class));
+        assertThatThrownBy(() -> BarrageUtil.schemaCheckCompatibility(
+                new Schema(List.of(listOfDictionaryLists)), stringArrays))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("dictionary encoding does not apply to a List wire type");
     }
 
     @Test
