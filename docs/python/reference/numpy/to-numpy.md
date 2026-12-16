@@ -14,7 +14,7 @@ The `to_numpy` function produces a NumPy array from a table.
 > - The converted columns have different data types. Without `cols`, every column is converted.
 > - A converted `Boolean` or `String` column contains a [null](../query-language/types/nulls.md). NumPy `bool` and `str` arrays have no null value.
 >
-> To convert columns of mixed types, pass `cols` with columns of one type, as the second [example](#examples) does. To convert a `Boolean` or `String` column that holds nulls, filter out the nulls with [`where`](../table-operations/filter/where.md) first, or use [`to_pandas`](../pandas/to-pandas.md), which by default converts those nulls to `pd.NA`.
+> To convert columns of mixed types, pass `cols` with columns of one type, as the second [example](#examples) does. To convert a `Boolean` or `String` column that holds nulls, filter out the nulls with [`where`](../table-operations/filter/where.md) first, or use [`to_pandas`](../pandas/to-pandas.md), which keeps them as [missing values](../pandas/to-pandas.md#column-data-types-and-nulls) by default.
 
 ## Syntax
 

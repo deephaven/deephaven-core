@@ -67,7 +67,7 @@ On the non-PyArrow path, a name can keep non-ASCII letters, such as `café`. Suc
 - Any other index adds one column per index level, after the data columns.
 - Each index column takes its level's name, renamed with the PyArrow rules if needed.
 - A level with no name, or whose name matches one of the columns being converted, is named `__index_level_N__`, where `N` is the level's position in the index, starting at 0.
-- An index of a type that the PyArrow conversion cannot read into a table, such as a string index, makes the PyArrow conversion fail. `to_table` then uses the non-PyArrow path, so the table has no index columns and the non-PyArrow renaming rules apply.
+- An index of a type that the PyArrow conversion cannot read into a table, such as an index stored as the PyArrow type `large_string`, makes the PyArrow conversion fail. With pandas 3.0.0 or later, an index of Python strings uses `large_string` by default. `to_table` then uses the non-PyArrow path, so the table has no index columns and the non-PyArrow renaming rules apply.
 
 To keep the index out of the table, call `df.reset_index(drop=True)` before `to_table`.
 

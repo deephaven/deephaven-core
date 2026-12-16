@@ -67,7 +67,7 @@ The data types of the DataFrame's columns, and the markers for missing values, d
 With `"numpy_nullable"` or `"pyarrow"`, `to_pandas` converts the table through [PyArrow](../../how-to-guides/pyarrow.md):
 
 - Columns that get one of the data types listed under `dtype_backend` show each [Deephaven null](../query-language/types/nulls.md) as `pd.NA`.
-- With `"numpy_nullable"`, a `NaN` value in a `float` or `double` column also becomes `pd.NA`, so it cannot be told apart from a null.
+- With `"numpy_nullable"` and pandas 3.0.0 or later, a `NaN` value in a `float` or `double` column also becomes `pd.NA`, so it cannot be told apart from a null. Earlier versions of pandas keep it as `NaN`.
 - Other columns use PyArrow's own conversion and its missing-value marker. For example, with `"numpy_nullable"`, an `Instant` column becomes `datetime64[ns, UTC]` and its nulls become `NaT`.
 - A `ZonedDateTime` column becomes a UTC timestamp column. Its original time zone is not kept.
 
