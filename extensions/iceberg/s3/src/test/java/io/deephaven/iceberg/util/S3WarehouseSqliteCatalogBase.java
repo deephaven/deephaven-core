@@ -269,7 +269,8 @@ abstract class S3WarehouseSqliteCatalogBase extends SqliteCatalogBase {
 
     /**
      * Each catalog has its own FileIO, as each REST-catalog table does when its load response carries config or
-     * credentials. Reading through more FileIOs must not add AWS SDK thread pools.
+     * credentials. Reading through more FileIOs must not add AWS SDK thread pools, and closing one FileIO must leave
+     * the shared executors usable by the rest.
      */
     @Test
     void testFileIOsShareSdkThreadPools(TestInfo testInfo, @TempDir Path rootDir)

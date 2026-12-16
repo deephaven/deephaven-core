@@ -16,6 +16,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class SharedS3ExecutorsTest {
 
+    /**
+     * Setting the shared scheduled executor must merge into the builder's existing override configuration, not replace
+     * it: {@link S3ClientFactory} sets the retry strategy and profile there first.
+     */
     @Test
     void scheduledExecutorKeepsOtherOverrides() {
         final RetryStrategy retryStrategy = StandardRetryStrategy.builder().maxAttempts(7).build();
@@ -34,6 +38,9 @@ class SharedS3ExecutorsTest {
         assertThat(config.scheduledExecutorService()).isPresent();
     }
 
+    /**
+     * Separate builders get the same scheduled executor instance, so each new client does not start its own pool.
+     */
     @Test
     void scheduledExecutorIsShared() {
         final S3AsyncClientBuilder first = S3AsyncClient.builder();
