@@ -677,7 +677,9 @@ public final class BarrageSchemaBuilder {
                     throw notWritable(column, type, field, "a map needs a java.util.Map column");
                 }
                 // the map writer reads the key and the value from the one entries struct
-                if (field.getChildren().size() != 1 || field.getChildren().get(0).getChildren().size() != 2) {
+                if (field.getChildren().size() != 1
+                        || field.getChildren().get(0).getType().getTypeID() != ArrowType.ArrowTypeID.Struct
+                        || field.getChildren().get(0).getChildren().size() != 2) {
                     throw notWritable(column, type, field,
                             "a map needs one entries struct holding exactly a key and a value");
                 }

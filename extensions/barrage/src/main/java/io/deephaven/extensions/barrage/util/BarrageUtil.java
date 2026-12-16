@@ -1248,23 +1248,20 @@ public class BarrageUtil {
             // BARRAGE_SCHEMA_ATTRIBUTE, so an attribute holding the default fields exports exactly what no attribute
             // does. A caller who sends a different component type puts the tag on the attribute's field, and that
             // metadata wins below.
-            if (isTypeNativelySupported(dataType)) {
+            // A value of a type the server does not send natively is sent through toString(), so a list of such
+            // values arrives as a list of strings, nested as deeply as the column's arrays. The component tag names
+            // the type a reader builds for the list's elements. When the column's own type cannot hold that component
+            // type (a UUID[] cannot hold Strings), the type tag names the array of the component type instead, so a
+            // reader can build a column definition from the two tags.
+            if (componentType == null) {
                 putMetadata(metadata, ATTR_TYPE_TAG, dataType.getCanonicalName());
-                if (componentType != null) {
-                    if (isTypeNativelySupported(componentType)) {
-                        putMetadata(metadata, ATTR_COMPONENT_TYPE_TAG, componentType.getCanonicalName());
-                    } else {
-                        // Otherwise, component type will be converted to a string
-                        putMetadata(metadata, ATTR_COMPONENT_TYPE_TAG, String.class.getCanonicalName());
-                    }
-                }
             } else {
-                // Otherwise, send the data type as is, but we will serialize to a string; an array of such values is
-                // sent as a list of strings, so a reader must build String components
-                putMetadata(metadata, ATTR_TYPE_TAG, dataType.getCanonicalName());
-                if (componentType != null) {
-                    putMetadata(metadata, ATTR_COMPONENT_TYPE_TAG, String.class.getCanonicalName());
-                }
+                final Class<?> sentComponentType = typeSentFor(componentType);
+                final Class<?> sentType = dataType.isArray() && !componentType.isAssignableFrom(sentComponentType)
+                        ? Array.newInstance(sentComponentType, 0).getClass()
+                        : dataType;
+                putMetadata(metadata, ATTR_TYPE_TAG, sentType.getCanonicalName());
+                putMetadata(metadata, ATTR_COMPONENT_TYPE_TAG, sentComponentType.getCanonicalName());
             }
 
             // Only one of these will be true, if any are true the column will not be visible
@@ -1744,6 +1741,24 @@ public class BarrageUtil {
         });
 
         return result;
+    }
+
+    /**
+     * Returns the type a reader receives for values of {@code type}: {@code type} itself when the server sends the type
+     * natively, {@code String} when the server sends each value through {@code toString()}, and for an array, the array
+     * of the type received for the array's component type, so {@code UUID[][]} is received as {@code String[][]}.
+     *
+     * @param type the type of the values sent
+     * @return the type a reader receives for the values
+     */
+    private static Class<?> typeSentFor(@NotNull final Class<?> type) {
+        if (type.isArray() && !type.getComponentType().isPrimitive()) {
+            final Class<?> sentComponentType = typeSentFor(type.getComponentType());
+            return sentComponentType == type.getComponentType()
+                    ? type
+                    : Array.newInstance(sentComponentType, 0).getClass();
+        }
+        return isTypeNativelySupported(type) ? type : String.class;
     }
 
     private static boolean isTypeNativelySupported(final Class<?> typ) {

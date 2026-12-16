@@ -881,6 +881,11 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
         final Field keyOnly = new Field("M", FieldType.nullable(new ArrowType.Map(false)), List.of(
                 new Field("entries", FieldType.notNullable(ArrowType.Struct.INSTANCE), List.of(
                         new Field("key", FieldType.notNullable(ArrowType.Utf8.INSTANCE), null)))));
+        // a map whose entries child holds a key and a value but is not a struct; the map writer writes a struct there
+        final Field utf8Entries = new Field("N", FieldType.nullable(new ArrowType.Map(false)), List.of(
+                new Field("entries", FieldType.notNullable(ArrowType.Utf8.INSTANCE), List.of(
+                        new Field("key", FieldType.notNullable(ArrowType.Utf8.INSTANCE), null),
+                        new Field("value", FieldType.nullable(ArrowType.Utf8.INSTANCE), null)))));
         // a list without an element
         final Field noElement = new Field("A", FieldType.nullable(ArrowType.List.INSTANCE), List.of());
         // a run-end list element without a values child
@@ -889,14 +894,18 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
                         new Field("run_ends", FieldType.notNullable(new ArrowType.Int(32, true)), null)))));
         final TableDefinition definition = TableDefinition.of(
                 ColumnDefinition.fromGenericType("M", Map.class),
+                ColumnDefinition.fromGenericType("N", Map.class),
                 ColumnDefinition.of("A", Type.intType().arrayType()),
                 ColumnDefinition.fromGenericType("SA", String[].class));
         assertThatThrownBy(() -> checkBuilt(BarrageSchemaBuilder.from(definition)
                 .putField(keyOnly)
+                .putField(utf8Entries)
                 .putField(noElement)
                 .putField(noValues), definition))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("3 problems")
+                .hasMessageContaining("4 problems")
+                .hasMessageContaining("Column M: ")
+                .hasMessageContaining("Column N: ")
                 .hasMessageContaining("a map needs one entries struct holding exactly a key and a value")
                 .hasMessageContaining("a list needs exactly one element child, not 0")
                 .hasMessageContaining("a run-end field needs exactly a run_ends and a values child, not 1 children");

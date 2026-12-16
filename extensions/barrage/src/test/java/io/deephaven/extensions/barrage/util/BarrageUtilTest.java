@@ -933,24 +933,39 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
 
     /**
      * An array of a type the server sends through {@code toString()}, such as {@code Object[]}, travels as a list of
-     * strings. The export tags the column's component type as {@code String}, with or without a
-     * {@link Table#BARRAGE_SCHEMA_ATTRIBUTE}, so a Java client builds a String reader for the list's elements instead
-     * of asking for an Object reader that does not exist.
+     * strings, nested as deeply as the column's arrays. The export tags a type and component type a reader can build
+     * from that list, with or without a {@link Table#BARRAGE_SCHEMA_ATTRIBUTE}: {@code Object[]} keeps the column's
+     * type with {@code String} components, while {@code UUID[]}, which cannot hold strings, is tagged {@code String[]},
+     * and {@code Object[][]} keeps the column's type with {@code String[]} components. A Java client then builds a
+     * column definition and readers for the column instead of failing on an invalid component type.
      */
     @Test
-    public void testObjectArrayColumnTagsStringComponent() {
-        final Table base = emptyTable(2).update("O = new Object[] {1, `a`}");
+    public void testArrayOfToStringTypeTagsReadableTypes() {
+        final Table base = emptyTable(2).update(
+                "O = new Object[] {1, `a`}",
+                "U = new java.util.UUID[] {java.util.UUID.randomUUID()}",
+                "OO = new Object[][] {new Object[] {1, `a`}}");
+        final Map<String, List<String>> expectedTags = Map.of(
+                "O", List.of("java.lang.Object[]", "java.lang.String"),
+                "U", List.of("java.lang.String[]", "java.lang.String"),
+                "OO", List.of("java.lang.Object[][]", "java.lang.String[]"));
         final Table annotated = base.withAttributes(
                 Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder.from(base).build()));
         for (final Table table : List.of(base, annotated)) {
             final Schema schema = BarrageUtil.schemaFromTable(table);
-            assertThat(schema.getFields().get(0).getMetadata())
-                    .containsEntry("deephaven:type", "java.lang.Object[]")
-                    .containsEntry("deephaven:componentType", "java.lang.String");
+            for (final Field field : schema.getFields()) {
+                final List<String> tags = expectedTags.get(field.getName());
+                assertThat(field.getMetadata())
+                        .as(field.getName())
+                        .containsEntry("deephaven:type", tags.get(0))
+                        .containsEntry("deephaven:componentType", tags.get(1));
+            }
             final org.apache.arrow.flatbuf.Schema flatbufSchema =
                     SchemaHelper.flatbufSchema(ByteBuffer.wrap(schema.serializeAsMessage()));
             final BarrageUtil.ConvertedArrowSchema converted = BarrageUtil.convertArrowSchema(flatbufSchema);
-            assertThat(converted.tableDef.getColumns().get(0).getComponentType()).isEqualTo(String.class);
+            assertThat(converted.tableDef.getColumn("O").getComponentType()).isEqualTo(String.class);
+            assertThat(converted.tableDef.getColumn("U").getDataType()).isEqualTo(String[].class);
+            assertThat(converted.tableDef.getColumn("OO").getComponentType()).isEqualTo(String[].class);
             converted.computeChunkReaders(DefaultChunkReaderFactory.INSTANCE, flatbufSchema,
                     BarrageSubscriptionOptions.builder().build());
         }
