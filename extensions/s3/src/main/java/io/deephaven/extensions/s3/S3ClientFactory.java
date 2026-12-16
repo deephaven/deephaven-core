@@ -52,7 +52,7 @@ final class S3ClientFactory {
             @NotNull final S3Instructions instructions) {
         builder
                 .applyMutation(b -> applyAsyncHttpClient(b, instructions))
-                .applyMutation(b -> SharedS3Executors.applyFutureCompletionExecutor(b))
+                .applyMutation(SharedS3Executors::applyFutureCompletionExecutor)
                 .applyMutation(b -> applyAllSharedCommon(b, instructions));
     }
 

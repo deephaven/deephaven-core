@@ -47,6 +47,8 @@ public class DeephavenAwsClientFactory implements AwsClientFactory {
 
     @Override
     public S3Client s3() {
+        // No SharedS3Executors.applyScheduledExecutor here, unlike s3Async(): a sync client uses its scheduled executor
+        // only for API-call timeouts, which Iceberg does not set, so that pool never starts a thread.
         return delegate.s3();
     }
 
