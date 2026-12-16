@@ -1147,9 +1147,11 @@ public class BarrageUtil {
     }
 
     /**
-     * Returns the fields an export sends for {@code columnDefinitions}: when {@code attributes} holds a
-     * {@link Table#BARRAGE_SCHEMA_ATTRIBUTE}, the attribute's fields for those columns, in the attribute's order, and
-     * otherwise one unencoded field per column, in order; each with the Deephaven metadata the export generates.
+     * Returns one field per column of {@code columnDefinitions}, in order, each with the Deephaven metadata the export
+     * generates: the field of a {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} in {@code attributes} for a column the attribute
+     * names, and otherwise the column's default unencoded field. A caller such as a hierarchical table schema sends
+     * data for every column in {@code columnDefinitions} order, so the attribute neither reorders nor leaves out a
+     * column here; the table export applies the attribute's order and omissions itself.
      */
     public static Stream<Field> columnDefinitionsToFields(
             @NotNull final Map<String, String> columnDescriptions,
@@ -1159,16 +1161,21 @@ public class BarrageUtil {
             @NotNull final Function<String, Map<String, String>> fieldMetadataFactory,
             @NotNull final Map<String, Object> attributes,
             final boolean columnsAsList) {
-        final List<Field> baseFields;
+        final Map<String, Field> attributeFields = new HashMap<>();
         final Object attribute = attributes.get(Table.BARRAGE_SCHEMA_ATTRIBUTE);
         if (attribute instanceof Schema) {
-            baseFields = attributeBaseSchema((Schema) attribute).getFields();
-        } else {
-            baseFields = columnDefinitions.stream()
-                    .map(column -> defaultField(column.getName(), column.getDataType(), column.getComponentType(),
-                            Collections.emptyMap()))
-                    .collect(Collectors.toList());
+            attributeBaseSchema((Schema) attribute).getFields()
+                    .forEach(field -> attributeFields.put(field.getName(), field));
         }
+        final List<Field> baseFields = columnDefinitions.stream()
+                .map(column -> {
+                    final Field attributeField = attributeFields.get(column.getName());
+                    return attributeField != null
+                            ? attributeField
+                            : defaultField(column.getName(), column.getDataType(), column.getComponentType(),
+                                    Collections.emptyMap());
+                })
+                .collect(Collectors.toList());
         return decorateFields(columnDescriptions, inputTableUpdater, tableDefinition, columnDefinitions, baseFields,
                 fieldMetadataFactory, attributes, columnsAsList);
     }
@@ -1745,9 +1752,10 @@ public class BarrageUtil {
 
     /**
      * Returns the type a reader receives for values of {@code type} sent as {@code field}: {@code type} itself when the
-     * server sends the type natively or a writer is registered for the type and {@code field}'s wire type,
-     * {@code String} when the server sends each value through {@code toString()}, and for an array, the array of the
-     * type received for the array's component type, so {@code UUID[][]} is received as {@code String[][]}.
+     * server sends the type natively, sends {@code field} as a list, map, struct, union, or null, or has a writer
+     * registered for the type and {@code field}'s wire type; {@code String} when the server sends each value through
+     * {@code toString()}; and for an array, the array of the type received for the array's component type, so
+     * {@code UUID[][]} is received as {@code String[][]}.
      *
      * @param type the type of the values sent
      * @param field the field the values are sent as, or {@code null} when unknown
@@ -1764,8 +1772,14 @@ public class BarrageUtil {
             return type;
         }
         final Field valuesField = runEndValues(field);
-        return valuesField != null
-                && DefaultChunkWriterFactory.INSTANCE.hasRegisteredWriter(valuesField.getType().getTypeID(), type)
+        if (valuesField == null) {
+            return String.class;
+        }
+        // The list, map, struct, union, and null writers are chosen by wire type rather than registered per Java type,
+        // and the factory's toString() fallback applies only to a value with neither those nor a registered writer.
+        final ArrowType wireType = valuesField.getType();
+        return wireType.isComplex() || wireType.getTypeID() == ArrowType.ArrowTypeID.Null
+                || DefaultChunkWriterFactory.INSTANCE.hasRegisteredWriter(wireType.getTypeID(), type)
                         ? type
                         : String.class;
     }

@@ -19,6 +19,7 @@ import io.deephaven.engine.table.ColumnDefinition;
 import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableDefinition;
+import io.deephaven.engine.table.hierarchical.TreeTable;
 import io.deephaven.engine.rowset.WritableRowSet;
 import io.deephaven.engine.table.impl.DeferredViewTable;
 import io.deephaven.engine.table.impl.NoSuchColumnException;
@@ -52,6 +53,7 @@ import io.deephaven.proto.flight.util.SchemaHelper;
 import io.deephaven.vector.IntVector;
 import io.deephaven.vector.IntVectorDirect;
 import io.grpc.stub.StreamObserver;
+import io.deephaven.util.QueryConstants;
 import org.apache.arrow.flatbuf.MessageHeader;
 import org.apache.arrow.flatbuf.RecordBatch;
 import org.apache.arrow.vector.types.Types;
@@ -1018,6 +1020,66 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
             converted.computeChunkReaders(DefaultChunkReaderFactory.INSTANCE, flatbufSchema,
                     BarrageSubscriptionOptions.builder().build());
         }
+    }
+
+    /**
+     * The list, map, and union writers are chosen by wire type, not registered per Java type, so an array of maps sent
+     * as a list of maps, or an array of objects sent as a list of unions, keeps the column's types in the export's type
+     * tags: a client builds map and union readers for the elements rather than String readers.
+     */
+    @Test
+    public void testArrayOfMapsOrUnionsKeepsTheTypeTags() {
+        final Table base = newTable(
+                new ColumnHolder<>("M", Map[].class, Map.class, false, new Map[][] {{Map.of("a", "b")}}),
+                new ColumnHolder<>("U", Object[].class, Object.class, false, new Object[][] {{"a", 1.0}}));
+        final Field listOfMaps = new Field("M", FieldType.nullable(ArrowType.List.INSTANCE),
+                List.of(WireType.map(String.class, String.class).toColumnField("item")));
+        final Field listOfUnions = new Field("U", FieldType.nullable(ArrowType.List.INSTANCE),
+                List.of(WireType.denseUnion(String.class, Double.class).toColumnField("item")));
+        final Table annotated = base.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE,
+                BarrageSchemaBuilder.from(base).putField(listOfMaps).putField(listOfUnions).build()));
+        final Schema schema = BarrageUtil.schemaFromTable(annotated);
+        assertThat(schema.getFields().get(0).getMetadata())
+                .containsEntry("deephaven:type", "java.util.Map[]")
+                .containsEntry("deephaven:componentType", "java.util.Map");
+        assertThat(schema.getFields().get(1).getMetadata())
+                .containsEntry("deephaven:type", "java.lang.Object[]")
+                .containsEntry("deephaven:componentType", "java.lang.Object");
+        final org.apache.arrow.flatbuf.Schema flatbufSchema =
+                SchemaHelper.flatbufSchema(ByteBuffer.wrap(schema.serializeAsMessage()));
+        final BarrageUtil.ConvertedArrowSchema converted = BarrageUtil.convertArrowSchema(flatbufSchema);
+        assertThat(converted.tableDef.getColumn("M").getComponentType()).isEqualTo(Map.class);
+        assertThat(converted.tableDef.getColumn("U").getComponentType()).isEqualTo(Object.class);
+        converted.computeChunkReaders(DefaultChunkReaderFactory.INSTANCE, flatbufSchema,
+                BarrageSubscriptionOptions.builder().build());
+    }
+
+    /**
+     * A hierarchical table's subscription sends every structural and node column, in definition order, so a schema
+     * attribute on the table sets the wire type of the columns the attribute names, and neither reorders nor leaves out
+     * a column of the hierarchical table's schema.
+     */
+    @Test
+    public void testSchemaAttributeOnTreeKeepsEveryColumnInOrder() {
+        final Table source = newTable(intCol("ID", 1, 2), intCol("Parent", QueryConstants.NULL_INT, 1),
+                stringCol("S", "a", "b"));
+        final TreeTable tree = source.tree("ID", "Parent");
+        // the attribute names S first, as dictionary encoded, and leaves out Parent
+        final Schema attribute = BarrageSchemaBuilder.from(TableDefinition.of(
+                ColumnDefinition.ofString("S"), ColumnDefinition.ofInt("ID")))
+                .putEncoding("S", ColumnEncoding.DICTIONARY_ENCODED_INT32)
+                .build();
+        final TreeTable annotated = tree.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, attribute));
+
+        final FlatBufferBuilder builder = new FlatBufferBuilder();
+        builder.finish(HierarchicalTableSchemaUtil.makeSchemaPayload(builder, annotated));
+        final Schema schema = Schema.convertSchema(
+                org.apache.arrow.flatbuf.Schema.getRootAsSchema(builder.dataBuffer()));
+        final List<String> expectedNames = new ArrayList<>();
+        tree.getStructuralColumnDefinitions().forEach(column -> expectedNames.add(column.getName()));
+        expectedNames.addAll(tree.getNodeDefinition().getColumnNames());
+        assertThat(schema.getFields().stream().map(Field::getName)).containsExactlyElementsOf(expectedNames);
+        assertThat(schema.findField("S").getDictionary()).isNotNull();
     }
 
     @Test
