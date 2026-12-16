@@ -790,26 +790,7 @@ public class QueryTableSortTest extends QueryTableTestBase {
     }
 
     /** One cycle of a refreshing sort: what it sent downstream and the row set it was left with. */
-    private static final class SortCycle {
-        final RowSet added;
-        final RowSet removed;
-        final RowSet modified;
-        final long[] shifts;
-        final RowSet result;
-
-        SortCycle(final TableUpdate update, final RowSet result) {
-            added = update.added().copy();
-            removed = update.removed().copy();
-            modified = update.modified().copy();
-            final RowSetShiftData shifted = update.shifted();
-            shifts = new long[3 * shifted.size()];
-            for (int ii = 0; ii < shifted.size(); ++ii) {
-                shifts[3 * ii] = shifted.getBeginRange(ii);
-                shifts[3 * ii + 1] = shifted.getEndRange(ii);
-                shifts[3 * ii + 2] = shifted.getShiftDelta(ii);
-            }
-            this.result = result.copy();
-        }
+    private record SortCycle(TableUpdate update, RowSet result) {
     }
 
     /**
@@ -838,11 +819,11 @@ public class QueryTableSortTest extends QueryTableTestBase {
                                 + ", cycle " + cycle;
                         final SortCycle expected = searched.get(cycle);
                         final SortCycle actual = placedInRuns.get(cycle);
-                        assertEquals("added, " + where, expected.added, actual.added);
-                        assertEquals("removed, " + where, expected.removed, actual.removed);
-                        assertEquals("modified, " + where, expected.modified, actual.modified);
-                        assertArrayEquals("shifted, " + where, expected.shifts, actual.shifts);
-                        assertEquals("result row set, " + where, expected.result, actual.result);
+                        assertEquals("added, " + where, expected.update().added(), actual.update().added());
+                        assertEquals("removed, " + where, expected.update().removed(), actual.update().removed());
+                        assertEquals("modified, " + where, expected.update().modified(), actual.update().modified());
+                        assertEquals("shifted, " + where, expected.update().shifted(), actual.update().shifted());
+                        assertEquals("result row set, " + where, expected.result(), actual.result());
                     }
                 }
             }
@@ -902,7 +883,7 @@ public class QueryTableSortTest extends QueryTableTestBase {
                 addToTable(table, addedKeys, intCol("A", addedValues));
                 table.notifyListeners(addedKeys, removedKeys, modifiedKeys);
             });
-            result.add(new SortCycle(listener.getUpdate(), sorted.getRowSet()));
+            result.add(new SortCycle(TableUpdateImpl.copy(listener.getUpdate()), sorted.getRowSet().copy()));
         }
         assertTableEquals(descending ? table.snapshot().sortDescending("A") : table.snapshot().sort("A"), sorted);
         sorted.removeUpdateListener(listener);
