@@ -50,7 +50,7 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
      * <p>
      * Why the default is 1,024: the row redirection keeps its values in a {@code LongSparseArraySource}, which stores
      * them in blocks of 1,024 keys and allocates a block only when one of its keys is first written. With the default
-     * stride every run starts on a block boundary, so a full run fills exactly one block. The free keys between runs
+     * stride every run starts on a block boundary, so each run lies in exactly one block. The free keys between runs
      * lie in blocks that are never allocated, so they cost no memory.
      * <p>
      * Setting this to zero brings back the old layout (one dense run) but not the old behavior, because bounded spread
@@ -77,8 +77,8 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
     static int INITIAL_LAYOUT_STRIDE = Configuration.getInstance()
             .getIntegerWithDefault("QueryTable.intradaySort.initialLayout.stride", 16384);
     /**
-     * Rows per sub-run of a refreshing sort's initial layout. Sub-runs leave free keys inside each run. They are off by
-     * default: both this setting and {@link #INITIAL_LAYOUT_SUB_RUN_STRIDE} must be set to turn them on.
+     * Rows per sub-run of a refreshing sort's initial layout. Sub-runs leave free keys inside each run. By default a
+     * sub-run of 28 rows starts every 32 keys ({@link #INITIAL_LAYOUT_SUB_RUN_STRIDE}).
      * <p>
      * The initial layout is where a refreshing sort puts its rows when it is first created. Two pairs of settings shape
      * it. Each pair is a size and a stride: the size is how many consecutive keys hold rows, and the stride is how many
@@ -87,8 +87,8 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
      * <li>Runs: {@link #INITIAL_LAYOUT_RUN_SIZE} (1,024) and {@link #INITIAL_LAYOUT_STRIDE} (16,384). A run of 1,024
      * keys starts every 16,384 keys. Rows are placed only in runs. The other 15,360 keys of each stride start out free,
      * as room for later inserts.</li>
-     * <li>Sub-runs: this setting and {@link #INITIAL_LAYOUT_SUB_RUN_STRIDE}, both 0 by default. Inside each run, a
-     * sub-run starts every sub-run stride keys, and only the keys of sub-runs hold rows.</li>
+     * <li>Sub-runs: this setting (28) and {@link #INITIAL_LAYOUT_SUB_RUN_STRIDE} (32). Inside each run, a sub-run
+     * starts every sub-run stride keys, and only the keys of sub-runs hold rows.</li>
      * </ol>
      * Without sub-runs, every key of a run holds a row, so a run holds 1,024 rows:
      *
@@ -96,16 +96,16 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
      * | run: 1,024 keys, 1,024 rows | 15,360 free keys ................ | next run ...
      * </pre>
      *
-     * With a sub-run size of 112 and a sub-run stride of 128, a run is 8 sub-runs of 112 rows, each followed by 16 free
-     * keys. The run is still 1,024 keys long, and now holds 896 rows:
+     * With the default sub-run size of 28 and sub-run stride of 32, a run is 32 sub-runs of 28 rows, each followed by 4
+     * free keys. The run is still 1,024 keys long, and now holds 896 rows:
      *
      * <pre>
-     * | 112 rows, 16 free | 112 rows, 16 free | ... 8 sub-runs in all ... | 15,360 free keys ... | next run ...
+     * | 28 rows, 4 free | 28 rows, 4 free | ... 32 sub-runs in all ... | 15,360 free keys ... | next run ...
      * </pre>
      *
      * The free keys make the first inserts into a run cheap. A row inserted into a full run has no free key near it, so
      * every row between it and the end of the run has to move. With sub-runs, only the rows between it and the end of
-     * its own sub-run move. The price is memory: runs that hold fewer rows mean more runs, 14% more at 112 in 128.
+     * its own sub-run move. The price is memory: runs that hold fewer rows mean more runs, 14% more at 28 in 32.
      * <p>
      * Sub-runs are not spread mode. Spread mode acts later, when rows are inserted into a crowded area, and rewrites
      * the rows there as {@link SortListener#REBALANCE_RANGE_SIZE} rows followed by
@@ -127,7 +127,7 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
      * Not final only so that tests and benchmarks can change it. Production code must not assign it.
      */
     static int INITIAL_LAYOUT_SUB_RUN_SIZE = Configuration.getInstance()
-            .getIntegerWithDefault("QueryTable.intradaySort.initialLayout.subRunSize", 0);
+            .getIntegerWithDefault("QueryTable.intradaySort.initialLayout.subRunSize", 28);
     /**
      * Keys from the start of one sub-run of a refreshing sort's initial layout to the start of the next, within a run.
      * See {@link #INITIAL_LAYOUT_SUB_RUN_SIZE}, which explains sub-runs and when they are on.
@@ -135,7 +135,7 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
      * Not final only so that tests and benchmarks can change it. Production code must not assign it.
      */
     static int INITIAL_LAYOUT_SUB_RUN_STRIDE = Configuration.getInstance()
-            .getIntegerWithDefault("QueryTable.intradaySort.initialLayout.subRunStride", 0);
+            .getIntegerWithDefault("QueryTable.intradaySort.initialLayout.subRunStride", 32);
 
     static final Map<String, Object> IDENTITY_REDIRECTION_ATTRIBUTES;
     // The "+" sign is not valid in a column, therefore we can be sure that this is a proper sentinel value.

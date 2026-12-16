@@ -73,12 +73,13 @@ public class SortLayoutBenchmark {
      * The layout a sort starts with.
      * <ul>
      * <li>dense: one solid run, no free keys.</li>
-     * <li>runSize/stride: a run of runSize rows starts every stride keys. 1024/16384 is the default layout.</li>
+     * <li>runSize/stride: a run of runSize rows starts every stride keys, with no sub-runs.</li>
      * <li>runSize/stride[subRunSize/subRunStride]: the same, with each run cut into sub-runs of subRunSize rows that
-     * start every subRunStride keys. 1024/16384[112/128] leaves 16 free keys after every 112 rows of a run.</li>
+     * start every subRunStride keys. 1024/16384[28/32], the default layout, leaves 4 free keys after every 28 rows of a
+     * run.</li>
      * </ul>
      */
-    @Param({"dense", "64/128", "1024/16384"})
+    @Param({"dense", "64/128", "1024/16384", "1024/16384[28/32]"})
     private String layout;
 
     /**

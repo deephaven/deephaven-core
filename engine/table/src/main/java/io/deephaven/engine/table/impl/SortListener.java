@@ -34,9 +34,9 @@ public class SortListener extends BaseTable.ListenerImpl {
     private static final Logger log = LoggerFactory.getLogger(SortListener.class);
 
     // Refreshing sorts center their initial layout on this key, leaving room to grow in both directions. The default
-    // initial layout puts 1024 rows in every 16384 keys, so 2^31 rows span just under 2^35 keys and fit above key 0.
+    // initial layout puts 896 rows in every 16384 keys, so 2^31 rows span about 2^35.2 keys and fit centered here.
     public static final long REBALANCE_MIDPOINT =
-            Configuration.getInstance().getLongWithDefault("QueryTable.intradaySort.rebalance.midpoint", 1L << 34);
+            Configuration.getInstance().getLongWithDefault("QueryTable.intradaySort.rebalance.midpoint", 1L << 35);
     public static final int REBALANCE_RANGE_SIZE =
             Configuration.getInstance().getIntegerWithDefault("QueryTable.intradaySort.rebalance.rangeSize", 64);
     public static final int REBALANCE_GAP_SIZE =
