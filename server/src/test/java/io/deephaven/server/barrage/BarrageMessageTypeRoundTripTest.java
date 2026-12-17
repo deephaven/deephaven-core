@@ -39,6 +39,7 @@ import io.deephaven.extensions.barrage.util.BarrageProtoUtil;
 import io.deephaven.extensions.barrage.util.BarrageSchemaBuilder;
 import io.deephaven.extensions.barrage.util.BarrageUtil;
 import io.deephaven.extensions.barrage.util.ExposedByteArrayOutputStream;
+import io.deephaven.extensions.barrage.util.WireType;
 import io.deephaven.extensions.barrage.util.GrpcMarshallingException;
 import io.deephaven.server.arrow.ArrowModule;
 import io.deephaven.server.session.SessionService;
@@ -663,6 +664,36 @@ public class BarrageMessageTypeRoundTripTest extends BarrageMessageRoundTripTest
         assertNotNull(description);
         assertTrue(description, description.contains("Details Logged w/ID"));
         assertFalse(description, description.contains("Secret"));
+    }
+
+    /**
+     * An {@code Object} column holding {@code java.util.Map} values, sent as a map through a
+     * {@link Table#BARRAGE_SCHEMA_ATTRIBUTE}: the export's compatibility check accepts the column, and the subscriber
+     * receives the same maps.
+     */
+    @Test
+    public void testObjectColumnOfMapsSentAsMap() {
+        final QueryTable queryTable = (QueryTable) TableTools.emptyTable(3)
+                .update("M = (Object) java.util.Map.of(`k` + i, `v` + i)");
+        queryTable.setRefreshing(true);
+        queryTable.setAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder.from(queryTable.getDefinition())
+                .putColumn("M", WireType.map(String.class, String.class))
+                .build());
+        final BitSet allColumns = new BitSet();
+        allColumns.set(0);
+
+        final RemoteNugget remoteNugget = new RemoteNugget(() -> queryTable);
+        final RemoteClient remoteClient = remoteNugget.newClient(null, allColumns, "object-maps");
+
+        final Schema received = (Schema) remoteClient.barrageTable.getAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE);
+        assertEquals(ArrowType.ArrowTypeID.Map, received.findField("M").getType().getTypeID());
+        assertEquals(Object.class, remoteClient.barrageTable.getDefinition().getColumn("M").getDataType());
+
+        flushProducerTable();
+        remoteNugget.flushClientEvents();
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(updateSourceCombiner::run);
+        remoteNugget.validate("snapshot");
     }
 
     /**

@@ -824,7 +824,13 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
                 .putColumn("X", WireType.map(String.class, String.class)), doubles))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Column X")
-                .hasMessageContaining("a map needs a java.util.Map column");
+                .hasMessageContaining("a map needs a column that can hold java.util.Map values");
+        // a String column cannot hold a map
+        assertThatThrownBy(() -> checkBuilt(BarrageSchemaBuilder.from(DEFINITION)
+                .putColumn("S", WireType.map(String.class, String.class)), DEFINITION))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Column S")
+                .hasMessageContaining("a map needs a column that can hold java.util.Map values");
         // a primitive column has no toString fallback to Utf8
         assertThatThrownBy(() -> checkBuilt(BarrageSchemaBuilder.from(DEFINITION)
                 .putColumn("I", ArrowType.Utf8.INSTANCE), DEFINITION))
@@ -1220,6 +1226,9 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
                 .putColumn("O", ArrowType.Utf8.INSTANCE)
                 .putColumn("M", WireType.map(String.class, String.class)), DEFINITION);
         assertThat(built.getFields()).hasSize(DEFINITION.numColumns());
+        // an Object column can hold maps, which the map writer sends
+        checkBuilt(BarrageSchemaBuilder.from(DEFINITION).putColumn("O", WireType.map(String.class, String.class)),
+                DEFINITION);
     }
 
     @Test

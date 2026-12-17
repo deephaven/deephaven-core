@@ -702,8 +702,9 @@ public final class BarrageSchemaBuilder {
                 return;
             }
             case Map: {
-                if (!Map.class.isAssignableFrom(type)) {
-                    throw notWritable(column, type, field, "a map needs a java.util.Map column");
+                // the map writer casts each value to Map, so an Object column holding maps can be sent as a map
+                if (type.isPrimitive() || !canHoldSameValue(type, Map.class)) {
+                    throw notWritable(column, type, field, "a map needs a column that can hold java.util.Map values");
                 }
                 // the map writer reads the key and the value from the one entries struct
                 if (field.getChildren().size() != 1
