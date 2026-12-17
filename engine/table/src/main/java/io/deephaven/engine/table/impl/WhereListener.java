@@ -307,6 +307,14 @@ class WhereListener extends GuardedMergedListener {
         return false;
     }
 
+    /**
+     * Whether the filters must re-evaluate the rows that {@code upstream} modified: those rows may change status only
+     * if {@code upstream} modified a column the filters read.
+     */
+    boolean mustFilterModifiedRows(@NotNull final TableUpdate upstream) {
+        return filterColumns == null || upstream.modifiedColumnSet().containsAny(filterColumns);
+    }
+
     ListenerFilterExecution makeRefilterExecution(final RowSet refilter) {
         return new ListenerFilterExecution(refilter, RowSetFactory.empty(), false, ModifiedColumnSet.ALL);
     }

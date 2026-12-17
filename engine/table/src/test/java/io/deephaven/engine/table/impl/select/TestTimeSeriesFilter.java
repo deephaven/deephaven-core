@@ -3,10 +3,12 @@
 //
 package io.deephaven.engine.table.impl.select;
 
+import io.deephaven.api.RawString;
 import io.deephaven.api.filter.Filter;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.rowset.RowSetFactory;
+import io.deephaven.engine.rowset.RowSetShiftData;
 import io.deephaven.engine.rowset.WritableRowSet;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.WouldMatchPair;
@@ -17,6 +19,7 @@ import io.deephaven.engine.testutil.generator.IntGenerator;
 import io.deephaven.engine.util.TableTools;
 import io.deephaven.engine.testutil.testcase.RefreshingTableTestCase;
 import io.deephaven.engine.table.impl.QueryTable;
+import io.deephaven.engine.table.impl.TableUpdateImpl;
 import io.deephaven.engine.util.TestClock;
 import io.deephaven.time.DateTimeUtils;
 import io.deephaven.engine.updategraph.UpdateGraph;
@@ -42,6 +45,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.IntStream;
 
 import static io.deephaven.engine.testutil.TstUtils.*;
 import static io.deephaven.engine.util.TableTools.*;
@@ -526,6 +530,50 @@ public class TestTimeSeriesFilter extends RefreshingTableTestCase {
             setTable.notifyListeners(i(1), i(), i());
         });
         assertEquals(i(1), result.getRowSet());
+    }
+
+    /**
+     * A refilter of the rows a filter asks to recompute evaluates the rows the upstream update modified only when the
+     * update modified a column the filters read, as an ordinary update does.
+     */
+    @Test
+    public void testRowRecomputeSkipsModifiesOfOtherColumns() {
+        final long start = DateTimeUtils.parseEpochNanos("2026-01-01T12:00:00 NY");
+        final TestClock clock = new TestClock().setNanos(start + 4 * DateTimeUtils.SECOND);
+        // row 0 leaves the window when the clock advances two seconds, and the other rows stay in it
+        final QueryTable source = testRefreshingTable(RowSetFactory.flat(10).toTracking(),
+                col("Timestamp", IntStream.range(0, 10)
+                        .mapToObj(ii -> DateTimeUtils
+                                .epochNanosToInstant(ii == 0 ? start : start + 4 * DateTimeUtils.SECOND))
+                        .toArray(Instant[]::new)),
+                intCol("Value", IntStream.range(0, 10).toArray()), intCol("Other", IntStream.range(0, 10).toArray()));
+
+        final Object barrier = new Object();
+        final TimeSeriesFilter timeSeriesFilter = TimeSeriesFilter.newBuilder()
+                .columnName("Timestamp").period(5 * DateTimeUtils.SECOND).clock(clock).build();
+        try (final RowSetCapturingFilter valueFilter = new RowSetCapturingFilter(RawString.of("Value >= 0"))) {
+            final Table result = source.where(Filter.and(valueFilter.withDeclaredBarriers(barrier),
+                    timeSeriesFilter.withRespectedBarriers(barrier)));
+            assertEquals(10, result.size());
+            valueFilter.reset();
+
+            final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+            updateGraph.runWithinUnitTestCycle(() -> {
+                final RowSet modified = RowSetFactory.fromRange(1, 9);
+                addToTable(source, modified,
+                        col("Timestamp", IntStream.range(1, 10)
+                                .mapToObj(ii -> DateTimeUtils.epochNanosToInstant(start + 4 * DateTimeUtils.SECOND))
+                                .toArray(Instant[]::new)),
+                        intCol("Value", IntStream.range(1, 10).toArray()),
+                        intCol("Other", IntStream.range(1, 10).map(ii -> -ii).toArray()));
+                source.notifyListeners(new TableUpdateImpl(i(), i(), modified, RowSetShiftData.EMPTY,
+                        source.newModifiedColumnSet("Other")));
+                clock.addMillis(2000);
+                timeSeriesFilter.runForUnitTests();
+            });
+            assertEquals(RowSetFactory.fromRange(1, 9), result.getRowSet());
+            assertEquals("rows the value filter evaluated", 1, valueFilter.numRowsProcessed());
+        }
     }
 
     /**

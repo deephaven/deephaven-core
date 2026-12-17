@@ -1256,6 +1256,10 @@ public class QueryTable extends BaseTable<QueryTable> {
                 upstream.shifted().apply(getRowSet().writableCast());
             }
 
+            // the modified rows that may change status, which are refiltered with the rows the filters asked for
+            final RowSet modifiedToFilter =
+                    upstream == null || !listener.mustFilterModifiedRows(upstream) ? null : upstream.modified();
+
             if (refilterMatchedRequested && refilterUnmatchedRequested) {
                 final WhereListener.ListenerFilterExecution filterExecution =
                         listener.makeRefilterExecution(source.getRowSet().copy());
@@ -1271,8 +1275,8 @@ public class QueryTable extends BaseTable<QueryTable> {
                 // things that are added or removed are already reflected in source.getRowSet
                 final WritableRowSet unmatchedRows = source.getRowSet().minus(getRowSet());
                 // we must check rows that have been modified instead of just preserving them
-                if (upstream != null) {
-                    unmatchedRows.insert(upstream.modified());
+                if (modifiedToFilter != null) {
+                    unmatchedRows.insert(modifiedToFilter);
                 }
                 if (refilterRequestedRowset != null) {
                     unmatchedRows.insert(refilterRequestedRowset);
@@ -1296,7 +1300,9 @@ public class QueryTable extends BaseTable<QueryTable> {
                 final WritableRowSet matchedRows = getRowSet().copy();
                 if (upstream != null) {
                     matchedRows.insert(upstream.added());
-                    matchedRows.insert(upstream.modified());
+                }
+                if (modifiedToFilter != null) {
+                    matchedRows.insert(modifiedToFilter);
                 }
                 if (refilterRequestedRowset != null) {
                     matchedRows.insert(refilterRequestedRowset);
@@ -1314,7 +1320,9 @@ public class QueryTable extends BaseTable<QueryTable> {
                 final WritableRowSet rowsToFilter = refilterRequestedRowset;
                 if (upstream != null) {
                     rowsToFilter.insert(upstream.added());
-                    rowsToFilter.insert(upstream.modified());
+                }
+                if (modifiedToFilter != null) {
+                    rowsToFilter.insert(modifiedToFilter);
                 }
 
                 final WhereListener.ListenerFilterExecution filterExecution =
