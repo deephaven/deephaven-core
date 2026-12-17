@@ -1283,12 +1283,8 @@ public class QueryTable extends BaseTable<QueryTable> {
                         listener.makeRefilterExecution(unmatchedRows);
                 filterExecution.scheduleCompletion((adds, unusedMods) -> {
                     final WritableRowSet newMapping = adds.writableCast();
-                    // add back what we previously matched, but for modifications and removals
-                    try (final WritableRowSet previouslyMatched = getRowSet().copy()) {
-                        if (upstream != null) {
-                            previouslyMatched.remove(upstream.added());
-                            previouslyMatched.remove(upstream.modified());
-                        }
+                    // add back what we previously matched, but for the rows refiltered here
+                    try (final WritableRowSet previouslyMatched = getRowSet().minus(unmatchedRows)) {
                         newMapping.subsume(previouslyMatched);
                     }
                     completeRefilterUpdate(listener, upstream, update, adds);
