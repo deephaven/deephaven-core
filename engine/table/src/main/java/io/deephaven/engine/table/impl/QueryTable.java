@@ -1388,14 +1388,12 @@ public class QueryTable extends BaseTable<QueryTable> {
         }
 
         /**
-         * Notify the {@link WhereListener} that a refilter has been requested, if there is one yet.
+         * Notify the {@link WhereListener} that a refilter has been requested, if there is one.
          * <p>
-         * The where listener is installed only after the initial filter completes, so a filter that requests before
-         * then is dropped. A {@link NotificationAwareDependency} cannot request before then, because it does not begin
-         * following its inputs until this operation's snapshot attempt commits, which is after the listener is
-         * installed. A filter that follows something else, such as a clock, can, and dropping such a request is the
-         * behavior it has always had. Callers hold this table's monitor, which is what makes the listener written by
-         * {@link #setWhereListener} visible here.
+         * The where listener is installed before the filters receive this table as their recompute listener, so every
+         * request a filter makes reaches it. A where over a static source without refreshing filters has no where
+         * listener, and its filters make no requests. Callers hold this table's monitor, which is what makes the
+         * listener written by {@link #setWhereListener} visible here.
          */
         private void notifyWhereListener() {
             if (whereListener != null) {
@@ -1666,9 +1664,6 @@ public class QueryTable extends BaseTable<QueryTable> {
 
                                         final FilteredTable filteredTable = new FilteredTable(currentMapping, this);
 
-                                        for (final WhereFilter filter : extractedFilters) {
-                                            filter.setRecomputeListener(filteredTable);
-                                        }
                                         final boolean refreshingFilters =
                                                 Arrays.stream(extractedFilters).anyMatch(WhereFilter::isRefreshing);
                                         copyAttributes(filteredTable, CopyAttributeOperation.Filter);
@@ -1709,6 +1704,11 @@ public class QueryTable extends BaseTable<QueryTable> {
                                                     log, this, null, filteredTable, extractedFilters);
                                             filteredTable.setWhereListener(whereListener);
                                             filteredTable.addParentReference(whereListener);
+                                        }
+                                        // the where listener, if there is one, is installed, so every recompute a
+                                        // filter requests from here on reaches it
+                                        for (final WhereFilter filter : extractedFilters) {
+                                            filter.setRecomputeListener(filteredTable);
                                         }
                                         result.setValue(filteredTable);
                                         return true;

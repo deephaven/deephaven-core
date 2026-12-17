@@ -63,8 +63,10 @@ public class IncrementalReleaseFilter extends BaseIncrementalReleaseFilter {
         if (((BaseTable) table).isAppendOnly()) {
             return super.filter(selection, fullSet, table, usePrev);
         }
+        onRowsReached();
 
         if (usePrev) {
+            setExpectedSize(fullSet.size());
             Assert.eqZero(previouslyReleased.size(), "previouslyReleased.size()");
             try (final WritableRowSet releasedOnFirstStep = selection.subSetByPositionRange(0, getReleasedSize())) {
                 previouslyReleased.subsume(releasedOnFirstStep);
