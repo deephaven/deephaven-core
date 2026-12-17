@@ -22,7 +22,7 @@ import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeys;
 import io.deephaven.engine.rowset.chunkattributes.RowKeys;
 import io.deephaven.engine.table.impl.sources.LongArraySource;
 import io.deephaven.util.QueryConstants;
-import io.deephaven.util.SafeCloseableList;
+import io.deephaven.util.SafeCloseableArray;
 import io.deephaven.util.annotations.TestUseOnly;
 import org.jetbrains.annotations.NotNull;
 
@@ -295,27 +295,29 @@ public class BlinkFirstChunkedOperator extends BaseBlinkFirstOrLastChunkedOperat
      * @param destinations The added destination slots as an {@link RowSequence}
      */
     private void copyStreamToResult(@NotNull final RowSequence destinations) {
-        try (final SafeCloseableList toClose = new SafeCloseableList()) {
-            final RowSequence.Iterator destinationsIterator = toClose.add(destinations.getRowSequenceIterator());
-            final ShiftedRowSequence shiftedSliceDestinations = toClose.add(new ShiftedRowSequence());
-            final ChunkSource.GetContext redirectionsContext =
-                    toClose.add(redirections.makeGetContext(COPY_CHUNK_SIZE));
-            final SharedContext inputSharedContext = toClose.add(SharedContext.makeSharedContext());
-            final ChunkSource.GetContext[] inputContexts =
-                    toClose.addArray(new ChunkSource.GetContext[numResultColumns]);
-            final ChunkSink.FillFromContext[] outputContexts =
-                    toClose.addArray(new ChunkSink.FillFromContext[numResultColumns]);
-
+        if (destinations.isEmpty()) {
+            return;
+        }
+        final int chunkSize = (int) Math.min(COPY_CHUNK_SIZE, destinations.size());
+        final ChunkSource.GetContext[] inputContexts = new ChunkSource.GetContext[numResultColumns];
+        final ChunkSink.FillFromContext[] outputContexts = new ChunkSink.FillFromContext[numResultColumns];
+        try (final RowSequence.Iterator destinationsIterator = destinations.getRowSequenceIterator();
+                final ShiftedRowSequence shiftedSliceDestinations = new ShiftedRowSequence();
+                final ChunkSource.GetContext redirectionsContext = redirections.makeGetContext(chunkSize);
+                final SharedContext inputSharedContext = SharedContext.makeSharedContext();
+                final SafeCloseableArray<ChunkSource.GetContext> ignored1 = new SafeCloseableArray<>(inputContexts);
+                final SafeCloseableArray<ChunkSink.FillFromContext> ignored2 =
+                        new SafeCloseableArray<>(outputContexts)) {
             for (int ci = 0; ci < numResultColumns; ++ci) {
-                inputContexts[ci] = inputColumns[ci].makeGetContext(COPY_CHUNK_SIZE, inputSharedContext);
+                inputContexts[ci] = inputColumns[ci].makeGetContext(chunkSize, inputSharedContext);
                 final WritableColumnSource<?> outputColumn = outputColumns[ci];
-                outputContexts[ci] = outputColumn.makeFillFromContext(COPY_CHUNK_SIZE);
+                outputContexts[ci] = outputColumn.makeFillFromContext(chunkSize);
                 outputColumn.ensureCapacity(destinations.lastRowKey() + 1, false);
             }
 
             while (destinationsIterator.hasMore()) {
                 final RowSequence sliceDestinations =
-                        destinationsIterator.getNextRowSequenceWithLength(COPY_CHUNK_SIZE);
+                        destinationsIterator.getNextRowSequenceWithLength(chunkSize);
                 shiftedSliceDestinations.reset(sliceDestinations, -firstDestinationThisStep);
                 final LongChunk<OrderedRowKeys> sourceIndices = Chunk.<Values, OrderedRowKeys>downcast(
                         redirections.getChunk(redirectionsContext, shiftedSliceDestinations)).asLongChunk();

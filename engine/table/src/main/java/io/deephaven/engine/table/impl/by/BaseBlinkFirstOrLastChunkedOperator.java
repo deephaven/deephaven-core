@@ -22,7 +22,7 @@ import io.deephaven.engine.rowset.RowSetBuilderSequential;
 import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.rowset.chunkattributes.RowKeys;
 import io.deephaven.util.QueryConstants;
-import io.deephaven.util.SafeCloseableList;
+import io.deephaven.util.SafeCloseableArray;
 import io.deephaven.util.annotations.TestUseOnly;
 import org.jetbrains.annotations.NotNull;
 
@@ -244,36 +244,37 @@ public abstract class BaseBlinkFirstOrLastChunkedOperator
     protected final void copyPermutedToResult(
             @NotNull final LongArraySource sourceRedirections,
             @NotNull final RowSequence destinations) {
-        try (final SafeCloseableList toClose = new SafeCloseableList()) {
-            final RowSequence.Iterator destinationsIterator = toClose.add(destinations.getRowSequenceIterator());
-            final ChunkSource.FillContext redirectionsContext =
-                    toClose.add(sourceRedirections.makeFillContext(COPY_CHUNK_SIZE));
-            final WritableLongChunk<RowKeys> sourceIndices =
-                    toClose.add(WritableLongChunk.makeWritableChunk(COPY_CHUNK_SIZE));
-            final WritableIntChunk<ChunkPositions> sourceIndicesOrder =
-                    toClose.add(WritableIntChunk.makeWritableChunk(COPY_CHUNK_SIZE));
-            final LongIntTimsortKernel.LongIntSortKernelContext<RowKeys, ChunkPositions> sortKernelContext =
-                    toClose.add(LongIntTimsortKernel.createContext(COPY_CHUNK_SIZE));
-            final SharedContext inputSharedContext = toClose.add(SharedContext.makeSharedContext());
-            final ChunkSource.GetContext[] inputContexts =
-                    toClose.addArray(new ChunkSource.GetContext[numResultColumns]);
-            final ChunkSink.FillFromContext[] outputContexts =
-                    toClose.addArray(new ChunkSink.FillFromContext[numResultColumns]);
-            // noinspection unchecked
-            final WritableChunk<Values>[] outputChunks =
-                    toClose.addArray(new WritableChunk[numResultColumns]);
-
+        if (destinations.isEmpty()) {
+            return;
+        }
+        final int chunkSize = (int) Math.min(COPY_CHUNK_SIZE, destinations.size());
+        final ChunkSource.GetContext[] inputContexts = new ChunkSource.GetContext[numResultColumns];
+        final ChunkSink.FillFromContext[] outputContexts = new ChunkSink.FillFromContext[numResultColumns];
+        // noinspection unchecked
+        final WritableChunk<Values>[] outputChunks = new WritableChunk[numResultColumns];
+        try (final RowSequence.Iterator destinationsIterator = destinations.getRowSequenceIterator();
+                final ChunkSource.FillContext redirectionsContext = sourceRedirections.makeFillContext(chunkSize);
+                final WritableLongChunk<RowKeys> sourceIndices = WritableLongChunk.makeWritableChunk(chunkSize);
+                final WritableIntChunk<ChunkPositions> sourceIndicesOrder =
+                        WritableIntChunk.makeWritableChunk(chunkSize);
+                final LongIntTimsortKernel.LongIntSortKernelContext<RowKeys, ChunkPositions> sortKernelContext =
+                        LongIntTimsortKernel.createContext(chunkSize);
+                final SharedContext inputSharedContext = SharedContext.makeSharedContext();
+                final SafeCloseableArray<ChunkSource.GetContext> ignored1 = new SafeCloseableArray<>(inputContexts);
+                final SafeCloseableArray<ChunkSink.FillFromContext> ignored2 =
+                        new SafeCloseableArray<>(outputContexts);
+                final SafeCloseableArray<WritableChunk<Values>> ignored3 = new SafeCloseableArray<>(outputChunks)) {
             for (int ci = 0; ci < numResultColumns; ++ci) {
-                inputContexts[ci] = inputColumns[ci].makeGetContext(COPY_CHUNK_SIZE, inputSharedContext);
+                inputContexts[ci] = inputColumns[ci].makeGetContext(chunkSize, inputSharedContext);
                 final WritableColumnSource<?> outputColumn = outputColumns[ci];
-                outputContexts[ci] = outputColumn.makeFillFromContext(COPY_CHUNK_SIZE);
-                outputChunks[ci] = outputColumn.getChunkType().makeWritableChunk(COPY_CHUNK_SIZE);
+                outputContexts[ci] = outputColumn.makeFillFromContext(chunkSize);
+                outputChunks[ci] = outputColumn.getChunkType().makeWritableChunk(chunkSize);
                 outputColumn.ensureCapacity(destinations.lastRowKey() + 1, false);
             }
 
             while (destinationsIterator.hasMore()) {
                 final RowSequence sliceDestinations =
-                        destinationsIterator.getNextRowSequenceWithLength(COPY_CHUNK_SIZE);
+                        destinationsIterator.getNextRowSequenceWithLength(chunkSize);
                 sourceRedirections.fillChunk(redirectionsContext, WritableLongChunk.upcast(sourceIndices),
                         sliceDestinations);
                 sourceIndicesOrder.setSize(sourceIndices.size());
