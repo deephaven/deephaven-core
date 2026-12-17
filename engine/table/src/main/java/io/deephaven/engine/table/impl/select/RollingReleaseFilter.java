@@ -63,6 +63,10 @@ public class RollingReleaseFilter
             releaseMoreEntries = false;
         }
 
+        if (workingSize >= fullSet.size()) {
+            return selection.copy();
+        }
+
         if (offset + workingSize <= fullSet.size()) {
             final WritableRowSet sub = fullSet.subSetByPositionRange(offset, offset + workingSize);
             sub.retain(selection);
