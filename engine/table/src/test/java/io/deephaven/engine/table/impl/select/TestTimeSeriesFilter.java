@@ -497,6 +497,38 @@ public class TestTimeSeriesFilter extends RefreshingTableTestCase {
     }
 
     /**
+     * A row that a time series filter asks to re-evaluate leaves the result when it no longer matches, even when
+     * another filter of the same where asks in the same cycle to re-evaluate every unmatched row.
+     */
+    @Test
+    public void testRowRecomputeWithUnmatchedRecompute() {
+        final long start = DateTimeUtils.parseEpochNanos("2026-01-01T12:00:00 NY");
+        final TestClock clock = new TestClock().setNanos(start + 4 * DateTimeUtils.SECOND);
+
+        // row 0 leaves the window when the clock advances two seconds, and row 1 stays in it
+        final QueryTable source = testRefreshingTable(i(0, 1).toTracking(),
+                col("Timestamp", DateTimeUtils.epochNanosToInstant(start),
+                        DateTimeUtils.epochNanosToInstant(start + 4 * DateTimeUtils.SECOND)),
+                intCol("Key", 1, 2));
+        final QueryTable setTable = testRefreshingTable(i(0).toTracking(), intCol("Key", 1));
+
+        final TimeSeriesFilter timeSeriesFilter = TimeSeriesFilter.newBuilder()
+                .columnName("Timestamp").period(5 * DateTimeUtils.SECOND).clock(clock).build();
+        final Table result = source.where(Filter.and(timeSeriesFilter,
+                new DynamicWhereFilter(setTable, true, MatchPairFactory.getExpressions("Key"))));
+        assertEquals(i(0), result.getRowSet());
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            clock.addMillis(2000);
+            timeSeriesFilter.runForUnitTests();
+            addToTable(setTable, i(1), intCol("Key", 2));
+            setTable.notifyListeners(i(1), i(), i());
+        });
+        assertEquals(i(1), result.getRowSet());
+    }
+
+    /**
      * A caller may ask whether a filter is refreshing before the filter has seen its source table, for example to
      * decide how to apply it. The time series filter cannot know yet, so it answers conservatively, including through a
      * composed filter.
