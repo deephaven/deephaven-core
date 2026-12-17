@@ -88,7 +88,7 @@ When you run code in the console, the tables and components it creates live in t
 
 [Application Mode](../how-to-guides/application-mode.md) closes that gap. You list your scripts in an application file, and the server runs them each time it starts, before it accepts any connections. Whatever the scripts publish is ready the moment anyone opens the IDE. This is the difference between a script you ran and an application you shipped.
 
-An application file, such as `prices.app`, names the scripts to run. Each `file_` entry names a script in the same directory as the application file:
+An application file, such as `prices.app`, names the scripts to run. A relative path in a `file_` entry is resolved against the directory that holds the application file, so in this example `prices.py` sits next to `prices.app`:
 
 ```properties
 type=script
