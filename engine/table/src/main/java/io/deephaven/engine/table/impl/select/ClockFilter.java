@@ -18,6 +18,7 @@ import io.deephaven.engine.table.impl.QueryTable;
 import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.updategraph.NotificationQueue;
 import io.deephaven.engine.updategraph.UpdateGraph;
+import io.deephaven.util.SafeCloseable;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -118,6 +119,16 @@ public abstract class ClockFilter extends WhereFilterLivenessArtifactImpl
     @Override
     public UpdateGraph getUpdateGraph() {
         return updateGraph;
+    }
+
+    @Override
+    public final SafeCloseable beginOperation(@NotNull final Table sourceTable) {
+        // We have no support for refreshing tables, nor any known use cases for that support. The table is checked here
+        // as well as in filter(), which no rows reach while the table is empty.
+        Require.requirement(DynamicNode.notDynamicOrNotRefreshing(sourceTable),
+                "DynamicNode.notDynamicOrNotRefreshing(sourceTable)");
+        return () -> {
+        };
     }
 
     @Override
