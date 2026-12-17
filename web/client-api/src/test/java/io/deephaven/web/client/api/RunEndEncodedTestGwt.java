@@ -22,8 +22,8 @@ public class RunEndEncodedTestGwt extends AbstractAsyncGwtTestCase {
     // 2) RepStr: runs of "hello" and "world"
     private final TableSourceBuilder tables = new TableSourceBuilder()
             .script("from deephaven import empty_table\n"
-                    + "from deephaven.barrage_schema import BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder, "
-                    + "ColumnEncoding, DictWidth, RunEndWidth")
+                    + "from deephaven.barrage_schema import BARRAGE_SCHEMA_ATTRIBUTE, ColumnEncoding, DictWidth, "
+                    + "RunEndWidth, build_schema")
             .script("_ree32 = ColumnEncoding(run_end=RunEndWidth.INT32)")
             // flat source tables
             .script("_flat_ree",
@@ -34,19 +34,19 @@ public class RunEndEncodedTestGwt extends AbstractAsyncGwtTestCase {
                     "empty_table(6).update([\"RepNullInt=i<3?null:42\"])")
             // annotated tables: the BarrageSchema attribute asks the server for run-end encoding
             .script("ree_table_annotated",
-                    "_flat_ree.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: BarrageSchemaBuilder(_flat_ree)"
-                            + ".put_encoding('RepInt', _ree32).put_encoding('RepStr', _ree32).build()})")
+                    "_flat_ree.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: build_schema(_flat_ree, "
+                            + "encodings={'RepInt': _ree32, 'RepStr': _ree32})})")
             .script("ree_null_table_annotated",
-                    "_flat_null.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: BarrageSchemaBuilder(_flat_null)"
-                            + ".put_encoding('RepNullInt', _ree32).build()})")
+                    "_flat_null.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: build_schema(_flat_null, "
+                            + "encodings={'RepNullInt': _ree32})})")
             // doubly-encoded RunEndEncoded<Dictionary<...>>: exercises the reader's nested dictionary registration
             // for a REE<Dict> column
             .script("_flat_reedict",
                     "empty_table(6).update([\"RepStr=(String)(i<3?`hello`:`world`)\"])")
             .script("reedict_table_annotated",
-                    "_flat_reedict.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: BarrageSchemaBuilder(_flat_reedict)"
-                            + ".put_encoding('RepStr', ColumnEncoding(run_end=RunEndWidth.INT32, "
-                            + "dictionary=DictWidth.INT32)).build()})")
+                    "_flat_reedict.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: build_schema(_flat_reedict, "
+                            + "encodings={'RepStr': ColumnEncoding(run_end=RunEndWidth.INT32, "
+                            + "dictionary=DictWidth.INT32)})})")
             // tree table source: 11 rows, all children share Parent=0, Category has two runs
             .script("_flat_tree_ree",
                     "empty_table(11).update(["
@@ -55,8 +55,8 @@ public class RunEndEncodedTestGwt extends AbstractAsyncGwtTestCase {
                             + "\"Category=(String)(i<6?`A`:`B`)\"])")
             // annotate the source before building the tree so the attribute is inherited
             .script("ree_tree_table",
-                    "_flat_tree_ree.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: BarrageSchemaBuilder(_flat_tree_ree)"
-                            + ".put_encoding('Category', _ree32).build()}).tree('ID', 'Parent')");
+                    "_flat_tree_ree.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: build_schema(_flat_tree_ree, "
+                            + "encodings={'Category': _ree32})}).tree('ID', 'Parent')");
 
     public void testReeColumnTypes() {
         connect(tables)

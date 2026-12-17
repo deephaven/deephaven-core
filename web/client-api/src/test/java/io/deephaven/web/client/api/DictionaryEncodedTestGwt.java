@@ -21,8 +21,8 @@ public class DictionaryEncodedTestGwt extends AbstractAsyncGwtTestCase {
     // DictNullStr: null for rows 0-2, "foo" for rows 3-5
     private final TableSourceBuilder tables = new TableSourceBuilder()
             .script("from deephaven import empty_table\n"
-                    + "from deephaven.barrage_schema import BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder, "
-                    + "ColumnEncoding, DictWidth")
+                    + "from deephaven.barrage_schema import BARRAGE_SCHEMA_ATTRIBUTE, ColumnEncoding, DictWidth, "
+                    + "build_schema")
             .script("_flat_dict",
                     "empty_table(6).update(["
                             + "\"DictStr=(String)(i%2==0?`hello`:`world`)\","
@@ -32,11 +32,11 @@ public class DictionaryEncodedTestGwt extends AbstractAsyncGwtTestCase {
             .script("_dict32 = ColumnEncoding(dictionary=DictWidth.INT32)")
             // annotated tables: the BarrageSchema attribute asks the server for dictionary encoding
             .script("dict_table_annotated",
-                    "_flat_dict.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: BarrageSchemaBuilder(_flat_dict)"
-                            + ".put_encoding('DictStr', _dict32).put_encoding('DictInt', _dict32).build()})")
+                    "_flat_dict.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: build_schema(_flat_dict, "
+                            + "encodings={'DictStr': _dict32, 'DictInt': _dict32})})")
             .script("dict_null_table_annotated",
-                    "_flat_null.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: BarrageSchemaBuilder(_flat_null)"
-                            + ".put_encoding('DictNullStr', _dict32).build()})");
+                    "_flat_null.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: build_schema(_flat_null, "
+                            + "encodings={'DictNullStr': _dict32})})");
 
     public void testDictColumnTypes() {
         connect(tables)
