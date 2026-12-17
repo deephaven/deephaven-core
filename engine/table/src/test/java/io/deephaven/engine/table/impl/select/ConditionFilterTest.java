@@ -139,6 +139,24 @@ public class ConditionFilterTest {
         TstUtils.assertTableEquals(second, second.where(filter.copy()));
     }
 
+    /**
+     * The virtual row variables of a filter over every row of a table are the rows' positions in the table, when the
+     * selection is a copy of the table's row set rather than the row set itself, across several chunks.
+     */
+    @Test
+    public void testVirtualRowVariablesOverEveryRow() {
+        // the row keys are twice the positions
+        final Table even = TableTools.emptyTable(20_000).where("ii % 2 == 0");
+        for (final String formula : List.of("i % 1000 == 7", "ii % 1000 == 7")) {
+            final ConditionFilter filter = initialized(formula, even);
+            try (final RowSet selection = even.getRowSet().copy();
+                    final RowSet matched = filter.filter(selection, even.getRowSet(), even, false)) {
+                assertEquals(formula, RowSetFactory.fromKeys(14, 2014, 4014, 6014, 8014, 10014, 12014, 14014, 16014,
+                        18014), matched);
+            }
+        }
+    }
+
     private static void assertSizeExceptionInChain(final Throwable thrown) {
         for (Throwable t = thrown; t != null; t = t.getCause()) {
             if (t instanceof SizeException) {
