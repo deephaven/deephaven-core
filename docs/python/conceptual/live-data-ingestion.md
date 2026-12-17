@@ -90,7 +90,7 @@ threading.Thread(target=read_sensors).start()
 
 Everything after `readings` is ordinary Deephaven code. Queries don't know, or need to know, that a thread produced the rows.
 
-See [Write data to an in-memory, real-time table](../how-to-guides/table-publisher.md).
+[`DynamicTableWriter`](../reference/table-operations/create/DynamicTableWriter.md) is an older way to push rows. It writes one row at a time and produces an [append-only table](./table-types.md#specialization-1-append-only) directly, which can be simpler for a script that logs rows and keeps them all. For most uses, we recommend a table publisher. [Write data to an in-memory, real-time table](../how-to-guides/table-publisher.md) covers both.
 
 ### Input tables
 
@@ -157,6 +157,9 @@ recent = ring_table(readings, 20)
 
 # Every reading from now on
 history = blink_to_append_only(readings)
+
+# Start the sensor feed again, so these tables have readings to show
+threading.Thread(target=read_sensors).start()
 ```
 
 This code uses four operations:
@@ -221,6 +224,7 @@ Some operations also depend on the table type: [a few aren't supported on blink 
 - [`barrage_session`](../reference/data-import-export/barrage/barrage-session.md)
 - [`blink_to_append_only`](../reference/table-operations/create/blink-to-append-only.md)
 - [`consume`](../reference/data-import-export/Kafka/consume.md)
+- [`DynamicTableWriter`](../reference/table-operations/create/DynamicTableWriter.md)
 - [`IcebergUpdateMode`](../reference/iceberg/iceberg-update-mode.md)
 - [`input_table`](../reference/table-operations/create/input-table.md)
 - [`last_by`](../reference/table-operations/group-and-aggregate/lastBy.md)
