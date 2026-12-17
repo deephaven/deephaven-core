@@ -821,6 +821,37 @@ public class TestConcurrentInstantiation extends TestConcurrentInstantiationBase
         TstUtils.assertTableEquals(table.slice(0, 1), filter3);
     }
 
+    /**
+     * A where on an add-only table, created during a cycle before the table notifies, releases from the previous rows
+     * of the table, and goes on releasing a row each cycle.
+     */
+    @Test
+    public void testIncrementalReleaseFilterAddOnlyCreatedDuringCycle() throws Exception {
+        final QueryTable source = TstUtils.testRefreshingTable(i(0, 1, 2, 3, 4, 10, 11, 12).toTracking(),
+                intCol("Sentinel", 1, 2, 3, 4, 5, 11, 12, 13));
+        final IncrementalReleaseFilter incrementalReleaseFilter = new IncrementalReleaseFilter(2, 1);
+
+        final Table filtered;
+        updateGraph.startCycleForUnitTests(false);
+        try {
+            TstUtils.addToTable(source, i(5), intCol("Sentinel", 6));
+            filtered = pool.submit(() -> source.where(incrementalReleaseFilter)).get(TIMEOUT_LENGTH, TIMEOUT_UNIT);
+            source.notifyListeners(i(5), i(), i());
+        } finally {
+            updateGraph.markSourcesRefreshedForUnitTests();
+            updateGraph.completeCycleForUnitTests();
+        }
+        assertEquals(2, filtered.size());
+
+        final Table copied = filtered.select();
+        for (int step = 0; step < 10; ++step) {
+            updateGraph.runWithinUnitTestCycle(incrementalReleaseFilter::run);
+            assertEquals(Math.min(3 + step, source.size()), filtered.size());
+            assertTableEquals(filtered, copied);
+        }
+        assertTableEquals(source, filtered);
+    }
+
     @Test
     public void testSort() throws ExecutionException, InterruptedException, TimeoutException {
         testSortInternal(false);
