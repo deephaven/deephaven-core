@@ -23,6 +23,7 @@ import io.deephaven.engine.rowset.RowSetShiftData;
 import io.deephaven.engine.table.*;
 import io.deephaven.engine.table.PartitionedTable.Proxy;
 import io.deephaven.engine.table.impl.perf.QueryPerformanceRecorder;
+import io.deephaven.engine.table.impl.select.DynamicWhereFilter;
 import io.deephaven.engine.table.impl.select.WhereFilterFactory;
 import io.deephaven.engine.table.impl.util.AsyncClientErrorNotifier;
 import io.deephaven.engine.testutil.*;
@@ -1932,6 +1933,36 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
             final Table whereNotIn) {
         assertTableEquals(left.whereIn(right, "A").sort("A"), whereIn.sort("A"));
         assertTableEquals(left.whereNotIn(right, "A").sort("A"), whereNotIn.sort("A"));
+    }
+
+    /**
+     * A proxy where copies its filters for each constituent that appears later, so the result keeps the filters it was
+     * given live after the scope that built it releases them, with or without a filter on the key columns.
+     */
+    @Test
+    public void testWhereFiltersLaterConstituentAfterFilterReleased() {
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        for (final boolean withKeyFilter : new boolean[] {false, true}) {
+            final QueryTable source = testRefreshingTable(i().toTracking(), intCol("P"), intCol("K"));
+            final QueryTable setTable = testRefreshingTable(i(10).toTracking(), intCol("K", 1));
+
+            final PartitionedTable result = updateGraph.sharedLock().computeLocked(
+                    () -> LivenessScopeStack.computeEnclosed(() -> {
+                        final Filter inSet = new DynamicWhereFilter(setTable, true, new MatchPair("K", "K"));
+                        return source.partitionBy("P").proxy()
+                                .where(withKeyFilter ? Filter.and(WhereFilterFactory.getExpression("P > 0"), inSet)
+                                        : inSet)
+                                .target();
+                    }, true, ignored -> true));
+            final Table merged = updateGraph.sharedLock().computeLocked(result::merge);
+
+            updateGraph.runWithinUnitTestCycle(() -> {
+                addToTable(source, i(1, 2), intCol("P", 5, 5), intCol("K", 1, 2));
+                source.notifyListeners(i(1, 2), i(), i());
+            });
+            assertFalse(result.table().isFailed());
+            assertTableEquals(source.where("K in 1"), merged);
+        }
     }
 
     /**

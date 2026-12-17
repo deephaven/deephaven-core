@@ -17,6 +17,7 @@ import io.deephaven.chunk.ObjectChunk;
 import io.deephaven.chunk.attributes.Values;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.liveness.LivenessArtifact;
+import io.deephaven.engine.liveness.LivenessReferent;
 import io.deephaven.engine.liveness.LivenessScopeStack;
 import io.deephaven.engine.rowset.RowSequence;
 import io.deephaven.engine.rowset.RowSet;
@@ -801,7 +802,10 @@ class PartitionedTableProxyImpl extends LivenessArtifact implements PartitionedT
 
         final WhereFilter[] remainingFilters = whereFilters.toArray(WhereFilter[]::new);
         if (keyColumnFilters.isEmpty()) {
-            return basicColumnPreservingTransform(ct -> ct.where(Filter.and(WhereFilter.copyFrom(remainingFilters))));
+            final PartitionedTable.Proxy result = basicColumnPreservingTransform(
+                    ct -> ct.where(Filter.and(WhereFilter.copyFrom(remainingFilters))));
+            retainFilters(result.target(), remainingFilters);
+            return result;
         }
 
         return LivenessScopeStack.computeEnclosed(() -> {
@@ -835,11 +839,26 @@ class PartitionedTableProxyImpl extends LivenessArtifact implements PartitionedT
                         ct -> ct.where(Filter.and(WhereFilter.copyFrom(nonKeyFilters))),
                         target.table().isRefreshing());
             }
+            retainFilters(transformed, nonKeyFilters);
             return new PartitionedTableProxyImpl(
                     transformed,
                     requireMatchingKeys,
                     sanityCheckJoins);
         }, target.table().isRefreshing(), ptp -> ptp.target.table().isRefreshing());
+    }
+
+    /**
+     * A refreshing {@code result} copies {@code filters} for each constituent that appears, so it keeps them live.
+     */
+    private static void retainFilters(final PartitionedTable result, final WhereFilter[] filters) {
+        if (!result.table().isRefreshing()) {
+            return;
+        }
+        for (final WhereFilter filter : filters) {
+            if (filter instanceof LivenessReferent) {
+                result.table().manage((LivenessReferent) filter);
+            }
+        }
     }
 
     private boolean isValidAgainstKeyColumns(WhereFilter filter) {
