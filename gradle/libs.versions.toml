@@ -97,7 +97,7 @@ vertispan-nio = "1.0-alpha-2"
 vertispan-flatbuffers-gwt = "25.2.10-1"
 vertispan-ts-defs = "1.1.0"
 xerial = "3.54.1.0"
-xz = "1.12"
+xz = "1.13"
 
 # test versions
 assertj = "3.27.7"
