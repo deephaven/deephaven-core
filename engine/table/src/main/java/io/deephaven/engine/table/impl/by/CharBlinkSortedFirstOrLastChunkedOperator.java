@@ -7,6 +7,7 @@ import io.deephaven.base.verify.Assert;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.impl.MatchPair;
 import io.deephaven.engine.table.TableUpdate;
+import io.deephaven.engine.table.WritableColumnSource;
 import io.deephaven.util.QueryConstants;
 import io.deephaven.util.compare.CharComparisons;
 import io.deephaven.engine.table.impl.QueryTable;
@@ -25,7 +26,7 @@ import org.jetbrains.annotations.NotNull;
 /**
  * Chunked aggregation operator for sorted first/last-by using a char sort-column on blink tables.
  */
-public class CharBlinkSortedFirstOrLastChunkedOperator extends CopyingPermutedBlinkFirstOrLastChunkedOperator {
+public class CharBlinkSortedFirstOrLastChunkedOperator extends BaseBlinkFirstOrLastChunkedOperator {
 
     private final boolean isFirst;
     private final boolean isCombo;
@@ -48,8 +49,18 @@ public class CharBlinkSortedFirstOrLastChunkedOperator extends CopyingPermutedBl
 
     @Override
     public void ensureCapacity(final long tableSize) {
-        super.ensureCapacity(tableSize);
+        // A destination that has never received a row reads as NULL_LONG in redirections.
+        redirections.ensureCapacity(tableSize, true);
         sortColumnValues.ensureCapacity(tableSize, false);
+    }
+
+    @Override
+    public final void startTrackingPrevValues() {
+        // A row that sorts before (for first) or after (for last) a destination's current row replaces it, so the value
+        // at a key in outputColumns can change.
+        for (final WritableColumnSource<?> outputColumn : outputColumns) {
+            outputColumn.startTrackingPrevValues();
+        }
     }
 
     @Override
@@ -138,7 +149,7 @@ public class CharBlinkSortedFirstOrLastChunkedOperator extends CopyingPermutedBl
     public void propagateInitialState(@NotNull final QueryTable resultTable, int startingDestinationsCount) {
         try (final RowSet filledDestinations = initializeEmptyDestinations(
                 resultTable.getRowSet(), startingDestinationsCount, redirections)) {
-            copyStreamToResult(filledDestinations);
+            copyPermutedToResult(redirections, filledDestinations);
         }
         redirections = null;
     }
@@ -151,7 +162,7 @@ public class CharBlinkSortedFirstOrLastChunkedOperator extends CopyingPermutedBl
         // our redirections, so we separately track updated destinations.
         try (final RowSequence changedDestinations =
                 isCombo ? changedDestinationsBuilder.build() : downstream.modified().union(downstream.added())) {
-            copyStreamToResult(changedDestinations);
+            copyPermutedToResult(redirections, changedDestinations);
         }
         redirections = null;
         changedDestinationsBuilder = null;
