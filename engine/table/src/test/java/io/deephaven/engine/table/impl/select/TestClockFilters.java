@@ -28,6 +28,7 @@ import static org.junit.Assert.*;
 import io.deephaven.engine.testutil.StepClock;
 import io.deephaven.engine.util.TableTools;
 import io.deephaven.time.DateTimeUtils;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -919,6 +920,31 @@ public class TestClockFilters {
             expected = expected.sort("Timestamp");
         }
         assertTableEquals(expected, result);
+    }
+
+    /**
+     * A clock filter that follows a refreshing filter cannot release rows into a result that the earlier filter keeps
+     * changing, so the where refuses it wherever it is written, last included, and whether or not the earlier filter
+     * initially passes any rows.
+     */
+    @Test
+    public void testRefreshingPriorFilterRefused() {
+        clock.reset();
+        for (final boolean last : new boolean[] {false, true}) {
+            for (final boolean priorPassesRows : new boolean[] {false, true}) {
+                final WhereFilter prior = priorPassesRows
+                        ? TimeSeriesFilter.newBuilder().columnName("Timestamp").period(500L).clock(clock).build()
+                        : new IncrementalReleaseFilter(0, 1);
+                final UnsortedClockFilter released = new UnsortedClockFilter("Timestamp", clock, true);
+                final Filter filter = last
+                        ? Filter.and(prior, released)
+                        : Filter.and(prior, released, FilterComparison.gt(ColumnName.of("Int"), Literal.of(0)));
+                final RuntimeException refused =
+                        assertThrows(RuntimeException.class, () -> testInput1.where(filter));
+                assertTrue(refused.toString(),
+                        ExceptionUtils.getRootCause(refused).getMessage().contains("notDynamicOrNotRefreshing"));
+            }
+        }
     }
 
     @Test

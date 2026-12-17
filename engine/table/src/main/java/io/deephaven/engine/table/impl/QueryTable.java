@@ -1505,9 +1505,11 @@ public class QueryTable extends BaseTable<QueryTable> {
                             final ReindexingFilter reindexingFilter = reindexingFilters.iterator().next();
                             final boolean first = fi == 0;
                             final boolean last = fi == extractedFilters.length - 1;
-                            if (last && !reindexingFilter.requiresSorting()) {
-                                // If this is the last (or only) filter, we can just run it as normal unless it requires
-                                // sorting.
+                            if (last && !reindexingFilter.requiresSorting() && Arrays.stream(extractedFilters, 0, fi)
+                                    .noneMatch(WhereFilter::isRefreshing)) {
+                                // A last (or only) filter that does not require sorting runs with the filters before
+                                // it, which select the rows it releases from. It releases rows into the result
+                                // directly, so the earlier filters must not change their selection.
                                 break;
                             }
                             QueryTable result = this;
