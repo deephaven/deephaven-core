@@ -163,7 +163,7 @@ schema = build_schema(t, column_types={"D": pa.timestamp("ms")})
 t = t.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})
 ```
 
-A receiving Deephaven server still creates a `long` column for `D`, since Deephaven sends the column's Java type with the field.
+A Deephaven reader of `t`, such as another Deephaven server, still creates a `long` column for `D`, since Deephaven sends the column's Java type with the field.
 
 A Flight client that downloads `t` receives column `D` as `Timestamp(MILLISECOND)`. To check, see [Verify the encoding from a subscriber](./barrage-schema.md#verify-the-encoding-from-a-subscriber). The web UI is also a Barrage client, but it reads `Timestamp` columns only in `NANOSECOND` units, so it can't display `t`.
 

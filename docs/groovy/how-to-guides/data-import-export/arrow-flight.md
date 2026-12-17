@@ -119,7 +119,7 @@ def schema = BarrageSchemaBuilder.from(t)
 t = t.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, schema))
 ```
 
-A receiving Deephaven server still creates a `long` column for `D`, since Deephaven sends the column's Java type with the field. To have a receiving Deephaven server create a column of another type, pass `putField` a field whose metadata sets `deephaven:type`.
+A Deephaven reader of `t`, such as another Deephaven server, still creates a `long` column for `D`, since Deephaven sends the column's Java type with the field. To have a Deephaven reader create a column of another type, pass `putField` a field whose metadata sets `deephaven:type`.
 
 A Flight client that downloads `t` receives column `D` as `Timestamp(MILLISECOND)`. To check, see [Verify the encoding from a subscriber](./barrage-schema.md#verify-the-encoding-from-a-subscriber). The web UI is also a Barrage client, but it reads `Timestamp` columns only in `NANOSECOND` units, so it can't display `t`.
 
