@@ -12,11 +12,16 @@ import io.deephaven.engine.table.impl.MatchPair;
 import io.deephaven.engine.table.impl.snapshot.SnapshotUtils;
 import io.deephaven.engine.table.impl.sources.*;
 import io.deephaven.chunk.*;
+import io.deephaven.engine.rowset.RowSet;
+import io.deephaven.engine.rowset.RowSetBuilderSequential;
+import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.rowset.chunkattributes.RowKeys;
+import io.deephaven.util.QueryConstants;
 import org.jetbrains.annotations.NotNull;
 
 import javax.annotation.OverridingMethodsMustInvokeSuper;
 import java.lang.ref.SoftReference;
+import java.util.BitSet;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -62,6 +67,21 @@ public abstract class BaseBlinkFirstOrLastChunkedOperator
      * into the output columns.
      */
     protected LongArraySource redirections;
+    /**
+     * The number of destinations that existed when the current step began; destinations at or after this one were
+     * created during the step. Zero during initialization.
+     */
+    protected int destinationsAtStepStart;
+    /**
+     * Destinations that had no value at the end of initialization and have not received one since, or {@code null} if
+     * there are none. Every destination created after initialization receives a row in the step that creates it, so
+     * this set only shrinks.
+     */
+    private BitSet emptyDestinations;
+    /**
+     * The number of destinations in {@link #emptyDestinations}.
+     */
+    private int emptyDestinationsCount;
 
     protected BaseBlinkFirstOrLastChunkedOperator(
             @NotNull final MatchPair[] resultPairs,
@@ -99,11 +119,71 @@ public abstract class BaseBlinkFirstOrLastChunkedOperator
     @Override
     @OverridingMethodsMustInvokeSuper
     public boolean resetForStep(@NotNull final TableUpdate upstream, final int startingDestinationsCount) {
+        destinationsAtStepStart = startingDestinationsCount;
         if ((redirections = cachedRedirections.get()) == null) {
             cachedRedirections = new SoftReference<>(redirections = new LongArraySource());
             ensureCapacity(startingDestinationsCount);
         }
         return false;
+    }
+
+    /**
+     * Record which destinations have no value at the end of initialization, and give the output columns null values for
+     * them.
+     *
+     * @param destinationsCount The number of destinations created during initialization
+     * @param initialRedirections The source row key for each destination, or {@link QueryConstants#NULL_LONG} if the
+     *        destination received no rows
+     * @return The destinations that received rows during initialization
+     */
+    protected final RowSet initializeEmptyDestinations(
+            final int destinationsCount,
+            @NotNull final LongArraySource initialRedirections) {
+        final RowSetBuilderSequential filledBuilder = RowSetFactory.builderSequential();
+        for (int destination = 0; destination < destinationsCount; ++destination) {
+            if (initialRedirections.getUnsafe(destination) == QueryConstants.NULL_LONG) {
+                if (emptyDestinations == null) {
+                    emptyDestinations = new BitSet(destinationsCount);
+                }
+                emptyDestinations.set(destination);
+                ++emptyDestinationsCount;
+            } else {
+                filledBuilder.appendKey(destination);
+            }
+        }
+        if (emptyDestinations != null) {
+            for (final WritableColumnSource<?> outputColumn : outputColumns) {
+                outputColumn.ensureCapacity(destinationsCount, true);
+            }
+        }
+        return filledBuilder.build();
+    }
+
+    /**
+     * Whether any destination that had no value at the end of initialization still has none.
+     *
+     * @return Whether any destination is still empty
+     */
+    protected final boolean hasEmptyDestinations() {
+        return emptyDestinations != null;
+    }
+
+    /**
+     * Take a destination that had no value at the end of initialization and has not received one since. The caller is
+     * about to give it a value, so it is no longer empty afterward.
+     *
+     * @param destination A destination that existed when the current step began
+     * @return Whether {@code destination} was empty
+     */
+    protected final boolean takeEmptyDestination(final long destination) {
+        if (emptyDestinations == null || !emptyDestinations.get((int) destination)) {
+            return false;
+        }
+        emptyDestinations.clear((int) destination);
+        if (--emptyDestinationsCount == 0) {
+            emptyDestinations = null;
+        }
+        return true;
     }
 
     // -----------------------------------------------------------------------------------------------------------------

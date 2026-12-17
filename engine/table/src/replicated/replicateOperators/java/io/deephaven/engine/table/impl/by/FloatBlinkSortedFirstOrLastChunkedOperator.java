@@ -99,7 +99,11 @@ public class FloatBlinkSortedFirstOrLastChunkedOperator extends CopyingPermutedB
         if (length == 0) {
             return false;
         }
-        final boolean newDestination = redirections.getUnsafe(destination) == QueryConstants.NULL_LONG;
+        // A destination created during this step has a stored value only once an earlier run of this step gave it
+        // one. An older destination has one unless it was empty at the end of initialization and has not been filled.
+        final boolean newDestination = destination >= destinationsAtStepStart
+                ? redirections.getUnsafe(destination) == QueryConstants.NULL_LONG
+                : takeEmptyDestination(destination);
 
         int bestChunkPos;
         float bestValue;
@@ -136,7 +140,9 @@ public class FloatBlinkSortedFirstOrLastChunkedOperator extends CopyingPermutedB
 
     @Override
     public void propagateInitialState(@NotNull final QueryTable resultTable, int startingDestinationsCount) {
-        copyStreamToResult(resultTable.getRowSet());
+        try (final RowSet filledDestinations = initializeEmptyDestinations(startingDestinationsCount, redirections)) {
+            copyStreamToResult(filledDestinations);
+        }
         redirections = null;
     }
 
