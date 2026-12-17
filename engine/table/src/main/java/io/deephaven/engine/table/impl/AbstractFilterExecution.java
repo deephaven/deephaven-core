@@ -755,7 +755,8 @@ abstract class AbstractFilterExecution {
         // If there are no rows left to filter, skip this filter.
         return input.isEmpty()
                 ? RowSetFactory.empty()
-                : filter.filter(input, sourceTable.getRowSet(), sourceTable, usePrev);
+                : filter.filter(input, usePrev ? sourceTable.getRowSet().prev() : sourceTable.getRowSet(),
+                        sourceTable, usePrev);
     }
 
     private static void replace(final MutableObject<WritableRowSet> obj, final WritableRowSet result) {
