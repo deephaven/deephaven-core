@@ -42,9 +42,13 @@ class FilterSelectColumn implements SelectColumn {
     @NotNull
     private final String destName;
     @NotNull
-    private final WhereFilter filter;
+    private WhereFilter filter;
 
     private Table tableToFilter;
+    /**
+     * Whether {@link #filter} has begun an operation on a {@link #tableToFilter}.
+     */
+    private boolean operationBegun;
     /**
      * We store a copy of our table definition, to ensure that it is identical between initDef and initInputs.
      */
@@ -80,6 +84,19 @@ class FilterSelectColumn implements SelectColumn {
                     "Definition changed between initDef and initInputs in FilterSelectColumn: initDef="
                             + computedDefinition + ", initInputs" + tableToFilter.getDefinition());
         }
+        if (operationBegun) {
+            // a retried snapshot binds this column again, so the filter bound to the earlier attempt is replaced
+            filter = filter.copy();
+            filter.init(computedDefinition);
+        }
+        // The filter evaluates rows of tableToFilter from here on, as it would in a where on tableToFilter. It is bound
+        // to a copy of the rows, which carries none of their data indexes: the column evaluates the filter as its
+        // result is read, when an index of a refreshing table may not yet reflect the current cycle, and the column
+        // keeps no index live.
+        try (final TrackingWritableRowSet rowsWithoutIndexes = rowSet.copy().toTracking()) {
+            filter.beginOperation(new QueryTable(rowsWithoutIndexes, columnsOfInterest)).close();
+        }
+        operationBegun = true;
         return filter.getColumns();
     }
 
