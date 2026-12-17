@@ -69,7 +69,7 @@ public class IncrementalReleaseFilter extends BaseIncrementalReleaseFilter {
             try (final WritableRowSet releasedOnFirstStep = selection.subSetByPositionRange(0, getReleasedSize())) {
                 previouslyReleased.subsume(releasedOnFirstStep);
             }
-            return previouslyReleased;
+            return previouslyReleased.copy();
         }
 
         setExpectedSize(fullSet.size());
