@@ -13,7 +13,9 @@ updates:
         group-by: dependency-name
     open-pull-requests-limit: 99
     schedule:
-      interval: "weekly"
+      # "daily" runs only on weekdays; cron checks every day.
+      interval: "cron"
+      cronjob: "0 9 * * *"
     cooldown:
       default-days: 7
     commit-message:
@@ -29,7 +31,11 @@ updates:
     directory: "/"
     open-pull-requests-limit: 99
     schedule:
-      interval: "weekly"
+      # "daily" runs only on weekdays; cron checks every day.
+      interval: "cron"
+      cronjob: "0 9 * * *"
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "chore(gradle)"
     labels:
@@ -43,7 +49,11 @@ updates:
     directory: "/go"
     open-pull-requests-limit: 99
     schedule:
-      interval: "weekly"
+      # "daily" runs only on weekdays; cron checks every day.
+      interval: "cron"
+      cronjob: "0 9 * * *"
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "chore(gomod)"
     labels:
