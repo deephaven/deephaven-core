@@ -734,51 +734,6 @@ public abstract class SortedRanges extends RefCountedCow<SortedRanges> implement
         }
 
         // startPos points to the beginning of a range.
-        private static int searchPos(
-                final MutableLong outData,
-                final SortedRanges sar,
-                final RowSetUtils.Comparator comp, final int startPos) {
-            final long endPosUnpackedData = sar.unpackedGet(sar.count - 1);
-            final long endPosUnpackedValue = Math.abs(endPosUnpackedData);
-            int c = comp.directionToTargetFrom(endPosUnpackedValue);
-            if (c >= 0) {
-                outData.set(endPosUnpackedData);
-                return sar.count - 1;
-            }
-            int maxPos = sar.count - 1;
-            final long startPosUnpackedValue = sar.unpackedGet(startPos);
-            c = comp.directionToTargetFrom(startPosUnpackedValue);
-            if (c <= 0) {
-                if (c == 0) {
-                    outData.set(startPosUnpackedValue);
-                    return startPos;
-                }
-                return startPos - 1;
-            }
-            int minPos = startPos;
-            long minPosUnpackedData = startPosUnpackedValue;
-            while (maxPos - minPos > 1) {
-                final int midPos = (minPos + maxPos) / 2;
-                final long midPosUnpackedData = sar.unpackedGet(midPos);
-                final long midPosUnpackedValue = Math.abs(midPosUnpackedData);
-                c = comp.directionToTargetFrom(midPosUnpackedValue);
-                if (c > 0) {
-                    minPos = midPos;
-                    minPosUnpackedData = midPosUnpackedData;
-                    continue;
-                }
-                if (c < 0) {
-                    maxPos = midPos;
-                    continue;
-                }
-                outData.set(midPosUnpackedData);
-                return midPos;
-            }
-            outData.set(minPosUnpackedData);
-            return minPos;
-        }
-
-        // startPos points to the beginning of a range.
         private static int gallopSearchPos(
                 final MutableLong outData,
                 final SortedRanges sar,
@@ -862,9 +817,7 @@ public abstract class SortedRanges extends RefCountedCow<SortedRanges> implement
                     return -1;
                 }
                 final RowSetUtils.Comparator rangeComp = (final long v) -> comp.compareTargetTo(v, dir);
-                currRangeStart = RowSetUtils.GALLOP_SEARCH
-                        ? RowSetUtils.gallopRangeSearch(currRangeStart, currRangeEnd, rangeComp)
-                        : RowSetUtils.rangeSearch(currRangeStart, currRangeEnd, rangeComp);
+                currRangeStart = RowSetUtils.gallopRangeSearch(currRangeStart, currRangeEnd, rangeComp);
                 return currRangeStart;
             }
             if (sar == null || nextRangeIdx == sar.count) {
@@ -874,9 +827,7 @@ public abstract class SortedRanges extends RefCountedCow<SortedRanges> implement
             }
             final RowSetUtils.Comparator ixComp = (final long v) -> comp.compareTargetTo(v, dir);
             final MutableLong outValue = new MutableLong();
-            final int i = RowSetUtils.GALLOP_SEARCH
-                    ? gallopSearchPos(outValue, sar, ixComp, nextRangeIdx)
-                    : searchPos(outValue, sar, ixComp, nextRangeIdx);
+            final int i = gallopSearchPos(outValue, sar, ixComp, nextRangeIdx);
             if (i < nextRangeIdx) {
                 currRangeStart = currRangeEnd;
                 return currRangeStart;
