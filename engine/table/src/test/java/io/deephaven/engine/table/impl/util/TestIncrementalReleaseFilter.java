@@ -51,6 +51,26 @@ public class TestIncrementalReleaseFilter extends RefreshingTableTestCase {
         assertEquals(source.size(), filtered.size());
     }
 
+    /**
+     * A release filter releases the rows of the where that uses it, so a second where refuses it, and the first result
+     * keeps releasing rows.
+     */
+    @Test
+    public void testReuseRefused() {
+        final Table source = TableTools.newTable(TableTools.intCol("Sentinel", 1, 2, 3, 4, 5));
+        final IncrementalReleaseFilter incrementalReleaseFilter = new IncrementalReleaseFilter(1, 1);
+        final Table filtered = source.where(incrementalReleaseFilter);
+        assertEquals(1, filtered.size());
+
+        final IllegalStateException failure = assertThrows(IllegalStateException.class,
+                () -> source.update("Other = Sentinel").where(incrementalReleaseFilter));
+        assertTrue(failure.getMessage(), failure.getMessage().contains("already in use"));
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(incrementalReleaseFilter::run);
+        assertEquals(2, filtered.size());
+    }
+
     @Test
     public void testRefreshBeforeRecomputeListener() {
         final CapturingUpdateGraph updateGraph =
