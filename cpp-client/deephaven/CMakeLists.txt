@@ -8,7 +8,7 @@ endif()
 
 project(deephaven)
 
-set(deephaven_VERSION 43.3)
+set(deephaven_VERSION 43.4)
 set(CMAKE_CXX_STANDARD 20)
 
 if(WIN32)
