@@ -6,6 +6,9 @@ version: v2
 modules:
   - path: proto/proto-backplane-grpc/src/main/proto
   - path: engine/api-proto/src/main/proto
+breaking:
+  use:
+    - WIRE_JSON
 lint:
   use:
     - STANDARD
@@ -55,6 +58,3 @@ lint:
       - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/partitionedtable.proto
       - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/session.proto
       - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/table.proto
-breaking:
-  use:
-    - WIRE_JSON
