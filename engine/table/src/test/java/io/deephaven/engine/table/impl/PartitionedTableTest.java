@@ -1904,6 +1904,27 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
     }
 
     /**
+     * A whereIn or whereNotIn of a proxy against another proxy, on key columns, filters each constituent against the
+     * other's constituent for the same key, so a key whose other constituent is empty matches nothing, whether the
+     * other proxy is static or refreshing.
+     */
+    @Test
+    public void testWhereInAgainstProxyWithEmptyConstituent() {
+        final Table left = newTable(intCol("A", 1, 2, 3), intCol("B", 10, 20, 30));
+        final Proxy leftProxy = left.partitionBy("A").proxy(false, false);
+        final Table staticRight = newTable(intCol("A", 1, 2, 3), intCol("B", 100, 200, 300));
+        final Table refreshingRight = testRefreshingTable(intCol("A", 1, 2, 3), intCol("B", 100, 200, 300));
+        for (final Table right : new Table[] {staticRight, refreshingRight}) {
+            // the right constituent for A=1 is empty
+            final Proxy rightProxy = right.partitionBy("A").proxy(false, false).where("B > 150");
+            final Table rightMerged = rightProxy.target().merge();
+
+            assertProxyWhereInOnA(left, rightMerged, leftProxy.whereIn(rightProxy, "A").target().merge(),
+                    leftProxy.whereNotIn(rightProxy, "A").target().merge());
+        }
+    }
+
+    /**
      * Asserts that the merged results of a proxy whereIn and whereNotIn on {@code A} match a whereIn and whereNotIn of
      * the unpartitioned {@code left} table against {@code right}.
      */

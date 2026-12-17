@@ -889,9 +889,10 @@ class PartitionedTableProxyImpl extends LivenessArtifact implements PartitionedT
             }
             if (rightTable instanceof PartitionedTable.Proxy
                     && isValidAgainstRightKeyColumns((PartitionedTable.Proxy) rightTable, columnsToMatch)) {
-                final Table rightPartitions = ((PartitionedTable.Proxy) rightTable).target().table();
-                return whereKeysInOrNotIn(() -> rightPartitions, rightPartitions.isRefreshing(), columnsToMatch,
-                        inclusion);
+                final PartitionedTable rightTarget = ((PartitionedTable.Proxy) rightTable).target();
+                // a key matches only while its constituent on the right holds rows
+                return whereKeysInOrNotIn(() -> partitionsHoldingRows(rightTarget), !isStatic(rightTarget),
+                        columnsToMatch, inclusion);
             }
         }
 
@@ -939,6 +940,30 @@ class PartitionedTableProxyImpl extends LivenessArtifact implements PartitionedT
         final PartitionedTableImpl asImpl = (PartitionedTableImpl) target;
         Set<String> consistentKeyColumnNames = asImpl.getConsistentKeyColumnNames();
         return columnsToMatch.stream().allMatch(jm -> consistentKeyColumnNames.contains(jm.left().name()));
+    }
+
+    /**
+     * Whether {@code partitionedTable} and all of its constituents are static, so that which constituents hold rows
+     * never changes.
+     */
+    private static boolean isStatic(final PartitionedTable partitionedTable) {
+        return !partitionedTable.table().isRefreshing()
+                && Arrays.stream(partitionedTable.constituents()).noneMatch(Table::isRefreshing);
+    }
+
+    /**
+     * A table whose key columns hold exactly the keys of {@code partitionedTable} whose constituents hold rows. A
+     * whereIn against another proxy filters each constituent against the other's constituent for the same key, so only
+     * these keys match. For a {@link #isStatic static} {@code partitionedTable}, this is the rows of its underlying
+     * table whose constituents hold rows; otherwise, which constituents hold rows may change, so it is the merge of the
+     * first row of each constituent. Every row of a constituent holds the constituent's key, so the merge holds each
+     * key whose constituent holds rows exactly once.
+     */
+    private static Table partitionsHoldingRows(final PartitionedTable partitionedTable) {
+        if (!isStatic(partitionedTable)) {
+            return partitionedTable.transform(constituent -> constituent.head(1)).merge();
+        }
+        return partitionedTable.table().where("!" + partitionedTable.constituentColumnName() + ".isEmpty()");
     }
 
     private boolean isValidAgainstRightKeyColumns(final PartitionedTable.Proxy right,
