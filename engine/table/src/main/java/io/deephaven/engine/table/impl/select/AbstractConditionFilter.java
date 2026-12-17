@@ -304,6 +304,10 @@ public abstract class AbstractConditionFilter extends WhereFilterImpl implements
         if (usePrev && params.length > 0) {
             throw new PreviousFilteringNotSupported("Previous filter with parameters not supported.");
         }
+        if (usePrev && !usedColumnArrays.isEmpty()) {
+            // the column arrays wrap the current values of their columns
+            throw new PreviousFilteringNotSupported("Previous filter with column arrays not supported.");
+        }
 
         final Filter filter;
         try {
