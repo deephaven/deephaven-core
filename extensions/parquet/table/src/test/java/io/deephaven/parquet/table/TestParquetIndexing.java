@@ -8,8 +8,11 @@ import io.deephaven.base.verify.Assert;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.table.*;
+import io.deephaven.engine.context.ExecutionContext;
+import io.deephaven.engine.table.impl.SourceTable;
 import io.deephaven.engine.table.impl.UncoalescedTable;
 import io.deephaven.engine.table.impl.indexer.DataIndexer;
+import io.deephaven.engine.testutil.ControlledUpdateGraph;
 import io.deephaven.engine.testutil.testcase.RefreshingTableTestCase;
 import io.deephaven.engine.util.TableTools;
 import org.junit.Test;
@@ -18,6 +21,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 
+import static io.deephaven.engine.testutil.TstUtils.assertTableEquals;
 import static org.junit.Assert.*;
 
 public class TestParquetIndexing extends RefreshingTableTestCase {
@@ -119,6 +123,38 @@ public class TestParquetIndexing extends RefreshingTableTestCase {
             assertTrue(tableR instanceof UncoalescedTable);
             assertFalse(DataIndexer.removeDataIndex(tableR, "v"));
             assertTrue(((UncoalescedTable<?>) tableR).coalescedIfAvailable().isEmpty());
+        } finally {
+            FileUtils.deleteRecursively(directory);
+        }
+    }
+
+    /**
+     * A where on a refreshing table of files that carry a data index on the filtered column reads the indexes, as it
+     * does for a static table, both of the files present when it is created and of a file discovered later.
+     */
+    @Test
+    public void testRefreshingTableFiltersWithDataIndex() throws IOException {
+        final File directory = Files.createTempDirectory("testRefreshingTableFiltersWithDataIndex").toFile();
+        try {
+            final ParquetInstructions withIndex = ParquetInstructions.builder().addIndexColumns("I").build();
+            final Table first = TableTools.emptyTable(100).update("I = (int) (ii % 5)", "V = ii");
+            final Table second = TableTools.emptyTable(100).update("I = (int) (ii % 7)", "V = ii + 100");
+            ParquetTools.writeTable(first, new File(directory, "00.parquet").getPath(), withIndex);
+
+            final Table disk = ParquetTools.readTable(directory.getPath(), ParquetInstructions.builder()
+                    .setIsRefreshing(true)
+                    .setFileLayout(ParquetInstructions.ParquetFileLayout.FLAT_PARTITIONED)
+                    .setTableDefinition(first.getDefinition())
+                    .build());
+            final Table filtered = disk.where("I == 1");
+            assertTableEquals(first.where("I == 1"), filtered);
+
+            ParquetTools.writeTable(second, new File(directory, "01.parquet").getPath(), withIndex);
+            ExecutionContext.getContext().getUpdateGraph().<ControlledUpdateGraph>cast().runWithinUnitTestCycle(() -> {
+                ((SourceTable<?>) disk).tableLocationProvider().refresh();
+                ((SourceTable<?>) disk).refresh();
+            });
+            assertTableEquals(TableTools.merge(first, second).where("I == 1"), filtered);
         } finally {
             FileUtils.deleteRecursively(directory);
         }
