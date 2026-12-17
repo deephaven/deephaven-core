@@ -1168,6 +1168,93 @@ public abstract class QueryTableWhereTest {
     }
 
     /**
+     * When a filter fails while refiltering the rows it asked to recompute, the where fails its result once and stops
+     * listening to its source, as it does when a filter fails while filtering an ordinary update.
+     */
+    @Test
+    public void testRefilterFailureRemovesListenerFromSource() {
+        final QueryTable source = testRefreshingTable(i(2, 4, 6).toTracking(), intCol("Key", 1, 2, 3));
+        final FailOnRecomputeFilter filter = new FailOnRecomputeFilter();
+        final Table result = source.where(filter);
+        assertTrue(source.hasListeners());
+        final FailureRecordingListener failures = new FailureRecordingListener(result);
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        try (final SafeCloseable ignored = base.new ErrorExpectation()) {
+            updateGraph.runWithinUnitTestCycle(() -> {
+                addToTable(source, i(8), intCol("Key", 4));
+                source.notifyListeners(i(8), i(), i());
+                filter.failOnRecompute();
+            });
+        }
+        assertTrue(result.isFailed());
+        failures.assertFailedOnceWith(filter.failure);
+        assertFalse("the failed where must stop listening to its source", source.hasListeners());
+    }
+
+    /**
+     * A refreshing filter that matches every row until {@link #failOnRecompute()} asks its result to recompute, after
+     * which it fails.
+     */
+    private static final class FailOnRecomputeFilter extends WhereFilterImpl {
+        private final RuntimeException failure = new RuntimeException("refilter failure");
+        private RecomputeListener listener;
+        private boolean failing;
+
+        private void failOnRecompute() {
+            failing = true;
+            listener.requestRecompute();
+        }
+
+        @Override
+        public List<String> getColumns() {
+            return List.of();
+        }
+
+        @Override
+        public List<String> getColumnArrays() {
+            return List.of();
+        }
+
+        @Override
+        public void init(@NotNull final TableDefinition tableDefinition) {}
+
+        @NotNull
+        @Override
+        public WritableRowSet filter(
+                @NotNull final RowSet selection,
+                @NotNull final RowSet fullSet,
+                @NotNull final Table table,
+                final boolean usePrev) {
+            if (failing) {
+                throw failure;
+            }
+            return selection.copy();
+        }
+
+        @Override
+        public boolean isSimpleFilter() {
+            return true;
+        }
+
+        @Override
+        public boolean isRefreshing() {
+            return true;
+        }
+
+        @Override
+        public void setRecomputeListener(final RecomputeListener listener) {
+            this.listener = listener;
+            listener.setIsRefreshing(true);
+        }
+
+        @Override
+        public WhereFilter copy() {
+            return new FailOnRecomputeFilter();
+        }
+    }
+
+    /**
      * When a set table fails on the same cycle its source ticks, the result fails exactly once, on that cycle, with the
      * set's error. The source update must not be applied to a result whose set is gone, and it must not produce a
      * second notification of any kind.

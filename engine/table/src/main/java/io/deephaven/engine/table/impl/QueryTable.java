@@ -1379,7 +1379,9 @@ public class QueryTable extends BaseTable<QueryTable> {
                 delayedErrorReference = new DelayedErrorNotifier(e, listener == null ? null : listener.entry, this);
             } else {
                 notifyListenersOnError(e, listener == null ? null : listener.entry);
-                forceReferenceCountToZero();
+                if (listener != null) {
+                    listener.forceReferenceCountToZero();
+                }
             }
             // Release the upstream update and set the final notification step.
             listener.finalizeUpdate(upstream);
