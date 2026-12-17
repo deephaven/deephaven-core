@@ -123,6 +123,22 @@ public class ConditionFilterTest {
         }
     }
 
+    /**
+     * A filter that reads a column array binds it to the table of the where that uses it, so a second where refuses it,
+     * and a copy reads the second table's column.
+     */
+    @Test
+    public void testColumnArrayReuseRefused() {
+        final Table first = TableTools.newTable(intCol("A", 1, 2, 3));
+        final Table second = TableTools.newTable(intCol("A", 7, 8));
+        final WhereFilter filter = WhereFilterFactory.getExpression("A_.size() == 2 && A_.get(0) == 7");
+
+        assertEquals(0, first.where(filter).size());
+        final IllegalStateException failure = assertThrows(IllegalStateException.class, () -> second.where(filter));
+        assertTrue(failure.getMessage(), failure.getMessage().contains("copy()"));
+        TstUtils.assertTableEquals(second, second.where(filter.copy()));
+    }
+
     private static void assertSizeExceptionInChain(final Throwable thrown) {
         for (Throwable t = thrown; t != null; t = t.getCause()) {
             if (t instanceof SizeException) {
