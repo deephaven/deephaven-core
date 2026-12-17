@@ -23,6 +23,7 @@ import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.rowset.chunkattributes.RowKeys;
 import io.deephaven.util.QueryConstants;
 import io.deephaven.util.SafeCloseableList;
+import io.deephaven.util.annotations.TestUseOnly;
 import org.jetbrains.annotations.NotNull;
 
 import javax.annotation.OverridingMethodsMustInvokeSuper;
@@ -141,6 +142,15 @@ public abstract class BaseBlinkFirstOrLastChunkedOperator
             ensureCapacity(startingDestinationsCount);
         }
         return false;
+    }
+
+    /**
+     * Clear the soft references this operator holds, as the garbage collector may between steps.
+     */
+    @TestUseOnly
+    @OverridingMethodsMustInvokeSuper
+    void clearSoftReferences() {
+        cachedRedirections.clear();
     }
 
     /**

@@ -24,8 +24,6 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 
-import java.lang.ref.SoftReference;
-import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -181,24 +179,8 @@ public class BlinkFirstOrLastClearedRedirectionsTest {
      */
     private static void clearSoftReferences(@NotNull final AggregationContext context) {
         for (final IterativeChunkedAggregationOperator operator : context.operators) {
-            if (!(operator instanceof BaseBlinkFirstOrLastChunkedOperator)) {
-                continue;
-            }
-            for (Class<?> type = operator.getClass(); type != Object.class; type = type.getSuperclass()) {
-                for (final Field field : type.getDeclaredFields()) {
-                    if (field.getType() != SoftReference.class) {
-                        continue;
-                    }
-                    field.setAccessible(true);
-                    try {
-                        final SoftReference<?> reference = (SoftReference<?>) field.get(operator);
-                        if (reference != null) {
-                            reference.clear();
-                        }
-                    } catch (IllegalAccessException e) {
-                        throw new IllegalStateException(e);
-                    }
-                }
+            if (operator instanceof BaseBlinkFirstOrLastChunkedOperator) {
+                ((BaseBlinkFirstOrLastChunkedOperator) operator).clearSoftReferences();
             }
         }
     }

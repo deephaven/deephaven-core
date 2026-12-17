@@ -23,6 +23,7 @@ import io.deephaven.engine.rowset.chunkattributes.RowKeys;
 import io.deephaven.engine.table.impl.sources.LongArraySource;
 import io.deephaven.util.QueryConstants;
 import io.deephaven.util.SafeCloseableList;
+import io.deephaven.util.annotations.TestUseOnly;
 import org.jetbrains.annotations.NotNull;
 
 import java.lang.ref.SoftReference;
@@ -200,6 +201,15 @@ public class BlinkFirstChunkedOperator extends BaseBlinkFirstOrLastChunkedOperat
                     "Destination " + destination + " greater than next destination " + nextDestination);
         }
         return true;
+    }
+
+    @Override
+    @TestUseOnly
+    void clearSoftReferences() {
+        super.clearSoftReferences();
+        if (cachedEmptyRedirections != null) {
+            cachedEmptyRedirections.clear();
+        }
     }
 
     /**
