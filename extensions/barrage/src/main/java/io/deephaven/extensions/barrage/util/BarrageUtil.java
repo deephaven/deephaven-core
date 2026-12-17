@@ -2210,7 +2210,11 @@ public class BarrageUtil {
         final FieldType fieldType = arrowFieldTypeFor(type, metadata, columnAsList);
         if (fieldType.getType().isComplex()) {
             if (type.isArray()) {
-                Assert.eq(componentType, "componentType", type.getComponentType(), "type.getComponentType()");
+                // the component type may be narrower than the array's, as ColumnDefinition allows: a reader builds an
+                // Object[] column with String components from an Object[] column sent as a list of strings
+                Assert.assertion(componentType != null && type.getComponentType().isAssignableFrom(componentType),
+                        "type.getComponentType().isAssignableFrom(componentType)", componentType, "componentType",
+                        type.getComponentType(), "type.getComponentType()");
                 children = Collections.singletonList(arrowFieldFor(
                         "", componentType, componentType.getComponentType(),
                         Collections.emptyMap(),

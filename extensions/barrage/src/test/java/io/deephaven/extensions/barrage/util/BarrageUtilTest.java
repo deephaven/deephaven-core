@@ -990,6 +990,18 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
             assertThat(converted.tableDef.getColumn("OO").getComponentType()).isEqualTo(String[].class);
             converted.computeChunkReaders(DefaultChunkReaderFactory.INSTANCE, flatbufSchema,
                     BarrageSubscriptionOptions.builder().build());
+
+            // the received definition exports again, with the same tags, and seeds a builder
+            final Schema again = BarrageUtil.makeSchema(
+                    BarrageSubscriptionOptions.builder().build(), converted.tableDef, Map.of(), true);
+            for (final Field field : again.getFields()) {
+                final List<String> tags = expectedTags.get(field.getName());
+                assertThat(field.getMetadata())
+                        .as(field.getName())
+                        .containsEntry("deephaven:type", tags.get(0))
+                        .containsEntry("deephaven:componentType", tags.get(1));
+            }
+            BarrageSchemaBuilder.from(converted.tableDef).build();
         }
     }
 
