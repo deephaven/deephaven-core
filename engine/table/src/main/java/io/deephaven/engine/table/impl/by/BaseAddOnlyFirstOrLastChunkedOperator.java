@@ -6,6 +6,7 @@ package io.deephaven.engine.table.impl.by;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.impl.MatchPair;
 import io.deephaven.engine.table.ColumnSource;
+import io.deephaven.engine.table.TableUpdate;
 import io.deephaven.engine.table.impl.sources.LongArraySource;
 import io.deephaven.engine.table.impl.sources.RedirectedColumnSource;
 import io.deephaven.chunk.*;
@@ -14,16 +15,28 @@ import io.deephaven.chunk.attributes.ChunkPositions;
 import io.deephaven.engine.rowset.chunkattributes.RowKeys;
 import io.deephaven.chunk.attributes.Values;
 import io.deephaven.engine.table.impl.util.LongColumnSourceWritableRowRedirection;
+import io.deephaven.util.QueryConstants;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 abstract class BaseAddOnlyFirstOrLastChunkedOperator
-        extends NoopStateChangeRecorder // We can never empty or reincarnate states since we're add-only
+        // We never empty a state since we're add-only, but a state that existed without rows is reincarnated when it
+        // receives its first row
+        extends BasicStateChangeRecorder
         implements IterativeChunkedAggregationOperator {
 
     final boolean isFirst;
+    /**
+     * The source row key for each destination, or {@link QueryConstants#NULL_LONG} if the destination has received no
+     * rows.
+     */
     final LongArraySource redirections;
+    /**
+     * The number of destinations that existed when the current step began. Zero during initialization.
+     */
+    private int destinationsAtStepStart;
     private final LongColumnSourceWritableRowRedirection rowRedirection;
     private final Map<String, ColumnSource<?>> resultColumns;
 
@@ -100,6 +113,23 @@ abstract class BaseAddOnlyFirstOrLastChunkedOperator
     @Override
     public boolean modifyRowKeys(SingletonContext context, LongChunk<? extends RowKeys> rowKeys, long destination) {
         throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public boolean resetForStep(@NotNull final TableUpdate upstream, final int startingDestinationsCount) {
+        destinationsAtStepStart = startingDestinationsCount;
+        return false;
+    }
+
+    /**
+     * Record that {@code destination}, whose redirection was null, has received its first row.
+     *
+     * @param destination The destination
+     */
+    final void onFirstRow(final long destination) {
+        if (destination < destinationsAtStepStart) {
+            onReincarnated(destination);
+        }
     }
 
     @Override

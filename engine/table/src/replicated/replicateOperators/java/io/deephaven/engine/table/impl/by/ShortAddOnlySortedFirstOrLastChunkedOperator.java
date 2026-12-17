@@ -113,6 +113,9 @@ public class ShortAddOnlySortedFirstOrLastChunkedOperator extends BaseAddOnlyFir
         }
         redirections.set(destination, bestIndex);
         sortColumnValues.set(destination, bestValue);
+        if (newDestination) {
+            onFirstRow(destination);
+        }
         return true;
     }
 }

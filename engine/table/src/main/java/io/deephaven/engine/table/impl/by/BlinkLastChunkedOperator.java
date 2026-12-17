@@ -45,6 +45,7 @@ public class BlinkLastChunkedOperator extends CopyingPermutedBlinkFirstOrLastChu
             final int startPosition = startPositions.get(ii);
             final int runLength = length.get(ii);
             final long destination = destinations.get(startPosition);
+            maybeTakeEmptyDestination(destination);
             redirections.set(destination, inputRowKeys.get(startPosition + runLength - 1));
             stateModified.set(ii, true);
         }
@@ -59,6 +60,7 @@ public class BlinkLastChunkedOperator extends CopyingPermutedBlinkFirstOrLastChu
         if (chunkSize == 0) {
             return false;
         }
+        maybeTakeEmptyDestination(destination);
         redirections.set(destination, inputRowKeys.get(chunkSize - 1));
         return true;
     }
@@ -70,8 +72,15 @@ public class BlinkLastChunkedOperator extends CopyingPermutedBlinkFirstOrLastChu
         if (rowSet.isEmpty()) {
             return false;
         }
+        maybeTakeEmptyDestination(destination);
         redirections.set(destination, rowSet.lastRowKey());
         return true;
+    }
+
+    private void maybeTakeEmptyDestination(final long destination) {
+        if (destination < destinationsAtStepStart) {
+            takeEmptyDestination(destination);
+        }
     }
 
     @Override

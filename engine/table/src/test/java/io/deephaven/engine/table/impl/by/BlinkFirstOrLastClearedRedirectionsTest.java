@@ -76,7 +76,16 @@ public class BlinkFirstOrLastClearedRedirectionsTest {
     }
 
     @Test
+    public void testInitialGroups() {
+        testInitialGroups(false);
+    }
+
+    @Test
     public void testInitialGroupsPreserveEmpty() {
+        testInitialGroups(true);
+    }
+
+    private void testInitialGroups(final boolean preserveEmpty) {
         final Table initialGroups = TableTools.newTable(TableTools.stringCol("Sym", "S3", "Missing", "S11"));
         for (final List<Aggregation> aggregations : List.of(
                 List.<Aggregation>of(AggFirst("F=Value")),
@@ -85,7 +94,7 @@ public class BlinkFirstOrLastClearedRedirectionsTest {
                 List.of(AggFirst("F=Value"), AggLast("L=Value"), AggSortedFirst("Order", "SF=Value"),
                         AggSortedLast("OrderS", "SL=Value")))) {
             for (final long initialSize : new long[] {0, 300}) {
-                doTest(aggregations, List.of(ColumnName.of("Sym")), true, initialGroups, initialSize);
+                doTest(aggregations, List.of(ColumnName.of("Sym")), preserveEmpty, initialGroups, initialSize);
             }
         }
     }

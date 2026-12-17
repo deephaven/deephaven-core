@@ -36,7 +36,9 @@ import java.util.Map;
  * Base class with shared boilerplate for {@link BlinkFirstChunkedOperator} and {@link BlinkLastChunkedOperator}.
  */
 public abstract class BaseBlinkFirstOrLastChunkedOperator
-        extends NoopStateChangeRecorder // We can never empty or reincarnate states since we ignore removes
+        // We never empty a state since we ignore removes, but a state that was empty at initialization is reincarnated
+        // when it receives its first row
+        extends BasicStateChangeRecorder
         implements IterativeChunkedAggregationOperator {
 
     protected static final int COPY_CHUNK_SIZE = ArrayBackedColumnSource.BLOCK_SIZE;
@@ -194,7 +196,7 @@ public abstract class BaseBlinkFirstOrLastChunkedOperator
 
     /**
      * Take a destination that had no value at the end of initialization and has not received one since. The caller is
-     * about to give it a value, so it is no longer empty afterward.
+     * about to give it a value, so it is no longer empty afterward, and it is recorded as reincarnated.
      *
      * @param destination A destination; only one that existed at the end of initialization can be empty
      * @return Whether {@code destination} was empty
@@ -207,6 +209,7 @@ public abstract class BaseBlinkFirstOrLastChunkedOperator
         if (--emptyDestinationsCount == 0) {
             emptyDestinations = null;
         }
+        onReincarnated(destination);
         return true;
     }
 
