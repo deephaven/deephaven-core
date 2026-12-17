@@ -173,12 +173,12 @@ takes a built schema rather than a builder, so a schema from anywhere (the build
 same way. The implementation sits in `BarrageSchemaBuilder`, beside the encoding and writer rules the check applies,
 and decodes each field separately, so a repeated or malformed field is one problem among the others. The checks:
 
-- Each field names a different table column, with the same wording the export uses
-  (`BarrageUtil.describeCoverageMismatch`). A table column with no field is not a problem: the export does not send
-  the column.
+- Each field names a different table column (`BarrageUtil.describeCoverageMismatch`). A table column with no field
+  is not a problem: the export does not send the column.
 - A writer exists for each column's pair of Java type and wire type. The check builds the writer through
   `DefaultChunkWriterFactory`, the code the export runs, so a field the writer rejects (an interval unit a `Duration`
-  cannot fill, for example) fails the check rather than the export. A class the factory does not know, sent as `Utf8`
+  cannot fill, for example) fails the check. A pair with no writer at all (a `String` column sent as `Int32`) fails
+  the check too, where a coverage check alone let the pair reach the wire and fail only in the subscriber's reader. A class the factory does not know, sent as `Utf8`
   or `Binary`, passes through the factory's `toString` fallback, unless the fallback is disabled. A run-end encoded
   list element is checked through the element's `values` child. A run-end encoded union branch or map key or value is
   rejected, since the union and map writers write such a child unencoded, and a union holds between 1 and 127 branches.
@@ -243,11 +243,12 @@ exported = table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})
 The builder relies on the export following an attribute exactly, so the work also fixed the places where the export
 did not.
 
-- **An attribute that does not fit the table fails the export.** Every table export checks that each field of the
-  attribute names a different table column before building any writer. A field that names no column, or the same
-  column as another field, fails the export with an `IllegalStateException` naming the fields that differ. The server's error transformer hides a plain exception from
-  a remote client, which sees only "Details Logged w/ID", while the server log holds the message; the attribute is a
-  niche feature, and the table's column names are not the client's business. The author gets the details by running
+- **An attribute that does not fit the table fails the export.** Every table export runs
+  `schemaCheckCompatibility` on the attribute before building any writer, so a field that names no column or the same
+  column as another field, a wire type the server cannot write for the column's Java type, or an encoding that does
+  not apply fails the export with the check's `IllegalArgumentException`, which lists every problem. The server's
+  error transformer hides a plain exception from a remote client, which sees only "Details Logged w/ID", while the
+  server log holds the message; the attribute is a niche feature, and the table's column names are not the client's business. The author gets the details by running
   `schemaCheckCompatibility` in the script that attaches the schema, where an exception reaches the console, or a
   persistent query's failure, in full. Formatting columns count like any other column.
 - **The attribute's order wins, and a column the attribute leaves out is not sent.** The schema message used to list
@@ -289,8 +290,8 @@ did not.
   the `deephaven:` prefix still come from the attribute. The client sees the dictionary ids `build()` assigns,
   not the attribute's: importing the attribute renumbers its dictionaries from 0, as `main` did, and the export then
   keeps those ids unchanged. An attribute `build()` rejects (a dictionary over a complex wire type, an unsigned
-  dictionary index, a malformed run-end field) fails the export with an `IllegalStateException` instead of failing in
-  a writer.
+  dictionary index, a malformed run-end field) fails the export's compatibility check instead of failing in a
+  writer.
 - **A run-end encoded attribute column keeps the column's Java type on Deephaven readers.** Readers take a run-end
   column's type from the `values` child, but the export put the generated `deephaven:type` on the parent only, so
   through an attribute a `BigDecimal` column read back as `byte[]` and a `ZonedDateTime` column as `Instant`. The
@@ -311,11 +312,11 @@ metadata as an export without an attribute, for every default column type, with 
 | --- | --- |
 | An attached schema is followed exactly; a column never given an encoding goes out unencoded | The export already turns auto-detection off for the whole table when an attribute is present, and a schema that says exactly what goes on the wire is the point of the attribute. `from(table, true)` seeds the detected encodings for a caller who wants the detected encodings. Rejected: a per-column "auto" marker that would re-detect untouched columns at each export |
 | `putColumn` removes the column's encoding | An encoding is chosen for a wire type; a kept encoding can be stale or invalid under a new wire type, and losing an encoding costs only compactness |
-| The builder keeps no table; `build()` checks nothing that needs a table | A schema seeded from one table may be attached to another. `schemaCheckCompatibility` checks against a table on request, and the export checks coverage whatever built the schema |
+| The builder keeps no table; `build()` checks nothing that needs a table | A schema seeded from one table may be attached to another. `schemaCheckCompatibility` checks against a table on request, and the export runs the same check whatever built the schema |
 | Checks and column reads take a schema, as `BarrageUtil.schema*` functions, not a builder | A schema from the builder, an upload, pyarrow, or the export's own `schemaFromTable` is checked and read the same way, and the builder only builds. The `schema` prefix follows `schemaFromTable` and `schemaBytesFromTable` |
-| The export's attribute check throws a plain `IllegalStateException`, not a `StatusRuntimeException` | The error transformer obfuscates a plain exception, so a remote client does not learn the table's columns. The author's feedback comes from `schemaCheckCompatibility`, which runs in the author's own script and is not obfuscated |
+| The export's attribute check throws a plain exception (the `IllegalArgumentException` from `schemaCheckCompatibility`), not a `StatusRuntimeException` | The error transformer obfuscates a plain exception, so a remote client does not learn the table's columns. The author's feedback comes from `schemaCheckCompatibility`, which runs in the author's own script and is not obfuscated |
 | `schemaCheckCompatibility` reports every problem in one `IllegalArgumentException` | A caller fixing a schema sees every problem at once; the name follows `TableDefinition.checkCompatibility` |
-| Coverage is checked at export, not only by the builder | Schemas from `from(Schema)`, `empty()`, or hand-built code reach the export without any builder check |
+| The export runs the whole compatibility check, not only a coverage check | Schemas from `from(Schema)`, `empty()`, pyarrow, or hand-built code reach the export without any check. A coverage check alone let a wire type the server cannot write reach the wire, where a `String` column sent as `Int32` failed only in the subscriber's reader |
 | The attribute's order wins, and a column the attribute leaves out is not sent | Clients read the schema message, so the schema's order is the order a client sees; leaving a column out is a simple way to drop a column no client can read. Extra and repeated fields still fail, since they name no data |
 | The export translates column positions instead of exporting a view | A view adds a table, and a listener on a ticking table, for each export of a reordered attribute. Translating positions touches only the export's own column arrays, and for the usual table, with no attribute or one in table order, translates nothing |
 | `build()` numbers every dictionary; a seeded dictionary id is not kept | Unique ids without the caller tracking the ids auto-detection or an earlier schema used |

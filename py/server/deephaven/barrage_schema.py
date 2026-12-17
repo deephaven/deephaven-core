@@ -30,8 +30,9 @@ dictionary encoding, or both). ``build_schema`` sets the wire types in ``column_
 An attached schema is followed exactly: the server's encoding auto-detection is off for the whole table, so a column
 the schema leaves unencoded is sent unencoded. The schema lists the columns the server sends, in the order sent: a
 table column the schema leaves out is not sent, and ``build_schema``'s ``exclude`` leaves a column out. Each field must
-name a different table column; the server rejects any other schema at export. ``BarrageSchema.check_compatibility``
-checks a schema against the table the schema is for and reports every problem at once.
+name a different table column, with a wire type the server can write for the column's type; the export of a schema
+that does not fit the table fails. ``BarrageSchema.check_compatibility`` checks a schema against the table the schema
+is for and reports every problem at once.
 
 ``BarrageSchema.column_encoding`` and ``BarrageSchema.wire_field`` read a column back from any schema, and
 ``export_schema`` returns the schema an export of a table sends, which shows the encodings auto-detection picks for a

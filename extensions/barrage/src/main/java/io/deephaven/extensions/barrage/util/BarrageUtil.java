@@ -671,8 +671,10 @@ public class BarrageUtil {
      * @param attributes the attributes of the table being exported, holding the schema attribute
      * @param definition the definition of the table being exported
      * @return the attribute's fields, encoded
-     * @throws IllegalStateException if the attribute is not a schema, a field names no column or the same column as
-     *         another field, or a field cannot be sent
+     * @throws IllegalStateException if the attribute is not a schema
+     * @throws IllegalArgumentException if the attribute does not fit the table, listing every problem
+     *         {@link #schemaCheckCompatibility(Schema, TableDefinition)} reports; the server's error transformer hides
+     *         the message from a remote client, which sees only "Details Logged w/ID"
      */
     private static Schema attributeBaseSchema(
             @NotNull final Map<String, Object> attributes,
@@ -683,7 +685,8 @@ public class BarrageUtil {
                     + (attribute == null ? "null" : attribute.getClass().getName()));
         }
         final Schema schema = (Schema) attribute;
-        checkSchemaAttributeMatchesDefinition(schema, definition);
+        // verify compatibility here instead of waiting for the export to fail
+        BarrageSchemaBuilder.checkCompatibility(schema, definition);
         return attributeBaseSchema(schema);
     }
 
@@ -890,41 +893,10 @@ public class BarrageUtil {
     }
 
     /**
-     * Checks that each field of an explicit {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} names a column of
-     * {@code definition}, and no two fields name the same column. The export sends the attribute's fields, in the
-     * attribute's order, and pairs each field with the column of the same name; a column the attribute leaves out is
-     * not sent.
-     * <p>
-     * The failure is a plain {@link IllegalStateException}, so a remote client sees only the server's "Details Logged
-     * w/ID" message and the server log holds the fields that differ. An author gets the details directly by running
-     * {@link #schemaCheckCompatibility(Schema, Table)} in the script that attaches the schema.
-     *
-     * @param schema the attribute's schema
-     * @param definition the definition of the table carrying the attribute
-     * @throws IllegalStateException naming the fields that differ
-     */
-    static void checkSchemaAttributeMatchesDefinition(
-            @NotNull final Schema schema,
-            @NotNull final TableDefinition definition) {
-        final List<String> columnNames = definition.getColumnNames();
-        final String mismatch = describeCoverageMismatch(
-                schema.getFields().stream().map(Field::getName).collect(Collectors.toList()), columnNames);
-        if (mismatch == null) {
-            return;
-        }
-        throw new IllegalStateException(Table.BARRAGE_SCHEMA_ATTRIBUTE
-                + " must name each field after a different table column; " + mismatch + ". Table columns: "
-                + columnNames
-                + ". Build the attribute with BarrageSchemaBuilder.from(table.getDefinition()) to keep the two in"
-                + " step,"
-                + " and run BarrageUtil.schemaCheckCompatibility(schema, table) to list every problem.");
-    }
-
-    /**
      * Describes how {@code fieldNames} fails to name a subset of {@code columnNames}: the fields that match no column,
      * and the field names used more than once. A column with no field is not a difference: the export does not send the
-     * column. Order does not matter, since the export pairs fields with columns by name. Shared by the export's
-     * attribute check and {@link BarrageSchemaBuilder#checkCompatibility}.
+     * column. Order does not matter, since the export pairs fields with columns by name. Used by
+     * {@link BarrageSchemaBuilder#checkCompatibility}, which the export also runs on an attribute.
      *
      * @param fieldNames the schema's field names, in schema order
      * @param columnNames the table's column names, in table order

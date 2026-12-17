@@ -38,7 +38,7 @@ The [`deephaven.barrage_schema`](/core/pydoc/code/deephaven.barrage_schema.html)
    - `exclude` lists the columns to leave out of the export.
 2. Attach the schema with [`with_attributes`](../../reference/table-operations/create/withAttributes.md) as the last step before export: `table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})`. Most table operations drop the attribute, as the note below lists.
 
-The schema decides which columns Deephaven sends, and in what order: Deephaven sends the schema's fields in the schema's order, and doesn't send a table column the schema leaves out. Each field must name a different column of the table. To check a schema against the table before an export fails, call `schema.check_compatibility(table)`, which lists every problem at once.
+The schema decides which columns Deephaven sends, and in what order: Deephaven sends the schema's fields in the schema's order, and doesn't send a table column the schema leaves out. Each field must name a different column of the table, with a wire type Deephaven can write for the column's type, or the export fails. To check a schema against the table before an export fails, call `schema.check_compatibility(table)`, which lists every problem at once.
 
 The table, not the schema, supplies the display metadata Deephaven sends with each column, such as the column's description and whether the column is sortable. Set those through the table's attributes instead of on the schema.
 

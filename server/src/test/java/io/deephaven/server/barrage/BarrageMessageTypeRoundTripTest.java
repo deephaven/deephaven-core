@@ -650,10 +650,10 @@ public class BarrageMessageTypeRoundTripTest extends BarrageMessageRoundTripTest
 
         final Throwable error = assertThrows(Throwable.class, () -> new RemoteNugget(() -> sourceTable));
         Throwable cause = error;
-        while (!(cause instanceof IllegalStateException) && cause.getCause() != null) {
+        while (!(cause instanceof IllegalArgumentException) && cause.getCause() != null) {
             cause = cause.getCause();
         }
-        assertTrue("expected an IllegalStateException, got " + error, cause instanceof IllegalStateException);
+        assertTrue("expected an IllegalArgumentException, got " + error, cause instanceof IllegalArgumentException);
         // the server log gets the details
         assertTrue(cause.getMessage(), cause.getMessage().contains("fields that match no column [Secret]"));
         // the client gets only an error id
@@ -663,6 +663,39 @@ public class BarrageMessageTypeRoundTripTest extends BarrageMessageRoundTripTest
         assertNotNull(description);
         assertTrue(description, description.contains("Details Logged w/ID"));
         assertFalse(description, description.contains("Secret"));
+    }
+
+    /**
+     * A {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} whose wire type the server cannot write for the column's Java type, a
+     * {@code String} column sent as {@code Int32}, must fail the subscription rather than send buffers the subscriber
+     * cannot read. The client sees only an error id, while the exception the server logs names the column.
+     */
+    @Test
+    public void testSchemaAttributeWithUnwritableTypeFailsSubscription() {
+        final ColumnInfo<?, ?>[] columnInfo = initColumnInfos(
+                new String[] {"Sym", "intCol"},
+                new SetGenerator<>("a", "b", "c"),
+                new IntGenerator(0, 100));
+        final QueryTable sourceTable = getTable(10, new Random(4), columnInfo);
+        // a schema made without the builder, so nothing checked the schema before the export
+        sourceTable.setAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE, new Schema(List.of(
+                Field.nullable("Sym", new ArrowType.Int(32, true)),
+                Field.nullable("intCol", new ArrowType.Int(32, true)))));
+
+        final Throwable error = assertThrows(Throwable.class, () -> new RemoteNugget(() -> sourceTable));
+        Throwable cause = error;
+        while (!(cause instanceof IllegalArgumentException) && cause.getCause() != null) {
+            cause = cause.getCause();
+        }
+        assertTrue("expected an IllegalArgumentException, got " + error, cause instanceof IllegalArgumentException);
+        assertTrue(cause.getMessage(), cause.getMessage().contains(
+                "Column Sym: the server cannot write java.lang.String values as Int(32, true)"));
+        final StatusRuntimeException clientVisible =
+                new SessionService.ObfuscatingErrorTransformer().transform(cause);
+        final String description = clientVisible.getStatus().getDescription();
+        assertNotNull(description);
+        assertTrue(description, description.contains("Details Logged w/ID"));
+        assertFalse(description, description.contains("Sym"));
     }
 
     /**

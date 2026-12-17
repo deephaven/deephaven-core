@@ -76,11 +76,12 @@ import java.util.stream.Collectors;
  * is off for the whole table, so a column the attribute leaves unencoded is sent unencoded. The attribute lists the
  * columns the server sends, in the order sent: a table column the attribute leaves out is not sent, which drops a
  * column no client can read, and {@link #removeColumn(String)} leaves a column out. Each field must name a different
- * table column; the server rejects any other attribute at export. Pass the built schema to
- * {@link BarrageUtil#schemaCheckCompatibility(Schema, Table)} to check the schema against the table the schema is for,
- * and get every problem at once instead of a failed export. {@link BarrageUtil#schemaColumnEncoding(Schema, String)}
- * and {@link BarrageUtil#schemaWireField(Schema, String)} read a column back from any schema, including the one
- * {@link BarrageUtil#schemaFromTable(Table)} reports for a table without an attribute.
+ * table column, with a wire type the server can write for the column's Java type; the export of an attribute that does
+ * not fit the table fails. Pass the built schema to {@link BarrageUtil#schemaCheckCompatibility(Schema, Table)} to
+ * check the schema against the table the schema is for, and get every problem at once instead of a failed export.
+ * {@link BarrageUtil#schemaColumnEncoding(Schema, String)} and {@link BarrageUtil#schemaWireField(Schema, String)} read
+ * a column back from any schema, including the one {@link BarrageUtil#schemaFromTable(Table)} reports for a table
+ * without an attribute.
  *
  * <h2>Supported encodings</h2> Run-end encoding applies to every wire type, including a list, a union, and a map.
  * Dictionary encoding applies to scalar wire types only: not to a list, a union, or a map, and not to an array,

@@ -901,6 +901,21 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
     }
 
     @Test
+    public void testSchemaAttributeWithUnwritableTypeFailsTheExport() {
+        // the export runs the whole compatibility check, so a String column given an Int32 wire type fails the export
+        // instead of sending buffers a reader cannot parse
+        final Table base = newTable(intCol("A", 1), stringCol("B", "x"), doubleCol("C", 1.0));
+        final List<Field> fields = BarrageUtil.schemaFromTable(base).getFields();
+        final Field intB = new Field("B", FieldType.nullable(new ArrowType.Int(32, true)), null);
+        assertAttributeRejected(base, new Schema(List.of(fields.get(0), intB, fields.get(2))),
+                "Column B: the server cannot write java.lang.String values as Int(32, true)");
+        // every problem is listed, a name mismatch among them
+        final Field extra = new Field("D", FieldType.nullable(new ArrowType.Int(32, true)), null);
+        assertAttributeRejected(base, new Schema(List.of(fields.get(0), intB, extra)),
+                "2 problems", "fields that match no column [D]", "Column B: the server cannot write");
+    }
+
+    @Test
     public void testSchemaColumnMapRejectsAFieldWithNoColumn() {
         final Table base = newTable(intCol("A", 1), stringCol("B", "x"));
         final Schema schema = new Schema(List.of(BarrageUtil.schemaFromTable(base).findField("A"),
@@ -1092,11 +1107,10 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
                 new Field("values", FieldType.nullable(new ArrowType.Int(32, true)), null)));
         final Table annotated =
                 base.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, new Schema(List.of(badRunEnds))));
-        final IllegalStateException error = org.junit.Assert.assertThrows(IllegalStateException.class,
+        final IllegalArgumentException error = org.junit.Assert.assertThrows(IllegalArgumentException.class,
                 () -> BarrageUtil.schemaFromTable(annotated));
         assertThat(error.getMessage())
-                .contains("run_ends must be a signed 16, 32, or 64 bit integer, not Int(32, false)")
-                .contains("BarrageUtil.schemaCheckCompatibility(schema, table)");
+                .contains("run_ends must be a signed 16, 32, or 64 bit integer, not Int(32, false)");
     }
 
     /**
@@ -1174,13 +1188,11 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
     private static void assertAttributeRejected(final Table base, final Schema schema, final String... messages) {
         final Table annotated = base.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, schema));
         // a plain exception, which the server's error transformer obfuscates for a remote client
-        final IllegalStateException error = org.junit.Assert.assertThrows(IllegalStateException.class,
+        final IllegalArgumentException error = org.junit.Assert.assertThrows(IllegalArgumentException.class,
                 () -> BarrageUtil.schemaFromTable(annotated));
         assertThat(error.getMessage())
                 .contains(messages)
-                .contains("Table columns: [A, B, C]")
-                .contains("BarrageSchemaBuilder.from(table.getDefinition())")
-                .contains("BarrageUtil.schemaCheckCompatibility(schema, table)");
+                .contains("table columns are [A, B, C]");
     }
 
     private static void assertFieldIsREE(final Schema schema, final String columnName) {
