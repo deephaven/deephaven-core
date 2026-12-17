@@ -244,6 +244,14 @@ public interface Table extends
      * Set an Apache Arrow POJO Schema to this attribute to control the column encoding used for barrage serialization.
      * <p>
      * See {@code org.apache.arrow.vector.types.pojo.Schema}.
+     * <p>
+     * Operations whose result has the same columns as this table keep the attribute: coalescing, filtering, sorting,
+     * reversing, flattening, {@code partitionBy} constituents, {@code firstBy} and {@code lastBy}. Other operations
+     * drop the attribute, so set the attribute on the table that is exported.
+     * <p>
+     * A filter that an uncoalesced table defers until the table is coalesced also drops the attribute: for example, a
+     * filter on a partitioned source table that uses no partitioning column, or any filter on the result of such a
+     * filter. Set the attribute after a deferred filter, not before.
      */
     String BARRAGE_SCHEMA_ATTRIBUTE = "BarrageSchema";
     /**
