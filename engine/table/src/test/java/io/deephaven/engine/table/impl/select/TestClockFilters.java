@@ -11,7 +11,9 @@ import io.deephaven.api.literal.Literal;
 
 import io.deephaven.base.Factory;
 import io.deephaven.engine.context.ExecutionContext;
+import io.deephaven.engine.liveness.LivenessScopeStack;
 import io.deephaven.engine.table.Table;
+import io.deephaven.engine.table.impl.CapturingUpdateGraph;
 import io.deephaven.engine.table.impl.NoSuchColumnException;
 import io.deephaven.engine.table.impl.QueryTable;
 import io.deephaven.engine.table.impl.indexer.DataIndexer;
@@ -29,6 +31,7 @@ import io.deephaven.engine.testutil.StepClock;
 import io.deephaven.engine.util.TableTools;
 import io.deephaven.time.DateTimeUtils;
 import org.apache.commons.lang3.exception.ExceptionUtils;
+import io.deephaven.util.SafeCloseable;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -1024,6 +1027,30 @@ public class TestClockFilters {
         });
         assertEquals(12, result.size());
         assertEquals(12, testInput2.where(filter.copy()).size());
+    }
+
+    /**
+     * A clock filter that outlives its result stops releasing rows into the result once the result is released.
+     */
+    @Test
+    public void testFilterStopsAfterResultReleased() {
+        final CapturingUpdateGraph updateGraph =
+                new CapturingUpdateGraph(ExecutionContext.getContext().getUpdateGraph().cast());
+        try (final SafeCloseable ignored = updateGraph.getContext().open()) {
+            clock.reset();
+            final UnsortedClockFilter filter = new UnsortedClockFilter("Timestamp", clock, true);
+            final Table result;
+            try (final SafeCloseable ignored2 = LivenessScopeStack.open()) {
+                result = testInput1.where(filter);
+                assertEquals(6, result.size());
+            }
+
+            updateGraph.runWithinUnitTestCycle(() -> {
+                clock.run();
+                updateGraph.refreshSources();
+            }, true);
+            assertEquals(6, result.size());
+        }
     }
 
     @Test
