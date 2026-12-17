@@ -17,7 +17,6 @@ concurrency:
 
 permissions:
   contents: read
-  pull-requests: write # buf-action posts a summary comment on the PR
 
 jobs:
   buf:
@@ -29,6 +28,10 @@ jobs:
       - name: Buf lint, format and breaking
         uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1.7.0
         with:
+          # Pinned so a new buf release can't change format or lint results; keep in sync with the buf.yaml header.
+          # Dependabot doesn't update these. The checksum is the sha256 of buf-Linux-x86_64 from the buf release.
+          version: 1.76.0
+          checksum: a5207dc47826c273d84ce310b803e802c44d5de7d00e999ab3f240905696a0b8
           # No BSR token is needed, and nothing is pushed.
           lint: true
           # Fails if any proto differs from `buf format` output; fix with `buf format -w`.
@@ -37,5 +40,5 @@ jobs:
           # PR's base commit (pull_request.base.sha), unless the PR has the "buf skip breaking" label.
           push: false
           archive: false
-          # Fork PRs have a read-only token and cannot comment
-          pr_comment: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          # Results go to the job summary. Commenting needs a writable token, which fork and Dependabot PRs lack.
+          pr_comment: false
