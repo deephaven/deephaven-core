@@ -985,6 +985,15 @@ class ParquetTestCase(BaseTestCase):
                     str(cm.exception),
                 )
 
+    def test_column_instruction_empty_parquet_column_name(self):
+        table = empty_table(5).update(["x = i", "y = i * 2"])
+        path = os.path.join(self.temp_dir.name, "t.parquet")
+        ci = ColumnInstruction(column_name="x", parquet_column_name="")
+
+        write(table, path, col_instructions=[ci])
+        self.assertEqual(pyarrow.parquet.read_schema(path).names, ["", "y"])
+        self.assert_table_equals(table, read(path, col_instructions=[ci]))
+
     def test_row_group_info_by_groups_rejects_zero_max_rows(self):
         with self.assertRaises(Exception):
             RowGroupInfo.by_groups(["x"], max_rows=0)

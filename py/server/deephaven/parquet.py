@@ -205,7 +205,7 @@ def _build_parquet_instructions(
         for ci in col_instructions:
             # both `ci.column_name` and `ci.parquet_column_name` are required or we will
             # NPE in the call to `builder.addColumnNameMapping(...)` below
-            if not ci.column_name or not ci.parquet_column_name:
+            if ci.column_name is None or ci.parquet_column_name is None:
                 raise ValueError(
                     "ColumnInstruction requires both column_name and parquet_column_name."
                 )
