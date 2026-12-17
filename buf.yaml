@@ -1,4 +1,4 @@
-# Checked on pull requests by .github/workflows/buf-lint.yml. Run locally from the repository root:
+# Checked on pull requests by .github/workflows/buf.yml. Run locally from the repository root:
 #   buf lint
 #   buf format -w      # then regenerate the committed stubs: ./gradlew :py-client:updateProtobuf :go:updateProtobuf
 #   buf breaking --against '.git#ref=main'
