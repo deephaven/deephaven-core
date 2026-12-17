@@ -388,19 +388,22 @@ public class ConditionFilter extends AbstractConditionFilter {
                 final RowSet selection, final RowSet fullSet, final Table table, final boolean usePrev,
                 final ChunkGetter[] chunkGetters, final Context[] sourceContexts) {
             final SharedContext sharedContext = (columnNames.length > 1) ? SharedContext.makeSharedContext() : null;
+            // the selection is a subset of fullSet, so it is all of fullSet when it has as many rows, and a row's
+            // position in fullSet is its position in the selection
+            final boolean selectionIsFullSet = selection.size() == fullSet.size();
             for (int i = 0; i < columnNames.length; i++) {
                 final String columnName = columnNames[i];
                 final ChunkGetterWithContext chunkGetterWithContext;
                 switch (columnName) {
                     case "i":
                         chunkGetterWithContext =
-                                (selection == fullSet ? new ColumnICount() : new ColumnILookup(fullSet, selection));
+                                (selectionIsFullSet ? new ColumnICount() : new ColumnILookup(fullSet, selection));
                         chunkGetters[i] = chunkGetterWithContext;
                         sourceContexts[i] = chunkGetterWithContext.getContext(chunkSize);
                         break;
                     case "ii":
                         chunkGetterWithContext =
-                                (selection == fullSet ? new ColumnIICount() : new IndexLookup(fullSet, selection));
+                                (selectionIsFullSet ? new ColumnIICount() : new IndexLookup(fullSet, selection));
                         chunkGetters[i] = chunkGetterWithContext;
                         sourceContexts[i] = chunkGetterWithContext.getContext(chunkSize);
                         break;
