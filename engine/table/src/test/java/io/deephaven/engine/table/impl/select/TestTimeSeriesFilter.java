@@ -157,12 +157,17 @@ public class TestTimeSeriesFilter extends RefreshingTableTestCase {
     @Test
     public void testIncremental() throws ParseException {
         for (int seed = 0; seed < 5; ++seed) {
-            testIncremental(seed, 100, 24);
+            testIncremental(seed, 100, 24, false);
         }
     }
 
+    /**
+     * @param sourceUpdatesWithWindow whether each cycle both updates the source and moves the window; otherwise the
+     *        window moves in cycles of its own, between cycles that update the source
+     */
     @SuppressWarnings("SameParameterValue")
-    private void testIncremental(final int seed, final int size, final int maxSteps) throws ParseException {
+    private void testIncremental(final int seed, final int size, final int maxSteps,
+            final boolean sourceUpdatesWithWindow) throws ParseException {
         Random random = new Random(seed);
 
         final SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd");
@@ -187,6 +192,18 @@ public class TestTimeSeriesFilter extends RefreshingTableTestCase {
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
         EvalNugget[] en = makeNuggets(table, inclusionFilter, filtersToRefresh, updateGraph, exclusionFilter);
 
+        if (sourceUpdatesWithWindow) {
+            for (int step = 0; step < maxSteps; ++step) {
+                updateGraph.runWithinUnitTestCycle(() -> {
+                    GenerateTableUpdates.generateShiftAwareTableUpdates(
+                            GenerateTableUpdates.DEFAULT_PROFILE, size, random, table, columnInfo);
+                    refreshFilters(testClock, filtersToRefresh, 1800 * 1000);
+                });
+                TstUtils.validate("seed=" + seed + ", step=" + step, en);
+            }
+            return;
+        }
+
         final int updatesPerTick = 3;
         for (int steps = 0; steps < maxSteps * (updatesPerTick + 1); ++steps) {
             if (RefreshingTableTestCase.printTableUpdates) {
@@ -198,6 +215,17 @@ public class TestTimeSeriesFilter extends RefreshingTableTestCase {
                 updateGraph.runWithinUnitTestCycle(() -> refreshFilters(testClock, filtersToRefresh, 3600 * 1000));
                 TstUtils.validate("time update " + steps, en);
             }
+        }
+    }
+
+    /**
+     * The window moves in the same cycles as the source adds, removes, modifies and shifts rows, so each refilter of
+     * the rows that leave the window also handles an upstream update.
+     */
+    @Test
+    public void testIncrementalWithSourceUpdatesInTheSameCycle() throws ParseException {
+        for (int seed = 0; seed < 5; ++seed) {
+            testIncremental(seed, 100, 48, true);
         }
     }
 

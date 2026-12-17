@@ -1328,15 +1328,10 @@ public class QueryTable extends BaseTable<QueryTable> {
                 final WhereListener.ListenerFilterExecution filterExecution =
                         listener.makeRefilterExecution(rowsToFilter);
 
-                filterExecution.scheduleCompletion((adds, unusedMods) -> {
-                    final WritableRowSet newMapping = adds.writableCast();
-                    // add back what we previously matched, except for modifications and removals
-                    try (final WritableRowSet previouslyMatched = getRowSet().copy()) {
-                        previouslyMatched.remove(rowsToFilter);
-                        newMapping.subsume(previouslyMatched);
-                    }
-                    completeRefilterUpdate(listener, upstream, update, adds);
-                }, exception -> errorRefilterUpdate(listener, exception, upstream));
+                filterExecution.scheduleCompletion(
+                        (matched, unusedMods) -> completeRowSetRefilterUpdate(
+                                listener, upstream, update, rowsToFilter, matched.writableCast()),
+                        exception -> errorRefilterUpdate(listener, exception, upstream));
 
 
                 refilterRequestedRowset = null;
@@ -1355,13 +1350,47 @@ public class QueryTable extends BaseTable<QueryTable> {
 
             try (final WritableRowSet postShiftRemovals = getRowSet().minus(newMapping)) {
                 getRowSet().writableCast().resetTo(newMapping);
-
-                // Note that removed must be propagated to listeners in pre-shift keyspace.
-                if (upstream != null) {
-                    upstream.shifted().unapply(postShiftRemovals);
-                }
-                update.removed.writableCast().subsume(postShiftRemovals);
+                finishRefilterUpdate(listener, upstream, update, postShiftRemovals);
             }
+        }
+
+        /**
+         * Complete a refilter of {@code refiltered}, of which the filters matched {@code matched}. The rows of the
+         * result outside {@code refiltered} keep their status, so the update is computed from {@code refiltered} alone.
+         */
+        private void completeRowSetRefilterUpdate(
+                final WhereListener listener,
+                final TableUpdate upstream,
+                final TableUpdateImpl update,
+                final WritableRowSet refiltered,
+                final WritableRowSet matched) {
+            final WritableRowSet resultRows = getRowSet().writableCast();
+            try (final SafeCloseable ignored = refiltered;
+                    final SafeCloseable ignored2 = matched;
+                    final WritableRowSet postShiftRemovals = resultRows.intersect(refiltered)) {
+                // Compute added/removed in post-shift keyspace.
+                update.added = matched.minus(resultRows);
+                postShiftRemovals.remove(matched);
+                resultRows.remove(postShiftRemovals);
+                resultRows.insert(update.added);
+                finishRefilterUpdate(listener, upstream, update, postShiftRemovals);
+            }
+        }
+
+        /**
+         * Finish a refilter whose result rows are already updated: report {@code postShiftRemovals} as removed, the
+         * modified rows the result still holds as modified, and notify.
+         */
+        private void finishRefilterUpdate(
+                final WhereListener listener,
+                final TableUpdate upstream,
+                final TableUpdateImpl update,
+                final WritableRowSet postShiftRemovals) {
+            // Note that removed must be propagated to listeners in pre-shift keyspace.
+            if (upstream != null) {
+                upstream.shifted().unapply(postShiftRemovals);
+            }
+            update.removed.writableCast().subsume(postShiftRemovals);
 
             if (upstream == null || upstream.modified().isEmpty()) {
                 update.modified = RowSetFactory.empty();
