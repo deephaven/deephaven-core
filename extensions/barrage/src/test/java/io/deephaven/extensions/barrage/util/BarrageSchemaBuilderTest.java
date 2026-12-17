@@ -1063,18 +1063,18 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
             final Schema schema = new Schema(List.of(field));
             assertThatThrownBy(() -> BarrageUtil.schemaCheckCompatibility(schema, table))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("the dictionary belongs on the values child, not on the run-end field");
+                    .hasMessageContaining("the dictionary must be on the values child");
             assertThatThrownBy(() -> BarrageSchemaBuilder.from(schema))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("the dictionary belongs on the values child");
+                    .hasMessageContaining("the dictionary must be on the values child");
             assertThatThrownBy(() -> BarrageUtil.schemaColumnEncoding(schema, "S"))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("the dictionary belongs on the values child");
+                    .hasMessageContaining("the dictionary must be on the values child");
             // the export fails instead of sending the column without the dictionary
             assertThatThrownBy(() -> BarrageUtil.schemaFromTable(
                     table.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, schema))))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("the dictionary belongs on the values child");
+                    .hasMessageContaining("the dictionary must be on the values child");
         }
 
         // the dictionary on the values child is the run-end and dictionary encoding Deephaven sends

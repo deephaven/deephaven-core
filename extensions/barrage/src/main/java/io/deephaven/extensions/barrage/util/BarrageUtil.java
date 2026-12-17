@@ -820,9 +820,7 @@ public class BarrageUtil {
      * a {@code values} child, with {@code run_ends} a signed 16, 32, or 64 bit integer that is not dictionary encoded,
      * and no dictionary on the run-end field itself. The writer and the reader size the run ends from the
      * {@code run_ends} type, and the writer sends plain run ends, so a field that breaks the rule fails only when data
-     * is sent. A dictionary on the run-end field itself would make the column plain indices into a dictionary of
-     * run-end encoded values, which saves nothing; Deephaven reads a run-end column's dictionary from the
-     * {@code values} child only, so the export would otherwise drop the dictionary without a word.
+     * is sent. A dictionary on the run-end field itself saves nothing, and the export would drop the dictionary.
      *
      * @param field a run-end encoded field
      * @return what breaks the rule, or {@code null} when the field follows the rule
@@ -830,10 +828,8 @@ public class BarrageUtil {
     @Nullable
     static String runEndFieldProblem(@NotNull final Field field) {
         if (field.getDictionary() != null) {
-            return "the dictionary belongs on the values child, not on the run-end field, so that runs collapse before"
-                    + " the dictionary indexes each run's value (RunEndEncoded<Dictionary<values>>); for a run-end and"
-                    + " dictionary encoded column, give the values type and a ColumnEncoding with both a run-end width"
-                    + " and a dictionary width";
+            return "the dictionary must be on the values child (RunEndEncoded<Dictionary<values>>), not on the run-end"
+                    + " field";
         }
         final List<Field> children = field.getChildren();
         if (children.size() != 2) {
