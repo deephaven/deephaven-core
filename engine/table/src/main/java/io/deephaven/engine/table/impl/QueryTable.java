@@ -1502,6 +1502,13 @@ public class QueryTable extends BaseTable<QueryTable> {
                                 throw new IllegalStateException(
                                         "Expected at most one reindexing filter per component filter: " + filter);
                             }
+                            if (ExtractAllFilters.stream(filter).anyMatch(ConjunctiveFilter.class::isInstance)) {
+                                // a wrapped conjunction is one filter of this where, so the filters it combines with
+                                // the reindexing filter cannot run in wheres of their own
+                                throw new UnsupportedOperationException(
+                                        "A reindexing filter cannot be combined with other filters inside a wrapper: "
+                                                + filter);
+                            }
                             final ReindexingFilter reindexingFilter = reindexingFilters.iterator().next();
                             final boolean first = fi == 0;
                             final boolean last = fi == extractedFilters.length - 1;

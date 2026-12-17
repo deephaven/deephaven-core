@@ -947,6 +947,61 @@ public class TestClockFilters {
         }
     }
 
+    /**
+     * An inversion or a disjunction cannot hold a clock filter, whether it holds the clock filter directly or through
+     * serial and barrier wrappers.
+     */
+    @Test
+    public void testInversionAndDisjunctionRefuseWrappedClockFilters() {
+        final Object barrier = new Object();
+        final UnsortedClockFilter filter = new UnsortedClockFilter("Timestamp", clock, true);
+        final WhereFilter other = WhereFilterFactory.getExpression("Int == 2");
+        for (final WhereFilter held : new WhereFilter[] {
+                filter,
+                filter.withSerial(),
+                filter.withDeclaredBarriers(barrier),
+                filter.withSerial().withRespectedBarriers(barrier),
+                ConjunctiveFilter.of(filter.withSerial(), other)}) {
+            assertThrows(held.toString(), UnsupportedOperationException.class,
+                    () -> WhereFilterInvertedImpl.of(held));
+            assertThrows(held.toString(), UnsupportedOperationException.class,
+                    () -> DisjunctiveFilter.of(held, other));
+        }
+    }
+
+    /**
+     * A where cannot run a clock filter apart from the filters a wrapped conjunction combines it with, so it refuses
+     * the conjunction, whether the other filters come before or after the clock filter and whether or not they refresh.
+     * An unwrapped conjunction is filtered as its filters are.
+     */
+    @Test
+    public void testWrappedConjunctionWithClockFilterRefused() {
+        clock.reset();
+        final Object barrier = new Object();
+        final WhereFilter other = WhereFilterFactory.getExpression("Int == 2");
+        final List<UnaryOperator<WhereFilter>> wrappers =
+                List.of(WhereFilter::withSerial, conjunction -> conjunction.withDeclaredBarriers(barrier));
+        for (final UnaryOperator<WhereFilter> wrapper : wrappers) {
+            final WhereFilter refreshingBefore = ConjunctiveFilter.of(
+                    TimeSeriesFilter.newBuilder().columnName("Timestamp").period(500L).clock(clock).build(),
+                    new UnsortedClockFilter("Timestamp", clock, true).withSerial());
+            final WhereFilter staticAfter =
+                    ConjunctiveFilter.of(new UnsortedClockFilter("Timestamp", clock, true).withSerial(), other);
+            for (final WhereFilter conjunction : List.of(refreshingBefore, staticAfter)) {
+                final WhereFilter wrapped = wrapper.apply(conjunction);
+                final UnsupportedOperationException refused = assertThrows(wrapped.toString(),
+                        UnsupportedOperationException.class, () -> testInput1.where(wrapped));
+                assertTrue(refused.getMessage(), refused.getMessage().startsWith(
+                        "A reindexing filter cannot be combined with other filters inside a wrapper"));
+            }
+        }
+
+        assertTableEquals(
+                testInput1.where(Filter.and(other, new UnsortedClockFilter("Timestamp", clock, true).withSerial())),
+                testInput1.where(
+                        ConjunctiveFilter.of(other, new UnsortedClockFilter("Timestamp", clock, true).withSerial())));
+    }
+
     @Test
     public void testUnsortedNarrowedTable() {
         // Regression test for DH-23106: ClockFilter.init does not validate column presence, so an UnsortedClockFilter

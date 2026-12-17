@@ -8,6 +8,7 @@ import io.deephaven.engine.rowset.WritableRowSet;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableListener;
 import io.deephaven.engine.table.impl.QueryTable;
+import io.deephaven.engine.table.impl.filter.ExtractReindexingFilters;
 import io.deephaven.util.annotations.VisibleForTesting;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -15,7 +16,7 @@ import org.jetbrains.annotations.Nullable;
 public class WhereFilterInvertedImpl extends WhereFilterDelegatingBase {
 
     public static WhereFilter of(WhereFilter filter) {
-        if (filter instanceof ReindexingFilter) {
+        if (!ExtractReindexingFilters.of(filter).isEmpty()) {
             throw new UnsupportedOperationException(
                     "WhereFilterInvertedImpl does not support ReindexingFilters: " + filter);
         }
