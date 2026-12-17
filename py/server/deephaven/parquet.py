@@ -203,6 +203,8 @@ def _build_parquet_instructions(
     builder = _JParquetInstructions.builder()
     if col_instructions is not None:
         for ci in col_instructions:
+            # both `ci.column_name` and `ci.parquet_column_name` are required or we will
+            # NPE in the call to `builder.addColumnNameMapping(...)` below
             if not ci.column_name or not ci.parquet_column_name:
                 raise ValueError(
                     "ColumnInstruction requires both column_name and parquet_column_name."
