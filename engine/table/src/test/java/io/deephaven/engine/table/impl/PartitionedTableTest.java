@@ -1903,6 +1903,62 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
                 filteredComboB.target().merge().sort("a"));
     }
 
+    /**
+     * A whereIn or whereNotIn of a proxy against another proxy, on key columns, filters each constituent against the
+     * other's constituent for the same key, so a key whose other constituent is empty matches nothing, whether the
+     * other proxy is static or refreshing.
+     */
+    @Test
+    public void testWhereInAgainstProxyWithEmptyConstituent() {
+        final Table left = newTable(intCol("A", 1, 2, 3), intCol("B", 10, 20, 30));
+        final Proxy leftProxy = left.partitionBy("A").proxy(false, false);
+        final Table staticRight = newTable(intCol("A", 1, 2, 3), intCol("B", 100, 200, 300));
+        final Table refreshingRight = testRefreshingTable(intCol("A", 1, 2, 3), intCol("B", 100, 200, 300));
+        for (final Table right : new Table[] {staticRight, refreshingRight}) {
+            // the right constituent for A=1 is empty
+            final Proxy rightProxy = right.partitionBy("A").proxy(false, false).where("B > 150");
+            final Table rightMerged = rightProxy.target().merge();
+
+            assertProxyWhereInOnA(left, rightMerged, leftProxy.whereIn(rightProxy, "A").target().merge(),
+                    leftProxy.whereNotIn(rightProxy, "A").target().merge());
+        }
+    }
+
+    /**
+     * Asserts that the merged results of a proxy whereIn and whereNotIn on {@code A} match a whereIn and whereNotIn of
+     * the unpartitioned {@code left} table against {@code right}.
+     */
+    private static void assertProxyWhereInOnA(final Table left, final Table right, final Table whereIn,
+            final Table whereNotIn) {
+        assertTableEquals(left.whereIn(right, "A").sort("A"), whereIn.sort("A"));
+        assertTableEquals(left.whereNotIn(right, "A").sort("A"), whereNotIn.sort("A"));
+    }
+
+    /**
+     * A whereIn or whereNotIn of a proxy against a refreshing proxy, on key columns, follows the keys whose other
+     * constituents hold rows as they change, and a whereNotIn keeps the rows of keys the other proxy lacks.
+     */
+    @Test
+    public void testWhereInAgainstRefreshingProxyFollowsKeys() {
+        final Table left = newTable(intCol("A", 1, 2, 3), intCol("B", 10, 20, 30));
+        final Proxy leftProxy = left.partitionBy("A").proxy(false, false);
+        final QueryTable right = testRefreshingTable(i(0).toTracking(), intCol("A", 1), intCol("B", 100));
+        final Proxy rightProxy = right.partitionBy("A").proxy(false, false);
+        final Table rightMerged = rightProxy.target().merge();
+        final Table whereIn = leftProxy.whereIn(rightProxy, "A").target().merge();
+        final Table whereNotIn = leftProxy.whereNotIn(rightProxy, "A").target().merge();
+
+        assertProxyWhereInOnA(left, rightMerged, whereIn, whereNotIn);
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            removeRows(right, i(0));
+            addToTable(right, i(1), intCol("A", 2), intCol("B", 200));
+            right.notifyListeners(i(1), i(0), i());
+        });
+        assertProxyWhereInOnA(left, rightMerged, whereIn, whereNotIn);
+    }
+
     @Test
     public void testWhereNotIn() {
         final Random random = new Random(0);
