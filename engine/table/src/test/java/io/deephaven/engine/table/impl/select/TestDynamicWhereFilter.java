@@ -2382,6 +2382,70 @@ public class TestDynamicWhereFilter {
     // endregion Attempts that cannot commit over the set they read (DH-23666)
 
     /**
+     * A where on an inverted inclusion filter follows its set table as a whereNotIn does: a key entering the set
+     * removes the rows holding it from the result, and a key leaving the set adds them back.
+     */
+    @Test
+    public void testInvertedFilterFollowsSetChanges() {
+        final QueryTable source = TstUtils.testRefreshingTable(i(10, 20, 30).toTracking(), intCol(KEY, 1, 2, 3));
+        final QueryTable setTable = TstUtils.testRefreshingTable(i(10).toTracking(), intCol(KEY, 1));
+
+        final WhereFilter notInSet =
+                WhereFilterInvertedImpl.of(new DynamicWhereFilter(setTable, true, new MatchPair(KEY, KEY)));
+        final Table result = updateGraph.sharedLock().computeLocked(() -> source.where(notInSet));
+        final Table expected = updateGraph.sharedLock().computeLocked(() -> source.whereNotIn(setTable, KEY));
+        assertTableEquals(newTable(intCol(KEY, 2, 3)), result);
+
+        updateGraph.runWithinUnitTestCycle(() -> {
+            TstUtils.addToTable(setTable, i(20), intCol(KEY, 2));
+            setTable.notifyListeners(i(20), i(), i());
+        });
+        assertTableEquals(newTable(intCol(KEY, 3)), expected);
+        assertTableEquals(expected, result);
+
+        updateGraph.runWithinUnitTestCycle(() -> {
+            TstUtils.removeRows(setTable, i(10));
+            setTable.notifyListeners(i(), i(10), i());
+        });
+        assertTableEquals(newTable(intCol(KEY, 1, 3)), expected);
+        assertTableEquals(expected, result);
+    }
+
+    /**
+     * A negated disjunction inverts the recompute requests of the set filter it holds: {@code not(Z in set || W > 10)}
+     * drops the rows whose key the set gains, and restores those whose key the set loses.
+     */
+    @Test
+    public void testInvertedDisjunctionFollowsSetChanges() {
+        final QueryTable source = TstUtils.testRefreshingTable(i(1, 2, 3).toTracking(),
+                intCol(KEY, 1, 2, 3), intCol(OTHER, 1, 2, 30));
+        final QueryTable setTable = TstUtils.testRefreshingTable(i(1).toTracking(), intCol(KEY, 1));
+
+        final WhereFilter disjunction = DisjunctiveFilter.of(
+                new DynamicWhereFilter(setTable, true, new MatchPair(KEY, KEY)),
+                WhereFilterFactory.getExpression(OTHER + " > 10"));
+        final Table result =
+                updateGraph.sharedLock().computeLocked(() -> source.where(WhereFilterInvertedImpl.of(disjunction)));
+        final Table expected = updateGraph.sharedLock()
+                .computeLocked(() -> source.whereNotIn(setTable, KEY).where(OTHER + " <= 10"));
+        assertTableEquals(newTable(intCol(KEY, 2), intCol(OTHER, 2)), result);
+
+        updateGraph.runWithinUnitTestCycle(() -> {
+            TstUtils.addToTable(setTable, i(2), intCol(KEY, 2));
+            setTable.notifyListeners(i(2), i(), i());
+        });
+        assertEquals(0, expected.size());
+        assertTableEquals(expected, result);
+
+        updateGraph.runWithinUnitTestCycle(() -> {
+            TstUtils.removeRows(setTable, i(1, 2));
+            setTable.notifyListeners(i(), i(1, 2), i());
+        });
+        assertTableEquals(newTable(intCol(KEY, 1, 2), intCol(OTHER, 1, 2)), expected);
+        assertTableEquals(expected, result);
+    }
+
+    /**
      * A key of four columns makes {@code ArrayTuple}s of boxed values, unboxed to be matched and exported: a null
      * element must match the type's null value, and doubles must match as they do for {@code ==}, so the set holds -0.0
      * where the source holds 0.0. The four values identify each id, so matching keys selects the ids in the set's
