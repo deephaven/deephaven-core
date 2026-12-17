@@ -69,7 +69,7 @@ public class ConditionFilter extends AbstractConditionFilter {
      */
     private List<Pair<String, Class<?>>> usedInputs = List.of();
     private String classBody;
-    private Filter filter = null;
+    private volatile BoundFilter filter = null;
     private boolean pythonFilter = false;
     private boolean filterValidForCopy = true;
 
@@ -779,7 +779,8 @@ public class ConditionFilter extends AbstractConditionFilter {
     @NotNull
     public Filter getFilter(Table table, RowSet fullSet)
             throws InstantiationException, IllegalAccessException, NoSuchMethodException, InvocationTargetException {
-        if (filter == null) {
+        BoundFilter localFilter = filter;
+        if (localFilter == null || !localFilter.serves(table, fullSet)) {
             Class<?> filterKernelClass;
             try {
                 filterKernelClass = filterKernelClassFuture.get(0, TimeUnit.SECONDS);
@@ -795,17 +796,48 @@ public class ConditionFilter extends AbstractConditionFilter {
             final String[] columnNames = usedInputs.stream()
                     .map(p -> outerToInnerNames.getOrDefault(p.first, p.first))
                     .toArray(String[]::new);
-            filter = new ChunkFilter(filterKernel, columnNames, CHUNK_SIZE);
+            final ChunkFilter chunkFilter = new ChunkFilter(filterKernel, columnNames, CHUNK_SIZE);
+            localFilter = usedColumnArrays.isEmpty()
+                    ? new BoundFilter(chunkFilter, null, null)
+                    : new BoundFilter(chunkFilter, table, fullSet);
+            filter = localFilter;
             // note this filter is not valid for use in other contexts, as it captures references from the source table
             filterValidForCopy = false;
         }
-        return filter;
+        return localFilter.filter;
     }
 
     @Override
     protected void setPythonFilter(Filter filter) {
-        this.filter = filter;
+        this.filter = new BoundFilter(filter, null, null);
         this.pythonFilter = true;
+    }
+
+    /**
+     * A {@link Filter} with the table and row set its column arrays read, if it reads any.
+     */
+    private static final class BoundFilter {
+        private final Filter filter;
+        /**
+         * The table whose columns the filter's column arrays wrap, or null if the filter serves any table.
+         */
+        @Nullable
+        private final Table table;
+        /**
+         * The row set the filter's column arrays span, or null if the filter serves any table.
+         */
+        @Nullable
+        private final RowSet fullSet;
+
+        private BoundFilter(@NotNull final Filter filter, @Nullable final Table table, @Nullable final RowSet fullSet) {
+            this.filter = filter;
+            this.table = table;
+            this.fullSet = fullSet;
+        }
+
+        private boolean serves(@NotNull final Table table, @NotNull final RowSet fullSet) {
+            return this.table == null || (this.table == table && this.fullSet == fullSet);
+        }
     }
 
     @Override

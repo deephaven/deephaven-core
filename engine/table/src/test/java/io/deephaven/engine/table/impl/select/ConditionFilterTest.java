@@ -123,6 +123,21 @@ public class ConditionFilterTest {
         }
     }
 
+    /**
+     * A filter that reads a column array evaluates it over the table being filtered: the same filter instance applied
+     * to a second table reads the second table's column.
+     */
+    @Test
+    public void testColumnArrayReadsEachFilteredTable() {
+        final Table first = TableTools.newTable(intCol("A", 1, 2, 3));
+        final Table second = TableTools.newTable(intCol("A", 7, 8));
+        final WhereFilter filter = WhereFilterFactory.getExpression("A_.size() == 2 && A_.get(0) == 7");
+
+        assertEquals(0, first.where(filter).size());
+        TstUtils.assertTableEquals(second, second.where(filter));
+        assertEquals(0, first.where(filter).size());
+    }
+
     private static void assertSizeExceptionInChain(final Throwable thrown) {
         for (Throwable t = thrown; t != null; t = t.getCause()) {
             if (t instanceof SizeException) {
