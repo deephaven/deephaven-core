@@ -75,10 +75,12 @@ With `dtype_backend=None`, an `Instant` column becomes a `datetime64[ns]` column
 
 Starting in version 43.0, Deephaven can [dictionary-encode](../../how-to-guides/pyarrow.md#convert-between-deephaven-and-pyarrow-tables) a column when it converts the table to Arrow. A dictionary-encoded column stores each distinct value once. This changes the column's data type in the DataFrame.
 
-By default, Deephaven dictionary-encodes:
+By default, Deephaven can dictionary-encode:
 
-- String, Boolean, and other object columns that have few distinct values.
+- String, Boolean, and other object columns that have few distinct values compared with their number of rows.
 - String columns read from a file that stores them dictionary-encoded, such as Parquet.
+
+Deephaven decides for each column when it converts the table. A column in a small table, or a column with only one distinct value, usually stays a plain column. Check the DataFrame's `dtypes` to see which columns became `category` columns.
 
 It does not dictionary-encode array, vector, or map columns on its own. If the table has a [Barrage schema](../../how-to-guides/data-import-export/barrage-schema.md) and `cols` is `None` or empty, the encodings in that schema apply instead.
 
