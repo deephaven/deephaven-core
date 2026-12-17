@@ -42,6 +42,7 @@ import io.deephaven.engine.testutil.TstUtils;
 import io.deephaven.engine.testutil.sources.IntTestSource;
 import io.deephaven.engine.testutil.junit4.EngineCleanup;
 import io.deephaven.engine.updategraph.LogicalClock;
+import io.deephaven.engine.util.TableTools;
 import io.deephaven.engine.updategraph.NotificationQueue;
 import io.deephaven.engine.updategraph.UpdateGraph;
 import io.deephaven.test.types.OutOfBandTest;
@@ -2443,6 +2444,29 @@ public class TestDynamicWhereFilter {
         });
         assertTableEquals(newTable(intCol(KEY, 1, 2), intCol(OTHER, 1, 2)), expected);
         assertTableEquals(expected, result);
+    }
+
+    /**
+     * A filter on more key columns than a data index covers uses the index whatever the number of key columns, and
+     * selects the rows that an unindexed table's filter does.
+     */
+    @Test
+    public void testPartialIndexWithManyKeyColumns() {
+        final int numColumns = 31;
+        final String[] formulas = new String[numColumns];
+        final String[] names = new String[numColumns];
+        for (int ci = 0; ci < numColumns; ++ci) {
+            names[ci] = "C" + ci;
+            formulas[ci] = names[ci] + " = (int) (ii % " + (ci + 2) + ")";
+        }
+        final Table plain = TableTools.emptyTable(100).update(formulas);
+        final Table indexed = TableTools.emptyTable(100).update(formulas);
+        DataIndexer.getOrCreateDataIndex(indexed, "C0");
+        DataIndexer.getOrCreateDataIndex(indexed, "C0", "C1");
+        final Table setTable = TableTools.emptyTable(100).update(formulas).where("ii % 7 == 3");
+
+        assertTableEquals(plain.whereIn(setTable, names), indexed.whereIn(setTable, names));
+        assertTableEquals(plain.whereNotIn(setTable, names), indexed.whereNotIn(setTable, names));
     }
 
     /**
