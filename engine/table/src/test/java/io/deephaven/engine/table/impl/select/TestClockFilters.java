@@ -969,6 +969,30 @@ public class TestClockFilters {
         }
     }
 
+    /**
+     * A clock filter holds the ranges and result of the where that uses it, so a second where refuses it, and the first
+     * result keeps releasing rows.
+     */
+    @Test
+    public void testReuseRefused() {
+        clock.reset();
+        final UnsortedClockFilter filter = new UnsortedClockFilter("Timestamp", clock, true);
+        final Table result = testInput1.where(filter);
+        assertEquals(6, result.size());
+
+        final IllegalStateException failure =
+                assertThrows(IllegalStateException.class, () -> testInput2.where(filter));
+        assertTrue(failure.getMessage(), failure.getMessage().contains("copy()"));
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            clock.run();
+            filter.run();
+        });
+        assertEquals(12, result.size());
+        assertEquals(12, testInput2.where(filter.copy()).size());
+    }
+
     @Test
     public void testUnsortedNarrowedTable() {
         // Regression test for DH-23106: ClockFilter.init does not validate column presence, so an UnsortedClockFilter
