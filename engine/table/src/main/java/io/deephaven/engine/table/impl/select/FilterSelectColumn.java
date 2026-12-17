@@ -15,6 +15,7 @@ import io.deephaven.engine.table.impl.BaseTable;
 import io.deephaven.engine.table.impl.MatchPair;
 import io.deephaven.engine.table.impl.QueryCompilerRequestProcessor;
 import io.deephaven.engine.table.impl.QueryTable;
+import io.deephaven.engine.table.impl.filter.ExtractAllFilters;
 import io.deephaven.engine.table.impl.sources.InMemoryColumnSource;
 import io.deephaven.engine.table.impl.sources.SparseArrayColumnSource;
 import io.deephaven.engine.table.impl.sources.ViewColumnSource;
@@ -122,6 +123,11 @@ class FilterSelectColumn implements SelectColumn {
              */
             throw new UncheckedTableException(
                     "Cannot use a refreshing filter in select, view, update, or updateView: " + filter);
+        }
+        if (ExtractAllFilters.stream(filter).anyMatch(DynamicWhereFilter.class::isInstance)) {
+            // a set filter binds its key columns and data index to the table of a where
+            throw new UncheckedTableException("Cannot use a set filter in select, view, update, or updateView; use "
+                    + "wouldMatch or a join instead: " + filter);
         }
 
         return filter.getColumns();
