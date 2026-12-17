@@ -2,9 +2,9 @@
 title: How live data gets into Deephaven
 ---
 
-A live query starts with a live table: one that changes as new data arrives. Once you have one, everything you build on it stays current, with no polling and no reruns. This guide covers the step before that. How does data from a message broker, your own code, a person at a keyboard, or another server become a live table, and which route fits your data?
+A live query starts with a live table: one that changes as new data arrives. Once you have one, everything you build on it stays current, with no polling and no reruns. This guide covers the step before that. How does data from a message broker, your own code, a person at a keyboard, or another server become a live table, and which method fits your data?
 
-Deephaven has several routes in, and they look quite different from each other. They all end the same way, though: with a table that takes part in Deephaven's [update cycles](./table-update-model.md). This guide helps you choose a route, explains what kind of table each one gives you, and shows how the data reaches your queries. For step-by-step instructions, follow the links to each route's own guide.
+Deephaven provides several ways to ingest data, each suited to a different use case. The end result is always the same: a table that takes part in Deephaven's [update cycles](./table-update-model.md). This guide helps you choose a route, explains what kind of table each one gives you, and shows how the data reaches your queries. For step-by-step instructions, follow the links to each route's own guide.
 
 ## Choose a route
 
@@ -20,6 +20,10 @@ Start with where your data is now:
 | I have historical data and want it to behave like a live feed.     | [Replay it](#replayed-data)                           | A live table that gains rows over time                                                                                                                                         |
 | My data is in a database, a REST API, an Iceberg table, or files.  | [Check it on a schedule](#sources-that-do-not-stream) | A live table that changes at each refresh                                                                                                                                      |
 
+The following flow chart asks the same questions in order. Follow it down until you answer yes.
+
+<Svg src='../assets/conceptual/live-ingest-routes.svg' style={{height: 'auto', maxWidth: '100%'}} />
+
 ## Two directions: Deephaven connects, or your code pushes
 
 The routes fall into two groups, depending on who starts the transfer.
@@ -27,7 +31,7 @@ The routes fall into two groups, depending on who starts the transfer.
 - **Deephaven connects to the source.** You say where the data is, and Deephaven fetches it or subscribes to it. Kafka, remote Deephaven tables, replayed data, and scheduled checks work this way. You don't push rows yourself, although for some scheduled checks you supply the function that fetches the data.
 - **Your code pushes rows in.** You create an empty live table and add rows whenever you have them. Table publishers and input tables work this way. You control what is added and when, so this group covers any source that has no built-in connection.
 
-If Deephaven can connect to your source directly, start there. Push rows yourself when it can't, or when your code has work to do on the data before it becomes a table.
+Deephaven connects directly to Kafka topics, other Deephaven servers, Iceberg tables, and directories of Parquet files, and it can replay historical tables. If your data is in one of these, start there. Otherwise, push rows yourself. Pushing also makes sense when your code has work to do on the data before it becomes a table.
 
 ### Kafka
 
@@ -86,11 +90,11 @@ threading.Thread(target=read_sensors).start()
 
 Everything after `readings` is ordinary Deephaven code. Queries don't know, or need to know, that a thread produced the rows.
 
-[`DynamicTableWriter`](../reference/table-operations/create/DynamicTableWriter.md) does a similar job one row at a time, and produces an [append-only table](./table-types.md#specialization-1-append-only). We recommend a table publisher for most uses. [Write data to an in-memory, real-time table](../how-to-guides/table-publisher.md) covers both.
+See [Write data to an in-memory, real-time table](../how-to-guides/table-publisher.md).
 
 ### Input tables
 
-An [input table](../reference/table-operations/create/input-table.md) holds data that people or programs enter by hand or in small amounts: limits, settings, notes, or lists of symbols to watch. People can edit it in the web UI like a spreadsheet, and code can add rows to it too. An input table is live, so when someone changes a limit, every query that uses it responds.
+An [input table](../reference/table-operations/create/input-table.md) holds data that people or programs enter by hand or in small amounts: limits, settings, notes, or lists of symbols to watch. People can edit it in the web UI like a spreadsheet, and code can add rows to it, too. An input table is live, so when someone changes a limit, every query that uses it responds.
 
 Input tables are also the route for an application outside the server. A [Python client](/core/client-api/python/) can create one on the server and add rows to it over the network. For a continuous stream, have the client create a blink input table, which doesn't keep old rows. See [Send data to Deephaven from a Python client](../how-to-guides/client-input-tables.md).
 
@@ -172,6 +176,8 @@ Data arrives at any moment, but Deephaven doesn't process each row the instant i
 2. **A cycle starts, and the waiting rows enter their tables.** Everything that arrived since the last cycle goes in together.
 3. **The changes flow downstream.** Each table that depends on the new rows processes the changes, in dependency order. See [Deephaven's live directed acyclic graph (DAG)](./dag.md).
 
+<Svg src='../assets/conceptual/live-ingest-flow.svg' style={{height: 'auto', maxWidth: '100%'}} />
+
 All routes share the same cycle, so a Kafka topic, an input table, and a remote table can feed one query. When you [join](../how-to-guides/joins-exact-relational.md) them, the result is consistent: every table in the query reflects the same cycle.
 
 Two effects of this design can surprise you:
@@ -215,7 +221,6 @@ Some operations also depend on the table type: [a few aren't supported on blink 
 - [`barrage_session`](../reference/data-import-export/barrage/barrage-session.md)
 - [`blink_to_append_only`](../reference/table-operations/create/blink-to-append-only.md)
 - [`consume`](../reference/data-import-export/Kafka/consume.md)
-- [`DynamicTableWriter`](../reference/table-operations/create/DynamicTableWriter.md)
 - [`IcebergUpdateMode`](../reference/iceberg/iceberg-update-mode.md)
 - [`input_table`](../reference/table-operations/create/input-table.md)
 - [`last_by`](../reference/table-operations/group-and-aggregate/lastBy.md)
