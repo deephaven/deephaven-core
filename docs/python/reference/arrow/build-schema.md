@@ -13,7 +13,7 @@ build_schema(
     column_types: Mapping[str, pyarrow.DataType | pyarrow.Field] | None = None,
     encodings: Mapping[str, ColumnEncoding | None] | None = None,
     exclude: str | Sequence[str] | None = None,
-    auto_detect_encoding: bool = False,
+    force_encoding_detection: bool = False,
 ) -> BarrageSchema
 ```
 
@@ -45,9 +45,9 @@ The encoding of each column, applied after `column_types`. `None` sends the colu
 The columns to leave out of the schema, so Deephaven doesn't send them.
 
 </Param>
-<Param name="auto_detect_encoding" type="bool" optional>
+<Param name="force_encoding_detection" type="bool" optional>
 
-With a `Table` that has no `BARRAGE_SCHEMA_ATTRIBUTE`, whether each column starts with the encoding the server's auto-detection picks for the table now. Default is `False`. With a `Table` that has a `BARRAGE_SCHEMA_ATTRIBUTE`, `build_schema` starts from that schema and ignores `auto_detect_encoding`. Setting `auto_detect_encoding` to `True` with a source that is not a `Table` raises a `TypeError`.
+With a `Table` source, whether each column's encoding is the one the server's auto-detection picks for the table now. Default is `False`. With a `Table` that has a `BARRAGE_SCHEMA_ATTRIBUTE`, the columns and wire types still come from that schema, but the detection replaces every encoding, so an encoding the detection doesn't pick is dropped. A column whose wire type is a list, union, or map keeps only the run-end part of a detected encoding. Setting `force_encoding_detection` to `True` with a source that is not a `Table` raises a `TypeError`.
 
 </Param>
 </ParamTable>

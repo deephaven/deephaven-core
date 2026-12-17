@@ -205,7 +205,8 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
 
     /**
      * {@code from(table)} on a table with a {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} starts from the attribute, so a
-     * change keeps the rest of the attribute, and auto-detection does not override the attribute's encodings.
+     * change keeps the rest of the attribute. {@code from(table, true)} keeps the attribute's columns and wire types
+     * but replaces every encoding with the detected one, dropping an encoding the detection does not pick.
      * {@code from(table.getDefinition())} starts over from the table's columns.
      */
     @Test
@@ -214,13 +215,25 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
         final Schema attribute = BarrageSchemaBuilder.from(table)
                 .removeColumn("Rep")
                 .putColumn("Val", MILLIS)
+                .putEncoding("Val", ColumnEncoding.RUN_END_ENCODED_INT64)
                 .putEncoding("S", ColumnEncoding.DICTIONARY_ENCODED_INT16)
                 .build();
         final Table annotated = table.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, attribute));
 
         assertThat(BarrageSchemaBuilder.from(annotated).build()).isEqualTo(attribute);
-        assertThat(BarrageSchemaBuilder.from(annotated, true).build()).isEqualTo(attribute);
+        assertThat(BarrageSchemaBuilder.from(annotated, false).build()).isEqualTo(attribute);
         assertThat(BarrageSchemaBuilder.from(annotated).getColumnNames()).containsExactly("Val", "S");
+
+        // forced detection keeps the attribute's columns and wire types, and the detection decides every encoding: Val
+        // holds no runs, so the attribute's run-end encoding on Val is dropped
+        final Schema redetected = BarrageSchemaBuilder.from(annotated, true).build();
+        assertThat(redetected.getFields().stream().map(Field::getName)).containsExactly("Val", "S");
+        assertThat(BarrageUtil.schemaWireField(redetected, "Val").getType()).isEqualTo(MILLIS);
+        final Map<String, ColumnEncoding> expected = new HashMap<>(encodings(BarrageSchemaBuilder.from(table, true)
+                .build()));
+        expected.keySet().retainAll(List.of("Val", "S"));
+        assertThat(expected).doesNotContainKey("Val");
+        assertThat(encodings(redetected)).isEqualTo(expected);
 
         // the definition form, or a table without the attribute, starts over from the table's columns
         assertThat(BarrageSchemaBuilder.from(annotated.getDefinition()).getColumnNames())
@@ -231,9 +244,33 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
                 .isEqualTo(BarrageSchemaBuilder.from(table, true).build());
 
         final Table notASchema = table.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, "not a schema"));
+        assertThatThrownBy(() -> BarrageSchemaBuilder.from(notASchema, true))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("must hold an Arrow Schema, not java.lang.String");
         assertThatThrownBy(() -> BarrageSchemaBuilder.from(notASchema))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("must hold an Arrow Schema, not java.lang.String");
+    }
+
+    /**
+     * The detection picks an encoding for a column's default wire type, so forced detection over an attribute that
+     * sends a column as a union, which takes no dictionary, leaves the detected dictionary off the column.
+     */
+    @Test
+    public void testForcedDetectionSkipsADictionaryOverAComplexWireType() {
+        final Table table = emptyTable(5_000).update("S = `s` + (ii % 3)");
+        final Table annotated = table.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE,
+                BarrageSchemaBuilder.from(table).putColumn("S", WireType.denseUnion(String.class, Double.class))
+                        .build()));
+        if (BarrageUtil.DICT_AUTO_DETECT_ENABLED && BarrageUtil.DICT_SAMPLING_ENABLED) {
+            assertThat(encodings(BarrageSchemaBuilder.from(table, true).build()).get("S").isDictionaryEncoded())
+                    .isTrue();
+        }
+        final Schema redetected = BarrageSchemaBuilder.from(annotated, true).build();
+        assertThat(redetected.findField("S").getType()).isInstanceOf(ArrowType.Union.class);
+        assertThat(redetected.findField("S").getDictionary()).isNull();
+        final ColumnEncoding encoding = encodings(redetected).get("S");
+        assertThat(encoding == null || !encoding.isDictionaryEncoded()).isTrue();
     }
 
     @Test

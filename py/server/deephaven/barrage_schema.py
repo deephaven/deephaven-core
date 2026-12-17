@@ -315,12 +315,12 @@ class BarrageSchema(JObjectWrapper):
 
 def _j_builder(
     source: Table | TableDefinition | BarrageSchema | pa.Schema | None,
-    auto_detect_encoding: bool,
+    force_encoding_detection: bool,
 ) -> jpy.JType:
     if source is None:
         return _JBarrageSchemaBuilder.empty()
     if isinstance(source, Table):
-        return _j_from(source.j_table, auto_detect_encoding)
+        return _j_from(source.j_table, force_encoding_detection)
     if isinstance(source, TableDefinition):
         return _j_from(source.j_table_definition)
     if isinstance(source, BarrageSchema):
@@ -359,7 +359,7 @@ def build_schema(
     column_types: Mapping[str, pa.DataType | pa.Field] | None = None,
     encodings: Mapping[str, ColumnEncoding | None] | None = None,
     exclude: str | Sequence[str] | None = None,
-    auto_detect_encoding: bool = False,
+    force_encoding_detection: bool = False,
 ) -> BarrageSchema:
     """Builds the schema for ``BARRAGE_SCHEMA_ATTRIBUTE``: the source's columns, with the wire types in
     ``column_types`` set first, the encodings in ``encodings`` applied to the final wire types, and the columns in
@@ -369,10 +369,11 @@ def build_schema(
     The source decides the starting columns:
 
     * a Table: what the table exports. A table with a ``BARRAGE_SCHEMA_ATTRIBUTE`` starts from the attribute, so a
-      change keeps the rest of the attribute, and ``auto_detect_encoding`` is ignored. A table without the attribute
-      starts as its TableDefinition does; with ``auto_detect_encoding=True``, each column also starts with the encoding
-      the server's auto-detection picks for the table now; the detection reads the table's data once, and the result
-      is fixed in the built schema.
+      change keeps the rest of the attribute; a table without the attribute starts as its TableDefinition does. With
+      ``force_encoding_detection=True``, every column's encoding is replaced by the encoding the server's
+      auto-detection picks for the table now, even over the attribute's encodings: the columns and wire types still
+      come from the attribute, and a column the detection picks nothing for is unencoded. The detection reads the
+      table's data once, and the result is fixed in the built schema.
     * a TableDefinition: one column per column definition, each with the wire type a default export uses for the
       column's type, and no encoding. Pass ``table.definition`` to start over from a table's column definitions and
       ignore the table's ``BARRAGE_SCHEMA_ATTRIBUTE``.
@@ -400,19 +401,21 @@ def build_schema(
         encodings (Mapping[str, ColumnEncoding | None] | None): the encoding of each column, replacing the column's
             encoding; None sends the column unencoded. Applied after ``column_types``.
         exclude (str | Sequence[str] | None): the columns to leave out of the schema, so the server does not send them
-        auto_detect_encoding (bool): with a Table that has no ``BARRAGE_SCHEMA_ATTRIBUTE``, whether each column starts
-            with the encoding the server's auto-detection picks; default False
+        force_encoding_detection (bool): with a Table source, whether every column starts with the encoding the
+            server's auto-detection picks, replacing the encodings of the table's ``BARRAGE_SCHEMA_ATTRIBUTE``; a
+            column whose attribute wire type is a list, union, or map keeps only the run-end part of a detected
+            encoding. Default False
 
     Returns:
         the BarrageSchema, ready for ``table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})``
 
     Raises:
-        TypeError: if an argument has the wrong type, or auto_detect_encoding is True without a Table source
+        TypeError: if an argument has the wrong type, or force_encoding_detection is True without a Table source
         ValueError: if exclude names a column that column_types or encodings also names
         DHError: if a column in encodings or exclude is not in the schema, or Deephaven cannot read a wire type
     """
-    if auto_detect_encoding and not isinstance(source, Table):
-        raise TypeError("auto_detect_encoding needs a Table source")
+    if force_encoding_detection and not isinstance(source, Table):
+        raise TypeError("force_encoding_detection needs a Table source")
     column_types = {} if column_types is None else column_types
     encodings = {} if encodings is None else encodings
     if not isinstance(column_types, Mapping):
@@ -447,7 +450,7 @@ def build_schema(
         )
 
     try:
-        j_builder = _j_builder(source, auto_detect_encoding)
+        j_builder = _j_builder(source, force_encoding_detection)
         for name, data_type in column_types.items():
             _put_column(j_builder, name, data_type)
         for name, encoding in encodings.items():

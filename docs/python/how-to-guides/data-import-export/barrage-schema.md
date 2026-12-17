@@ -26,7 +26,7 @@ Annotate the schema when you are:
 
 You don't always need to annotate a column to get an encoding. Starting in version 43.0, the [server properties](../configuration/configuration-properties.md#how-to-set-properties) [`BarrageUtil.ree.autoDetectEnabled` and `BarrageUtil.dictionary.autoDetectEnabled`](../configuration/configuration-properties.md#barrage-encoding) are both on by default. In 42.x releases, both properties exist but are off by default. While either is enabled, an [Arrow Flight](./arrow-flight.md) client can receive run-end encoded or dictionary-encoded columns from a table you never annotated.
 
-Once a table has a schema attribute, the server follows that schema exactly, whatever these properties are set to. It doesn't auto-detect an encoding for any column of that table, so a column the schema leaves unencoded is sent unencoded. To keep the encodings auto-detection picks today and change only some columns, build the schema with `build_schema(table, auto_detect_encoding=True, ...)`, as [Choose a starting point](#choose-a-starting-point) describes.
+Once a table has a schema attribute, the server follows that schema exactly, whatever these properties are set to. It doesn't auto-detect an encoding for any column of that table, so a column the schema leaves unencoded is sent unencoded. To keep the encodings auto-detection picks today and change only some columns, build the schema with `build_schema(table, force_encoding_detection=True, ...)`, as [Choose a starting point](#choose-a-starting-point) describes.
 
 ## Steps to annotate a schema
 
@@ -60,7 +60,7 @@ The table, not the schema, supplies the display metadata Deephaven sends with ea
 The first argument of `build_schema` decides the starting columns:
 
 - `build_schema(table)` starts from what the table exports now. For a table without a schema attribute, that is one column per table column with the default wire type and no encoding. For a table that already has a schema attribute, such as a table uploaded over [Arrow Flight](./arrow-flight.md), the schema starts from the attribute, so a change keeps the rest of the attribute.
-- `build_schema(table, auto_detect_encoding=True)` also starts each column with the encoding [auto-detection](#encoding-auto-detection) picks for the table. The detection reads the table's data once, when `build_schema` runs, and the result is fixed in the schema. A table that already has a schema attribute starts from the attribute and skips the detection; to detect again, start from `table.without_attributes(BARRAGE_SCHEMA_ATTRIBUTE)`.
+- `build_schema(table, force_encoding_detection=True)` also sets each column's encoding to the one [auto-detection](#encoding-auto-detection) picks for the table. The detection reads the table's data once, when `build_schema` runs, and the result is fixed in the schema. For a table that already has a schema attribute, `build_schema` keeps the attribute's columns and wire types, but the detection replaces every encoding, so an encoding the detection doesn't pick is dropped.
 - `build_schema(table.definition)` starts over from the table's column definitions: one column per column definition, with the default wire type and no encoding. A schema attribute the table already has is ignored.
 - `build_schema(schema)` starts from an existing `BarrageSchema` or pyarrow schema, and `build_schema(column_types={...})` starts with no columns, for a schema that lists every column.
 

@@ -107,7 +107,7 @@ class BarrageSchemaTestCase(BaseTestCase):
     def test_encoding_none_clears(self):
         schema = build_schema(
             self.source,
-            auto_detect_encoding=True,
+            force_encoding_detection=True,
             encodings={"Sym": None, "Block": None},
         )
         exported = self._export(schema)
@@ -154,11 +154,14 @@ class BarrageSchemaTestCase(BaseTestCase):
         self.assertEqual(
             ColumnEncoding(dictionary=DictWidth.INT16), schema.column_encoding("Sym")
         )
-        # the attribute's encodings win over auto-detection
-        self.assertEqual(
-            ["Sym", "Value"],
-            build_schema(annotated, auto_detect_encoding=True).column_names,
-        )
+        # forced detection keeps the attribute's columns and replaces the attribute's encodings with the detected ones
+        redetected = build_schema(annotated, force_encoding_detection=True)
+        self.assertEqual(["Sym", "Value"], redetected.column_names)
+        detected = build_schema(self.source, force_encoding_detection=True)
+        for name in ["Sym", "Value"]:
+            self.assertEqual(
+                detected.column_encoding(name), redetected.column_encoding(name), name
+            )
         # the definition starts over from the table's columns
         fresh = build_schema(annotated.definition)
         self.assertEqual(["Sym", "Block", "Value"], fresh.column_names)
@@ -513,11 +516,11 @@ class BarrageSchemaTestCase(BaseTestCase):
         with self.assertRaises(TypeError):
             build_schema(self.source, column_types=[("Sym", pa.string())])
 
-    def test_auto_detect_encoding_needs_table(self):
+    def test_force_encoding_detection_needs_table(self):
         with self.assertRaises(TypeError):
-            build_schema(self.source.definition, auto_detect_encoding=True)
+            build_schema(self.source.definition, force_encoding_detection=True)
         with self.assertRaises(TypeError):
-            build_schema(auto_detect_encoding=True)
+            build_schema(force_encoding_detection=True)
         with self.assertRaises(TypeError):
             build_schema("not a source")
 

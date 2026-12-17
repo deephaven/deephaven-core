@@ -63,8 +63,9 @@ import java.util.stream.Collectors;
  * <li>{@link #from(TableDefinition)}: one column per column definition, each with the wire type a default export uses
  * for the column's Java type, and no encoding. Pass {@code table.getDefinition()} to start over from the table's column
  * definitions and ignore an attribute the table already has.</li>
- * <li>{@link #from(Table, boolean)} with {@code true}: as {@link #from(Table)}, plus, for a table without an attribute,
- * the encodings the server's auto-detection picks for the table when the builder is created.</li>
+ * <li>{@link #from(Table, boolean)} with {@code true}: as {@link #from(Table)}, with every column's encoding replaced
+ * by the encoding the server's auto-detection picks for the table when the builder is created, even for a table with an
+ * attribute.</li>
  * <li>{@link #from(Schema)}: the columns, wire types, and encodings of an existing schema, such as the attribute of an
  * uploaded table.</li>
  * <li>{@link #empty()}: no columns.</li>
@@ -144,18 +145,23 @@ public final class BarrageSchemaBuilder {
     }
 
     /**
-     * Starts from what {@code table} exports. A table with a {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} starts from the
-     * attribute, imported as {@link #from(Schema)} imports a schema, and {@code autoDetectEncoding} is ignored: the
-     * export follows an attached attribute exactly, with auto-detection off, so the attribute's encodings are the ones
-     * the table exports. To start over from the table's column definitions instead, call {@link #from(TableDefinition)
-     * from(table.getDefinition())}, or, to also redo the detection,
-     * {@code from(table.withoutAttributes(List.of(Table.BARRAGE_SCHEMA_ATTRIBUTE)), true)}.
+     * Starts from what {@code table} exports, as {@link #from(Table)} does, and with {@code forceEncodingDetection}
+     * replaces every column's encoding with the encoding the server's auto-detection picks for the table now.
      * <p>
-     * A table without the attribute starts from the table's columns, each with the wire type a default export uses for
-     * the column's Java type. With {@code autoDetectEncoding}, each column also starts with the encoding the server's
-     * auto-detection picks for the table, under the same configuration ({@code BarrageUtil.ree.autoDetectEnabled},
+     * The columns, their order, and their wire types come from the table's {@link Table#BARRAGE_SCHEMA_ATTRIBUTE},
+     * imported as {@link #from(Schema)} imports a schema, when the table has one, and otherwise from the table's
+     * columns, each with the wire type a default export uses for the column's Java type. To start over from the table's
+     * column definitions instead, call {@link #from(TableDefinition) from(table.getDefinition())}.
+     * <p>
+     * Without {@code forceEncodingDetection}, each column keeps the attribute's encoding, or none for a table without
+     * the attribute. With {@code forceEncodingDetection}, the detection decides every column's encoding, even over an
+     * attribute: a column the detection picks nothing for is sent unencoded, even when the attribute encoded the
+     * column. The detection picks an encoding for the column's default wire type, so a column whose attribute wire type
+     * is a list, union, or map, which takes no dictionary, keeps only the run-end part of the detected encoding. The
+     * detection runs under the export's configuration ({@code BarrageUtil.ree.autoDetectEnabled},
      * {@code BarrageUtil.dictionary.autoDetectEnabled}, and the related sampling properties), so a builder started with
-     * {@code true} and built unchanged sends what an export of the table without the attribute sends.
+     * {@code true} from a table without the attribute, and built unchanged, sends what an export of the table sends.
+     * The export itself never detects over an attribute: the export follows an attached attribute exactly.
      * <p>
      * The detection reads the table's data once, when the builder is created, and the result is fixed in the built
      * schema. A table exported without the attribute is detected again at each export instead. A table with too few
@@ -164,30 +170,28 @@ public final class BarrageSchemaBuilder {
      * override a detected encoding.
      *
      * @param table the table
-     * @param autoDetectEncoding whether to start each column of a table without the attribute with the auto-detected
-     *        encoding
+     * @param forceEncodingDetection whether to replace every column's encoding, including the encodings of the table's
+     *        {@link Table#BARRAGE_SCHEMA_ATTRIBUTE}, with the auto-detected encoding
      * @return the builder
      * @throws IllegalArgumentException if the table's {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} is not a {@link Schema},
      *         or is a schema {@link #from(Schema)} rejects
      */
-    public static BarrageSchemaBuilder from(@NotNull final Table table, final boolean autoDetectEncoding) {
+    public static BarrageSchemaBuilder from(@NotNull final Table table, final boolean forceEncodingDetection) {
         Objects.requireNonNull(table, "table");
         final Object attribute = table.getAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE);
-        if (attribute != null) {
-            if (!(attribute instanceof Schema)) {
-                throw new IllegalArgumentException(Table.BARRAGE_SCHEMA_ATTRIBUTE + " must hold an Arrow Schema, not "
-                        + attribute.getClass().getName());
-            }
-            return from((Schema) attribute);
+        final BarrageSchemaBuilder builder;
+        if (attribute == null) {
+            builder = from(table.getDefinition());
+        } else if (attribute instanceof Schema) {
+            builder = from((Schema) attribute);
+        } else {
+            throw new IllegalArgumentException(Table.BARRAGE_SCHEMA_ATTRIBUTE + " must hold an Arrow Schema, not "
+                    + attribute.getClass().getName());
         }
-        final BarrageSchemaBuilder builder = from(table.getDefinition());
-        if (autoDetectEncoding) {
-            BarrageUtil.inferEncodings(table).forEach((name, encoding) -> {
-                final Column column = builder.columns.get(name);
-                if (column != null) {
-                    column.encoding = encoding;
-                }
-            });
+        if (forceEncodingDetection) {
+            final Map<String, ColumnEncoding> detected = BarrageUtil.inferEncodings(table);
+            builder.columns.forEach(
+                    (name, column) -> column.encoding = applicableEncoding(detected.get(name), column.logical));
         }
         return builder;
     }
@@ -618,6 +622,21 @@ public final class BarrageSchemaBuilder {
     }
 
     /** Rejects a dictionary over a complex wire type, where a dictionary entry would not be a single value. */
+    /**
+     * Returns the part of a detected {@code encoding} that {@code field}'s wire type takes. The detection picks for the
+     * default wire type, and a list, union, or map wire type from an attribute takes no dictionary, so such a field
+     * keeps only the run-end part.
+     */
+    @Nullable
+    private static ColumnEncoding applicableEncoding(
+            @Nullable final ColumnEncoding encoding,
+            @NotNull final Field field) {
+        if (encoding == null || !encoding.isDictionaryEncoded() || !field.getType().isComplex()) {
+            return encoding;
+        }
+        return encoding.isRunEndEncoded() ? ColumnEncoding.of(encoding.runEndWidth(), null) : null;
+    }
+
     private static void checkEncoding(@NotNull final String name, @NotNull final Column column) {
         final ColumnEncoding encoding = column.encoding;
         if (encoding != null && encoding.isDictionaryEncoded() && column.logical.getType().isComplex()) {

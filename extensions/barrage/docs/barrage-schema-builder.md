@@ -68,7 +68,7 @@ table can be attached to another table of the same shape. Checks against a table
 | --- | --- |
 | `from(Table)` | The table's `BARRAGE_SCHEMA_ATTRIBUTE`, imported as `from(Schema)` imports a schema, when the table has one; otherwise the same columns as `from(TableDefinition)`. |
 | `from(TableDefinition)` | One column per table column, with the default wire type for the column's Java type, and no encodings. An `ObjectVector<Instant>` column defaults to `List<Timestamp>`, as the export sends. `from(table.getDefinition())` ignores an attribute the table has. |
-| `from(Table, true)` | As `from(Table)`, plus, for a table without the attribute, the encodings the server's auto-detection picks for the table, sampled once, when the builder is created. A table with the attribute keeps the attribute's encodings, as the export does. |
+| `from(Table, true)` | As `from(Table)`, with every column's encoding replaced by the encoding the server's auto-detection picks for the table, sampled once, when the builder is created. A table with the attribute keeps the attribute's columns and wire types, but the detection decides every encoding, so a stale encoding is dropped. A detected dictionary is left off a column whose attribute wire type is a list, union, or map. |
 | `from(Schema)` | One column per schema field, in schema order, with each field's wire type and encoding. A run-end or dictionary encoded field stays encoded the same way; the dictionary id is not kept. |
 | `empty()` | No columns. Each `putColumn` adds a column, in call order. |
 
@@ -79,7 +79,13 @@ fields of the same name is rejected.
 `from(Table, true)` fixes the detected encodings in the schema. A table exported without an attribute re-detects at
 each export, while a built schema keeps the encodings chosen when the builder was created, even as the data changes.
 A table with fewer rows than the sampling minimum gets only the structural choices. With both auto-detection
-properties off, `from(table, true)` equals `from(table)`.
+properties off, `from(table, true)` equals `from(table)` with every encoding cleared.
+
+The parameter is named `forceEncodingDetection` (`force_encoding_detection` in Python) because the detection
+overrides an attribute's encodings, which the export never does: an export follows an attached attribute exactly.
+The builder is where a caller asks for the detection on purpose, for example to refresh the encodings of an uploaded
+table or of a table whose attribute was attached for an older shape of the data, while keeping the attribute's wire
+types and columns.
 
 ### Wire types
 
@@ -202,40 +208,45 @@ export generates from the table: the attribute's `deephaven:type`, `deephaven:co
 
 ### Python
 
-`deephaven.barrage_schema.BarrageSchemaBuilder` wraps the Java builder and takes pyarrow types:
+`deephaven.barrage_schema.build_schema` builds the schema in one call, takes pyarrow types, and returns a
+`BarrageSchema`:
 
 ```python
-from deephaven.barrage_schema import (
-    BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder, ColumnEncoding, DictWidth, RunEndWidth, check_compatibility)
+from deephaven.barrage_schema import BARRAGE_SCHEMA_ATTRIBUTE, ColumnEncoding, DictWidth, build_schema
 import pyarrow as pa
 
-schema = (
-    BarrageSchemaBuilder(table)
-    .put_column("Value", pa.dense_union([pa.field("str_val", pa.string()), pa.field("double_val", pa.float64())]))
-    .put_column("Attrs", pa.map_(pa.string(), pa.string()))
-    .put_encoding("Sym", ColumnEncoding(dictionary=DictWidth.INT16))
-    .build()
+schema = build_schema(
+    table,
+    column_types={
+        "Value": pa.dense_union([pa.field("str_val", pa.string()), pa.field("double_val", pa.float64())]),
+        "Attrs": pa.map_(pa.string(), pa.string()),
+    },
+    encodings={"Sym": ColumnEncoding(dictionary=DictWidth.INT16)},
 )
-check_compatibility(schema, table)
+schema.check_compatibility(table)
 exported = table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})
 ```
 
-- The constructor takes a `Table`, a `TableDefinition`, a `pa.Schema`, a Java `Schema`, or nothing, plus
-  `auto_detect_encoding`, accepted only with a `Table`.
-- `put_column` takes any pyarrow type or field and crosses to Java as Arrow IPC bytes, as `deephaven.arrow.to_table`
+- `build_schema(source, *, column_types, encodings, exclude, force_encoding_detection)` starts from a `Table`, a
+  `TableDefinition`, a `BarrageSchema`, a `pa.Schema`, or nothing, as the Java starting points do;
+  `force_encoding_detection` is accepted only with a `Table`. Keyword arguments replace the Java builder's chained
+  calls: `column_types` applies first and `encodings` after, so an encoding always applies to the column's final wire
+  type, whatever order the caller writes the arguments in. An encoding of `None` clears the column's encoding, and
+  `exclude` leaves columns out.
+- `column_types` takes any pyarrow type or field, which crosses to Java as Arrow IPC bytes, as `deephaven.arrow.to_table`
   already passes a pyarrow schema, so union and map types come from pyarrow's own constructors and no Python-side
-  mapping of Arrow types to Java classes is needed. A `pa.Field` also keeps the field's nullability and metadata, as `putField` does,
-  which is how a Python caller sets a top-level `deephaven:type`. A `pa.run_end_encoded` or `pa.dictionary` type sets the wire type and the encoding
-  in one call, with the dictionary id reassigned. A run-end or index type Deephaven does not write (an unsigned index,
-  for example) is rejected.
+  mapping of Arrow types to Java classes is needed. A `pa.Field` also keeps the field's nullability and metadata, as
+  `putField` does, which is how a Python caller sets a top-level `deephaven:type`. A `pa.run_end_encoded` or
+  `pa.dictionary` type sets the wire type and the encoding together, with the dictionary id reassigned. A run-end or
+  index type Deephaven does not write (an unsigned index, for example) is rejected.
 - `ColumnEncoding` is a frozen dataclass over the `RunEndWidth` and `DictWidth` enums, so an invalid width cannot be
   written.
-- The builder's reads are `column_names` and `name in builder`. Module functions mirror the `BarrageUtil` ones and take
-  a Java `Schema` or a `pa.Schema`: `column_encoding(schema, name)`, `wire_field(schema, name)` (a `pa.Field`),
-  `check_compatibility(schema, table)`, and `export_schema(table)`, which wraps `schemaFromTable`. The module name
-  already says "schema", so the functions drop the prefix the Java names carry.
-  `build()` returns the Java `Schema` for `with_attributes`; `build_pyarrow()` returns the same schema as a
-  `pa.Schema`, for inspection.
+- `BarrageSchema` wraps the Java `Schema` as a `JObjectWrapper`, so `with_attributes` takes the wrapper and
+  `table.attributes()` returns one. The wrapper reads a schema the way the `BarrageUtil` functions do:
+  `column_names`, `column_encoding(name)`, `wire_field(name)` (a `pa.Field`), and `check_compatibility(table)`.
+  `to_pyarrow()` and `BarrageSchema.from_pyarrow(schema)` convert to and from a `pa.Schema`, and
+  `export_schema(table)` wraps `schemaFromTable`. The module name already says "schema", so the names drop the prefix
+  the Java names carry.
 - `BARRAGE_SCHEMA_ATTRIBUTE` names the attribute, so a Python caller no longer looks the name up through jpy.
 
 ## Export changes
