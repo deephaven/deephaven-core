@@ -22,6 +22,7 @@ import io.deephaven.engine.exceptions.TableInitializationException;
 import io.deephaven.engine.liveness.LivenessScopeStack;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.rowset.RowSetFactory;
+import io.deephaven.engine.rowset.RowSetShiftData;
 import io.deephaven.engine.rowset.WritableRowSet;
 import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeys;
 import io.deephaven.engine.rowset.impl.WritableRowSetImpl;
@@ -1090,6 +1091,40 @@ public abstract class QueryTableWhereTest {
         allowed.addAll(Arrays.asList(expected));
         for (final Throwable reported : base.getUpdateErrors()) {
             assertTrue("unexpected error reported: " + reported, allowed.contains(reported));
+        }
+    }
+
+    /**
+     * A refilter of the unmatched rows evaluates the rows the upstream update modified only when the update modified a
+     * column the filters read, as an ordinary update does.
+     */
+    @Test
+    public void testUnmatchedRecomputeSkipsModifiesOfOtherColumns() {
+        final QueryTable source = testRefreshingTable(RowSetFactory.flat(10).toTracking(),
+                intCol("Key", IntStream.range(0, 10).map(ii -> ii % 2).toArray()),
+                intCol("Value", IntStream.range(0, 10).toArray()), intCol("Other", IntStream.range(0, 10).toArray()));
+        final QueryTable setTable = testRefreshingTable(i(0).toTracking(), intCol("Key", 0));
+
+        final Object barrier = new Object();
+        try (final RowSetCapturingFilter valueFilter = new RowSetCapturingFilter(RawString.of("Value >= 0"))) {
+            final Table result = source.where(Filter.and(valueFilter.withDeclaredBarriers(barrier),
+                    keyIn(setTable).withRespectedBarriers(barrier)));
+            assertEquals(5, result.size());
+            valueFilter.reset();
+
+            final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+            updateGraph.runWithinUnitTestCycle(() -> {
+                final RowSet modified = RowSetFactory.flat(10);
+                addToTable(source, modified, intCol("Key", IntStream.range(0, 10).map(ii -> ii % 2).toArray()),
+                        intCol("Value", IntStream.range(0, 10).toArray()),
+                        intCol("Other", IntStream.range(0, 10).map(ii -> -ii).toArray()));
+                source.notifyListeners(new TableUpdateImpl(i(), i(), modified, RowSetShiftData.EMPTY,
+                        source.newModifiedColumnSet("Other")));
+                addToTable(setTable, i(1), intCol("Key", 1));
+                setTable.notifyListeners(i(1), i(), i());
+            });
+            assertEquals(10, result.size());
+            assertEquals("rows the value filter evaluated", 5, valueFilter.numRowsProcessed());
         }
     }
 
