@@ -3,20 +3,35 @@
 //
 package io.deephaven.engine.table.impl.util;
 
+import io.deephaven.api.RawString;
+import io.deephaven.api.filter.Filter;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.testutil.ControlledUpdateGraph;
+import io.deephaven.engine.testutil.filters.RowSetCapturingFilter;
 import io.deephaven.engine.testutil.testcase.RefreshingTableTestCase;
+import io.deephaven.engine.rowset.RowSet;
+import io.deephaven.engine.rowset.RowSetFactory;
+import io.deephaven.engine.rowset.TrackingRowSet;
 import io.deephaven.engine.table.Table;
+import io.deephaven.engine.table.TableListener;
 import io.deephaven.engine.util.TableTools;
 import io.deephaven.engine.table.impl.select.AutoTuningIncrementalReleaseFilter;
+import io.deephaven.engine.table.impl.select.DynamicWhereFilter;
 import io.deephaven.engine.table.impl.select.IncrementalReleaseFilter;
+import io.deephaven.engine.table.impl.select.WhereFilter;
+import io.deephaven.engine.table.impl.MatchPair;
 import io.deephaven.test.types.OutOfBandTest;
+import io.deephaven.util.QueryConstants;
 import io.deephaven.util.SafeCloseable;
+import org.apache.commons.lang3.mutable.MutableObject;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.junit.Test;
 import org.junit.experimental.categories.Category;
 
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -184,6 +199,255 @@ public class TestIncrementalReleaseFilter extends RefreshingTableTestCase {
             lastSize = filtered.size();
         }
         assertEquals(source.size(), filtered.size());
+    }
+
+    /**
+     * A release filter that no rows reach has nothing to release: it completes, and does not refilter the table on
+     * later cycles.
+     */
+    @Test
+    public void testNoRowsReachTheFilter() {
+        final CapturingUpdateGraph updateGraph =
+                new CapturingUpdateGraph(ExecutionContext.getContext().getUpdateGraph().cast());
+        try (final SafeCloseable ignored = updateGraph.getContext().open();
+                final RowSetCapturingFilter prior = new RowSetCapturingFilter(RawString.of("A > 5000"))) {
+            final Table source = TableTools.emptyTable(1000).update("A = (int) ii");
+            final IncrementalReleaseFilter incrementalReleaseFilter = new IncrementalReleaseFilter(10, 1);
+
+            final Table filtered = source.where(Filter.and(prior, incrementalReleaseFilter));
+            assertEquals(0, filtered.size());
+            assertEquals(1000, prior.numRowsProcessed());
+            assertNotEquals(QueryConstants.NULL_LONG, incrementalReleaseFilter.durationNanos());
+            prior.reset();
+
+            for (int ii = 0; ii < 5; ++ii) {
+                updateGraph.runWithinUnitTestCycle(updateGraph::refreshSources, true);
+            }
+            assertEquals(0, filtered.size());
+            assertEquals("rows refiltered after the initial filter", 0, prior.numRowsProcessed());
+        }
+    }
+
+    /**
+     * A release filter that runs while its where is being built, after it has its recompute listener, releases more
+     * rows in that cycle and goes on to release every row.
+     */
+    @Test
+    public void testRunWhileWhereIsBuilt() {
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        final Table source = TableTools.emptyTable(100).update("A = (int) ii");
+        final IncrementalReleaseFilter incrementalReleaseFilter = new IncrementalReleaseFilter(10, 10);
+        final MutableObject<Table> filtered = new MutableObject<>();
+        try (final RowSetCapturingFilter runsTheReleaseFilter = new RowSetCapturingFilter() {
+            @Override
+            public void setRecomputeListener(final WhereFilter.RecomputeListener result) {
+                super.setRecomputeListener(result);
+                // the update graph refreshes the release filter before the where is complete
+                incrementalReleaseFilter.run();
+            }
+        }) {
+            updateGraph.runWithinUnitTestCycle(() -> filtered
+                    .setValue(source.where(Filter.and(incrementalReleaseFilter, runsTheReleaseFilter))));
+            assertEquals(20, filtered.getValue().size());
+
+            int steps = 0;
+            while (filtered.getValue().size() < source.size()) {
+                updateGraph.runWithinUnitTestCycle(incrementalReleaseFilter::run);
+                if (++steps > 20) {
+                    fail("Did not release rows promptly.");
+                }
+            }
+        }
+        assertTableEquals(source, filtered.getValue());
+    }
+
+    /**
+     * A release filter whose abandoned operation attempt recorded completion, because that attempt's listener never
+     * refilters, goes on releasing rows for the attempt that replaces it, though that attempt filters previous values.
+     */
+    @Test
+    public void testAttemptReplacingAbandonedAttempt() {
+        final CapturingUpdateGraph updateGraph =
+                new CapturingUpdateGraph(ExecutionContext.getContext().getUpdateGraph().cast());
+        try (final SafeCloseable ignored = updateGraph.getContext().open()) {
+            final Table source = TstUtils.testRefreshingTable(RowSetFactory.flat(100).toTracking(),
+                    intCol("A", IntStream.range(0, 100).toArray())).assertAppendOnly();
+            final TrackingRowSet rows = source.getRowSet();
+            final IncrementalReleaseFilter incrementalReleaseFilter = new IncrementalReleaseFilter(10, 10);
+
+            try (final RowSet released = incrementalReleaseFilter.filter(rows, rows, source, false)) {
+                assertEquals(10, released.size());
+            }
+            final RequestCountingListener abandoned = new RequestCountingListener((QueryTable) source);
+            incrementalReleaseFilter.setRecomputeListener(abandoned);
+            for (int ii = 0; ii < 2; ++ii) {
+                updateGraph.runWithinUnitTestCycle(updateGraph::refreshSources, true);
+            }
+            assertEquals(1, abandoned.requests);
+
+            try (final RowSet released = incrementalReleaseFilter.filter(rows.prev(), rows.prev(), source, true)) {
+                assertEquals(10, released.size());
+            }
+            final RequestCountingListener replacing = new RequestCountingListener((QueryTable) source);
+            incrementalReleaseFilter.setRecomputeListener(replacing);
+            updateGraph.runWithinUnitTestCycle(updateGraph::refreshSources, true);
+            assertEquals(1, replacing.requests);
+        }
+    }
+
+    /**
+     * A release filter whose initial filter of previous values released every row goes on to record its completion.
+     */
+    @Test
+    public void testPreviousValuesAttemptReleasingEveryRow() {
+        final CapturingUpdateGraph updateGraph =
+                new CapturingUpdateGraph(ExecutionContext.getContext().getUpdateGraph().cast());
+        try (final SafeCloseable ignored = updateGraph.getContext().open()) {
+            final Table source = TstUtils.testRefreshingTable(RowSetFactory.flat(5).toTracking(),
+                    intCol("A", 0, 1, 2, 3, 4)).assertAppendOnly();
+            final TrackingRowSet rows = source.getRowSet();
+            final IncrementalReleaseFilter incrementalReleaseFilter = new IncrementalReleaseFilter(10, 1);
+
+            try (final RowSet released = incrementalReleaseFilter.filter(rows.prev(), rows.prev(), source, true)) {
+                assertEquals(5, released.size());
+            }
+            final RequestCountingListener listener = new RequestCountingListener((QueryTable) source);
+            incrementalReleaseFilter.setRecomputeListener(listener);
+            updateGraph.runWithinUnitTestCycle(updateGraph::refreshSources, true);
+            assertEquals(1, listener.requests);
+        }
+    }
+
+    /**
+     * A recompute listener that counts the recomputes requested of it, and never refilters.
+     */
+    private static class RequestCountingListener implements WhereFilter.RecomputeListener {
+        private final QueryTable table;
+        private int requests;
+
+        private RequestCountingListener(final QueryTable table) {
+            this.table = table;
+        }
+
+        @Override
+        public void requestRecompute() {
+            ++requests;
+        }
+
+        @Override
+        public void requestRecomputeUnmatched() {
+            ++requests;
+        }
+
+        @Override
+        public void requestRecomputeMatched() {
+            ++requests;
+        }
+
+        @Override
+        public void requestRecompute(final RowSet rowSet) {
+            ++requests;
+        }
+
+        @Override
+        public void requestFailure(@NotNull final Throwable error, @Nullable final TableListener.Entry sourceEntry) {
+            throw new AssertionError("unexpected failure", error);
+        }
+
+        @NotNull
+        @Override
+        public QueryTable getTable() {
+            return table;
+        }
+
+        @Override
+        public void setIsRefreshing(final boolean refreshing) {}
+    }
+
+    /**
+     * An auto-tuning release filter started after its where, over a table with no rows, completes on its first run.
+     */
+    @Test
+    public void testAutoTuneStartedLaterOverEmptyTable() throws InterruptedException {
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        final AutoTuningIncrementalReleaseFilter incrementalReleaseFilter =
+                new AutoTuningIncrementalReleaseFilter(0, 100, 1.1);
+        final Table filtered = TableTools.emptyTable(0).where(incrementalReleaseFilter);
+        assertEquals(QueryConstants.NULL_LONG, incrementalReleaseFilter.durationNanos());
+
+        incrementalReleaseFilter.start();
+        updateGraph.runWithinUnitTestCycle(incrementalReleaseFilter::run);
+        assertNotEquals(QueryConstants.NULL_LONG, incrementalReleaseFilter.durationNanos());
+        incrementalReleaseFilter.waitForCompletion(1000);
+        assertEquals(0, filtered.size());
+    }
+
+    /**
+     * A thread waiting for an auto-tuning release filter over a table with no rows wakes when the filter's first run
+     * completes it.
+     */
+    @Test
+    public void testAutoTuneWaiterWakesOverEmptyTable() throws InterruptedException {
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        final AutoTuningIncrementalReleaseFilter incrementalReleaseFilter =
+                new AutoTuningIncrementalReleaseFilter(0, 100, 1.1);
+        final Table filtered = TableTools.emptyTable(0).where(incrementalReleaseFilter);
+        incrementalReleaseFilter.start();
+
+        final Thread waiter = new Thread(() -> {
+            try {
+                incrementalReleaseFilter.waitForCompletion(TimeUnit.MINUTES.toMillis(1));
+            } catch (final InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }, "testAutoTuneWaiterWakesOverEmptyTable-waiter");
+        waiter.start();
+        try {
+            final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (waiter.getState() != Thread.State.TIMED_WAITING) {
+                assertTrue("waiter is waiting", System.nanoTime() < deadline);
+                Thread.sleep(1);
+            }
+            updateGraph.runWithinUnitTestCycle(incrementalReleaseFilter::run);
+            waiter.join(TimeUnit.SECONDS.toMillis(10));
+            assertFalse("waiter woke", waiter.isAlive());
+        } finally {
+            waiter.interrupt();
+            waiter.join();
+        }
+        assertEquals(0, filtered.size());
+    }
+
+    /**
+     * An auto-tuning release filter that no rows reach completes, and when a refreshing filter before it later passes
+     * rows, it releases them.
+     */
+    @Test
+    public void testAutoTuneReleasesRowsThatReachItAfterNone() {
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        final QueryTable setTable = TstUtils.testRefreshingTable(intCol("A"));
+        final Table source = TableTools.emptyTable(1000).update("A = (int) (ii % 10)");
+        final AutoTuningIncrementalReleaseFilter incrementalReleaseFilter =
+                new AutoTuningIncrementalReleaseFilter(0, 10, 1.1);
+        incrementalReleaseFilter.start();
+
+        final Table filtered = source.where(Filter.and(
+                new DynamicWhereFilter(setTable, true, new MatchPair("A", "A")), incrementalReleaseFilter));
+        assertEquals(0, filtered.size());
+        assertNotEquals(QueryConstants.NULL_LONG, incrementalReleaseFilter.durationNanos());
+
+        updateGraph.runWithinUnitTestCycle(() -> {
+            TstUtils.addToTable(setTable, i(0), intCol("A", 3));
+            setTable.notifyListeners(i(0), i(), i());
+        });
+        int steps = 0;
+        while (filtered.size() < 100) {
+            updateGraph.runWithinUnitTestCycle(incrementalReleaseFilter::run);
+            if (steps++ > 1000) {
+                fail("Did not release rows promptly.");
+            }
+        }
+        assertTableEquals(source.where("A == 3"), filtered);
     }
 
     @Test
