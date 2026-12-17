@@ -14,6 +14,7 @@ import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableDefinition;
 import io.deephaven.engine.table.impl.select.IncrementalReleaseFilter;
 import io.deephaven.engine.table.impl.select.MatchFilter;
+import io.deephaven.engine.table.impl.select.UnsortedClockFilter;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.context.QueryScope;
 import io.deephaven.engine.table.ShiftObliviousListener;
@@ -24,6 +25,8 @@ import io.deephaven.engine.table.impl.select.WhereFilterImpl;
 import io.deephaven.engine.table.impl.select.WhereFilterInvertedImpl;
 import io.deephaven.engine.table.impl.util.ImmediateJobScheduler;
 import io.deephaven.engine.table.vectors.ColumnVectors;
+import io.deephaven.engine.util.TableTools;
+import io.deephaven.time.DateTimeUtils;
 import io.deephaven.util.SafeCloseable;
 import io.deephaven.engine.testutil.*;
 import io.deephaven.engine.testutil.filters.RowSetCapturingFilter;
@@ -636,6 +639,24 @@ public class QueryTableWouldMatchTest extends QueryTableTestBase {
             fail("Expected a release filter to be rejected");
         } catch (final UncheckedTableException expected) {
             assertTrue(expected.getMessage(), expected.getMessage().contains("cross-row dependencies"));
+        }
+    }
+
+    /**
+     * A clock filter releases rows into the table it filters, which for {@code wouldMatch} is the parent, so
+     * {@code wouldMatch} rejects a clock filter, wrapped or not.
+     */
+    @Test
+    public void testMatchRejectsClockFilters() {
+        final Table source = TableTools.newTable(TableTools.instantCol("Timestamp",
+                DateTimeUtils.epochNanosToInstant(1000L), DateTimeUtils.epochNanosToInstant(2000L)));
+        final StepClock clock = new StepClock(1000L, 2000L);
+        clock.reset();
+        final UnsortedClockFilter filter = new UnsortedClockFilter("Timestamp", clock, true);
+        for (final WhereFilter matchFilter : new WhereFilter[] {filter, filter.withSerial()}) {
+            final UncheckedTableException expected = assertThrows(matchFilter.toString(),
+                    UncheckedTableException.class, () -> source.wouldMatch(new WouldMatchPair("M", matchFilter)));
+            assertTrue(expected.getMessage(), expected.getMessage().contains("reindexing filters"));
         }
     }
 
