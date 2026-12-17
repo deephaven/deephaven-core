@@ -144,9 +144,10 @@ public abstract class ClockFilter extends WhereFilterLivenessArtifactImpl
         if (!refreshing) {
             return;
         }
-        updateGraph.addSource(this);
         this.resultTable = listener.getTable();
         listener.setIsRefreshing(true);
+        // the update graph may run this source as soon as it is added, so the result is set first
+        updateGraph.addSource(this);
     }
 
     @OverridingMethodsMustInvokeSuper
@@ -158,10 +159,25 @@ public abstract class ClockFilter extends WhereFilterLivenessArtifactImpl
 
     @Override
     public final void run() {
-        final RowSet added = updateAndGetAddedIndex();
-        if (added != null && !added.isEmpty()) {
-            resultTable.getRowSet().writableCast().insert(added);
-            resultTable.notifyListeners(added, RowSetFactory.empty(), RowSetFactory.empty());
+        final QueryTable localResult = resultTable;
+        if (localResult == null) {
+            // the result was released on an earlier run
+            return;
+        }
+        if (!localResult.tryRetainReference()) {
+            // the result is released, so there is nothing left to release rows into
+            updateGraph.removeSource(this);
+            resultTable = null;
+            return;
+        }
+        try {
+            final RowSet added = updateAndGetAddedIndex();
+            if (added != null && !added.isEmpty()) {
+                localResult.getRowSet().writableCast().insert(added);
+                localResult.notifyListeners(added, RowSetFactory.empty(), RowSetFactory.empty());
+            }
+        } finally {
+            localResult.dropReference();
         }
     }
 
