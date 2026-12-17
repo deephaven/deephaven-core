@@ -17,7 +17,12 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * This will filter a table starting off with the first N rows, and then adding new rows to the table on each run.
+ * Releases a window of {@code workingSize} consecutive rows, by position, of the table being filtered, starting with
+ * the first rows of the table. Each run advances the start of the window by {@code rollingSize} positions.
+ * <p>
+ * The window treats the table as a ring: the start returns to the first row after passing the last, and a window that
+ * runs past the last row continues from the first. Rows the window passes are released again on its next lap, so the
+ * window does not run out of rows as it advances, and a window at least as large as the table holds every row.
  */
 public class RollingReleaseFilter
         extends WhereFilterLivenessArtifactImpl
@@ -61,6 +66,10 @@ public class RollingReleaseFilter
         if (releaseMoreEntries) {
             offset = (offset + rollingSize) % fullSet.size();
             releaseMoreEntries = false;
+        }
+
+        if (workingSize >= fullSet.size()) {
+            return selection.copy();
         }
 
         if (offset + workingSize <= fullSet.size()) {
