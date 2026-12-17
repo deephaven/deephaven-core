@@ -12,6 +12,7 @@ import io.deephaven.engine.table.impl.BaseTable;
 import io.deephaven.engine.updategraph.NotificationQueue;
 import io.deephaven.engine.updategraph.UpdateGraph;
 import io.deephaven.util.QueryConstants;
+import io.deephaven.util.SafeCloseable;
 import io.deephaven.util.annotations.ScriptApi;
 import org.jetbrains.annotations.NotNull;
 
@@ -35,6 +36,10 @@ public abstract class BaseIncrementalReleaseFilter
 
     private RecomputeListener listener;
     private boolean releaseMoreRows = false;
+    /**
+     * Whether an operation has begun with this filter. The filter releases the rows of that operation alone.
+     */
+    private boolean operationBegun;
 
     transient private boolean addedToUpdateGraph = false;
 
@@ -311,6 +316,17 @@ public abstract class BaseIncrementalReleaseFilter
     public boolean isSimpleFilter() {
         /* This doesn't execute any user code, so it should be safe to execute it against untrusted data. */
         return true;
+    }
+
+    @Override
+    public synchronized SafeCloseable beginOperation(@NotNull final Table sourceTable) {
+        if (operationBegun) {
+            throw new IllegalStateException(getClass().getName() + " is already in use by another operation; "
+                    + "create a new filter instead of re-using it");
+        }
+        operationBegun = true;
+        return () -> {
+        };
     }
 
     @Override

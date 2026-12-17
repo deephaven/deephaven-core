@@ -39,6 +39,10 @@ public abstract class ClockFilter extends WhereFilterLivenessArtifactImpl
 
     ColumnSource<Long> nanosColumnSource;
     private QueryTable resultTable;
+    /**
+     * Whether an operation has begun with this filter. The filter's ranges and result belong to that operation alone.
+     */
+    private boolean operationBegun;
 
     @SuppressWarnings("WeakerAccess")
     public ClockFilter(@NotNull final String columnName, @NotNull final Clock clock, final boolean refreshing) {
@@ -122,11 +126,15 @@ public abstract class ClockFilter extends WhereFilterLivenessArtifactImpl
     }
 
     @Override
-    public final SafeCloseable beginOperation(@NotNull final Table sourceTable) {
+    public final synchronized SafeCloseable beginOperation(@NotNull final Table sourceTable) {
         // We have no support for refreshing tables, nor any known use cases for that support. The table is checked here
         // as well as in filter(), which no rows reach while the table is empty.
         Require.requirement(DynamicNode.notDynamicOrNotRefreshing(sourceTable),
                 "DynamicNode.notDynamicOrNotRefreshing(sourceTable)");
+        if (operationBegun) {
+            throw new IllegalStateException("Inputs already initialized, use copy() instead of re-using a WhereFilter");
+        }
+        operationBegun = true;
         return () -> {
         };
     }
