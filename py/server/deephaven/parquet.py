@@ -393,7 +393,7 @@ def write(
             ["Col1"] and for ["Col1", "Col2"]. By default, data indexes to write are determined by those present on the
             source table. This argument can be used to narrow the set of indexes to write, or to be explicit about the
             expected set of indexes present on all sources. Indexes that are specified but missing will be computed on
-            demand.
+            demand. An empty sequence writes no indexes.
         row_group_info (RowGroupInfo | None): requested RowGroup instructions, as returned by a call against RowGroupInfo
         special_instructions (s3.S3Instructions | None): Special instructions for writing parquet files, useful when
             writing files to a non-local file system, like S3. By default, None.
@@ -486,7 +486,7 @@ def write_partitioned(
             determined by those present on the source table; when the source is a PartitionedTable, no indexes are
             written. This argument can be used to narrow the set of indexes to write, or to be explicit about the
             expected set of indexes present on all sources. Indexes that are specified but missing will be computed on
-            demand.
+            demand. An empty sequence writes no indexes.
         row_group_info (RowGroupInfo | None): requested RowGroup instructions, as returned by a call against RowGroupInfo
         special_instructions (s3.S3Instructions | None): Special instructions for writing parquet files, useful when
             writing files to a non-local file system, like S3. By default, None.
@@ -563,7 +563,7 @@ def batch_write(
             ["Col1"] and for ["Col1", "Col2"]. By default, data indexes to write are determined by those present on the
             source table. This argument can be used to narrow the set of indexes to write, or to be explicit about the
             expected set of indexes present on all sources. Indexes that are specified but missing will be computed on
-            demand.
+            demand. An empty sequence writes no indexes.
         row_group_info (RowGroupInfo | None): requested RowGroup instructions, as returned by a call against RowGroupInfo
         special_instructions (s3.S3Instructions | None): Special instructions for writing parquet files, useful when
             writing files to a non-local file system, like S3. By default, None.
