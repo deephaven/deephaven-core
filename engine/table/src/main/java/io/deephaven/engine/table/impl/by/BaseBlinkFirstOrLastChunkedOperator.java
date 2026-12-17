@@ -10,13 +10,19 @@ import io.deephaven.chunk.attributes.Values;
 import io.deephaven.engine.table.*;
 import io.deephaven.engine.table.impl.MatchPair;
 import io.deephaven.engine.table.impl.snapshot.SnapshotUtils;
+import io.deephaven.engine.table.impl.sort.permute.PermuteKernel;
+import io.deephaven.engine.table.impl.sort.timsort.LongIntTimsortKernel;
+import io.deephaven.engine.table.impl.util.ChunkUtils;
 import io.deephaven.engine.table.impl.sources.*;
 import io.deephaven.chunk.*;
+import io.deephaven.engine.rowset.RowSequence;
+import io.deephaven.engine.rowset.RowSequenceFactory;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.rowset.RowSetBuilderSequential;
 import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.rowset.chunkattributes.RowKeys;
 import io.deephaven.util.QueryConstants;
+import io.deephaven.util.SafeCloseableList;
 import org.jetbrains.annotations.NotNull;
 
 import javax.annotation.OverridingMethodsMustInvokeSuper;
@@ -58,6 +64,10 @@ public abstract class BaseBlinkFirstOrLastChunkedOperator
      * These are the result columns, reinterpreted to primitives where applicable.
      */
     protected final WritableColumnSource<?>[] outputColumns;
+    /**
+     * Permute kernels, parallel to {@link #outputColumns}.
+     */
+    private final PermuteKernel[] permuteKernels;
     /**
      * Cached pointer to the most-recently allocated {@link #redirections}.
      */
@@ -103,6 +113,10 @@ public abstract class BaseBlinkFirstOrLastChunkedOperator
                     outputColumns[ci].getChunkType(), "outputColumns[ci].getChunkType()");
         }
         resultColumns = Collections.unmodifiableMap(resultColumnsMutable);
+        permuteKernels = new PermuteKernel[numResultColumns];
+        for (int ci = 0; ci < numResultColumns; ++ci) {
+            permuteKernels[ci] = PermuteKernel.makePermuteKernel(outputColumns[ci].getChunkType());
+        }
         cachedRedirections = new SoftReference<>(redirections = new LongArraySource());
     }
 
@@ -169,10 +183,20 @@ public abstract class BaseBlinkFirstOrLastChunkedOperator
     }
 
     /**
+     * One more than the greatest destination that had no value at the end of initialization and has not received one
+     * since.
+     *
+     * @return The end of the range that holds every empty destination, or zero if none remain
+     */
+    protected final int emptyDestinationsEnd() {
+        return emptyDestinations == null ? 0 : emptyDestinations.length();
+    }
+
+    /**
      * Take a destination that had no value at the end of initialization and has not received one since. The caller is
      * about to give it a value, so it is no longer empty afterward.
      *
-     * @param destination A destination that existed when the current step began
+     * @param destination A destination; only one that existed at the end of initialization can be empty
      * @return Whether {@code destination} was empty
      */
     protected final boolean takeEmptyDestination(final long destination) {
@@ -184,6 +208,77 @@ public abstract class BaseBlinkFirstOrLastChunkedOperator
             emptyDestinations = null;
         }
         return true;
+    }
+
+    /**
+     * <p>
+     * For each destination slot, map to a source row key and copy source values to destination slots for all result
+     * columns. The source row keys need not be in the same order as the destinations.
+     *
+     * <p>
+     * This implementation proceeds chunk-wise in the following manner:
+     * <ol>
+     * <li>Get a chunk of destination slots</li>
+     * <li>Fill a chunk of source indices</li>
+     * <li>Sort the chunk of source indices</li>
+     * <lI>For each input column: get a chunk of input values, permute it into a chunk of destination values, and then
+     * fill the output column</lI>
+     * </ol>
+     *
+     * @param sourceRedirections The source row key for each destination slot
+     * @param destinations The destination slots to copy as an {@link RowSequence}
+     */
+    protected final void copyPermutedToResult(
+            @NotNull final LongArraySource sourceRedirections,
+            @NotNull final RowSequence destinations) {
+        try (final SafeCloseableList toClose = new SafeCloseableList()) {
+            final RowSequence.Iterator destinationsIterator = toClose.add(destinations.getRowSequenceIterator());
+            final ChunkSource.FillContext redirectionsContext =
+                    toClose.add(sourceRedirections.makeFillContext(COPY_CHUNK_SIZE));
+            final WritableLongChunk<RowKeys> sourceIndices =
+                    toClose.add(WritableLongChunk.makeWritableChunk(COPY_CHUNK_SIZE));
+            final WritableIntChunk<ChunkPositions> sourceIndicesOrder =
+                    toClose.add(WritableIntChunk.makeWritableChunk(COPY_CHUNK_SIZE));
+            final LongIntTimsortKernel.LongIntSortKernelContext<RowKeys, ChunkPositions> sortKernelContext =
+                    toClose.add(LongIntTimsortKernel.createContext(COPY_CHUNK_SIZE));
+            final SharedContext inputSharedContext = toClose.add(SharedContext.makeSharedContext());
+            final ChunkSource.GetContext[] inputContexts =
+                    toClose.addArray(new ChunkSource.GetContext[numResultColumns]);
+            final ChunkSink.FillFromContext[] outputContexts =
+                    toClose.addArray(new ChunkSink.FillFromContext[numResultColumns]);
+            // noinspection unchecked
+            final WritableChunk<Values>[] outputChunks =
+                    toClose.addArray(new WritableChunk[numResultColumns]);
+
+            for (int ci = 0; ci < numResultColumns; ++ci) {
+                inputContexts[ci] = inputColumns[ci].makeGetContext(COPY_CHUNK_SIZE, inputSharedContext);
+                final WritableColumnSource<?> outputColumn = outputColumns[ci];
+                outputContexts[ci] = outputColumn.makeFillFromContext(COPY_CHUNK_SIZE);
+                outputChunks[ci] = outputColumn.getChunkType().makeWritableChunk(COPY_CHUNK_SIZE);
+                outputColumn.ensureCapacity(destinations.lastRowKey() + 1, false);
+            }
+
+            while (destinationsIterator.hasMore()) {
+                final RowSequence sliceDestinations =
+                        destinationsIterator.getNextRowSequenceWithLength(COPY_CHUNK_SIZE);
+                sourceRedirections.fillChunk(redirectionsContext, WritableLongChunk.upcast(sourceIndices),
+                        sliceDestinations);
+                sourceIndicesOrder.setSize(sourceIndices.size());
+                ChunkUtils.fillInOrder(sourceIndicesOrder);
+                LongIntTimsortKernel.sort(sortKernelContext, sourceIndicesOrder, sourceIndices);
+
+                try (final RowSequence sliceSources =
+                        RowSequenceFactory.wrapRowKeysChunkAsRowSequence(WritableLongChunk.downcast(sourceIndices))) {
+                    for (int ci = 0; ci < numResultColumns; ++ci) {
+                        final Chunk inputChunk =
+                                inputColumns[ci].getChunk(inputContexts[ci], sliceSources);
+                        permuteKernels[ci].permute(inputChunk, sourceIndicesOrder, outputChunks[ci]);
+                        outputColumns[ci].fillFromChunk(outputContexts[ci], outputChunks[ci], sliceDestinations);
+                    }
+                    inputSharedContext.reset();
+                }
+            }
+        }
     }
 
     // -----------------------------------------------------------------------------------------------------------------

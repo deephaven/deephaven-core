@@ -10,6 +10,8 @@ import io.deephaven.chunk.attributes.Values;
 import io.deephaven.engine.table.*;
 import io.deephaven.engine.rowset.RowSequence;
 import io.deephaven.engine.rowset.RowSet;
+import io.deephaven.engine.rowset.RowSetBuilderRandom;
+import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.rowset.RowSequenceFactory;
 import io.deephaven.engine.rowset.impl.ShiftedRowSequence;
 import io.deephaven.engine.table.impl.MatchPair;
@@ -18,8 +20,13 @@ import io.deephaven.engine.table.ChunkSink;
 import io.deephaven.chunk.*;
 import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeys;
 import io.deephaven.engine.rowset.chunkattributes.RowKeys;
+import io.deephaven.engine.table.impl.sources.LongArraySource;
+import io.deephaven.util.QueryConstants;
 import io.deephaven.util.SafeCloseableList;
 import org.jetbrains.annotations.NotNull;
+
+import java.lang.ref.SoftReference;
+import java.util.Arrays;
 
 /**
  * A firstBy aggregation operator for blink tables.
@@ -49,6 +56,30 @@ public class BlinkFirstChunkedOperator extends BaseBlinkFirstOrLastChunkedOperat
      */
     private long firstDestinationThisStep;
 
+    /**
+     * Whether initialization is complete. During initialization, destinations need not be created in order or receive
+     * rows when they are created, so {@link #redirections} is indexed by destination and holds
+     * {@link QueryConstants#NULL_LONG} for each destination that has no row yet.
+     */
+    private boolean initialized;
+
+    /**
+     * Cached pointer to the most-recently allocated {@link #emptyRedirections}.
+     */
+    private SoftReference<LongArraySource> cachedEmptyRedirections;
+
+    /**
+     * Map from a destination that was empty when the step began to its first source row key, indexed by destination.
+     * Only used during a step in which such a destination receives its first row.
+     */
+    private LongArraySource emptyRedirections;
+
+    /**
+     * The destinations that were empty when the step began and received their first row during it, or {@code null} if
+     * there are none.
+     */
+    private RowSetBuilderRandom filledEmptyDestinationsBuilder;
+
     BlinkFirstChunkedOperator(@NotNull final MatchPair[] resultPairs, @NotNull final Table blinkTable) {
         super(resultPairs, blinkTable);
     }
@@ -60,13 +91,16 @@ public class BlinkFirstChunkedOperator extends BaseBlinkFirstOrLastChunkedOperat
 
     @Override
     public final void startTrackingPrevValues() {
-        // We never change the value at any key in outputColumns since there are no removes; consequently there's no
-        // need to enable previous value tracking.
+        // Since there are no removes, the value at a key in outputColumns changes only when a destination that was
+        // empty at the end of initialization receives its first row.
+        if (hasEmptyDestinations()) {
+            Arrays.stream(outputColumns).forEach(ColumnSource::startTrackingPrevValues);
+        }
     }
 
     @Override
     public void ensureCapacity(final long tableSize) {
-        redirections.ensureCapacity(tableSize - firstDestinationThisStep, false);
+        redirections.ensureCapacity(tableSize - firstDestinationThisStep, !initialized);
     }
 
     @Override
@@ -77,6 +111,14 @@ public class BlinkFirstChunkedOperator extends BaseBlinkFirstOrLastChunkedOperat
             @NotNull final IntChunk<ChunkPositions> startPositions,
             final IntChunk<ChunkLengths> length, // Unused
             @NotNull final WritableBooleanChunk<Values> stateModified) {
+
+        if (!initialized) {
+            for (int ii = 0; ii < startPositions.size(); ++ii) {
+                final int startPosition = startPositions.get(ii);
+                assignInitialFirst(destinations.get(startPosition), inputRowKeys.get(startPosition));
+            }
+            return;
+        }
 
         final StreamFirstBucketedContext context = (StreamFirstBucketedContext) bucketedContext;
 
@@ -98,6 +140,10 @@ public class BlinkFirstChunkedOperator extends BaseBlinkFirstOrLastChunkedOperat
 
                 context.destinationsToInsert.set(index, destination);
                 context.rowKeyToInsert.set(index, Math.min(context.rowKeyToInsert.get(index), inputRowKey));
+            } else if (takeEmptyDestination(destination)) {
+                // Rows arrive in row key order, so the first run for a destination holds its first row.
+                assignEmptyFirst(destination, inputRowKeys.get(startPosition));
+                stateModified.set(ii, true);
             }
         }
         context.destinationsToInsert.setSize((int) (maxDestination - nextDestination + 1));
@@ -135,9 +181,16 @@ public class BlinkFirstChunkedOperator extends BaseBlinkFirstOrLastChunkedOperat
     }
 
     private boolean maybeAssignFirst(final long destination, final long sourceIndexKey) {
+        if (!initialized) {
+            return assignInitialFirst(destination, sourceIndexKey);
+        }
         if (destination < nextDestination) {
-            // Skip anything that's not new, it cannot change the first key
-            return false;
+            // Skip anything that already has a first key, it cannot change
+            if (!takeEmptyDestination(destination)) {
+                return false;
+            }
+            assignEmptyFirst(destination, sourceIndexKey);
+            return true;
         }
         if (destination == nextDestination) {
             redirections.set(nextDestination++ - firstDestinationThisStep, sourceIndexKey);
@@ -149,12 +202,44 @@ public class BlinkFirstChunkedOperator extends BaseBlinkFirstOrLastChunkedOperat
         return true;
     }
 
+    /**
+     * During initialization, record the first source row key for {@code destination} unless it already has one. Rows
+     * arrive in row key order, so the first row seen for a destination is its first row.
+     */
+    private boolean assignInitialFirst(final long destination, final long sourceIndexKey) {
+        if (redirections.getUnsafe(destination) != QueryConstants.NULL_LONG) {
+            return false;
+        }
+        redirections.set(destination, sourceIndexKey);
+        return true;
+    }
+
+    /**
+     * Record the first source row key for {@code destination}, which was empty when the step began.
+     */
+    private void assignEmptyFirst(final long destination, final long sourceIndexKey) {
+        if (emptyRedirections == null) {
+            if (cachedEmptyRedirections == null || (emptyRedirections = cachedEmptyRedirections.get()) == null) {
+                cachedEmptyRedirections = new SoftReference<>(emptyRedirections = new LongArraySource());
+            }
+            // Every destination that can be filled later in this step is below the end of the empty destinations.
+            emptyRedirections.ensureCapacity(Math.max(emptyDestinationsEnd(), destination + 1), false);
+        }
+        emptyRedirections.set(destination, sourceIndexKey);
+        if (filledEmptyDestinationsBuilder == null) {
+            filledEmptyDestinationsBuilder = RowSetFactory.builderRandom();
+        }
+        filledEmptyDestinationsBuilder.addKey(destination);
+    }
+
     @Override
     public void propagateInitialState(@NotNull final QueryTable resultTable, int startingDestinationsCount) {
-        copyStreamToResult(resultTable.getRowSet());
+        try (final RowSet filledDestinations = initializeEmptyDestinations(startingDestinationsCount, redirections)) {
+            copyPermutedToResult(redirections, filledDestinations);
+        }
         redirections = null;
-        Assert.eq(resultTable.size(), "resultTable.size()", nextDestination, "nextDestination");
-        firstDestinationThisStep = nextDestination;
+        initialized = true;
+        firstDestinationThisStep = nextDestination = startingDestinationsCount;
     }
 
     @Override
@@ -164,12 +249,23 @@ public class BlinkFirstChunkedOperator extends BaseBlinkFirstOrLastChunkedOperat
         // result set.
         Assert.assertion(downstream.removed().isEmpty() && downstream.shifted().empty(),
                 "downstream.removed.empty() && downstream.shifted.empty()");
-        copyStreamToResult(downstream.added());
-        redirections = null;
-        if (downstream.added().isNonempty()) {
-            Assert.eq(downstream.added().lastRowKey() + 1, "downstream.added.lastRowKey() + 1", nextDestination,
-                    "nextDestination");
+        if (nextDestination > firstDestinationThisStep) {
+            try (final RowSet createdDestinations =
+                    RowSetFactory.fromRange(firstDestinationThisStep, nextDestination - 1)) {
+                copyStreamToResult(createdDestinations);
+            }
             firstDestinationThisStep = nextDestination;
+        }
+        redirections = null;
+        if (filledEmptyDestinationsBuilder != null) {
+            try (final RowSet filledDestinations = filledEmptyDestinationsBuilder.build()) {
+                copyPermutedToResult(emptyRedirections, filledDestinations);
+            }
+            filledEmptyDestinationsBuilder = null;
+        }
+        emptyRedirections = null;
+        if (!hasEmptyDestinations()) {
+            cachedEmptyRedirections = null;
         }
     }
 

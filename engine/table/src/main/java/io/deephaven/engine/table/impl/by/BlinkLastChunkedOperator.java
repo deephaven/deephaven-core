@@ -76,7 +76,9 @@ public class BlinkLastChunkedOperator extends CopyingPermutedBlinkFirstOrLastChu
 
     @Override
     public void propagateInitialState(@NotNull final QueryTable resultTable, int startingDestinationsCount) {
-        copyStreamToResult(resultTable.getRowSet());
+        try (final RowSet filledDestinations = initializeEmptyDestinations(startingDestinationsCount, redirections)) {
+            copyStreamToResult(filledDestinations);
+        }
         redirections = null;
     }
 

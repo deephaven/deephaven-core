@@ -17,6 +17,7 @@ import io.deephaven.engine.table.impl.TableUpdateImpl;
 import io.deephaven.engine.testutil.ControlledUpdateGraph;
 import io.deephaven.engine.testutil.TstUtils;
 import io.deephaven.engine.testutil.junit4.EngineCleanup;
+import io.deephaven.engine.util.TableTools;
 import io.deephaven.qst.table.EmptyTable;
 import org.jetbrains.annotations.NotNull;
 import org.junit.Before;
@@ -74,26 +75,55 @@ public class BlinkFirstOrLastClearedRedirectionsTest {
                 AggSortedLast("OrderS", "SL=Value")));
     }
 
+    @Test
+    public void testInitialGroupsPreserveEmpty() {
+        final Table initialGroups = TableTools.newTable(TableTools.stringCol("Sym", "S3", "Missing", "S11"));
+        for (final List<Aggregation> aggregations : List.of(
+                List.<Aggregation>of(AggFirst("F=Value")),
+                List.<Aggregation>of(AggLast("L=Value")),
+                List.<Aggregation>of(AggSortedFirst("Order", "SF=Value")),
+                List.of(AggFirst("F=Value"), AggLast("L=Value"), AggSortedFirst("Order", "SF=Value"),
+                        AggSortedLast("OrderS", "SL=Value")))) {
+            for (final long initialSize : new long[] {0, 300}) {
+                doTest(aggregations, List.of(ColumnName.of("Sym")), true, initialGroups, initialSize);
+            }
+        }
+    }
+
+    @Test
+    public void testUnkeyedPreserveEmpty() {
+        for (final long initialSize : new long[] {0, 300}) {
+            doTest(List.of(AggFirst("F=Value"), AggLast("L=Value"), AggSortedFirst("Order", "SF=Value"),
+                    AggSortedLast("OrderS", "SL=Value")), List.of(), true, null, initialSize);
+        }
+    }
+
     private void testKeyedAndUnkeyed(@NotNull final List<? extends Aggregation> aggregations) {
-        doTest(aggregations, List.of(ColumnName.of("Sym")));
-        doTest(aggregations, List.of());
+        doTest(aggregations, List.of(ColumnName.of("Sym")), false, null, 0);
+        doTest(aggregations, List.of(), false, null, 0);
     }
 
     /**
      * Add rows to a blink table in increasing row key order, a step at a time, clearing the soft references of every
      * blink first/last operator before each step, and compare after every step.
+     *
+     * @param initialSize The number of rows the tables hold when the aggregations are created
      */
     private void doTest(
             @NotNull final List<? extends Aggregation> aggregations,
-            @NotNull final List<ColumnName> groupByColumns) {
-        final QueryTable normal = new QueryTable(RowSetFactory.empty().toTracking(), source.getColumnSourceMap());
+            @NotNull final List<ColumnName> groupByColumns,
+            final boolean preserveEmpty,
+            final Table initialGroups,
+            final long initialSize) {
+        final RowSet initialRows = initialSize == 0 ? RowSetFactory.empty() : RowSetFactory.flat(initialSize);
+        final QueryTable normal = new QueryTable(initialRows.copy().toTracking(), source.getColumnSourceMap());
         normal.setRefreshing(true);
 
-        final QueryTable blink = new QueryTable(RowSetFactory.empty().toTracking(), source.getColumnSourceMap());
+        final QueryTable blink = new QueryTable(initialRows.copy().toTracking(), source.getColumnSourceMap());
         blink.setRefreshing(true);
         blink.setAttribute(Table.BLINK_TABLE_ATTRIBUTE, true);
 
-        final Table expected = normal.aggBy(aggregations, groupByColumns);
+        final Table expected = normal.aggBy(aggregations, preserveEmpty, initialGroups, groupByColumns);
         final AggregationContextFactory factory = AggregationProcessor.forAggregation(aggregations);
         final List<AggregationContext> contexts = new ArrayList<>();
         final Table blinkResult = ChunkedOperatorAggregationHelper.aggregation(
@@ -103,13 +133,13 @@ public class BlinkFirstOrLastClearedRedirectionsTest {
                     contexts.add(context);
                     return context;
                 },
-                blink, false, null, groupByColumns);
+                blink, preserveEmpty, initialGroups, groupByColumns);
         TstUtils.assertTableEquals(expected, blinkResult);
 
         final Random random = new Random(0);
         final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
-        long nextKey = 0;
-        RowSet blinkLastInserted = RowSetFactory.empty();
+        long nextKey = initialSize;
+        RowSet blinkLastInserted = initialRows;
         while (nextKey < INPUT_SIZE) {
             final long stepSize = random.nextInt(4) == 0 ? 0 : 1 + random.nextInt(200);
             final long lastKey = Math.min(INPUT_SIZE, nextKey + stepSize) - 1;

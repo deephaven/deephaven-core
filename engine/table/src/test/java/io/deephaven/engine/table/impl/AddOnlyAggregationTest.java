@@ -293,6 +293,40 @@ public class AddOnlyAggregationTest {
                 true);
     }
 
+    /**
+     * Each first/last aggregation alone, and all of them together; alone, each operator is the aggregation's only
+     * possible state change recorder.
+     */
+    private static final List<List<Aggregation>> FIRST_AND_LAST_AGGREGATIONS = List.of(
+            List.of(AggFirst("FL=Long1", "FS=Sym")),
+            List.of(AggLast("LL=Long1", "LS=Sym")),
+            List.of(AggSortedFirst("Double1", "SFL=Long1", "SFS=Sym")),
+            List.of(AggSortedLast("UniqS", "SLL=Long1", "SLS=Sym")),
+            List.of(AggFirst("FL=Long1"), AggLast("LL=Long1"), AggSortedFirst("Int1", "SFL=Long1"),
+                    AggSortedLast("Double1", "SLL=Long1")));
+
+    @Test
+    public void testFirstAndLast() {
+        FIRST_AND_LAST_AGGREGATIONS.forEach(this::testKeyedAndUnkeyed);
+    }
+
+    @Test
+    public void testFirstAndLastPreserveEmpty() {
+        for (final List<Aggregation> aggregations : FIRST_AND_LAST_AGGREGATIONS) {
+            doOperatorTest(table -> table.aggBy(aggregations, true, null, List.of(ColumnName.of("Sym"))), true);
+            doOperatorTest(table -> table.aggBy(aggregations, true, null, List.of()), true);
+        }
+    }
+
+    @Test
+    public void testFirstAndLastInitialGroupsPreserveEmpty() {
+        final Table initialGroups = TableTools.newTable(TableTools.stringCol("Sym", "S3", "Missing", "S50"));
+        for (final List<Aggregation> aggregations : FIRST_AND_LAST_AGGREGATIONS) {
+            doOperatorTest(table -> table.aggBy(aggregations, true, initialGroups, List.of(ColumnName.of("Sym"))),
+                    true);
+        }
+    }
+
     @Test
     public void testIntegralSum() {
         testKeyedAndUnkeyed(List.of(
