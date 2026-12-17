@@ -26,6 +26,7 @@ import io.deephaven.time.TimeLiteralReplacedExpression;
 import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.chunk.*;
 import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeys;
+import io.deephaven.util.SafeCloseable;
 import io.deephaven.util.SafeCloseableList;
 import io.deephaven.util.datastructures.LongSizedDataStructure;
 import io.deephaven.util.text.Indenter;
@@ -72,6 +73,11 @@ public class ConditionFilter extends AbstractConditionFilter {
     private Filter filter = null;
     private boolean pythonFilter = false;
     private boolean filterValidForCopy = true;
+    /**
+     * Whether an operation has begun with this filter. A filter with column arrays binds them to the table of that
+     * operation alone.
+     */
+    private boolean operationBegun;
 
     private ConditionFilter(@NotNull String formula) {
         super(formula);
@@ -806,6 +812,19 @@ public class ConditionFilter extends AbstractConditionFilter {
     protected void setPythonFilter(Filter filter) {
         this.filter = filter;
         this.pythonFilter = true;
+    }
+
+    @Override
+    public synchronized SafeCloseable beginOperation(@NotNull final Table sourceTable) {
+        if (!usedColumnArrays.isEmpty()) {
+            // the column arrays are bound to the first table this filter evaluates
+            if (operationBegun) {
+                throw new IllegalStateException(
+                        "Inputs already initialized, use copy() instead of re-using a WhereFilter");
+            }
+            operationBegun = true;
+        }
+        return super.beginOperation(sourceTable);
     }
 
     @Override
