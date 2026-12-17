@@ -190,7 +190,7 @@ public class RunChartDownsample implements Function<Table, Table> {
             return true;
         });
 
-        return result.getValue();
+        return result.get();
     }
 
     private final static class DownsampleKey extends MemoizedOperationKey {
