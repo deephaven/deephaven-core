@@ -1,0 +1,227 @@
+---
+title: How live data gets into Deephaven
+---
+
+A live query starts with a live table: one that changes as new data arrives. Once you have one, everything you build on it stays current, with no polling and no reruns. This guide covers the step before that. How does data from a message broker, your own code, a person at a keyboard, or another server become a live table, and which route fits your data?
+
+Deephaven has several routes in, and they look quite different from each other. They all end the same way, though: with a table that takes part in Deephaven's [update cycles](./table-update-model.md). This guide helps you choose a route, explains what kind of table each one gives you, and shows how the data reaches your queries. For step-by-step instructions, follow the links to each route's own guide.
+
+## Choose a route
+
+Start with where your data is now:
+
+| Your situation                                                     | Route                                                 | Table you get                                                                                                                                                                  |
+| ------------------------------------------------------------------ | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| My data is in a Kafka topic.                                       | [Consume the topic](#kafka)                           | [Blink](./table-types.md#specialization-3-blink) by default, or [append-only](./table-types.md#specialization-1-append-only) or [ring](./table-types.md#specialization-4-ring) |
+| My own code, running on the server, receives or produces the data. | [Table publisher](#table-publisher)                   | [Blink](./table-types.md#specialization-3-blink)                                                                                                                               |
+| People need to type in or edit values.                             | [Input table](#input-tables)                          | [Append-only](./table-types.md#specialization-1-append-only), or keyed so that rows can change                                                                                 |
+| An application outside the server has the data.                    | [Input table, through a client](#input-tables)        | Append-only, keyed, or [blink](./table-types.md#specialization-3-blink)                                                                                                        |
+| Another Deephaven server already has the table.                    | [Subscribe to it](#another-deephaven-server)          | The same type as the remote table                                                                                                                                              |
+| I have historical data and want it to behave like a live feed.     | [Replay it](#replayed-data)                           | A live table that gains rows over time                                                                                                                                         |
+| My data is in a database, a REST API, an Iceberg table, or files.  | [Check it on a schedule](#sources-that-do-not-stream) | A live table that changes at each refresh                                                                                                                                      |
+
+## Two directions: Deephaven connects, or your code pushes
+
+The routes fall into two groups, depending on who starts the transfer.
+
+- **Deephaven connects to the source.** You say where the data is, and Deephaven fetches it or subscribes to it. Kafka, remote Deephaven tables, replayed data, and scheduled checks work this way. You don't push rows yourself, although for some scheduled checks you supply the function that fetches the data.
+- **Your code pushes rows in.** You create an empty live table and add rows whenever you have them. Table publishers and input tables work this way. You control what is added and when, so this group covers any source that has no built-in connection.
+
+If Deephaven can connect to your source directly, start there. Push rows yourself when it can't, or when your code has work to do on the data before it becomes a table.
+
+### Kafka
+
+[`consume`](../reference/data-import-export/Kafka/consume.md) subscribes to a Kafka topic and turns each record into a table row. Deephaven reads the topic on its own threads and adds new rows as records arrive. You describe how to decode the records' keys and values, such as JSON, Avro, or Protobuf.
+
+See [Connect to a Kafka stream](../how-to-guides/data-import-export/kafka-stream.md) for working examples, or [A Kafka introduction: basic terms](./kafka-basic-terms.md) if Kafka is new to you.
+
+### Another Deephaven server
+
+If another Deephaven server already has the table you need, you don't have to connect to the original source a second time. Subscribe to the table instead. Deephaven servers exchange live tables over [Barrage](./what-is-barrage.md), which sends the current rows first and then only the changes. The result is a local table that updates along with the remote one, and you can [filter](../how-to-guides/use-filters.md), [join](../how-to-guides/joins-exact-relational.md), or [aggregate](./aggregations.md) it like any other.
+
+There are two ways to subscribe:
+
+- [`resolve`](../reference/data-import-export/uri.md) takes a URI that names the remote table. It's the simplest option, but the remote server must allow [anonymous authentication](../how-to-guides/authentication/auth-anon.md). See [Use URIs to share tables](../how-to-guides/use-uris.md).
+- [`barrage_session`](../reference/data-import-export/barrage/barrage-session.md) connects with credentials, and its [`subscribe`](../reference/data-import-export/barrage/subscribe.md) method returns the live table. See [Capture Python client tables with Barrage](../how-to-guides/capture-tables.md).
+
+This route also lets you split up the work: one server ingests and cleans the data, and others subscribe to the result.
+
+### Replayed data
+
+[`TableReplayer`](../reference/table-operations/create/Replayer.md) takes a static table with a timestamp column and releases its rows in real time, spaced the way they originally arrived. Use it to develop and test a live query before the live source exists, or to run the same scenario again and again. See [Replay data from static tables](../how-to-guides/replay-data.md).
+
+### Table publisher
+
+A [`TablePublisher`](../reference/table-operations/create/TablePublisher.md) is the general-purpose way to push data from code that runs on the Deephaven server. Your code can read a WebSocket, a message queue, or a sensor, and it adds rows in batches as small tables.
+
+The following example stands in for a sensor feed. A background thread adds one reading per second for a minute:
+
+```python ticking-table test-set=1 order=null
+import random
+import threading
+import time
+
+from deephaven import dtypes as dht
+from deephaven import new_table
+from deephaven.column import double_col, string_col
+from deephaven.stream.table_publisher import table_publisher
+
+readings, publisher = table_publisher(
+    name="Sensor readings", col_defs={"Sensor": dht.string, "Temp": dht.double}
+)
+
+
+def read_sensors():
+    for _ in range(60):
+        sensor = random.choice(["A", "B", "C"])
+        temp = random.uniform(18.0, 24.0)
+        publisher.add(
+            new_table([string_col("Sensor", [sensor]), double_col("Temp", [temp])])
+        )
+        time.sleep(1)
+
+
+threading.Thread(target=read_sensors).start()
+```
+
+Everything after `readings` is ordinary Deephaven code. Queries don't know, or need to know, that a thread produced the rows.
+
+[`DynamicTableWriter`](../reference/table-operations/create/DynamicTableWriter.md) does a similar job one row at a time, and produces an [append-only table](./table-types.md#specialization-1-append-only). We recommend a table publisher for most uses. [Write data to an in-memory, real-time table](../how-to-guides/table-publisher.md) covers both.
+
+### Input tables
+
+An [input table](../reference/table-operations/create/input-table.md) holds data that people or programs enter by hand or in small amounts: limits, settings, notes, or lists of symbols to watch. People can edit it in the web UI like a spreadsheet, and code can add rows to it too. An input table is live, so when someone changes a limit, every query that uses it responds.
+
+Input tables are also the route for an application outside the server. A [Python client](/core/client-api/python/) can create one on the server and add rows to it over the network. For a continuous stream, have the client create a blink input table, which doesn't keep old rows. See [Send data to Deephaven from a Python client](../how-to-guides/client-input-tables.md).
+
+See [Create and use input tables](../how-to-guides/input-tables.md).
+
+## Sources that do not stream
+
+Databases, files, and web APIs don't announce their changes. Reading one gives you a static table: correct when you read it, and unchanged after that. To keep such a source current, something has to check it again.
+
+- **Iceberg** has this built in. Choose a refreshing [`IcebergUpdateMode`](../reference/iceberg/iceberg-update-mode.md), and Deephaven checks for new snapshots on a schedule or when you ask. See [Iceberg and Deephaven](../how-to-guides/data-import-export/iceberg.md).
+- **A directory of Parquet files** can do this too. Read it with `is_refreshing=True`, and Deephaven checks for new files and adds their rows. See [Read Parquet files into Deephaven tables](../how-to-guides/data-import-export/parquet-import.md).
+- **Anything else that a function can read**, such as a [SQL query](../how-to-guides/data-import-export/execute-sql-queries.md) or a REST API, can use a [function-generated table](../how-to-guides/function-generated-tables.md). You write a function that returns a table, and Deephaven runs it again at the interval you set.
+
+In this example, the function returns random prices in place of a real request. Deephaven calls it every five seconds:
+
+```python ticking-table order=null
+from deephaven import empty_table, function_generated_table
+
+
+def fetch_prices():
+    # Replace this with a database query or a web request
+    return empty_table(3).update(
+        ["Symbol = `SYM` + i", "Price = randomDouble(100.0, 200.0)"]
+    )
+
+
+prices = function_generated_table(
+    table_generator=fetch_prices, refresh_interval_ms=5000
+)
+```
+
+Each refresh replaces the whole table, even if only one row is different. The function also runs as part of an update cycle, so a slow function delays every other live table. This route suits small results that are quick to fetch. If the function is slow, run the request on your own thread and push the results with a [table publisher](#table-publisher) instead.
+
+## What kind of table you get
+
+The route you choose affects how much history the table keeps, and so how much memory it uses. Three [table types](./table-types.md) matter most here:
+
+- A [blink table](./table-types.md#specialization-3-blink) holds only the rows that arrived in the latest update cycle. Memory use stays small however long the stream runs.
+- A [ring table](./table-types.md#specialization-4-ring) holds the latest `N` rows. Memory use levels off once the table is full.
+- An [append-only table](./table-types.md#specialization-1-append-only) holds every row. Memory use grows for as long as data arrives.
+
+Some routes give you a table of another kind. A keyed input table holds one row per key, and a function-generated table holds only its latest result. A replayed table keeps every row it has released.
+
+Kafka tables are blink tables by default, and a table publisher always creates one. It may seem odd for a table to forget its rows, but a stream has no end, and most queries don't need every row. They need a result: the latest price, the total so far, the count per customer. [Aggregations on a blink table](./table-types.md#specialized-semantics-for-blink-tables) include every row that has arrived since the aggregation was created, even though the table itself has let those rows go.
+
+So the usual pattern is to ingest into a blink table, and then keep only what you need downstream. This example builds on the `readings` table from the [table publisher example](#table-publisher):
+
+```python ticking-table test-set=1 order=null
+from deephaven import agg, ring_table
+from deephaven.stream import blink_to_append_only
+
+# One row per sensor, with its most recent reading
+latest = readings.last_by("Sensor")
+
+# One row per sensor, with statistics over every reading since this line ran
+stats = readings.agg_by([agg.avg("AvgTemp = Temp"), agg.count_("Readings")], "Sensor")
+
+# The 20 most recent readings
+recent = ring_table(readings, 20)
+
+# Every reading from now on
+history = blink_to_append_only(readings)
+```
+
+This code uses four operations:
+
+- [`last_by`](../reference/table-operations/group-and-aggregate/lastBy.md) creates `latest`, which has one row per sensor.
+- [`agg_by`](../reference/table-operations/group-and-aggregate/aggBy.md) creates `stats`, which also has one row per sensor. Neither table grows as more readings arrive from the same sensors.
+- [`ring_table`](../reference/table-operations/create/ringTable.md) creates `recent`, which is enough for a chart or a quick look.
+- [`blink_to_append_only`](../reference/table-operations/create/blink-to-append-only.md) creates `history`. Use it only when you need the rows themselves and know that they fit in memory.
+
+With Kafka, you can also set the type directly through the `table_type` argument of [`consume`](../reference/data-import-export/Kafka/consume.md). Ask for an append-only or ring table there when you only need that one form of the data. Start from a blink table when several queries need different things from the same topic.
+
+## How new rows reach your queries
+
+Data arrives at any moment, but Deephaven doesn't process each row the instant it arrives. It works in [update cycles](./table-update-model.md), which run about once per second by default:
+
+1. **Between cycles, new data waits.** A Kafka consumer, a table publisher, or an input table holds the rows it has received.
+2. **A cycle starts, and the waiting rows enter their tables.** Everything that arrived since the last cycle goes in together.
+3. **The changes flow downstream.** Each table that depends on the new rows processes the changes, in dependency order. See [Deephaven's live directed acyclic graph (DAG)](./dag.md).
+
+All routes share the same cycle, so a Kafka topic, an input table, and a remote table can feed one query. When you [join](../how-to-guides/joins-exact-relational.md) them, the result is consistent: every table in the query reflects the same cycle.
+
+Two effects of this design can surprise you:
+
+- **A new table can start empty.** A script that creates a Kafka table and reads it on the next line usually finds no rows, because no cycle has run yet. Build your query on the table and let the engine fill it in. If you must wait for data, see [Initialization and updates](../how-to-guides/initialization-and-updates.md).
+- **Rows arrive in batches.** If 500 records arrive between two cycles, they appear together. To change how often cycles run, see [Periodic Update Graph](./periodic-update-graph-configuration.md).
+
+## Start with one route and change it later
+
+Because every route ends in a table, you can change the route without rewriting your query. For example, you can develop against replayed data, and then switch the source to Kafka.
+
+Check the table type when you switch. A replayed table keeps every row it has released, but a blink table holds only the latest cycle's rows. A [filter](../how-to-guides/use-filters.md) on a blink table therefore shows only matches from the latest cycle, while an [aggregation](./aggregations.md) covers every row since you created it. If your query needs the earlier rows, consume the topic into an append-only table instead.
+
+Some operations also depend on the table type: [a few aren't supported on blink tables](./table-types.md#unsupported-operations), and [row numbers work only on some table types](./table-types.md#table-type-summary).
+
+## Related documentation
+
+- [A Kafka introduction: basic terms](./kafka-basic-terms.md)
+- [Aggregations in Deephaven](./aggregations.md)
+- [Deephaven's live directed acyclic graph (DAG)](./dag.md)
+- [Deephaven's table types](./table-types.md)
+- [Incremental update model](./table-update-model.md)
+- [Periodic Update Graph](./periodic-update-graph-configuration.md)
+- [What is Barrage?](./what-is-barrage.md)
+- [Capture Python client tables with Barrage](../how-to-guides/capture-tables.md)
+- [Connect to a Kafka stream](../how-to-guides/data-import-export/kafka-stream.md)
+- [Create and use input tables](../how-to-guides/input-tables.md)
+- [Enable anonymous authentication](../how-to-guides/authentication/auth-anon.md)
+- [Exact and relational joins](../how-to-guides/joins-exact-relational.md)
+- [Execute SQL queries in Deephaven](../how-to-guides/data-import-export/execute-sql-queries.md)
+- [Filter table data](../how-to-guides/use-filters.md)
+- [Generate tables with Python functions](../how-to-guides/function-generated-tables.md)
+- [Iceberg and Deephaven](../how-to-guides/data-import-export/iceberg.md)
+- [Initialization and updates](../how-to-guides/initialization-and-updates.md)
+- [Read Parquet files into Deephaven tables](../how-to-guides/data-import-export/parquet-import.md)
+- [Replay data from static tables](../how-to-guides/replay-data.md)
+- [Send data to Deephaven from a Python client](../how-to-guides/client-input-tables.md)
+- [Use URIs to share tables](../how-to-guides/use-uris.md)
+- [Write data to an in-memory, real-time table](../how-to-guides/table-publisher.md)
+- [`agg_by`](../reference/table-operations/group-and-aggregate/aggBy.md)
+- [`barrage_session`](../reference/data-import-export/barrage/barrage-session.md)
+- [`blink_to_append_only`](../reference/table-operations/create/blink-to-append-only.md)
+- [`consume`](../reference/data-import-export/Kafka/consume.md)
+- [`DynamicTableWriter`](../reference/table-operations/create/DynamicTableWriter.md)
+- [`IcebergUpdateMode`](../reference/iceberg/iceberg-update-mode.md)
+- [`input_table`](../reference/table-operations/create/input-table.md)
+- [`last_by`](../reference/table-operations/group-and-aggregate/lastBy.md)
+- [`ring_table`](../reference/table-operations/create/ringTable.md)
+- [`subscribe`](../reference/data-import-export/barrage/subscribe.md)
+- [`TablePublisher`](../reference/table-operations/create/TablePublisher.md)
+- [`TableReplayer`](../reference/table-operations/create/Replayer.md)
+- [URI](../reference/data-import-export/uri.md)
+- [Python client (`pydeephaven`)](/core/client-api/python/)
