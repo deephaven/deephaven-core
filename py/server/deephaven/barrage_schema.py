@@ -372,9 +372,9 @@ def build_schema(
       starts as its TableDefinition does; with ``auto_detect_encoding=True``, each column also starts with the encoding
       the server's auto-detection picks for the table now; the detection reads the table's data once, and the result
       is fixed in the built schema.
-    * a TableDefinition: one column per table column, each with the wire type a default export uses for the column's
-      type, and no encoding. Pass ``table.definition`` to start over from a table's columns and ignore the table's
-      ``BARRAGE_SCHEMA_ATTRIBUTE``.
+    * a TableDefinition: one column per column definition, each with the wire type a default export uses for the
+      column's type, and no encoding. Pass ``table.definition`` to start over from a table's column definitions and
+      ignore the table's ``BARRAGE_SCHEMA_ATTRIBUTE``.
     * a BarrageSchema or a pyarrow Schema: the schema's columns, wire types, and encodings. A run-end or dictionary
       encoded field becomes a column with the values type and that encoding, so the built schema sends the column
       encoded the same way.

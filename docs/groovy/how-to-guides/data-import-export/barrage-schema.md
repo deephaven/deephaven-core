@@ -60,7 +60,7 @@ The table, not the schema, supplies the display metadata Deephaven sends with ea
 
 - `BarrageSchemaBuilder.from(table)` starts from what the table exports now. For a table without a schema attribute, that is one column per table column with the default wire type and no encoding. For a table that already has a schema attribute, such as a table uploaded over [Arrow Flight](./arrow-flight.md), the builder starts from the attribute, so a change keeps the rest of the attribute.
 - `BarrageSchemaBuilder.from(table, true)` also starts each column with the encoding [auto-detection](#encoding-auto-detection) picks for the table. The detection reads the table's data once, when the builder is created, and the result is fixed in the schema. A table that already has a schema attribute starts from the attribute and skips the detection; to detect again, start from `table.withoutAttributes(List.of(Table.BARRAGE_SCHEMA_ATTRIBUTE))`.
-- `BarrageSchemaBuilder.from(table.getDefinition())` starts over from the table's columns, and ignores a schema attribute the table already has.
+- `BarrageSchemaBuilder.from(table.getDefinition())` starts over from the table's column definitions: one column per column definition, with the default wire type and no encoding. A schema attribute the table already has is ignored.
 - `BarrageSchemaBuilder.from(schema)` starts from an existing schema, and `BarrageSchemaBuilder.empty()` starts with no columns, for a schema built column by column.
 
 A starting point only seeds the columns, so a schema built from one table can be attached to another table with the same columns.

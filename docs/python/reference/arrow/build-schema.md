@@ -25,7 +25,7 @@ build_schema(
 The starting columns:
 
 - A `Table`: what the table exports now. A table with a `BARRAGE_SCHEMA_ATTRIBUTE` starts from that schema. A table without one starts with one column per table column, each with the wire type Deephaven sends by default and no encoding.
-- A `TableDefinition`: one column per table column, with the default wire types and no encoding. Pass `table.definition` to ignore a schema the table already has.
+- A `TableDefinition`: one column per column definition, with the default wire types and no encoding. Pass `table.definition` to ignore a schema the table already has.
 - A `BarrageSchema` or a pyarrow `Schema`: the schema's columns, wire types, and encodings.
 - `None`: no columns, so `column_types` lists every column. This is the default.
 
@@ -62,7 +62,7 @@ A `BarrageSchema`, ready for `table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: s
 - `check_compatibility(table)` checks the schema against a table, or a `TableDefinition`, and raises a `DHError` that lists every problem.
 - `column_encoding(name)` returns a column's `ColumnEncoding`, or `None`.
 - `wire_field(name)` returns a column's unencoded field, as a `pyarrow.Field`.
-- `to_pyarrow()` returns the schema as a pyarrow `Schema`, for inspection.
+- `to_pyarrow` returns the schema as a pyarrow `Schema`, for inspection.
 - `BarrageSchema.from_pyarrow(schema)` reads a pyarrow `Schema`.
 
 `table.attributes()[BARRAGE_SCHEMA_ATTRIBUTE]` returns a table's schema attribute as a `BarrageSchema`, and `export_schema(table)` returns the schema an export of the table sends, including the encodings auto-detection picks for a table without a schema attribute.

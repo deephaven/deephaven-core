@@ -60,9 +60,9 @@ import java.util.stream.Collectors;
  * <li>{@link #from(Table)}: the table's {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} when the table has one, imported as
  * {@link #from(Schema)} imports a schema, so a change to an annotated table keeps the rest of the attribute; otherwise
  * one column per table column, as {@link #from(TableDefinition)}.</li>
- * <li>{@link #from(TableDefinition)}: one column per table column, each with the wire type a default export uses for
- * the column's Java type, and no encoding. Pass {@code table.getDefinition()} to start over from the table's columns
- * and ignore an attribute the table already has.</li>
+ * <li>{@link #from(TableDefinition)}: one column per column definition, each with the wire type a default export uses
+ * for the column's Java type, and no encoding. Pass {@code table.getDefinition()} to start over from the table's column
+ * definitions and ignore an attribute the table already has.</li>
  * <li>{@link #from(Table, boolean)} with {@code true}: as {@link #from(Table)}, plus, for a table without an attribute,
  * the encodings the server's auto-detection picks for the table when the builder is created.</li>
  * <li>{@link #from(Schema)}: the columns, wire types, and encodings of an existing schema, such as the attribute of an
@@ -131,7 +131,7 @@ public final class BarrageSchemaBuilder {
      * {@link Table#BARRAGE_SCHEMA_ATTRIBUTE}, imported as {@link #from(Schema)} imports a schema, when the table has
      * one; otherwise {@code table}'s columns, each with the wire type a default export uses for the column's Java type,
      * and no encoding, as {@link #from(TableDefinition) from(table.getDefinition())} gives. To start over from the
-     * table's columns and ignore the attribute, call {@code from(table.getDefinition())}.
+     * table's column definitions and ignore the attribute, call {@code from(table.getDefinition())}.
      *
      * @param table the table
      * @return the builder
@@ -146,7 +146,7 @@ public final class BarrageSchemaBuilder {
      * Starts from what {@code table} exports. A table with a {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} starts from the
      * attribute, imported as {@link #from(Schema)} imports a schema, and {@code autoDetectEncoding} is ignored: the
      * export follows an attached attribute exactly, with auto-detection off, so the attribute's encodings are the ones
-     * the table exports. To start over from the table's columns instead, call {@link #from(TableDefinition)
+     * the table exports. To start over from the table's column definitions instead, call {@link #from(TableDefinition)
      * from(table.getDefinition())}, or, to also redo the detection,
      * {@code from(table.withoutAttributes(List.of(Table.BARRAGE_SCHEMA_ATTRIBUTE)), true)}.
      * <p>

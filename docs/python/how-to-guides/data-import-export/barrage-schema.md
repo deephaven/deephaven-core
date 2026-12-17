@@ -61,7 +61,7 @@ The first argument of `build_schema` decides the starting columns:
 
 - `build_schema(table)` starts from what the table exports now. For a table without a schema attribute, that is one column per table column with the default wire type and no encoding. For a table that already has a schema attribute, such as a table uploaded over [Arrow Flight](./arrow-flight.md), the schema starts from the attribute, so a change keeps the rest of the attribute.
 - `build_schema(table, auto_detect_encoding=True)` also starts each column with the encoding [auto-detection](#encoding-auto-detection) picks for the table. The detection reads the table's data once, when `build_schema` runs, and the result is fixed in the schema. A table that already has a schema attribute starts from the attribute and skips the detection; to detect again, start from `table.without_attributes(BARRAGE_SCHEMA_ATTRIBUTE)`.
-- `build_schema(table.definition)` starts over from the table's columns, and ignores a schema attribute the table already has.
+- `build_schema(table.definition)` starts over from the table's column definitions: one column per column definition, with the default wire type and no encoding. A schema attribute the table already has is ignored.
 - `build_schema(schema)` starts from an existing `BarrageSchema` or pyarrow schema, and `build_schema(column_types={...})` starts with no columns, for a schema that lists every column.
 
 A starting point only seeds the columns, so a schema built from one table can be attached to another table with the same columns.
