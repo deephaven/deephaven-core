@@ -136,7 +136,8 @@ public class CharBlinkSortedFirstOrLastChunkedOperator extends CopyingPermutedBl
 
     @Override
     public void propagateInitialState(@NotNull final QueryTable resultTable, int startingDestinationsCount) {
-        try (final RowSet filledDestinations = initializeEmptyDestinations(startingDestinationsCount, redirections)) {
+        try (final RowSet filledDestinations = initializeEmptyDestinations(
+                resultTable.getRowSet(), startingDestinationsCount, redirections)) {
             copyStreamToResult(filledDestinations);
         }
         redirections = null;

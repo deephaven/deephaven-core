@@ -95,6 +95,11 @@ public abstract class BaseBlinkFirstOrLastChunkedOperator
      * The number of destinations in {@link #emptyDestinations}.
      */
     private int emptyDestinationsCount;
+    /**
+     * Whether the destinations that were empty at the end of initialization are in the result row set, as they are when
+     * the aggregation preserves empty groups. Otherwise they are added to the result when they receive their first row.
+     */
+    private boolean emptyDestinationsInResult;
 
     protected BaseBlinkFirstOrLastChunkedOperator(
             @NotNull final MatchPair[] resultPairs,
@@ -154,15 +159,17 @@ public abstract class BaseBlinkFirstOrLastChunkedOperator
     }
 
     /**
-     * Record which destinations have no value at the end of initialization, and give the output columns null values for
-     * them.
+     * Record which destinations have no value at the end of initialization. If they are in the result row set, give the
+     * output columns null values for them.
      *
+     * @param resultRowSet The row set of the result table
      * @param destinationsCount The number of destinations created during initialization
      * @param initialRedirections The source row key for each destination, or {@link QueryConstants#NULL_LONG} if the
      *        destination received no rows
      * @return The destinations that received rows during initialization
      */
     protected final RowSet initializeEmptyDestinations(
+            @NotNull final RowSet resultRowSet,
             final int destinationsCount,
             @NotNull final LongArraySource initialRedirections) {
         final RowSetBuilderSequential filledBuilder = RowSetFactory.builderSequential();
@@ -177,7 +184,10 @@ public abstract class BaseBlinkFirstOrLastChunkedOperator
                 filledBuilder.appendKey(destination);
             }
         }
-        if (emptyDestinations != null) {
+        // The result holds either every empty destination or none of them, so one of them decides for all
+        emptyDestinationsInResult =
+                emptyDestinations != null && resultRowSet.find(emptyDestinations.nextSetBit(0)) >= 0;
+        if (emptyDestinationsInResult) {
             for (final WritableColumnSource<?> outputColumn : outputColumns) {
                 outputColumn.ensureCapacity(destinationsCount, true);
             }
@@ -192,6 +202,16 @@ public abstract class BaseBlinkFirstOrLastChunkedOperator
      */
     protected final boolean hasEmptyDestinations() {
         return emptyDestinations != null;
+    }
+
+    /**
+     * Whether the destinations that were empty at the end of initialization are in the result row set, so that giving
+     * one a value modifies a row of the result rather than adding one.
+     *
+     * @return Whether the empty destinations are in the result row set
+     */
+    protected final boolean emptyDestinationsInResult() {
+        return emptyDestinationsInResult;
     }
 
     /**

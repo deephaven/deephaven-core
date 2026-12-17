@@ -93,8 +93,9 @@ public class BlinkFirstChunkedOperator extends BaseBlinkFirstOrLastChunkedOperat
     @Override
     public final void startTrackingPrevValues() {
         // Since there are no removes, the value at a key in outputColumns changes only when a destination that was
-        // empty at the end of initialization receives its first row.
-        if (hasEmptyDestinations()) {
+        // empty at the end of initialization receives its first row. That modifies a row of the result only if the
+        // empty destinations are in it; otherwise the destination is added.
+        if (emptyDestinationsInResult()) {
             Arrays.stream(outputColumns).forEach(ColumnSource::startTrackingPrevValues);
         }
     }
@@ -244,7 +245,8 @@ public class BlinkFirstChunkedOperator extends BaseBlinkFirstOrLastChunkedOperat
 
     @Override
     public void propagateInitialState(@NotNull final QueryTable resultTable, int startingDestinationsCount) {
-        try (final RowSet filledDestinations = initializeEmptyDestinations(startingDestinationsCount, redirections)) {
+        try (final RowSet filledDestinations = initializeEmptyDestinations(
+                resultTable.getRowSet(), startingDestinationsCount, redirections)) {
             copyPermutedToResult(redirections, filledDestinations);
         }
         redirections = null;
