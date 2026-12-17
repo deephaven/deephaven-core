@@ -763,7 +763,7 @@ public final class BarrageSchemaBuilder {
             case RunEndEncoded:
                 // A column's own encoding is applied at build(), so a run-end field here sits below the top level,
                 // such as a list element; the writer writes the values child as the same Java type.
-                final String runEndProblem = BarrageUtil.runEndChildrenProblem(field);
+                final String runEndProblem = BarrageUtil.runEndFieldProblem(field);
                 if (runEndProblem != null) {
                     throw notWritable(column, type, field, runEndProblem);
                 }

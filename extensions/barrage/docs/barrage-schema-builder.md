@@ -192,6 +192,11 @@ and decodes each field separately, so a repeated or malformed field is one probl
   dictionary index, and no dictionary on an array, `Vector`, or `Map` column, the columns auto-detection never
   dictionary encodes. `build()` already rejects the first two for a built schema; the check repeats them for a schema
   made elsewhere.
+- A run-end field follows the Arrow layout Deephaven reads: a signed 16, 32, or 64 bit `run_ends` child that is not
+  dictionary encoded, and a dictionary, if any, on the `values` child rather than on the run-end field. A dictionary on
+  the run-end field itself would make the column plain indices into a dictionary of run-end encoded values, which
+  saves nothing, and Deephaven reads only the `values` child's dictionary, so the export would drop the dictionary
+  without a word. `from(Schema)` and the read functions reject the same fields.
 
 A new name on a builder seeded from a table is accepted by `putColumn` and `build()`, and reported by
 `schemaCheckCompatibility`, since the builder keeps no table to reject the name against.

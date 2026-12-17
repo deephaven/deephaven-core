@@ -570,7 +570,7 @@ public class BarrageUtil {
      * @param column the column name
      * @return the encoding, or empty when the column is sent unencoded
      * @throws IllegalArgumentException if {@code schema} has no field named {@code column}, or the field is run-end
-     *         encoded without a {@code run_ends} child of a signed 16, 32, or 64 bit integer and a {@code values} child
+     *         encoded but breaks {@link #runEndFieldProblem(Field) the run-end rule}
      */
     public static Optional<ColumnEncoding> schemaColumnEncoding(
             @NotNull final Schema schema,
@@ -588,7 +588,7 @@ public class BarrageUtil {
      * @param column the column name
      * @return the unencoded field
      * @throws IllegalArgumentException if {@code schema} has no field named {@code column}, or the field is run-end
-     *         encoded without a {@code run_ends} child of a signed 16, 32, or 64 bit integer and a {@code values} child
+     *         encoded but breaks {@link #runEndFieldProblem(Field) the run-end rule}
      */
     public static Field schemaWireField(@NotNull final Schema schema, @NotNull final String column) {
         return decodeField(schemaField(schema, column)).logical;
@@ -790,7 +790,7 @@ public class BarrageUtil {
         ColumnEncoding encoding = null;
         final Field dictBearingField;
         if (field.getType().getTypeID() == ArrowType.ArrowTypeID.RunEndEncoded) {
-            final String problem = runEndChildrenProblem(field);
+            final String problem = runEndFieldProblem(field);
             if (problem != null) {
                 throw new IllegalArgumentException("Run-end encoded field " + field.getName() + ": " + problem);
             }
@@ -816,16 +816,25 @@ public class BarrageUtil {
     }
 
     /**
-     * Checks the children of a run-end encoded field against the Arrow format: exactly a {@code run_ends} and a
-     * {@code values} child, with {@code run_ends} a signed 16, 32, or 64 bit integer that is not dictionary encoded.
-     * The writer and the reader size the run ends from the {@code run_ends} type, and the writer sends plain run ends,
-     * so a field that breaks the rule fails only when data is sent.
+     * Checks a run-end encoded field against the Arrow format and what Deephaven sends: exactly a {@code run_ends} and
+     * a {@code values} child, with {@code run_ends} a signed 16, 32, or 64 bit integer that is not dictionary encoded,
+     * and no dictionary on the run-end field itself. The writer and the reader size the run ends from the
+     * {@code run_ends} type, and the writer sends plain run ends, so a field that breaks the rule fails only when data
+     * is sent. A dictionary on the run-end field itself would make the column plain indices into a dictionary of
+     * run-end encoded values, which saves nothing; Deephaven reads a run-end column's dictionary from the
+     * {@code values} child only, so the export would otherwise drop the dictionary without a word.
      *
      * @param field a run-end encoded field
-     * @return what breaks the rule, or {@code null} when the children follow the rule
+     * @return what breaks the rule, or {@code null} when the field follows the rule
      */
     @Nullable
-    static String runEndChildrenProblem(@NotNull final Field field) {
+    static String runEndFieldProblem(@NotNull final Field field) {
+        if (field.getDictionary() != null) {
+            return "the dictionary belongs on the values child, not on the run-end field, so that runs collapse before"
+                    + " the dictionary indexes each run's value (RunEndEncoded<Dictionary<values>>); for a run-end and"
+                    + " dictionary encoded column, give the values type and a ColumnEncoding with both a run-end width"
+                    + " and a dictionary width";
+        }
         final List<Field> children = field.getChildren();
         if (children.size() != 2) {
             return "a run-end field needs exactly a run_ends and a values child, not " + children.size() + " children";
@@ -869,8 +878,8 @@ public class BarrageUtil {
      *
      * @param field a top-level schema field
      * @return the unencoded field and the encoding
-     * @throws IllegalArgumentException if {@code field} is run-end encoded but breaks
-     *         {@link #runEndChildrenProblem(Field) the rule for the children}
+     * @throws IllegalArgumentException if {@code field} is run-end encoded but breaks {@link #runEndFieldProblem(Field)
+     *         the run-end rule}
      */
     static DecodedField decodeField(@NotNull final Field field) {
         final ColumnEncoding encoding = encodingOf(field);

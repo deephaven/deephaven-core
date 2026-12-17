@@ -1043,6 +1043,49 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
         }
     }
 
+    /**
+     * A dictionary on the run-end field itself, rather than on the {@code values} child, would make the column plain
+     * indices into a dictionary of run-end encoded values. Deephaven reads a run-end column's dictionary from the
+     * {@code values} child only, so the export used to drop such a dictionary without a word; every path now rejects
+     * the field and says where the dictionary belongs.
+     */
+    @Test
+    public void testDictionaryOnTheRunEndFieldIsRejected() {
+        final DictionaryEncoding dictionary = new DictionaryEncoding(0, false, new ArrowType.Int(32, true));
+        final Field runEnds = new Field("run_ends", FieldType.notNullable(new ArrowType.Int(32, true)), null);
+        final Field values = new Field("values", FieldType.nullable(ArrowType.Utf8.INSTANCE), null);
+        final Field dictionaryValues =
+                new Field("values", new FieldType(true, ArrowType.Utf8.INSTANCE, dictionary), null);
+        final Table table = newTable(stringCol("S", "x", "x", "y"));
+        for (final Field valuesChild : List.of(values, dictionaryValues)) {
+            final Field field = new Field("S", new FieldType(false, ArrowType.RunEndEncoded.INSTANCE, dictionary),
+                    List.of(runEnds, valuesChild));
+            final Schema schema = new Schema(List.of(field));
+            assertThatThrownBy(() -> BarrageUtil.schemaCheckCompatibility(schema, table))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("the dictionary belongs on the values child, not on the run-end field");
+            assertThatThrownBy(() -> BarrageSchemaBuilder.from(schema))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("the dictionary belongs on the values child");
+            assertThatThrownBy(() -> BarrageUtil.schemaColumnEncoding(schema, "S"))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("the dictionary belongs on the values child");
+            // the export fails instead of sending the column without the dictionary
+            assertThatThrownBy(() -> BarrageUtil.schemaFromTable(
+                    table.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, schema))))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("the dictionary belongs on the values child");
+        }
+
+        // the dictionary on the values child is the run-end and dictionary encoding Deephaven sends
+        final Schema valid = new Schema(List.of(new Field("S", FieldType.notNullable(ArrowType.RunEndEncoded.INSTANCE),
+                List.of(runEnds, dictionaryValues))));
+        BarrageUtil.schemaCheckCompatibility(valid, table);
+        assertThat(BarrageUtil.schemaColumnEncoding(BarrageUtil.schemaFromTable(
+                table.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, valid))), "S"))
+                .contains(ColumnEncoding.of(RunEndWidth.INT32, DictWidth.INT32));
+    }
+
     private static Field topLevelRunEnd(final String name, final ArrowType runEndsType) {
         return new Field(name, FieldType.nullable(ArrowType.RunEndEncoded.INSTANCE), List.of(
                 new Field("run_ends", FieldType.notNullable(runEndsType), null),
