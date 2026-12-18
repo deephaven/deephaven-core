@@ -33,7 +33,7 @@ The names of columns in the source table to be included in the result. The defau
 
 ## Returns
 
-A `numpy.ndarray` from the given Java array and the Table column definition.
+A `numpy.ndarray` with one column per selected table column. Nulls in primitive numeric (`byte`, `short`, `int`, `long`, `float`, and `double`), `char`, and Boolean columns keep their [Deephaven null](../query-language/types/nulls.md) values; to convert them to `numpy.nan`, use [`dh_null_to_nan`](./dh-null-to-nan.md). A null `String` becomes the text `"None"`, a null `Instant` becomes `NaT`, and a null in an object column, such as a `BigDecimal` column, becomes `None`.
 
 `to_numpy` raises an error when a `Boolean` or `String` column holds a [null](../query-language/types/nulls.md), because NumPy `bool` and `str` arrays have no null value. Filter out the nulls with [`where`](../table-operations/filter/where.md) first, or use [`to_pandas`](../pandas/to-pandas.md) to keep them.
 
@@ -54,4 +54,5 @@ print(np_result)
 
 ## Related documentation
 
+- [`dh_null_to_nan`](./dh-null-to-nan.md)
 - [Pydoc](https://docs.deephaven.io/core/pydoc/code/deephaven.numpy.html#deephaven.numpy.to_numpy)

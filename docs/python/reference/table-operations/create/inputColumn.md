@@ -34,7 +34,7 @@ The column component type for array and vector columns. The default is `None`, w
 The column type, a [`deephaven.column.ColumnType`](/core/pydoc/code/deephaven.column.html#deephaven.column.ColumnType): `ColumnType.NORMAL` or `ColumnType.PARTITIONING`. The default is `ColumnType.NORMAL`. [`new_table`](./newTable.md) creates every column as a normal column, so this value does not change the table it returns.
 </Param>
 <Param name="input_data" type="Any | None" optional>
-The column values, such as a list, tuple, NumPy ndarray, or pandas Series. The default is `None`, which creates an empty column. [`new_table`](./newTable.md) requires every column to have the same number of values.
+The column values, such as a list, tuple, NumPy ndarray, or pandas Series. The default is `None`, which creates an empty column. For a primitive `data_type`, `None` values become Deephaven [nulls](../../query-language/types/nulls.md). [`new_table`](./newTable.md) requires every column to have the same number of values.
 </Param>
 </ParamTable>
 
@@ -85,6 +85,7 @@ result = new_table([int_array_col])
 
 - [Create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [Python data types](../../python/deephaven-python-types.md)
+- [Nulls](../../query-language/types/nulls.md)
 - [`bool_col`](./boolCol.md)
 - [`double_col`](./doubleCol.md)
 - [`int_col`](./intCol.md)

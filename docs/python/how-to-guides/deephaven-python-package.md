@@ -478,7 +478,7 @@ The [`uri`](/core/pydoc/code/deephaven.uri.html) submodule implements tools for 
 - [Generate tables with Python functions](./function-generated-tables.md)
 - [Create a ring table](./ring-table.md)
 - [Listen to ticking tables](./table-listeners-python.md)
-- [Data types in the Deephaven Python dtypes package](../reference/python/deephaven-python-types.md)
+- [Data types in the Deephaven Python dtypes module](../reference/python/deephaven-python-types.md)
 - [`agg_by`](../reference/table-operations/group-and-aggregate/aggBy.md)
 - [`avg`](../reference/table-operations/group-and-aggregate/AggAvg.md)
 - [`Barrier`](../reference/query-language/types/Barrier.md)
