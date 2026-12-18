@@ -57,6 +57,8 @@ public class ViewportTestGwt extends AbstractAsyncGwtTestCase {
                             ".format_columns(['I=I>2 ? GREEN : RED', 'I = Decimal(`0.00%`)', 'Timestamp = Date(`yyyy_MM_dd`)'])")
             .script("blinkOne",
                     "time_table(\"PT00:00:01\").update([\"I=i\", \"J=1\"]).last_by(by=\"J\").where(\"I%2 != 0\")")
+            // Many rows each cycle, so a viewport past the first row has data
+            .script("blinkTable", "time_table(\"PT0.01S\", blink_table=True)")
             .script("big", "empty_table(1_000_000).update_view(['I=i', 'Str=``+I']).where('I % 2 == 0')")
             .script("small", "big.head(100)")
             .script("arrays", "small.update('A = I % 4').group_by('A').update('J = I.toArray()')")
@@ -580,6 +582,184 @@ public class ViewportTestGwt extends AbstractAsyncGwtTestCase {
                     }, 2000);
                 })
                 .then(this::finish).catch_(this::report);
+    }
+
+    public void testReverseViewportOnStaticTable() {
+        connect(tables)
+                .then(table("staticTable"))
+                .then(table -> {
+                    delayTestFinish(5000);
+                    // the last ten rows
+                    table.setViewport(0, 9, null, null, true);
+                    return assertUpdateReceived(table, viewport -> assertViewportRows(viewport, table, 90, 10),
+                            2104);
+                })
+                .then(table -> {
+                    // extends past the first row, so only five rows remain
+                    table.setViewport(95, 104, null, null, true);
+                    return assertUpdateReceived(table, viewport -> assertViewportRows(viewport, table, 0, 5), 2105);
+                })
+                .then(table -> {
+                    // and back to a forward viewport
+                    table.setViewport(10, 19, null, null, false);
+                    return assertUpdateReceived(table, viewport -> assertViewportRows(viewport, table, 10, 10),
+                            2106);
+                })
+                .then(this::finish).catch_(this::report);
+    }
+
+    public void testReverseViewportOnUpdatingTable() {
+        connect(tables)
+                .then(table("growingForward"))
+                .then(table -> {
+                    delayTestFinish(6000);
+                    table.setViewport(0, 4, null, null, true);
+                    return assertUpdateReceived(table, viewport -> assertLastRows(viewport, table, 5), 2107);
+                })
+                .then(table -> {
+                    // the table grows by a row each second, and the viewport follows its end
+                    return assertUpdateReceived(table, viewport -> assertLastRows(viewport, table, 5), 2500);
+                })
+                .then(this::finish).catch_(this::report);
+    }
+
+    public void testReverseSnapshot() {
+        connect(tables)
+                .then(table("staticTable"))
+                .then(table -> {
+                    delayTestFinish(5000);
+                    DataOptions.SnapshotOptions opts = new DataOptions.SnapshotOptions();
+                    opts.columns = Js.cast(table.getColumns());
+                    opts.rows = Js.uncheckedCast(JsRangeSet.ofRange(0, 9));
+                    opts.isReverseViewport = true;
+                    return table.createSnapshot(opts).then(data -> {
+                        assertColumnValues(data, table.findColumn("I"), 90, 10);
+                        return Promise.resolve(table);
+                    });
+                })
+                .then(table -> {
+                    DataOptions.SnapshotOptions opts = new DataOptions.SnapshotOptions();
+                    opts.columns = Js.cast(table.getColumns());
+                    opts.rows = Js.uncheckedCast(JsRangeSet.ofRange(95, 104));
+                    opts.isReverseViewport = true;
+                    return table.createSnapshot(opts).then(data -> {
+                        assertColumnValues(data, table.findColumn("I"), 0, 5);
+                        return Promise.resolve(table);
+                    });
+                })
+                .then(this::finish).catch_(this::report);
+    }
+
+    public void testReverseViewportWithRangesOutsideTable() {
+        connect(tables)
+                .then(table("staticTable"))
+                .then(table -> {
+                    delayTestFinish(5000);
+                    DataOptions.ViewportSubscriptionOptions opts = new DataOptions.ViewportSubscriptionOptions();
+                    // the second range is entirely before the first row, so only the last five rows are shown
+                    opts.rows = Js.uncheckedCast(JsRangeSet.ofRanges(new JsRangeSet[] {
+                            JsRangeSet.ofRange(0, 4), JsRangeSet.ofRange(200, 204)}));
+                    opts.columns = Js.cast(table.getColumns());
+                    opts.isReverseViewport = true;
+                    TableViewportSubscription subscription = table.createViewportSubscription(opts);
+                    return assertUpdateReceived(subscription,
+                            viewport -> assertViewportRows(viewport, table, 95, 5), 2108)
+                            .then(sub -> {
+                                sub.close();
+                                return Promise.resolve(table);
+                            });
+                })
+                .then(this::finish).catch_(this::report);
+    }
+
+    public void testEmptySnapshotOfRefreshingTable() {
+        connect(tables)
+                .then(table("growingForward"))
+                .then(table -> {
+                    delayTestFinish(5000);
+                    // no rows within the table, so nothing is sent
+                    DataOptions.SnapshotOptions opts = new DataOptions.SnapshotOptions();
+                    opts.columns = Js.cast(table.getColumns());
+                    opts.rows = Js.uncheckedCast(JsRangeSet.ofRange(1_000_000, 1_000_009));
+                    return table.createSnapshot(opts).then(data -> {
+                        assertEquals(0, data.getRows().length);
+                        return Promise.resolve(table);
+                    });
+                })
+                .then(table -> {
+                    DataOptions.SnapshotOptions opts = new DataOptions.SnapshotOptions();
+                    opts.columns = Js.cast(table.getColumns());
+                    opts.rows = Js.uncheckedCast(JsRangeSet.ofRange(1_000_000, 1_000_009));
+                    opts.isReverseViewport = true;
+                    return table.createSnapshot(opts).then(data -> {
+                        assertEquals(0, data.getRows().length);
+                        return Promise.resolve(table);
+                    });
+                })
+                .then(this::finish).catch_(this::report);
+    }
+
+    public void testBlinkViewportPastFirstRow() {
+        connect(tables)
+                .then(table("blinkTable"))
+                .then(table -> {
+                    delayTestFinish(10_000);
+                    Column timestamp = table.findColumn("Timestamp");
+                    table.setViewport(10, 19, null);
+                    // the first update after the subscription is empty; wait for one with a full viewport
+                    return waitForEventWhere(table, JsTable.EVENT_UPDATED, (Event<ViewportData> e) -> {
+                        ViewportData viewport = e.getDetail();
+                        if (viewport.getRows().length == 0) {
+                            return false;
+                        }
+                        assertEquals(10, viewport.getRows().length);
+                        assertEquals(10d, viewport.getOffset());
+                        for (int ii = 0; ii < 10; ii++) {
+                            TableData.Row row = viewport.getRows().getAt(ii);
+                            assertEquals(10L + ii, row.getIndex().getWrapped());
+                            Any value = row.get(timestamp);
+                            assertNotNull("row " + ii, value);
+                            assertEquals(value, viewport.get(10L + ii).get(timestamp));
+                            assertEquals(value, viewport.getData(ii, timestamp));
+                        }
+                        return true;
+                    }, 8000);
+                })
+                .then(this::finish).catch_(this::report);
+    }
+
+    /**
+     * Asserts that the viewport holds {@code count} rows from table position {@code first}, in a table whose column I
+     * holds each row's position.
+     */
+    private static void assertViewportRows(ViewportData viewport, JsTable table, int first, int count) {
+        Column column = table.findColumn("I");
+        assertEquals((double) first, viewport.getOffset());
+        assertColumnValues(viewport, column, first, count);
+        for (int ii = 0; ii < count; ii++) {
+            TableData.Row row = viewport.getRows().getAt(ii);
+            assertEquals((long) first + ii, row.getIndex().getWrapped());
+            assertEquals((double) first + ii, viewport.get((long) first + ii).get(column).asDouble());
+            assertEquals((double) first + ii, viewport.getData(ii, column).asDouble());
+        }
+    }
+
+    /**
+     * Asserts that a reversed viewport holds the table's last {@code count} rows, where column I holds each row's
+     * position.
+     */
+    private static void assertLastRows(ViewportData viewport, JsTable table, int count) {
+        assertEquals(count, viewport.getRows().length);
+        int first = (int) viewport.getOffset();
+        assertEquals((double) table.getSize() - count, viewport.getOffset());
+        assertViewportRows(viewport, table, first, count);
+    }
+
+    private static void assertColumnValues(TableData data, Column column, int first, int count) {
+        assertEquals(count, data.getRows().length);
+        for (int ii = 0; ii < count; ii++) {
+            assertEquals((double) first + ii, data.getRows().getAt(ii).get(column).asDouble());
+        }
     }
 
     private static <T> int indexOf(JsArray<T> array, T object) {

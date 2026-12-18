@@ -643,12 +643,19 @@ public class RangeSet {
         assert cardinality.length >= rangeCount() : this;
     }
 
+    /**
+     * Selects the keys of this set at the given positions.
+     *
+     * @param positions the positions to select
+     * @param reversed if true, positions count back from the end of this set: position 0 is the last key
+     * @return the keys at the given positions
+     */
     public RangeSet subsetForPositions(RangeSet positions, boolean reversed) {
-        if (reversed) {
-            throw new UnsupportedOperationException("reversed=true");
-        }
         if (positions.isEmpty() || isEmpty()) {
             return empty();
+        }
+        if (reversed) {
+            return subsetForPositions(forwardPositions(positions), false);
         }
         ensureCardinalityCache();
 
@@ -709,6 +716,25 @@ public class RangeSet {
         RangeSet result = RangeSet.fromSortedRanges(ranges.toArray(new Range[0]));
         assert result.size() <= positions.size();
         return result;
+    }
+
+    /**
+     * Converts positions counted back from the end of this set into positions counted from its start, dropping those
+     * past the end.
+     */
+    private RangeSet forwardPositions(RangeSet reversePositions) {
+        final long lastPosition = size() - 1;
+        final List<Range> forward = new ArrayList<>();
+        final Iterator<Range> it = reversePositions.rangeIterator();
+        while (it.hasNext()) {
+            final Range range = it.next();
+            if (range.getFirst() > lastPosition) {
+                break;
+            }
+            forward.add(new Range(Math.max(0, lastPosition - range.getLast()), lastPosition - range.getFirst()));
+        }
+        Collections.reverse(forward);
+        return fromSortedRanges(forward);
     }
 
     /**
