@@ -26,7 +26,7 @@ A table with the specified attributes removed. Names that are not attributes of 
 
 ## Examples
 
-The following example removes the `AddOnly` and [`AppendOnly`](/core/javadoc/io/deephaven/engine/table/Table.html#APPEND_ONLY_TABLE_ATTRIBUTE) attributes from a [time table](./timeTable.md) and uses [`getAttributes`](../metadata/getAttributes.md) to show the attributes before and after. By default, a time table sets both attributes to `true`. Deephaven treats a ticking table as add-only if either one is `true`, so the example removes both. The result still ticks exactly like `source`, but Deephaven no longer assumes that rows are only ever added.
+The following example removes the [`AddOnly`](/core/javadoc/io/deephaven/engine/table/Table.html#ADD_ONLY_TABLE_ATTRIBUTE) and [`AppendOnly`](/core/javadoc/io/deephaven/engine/table/Table.html#APPEND_ONLY_TABLE_ATTRIBUTE) attributes from a [time table](./timeTable.md) and uses [`getAttributes`](../metadata/getAttributes.md) to show the attributes before and after. By default, a time table sets both attributes to `true`. Deephaven treats a ticking table as add-only if either one is `true`, so the example removes both. The result still ticks exactly like `source`, but Deephaven no longer assumes that rows are only ever added.
 
 ```groovy ticking-table order=:log,source,result
 source = timeTable("PT00:00:01")
