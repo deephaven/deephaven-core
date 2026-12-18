@@ -122,10 +122,11 @@ remote_table = resolve("dh+plain://hostname/scope/some_table")
 print(remote_table.size)
 ```
 
-To wait for the next change from a ticking remote table, use [`await_update`](../reference/table-operations/table-listeners/await-update.md). Pass a timeout in case the remote table is static, because a static table never sends another update:
+To wait for the next change from a ticking remote table, use [`await_update`](../reference/table-operations/table-listeners/await-update.md). If the resolved table is static, [`await_update`](../reference/table-operations/table-listeners/await-update.md) raises a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError), so check [`is_refreshing`](../reference/table-operations/metadata/is_refreshing.md) first. Pass a timeout so the call returns even if no update arrives:
 
 ```python skip-test
-remote_table.await_update(10_000)  # Waits up to 10 seconds for the next update
+if remote_table.is_refreshing:
+    remote_table.await_update(10_000)  # Waits up to 10 seconds for the next update
 ```
 
 To work with a fixed copy of a resolved table, for example when every operation in an analysis must see the same data, use [`snapshot`](../reference/table-operations/snapshot/snapshot.md). The copy is static and holds the table state from the moment you take it, while the resolved table keeps receiving updates.
@@ -292,6 +293,7 @@ When you share tables across instances with URIs, particularly over networks, co
 - [`update`](../reference/table-operations/select/update.md)
 - [`resolve`](../reference/data-import-export/uri.md)
 - [`await_update`](../reference/table-operations/table-listeners/await-update.md)
+- [`is_refreshing`](../reference/table-operations/metadata/is_refreshing.md)
 - [`snapshot`](../reference/table-operations/snapshot/snapshot.md)
 - [URI cheat sheet](../reference/cheat-sheets/uri-cheat-sheet.md)
 - [`Session.bind_table` (Python client)](/core/client-api/python/code/pydeephaven.session.html#pydeephaven.session.Session.bind_table)
