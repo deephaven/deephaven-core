@@ -2,83 +2,88 @@
 title: varBy
 ---
 
-`varBy` returns the variance for each group. Null values are ignored.
+`varBy` groups a table by the key columns (sometimes called grouping columns or group-by columns), which are the columns named in `groupByColumns`, and returns the [sample variance](#sample-variance-formula) of each non-key column for each group. It ignores null values.
+
+The sample variance needs at least two non-null values. A group with fewer than two has no defined sample variance:
+
+- A group with exactly one non-null value produces `NaN`.
+- A group with no non-null values produces null.
+- In a `BigInteger` or `BigDecimal` column, both of these groups produce null instead.
+
+In a `float` or `double` column, a group that contains a `NaN` or infinite value produces `NaN`.
 
 > [!CAUTION]
-> Applying this aggregation to a column where the variance cannot be computed will result in an error. For example, the variance is not defined for a column of string values.
+> `varBy` accepts non-key columns of type `byte`, `short`, `int`, `long`, `float`, `double`, `char`, `BigInteger`, and `BigDecimal`. A non-key column of any other type, such as a string, Boolean, or `Instant` column, throws an error. Key columns can be of any type except an array type, such as `int[]`.
 
 ## Syntax
 
-```
+```groovy syntax
 table.varBy()
-table.varBy(groupByColumns...)
+table.varBy(String... groupByColumns)
+table.varBy(ColumnName... groupByColumns)
+table.varBy(Collection<String> groupByColumns)
 ```
 
 ## Parameters
+
+Calling `varBy` with no arguments returns the sample variance of every column in the table as a single row, or no rows if the source table is empty.
 
 <ParamTable>
 <Param name="groupByColumns" type="String...">
 
 The column(s) by which to group data.
 
-- `NULL` returns the variance for all non-key columns.
-- `"X"` will output the variance of each group in column `X`.
-- `"X", "Y"` will output the variance of each group designated from the `X` and `Y` columns.
+- `"X"` returns the sample variance of each non-key column for each unique value in column `X`.
+- `"X", "Y"` returns the sample variance of each non-key column for each unique combination of values in columns `X` and `Y`.
 
 </Param>
 <Param name="groupByColumns" type="ColumnName...">
 
-The column(s) by which to group data.
+The column(s) by which to group data, as [`ColumnName`](/core/javadoc/io/deephaven/api/ColumnName.html) objects.
 
-- `NULL` returns the variance for all non-key columns.
-- `"X"` will output the variance of each group in column `X`.
-- `"X", "Y"` will output the variance of each group designated from the `X` and `Y` columns.
+- [`ColumnName.of("X")`](/core/javadoc/io/deephaven/api/ColumnName.html#of(java.lang.String)) returns the sample variance of each non-key column for each unique value in column `X`.
+- [`ColumnName.of("X")`](/core/javadoc/io/deephaven/api/ColumnName.html#of(java.lang.String)), [`ColumnName.of("Y")`](/core/javadoc/io/deephaven/api/ColumnName.html#of(java.lang.String)) returns the sample variance of each non-key column for each unique combination of values in columns `X` and `Y`.
 
 </Param>
 <Param name="groupByColumns" type="Collection<String>">
 
 The column(s) by which to group data.
 
-- `NULL` returns the variance for all non-key columns.
-- `"X"` will output the variance of each group in column `X`.
-- `"X", "Y"` will output the variance of each group designated from the `X` and `Y` columns.
+- `["X"]` returns the sample variance of each non-key column for each unique value in column `X`.
+- `["X", "Y"]` returns the sample variance of each non-key column for each unique combination of values in columns `X` and `Y`.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-A new table containing the variance for each group.
+A new table with one row per group, containing the key columns and the sample variance of each non-key column. Each result column is a `double`, except that a `BigInteger` or `BigDecimal` column produces a `BigDecimal` column. When the source table is refreshing, the result updates as rows are added, removed, or modified. On a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables), the result covers every row received since the operation started.
 
-## How to calculate variance
+## When to use `varBy`
 
-1. Find the mean of the data set. Add all data values and divide by the sample size $n$.
+Use `varBy` when you need the sample variance of every non-key column. To compute the sample variance of only some columns, or to combine it with [other aggregations](../../../how-to-guides/combined-aggregations.md) in a single operation, use [`aggBy`](./aggBy.md) with [`AggVar`](./AggVar.md).
 
-$$
-\bar{x} = \frac{\sum_{i=1}^{n}{x_i}}{n}
-$$
+## Sample variance formula
 
-2. Find the squared difference from the mean for each data value. Subtract the mean from each data value and square the result.
+Sample variance measures how widely data values spread around their mean. It is the sum of the squared deviations from the mean, divided by one less than the number of non-null values. Unlike the [sample standard deviation](./stdBy.md), sample variance is in squared units of the data, so it is not directly comparable to the data values.
 
-$$
-(x_i - \bar{x})^2
-$$
-
-3. Find the sum of all the squared differences. The sum of squares is all the squared differences added together.
+The formula for sample variance is:
 
 $$
-SS = \sum_{i=1}^{n}{(x_i - \bar{x})^2}
+s^2 = \frac{\sum_{i=1}^{n}{(x_i - \bar{x})^2}}{n-1}
 $$
 
-4. Calculate the variance. Variance is the sum of squares divided by the number of data points. The formula for variance for a sample set of data is:
+where:
 
-$$
-s^2 = \frac{\Sigma (x_i - \bar{x})^2 }{n-1}
-$$
+- $x_i$ is the $i$-th non-null value in the group.
+- $\bar{x}$ is the mean of the non-null values in the group.
+- $n$ is the number of non-null values in the group.
+
+Dividing by $n-1$ instead of $n$ is called [Bessel's correction](https://en.wikipedia.org/wiki/Bessel%27s_correction). When the values are independent samples from the same distribution, it makes the sample variance an [unbiased estimator](https://en.wikipedia.org/wiki/Bias_of_an_estimator) of the population variance.
 
 ## Examples
 
-In this example, `varBy` returns the variance of the whole table. Because the variance cannot be computed for the string columns `X` and `Y`, these columns are dropped before applying `varBy`.
+In this example, `varBy` returns the sample variance of the whole table. `varBy` throws an error on string non-key columns, so the example drops `X` and `Y` with [`dropColumns`](../select/drop-columns.md) first.
 
 ```groovy order=source,result
 source = newTable(
@@ -90,7 +95,7 @@ source = newTable(
 result = source.dropColumns("X", "Y").varBy()
 ```
 
-In this example, `varBy` returns the variance, as grouped by `X`. Because the variance cannot be computed for the string column `Y`, this column is dropped before applying `varBy`.
+In this example, `varBy` returns the sample variance of `Number` for each unique value in `X`. `varBy` throws an error on string non-key columns, so the example drops `Y` with [`dropColumns`](../select/drop-columns.md) first. `X` can stay because it is the key column.
 
 ```groovy order=source,result
 source = newTable(
@@ -102,7 +107,7 @@ source = newTable(
 result = source.dropColumns("Y").varBy("X")
 ```
 
-In this example, `varBy` returns the variance, as grouped by `X` and `Y`.
+In this example, `varBy` returns the sample variance of `Number` for each unique combination of values in `X` and `Y`. This example does not call [`dropColumns`](../select/drop-columns.md), because `X` and `Y` are key columns and `varBy` aggregates only non-key columns.
 
 ```groovy order=source,result
 source = newTable(
@@ -114,10 +119,21 @@ source = newTable(
 result = source.varBy("X", "Y")
 ```
 
+Only two groups contain more than one row: the group where `X` is `A` and `Y` is `M`, and the group where `X` is `B` and `Y` is `P`. The other five groups contain one row each, so their sample variance is `NaN`.
+
 ## Related documentation
 
+- [Aggregations in Deephaven](../../../conceptual/aggregations.md)
+- [Deephaven's table types](../../../conceptual/table-types.md)
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
-- [How to perform dedicated aggregations](../../../how-to-guides/dedicated-aggregations.md)
+- [How to perform multi-aggregations](../../../how-to-guides/combined-aggregations.md)
+- [How to perform single aggregations](../../../how-to-guides/dedicated-aggregations.md)
 - [`aggBy`](./aggBy.md)
+- [`AggVar`](./AggVar.md)
 - [`dropColumns`](../select/drop-columns.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/TableOperations.html#varBy(java.lang.String...))
+- [`intCol`](../create/intCol.md)
+- [`newTable`](../create/newTable.md)
+- [`stdBy`](./stdBy.md)
+- [`stringCol`](../create/stringCol.md)
+- [`ColumnName` Javadoc](/core/javadoc/io/deephaven/api/ColumnName.html)
+- [`varBy` Javadoc](/core/javadoc/io/deephaven/api/TableOperations.html#varBy(java.lang.String...))
