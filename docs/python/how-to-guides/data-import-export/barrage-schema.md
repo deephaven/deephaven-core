@@ -26,7 +26,7 @@ Annotate the schema when you are:
 
 You don't always need to annotate a column to get an encoding. Starting in version 43.0, the [server properties](../configuration/configuration-properties.md#how-to-set-properties) [`BarrageUtil.ree.autoDetectEnabled` and `BarrageUtil.dictionary.autoDetectEnabled`](../configuration/configuration-properties.md#barrage-encoding) are both on by default. In 42.x releases, both properties exist but are off by default. While either is enabled, an [Arrow Flight](./arrow-flight.md) client can receive run-end encoded or dictionary-encoded columns from a table you never annotated.
 
-Once a table has a schema attribute, the server follows that schema exactly, whatever these properties are set to. It doesn't auto-detect an encoding for any column of that table, so a column the schema leaves unencoded is sent unencoded. To keep the encodings auto-detection picks today and change only some columns, build the schema with `build_schema(table, force_encoding_detection=True, ...)`, as [Choose a starting point](#choose-a-starting-point) describes.
+Once a table has a schema attribute, the server follows that schema exactly, regardless of what these properties are set to. It doesn't auto-detect an encoding for any column of that table, so a column the schema leaves unencoded is sent unencoded. To keep the encodings auto-detection picks today and change only some columns, build the schema with `build_schema(table, force_encoding_detection=True, ...)`, as [Choose a starting point](#choose-a-starting-point) describes.
 
 ## Steps to annotate a schema
 
@@ -38,7 +38,7 @@ The [`deephaven.barrage_schema`](/core/pydoc/code/deephaven.barrage_schema.html)
    - `exclude` lists the columns to leave out of the export.
 2. Attach the schema with [`with_attributes`](../../reference/table-operations/create/withAttributes.md) as the last step before export: `table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})`. Most table operations drop the attribute, as the note below lists.
 
-The schema decides which columns Deephaven sends, and in what order: Deephaven sends the schema's fields in the schema's order, and doesn't send a table column the schema leaves out. Before sending any data, Deephaven checks the schema against the table: each field must name a different column of the table, with a wire type Deephaven can write for the column's type and an encoding that applies to the column. A schema that fails the check fails the export; the client sees only an error ID, and the server log lists the problems. To see the problems in your own script, call `schema.check_compatibility(table)`, which lists every problem at once.
+The schema decides which columns Deephaven sends, and in what order: Deephaven sends the schema's fields in the schema's order and doesn't send any table columns the schema leaves out. Before sending any data, Deephaven checks the schema against the table: each field must name a different column of the table, with a wire type Deephaven can write for the column's type and an encoding that applies to the column. A schema that fails the check fails the export; the client sees only an error ID, and the server log lists the problems. To see the problems in your own script, call `schema.check_compatibility(table)`, which lists every problem at once.
 
 The table, not the schema, supplies the display metadata Deephaven sends with each column, such as the column's description and whether the column is sortable. Set those through the table's attributes instead of on the schema.
 
@@ -257,7 +257,7 @@ schema = build_schema(
 dict_table = table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})
 ```
 
-[`build_schema`](../../reference/arrow/build-schema.md) gives each dictionary its own id, so you don't track the ids other columns use. Deephaven sends every dictionary unordered: the server adds values to a dictionary in the order the values first appear in the data.
+[`build_schema`](../../reference/arrow/build-schema.md) gives each dictionary its own ID, so you don't track the IDs other columns use. Deephaven sends every dictionary unordered: the server adds values to a dictionary in the order the values first appear in the data.
 
 To confirm that Deephaven sends `Status` dictionary encoded, run the check in [Verify the encoding from a subscriber](#verify-the-encoding-from-a-subscriber) against `dict_table`.
 

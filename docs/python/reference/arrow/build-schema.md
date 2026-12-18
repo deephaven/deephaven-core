@@ -32,7 +32,7 @@ The starting columns:
 </Param>
 <Param name="column_types" type="Mapping[str, pyarrow.DataType | pyarrow.Field] | None" optional>
 
-The wire type of each column to replace or add, as a pyarrow type or `pyarrow.Field`. New columns go at the end, in the mapping's order. A new wire type starts unencoded, so the source's encoding of the column is removed. A `pyarrow.Field` also sets the column's nullability and metadata. A `pa.run_end_encoded` or `pa.dictionary` type sets the encoding too.
+The wire type of each column to replace or add, as a PyArrow type or `pyarrow.Field`. New columns go at the end, in the mapping's order. A new wire type starts unencoded, so the source's encoding of the column is removed. A `pyarrow.Field` also sets the column's nullability and metadata. A `pa.run_end_encoded` or `pa.dictionary` type sets the encoding too.
 
 </Param>
 <Param name="encodings" type="Mapping[str, ColumnEncoding | None] | None" optional>
@@ -47,14 +47,14 @@ The columns to leave out of the schema, so Deephaven doesn't send them.
 </Param>
 <Param name="force_encoding_detection" type="bool" optional>
 
-With a `Table` source, whether each column's encoding is the one the server's auto-detection picks for the table now. Default is `False`. With a `Table` that has a `BARRAGE_SCHEMA_ATTRIBUTE`, the columns and wire types still come from that schema, but the detection replaces every encoding, so an encoding the detection doesn't pick is dropped. A column whose wire type is a list, union, or map keeps only the run-end part of a detected encoding. Setting `force_encoding_detection` to `True` with a source that is not a `Table` raises a `TypeError`.
+With a `Table` source, whether each column's encoding is the one the server's auto-detection picks for the table now. The default is `False`. With a `Table` that has a `BARRAGE_SCHEMA_ATTRIBUTE`, the columns and wire types still come from that schema, but the detection replaces every encoding, so an encoding the detection doesn't pick is dropped. A column whose wire type is a list, union, or map keeps only the run-end part of a detected encoding. Setting `force_encoding_detection` to `True` with a source that is not a `Table` raises a `TypeError`.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-A `BarrageSchema`, ready for `table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})`. `build_schema` gives each dictionary its own id and sends every dictionary unordered.
+A `BarrageSchema`, ready for `table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})`. `build_schema` gives each dictionary its own ID and sends every dictionary unordered.
 
 `BarrageSchema` has these members:
 
@@ -62,8 +62,8 @@ A `BarrageSchema`, ready for `table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: s
 - `check_compatibility(table)` checks the schema against a table, or a `TableDefinition`, and raises a `DHError` that lists every problem.
 - `column_encoding(name)` returns a column's `ColumnEncoding`, or `None`.
 - `wire_field(name)` returns a column's unencoded field, as a `pyarrow.Field`.
-- `to_pyarrow` returns the schema as a pyarrow `Schema`, for inspection.
-- `BarrageSchema.from_pyarrow(schema)` reads a pyarrow `Schema`.
+- `to_pyarrow` returns the schema as a PyArrow `Schema` for inspection.
+- `BarrageSchema.from_pyarrow(schema)` reads a PyArrow `Schema`.
 
 `table.attributes()[BARRAGE_SCHEMA_ATTRIBUTE]` returns a table's schema attribute as a `BarrageSchema`, and `export_schema(table)` returns the schema an export of the table sends, including the encodings auto-detection picks for a table without a schema attribute.
 

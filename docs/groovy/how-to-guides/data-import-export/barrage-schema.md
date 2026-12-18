@@ -26,7 +26,7 @@ Annotate the schema when you are:
 
 You don't always need to annotate a column to get an encoding. Starting in version 43.0, the [server properties](../configuration/configuration-properties.md#how-to-set-properties) [`BarrageUtil.ree.autoDetectEnabled` and `BarrageUtil.dictionary.autoDetectEnabled`](../configuration/configuration-properties.md#barrage-encoding) are both on by default. In 42.x releases, both properties exist but are off by default. While either is enabled, an [Arrow Flight](./arrow-flight.md) client can receive run-end encoded or dictionary-encoded columns from a table you never annotated.
 
-Once a table has a schema attribute, the server follows that schema exactly, whatever these properties are set to. It doesn't auto-detect an encoding for any column of that table, so a column the schema leaves unencoded is sent unencoded. To keep the encodings auto-detection picks today and change only some columns, start the builder with `BarrageSchemaBuilder.from(table, true)`, as [Choose a starting point](#choose-a-starting-point) describes.
+Once a table has a schema attribute, the server follows that schema exactly, regardless of what these properties are set to. It doesn't auto-detect an encoding for any column of that table, so a column the schema leaves unencoded is sent unencoded. To keep the encodings auto-detection picks today and change only some columns, start the builder with `BarrageSchemaBuilder.from(table, true)`, as [Choose a starting point](#choose-a-starting-point) describes.
 
 ## Steps to annotate a schema
 
@@ -58,10 +58,10 @@ The table, not the schema, supplies the display metadata Deephaven sends with ea
 
 ### Choose a starting point
 
-- `BarrageSchemaBuilder.from(table)` starts from what the table exports now. For a table without a schema attribute, that is one column per table column with the default wire type and no encoding. For a table that already has a schema attribute, such as a table uploaded over [Arrow Flight](./arrow-flight.md), the builder starts from the attribute, so a change keeps the rest of the attribute.
+- `BarrageSchemaBuilder.from(table)` starts from what the table exports now. For a table without a schema attribute, that is one column per table column with the default wire type and no encoding. For a table that already has a schema attribute, such as a table uploaded over [Arrow Flight](./arrow-flight.md), the builder starts from that attribute, so a change keeps the rest of the attribute.
 - `BarrageSchemaBuilder.from(table, true)` also sets each column's encoding to the one [auto-detection](#encoding-auto-detection) picks for the table. The detection reads the table's data once, when the builder is created, and the result is fixed in the schema. For a table that already has a schema attribute, the builder keeps the attribute's columns and wire types, but the detection replaces every encoding, so an encoding the detection doesn't pick is dropped.
 - `BarrageSchemaBuilder.from(table.getDefinition())` starts over from the table's column definitions: one column per column definition, with the default wire type and no encoding. A schema attribute the table already has is ignored.
-- `BarrageSchemaBuilder.from(schema)` starts from an existing schema, and `BarrageSchemaBuilder.empty()` starts with no columns, for a schema built column by column.
+- `BarrageSchemaBuilder.from(schema)` starts from an existing schema, and `BarrageSchemaBuilder.empty()` starts with no columns, for building a schema column by column.
 
 A starting point only seeds the columns, so a schema built from one table can be attached to another table with the same columns.
 
@@ -233,7 +233,7 @@ def schema = BarrageSchemaBuilder.from(table)
 dictTable = table.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, schema))
 ```
 
-[`build`](/core/javadoc/io/deephaven/extensions/barrage/util/BarrageSchemaBuilder.html#build()) gives each dictionary its own id, so you don't track the ids other columns use. Deephaven sends every dictionary unordered: the server adds values to a dictionary in the order the values first appear in the data.
+[`build`](/core/javadoc/io/deephaven/extensions/barrage/util/BarrageSchemaBuilder.html#build()) gives each dictionary its own ID, so you don't track the IDs other columns use. Deephaven sends every dictionary unordered: the server adds values to a dictionary in the order the values first appear in the data.
 
 To confirm that Deephaven sends `Status` dictionary encoded, run the check in [Verify the encoding from a subscriber](#verify-the-encoding-from-a-subscriber) against `dictTable`.
 

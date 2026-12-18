@@ -186,7 +186,7 @@ Most table operations drop this attribute, even when they keep every column's ty
 
 [Row-position filters](../use-filters.md#filter-by-row-position), such as [`head`](../../reference/table-operations/filter/head.md) and [`tail`](../../reference/table-operations/filter/tail.md), drop it.
 
-To preserve the original wire types after any other operation, build a schema from the uploaded table, which starts from the stored schema: `build_schema(uploaded, ...)`. Adjust the schema to the result table's columns, for example with `exclude` for a dropped column, check the schema with `schema.check_compatibility(result)`, and attach the schema to the result with [`with_attributes`](../../reference/table-operations/create/withAttributes.md). Deephaven sends the schema's fields in the schema's order and doesn't send a column the schema leaves out; each field must name a column of the result table.
+To preserve the original wire types after any other operation, build a schema from the uploaded table, which starts from the stored schema: `build_schema(uploaded, ...)`. Adjust the schema to the result table's columns, for example with `exclude` for a dropped column, check the schema with `schema.check_compatibility(result)`, and attach the schema to the result with [`with_attributes`](../../reference/table-operations/create/withAttributes.md). Deephaven sends the schema's fields in the schema's order and doesn't send any columns the schema leaves out; each field must map to a column of the result table.
 
 ## Turn off the default `toString` export
 
