@@ -231,31 +231,7 @@ public class BarrageRedirectedTable extends BarrageTable {
                     }
                 }
 
-                // update the column sources (in manageable batch sizes)
-                for (int ii = 0; ii < update.addColumnData.length; ++ii) {
-                    if (isSubscribedColumn(ii) && !isNullColumn(ii)) {
-                        final BarrageMessage.AddColumnData column = update.addColumnData[ii];
-                        try (final ChunkSink.FillFromContext fillContext =
-                                destSources[ii].makeFillFromContext(addBatchSize);
-                                final RowSequence.Iterator destIterator = destinationRowSet.getRowSequenceIterator()) {
-                            // grab the matching rows from each chunk
-                            for (final Chunk<Values> chunk : column.data) {
-                                // track where we are in the current chunk
-                                int chunkOffset = 0;
-                                while (chunkOffset < chunk.size()) {
-                                    // don't overrun the chunk boundary
-                                    int effectiveBatchSize = Math.min(addBatchSize, chunk.size() - chunkOffset);
-                                    final RowSequence chunkKeys =
-                                            destIterator.getNextRowSequenceWithLength(effectiveBatchSize);
-                                    Chunk<Values> slicedChunk = chunk.slice(chunkOffset, effectiveBatchSize);
-                                    destSources[ii].fillFromChunk(fillContext, slicedChunk, chunkKeys);
-                                    chunkOffset += effectiveBatchSize;
-                                }
-                            }
-                            Assert.assertion(!destIterator.hasMore(), "not all rowsIncluded were processed");
-                        }
-                    }
-                }
+                fillAddedRows(update, destinationRowSet);
             }
 
             final ModifiedColumnSet modifiedColumnSet = getModifiedColumnSetForUpdates();

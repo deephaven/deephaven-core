@@ -226,8 +226,10 @@ public class ArrowToTableConverter {
         }
 
         final BarrageUtil.ConvertedArrowSchema result = BarrageUtil.convertArrowSchema(schema, options);
-        final BarrageTable res = BarrageTable.make(ArrowToTableConverter.class.getName(), null, result, true, null);
-        res.setFlat();
+        // The rows of the record batches are numbered in the order the record batches arrive, so the result table needs
+        // no row redirection: a row then costs nothing beyond the row's column values, and a record batch without
+        // column data, whose declared row count no bytes back, costs nothing for any row count.
+        final BarrageTable res = BarrageTable.makeAppendOnly(ArrowToTableConverter.class.getName(), result);
 
         columnTypes = result.computeWireTypes();
         componentTypes = result.computeWireComponentTypes();

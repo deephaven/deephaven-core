@@ -620,10 +620,7 @@ public abstract class BarrageTable extends QueryTable implements BarrageMessage.
 
         final BarrageTable table;
 
-        final Predicate<String> getAttribute = attr -> {
-            final Object value = schema.attributes.getOrDefault(attr, false);
-            return value instanceof Boolean && (Boolean) value;
-        };
+        final Predicate<String> getAttribute = attr -> isTrueAttribute(schema, attr);
 
         schema.attributes.put(Table.BARRAGE_SCHEMA_ATTRIBUTE, schema.arrowSchema);
         if (getAttribute.test(Table.BLINK_TABLE_ATTRIBUTE)) {
@@ -649,6 +646,42 @@ public abstract class BarrageTable extends QueryTable implements BarrageMessage.
         }
 
         return table;
+    }
+
+    /**
+     * Set up a static table that holds the rows of Arrow record batches, such as the record batches of an upload. The
+     * caller appends the rows in the order the record batches arrive. This is intended for internal use only.
+     * <p>
+     * Unlike a table from {@link #make}, the result mirrors no upstream table, so rows are never removed, shifted or
+     * modified. Unless {@code schema} declares a blink table, the result is a {@link BarrageAppendOnlyTable}, which
+     * stores each row at the row's own row key and keeps no row redirection. A row then costs nothing beyond the row's
+     * column values, whatever else the attributes of {@code schema} declare: the sender of the record batches controls
+     * those attributes. "Append only" describes how the caller fills the table; whether {@code schema} declares
+     * {@link Table#APPEND_ONLY_TABLE_ATTRIBUTE} makes no difference.
+     *
+     * @param channelName a string representation of the channel for use in Performance Logs
+     * @param schema the table schema
+     * @return a properly initialized, flat {@link BarrageTable}
+     */
+    @InternalUseOnly
+    public static BarrageTable makeAppendOnly(
+            @Nullable final String channelName,
+            @NotNull final BarrageUtil.ConvertedArrowSchema schema) {
+        final UpdateGraph ug = ExecutionContext.getContext().getUpdateGraph();
+        if (isTrueAttribute(schema, Table.BLINK_TABLE_ATTRIBUTE)) {
+            return make(channelName, ug, ug, null, schema, true, null);
+        }
+
+        final WritableColumnSource<?>[] writableSources = new WritableColumnSource[schema.tableDef.numColumns()];
+        schema.attributes.put(Table.BARRAGE_SCHEMA_ATTRIBUTE, schema.arrowSchema);
+        final LinkedHashMap<String, ColumnSource<?>> finalColumns = makeColumns(schema, writableSources);
+        return new BarrageAppendOnlyTable(
+                channelName, ug, ug, null, finalColumns, writableSources, schema.attributes, null);
+    }
+
+    private static boolean isTrueAttribute(final BarrageUtil.ConvertedArrowSchema schema, final String attribute) {
+        final Object value = schema.attributes.get(attribute);
+        return value instanceof Boolean && (Boolean) value;
     }
 
     /**
@@ -681,7 +714,7 @@ public abstract class BarrageTable extends QueryTable implements BarrageMessage.
     }
 
     /**
-     * Set up the columns for the replicated blink table.
+     * Set up the columns for a table without row redirection: the replicated blink table and the append-only table.
      */
     @NotNull
     protected static LinkedHashMap<String, ColumnSource<?>> makeColumns(

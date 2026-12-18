@@ -8,10 +8,13 @@ import com.google.protobuf.CodedOutputStream;
 import com.google.protobuf.WireFormat;
 import io.deephaven.chunk.ChunkType;
 import io.deephaven.engine.rowset.RowSetFactory;
+import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.impl.util.BarrageMessage;
 import io.deephaven.engine.testutil.junit4.EngineCleanup;
 import io.deephaven.extensions.barrage.BarrageSubscriptionOptions;
 import io.deephaven.extensions.barrage.chunk.InvalidWireDataException;
+import io.deephaven.extensions.barrage.table.BarrageAppendOnlyTable;
+import io.deephaven.extensions.barrage.table.BarrageTable;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import org.apache.arrow.flatbuf.Endianness;
@@ -316,6 +319,52 @@ public class MalformedMessageTest {
         try (final BarrageMessage msg = converter.createBarrageMessage(mi, 1)) {
             assertThat(msg.length).isEqualTo(numRows);
             assertThat(msg.addColumnData[0].data).isEmpty();
+        }
+    }
+
+    /** A schema without columns whose metadata declares the table attribute {@code attribute} to be true. */
+    private static Schema columnlessSchemaWithAttribute(final String attribute) {
+        return new Schema(List.of(), Map.of(
+                BarrageUtil.ATTR_DH_PREFIX + "attribute." + attribute, "true",
+                BarrageUtil.ATTR_DH_PREFIX + "attribute_type." + attribute, Boolean.class.getCanonicalName()));
+    }
+
+    /**
+     * Sends {@code converter} two record batches that each declare the most rows a record batch can, and checks that
+     * the result table holds every row. No bytes back the rows, so the result table must hold nothing for a row: at the
+     * 8 bytes for each row of the cheapest row redirection, the test JVM's heap could not hold the four billion rows.
+     */
+    private static void assertHoldsNothingForDeclaredRows(final ArrowToTableConverter converter, final long[][] nodes)
+            throws InterruptedException {
+        for (int ii = 0; ii < 2; ++ii) {
+            converter.addRecordBatch(WireMessages.ipc(
+                    WireMessages.recordBatchMetadata(Integer.MAX_VALUE, nodes, new long[0][], 0), new byte[0]));
+        }
+        converter.onCompleted();
+        final BarrageTable table = converter.getResultTable();
+        assertThat(table).isInstanceOf(BarrageAppendOnlyTable.class);
+        assertThat(table.size()).isEqualTo(2L * Integer.MAX_VALUE);
+        assertThat(table.isFlat()).isTrue();
+    }
+
+    @Test(timeout = 30_000)
+    public void converterHoldsNothingForTheRowsOfABatchWithoutColumns() throws InterruptedException {
+        // a table of rows without columns is a valid upload; nothing in such a record batch bounds the row count
+        assertHoldsNothingForDeclaredRows(converterFor(new Schema(List.of())), new long[0][]);
+    }
+
+    @Test(timeout = 30_000)
+    public void converterHoldsNothingForTheRowsOfANullColumn() throws InterruptedException {
+        assertHoldsNothingForDeclaredRows(converterFor(NULL_SCHEMA),
+                new long[][] {node(Integer.MAX_VALUE, Integer.MAX_VALUE)});
+    }
+
+    @Test(timeout = 30_000)
+    public void converterKeepsNoRowRedirectionWhateverAttributesTheSchemaDeclares() throws InterruptedException {
+        // each of these attributes selects a row redirection for a table that mirrors an upstream table; the sender
+        // of an upload controls the schema, so neither attribute may make an upload's rows cost anything
+        for (final String attribute : List.of(Table.APPEND_ONLY_TABLE_ATTRIBUTE, BarrageUtil.TABLE_ATTRIBUTE_IS_FLAT)) {
+            assertHoldsNothingForDeclaredRows(converterFor(columnlessSchemaWithAttribute(attribute)), new long[0][]);
         }
     }
 
