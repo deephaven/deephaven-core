@@ -503,6 +503,51 @@ public class MalformedMessageTest {
                 List.of(Field.nullable("item", ArrowType.Null.INSTANCE)))))), "Fixed-size list of Null elements");
     }
 
+    /** A fixed-size list of two Null elements that a dictionary encodes, with dictionary indices of 8 bits. */
+    private static Schema fixedSizeListOfNullDictionarySchema() {
+        return new Schema(List.of(new Field("x",
+                FieldType.nullable(new ArrowType.FixedSizeList(2)),
+                List.of(nullDictionarySchema(8).getFields().get(0)))));
+    }
+
+    @Test
+    public void converterReadsAFixedSizeListOfADictionaryOfNullValues() {
+        // unlike Null elements, dictionary-encoded Null elements have an index buffer, which bounds the rows
+        final ArrowToTableConverter converter = converterFor(fixedSizeListOfNullDictionarySchema());
+        converter.addRecordBatch(nullDictionaryBatch(1, false));
+        // two rows of two elements each: the list's validity is absent, then the elements' validity and indices
+        final byte[] body = indexColumnBody(8, 0L, null, null, 0L);
+        final BarrageProtoUtil.MessageInfo mi = ArrowToTableConverter.parseArrowIpcMessage(WireMessages.ipc(
+                WireMessages.recordBatchMetadata(2, new long[][] {node(2, 0), node(4, 2)},
+                        new long[][] {buffer(0, 0), buffer(0, Long.BYTES),
+                                buffer(Long.BYTES, body.length - Long.BYTES)},
+                        body.length),
+                body));
+        try (final BarrageMessage msg = converter.createBarrageMessage(mi, 1)) {
+            assertThat(msg.length).isEqualTo(2);
+            final ObjectChunk<Object[], Values> rows = msg.addColumnData[0].data.get(0).asObjectChunk();
+            assertThat(rows.size()).isEqualTo(2);
+            assertThat(rows.get(0)).containsExactly(null, null);
+            assertThat(rows.get(1)).containsExactly(null, null);
+        }
+    }
+
+    @Test
+    public void converterChecksAFixedSizeListOfADictionaryOfNullValuesAgainstItsIndices() {
+        // a billion rows, with no indices to back the rows' elements
+        final ArrowToTableConverter converter = converterFor(fixedSizeListOfNullDictionarySchema());
+        converter.addRecordBatch(nullDictionaryBatch(1, false));
+        assertInvalidArgument(() -> converter.addRecordBatch(WireMessages.ipc(
+                WireMessages.recordBatchMetadata(1 << 30, new long[][] {node(1 << 30, 0), node(0, 0)},
+                        new long[][] {buffer(0, 0), buffer(0, 0), buffer(0, 0)}, 0),
+                new byte[0])), "fixed-size list of");
+        // the indices that the elements' field node declares need the bytes of the index buffer
+        assertInvalidArgument(() -> converter.addRecordBatch(WireMessages.ipc(
+                WireMessages.recordBatchMetadata(1 << 28, new long[][] {node(1 << 28, 0), node(1 << 29, 0)},
+                        new long[][] {buffer(0, 0), buffer(0, 0), buffer(0, 8)}, 8),
+                new byte[8])), "payload buffer holds 8 bytes");
+    }
+
     @Test
     public void converterRejectsAMapWithNullKeys() {
         assertInvalidArgument(() -> converterFor(new Schema(List.of(new Field("m",

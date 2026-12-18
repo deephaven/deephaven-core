@@ -347,8 +347,11 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
                 throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
                         "Fixed-size list declares a list size of " + fixedSizeLength + "; the size must be positive");
             }
-            // every row of a fixed-size list of Null elements is the same array of nulls, which no buffer bounds
-            if (field.getChildren().get(0).getType().getTypeID() == ArrowType.ArrowTypeID.Null) {
+            // every row of a fixed-size list of Null elements is the same array of nulls, which no buffer bounds;
+            // the index buffer of dictionary-encoded Null elements does bound the rows
+            final Field elementField = field.getChildren().get(0);
+            if (elementField.getType().getTypeID() == ArrowType.ArrowTypeID.Null
+                    && !BarrageUtil.isDictionaryEncoded(elementField)) {
                 throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
                         "Fixed-size list of Null elements; every row is the same array of nulls");
             }
