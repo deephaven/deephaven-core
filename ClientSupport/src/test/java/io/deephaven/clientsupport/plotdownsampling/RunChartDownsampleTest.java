@@ -343,8 +343,16 @@ public class RunChartDownsampleTest {
      * downsampled result with a message containing {@code expectedMessage}.
      */
     private void assertUpdateFails(final String expectedMessage, final Consumer<QueryTable> update) {
+        assertUpdateFails(expectedMessage, new long[] {0, 10, 20, 30}, update);
+    }
+
+    /**
+     * Applies {@code update} to a table with rows 0, 2, 4 and 6 at the given X values, and checks that it fails the
+     * downsampled result with a message containing {@code expectedMessage}.
+     */
+    private void assertUpdateFails(final String expectedMessage, final long[] x, final Consumer<QueryTable> update) {
         final QueryTable source = testRefreshingTable(i(0, 2, 4, 6).toTracking(),
-                longCol("X", 0, 10, 20, 30), doubleCol("Y", 1, 2, 3, 4));
+                longCol("X", x), doubleCol("Y", 1, 2, 3, 4));
         final Downsampled downsampled = new Downsampled(source, 100, null, "X", "Y");
         try (final SafeCloseable ignored = framework.new ErrorExpectation()) {
             updateGraph().runWithinUnitTestCycle(() -> update.accept(source));
@@ -356,24 +364,210 @@ public class RunChartDownsampleTest {
 
     @Test
     public void testNullX() {
-        // a null first X sorts first, but would make the X range span almost every long
-        for (final Table source : new Table[] {
-                newTable(longCol("X", QueryConstants.NULL_LONG, 1, 2), doubleCol("Y", 1, 2, 3)),
-                newTable(longCol("X", QueryConstants.NULL_LONG, 1, 2), doubleCol("Y", 1, 2, 3))
-                        .view("X = DateTimeUtils.epochNanosToInstant(X)", "Y")}) {
-            final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
-                    () -> new RunChartDownsample(100, null, "X", new String[] {"Y"}).apply(source));
-            assertTrue(e.getMessage(), e.getMessage().contains("must not hold nulls"));
+        // rows 1, 2, 4, 7 and 8 share a bucket, with the minimum at row 1 and the maximum at row 8. A chart draws a
+        // null X as a gap between the rows on either side of it, so the result keeps rows 2-4 for the run at row 3; the
+        // run at rows 5-6 is drawn within the same pixel, and the runs at rows 0 and 10 are not between two rows.
+        final long nul = QueryConstants.NULL_LONG;
+        final Table source = newTable(longCol("X", nul, 0, 1, nul, 2, nul, nul, 3, 4, 1_000_000, nul),
+                doubleCol("Y", 9, 1, 2, 9, 3, 9, 9, 4, 5, 6, 9));
+        for (final Table table : new Table[] {source, source.view("X = DateTimeUtils.epochNanosToInstant(X)", "Y")}) {
+            final Downsampled downsampled = new Downsampled(table, 100, null, "X", "Y");
+            downsampled.check();
+            assertEquals(i(1, 2, 3, 4, 8, 9), downsampled.result.getRowSet());
         }
 
-        assertUpdateFails("must not hold nulls", table -> {
-            addToTable(table, i(0), longCol("X", QueryConstants.NULL_LONG), doubleCol("Y", 5));
-            table.notifyListeners(i(), i(), i(0));
+        // a run that ends a bucket's span is drawn up to the next bucket's first row
+        final Downsampled acrossBuckets = new Downsampled(
+                newTable(longCol("X", 0, 1, nul, 1_000_000), doubleCol("Y", 1, 2, 9, 3)), 100, null, "X", "Y");
+        acrossBuckets.check();
+        assertEquals(i(0, 1, 2, 3), acrossBuckets.result.getRowSet());
+
+        // a run between two buckets is kept even when the bucket before it has a gap within it
+        final Downsampled bothGaps = new Downsampled(
+                newTable(longCol("X", 0, nul, 1, nul, 1_000_000), doubleCol("Y", 1, 1, 1, 1, 1)), 100, null, "X", "Y");
+        bothGaps.check();
+        assertEquals(i(0, 1, 2, 3, 4), bothGaps.result.getRowSet());
+
+        // in zoom mode, the runs between the head, the buckets in the zoom range and the tail are kept, including one
+        // from the head to the tail across the whole range; the run within the head is drawn outside the range
+        final long[] zoom = {0, 100};
+        final Downsampled headToTail = new Downsampled(
+                newTable(longCol("X", -1_000_000, nul, 1_000_000), doubleCol("Y", 1, 2, 3)), 100, zoom, "X", "Y");
+        headToTail.check();
+        assertEquals(i(0, 1, 2), headToTail.result.getRowSet());
+        final Downsampled zoomEdges = new Downsampled(
+                newTable(longCol("X", -2_000_000, nul, -1_000_000, nul, 50, 60, nul, 1_000_000),
+                        doubleCol("Y", 1, 2, 3, 4, 5, 6, 7, 8)),
+                100, zoom, "X", "Y");
+        zoomEdges.check();
+        assertEquals(i(0, 2, 3, 4, 5, 6, 7), zoomEdges.result.getRowSet());
+
+        // no row has an X
+        final Downsampled allNull =
+                new Downsampled(newTable(longCol("X", nul, nul), doubleCol("Y", 1, 2)), 100, null, "X", "Y");
+        allNull.check();
+        assertTrue(allNull.result.isEmpty());
+    }
+
+    @Test
+    public void testNullXEdges() {
+        // runs of null X values at both ends, over several ranges of row keys; the X range, and so the bin width, runs
+        // from the first X that is not null to the last
+        final long nul = QueryConstants.NULL_LONG;
+        final QueryTable source = testRefreshingTable(i(0, 1, 2, 10, 11, 20, 21, 30, 31, 40, 50, 51).toTracking(),
+                longCol("X", nul, nul, nul, nul, nul, 0, 500_000, 1_000_000, nul, nul, nul, nul),
+                doubleCol("Y", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12));
+        final Downsampled downsampled = new Downsampled(source, 100, null, "X", "Y");
+        downsampled.check();
+        assertEquals((long) Math.ceil(1.1 * 1_000_000 / 500), downsampled.binWidth.getAsLong());
+
+        // a row added between the trailing nulls widens the range tenfold, so the bins are widened
+        updateGraph().runWithinUnitTestCycle(() -> {
+            addToTable(source, i(32), longCol("X", 10_000_000), doubleCol("Y", 13));
+            source.notifyListeners(i(32), i(), i());
         });
-        assertUpdateFails("must not hold nulls", table -> {
-            addToTable(table, i(4), longCol("X", QueryConstants.NULL_LONG), doubleCol("Y", 3));
-            table.notifyListeners(i(), i(), i(4));
+        downsampled.check();
+        assertEquals((long) Math.ceil(1.1 * 10_000_000 / 500), downsampled.binWidth.getAsLong());
+
+        // the first and last X values become null, narrowing the range to rows 21-30, so the bins are narrowed
+        updateGraph().runWithinUnitTestCycle(() -> {
+            addToTable(source, i(20, 32), longCol("X", nul, nul), doubleCol("Y", 6, 13));
+            source.notifyListeners(i(), i(), i(20, 32));
         });
+        downsampled.check();
+        assertEquals((long) Math.ceil(1.1 * 500_000 / 500), downsampled.binWidth.getAsLong());
+    }
+
+    @Test
+    public void testNullXUpdates() {
+        // rows 0-8 share a bucket in auto mode, and are in the zoom range
+        final long nul = QueryConstants.NULL_LONG;
+        final QueryTable source = testRefreshingTable(i(0, 2, 4, 6, 8, 20).toTracking(),
+                longCol("X", 0, 1, 2, 3, 4, 1_000_000), doubleCol("Y", 5, 6, 7, 8, 9, 1));
+        final Downsampled auto = new Downsampled(source, 100, null, "X", "Y");
+        final Downsampled zoomed = new Downsampled(source, 100, new long[] {0, 100}, "X", "Y");
+        auto.check();
+        zoomed.check();
+        assertEquals(i(0, 8, 20), auto.result.getRowSet());
+
+        // row 4's X becomes null
+        updateGraph().runWithinUnitTestCycle(() -> {
+            addToTable(source, i(4), longCol("X", nul), doubleCol("Y", 7));
+            source.notifyListeners(i(), i(), i(4));
+        });
+        auto.check();
+        zoomed.check();
+        assertEquals(i(0, 2, 4, 6, 8, 20), auto.result.getRowSet());
+
+        // a row with a null X is added after it, and a row before it is removed
+        updateGraph().runWithinUnitTestCycle(() -> {
+            addToTable(source, i(5), longCol("X", nul), doubleCol("Y", 7));
+            removeRows(source, i(2));
+            source.notifyListeners(i(5), i(2), i());
+        });
+        auto.check();
+        zoomed.check();
+        assertEquals(i(0, 4, 6, 8, 20), auto.result.getRowSet());
+
+        // the rows shift, and row 4's X is no longer null
+        updateGraph().runWithinUnitTestCycle(() -> {
+            final RowSetShiftData.Builder shifts = new RowSetShiftData.Builder();
+            shifts.shiftRange(4, 8, 10);
+            final RowSetShiftData shifted = shifts.build();
+            removeRows(source, i(4, 5, 6, 8));
+            addToTable(source, i(14, 15, 16, 18), longCol("X", 2, nul, 3, 4), doubleCol("Y", 7, 7, 8, 9));
+            final ModifiedColumnSet modifiedColumns = source.getModifiedColumnSetForUpdates();
+            modifiedColumns.clear();
+            modifiedColumns.setAll("X", "Y");
+            source.notifyListeners(new TableUpdateImpl(i(), i(), i(14), shifted, modifiedColumns));
+        });
+        auto.check();
+        zoomed.check();
+        assertEquals(i(0, 14, 15, 16, 18, 20), auto.result.getRowSet());
+
+        // its X becomes null again, joining row 15's run
+        updateGraph().runWithinUnitTestCycle(() -> {
+            addToTable(source, i(14), longCol("X", nul), doubleCol("Y", 7));
+            source.notifyListeners(i(), i(), i(14));
+        });
+        auto.check();
+        zoomed.check();
+        assertEquals(i(0, 14, 16, 18, 20), auto.result.getRowSet());
+    }
+
+    @Test
+    public void testNullXOrder() {
+        // X values on either side of a null X must be in order
+        final long[] x = {0, 10, QueryConstants.NULL_LONG, 30};
+        assertUpdateFails("sorted in ascending order", x, table -> {
+            addToTable(table, i(5), longCol("X", 5), doubleCol("Y", 5));
+            table.notifyListeners(i(5), i(), i());
+        });
+        assertUpdateFails("sorted in ascending order", x, table -> {
+            addToTable(table, i(3), longCol("X", 35), doubleCol("Y", 5));
+            table.notifyListeners(i(3), i(), i());
+        });
+        assertUpdateFails("sorted in ascending order", x, table -> {
+            addToTable(table, i(2), longCol("X", 31), doubleCol("Y", 5));
+            table.notifyListeners(i(), i(), i(2));
+        });
+        final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> new RunChartDownsample(100, null, "X", new String[] {"Y"})
+                        .apply(newTable(longCol("X", 10, QueryConstants.NULL_LONG, 5), doubleCol("Y", 1, 2, 3))));
+        assertTrue(e.getMessage(), e.getMessage().contains("sorted in ascending order"));
+
+        // changed rows scattered through one run of null X values; the last of them is out of order with the row
+        // after the run, which only the check widened past the run's null X values sees
+        final long nul = QueryConstants.NULL_LONG;
+        final QueryTable run = testRefreshingTable(RowSetFactory.flat(10).toTracking(),
+                longCol("X", 0, nul, nul, nul, nul, nul, nul, nul, nul, 100),
+                doubleCol("Y", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1));
+        final Downsampled runDownsampled = new Downsampled(run, 100, null, "X", "Y");
+        updateGraph().runWithinUnitTestCycle(() -> {
+            addToTable(run, i(2, 4, 6), longCol("X", nul, nul, 50), doubleCol("Y", 2, 2, 2));
+            run.notifyListeners(i(), i(), i(2, 4, 6));
+        });
+        runDownsampled.check();
+        try (final SafeCloseable ignored = framework.new ErrorExpectation()) {
+            updateGraph().runWithinUnitTestCycle(() -> {
+                addToTable(run, i(2, 4, 6), longCol("X", nul, nul, 200), doubleCol("Y", 3, 3, 3));
+                run.notifyListeners(i(), i(), i(2, 4, 6));
+            });
+        }
+        assertNotNull(runDownsampled.resultFailureListener.failure);
+        assertTrue(runDownsampled.resultFailureListener.failure.getMessage(),
+                runDownsampled.resultFailureListener.failure.getMessage().contains("sorted in ascending order"));
+
+        // rows added in order next to a null X, and X values becoming null, are accepted
+        final QueryTable source = testRefreshingTable(i(0, 2, 4, 6).toTracking(), longCol("X", x),
+                doubleCol("Y", 1, 2, 3, 4));
+        final Downsampled downsampled = new Downsampled(source, 100, null, "X", "Y");
+        updateGraph().runWithinUnitTestCycle(() -> {
+            addToTable(source, i(3, 5, 6), longCol("X", 15, 25, QueryConstants.NULL_LONG), doubleCol("Y", 5, 6, 7));
+            source.notifyListeners(i(3, 5), i(), i(6));
+        });
+        downsampled.check();
+    }
+
+    @Test
+    public void testNullXRandom() {
+        // X is null in scattered rows, and in runs over ranges of X; changes to Z change which rows' X is null
+        final Random random = new Random(0);
+        final ColumnInfo<?, ?>[] columns = randomColumns(new LongGenerator(0, 100_000));
+        final QueryTable base = getTable(2000, random, columns);
+        final Table scattered = base.sort("X").update("X = Z % 7 == 0 ? NULL_LONG : X");
+        final Table runs = base.sort("X").update("X = X % 20_000 >= 5_000 && X % 20_000 < 10_000 ? NULL_LONG : X");
+        final List<Downsampled> downsampled = List.of(
+                new Downsampled(scattered, 100, null, "X", "Y", "Z"),
+                new Downsampled(scattered, 100, new long[] {30_000, 70_000}, "X", "Y", "Z"),
+                new Downsampled(runs, 100, null, "X", "Y", "Z"),
+                new Downsampled(runs, 100, new long[] {30_000, 70_000}, "X", "Y", "Z"));
+        downsampled.forEach(Downsampled::check);
+        for (int step = 0; step < 100; ++step) {
+            updateGraph().runWithinUnitTestCycle(
+                    () -> generateShiftAwareTableUpdates(DEFAULT_PROFILE, 20, random, base, columns));
+            downsampled.forEach(Downsampled::check);
+        }
     }
 
     @Test
@@ -882,6 +1076,10 @@ public class RunChartDownsampleTest {
             testObjectNullTransitions();
             testNaNValues();
             testOneGapPerBucket();
+            testNullX();
+            testNullXEdges();
+            testNullXUpdates();
+            testNullXRandom();
         } finally {
             RunChartDownsample.VALIDATE = oldValidate;
         }
@@ -1057,8 +1255,11 @@ public class RunChartDownsampleTest {
     /**
      * Checks a downsampled table against its source: every result row is a source row, and for every bucket the result
      * holds the first and last row, a row with the minimum and maximum of each Y column, and the rows on both sides of
-     * each edge of the first run of missing values in each Y column. Any other result row in a bucket holds a minimum
-     * or maximum of a Y column, and there are at most {@code 2 * yColumns.length} of those.
+     * each edge of the first run of missing values in each Y column. Rows with a null X are in no bucket; for each run
+     * of them between two buckets, and the first run within each bucket other than the head and tail, the result holds
+     * the row before the run, the run's first row and the row after it, and no other row with a null X. Any other
+     * result row in a bucket holds a minimum or maximum of a Y column, and there are at most
+     * {@code 2 * yColumns.length} of those.
      */
     private static void assertConsistent(final Table source, final Table result, final long binWidth,
             @Nullable final long[] zoomRange, final String xColumn, final String... yColumns) {
@@ -1070,11 +1271,45 @@ public class RunChartDownsampleTest {
 
         final ColumnSource<?> xSource = source.getColumnSource(xColumn);
         final Map<Object, List<Long>> buckets = new LinkedHashMap<>();
-        sourceRows.forAllRowKeys(rowKey -> {
-            final long x = xSource.getType() == Instant.class
-                    ? DateTimeUtils.epochNanos((Instant) xSource.get(rowKey))
-                    : xSource.getLong(rowKey);
-            buckets.computeIfAbsent(bucketKey(x, binWidth, zoomRange), key -> new ArrayList<>()).add(rowKey);
+        // a chart draws a run of rows with a null X as a gap between the rows on either side of it, and one gap looks
+        // the same as several within the pixel a bucket is drawn in
+        final Set<Long> nullXGapRows = new HashSet<>();
+        final Set<Object> bucketsWithNullXGap = new HashSet<>();
+        long rowBefore = QueryConstants.NULL_LONG;
+        Object bucketBefore = null;
+        long nullRunStart = QueryConstants.NULL_LONG;
+        try (final RowSet.Iterator it = sourceRows.iterator()) {
+            while (it.hasNext()) {
+                final long rowKey = it.nextLong();
+                final long x = xValue(xSource, rowKey);
+                if (x == QueryConstants.NULL_LONG) {
+                    if (nullRunStart == QueryConstants.NULL_LONG) {
+                        nullRunStart = rowKey;
+                    }
+                    continue;
+                }
+                final Object bucketKey = bucketKey(x, binWidth, zoomRange);
+                // every run between two buckets, which the line between them may draw anywhere, and the first run
+                // within each bucket other than the head and tail
+                if (nullRunStart != QueryConstants.NULL_LONG && bucketBefore != null
+                        && (!bucketKey.equals(bucketBefore)
+                                || !(bucketBefore instanceof ZoomBucket) && bucketsWithNullXGap.add(bucketBefore))) {
+                    nullXGapRows.addAll(List.of(rowBefore, nullRunStart, rowKey));
+                }
+                nullRunStart = QueryConstants.NULL_LONG;
+                buckets.computeIfAbsent(bucketKey, key -> new ArrayList<>()).add(rowKey);
+                rowBefore = rowKey;
+                bucketBefore = bucketKey;
+            }
+        }
+        for (final long row : nullXGapRows) {
+            assertTrue("null X gap row " + row + " missing (binWidth=" + binWidth + ")", contains(resultRows, row));
+        }
+        resultRows.forAllRowKeys(row -> {
+            if (xValue(xSource, row) == QueryConstants.NULL_LONG) {
+                assertTrue("row " + row + " with a null X keeps no gap (binWidth=" + binWidth + ")",
+                        nullXGapRows.contains(row));
+            }
         });
 
         for (final Map.Entry<Object, List<Long>> bucket : buckets.entrySet()) {
@@ -1086,6 +1321,7 @@ public class RunChartDownsampleTest {
             // the first and last rows and the gap edges, which the bucket must keep, and the rows that hold a minimum
             // or maximum of some Y column
             final Set<Long> required = new HashSet<>(List.of(rows.get(0), rows.get(rows.size() - 1)));
+            required.addAll(nullXGapRows);
             final Set<Long> extremes = new HashSet<>();
             for (final String yColumn : yColumns) {
                 final ColumnSource<?> ySource = source.getColumnSource(yColumn);
@@ -1158,6 +1394,17 @@ public class RunChartDownsampleTest {
             }
             assertTrue(what + " has " + extremeRows + " extreme rows", extremeRows <= 2L * yColumns.length);
         }
+    }
+
+    /**
+     * The X of {@code rowKey} as a long, or null as {@link QueryConstants#NULL_LONG}.
+     */
+    private static long xValue(final ColumnSource<?> xSource, final long rowKey) {
+        if (xSource.getType() == Instant.class) {
+            final Instant x = (Instant) xSource.get(rowKey);
+            return x == null ? QueryConstants.NULL_LONG : DateTimeUtils.epochNanos(x);
+        }
+        return xSource.getLong(rowKey);
     }
 
     /**

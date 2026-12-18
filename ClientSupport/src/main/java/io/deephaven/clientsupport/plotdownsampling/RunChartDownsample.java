@@ -33,6 +33,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
@@ -44,9 +45,10 @@ import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 /**
- * Downsamples a table whose contents will be rendered in a run chart. The table must be sorted in ascending order of
- * its X column, which must not hold nulls: a table that is not is rejected, and the result fails if an update breaks
- * the order or adds a null. Multiple Y columns can be specified, as can a range of values for the X value (providing a
+ * Downsamples a table whose contents will be rendered in a run chart. The rows whose X is not null must be sorted in
+ * ascending order of X: a table that is not is rejected, and the result fails if an update breaks the order. A chart
+ * draws a row with a null X as a gap between the rows on either side of it, so the result keeps such a gap as it keeps
+ * a gap in a Y column. Multiple Y columns can be specified, as can a range of values for the X value (providing a
  * "zoom" feature, with high resolution data in that range, and low resolution data outside of it).
  */
 public class RunChartDownsample implements Function<Table, Table> {
@@ -328,6 +330,9 @@ public class RunChartDownsample implements Function<Table, Table> {
         private final WritableRowSet availableSlots = RowSetFactory.builderSequential().build();
         private int nextSlot;
 
+        /** The source rows whose X is null, which are in no bucket. */
+        private final WritableRowSet nullXRows = RowSetFactory.empty();
+
         private final int[] allYColumnIndexes;
 
         /** Selects the X column in the source's modified column sets. */
@@ -399,8 +404,17 @@ public class RunChartDownsample implements Function<Table, Table> {
         public void onUpdate(final TableUpdate upstream) {
             try (final DownsampleChunkContext context =
                     new DownsampleChunkContext(xColumnSource, valueColumnSources, CHUNK_SIZE)) {
+                // the rows whose X is null are brought up to date before the X range is read: the order check below
+                // reads the X of every changed row and adds those that are null
+                final boolean xModified = upstream.modifiedColumnSet().containsAny(xColumnModified);
+                nullXRows.remove(upstream.removed());
+                upstream.shifted().apply(nullXRows);
+                if (xModified) {
+                    nullXRows.remove(upstream.modified());
+                }
+
                 // removals and shifts keep the rows in order, so only added rows and rows whose X changed are checked
-                if (upstream.modifiedColumnSet().containsAny(xColumnModified)) {
+                if (xModified) {
                     try (final RowSet changed = upstream.added().union(upstream.modified())) {
                         checkXOrderAround(context, changed);
                     }
@@ -441,6 +455,10 @@ public class RunChartDownsample implements Function<Table, Table> {
                         }
                     }
                     states.values().forEach(state -> state.validate(false, context, allYColumnIndexes));
+                    if (!nullXRows.subsetOf(sourceTable.getRowSet())) {
+                        throw new IllegalStateException("nullXRows.subsetOf(sourceTable.getRowSet()) is false, extra "
+                                + "items= " + nullXRows.minus(sourceTable.getRowSet()));
+                    }
                     if (!rowSet.subsetOf(sourceTable.getRowSet())) {
                         throw new IllegalStateException("rowSet.subsetOf(sourceTable.build()) is false, extra items= "
                                 + rowSet.minus(sourceTable.getRowSet()));
@@ -454,7 +472,12 @@ public class RunChartDownsample implements Function<Table, Table> {
         public void init(final boolean usePrev) {
             try (final DownsampleChunkContext context =
                     new DownsampleChunkContext(xColumnSource, valueColumnSources, CHUNK_SIZE)) {
-                checkXOrder(context, usePrev ? sourceTable.getRowSet().prev() : sourceTable.getRowSet(), usePrev);
+                final RowSetBuilderSequential nullRows = RowSetFactory.builderSequential();
+                checkXOrder(context, usePrev ? sourceTable.getRowSet().prev() : sourceTable.getRowSet(), usePrev,
+                        nullRows);
+                try (final WritableRowSet nullRowSet = nullRows.build()) {
+                    nullXRows.subsume(nullRowSet);
+                }
                 rerange(usePrev);
                 handleAdded(context, usePrev, sourceTable.getRowSet());
                 if (VALIDATE) {
@@ -486,42 +509,75 @@ public class RunChartDownsample implements Function<Table, Table> {
         }
 
         /**
-         * Checks that X is not null in the rows of {@code changed}, and does not decrease from each to the next and
-         * from the row before it, in the source's current row order.
+         * Checks that the X values of the rows of {@code changed} that are not null do not decrease from each to the
+         * next and from the nearest rows before and after them whose X is not null, in the source's current row order,
+         * and adds the rows of {@code changed} whose X is null to {@link #nullXRows}, which must hold every other row
+         * of the source whose X is null and none of {@code changed}.
          */
         private void checkXOrderAround(final DownsampleChunkContext context, final RowSet changed) {
             if (changed.isEmpty()) {
                 return;
             }
             final RowSet sourceRows = sourceTable.getRowSet();
-            final long lastPosition = sourceRows.size() - 1;
+            // Each range of changed positions is checked with its neighbors, the nearest rows before and after it
+            // outside nullXRows, found by counting rather than by reading the null X values between. A changed row
+            // whose X is null may stand in for a neighbor, as it is not yet in nullXRows; the check skips it, and the
+            // neighbors of its own range are in the checked sequence, so each X is still compared with the nearest X
+            // before and after it.
+            final long rowsWithX = sourceRows.size() - nullXRows.size();
             final RowSetBuilderSequential neighborhoods = RowSetFactory.builderSequential();
             try (final RowSet positions = sourceRows.invert(changed);
                     final RowSet.RangeIterator ranges = positions.rangeIterator()) {
-                // the neighborhoods of two ranges one row apart share that row
+                // the neighbors of consecutive ranges may be the same row, or a row of the other range
                 long nextPosition = 0;
                 while (ranges.hasNext()) {
                     ranges.next();
-                    final long last = Math.min(ranges.currentRangeEnd() + 1, lastPosition);
-                    neighborhoods.appendRange(Math.max(ranges.currentRangeStart() - 1, nextPosition), last);
-                    nextPosition = last + 1;
+                    final long start = ranges.currentRangeStart();
+                    final long end = ranges.currentRangeEnd();
+                    if (start > 0) {
+                        final long withXBefore = rowsWithXThrough(sourceRows, start - 1);
+                        if (withXBefore > 0) {
+                            final long before = positionWithX(sourceRows, withXBefore);
+                            if (before >= nextPosition) {
+                                neighborhoods.appendKey(before);
+                            }
+                        }
+                    }
+                    if (Math.max(start, nextPosition) <= end) {
+                        neighborhoods.appendRange(Math.max(start, nextPosition), end);
+                        nextPosition = end + 1;
+                    }
+                    final long withXThroughEnd = rowsWithXThrough(sourceRows, end);
+                    if (withXThroughEnd < rowsWithX) {
+                        // nextPosition is at most end + 1, as the previous range's neighbor after it is at most this
+                        // range's start
+                        final long after = positionWithX(sourceRows, withXThroughEnd + 1);
+                        neighborhoods.appendKey(after);
+                        nextPosition = after + 1;
+                    }
                 }
             }
-            // The rows between two neighborhoods are unchanged, so they are still in order and the last row of one
-            // neighborhood is at most the first row of the next: checking the neighborhoods as one sequence finds the
+            // The rows between two neighborhoods are unchanged, so they are still in order and the last X of one
+            // neighborhood is at most the first X of the next: checking the neighborhoods as one sequence finds the
             // same violations as checking each alone.
+            final RowSetBuilderSequential nullRows = RowSetFactory.builderSequential();
             try (final RowSet neighborhoodPositions = neighborhoods.build();
                     final RowSet rows = sourceRows.subSetForPositions(neighborhoodPositions)) {
-                checkXOrder(context, rows, false);
+                checkXOrder(context, rows, false, nullRows);
+            }
+            try (final WritableRowSet nullRowSet = nullRows.build()) {
+                nullXRows.subsume(nullRowSet);
             }
         }
 
         /**
-         * Checks that X is not null and does not decrease from row to row of {@code rows}.
+         * Checks that the X values of {@code rows} that are not null do not decrease from row to row.
          *
-         * @throws IllegalArgumentException if it is null or decreases
+         * @param nullRows receives the rows whose X is null
+         * @throws IllegalArgumentException if X decreases
          */
-        private void checkXOrder(final DownsampleChunkContext context, final RowSet rows, final boolean usePrev) {
+        private void checkXOrder(final DownsampleChunkContext context, final RowSet rows, final boolean usePrev,
+                final RowSetBuilderSequential nullRows) {
             long previousX = Long.MIN_VALUE;
             try (final RowSequence.Iterator it = rows.getRowSequenceIterator()) {
                 while (it.hasMore()) {
@@ -530,9 +586,8 @@ public class RunChartDownsample implements Function<Table, Table> {
                     for (int ii = 0; ii < xChunk.size(); ++ii) {
                         final long x = xChunk.get(ii);
                         if (x == QueryConstants.NULL_LONG) {
-                            throw new IllegalArgumentException("Downsampled X column " + key.xColumnName
-                                    + " must not hold nulls, but row key " + next.asRowKeyChunk().get(ii)
-                                    + " has a null X");
+                            nullRows.appendKey(next.asRowKeyChunk().get(ii));
+                            continue;
                         }
                         if (x < previousX) {
                             throw new IllegalArgumentException("Downsampled X column " + key.xColumnName
@@ -573,18 +628,73 @@ public class RunChartDownsample implements Function<Table, Table> {
         }
 
         /**
-         * Whether the source's X range spans more bins of the current width than the result allows. The X column is
-         * sorted, so the range runs from the first row to the last.
+         * Whether the source's X range spans more bins of the current width than the result allows. The X values that
+         * are not null are sorted, so the range runs from the first of them to the last.
          */
         private boolean spansTooManyBins() {
             final RowSet rows = sourceTable.getRowSet();
-            if (rows.isEmpty()) {
+            if (rows.size() == nullXRows.size()) {
+                // no row has an X
                 return false;
             }
-            final double span =
-                    span(xColumnSource.getLong(rows.firstRowKey()), xColumnSource.getLong(rows.lastRowKey()));
+            final double span = span(edgeX(rows, false, false), edgeX(rows, false, true));
             // a range overlaps at most span / nanosPerPx + 2 bins
             return span / nanosPerPx + 2 > maxBuckets;
+        }
+
+        /**
+         * The first X of {@code rows} that is not null, or the last if {@code last}. {@link #nullXRows} must hold the
+         * rows of {@code rows} whose X is null, and must not hold all of them.
+         */
+        private long edgeX(final RowSet rows, final boolean usePrev, final boolean last) {
+            final long edgeRow = edgeRowWithX(rows, last);
+            return usePrev ? xColumnSource.getPrevLong(edgeRow) : xColumnSource.getLong(edgeRow);
+        }
+
+        /**
+         * The first row of {@code rows} whose X is not null, or the last if {@code last}. {@link #nullXRows} must hold
+         * the rows of {@code rows} whose X is null, and must not hold all of them.
+         */
+        private long edgeRowWithX(final RowSet rows, final boolean last) {
+            final long edgeRow = last ? rows.lastRowKey() : rows.firstRowKey();
+            if (nullXRows.find(edgeRow) < 0) {
+                return edgeRow;
+            }
+            return rows.get(positionWithX(rows, last ? rows.size() - nullXRows.size() : 1));
+        }
+
+        /**
+         * The position in {@code rows}, which holds all of {@link #nullXRows}, of the {@code count}th row counting from
+         * 1 that is not in {@link #nullXRows}; {@code rows} must have at least {@code count} such rows. The position is
+         * found by a binary search, which counts the rows in {@link #nullXRows} before a position by its place in
+         * {@link #nullXRows}, so a long run of null X values is not read.
+         */
+        private long positionWithX(final RowSet rows, final long count) {
+            // at least count - 1 rows precede it, and at most every row in nullXRows besides
+            long low = count - 1;
+            long high = Math.min(rows.size() - 1, count - 1 + nullXRows.size());
+            while (low < high) {
+                final long mid = (low + high) >>> 1;
+                if (rowsWithXThrough(rows, mid) < count) {
+                    low = mid + 1;
+                } else {
+                    high = mid;
+                }
+            }
+            return low;
+        }
+
+        /**
+         * The number of rows not in {@link #nullXRows} at positions up to and including {@code position} in
+         * {@code rows}, which holds all of {@link #nullXRows}.
+         */
+        private long rowsWithXThrough(final RowSet rows, final long position) {
+            if (nullXRows.isEmpty()) {
+                return position + 1;
+            }
+            final long found = nullXRows.find(rows.get(position));
+            final long nullsThrough = found >= 0 ? found + 1 : -found - 1;
+            return position + 1 - nullsThrough;
         }
 
         /**
@@ -616,7 +726,7 @@ public class RunChartDownsample implements Function<Table, Table> {
         }
 
         private void rerange(final boolean usePrev) {
-            // read the first and last value in the source table, and work out our new nanosPerPx value
+            // read the first and last X value in the source table, and work out our new nanosPerPx value
             final long first;
             final long last;
             if (rangeMode == RangeMode.ZOOM) {
@@ -624,14 +734,12 @@ public class RunChartDownsample implements Function<Table, Table> {
                 last = key.zoomRange[1];
             } else {
                 final RowSet rowSet = usePrev ? sourceTable.getRowSet().prev() : sourceTable.getRowSet();
-                if (rowSet.isEmpty()) {
+                if (rowSet.size() == nullXRows.size()) {
+                    // no row has an X
                     first = last = 0;
-                } else if (usePrev) {
-                    first = xColumnSource.getPrevLong(rowSet.firstRowKey());
-                    last = xColumnSource.getPrevLong(rowSet.lastRowKey());
                 } else {
-                    first = xColumnSource.getLong(rowSet.firstRowKey());
-                    last = xColumnSource.getLong(rowSet.lastRowKey());
+                    first = edgeX(rowSet, usePrev, false);
+                    last = edgeX(rowSet, usePrev, true);
                 }
             }
 
@@ -672,6 +780,10 @@ public class RunChartDownsample implements Function<Table, Table> {
                     BucketState bucket = null;
                     for (int indexInChunk = 0; indexInChunk < xValueChunk.size(); indexInChunk++) {
                         final long xValue = xValueChunk.get(indexInChunk);
+                        if (xValue == QueryConstants.NULL_LONG) {
+                            // in no bucket
+                            continue;
+                        }
                         final long bin = binOf(xValue);
 
                         if (lastBin != bin || bucket == null) {
@@ -702,7 +814,12 @@ public class RunChartDownsample implements Function<Table, Table> {
                     long lastBin = 0;
                     BucketState bucket = null;
                     for (int i = 0; i < dateChunk.size(); i++) {
-                        final long bin = binOf(dateChunk.get(i));
+                        final long x = dateChunk.get(i);
+                        if (x == QueryConstants.NULL_LONG) {
+                            // in no bucket
+                            continue;
+                        }
+                        final long bin = binOf(x);
 
                         if (lastBin != bin || bucket == null) {
                             bucket = getBucket(bin);
@@ -752,14 +869,27 @@ public class RunChartDownsample implements Function<Table, Table> {
                     long lastBin = 0;
                     BucketState bucket = null;
                     for (int indexInChunk = 0; indexInChunk < oldDateChunk.size(); indexInChunk++) {
-                        final long bin = binOf(oldDateChunk.get(indexInChunk));
-                        final long newBin = binOf(newDateChunk.get(indexInChunk));
+                        final long oldX = oldDateChunk.get(indexInChunk);
+                        final long newX = newDateChunk.get(indexInChunk);
+                        final long rowIndex = keyChunk.get(indexInChunk);
+                        if (oldX == QueryConstants.NULL_LONG) {
+                            // the row was in no bucket
+                            if (newX != QueryConstants.NULL_LONG) {
+                                getOrCreateBucket(binOf(newX)).append(rowIndex, valueChunks, indexInChunk);
+                            }
+                            continue;
+                        }
+                        final long bin = binOf(oldX);
 
                         if (lastBin != bin || bucket == null) {
                             bucket = getBucket(bin);
                             lastBin = bin;
                         }
-                        final long rowIndex = keyChunk.get(indexInChunk);
+                        if (newX == QueryConstants.NULL_LONG) {
+                            bucket.remove(rowIndex);
+                            continue;
+                        }
+                        final long newBin = binOf(newX);
                         if (bin != newBin) {
                             // item moved between buckets
                             bucket.remove(rowIndex);
@@ -885,10 +1015,15 @@ public class RunChartDownsample implements Function<Table, Table> {
             }
         }
 
+        /**
+         * The rows the result holds: those each bucket keeps, and those that keep the gaps drawn for rows with a null
+         * X.
+         */
         private WritableRowSet indexFromStates() {
             // TODO this couldnt be uglier if i tried
+            final RowSetBuilderRandom result;
             if (rangeMode == RangeMode.ZOOM) {
-                return Stream.concat(
+                result = Stream.concat(
                         Stream.of(head, tail).filter(s -> !s.getRowSet().isEmpty()), // note: we only filter these two,
                                                                                      // since states shouldn't contain
                                                                                      // empty indexes anyway
@@ -899,15 +1034,80 @@ public class RunChartDownsample implements Function<Table, Table> {
                         }, (b1, b2) -> {
                             b1.addRowSet(b2.build());
                             return b1;
-                        }).build();
+                        });
+            } else {
+                result = states.values().stream().reduce(RowSetFactory.builderRandom(), (builder, state) -> {
+                    builder.addRowSet(state.makeRowSet());
+                    return builder;
+                }, (b1, b2) -> {
+                    b1.addRowSet(b2.build());
+                    return b1;
+                });
             }
-            return states.values().stream().reduce(RowSetFactory.builderRandom(), (builder, state) -> {
-                builder.addRowSet(state.makeRowSet());
-                return builder;
-            }, (b1, b2) -> {
-                b1.addRowSet(b2.build());
-                return b1;
-            }).build();
+            addNullXGaps(result);
+            return result.build();
+        }
+
+        /**
+         * Adds to {@code builder} the rows that draw the gaps of the rows with a null X: for each run of them, the row
+         * before it, its first row and the row after it. The X values that are not null are sorted, so each bucket's
+         * rows are all the rows with an X from its first row to its last, and only rows with a null X lie between one
+         * bucket's last row and the next bucket's first. Each run between two buckets is kept, since the line between
+         * them may cross any part of the chart. A bucket other than the head and tail is drawn within one pixel, where
+         * one gap looks the same as several, so only the first run within it is kept; runs within the head and tail are
+         * drawn outside the zoom range. A run before the first row with an X, or after the last, is not drawn between
+         * two rows and adds nothing.
+         */
+        private void addNullXGaps(final RowSetBuilderRandom builder) {
+            if (nullXRows.isEmpty()) {
+                return;
+            }
+            final boolean withHead = rangeMode == RangeMode.ZOOM && head.getRowSet().isNonempty();
+            final boolean withTail = rangeMode == RangeMode.ZOOM && tail.getRowSet().isNonempty();
+            final BucketState[] buckets = new BucketState[states.size() + (withHead ? 1 : 0) + (withTail ? 1 : 0)];
+            int bucketCount = 0;
+            if (withHead) {
+                buckets[bucketCount++] = head;
+            }
+            for (final BucketState bucket : states.values()) {
+                buckets[bucketCount++] = bucket;
+            }
+            Arrays.sort(buckets, withHead ? 1 : 0, bucketCount,
+                    Comparator.comparingLong((final BucketState bucket) -> bucket.getRowSet().firstRowKey()));
+            if (withTail) {
+                buckets[bucketCount++] = tail;
+            }
+
+            try (final RowSet.RangeIterator nullRanges = nullXRows.rangeIterator()) {
+                for (int bi = 0; bi < bucketCount; ++bi) {
+                    final RowSet bucketRows = buckets[bi].getRowSet();
+                    // the bucket's first and last rows have an X, so each range found starts after them
+                    if (!nullRanges.advance(bucketRows.firstRowKey())) {
+                        return;
+                    }
+                    final long last = bucketRows.lastRowKey();
+                    if (nullRanges.currentRangeStart() < last && buckets[bi] != head && buckets[bi] != tail) {
+                        final long runStart = nullRanges.currentRangeStart();
+                        // the bucket's rows before and after the run, as the run is in no bucket
+                        final long afterPosition = -bucketRows.find(runStart) - 1;
+                        builder.addKey(bucketRows.get(afterPosition - 1));
+                        builder.addKey(runStart);
+                        builder.addKey(bucketRows.get(afterPosition));
+                    }
+                    if (bi + 1 == bucketCount) {
+                        return;
+                    }
+                    if (!nullRanges.advance(last)) {
+                        return;
+                    }
+                    final long nextFirst = buckets[bi + 1].getRowSet().firstRowKey();
+                    if (nullRanges.currentRangeStart() < nextFirst) {
+                        builder.addKey(last);
+                        builder.addKey(nullRanges.currentRangeStart());
+                        builder.addKey(nextFirst);
+                    }
+                }
+            }
         }
     }
 
