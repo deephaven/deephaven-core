@@ -38,7 +38,7 @@ When constructing an `IcebergCatalogAdapter`, the following parameters can be sp
 - `properties`: A map of properties for the catalog.
 - `hadoopConfig`: A map of Hadoop configuration properties.
 - `catalog`: An instance of [`org.apache.iceberg.catalog.Catalog`](https://iceberg.apache.org/javadoc/latest/org/apache/iceberg/catalog/Catalog.html) to wrap.
-- `instructions`: The [`S3Instructions`](/core/javadoc/io/deephaven/extensions/s3/S3Instructions.html) that configure the Deephaven-managed AWS clients. Deephaven also uses them to read and write table data when no other data instructions are set. Property injection, which is enabled by default, must stay enabled in `options`, or the call throws an `IllegalArgumentException`.
+- `instructions`: The [`S3Instructions`](/core/javadoc/io/deephaven/extensions/s3/S3Instructions.html) that configure the Deephaven-managed AWS clients. Deephaven also uses them to read and write table data when no other data instructions are set. Property injection, which is enabled by default, must stay enabled in `options`, or the call throws an `IllegalArgumentException`. The call also throws an `IllegalArgumentException` if the catalog properties set `client.factory` or `s3.client-factory-impl`, because Deephaven sets both itself.
 
 ## Methods
 
