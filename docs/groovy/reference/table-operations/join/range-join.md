@@ -2,22 +2,31 @@
 title: rangeJoin
 ---
 
-The `rangeJoin` method creates a new table containing _all_ the rows and columns of the left table, plus additional columns containing aggregated data from the right table. The range of rows that respond to the join operation is determined by one or more [exact-match criteria](#exact-match-expressions) and a [range-match criteria](#range-match-expressions).
+The `rangeJoin` method creates a new table containing _all_ the rows of the left table and its columns, plus one column for each aggregation output, containing aggregated data from the right table.
+
+`rangeJoin` is a [join](../../../how-to-guides/joins-timeseries-range.md#range-joins) plus [aggregation](../../../conceptual/aggregations.md). For each left-table row, it finds the right-table rows that match the row, then aggregates them into the appended columns. A right-table row matches when:
+
+- Its values equal the left row's values in every [exact match](#exact-match-expressions) column.
+- Its [right range column](#range-match-expression) value satisfies the [range match expression](#range-match-expression) for that left row.
+
+The matching right-table rows for a left row are that row's _responsive range_.
 
 > [!NOTE]
-> Currently, implementations only support static (i.e., `!isRefreshing`) Tables and `group` aggregations. This operation remains under active development.
-
-For columns appended to the left table (joins), cell values equal aggregations over vectors of values from the right table. These vectors are formed from all values in the right table where the right table keys fall within the ranges of keys defined by the left table (responsive ranges).
-
-> [!NOTE]
-> `null` and `NaN` cell values in the right range column are discarded. They are never included in the vectors used for aggregation. For all rows that are not discarded, the right table must be sorted according to the right range column for all rows within a group.
+> `rangeJoin` has the following restrictions:
+>
+> - It supports only [static tables](../../../conceptual/table-types.md#static-tables). If either table's [`isRefreshing`](../metadata/isRefreshing.md) method returns `true`, `rangeJoin` throws an exception.
+> - It supports only the [`AggGroup`](../group-and-aggregate/AggGroup.md) aggregation.
+> - It discards right-table rows with `null` or `NaN` in the [right range column](#range-match-expression) and never includes them in an [aggregation](../../../conceptual/aggregations.md).
+> - Within each set of remaining right-table rows that share the same exact-match values, the right range column must be [sorted](../sort/sort.md) in ascending order. If such a set matches at least one left row and is out of order, `rangeJoin` throws an exception.
 
 ## Syntax
 
 ```groovy syntax
-table.rangeJoin(rightTable, exactMatches, rangeMatch, aggregations)
 table.rangeJoin(rightTable, columnsToMatch, aggregations)
+table.rangeJoin(rightTable, exactMatches, rangeMatch, aggregations)
 ```
+
+Both forms behave identically. The first form parses match expression strings. The second form takes [`JoinMatch`](/core/javadoc/io/deephaven/api/JoinMatch.html) and [`RangeJoinMatch`](/core/javadoc/io/deephaven/api/RangeJoinMatch.html) objects directly, which is useful when code already builds those objects.
 
 ## Parameters
 
@@ -27,130 +36,129 @@ table.rangeJoin(rightTable, columnsToMatch, aggregations)
 The table to join with.
 
 </Param>
-<Param name="exactMatches" type="Collection<? extends JoinMatch">
+<Param name="columnsToMatch" type="Collection<String>">
 
-A collection of [`JoinMatch`es](/core/javadoc/io/deephaven/api/JoinMatch.html) that dictate exact-match criteria. That is, rows from `rightTable` that might be responsive to rows from the left table will have identical values for the column pairs expressed by these matches.
+Match expressions, parsed as zero or more [exact match expressions](#exact-match-expressions) followed by exactly one [range match expression](#range-match-expression). The range match expression must be the last element. Use this parameter in place of `exactMatches` and `rangeMatch`.
 
 For example:
 
-- Match on the same column name in both tables: `"commonColumn"`.
-- Match on `LeftCol` and `RightCol` in the left and right tables, respectively: `"LeftCol = RightCol"`.
+- `["LeftStartColumn < RightRangeColumn < LeftEndColumn"]`
+- `["CommonColumn", "LeftStartColumn <= RightRangeColumn <= LeftEndColumn"]`
 
-This collection may be left empty.
+</Param>
+<Param name="exactMatches" type="Collection<? extends JoinMatch>">
+
+A collection of [`JoinMatch`](/core/javadoc/io/deephaven/api/JoinMatch.html) objects that define the exact-match criteria. A right row can be responsive to a left row only if the two rows have identical values in every column pair these matches name. The collection can be empty.
+
+[`JoinMatch.from`](/core/javadoc/io/deephaven/api/JoinMatch.html#from(java.lang.String...)) creates the collection from [exact match expressions](#exact-match-expressions), for example `JoinMatch.from("CommonColumn")`.
 
 </Param>
 <Param name="rangeMatch" type="RangeJoinMatch">
 
-Specifies the range match criteria for determining the responsive rows from `rightTable` for each row from this Table, within the buckets created by matching on `the exactMatches`.
+A [`RangeJoinMatch`](/core/javadoc/io/deephaven/api/RangeJoinMatch.html) that defines the range criteria. Among the `rightTable` rows that share a left row's exact-match values, it determines which rows are responsive to that left row.
 
-For example:
-
-`"leftStartColumn < rightRangeColumn < leftEndColumn"`
-
-`"leftStartColumn <= rightRangeColumn <= leftEndColumn"`
-
-`"<- leftStartColumn <= rightRangeColumn <= leftEndColumn ->"`
-
-</Param>
-<Param name="columnsToMatch" type="Collection<String>">
-
-Match expressions, parsed as zero-or-more [exact match expressions](#exact-match-expressions) followed by a single [range match expression](#range-match-expressions). Use this parameter in place of `exactMatches` and `rangeMatch`.
-
-For example:
-
-- `List.of("LeftStartColumn < RightRangeColumn < LeftEndColumn")`
-- `List.of("CommonColumn", "LeftStartColumn <= RightRangeColumn <= LeftEndColumn")`
+[`RangeJoinMatch.parse`](/core/javadoc/io/deephaven/api/RangeJoinMatch.html#parse(java.lang.String)) creates it from a [range match expression](#range-match-expression), for example `RangeJoinMatch.parse("LeftStartColumn < RightRangeColumn < LeftEndColumn")`.
 
 </Param>
 <Param name="aggregations" type="Collection<? extends Aggregation>">
 
-The aggregations to perform over the responsive ranges from `rightTable` for each row from this Table. Only [`group`](../group-and-aggregate/AggGroup.md) aggregations are supported.
+The aggregations to perform over the responsive ranges from `rightTable` for each row of the left table. `rangeJoin` supports only [`AggGroup`](../group-and-aggregate/AggGroup.md) aggregations. An output column with the same name as a left-table column replaces that column in the result.
 
 </Param>
 </ParamTable>
 
-### Match Expressions
+### Match expressions
 
-Join key ranges are defined by zero-or-more [exact join matches](#exact-match-expressions) and a single [range match expression](#range-match-expressions).
+Zero or more [exact match expressions](#exact-match-expressions) and a single [range match expression](#range-match-expression) determine each left row's responsive range. In `columnsToMatch`, the [range match expression](#range-match-expression) must be the last match in the list.
 
-#### Exact Match Expressions
+#### Exact match expressions
 
-Exact match expressions are parsed like other [join operations](../../../how-to-guides/joins-exact-relational.md). That is, they are either a column name common to both tables or a column name from the left table followed by an equals sign followed by a column name from the right table.
+Exact match expressions use the same syntax as the match expressions of other [join operations](../../../how-to-guides/joins-exact-relational.md). An exact match expression is either a column name that both tables share, or a left-table column name and a right-table column name separated by `=` or `==`.
 
 For example:
 
-- Match on the same column name in both tables: `"commonColumn"`.
-- Match on `LeftCol` and `RightCol` in the left and right tables, respectively: `"LeftCol = RightCol"`.
+- Match on the same column name in both tables: `"CommonColumn"`
+- Match on `LeftCol` and `RightCol` in the left and right tables, respectively: `"LeftCol = RightCol"`
 
-#### Range Match Expressions
+#### Range match expression
 
-The range match expression is a ternary logical expression that expresses the relationship between a left start column, right range column, and left end column.
+The range match expression is a three-part comparison of three columns, written in this order:
 
-The `<` or `<=` logical operator separates each column name pair.
+- The _left start column_ is a left-table column that bounds the start of each left row's range.
+- The _right range column_ is a right-table column that holds the values compared against that range.
+- The _left end column_ is a left-table column that bounds the end of each left row's range.
 
-Finally, the entire expression may be preceded by a left arrow (`<-`) and/or followed by a right arrow (`->`). The arrows indicate that range match can "allow preceding" or "allow following" to match values outside the explicit range.
+In `"LStartValue < RValue < LEndValue"`, `LStartValue` is the left start column, `RValue` is the right range column, and `LEndValue` is the left end column.
 
-- **Allow preceding** means that if no matching right range column value is equal to the left start column value, the immediately preceding matching right row should be included in the aggregation if such a row exists.
-- **Allow following** means that if no matching right range column value is equal to the left end column value, the immediately following matching right row should be included in the aggregation if such a row exists.
+The left start column and the left end column must be different columns. All three columns must have compatible data types, and that type must be a primitive type or implement `Comparable`.
+
+A `<` or `<=` comparison operator separates each pair of adjacent column names.
 
 For range matches that _exclude_ the left start and end column values, use the following syntax:
 
-`"leftStartColumn < rightRangeColumn < leftEndColumn"`
+`"LeftStartColumn < RightRangeColumn < LeftEndColumn"`
 
 For range matches that _include_ the left start and end column values, use the following syntax:
 
-`"leftStartColumn <= rightRangeColumn <= leftEndColumn"`
+`"LeftStartColumn <= RightRangeColumn <= LeftEndColumn"`
 
-For range matches that _include_ the left start and end column values, as well as allow preceding and following values, use the following syntax:
+The expression can start with a left arrow (`<-`), end with a right arrow (`->`), or both. Each arrow lets the aggregation include one right row outside the explicit range:
 
-`"<- leftStartColumn <= rightRangeColumn <= leftEndColumn ->"`
+- **Allow preceding** (`<-`): If no matching right range column value equals the left start column value, the aggregation includes the immediately preceding matching right row, if one exists.
+- **Allow following** (`->`): If no matching right range column value equals the left end column value, the aggregation includes the immediately following matching right row, if one exists.
 
-#### Special Cases
+Each arrow requires `<=` on its side of the range: `<-` between the left start column and the right range column, and `->` between the right range column and the left end column.
 
-To produce aggregated output, [range match expressions](#range-match-expressions) must define a range of values to aggregate over. There are a few noteworthy special cases of ranges.
+For range matches that _include_ the left start and end column values and also allow a preceding and a following row, use the following syntax:
 
-##### Empty Range
-
-An empty range occurs for any left row with no matching right rows. That is, no non-null, non-NaN right rows were found using the exact join matches, or none were in range according to the `rangeMatch`. For an empty range, the aggregation output is an empty vector.
-
-##### Single-Value Ranges
-
-A single-value range is a range where the left row’s values for the left start column and left end column are equal, and both relative matches are inclusive (`<=` and `>=`, respectively). Only rows within the bucket where the right range column matches the single value are included in the output aggregations for a single-value range.
-
-##### Invalid Ranges
-
-An invalid range occurs in two scenarios:
-
-- When the range is inverted - i.e., when the value of the left start column is greater than that of the left end column.
-- When either relative-match is exclusive (< or >) and the value in the left start column equals the value in the left end column.
-
-For invalid ranges, the result row will be `null` for all aggregation output columns.
-
-##### Undefined Ranges
-
-An undefined range occurs when either the left start column or the left end column is `NaN`. For rows with an undefined range, the corresponding output values will be `null` (as with invalid ranges).
-
-##### Unbounded Ranges
-
-A partially or fully unbounded range occurs when either the left start column or the left end column is `null`.
-
-- If the left start column value is `null` and the left end column value is non-null, the range is unbounded at the beginning, and only the left end column subexpression will be used for the match.
-- If the left start column value is non-null and the left end column value is `null`, the range is unbounded at the end, and only the left start column subexpression will be used for the match.
-- If the left start column _and_ left end column values are `null`, the range is unbounded, and all rows will be included.
+`"<- LeftStartColumn <= RightRangeColumn <= LeftEndColumn ->"`
 
 ## Returns
 
-A Table.
+A new table.
+
+## Special cases
+
+The [range match expression](#range-match-expression) defines a range for each left row. The following sections describe ranges that are empty, contain a single value, are invalid, are undefined, or are unbounded.
+
+### Empty ranges
+
+An empty range occurs for any left row whose responsive range contains no right rows. That is, none of the right rows that share the left row's exact-match values falls within the range. Right rows with a `null` or `NaN` right range column value never count. For an empty range, the aggregation output is an empty [vector](../../../conceptual/arrays-vs-vectors.md).
+
+### Single-value ranges
+
+A single-value range is a range where the left row's values for the left start column and left end column are equal, and both comparison operators in the range match expression are inclusive (`<=`). Without the `<-` and `->` arrows, the aggregations for a single-value range include only right rows that share the left row's exact-match values and whose right range column value equals that single value. If no such right row exists, `<-` adds the immediately preceding matching right row and `->` adds the immediately following one.
+
+### Invalid ranges
+
+An invalid range occurs in two scenarios:
+
+- When the range is inverted — that is, when the value of the left start column is greater than that of the left end column.
+- When either comparison operator in the range match expression is exclusive (`<`) and the value in the left start column equals the value in the left end column.
+
+The `<-` and `->` arrows do not change either case. For an invalid range, every aggregation output column in the result row is `null`.
+
+### Undefined ranges
+
+An undefined range occurs when either the left start column or the left end column is `NaN`. As with invalid ranges, every aggregation output column for a row with an undefined range is `null`.
+
+### Unbounded ranges
+
+A partially or fully unbounded range occurs when either the left start column or the left end column is `null`.
+
+- If the left start column value is `null` and the left end column value is non-null, the range is unbounded at the beginning, and the match uses only the comparison between the right range column and the left end column.
+- If the left start column value is non-null and the left end column value is `null`, the range is unbounded at the end, and the match uses only the comparison between the left start column and the right range column.
+- If the left start column _and_ left end column values are `null`, the range is unbounded, and the aggregation includes all right rows that share the left row's exact-match values.
 
 ## Examples
 
-The following example creates a left table (`lt`) and right table (`rt`), then calls `rangeJoin`. The right table is joined to the left table on the `Y` column, and the [range match expression](#range-match-expressions) specifies that matching rows should contain a value in the `RValue` column that is greater than the corresponding `LStartValue` row and less than the corresponding `LEndValue` row. The last argument calls the [`group`](../group-and-aggregate/AggGroup.md) aggregation to group the responsive `X` values from `rt` into a new `GroupedX` column. Naming the output `GroupedX` keeps it from replacing the left table's `X` column.
+The following example creates a left table (`lt`) and right table (`rt`), then calls `rangeJoin`. The join matches rows on the `Y` column, and the [range match expression](#range-match-expression) requires each matching right row's `RValue` to be greater than the left row's `LStartValue` and less than its `LEndValue`. The last argument uses the [`AggGroup`](../group-and-aggregate/AggGroup.md) aggregation to collect the `X` values from each responsive range in `rt` into a [vector](../../../conceptual/arrays-vs-vectors.md) in a new `GroupedX` column. Naming the output `GroupedX` keeps it from replacing the left table's `X` column.
 
-```groovy order=lt,rt,result
-lt = emptyTable(20).updateView("X=ii", "Y=X % 5", "LStartValue=ii / 0.7", "LEndValue=ii / 0.1")
-rt = emptyTable(20).updateView("X=ii", "Y=X % 5", "RValue=ii / 0.3")
+```groovy order=result,lt,rt
+lt = emptyTable(20).updateView("X = ii", "Y = X % 5", "LStartValue = ii / 0.7", "LEndValue = ii / 0.1")
+rt = emptyTable(20).updateView("X = ii", "Y = X % 5", "RValue = ii / 0.3")
 
-result = lt.rangeJoin(rt, List.of("Y", "LStartValue < RValue < LEndValue"), List.of(AggGroup("GroupedX = X")))
+result = lt.rangeJoin(rt, ["Y", "LStartValue < RValue < LEndValue"], [AggGroup("GroupedX = X")])
 ```
 
 The following breakdown explains why `X` values are grouped as they are.
@@ -158,17 +166,38 @@ The following breakdown explains why `X` values are grouped as they are.
 - `X` = `0` in `lt`
   - `LStartValue` and `LEndValue` are both `0`. The range expression uses `<`, so this is an [invalid range](#invalid-ranges), which results in a `null` cell in the `GroupedX` column.
 - `X` = `1` in `lt`
-  - When `X` is `1`, `Y` is `1`. The range expression specifies that `RValue` must be greater than `1.4286` and less than `10`. The range join searches rows where `Y` = `1`, and checks if the corresponding `RValue` cell satisfies the criteria. In this case, it's true only when `X` is `1`.
+  - When `X` is `1`, `Y` is `1`. The range expression specifies that `RValue` must be greater than `1.4286` and less than `10`. The range join searches the `rt` rows where `Y` = `1` and checks whether each `RValue` satisfies the criteria. Only the `rt` row where `X` is `1` does.
 - `X` = `3` in `lt`
   - When `X` is `3`, `Y` is `3`. `RValue` must be greater than `4.2857` and less than `30`. The `X` values where `Y` = `3` and `RValue` satisfies these criteria are `3` and `8`.
 - `X` = `6` in `lt`
   - When `X` is `6`, `Y` is `1`. `RValue` must be greater than `8.5714` and less than `60`. The `X` values where `Y` = `1` and `RValue` satisfies these criteria are `6`, `11`, and `16`.
 
+The following example uses an inclusive range with both arrows. The right table's `RValue` column holds the multiples of 3 from `0` to `33`.
+
+- The first left row covers `2` to `8`. The `RValue` values `3` and `6` fall in it. No `RValue` equals `2` or `8`, so the arrows also add the rows where `RValue` is `0` and `9`, and `GroupedX` is `[0, 1, 2, 3]`.
+- The second left row covers `12` to `18`. The `RValue` values `12`, `15`, and `18` fall in it. Both bounds have an equal `RValue`, so the arrows add nothing, and `GroupedX` is `[4, 5, 6]`.
+- The third left row covers `22` to `28`. The `RValue` values `24` and `27` fall in it. No `RValue` equals `22` or `28`, so the arrows also add the rows where `RValue` is `21` and `30`, and `GroupedX` is `[7, 8, 9, 10]`.
+
+```groovy order=result,lt,rt
+lt = emptyTable(3).updateView("LStartValue = ii * 10 + 2", "LEndValue = ii * 10 + 8")
+rt = emptyTable(12).updateView("X = ii", "RValue = ii * 3")
+
+result = lt.rangeJoin(rt, ["<- LStartValue <= RValue <= LEndValue ->"], [AggGroup("GroupedX = X")])
+```
+
 ## Related documentation
 
+- [Aggregations](../../../conceptual/aggregations.md)
+- [Arrays vs vectors](../../../conceptual/arrays-vs-vectors.md)
+- [Table types](../../../conceptual/table-types.md)
 - [Exact and relational joins](../../../how-to-guides/joins-exact-relational.md)
-- [Time series and range joins](../../../how-to-guides/joins-timeseries-range.md)
+- [Inexact, time-series, and range joins](../../../how-to-guides/joins-timeseries-range.md)
 - [Create an empty table](../../../how-to-guides/new-and-empty-table.md#emptytable)
-- [`empty_table`](../create/emptyTable.md)
-- [`group`](../group-and-aggregate/AggGroup.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/TableOperations.html#rangeJoin(TABLE,java.util.Collection,java.util.Collection))
+- [`emptyTable`](../create/emptyTable.md)
+- [`AggGroup`](../group-and-aggregate/AggGroup.md)
+- [`isRefreshing`](../metadata/isRefreshing.md)
+- [`sort`](../sort/sort.md)
+- [`updateView`](../select/update-view.md)
+- [`rangeJoin` Javadoc](/core/javadoc/io/deephaven/api/TableOperations.html#rangeJoin(TABLE,java.util.Collection,java.util.Collection))
+- [`JoinMatch` Javadoc](/core/javadoc/io/deephaven/api/JoinMatch.html)
+- [`RangeJoinMatch` Javadoc](/core/javadoc/io/deephaven/api/RangeJoinMatch.html)
