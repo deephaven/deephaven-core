@@ -1302,6 +1302,10 @@
               {
                 "label": "LivenessScope",
                 "path": "reference/engine/LivenessScope.md"
+              },
+              {
+                "label": "remove_data_index",
+                "path": "reference/engine/remove-data-index.md"
               }
             ]
           },

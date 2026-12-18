@@ -2,9 +2,9 @@
 title: hasDataIndex
 ---
 
-Checks if a data index exists for a given table and specified key column(s).
+`hasDataIndex` checks if a table has a [data index](../../how-to-guides/data-indexes.md) for the given key column(s). A data index maps each key value to the rows that contain it, and many table operations can use one if it is present. To retrieve the index itself, use [`getDataIndex`](./getDataIndex.md).
 
-This method is part of the `io.deephaven.engine.table.impl.indexer.DataIndexer` class and is typically used via a static import.
+`hasDataIndex` is a static method of the [`io.deephaven.engine.table.impl.indexer.DataIndexer`](/core/javadoc/io/deephaven/engine/table/impl/indexer/DataIndexer.html) class. Import it with `import static`.
 
 ## Syntax
 
@@ -12,60 +12,70 @@ This method is part of the `io.deephaven.engine.table.impl.indexer.DataIndexer` 
 result = hasDataIndex(someTable, "KeyColumn1")
 result = hasDataIndex(someTable, "KeyColumn1", "KeyColumn2")
 result = hasDataIndex(someTable, ["KeyColumn1", "KeyColumn2"] as String[])
+result = hasDataIndex(someTable, ["KeyColumn1", "KeyColumn2"])
 ```
 
 ## Parameters
 
 <ParamTable>
 <Param name="table" type="Table">
-The table to check for an existing data index.
+The table to check for an existing [data index](../../how-to-guides/data-indexes.md).
 </Param>
 <Param name="keyColumnNames" type="String...">
-The name(s) of the key column(s) defining the index (varargs).
+The name(s) of the key column(s) to check. This parameter also accepts a `String[]` array.
 </Param>
-<Param name="keyColumnNames" type="String[]">
-The name(s) of the key column(s) defining the index (array).
+<Param name="keyColumnNames" type="Collection<String>">
+The name(s) of the key column(s) to check, as a collection such as a Groovy list.
 </Param>
 </ParamTable>
 
 ## Returns
 
-Returns `true` if a data index exists for the table and key column(s); `false` otherwise.
+Returns `true` if the table has a [usable](./getDataIndex.md#returns) [data index](../../how-to-guides/data-indexes.md) whose key columns are exactly `keyColumnNames`, in any order; `false` otherwise, including when no key column names are given.
+
+A table can have a data index that [`getOrCreateDataIndex`](./getOrCreateDataIndex.md) did not create for it. Deephaven creates one for each [partitioning column](../../how-to-guides/data-indexes.md#partitioning-columns-as-data-indexes), registers [indexes saved with Parquet files](../../how-to-guides/data-indexes.md#persist-data-indexes-with-parquet), and some derived tables [inherit their parent's indexes](../../how-to-guides/data-indexes.md#data-index-inheritance).
+
+`hasDataIndex` throws a [`NoSuchColumnException`](/core/javadoc/io/deephaven/engine/table/impl/NoSuchColumnException.html) if a key column does not exist in the table. This does not apply to a table that is not yet [set up for indexing](./getDataIndex.md#returns). For such a table, `hasDataIndex` returns `false` instead, even when a column name is misspelled.
+
+The result describes the table at the time of the call. A later call for the same key column(s) can return `false` in these cases:
+
+- [`removeDataIndex`](./removeDataIndex.md) removed the index.
+- On a [refreshing](../../conceptual/table-types.md) table, the index's backing table failed during an update.
+- On a refreshing table, every [liveness scope](../../conceptual/liveness-scope-concept.md) and table operation that manages the index released it.
 
 ## Examples
 
-The following example demonstrates how to use `hasDataIndex` to check for the existence of data indexes on a source table.
+The following example uses [`getOrCreateDataIndex`](./getOrCreateDataIndex.md) to create an index on `Key1` and then checks three sets of key columns. Only the check for `Key1` returns `true`. The check for `Key2` alone and the check for `Key1` and `Key2` together both return `false`, because `hasDataIndex` looks only for an index whose key columns are exactly the given columns.
 
-```groovy
+```groovy order=:log,source
 import static io.deephaven.engine.table.impl.indexer.DataIndexer.getOrCreateDataIndex
 import static io.deephaven.engine.table.impl.indexer.DataIndexer.hasDataIndex
 
-// Create a source table
-def sourceTable = emptyTable(100).update(
-    "Key1 = (int)i % 10",
-    "Key2 = (int)i % 5",
-    "Value = i"
-)
+source = emptyTable(10).update("Key1 = i % 3", "Key2 = i % 2", "Value = i")
 
-// Create an index on Key1
-def indexKey1 = getOrCreateDataIndex(sourceTable, "Key1")
+getOrCreateDataIndex(source, "Key1")
 
-// Check if an index exists for Key1
-def hasIndexOnKey1 = hasDataIndex(sourceTable, "Key1")
+hasIndexOnKey1 = hasDataIndex(source, "Key1")
 println "Index exists on Key1: ${hasIndexOnKey1}"  // Output: true
 
-// Check if an index exists for Key2 (it doesn't yet)
-def hasIndexOnKey2 = hasDataIndex(sourceTable, "Key2")
+hasIndexOnKey2 = hasDataIndex(source, "Key2")
 println "Index exists on Key2: ${hasIndexOnKey2}"  // Output: false
 
-// Check if an index exists for Key1 and Key2 (it doesn't yet)
-def hasIndexOnKey1Key2 = hasDataIndex(sourceTable, "Key1", "Key2")
+hasIndexOnKey1Key2 = hasDataIndex(source, "Key1", "Key2")
 println "Index exists on Key1, Key2: ${hasIndexOnKey1Key2}" // Output: false
 ```
 
 ## Related documentation
 
-- [Create data indexes](../../how-to-guides/data-indexes.md)
+- [Incremental update model](../../conceptual/table-update-model.md)
+- [Liveness scopes](../../conceptual/liveness-scope-concept.md)
+- [Table types](../../conceptual/table-types.md)
+- [Data indexes](../../how-to-guides/data-indexes.md)
+- [`emptyTable`](../table-operations/create/emptyTable.md)
 - [`getDataIndex`](./getDataIndex.md)
-- [`getOrCreateDataIndex`](./getOrCreateDataIndex.md) (To be created)
-- [`DataIndexer` Javadoc](https://docs.deephaven.io/core/javadoc/io/deephaven/engine/table/impl/indexer/DataIndexer.html)
+- [`getOrCreateDataIndex`](./getOrCreateDataIndex.md)
+- [`removeDataIndex`](./removeDataIndex.md)
+- [`update`](../table-operations/select/update.md)
+- [`view`](../table-operations/select/view.md)
+- [`DataIndexer` Javadoc](/core/javadoc/io/deephaven/engine/table/impl/indexer/DataIndexer.html)
+- [`NoSuchColumnException` Javadoc](/core/javadoc/io/deephaven/engine/table/impl/NoSuchColumnException.html)
