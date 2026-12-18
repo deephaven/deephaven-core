@@ -2,11 +2,11 @@
 title: AggMed
 ---
 
-`AggMed` returns an aggregator that computes the median value, within an aggregation group, for each input column.
+`AggMed` returns an aggregation that computes the median value of each input column. Pass the aggregation to [`aggBy`](./aggBy.md), which computes one median for each [aggregation group](../../../conceptual/aggregations.md#what-is-an-aggregation): the set of rows that share the same values in the key columns you pass to it. When you pass no key columns, the whole table is one group. `AggMed` does not work in [rollup tables](../../../how-to-guides/rollup-table.md).
 
 ## Syntax
 
-```
+```groovy syntax
 AggMed(average, pairs...)
 AggMed(pairs...)
 ```
@@ -14,29 +14,42 @@ AggMed(pairs...)
 ## Parameters
 
 <ParamTable>
-<Param name="pairs" type="String...">
+<Param name="average" type="boolean" optional>
 
-The source column(s) for the calculations.
+Whether to average the two middle values when a group has an even number of non-null values. The default is `true`.
 
-- `"X"` will output the median value in the `X` column for each group.
-- `"Y = X"` will output the median value in the `X` column for each group and rename it to `Y`.
-- `"X, A = B"` will output the median value in the `X` column for each group and the median value in the `B` column while renaming it to `A`.
+- When `true`, the aggregation averages the two middle values. `int` and `long` columns produce `double` results, and `float` and `double` columns keep their type.
+- When `false`, the aggregation uses the higher of the two middle values, and the result keeps the column's type.
+
+The flag affects only `int`, `long`, `float`, and `double` columns. Other column types always use the higher of the two middle values.
 
 </Param>
-<Param name="average" type="boolean">
+<Param name="pairs" type="String...">
 
-Whether to average the two middle values for even-sized result sets of numeric types. If no value is given, the default behavior is to average the two center values.
-See [AggSpecMedian](https://deephaven.io/core/javadoc/io/deephaven/api/agg/spec/AggSpecMedian.html#averageEvenlyDivided()).
+The source column(s) for the calculations. To compute the median of every column that isn't a key column, pass [`AggSpec.median()`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#median()) to [`aggAllBy`](./AggAllBy.md) instead.
+
+- `"X"` outputs the median value in the `X` column for each group.
+- `"Y = X"` outputs the median value in the `X` column for each group and renames it to `Y`.
+- `"X", "A = B"` outputs the median value in the `X` column for each group and the median value in the `B` column, renamed to `A`.
 
 </Param>
 </ParamTable>
 
 > [!CAUTION]
-> If an aggregation does not rename the resulting column, the aggregation column will appear in the output table, not the input column. If multiple aggregations on the same column do not rename the resulting columns, an error will result, because the aggregations are trying to create multiple columns with the same name. For example, in `table.aggBy([agg.AggSum(“X”), agg.AggAvg(“X”)])`, both the sum and the average aggregators produce column `X`, which results in an error.
+> An aggregation that does not rename its result writes it to a column with the input column's name. Two aggregations on the same column therefore need different output names, or [`aggBy`](./aggBy.md) throws an error. For example, `table.aggBy([AggMed("X"), AggMax("X")])` throws an error, because both `AggMed` and the [maximum](./AggMax.md) aggregation write column `X`. The example under [Examples](#examples) that pairs `AggMed` with `AggMax` renames both outputs to avoid this.
 
 ## Returns
 
-An aggregator that computes the median value, within an aggregation group, for each input column.
+An aggregation that computes the median value of each input column for each group.
+
+- **Null values:** `AggMed` ignores null values. A group whose values are all null has a null median.
+- **NaN values:** a `NaN` in a `float` or `double` column makes that group's median `NaN`.
+
+When the source table is refreshing, the result updates as rows are added, removed, or modified. On a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables), the result covers every row received since the operation started.
+
+## When to use `AggMed`
+
+Use `AggMed` in [`aggBy`](./aggBy.md) when the median is one of several [aggregations](../../../how-to-guides/combined-aggregations.md) computed for the same groups. When the median is the only aggregation you need and you want it for every column that isn't a key column, use [`medianBy`](./medianBy.md), which needs no aggregation object. When an estimate is acceptable and memory matters, use [`AggApproxPct`](./AggApproxPct.md) with a percentile of `0.5` instead.
 
 ## Examples
 
@@ -54,7 +67,7 @@ source = newTable(
 result = source.aggBy([AggMed("Number")], "X")
 ```
 
-In this example, `AggMed` returns the median `Number` value (renamed to `Z`), as grouped by `X`.
+In this example, `AggMed` returns the median `Number` value, renamed to `Z`, as grouped by `X`.
 
 ```groovy order=source,result
 import static io.deephaven.api.agg.Aggregation.AggMed
@@ -68,7 +81,7 @@ source = newTable(
 result = source.aggBy([AggMed("Z = Number")], "X")
 ```
 
-In this example, `AggMed` returns the median `Number`, as grouped by `X` and `Y`.
+In this example, `AggMed` returns the median `Number` value as grouped by `X` and `Y`.
 
 ```groovy order=source,result
 import static io.deephaven.api.agg.Aggregation.AggMed
@@ -82,7 +95,7 @@ source = newTable(
 result = source.aggBy([AggMed("Number")], "X", "Y")
 ```
 
-In this example, `AggMed` returns the median `Number`, and `AggMax` returns the maximum `Number`, as grouped by `X`.
+In this example, `AggMed` returns the median `Number` value and [`AggMax`](./AggMax.md) returns the maximum `Number` value as grouped by `X`.
 
 ```groovy order=source,result
 import static io.deephaven.api.agg.Aggregation.AggMed
@@ -94,15 +107,48 @@ source = newTable(
     intCol("Number", 55, 76, 20, 130, 230, 50, 73, 137, 214),
 )
 
-result = source.aggBy([AggMed("MedNumber = Number"),AggMax("MaxNumber = Number")], "X")
+result = source.aggBy([AggMed("MedNumber = Number"), AggMax("MaxNumber = Number")], "X")
 ```
 
-<!--TODO: https://github.com/deephaven/deephaven.io/issues/2460 add code examples -->
+This example demonstrates the effect of the `average` parameter. `result` computes the median `Number` with `average` set to `false`, and `result1` computes it with the default, `true`.
+
+```groovy order=source,result,result1
+import static io.deephaven.api.agg.Aggregation.AggMed
+
+source = newTable(
+    stringCol("X", "A", "B", "A", "C", "B", "A", "B", "B", "C"),
+    stringCol("Y", "M", "P", "O", "N", "P", "M", "O", "P", "N"),
+    intCol("Number", 55, 76, 20, 130, 230, 50, 73, 137, 214),
+)
+
+result = source.aggBy([AggMed(false, "MedNumber = Number")], "X")
+result1 = source.aggBy([AggMed("MedNumber = Number")], "X")
+```
+
+Groups `B` and `C` have an even number of values, so the two tables differ for them. For group `B` (`73`, `76`, `137`, `230`):
+
+- `result` gives `137`, the higher of the two middle values, and `MedNumber` stays an `int` column.
+- `result1` gives `106.5`, the average of `76` and `137`, and `MedNumber` is a `double` column.
+
+Group `A` has three values, so both tables give it the middle value, `50`.
 
 ## Related documentation
 
+- [Aggregations in Deephaven](../../../conceptual/aggregations.md)
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [How to create multiple summary statistics for groups](../../../how-to-guides/combined-aggregations.md)
+- [How to create a rollup table](../../../how-to-guides/rollup-table.md)
+- [`aggAllBy`](./AggAllBy.md)
 - [`aggBy`](./aggBy.md)
+- [`AggApproxPct`](./AggApproxPct.md)
+- [`AggAvg`](./AggAvg.md)
+- [`AggMax`](./AggMax.md)
+- [`AggPct`](./AggPct.md)
+- [`AggSum`](./AggSum.md)
+- [`intCol`](../create/intCol.md)
 - [`medianBy`](./medianBy.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/agg/Aggregation.html#AggMed(java.lang.String...))
+- [`newTable`](../create/newTable.md)
+- [`stringCol`](../create/stringCol.md)
+- [`AggMed(String...)` Javadoc](/core/javadoc/io/deephaven/api/agg/Aggregation.html#AggMed(java.lang.String...))
+- [`AggMed(boolean, String...)` Javadoc](/core/javadoc/io/deephaven/api/agg/Aggregation.html#AggMed(boolean,java.lang.String...))
+- [`AggSpecMedian` Javadoc](/core/javadoc/io/deephaven/api/agg/spec/AggSpecMedian.html)

@@ -2,12 +2,19 @@
 title: weighted_sum_by
 ---
 
-The `weighted_sum_by` method creates a new table containing the weighted sum for each group.
+`weighted_sum_by` groups a table by the key columns (sometimes called grouping columns or group-by columns), which are the columns named in `by`, and returns one row per group. `wcol` names the weight column. Each row holds the weighted sum of every column except the key columns and the weight column. The weighted sum of a column is the sum of each value multiplied by its weight.
+
+- For each column, `weighted_sum_by` skips rows where that column's value or the weight is null. If every row in a group has a null value or weight for a column, that column's result for the group is null.
+- If a value or its weight in a group is NaN or infinite, that column's result for the group is NaN, even when the other one in that row is null.
+- The exception: when the weight column and a summed column are both integral, a null in a `byte`, `short`, `int`, or `char` column is not skipped and produces a wrong sum. To skip those nulls, convert the columns to `long` or `double` first with [`update`](../select/update.md), for example `update(["W = (long) W", "V = (long) V"])`.
+
+> [!CAUTION]
+> The weight column and every column being summed must be numeric (`byte`, `short`, `int`, `long`, `float`, or `double`) or `char`. A column of any other type, such as a string, `BigInteger`, or `BigDecimal` column, raises an error. Key columns can be of any type.
 
 ## Syntax
 
 ```python syntax
-weighted_sum_by(wcol: str, by: str | list[str] | None = None) -> Table
+table.weighted_sum_by(wcol: str, by: str | Sequence[str] | None = None) -> Table
 ```
 
 ## Parameters
@@ -18,24 +25,33 @@ weighted_sum_by(wcol: str, by: str | list[str] | None = None) -> Table
 The name of the weight column.
 
 </Param>
-<Param name="by" type="str | list[str] | None" optional>
+<Param name="by" type="str | Sequence[str] | None" optional>
 
 The column(s) by which to group data.
 
-- `[]` returns the weighted sum for all non-key columns (default).
-- `["X"]` will output the weighted sum of each group in column `X`.
-- `["X", "Y"]` will output the weighted sum of each group designated from the `X` and `Y` columns.
+- `None` (default) or `[]` returns the weighted sum of every column except the weight column as a single row, or no rows if the source table is empty.
+- `"X"` or `["X"]` returns the weighted sum of each non-key column except the weight column for each unique value in column `X`.
+- `["X", "Y"]` returns the weighted sum of each non-key column except the weight column for each unique combination of values in columns `X` and `Y`.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-A new table containing the weighted sum for each group.
+A new table with one row per group, containing the key columns and the weighted sum of every column except the key columns and the weight column. The result column types depend on the types of the weight column and the summed column:
+
+- If the weight column is a floating-point type, all result columns are `double`.
+- If the weight column is an integral type (including `char`), integral and `char` input columns produce `long` results and floating-point input columns produce `double` results.
+
+When the source table is refreshing, the result updates as rows are added, removed, or modified. On a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables), the result covers every row received since the operation started.
+
+## When to use `weighted_sum_by`
+
+Use `weighted_sum_by` when you need the weighted sum of every column except the key columns and the weight column. To sum only some columns, rename the outputs, or combine a weighted sum with [other aggregations](../../../how-to-guides/combined-aggregations.md), use [`agg.weighted_sum`](./AggWSum.md) with [`agg_by`](./aggBy.md).
 
 ## Examples
 
-In this example, `weighted_sum_by` returns the weighted sum of the whole table. Because a sum cannot be computed for the string column `Letter`, this column is dropped before applying `weighted_sum_by`.
+In this example, `weighted_sum_by` returns the weighted sums of the `Numbers` and `Numbers2` columns, weighted by the `Weight` column, with no key columns. `weighted_sum_by` raises an error on a string column, so the example first removes the `Letter` column with [`drop_columns`](../select/drop-columns.md).
 
 ```python order=source,result
 from deephaven import new_table
@@ -53,11 +69,13 @@ source = new_table(
 result = source.drop_columns("Letter").weighted_sum_by("Weight")
 ```
 
-In this example, `weighted_sum_by` returns the weighted sum, as grouped by `X`.
+The result has one row with the columns `Numbers` and `Numbers2`. The result does not include the weight column `Weight`. The weighted sum of `Numbers` is 2 × 5 + 4 × 10 + 6 × 20 + 8 × 9 = 242, and the weighted sum of `Numbers2` is 2 × 1 + 4 × 2 + 6 × 3 + 8 × 4 = 60. Both result columns are `long`, because the weight and the inputs are `int` columns.
+
+In this example, `weighted_sum_by` returns the weighted sum of the `Numbers` column, weighted by the `Weight` column and grouped by the `X` column.
 
 ```python order=source,result
 from deephaven import new_table
-from deephaven.column import string_col, int_col
+from deephaven.column import int_col
 
 source = new_table(
     [
@@ -70,10 +88,21 @@ source = new_table(
 result = source.weighted_sum_by(wcol="Weight", by="X")
 ```
 
+The result has one row per value of `X`. The weighted sum of `Numbers` is 2 × 5 + 4 × 10 = 50 for `X` = 1 and 6 × 20 + 8 × 9 = 192 for `X` = 2.
+
 ## Related documentation
 
+- [Aggregations in Deephaven](../../../conceptual/aggregations.md)
+- [Deephaven's table types](../../../conceptual/table-types.md)
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
-- [How to perform dedicated aggregations](../../../how-to-guides/dedicated-aggregations.md)
+- [How to perform multi-aggregations](../../../how-to-guides/combined-aggregations.md)
+- [How to perform single aggregations](../../../how-to-guides/dedicated-aggregations.md)
 - [`agg_by`](./aggBy.md)
+- [`agg.weighted_sum`](./AggWSum.md)
 - [`drop_columns`](../select/drop-columns.md)
+- [`int_col`](../create/intCol.md)
+- [`new_table`](../create/newTable.md)
+- [`string_col`](../create/stringCol.md)
+- [`update`](../select/update.md)
+- [`weighted_avg_by`](./weighted-avg-by.md)
 - [Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.Table.weighted_sum_by)

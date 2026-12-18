@@ -2,35 +2,42 @@
 title: min_by
 ---
 
-`min_by` returns the minimum value for each group. Null values are ignored.
+`min_by` groups the table by the key columns (sometimes called grouping columns or group-by columns), which are the columns named in `by`, and returns the minimum value of each non-key column for each group. With no key columns, it returns the minimum value of each column.
+
+- **Column types:** every non-key column must be numeric or `Comparable`, such as a string or timestamp column. Strings compare in [sort](../sort/sort.md) order, where uppercase letters come before lowercase letters.
+- **Null values:** `min_by` ignores null values.
 
 ## Syntax
 
-```
-table.min_by(by: str | list[str] | None = None) -> Table
+```python syntax
+table.min_by(by: str | Sequence[str] | None = None) -> Table
 ```
 
 ## Parameters
 
 <ParamTable>
-<Param name="by" type="str | list[str] | None" optional>
+<Param name="by" type="str | Sequence[str] | None" optional>
 
 The column(s) by which to group data.
 
-- `[]` returns the minimum value for each column in the table (default).
-- `["X"]` will output the minimum value of each group in column `X`.
-- `["X", "Y"]` will output the minimum value of each group designated from the `X` and `Y` columns.
+- `None` (default) or `[]` returns the minimum value of each column in the table.
+- `"X"` or `["X"]` groups by column `X` and returns the minimum value of each non-key column for each group.
+- `["X", "Y"]` groups by each unique combination of values in columns `X` and `Y` and returns the minimum value of each non-key column for each group.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-A new table containing the minimum value for each group.
+A new table containing one row per group, with the key columns and the minimum value of each non-key column. With no key columns, the table has a single row, or no rows if the source table is empty. When the source table is refreshing, the result updates as rows are added, removed, or modified. On a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables), the result covers every row received since the operation started.
+
+## When to use `min_by`
+
+`min_by` computes the minimum of every non-key column. To compute the minimum of only some columns, or to combine it with [other aggregations](../../../how-to-guides/combined-aggregations.md) in a single operation, use [`agg_by`](./aggBy.md) with [`agg.min_`](./AggMin.md).
 
 ## Examples
 
-In this example, `min_by` returns the minimum value for each column.
+The following example calls `min_by` with no key columns, so it returns the minimum value of each column.
 
 ```python order=source,result
 from deephaven import new_table
@@ -47,7 +54,9 @@ source = new_table(
 result = source.min_by()
 ```
 
-In this example, `min_by` returns the minimum value, as grouped by `X`.
+The result is a single row. `min_by` computes each column's minimum independently, so the row holds `A`, `M`, and `20` even though no row in `source` contains all three values.
+
+The following example groups by `X` and returns the minimum value of `Y` and `Number` for each group. The `by` parameter accepts a single column name as a string.
 
 ```python order=source,result
 from deephaven import new_table
@@ -61,10 +70,12 @@ source = new_table(
     ]
 )
 
-result = source.min_by(by=["X"])
+result = source.min_by(by="X")
 ```
 
-In this example, `min_by` returns the minimum value, as grouped by `X` and `Y`.
+In the result, group `A` holds `M` and `20`, which come from different source rows.
+
+The following example groups by `X` and `Y` and returns the minimum value of `Number` for each unique combination of `X` and `Y`.
 
 ```python order=source,result
 from deephaven import new_table
@@ -83,9 +94,15 @@ result = source.min_by(by=["X", "Y"])
 
 ## Related documentation
 
+- [Aggregations in Deephaven](../../../conceptual/aggregations.md)
+- [Deephaven's table types](../../../conceptual/table-types.md)
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
-- [How to perform dedicated aggregations](../../../how-to-guides/dedicated-aggregations.md)
+- [How to perform multi-aggregations](../../../how-to-guides/combined-aggregations.md)
+- [How to perform single aggregations](../../../how-to-guides/dedicated-aggregations.md)
 - [`agg_by`](./aggBy.md)
-- [`agg.min`](./AggMin.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/TableOperations.html#minBy(java.lang.String...))
+- [`agg.min_`](./AggMin.md)
+- [`int_col`](../create/intCol.md)
+- [`new_table`](../create/newTable.md)
+- [`sort`](../sort/sort.md)
+- [`string_col`](../create/stringCol.md)
 - [Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.Table.min_by)

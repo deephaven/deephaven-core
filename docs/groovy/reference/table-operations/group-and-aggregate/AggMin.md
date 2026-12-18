@@ -2,12 +2,17 @@
 title: AggMin
 ---
 
-`AggMin` returns an aggregator that computes the minimum value, within an aggregation group, for each input column.
+`AggMin` returns an aggregation that computes the minimum value of each input column. Pass the aggregation to [`aggBy`](./aggBy.md), which computes one minimum for each [aggregation group](../../../conceptual/aggregations.md#what-is-an-aggregation): the set of rows that share the same values in the key columns you pass to it. When you pass no key columns, the whole table is one group.
+
+- **Column types:** each input column must be numeric or `Comparable`, such as a string or timestamp column.
+- **String order:** strings compare character by character by Unicode value, the same order [`sort`](../sort/sort.md) uses, so ASCII uppercase letters come before lowercase letters.
+- **Null values:** `AggMin` ignores null values. A group whose values are all null has a null minimum.
+- **NaN values:** a `NaN` in a `float` or `double` column makes that group's minimum `NaN`.
 
 ## Syntax
 
-```
-AggMin(pairs...)
+```groovy syntax
+AggMin(String... pairs)
 ```
 
 ## Parameters
@@ -15,21 +20,27 @@ AggMin(pairs...)
 <ParamTable>
 <Param name="pairs" type="String...">
 
-The source column(s) for the calculations.
+The input column(s) for the calculations. At least one is required. To compute the minimum of every column that isn't a key column, use [`minBy`](./minBy.md), or pass [`AggSpec.min`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#min()) to [`aggAllBy`](./AggAllBy.md).
 
-- `"X"` will output the minimum value in the `X` column for each group.
-- `"Y = X"` will output the minimum value in the `X` column for each group and rename it to `Y`.
-- `"X, A = B"` will output the minimum value in the `X` column for each group and the minimum value in the `B` column while renaming it to `A`.
+- `"X"` outputs the minimum value in the `X` column for each group.
+- `"Y = X"` outputs the minimum value in the `X` column for each group and renames it to `Y`.
+- `"X", "A = B"` outputs, for each group, the minimum value in the `X` column and the minimum value in the `B` column renamed to `A`.
 
 </Param>
 </ParamTable>
 
 > [!CAUTION]
-> If an aggregation does not rename the resulting column, the aggregation column will appear in the output table, not the input column. If multiple aggregations on the same column do not rename the resulting columns, an error will result, because the aggregations are trying to create multiple columns with the same name. For example, in `table.aggBy([agg.AggSum(“X”), agg.AggAvg(“X”)])`, both the sum and the average aggregators produce column `X`, which results in an error.
+> An aggregation that does not rename its result writes it to a column with the input column's name. Two aggregations on the same column therefore need different output names, or [`aggBy`](./aggBy.md) throws an error. For example, `table.aggBy([AggMin("X"), AggMax("X")])` throws an error, because both `AggMin` and the [maximum](./AggMax.md) aggregation write column `X`. The last example under [Examples](#examples) renames both outputs to avoid this.
 
 ## Returns
 
-An aggregator that computes the minimum value, within an aggregation group, for each input column.
+An aggregation that computes the minimum value of each input column for each group.
+
+When the source table is refreshing, the result updates as rows are added, removed, or modified. On a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables), the result covers every row received since the operation started.
+
+## When to use `AggMin`
+
+Use `AggMin` in [`aggBy`](./aggBy.md) when the minimum is one of several [aggregations](../../../how-to-guides/combined-aggregations.md) computed for the same groups. When the minimum is the only aggregation you need and you want it for every column that isn't a key column, use [`minBy`](./minBy.md), which needs no aggregation object. `AggMin` also works as one of the aggregations passed to [`rollup`](../create/rollup.md).
 
 ## Examples
 
@@ -47,7 +58,7 @@ source = newTable(
 result = source.aggBy([AggMin("Y")], "X")
 ```
 
-In this example, `AggMin` returns the minimum `Y` value (renamed to `Z`), as grouped by `X`.
+In this example, `AggMin` returns the minimum `Y` value as grouped by `X` and renames it to `Z`.
 
 ```groovy order=source,result
 import static io.deephaven.api.agg.Aggregation.AggMin
@@ -75,7 +86,7 @@ source = newTable(
 result = source.aggBy([AggMin("Y", "Number")], "X")
 ```
 
-In this example, `AggMin` returns the minimum `Number`, as grouped by `X` and `Y`.
+In this example, `AggMin` returns the minimum `Number` as grouped by `X` and `Y`. The `Y` values differ from the earlier examples so that some `X` and `Y` pairs repeat.
 
 ```groovy order=source,result
 import static io.deephaven.api.agg.Aggregation.AggMin
@@ -89,7 +100,23 @@ source = newTable(
 result = source.aggBy([AggMin("Number")], "X", "Y")
 ```
 
-In this example, `AggMin` returns the minimum `Number`, and `AggMax` returns the maximum `Number`, as grouped by `X`.
+In this example, `AggMin` returns the minimum `Name` and `Price` values as grouped by `X`. `Name` mixes uppercase and lowercase strings, and `Price` contains a null and a `NaN`.
+
+```groovy order=source,result
+import static io.deephaven.api.agg.Aggregation.AggMin
+
+source = newTable(
+    stringCol("X", "A", "A", "B", "B", "C", "C"),
+    stringCol("Name", "apple", "Banana", "cherry", "Date", "egg", "Fig"),
+    doubleCol("Price", 1.5, NULL_DOUBLE, 2.0, Double.NaN, 3.0, 0.5),
+)
+
+result = source.aggBy([AggMin("Name", "Price")], "X")
+```
+
+Uppercase `Banana` sorts before lowercase `apple`, so it is the minimum `Name` for `A`. The null `Price` is skipped, so the minimum `Price` for `A` is `1.5`, and the `NaN` makes the minimum `Price` for `B` `NaN`.
+
+In this example, `AggMin` returns the minimum `Number`, and [`AggMax`](./AggMax.md) returns the maximum `Number`, as grouped by `X`.
 
 ```groovy order=source,result
 import static io.deephaven.api.agg.Aggregation.AggMin
@@ -101,13 +128,25 @@ source = newTable(
     intCol("Number", 55, 76, 20, 130, 230, 50, 73, 137, 214),
 )
 
-result = source.aggBy([AggMin("MinNumber = Number"),AggMax("MaxNumber = Number")], "X")
+result = source.aggBy([AggMin("MinNumber = Number"), AggMax("MaxNumber = Number")], "X")
 ```
 
 ## Related documentation
 
+- [Aggregations in Deephaven](../../../conceptual/aggregations.md)
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [How to create multiple summary statistics for groups](../../../how-to-guides/combined-aggregations.md)
+- [`AggAvg`](./AggAvg.md)
+- [`AggMax`](./AggMax.md)
+- [`AggSum`](./AggSum.md)
+- [`aggAllBy`](./AggAllBy.md)
 - [`aggBy`](./aggBy.md)
+- [`doubleCol`](../create/doubleCol.md)
+- [`intCol`](../create/intCol.md)
 - [`minBy`](./minBy.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/agg/Aggregation.html#AggMin(java.lang.String...))
+- [`newTable`](../create/newTable.md)
+- [`rollup`](../create/rollup.md)
+- [`sort`](../sort/sort.md)
+- [`stringCol`](../create/stringCol.md)
+- [`AggSpec` Javadoc](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html)
+- [Javadoc](/core/javadoc/io/deephaven/api/agg/Aggregation.html#AggMin(java.lang.String...))

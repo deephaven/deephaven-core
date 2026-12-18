@@ -2,14 +2,23 @@
 title: AggVar
 ---
 
-`AggVar` returns an aggregator that computes the sample variance of values, within an aggregation group, for each input column.
+`AggVar` returns an aggregation that computes the sample variance of each input column. Pass the aggregation to [`aggBy`](./aggBy.md), which computes one sample variance for each [aggregation group](../../../conceptual/aggregations.md#what-is-an-aggregation): the set of rows that share the same values in the key columns you pass to it. When you pass no key columns, the whole table is one group.
 
-Sample variance is calculated using the [Bessel correction](https://en.wikipedia.org/wiki/Bessel%27s_correction), which ensures it is an [unbiased estimator](https://en.wikipedia.org/wiki/Bias_of_an_estimator) of population variance under some conditions.
+`AggVar` applies [Bessel's correction](https://en.wikipedia.org/wiki/Bessel%27s_correction) when it calculates the sample variance. When the values are independent samples from the same distribution, the Bessel-corrected sample variance is an [unbiased estimator](https://en.wikipedia.org/wiki/Bias_of_an_estimator) of the population variance. See [`varBy`](./varBy.md#sample-variance-formula) for the formula.
+
+`AggVar` ignores null values:
+
+- A group with two or more non-null values produces the sample variance, unless the `float` or `double` rule below applies.
+- A group with exactly one non-null value produces `NaN`, or null in a `BigInteger` or `BigDecimal` column.
+- A group with no non-null values produces null.
+- In a `float` or `double` column, a group that contains a `NaN` or infinite value produces `NaN`.
+
+`AggVar` accepts input columns of type `byte`, `short`, `int`, `long`, `float`, `double`, `char`, `BigInteger`, and `BigDecimal`. An input column of any other type, such as a string, Boolean, or `Instant` column, throws an error.
 
 ## Syntax
 
-```
-AggVar(pairs...)
+```groovy syntax
+AggVar(String... pairs)
 ```
 
 ## Parameters
@@ -20,23 +29,29 @@ AggVar(pairs...)
 
 The input/output names of the columns for the calculations.
 
-- `"X"` will output the sample variance of values in the `X` column for each group.
-- `"Y = X"` will output the sample variance of values in the `X` column for each group and rename it to `Y`.
-- `"X, A = B"` will output the sample variance of values in the `X` column for each group and the sample variance of values in the `B` value column renaming it to `A`.
+- `"X"` outputs the sample variance of values in the `X` column for each group.
+- `"Y = X"` outputs the sample variance of values in the `X` column for each group, renamed to `Y`.
+- `"X", "A = B"` outputs the sample variance of values in the `X` column for each group and the sample variance of values in the `B` column, renamed to `A`.
 
 </Param>
 </ParamTable>
 
 > [!CAUTION]
-> If an aggregation does not rename the resulting column, the aggregation column will appear in the output table, not the input column. If multiple aggregations on the same column do not rename the resulting columns, an error will result, because the aggregations are trying to create multiple columns with the same name. For example, in `table.aggBy([agg.AggSum(“X”), agg.AggAvg(“X”)])`, both the sum and the average aggregators produce column `X`, which results in an error.
+> An aggregation that does not rename its result writes it to a column with the input column's name. Two aggregations on the same column therefore need different output names, or [`aggBy`](./aggBy.md) throws an error. For example, `table.aggBy([AggVar("X"), AggMed("X")])` throws an error, because both `AggVar` and the [median](./AggMed.md) aggregation write column `X`. The last example under [Examples](#examples) renames both outputs to avoid this.
 
 ## Returns
 
-An aggregator that computes the sample variance of values, within an aggregation group, for each input column.
+An aggregation that computes the sample variance of each input column for each group. Each output column is a `double`, except that a `BigInteger` or `BigDecimal` input column produces a `BigDecimal` column.
+
+When the source table is refreshing, the result updates as rows are added, removed, or modified. On a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables), the result covers every row received since the operation started.
+
+## When to use `AggVar`
+
+Use `AggVar` with [`aggBy`](./aggBy.md) to compute the sample variance of only some columns, or to combine it with [other aggregations](../../../how-to-guides/combined-aggregations.md) in a single operation. To compute the sample variance of every column that isn't a key column, use [`varBy`](./varBy.md), or pass [`AggSpec.var`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#var()) to [`aggAllBy`](./AggAllBy.md). `AggVar` also works as one of the aggregations passed to [`rollup`](../create/rollup.md).
 
 ## Examples
 
-In this example, `AggVar` returns the sample variance of values of `Number` as grouped by `X`.
+In this example, `AggVar` computes the sample variance of `Number` for each value of `X`.
 
 ```groovy order=source,result
 import static io.deephaven.api.agg.Aggregation.AggVar
@@ -50,7 +65,7 @@ source = newTable(
 result = source.aggBy([AggVar("Number")], "X")
 ```
 
-In this example, `AggVar` returns the sample variance of values of `Number` (renamed to `VarNumber`), as grouped by `X`.
+In this example, `AggVar` computes the sample variance of `Number` for each value of `X` and names the result `VarNumber`.
 
 ```groovy order=source,result
 import static io.deephaven.api.agg.Aggregation.AggVar
@@ -64,7 +79,7 @@ source = newTable(
 result = source.aggBy([AggVar("VarNumber = Number")], "X")
 ```
 
-In this example, `AggVar` returns the sample variance of values of `Number` (renamed to `VarNumber`), as grouped by `X` and `Y`.
+In this example, `AggVar` computes the sample variance of `Number` for each combination of `X` and `Y` and names the result `VarNumber`.
 
 ```groovy order=source,result
 import static io.deephaven.api.agg.Aggregation.AggVar
@@ -78,7 +93,9 @@ source = newTable(
 result = source.aggBy([AggVar("VarNumber = Number")], "X", "Y")
 ```
 
-In this example, `AggVar` returns the sample variance of values of `Number` (renamed to `VarNumber`), and `AggMed` returns the median of `Number` (renamed to `MedNumber`), as grouped by `X`.
+Only two groups contain more than one row: the group where `X` is `A` and `Y` is `M`, and the group where `X` is `B` and `Y` is `P`. The other five groups contain one row each, so their sample variance is `NaN`.
+
+In this example, `AggVar` computes the sample variance of `Number` and names the result `VarNumber`. [`AggMed`](./AggMed.md) computes the median of `Number` and names the result `MedNumber`. [`aggBy`](./aggBy.md) applies both aggregations to the groups formed by `X`.
 
 ```groovy order=source,result
 import static io.deephaven.api.agg.Aggregation.AggVar
@@ -90,13 +107,24 @@ source = newTable(
     intCol("Number", 55, 76, 20, 130, 230, 50, 73, 137, 214),
 )
 
-result = source.aggBy([AggVar("VarNumber = Number"),AggMed("MedNumber = Number")], "X")
+result = source.aggBy([AggVar("VarNumber = Number"), AggMed("MedNumber = Number")], "X")
 ```
 
 ## Related documentation
 
+- [Aggregations in Deephaven](../../../conceptual/aggregations.md)
+- [Table types](../../../conceptual/table-types.md)
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [How to create multiple summary statistics for groups](../../../how-to-guides/combined-aggregations.md)
+- [`aggAllBy`](./AggAllBy.md)
 - [`aggBy`](./aggBy.md)
+- [`AggAvg`](./AggAvg.md)
+- [`AggMed`](./AggMed.md)
+- [`AggSum`](./AggSum.md)
+- [`intCol`](../create/intCol.md)
+- [`newTable`](../create/newTable.md)
+- [`rollup`](../create/rollup.md)
+- [`stringCol`](../create/stringCol.md)
 - [`varBy`](./varBy.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/agg/Aggregation.html#AggVar(java.lang.String...))
+- [`AggSpec` Javadoc](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html)
+- [`AggVar` Javadoc](/core/javadoc/io/deephaven/api/agg/Aggregation.html#AggVar(java.lang.String...))
