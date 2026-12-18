@@ -1990,6 +1990,29 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
         assertProxyWhereInOnA(left, rightMerged, whereIn, whereNotIn);
     }
 
+    /**
+     * A whereIn or whereNotIn of a static proxy against a refreshing table, on key columns, gains and loses
+     * constituents as keys enter and leave the table.
+     */
+    @Test
+    public void testWhereInAgainstRefreshingTableChangesConstituents() {
+        final Table left = newTable(intCol("A", 1, 2, 3), intCol("B", 10, 20, 30));
+        final Proxy leftProxy = left.partitionBy("A").proxy(false, false);
+        final QueryTable right = testRefreshingTable(i(0).toTracking(), intCol("A", 1));
+        final Table whereIn = leftProxy.whereIn(right, "A").target().merge();
+        final Table whereNotIn = leftProxy.whereNotIn(right, "A").target().merge();
+
+        assertProxyWhereInOnA(left, right, whereIn, whereNotIn);
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            removeRows(right, i(0));
+            addToTable(right, i(1), intCol("A", 2));
+            right.notifyListeners(i(1), i(0), i());
+        });
+        assertProxyWhereInOnA(left, right, whereIn, whereNotIn);
+    }
+
     @Test
     public void testWhereNotIn() {
         final Random random = new Random(0);

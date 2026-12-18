@@ -888,10 +888,12 @@ class PartitionedTableProxyImpl extends LivenessArtifact implements PartitionedT
                 final boolean shouldEnclose = target.table().isRefreshing() || rightAsTable.isRefreshing();
                 return LivenessScopeStack.computeEnclosed(() -> {
                     Table table = target.table().whereIn(rightAsTable, columnsToMatch);
+                    // the partitions that match change as keys enter or leave a refreshing right table
                     final PartitionedTable filteredPartitionedTable = new PartitionedTableImpl(table,
                             target.keyColumnNames(), resultConsistentKeyColumns, target.uniqueKeys(),
                             target.constituentColumnName(),
-                            target.constituentDefinition(), target.constituentChangesPermitted(), false);
+                            target.constituentDefinition(),
+                            target.constituentChangesPermitted() || rightAsTable.isRefreshing(), false);
                     return new PartitionedTableProxyImpl(filteredPartitionedTable, requireMatchingKeys,
                             sanityCheckJoins);
                 }, shouldEnclose, ptp -> ptp.target.table().isRefreshing());
@@ -983,10 +985,12 @@ class PartitionedTableProxyImpl extends LivenessArtifact implements PartitionedT
                 final boolean shouldEnclose = target.table().isRefreshing() || rightAsTable.isRefreshing();
                 return LivenessScopeStack.computeEnclosed(() -> {
                     Table table = target.table().whereNotIn(rightAsTable, columnsToMatch);
+                    // the partitions that match change as keys enter or leave a refreshing right table
                     final PartitionedTable filteredPartitionedTable = new PartitionedTableImpl(table,
                             target.keyColumnNames(), resultConsistentKeyColumns, target.uniqueKeys(),
                             target.constituentColumnName(),
-                            target.constituentDefinition(), target.constituentChangesPermitted(), false);
+                            target.constituentDefinition(),
+                            target.constituentChangesPermitted() || rightAsTable.isRefreshing(), false);
                     return new PartitionedTableProxyImpl(filteredPartitionedTable, requireMatchingKeys,
                             sanityCheckJoins);
                 }, shouldEnclose, ptp -> ptp.target.table().isRefreshing());
