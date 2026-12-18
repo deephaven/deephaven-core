@@ -923,10 +923,11 @@ class PartitionedTableProxyImpl extends LivenessArtifact implements PartitionedT
             final Table table = inclusion
                     ? target.table().whereIn(setTable.get(), columnsToMatch)
                     : target.table().whereNotIn(setTable.get(), columnsToMatch);
+            // the constituents that match change as keys enter or leave a refreshing set table
             final PartitionedTable filteredPartitionedTable = new PartitionedTableImpl(table,
                     target.keyColumnNames(), resultConsistentKeyColumns, target.uniqueKeys(),
                     target.constituentColumnName(), target.constituentDefinition(),
-                    target.constituentChangesPermitted(), false);
+                    target.constituentChangesPermitted() || setRefreshing, false);
             return new PartitionedTableProxyImpl(filteredPartitionedTable, requireMatchingKeys, sanityCheckJoins);
         }, shouldEnclose, ptp -> ptp.target.table().isRefreshing());
     }
