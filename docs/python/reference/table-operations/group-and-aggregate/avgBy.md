@@ -2,38 +2,44 @@
 title: avg_by
 ---
 
-`avg_by` returns the average (mean) of each non-key column for each group. Null values are ignored.
+`avg_by` groups a table by its key columns (sometimes called grouping columns or group-by columns), which are the columns named in `by`, and returns the average (mean) of each non-key column for each group. It ignores null values.
 
 > [!CAUTION]
-> Applying this aggregation to a column where the average cannot be computed will result in an error. For example, the average is not defined for a column of string values.
+> `avg_by` supports numeric columns (`byte`, `short`, `int`, `long`, `float`, `double`, `BigInteger`, and `BigDecimal`) and `char` columns. A non-key column of any other type, such as a string column, raises an error. Key columns can be of any type.
 
 ## Syntax
 
-```
-table.avg_by(by: str | list[str] | None = None) -> Table
+```python syntax
+table.avg_by(by: str | Sequence[str] | None = None) -> Table
 ```
 
 ## Parameters
 
 <ParamTable>
-<Param name="by" type="str | list[str] | None" optional>
+<Param name="by" type="str | Sequence[str] | None" optional>
 
 The column(s) by which to group data.
 
-- `[]` returns total average for all non-key columns (default).
-- `["X"]` will output the total average of each group in column `X`.
-- `["X", "Y"]` will output the total average of each group designated from the `X` and `Y` columns.
+- `None` (default) or `[]` returns the average of every column in the table.
+- `"X"` or `["X"]` returns the average of each non-key column for each unique value in column `X`.
+- `["X", "Y"]` returns the average of each non-key column for each unique combination of values in columns `X` and `Y`.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-A new table containing the average for each group.
+A new table with one row per group, containing the key columns followed by the average of each non-key column. The average is a `double` for numeric primitive and `char` columns, and a `BigDecimal` for `BigInteger` and `BigDecimal` columns. If every value in a group is null, the average for that group is null. With no key columns, the table has a single row, or no rows if the source table is empty.
+
+When the source table is refreshing, the result updates as rows are added, removed, or modified. On a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables), the result covers every row received since the operation started.
+
+## When to use `avg_by`
+
+`avg_by` computes the average of every non-key column. To average only some columns, either remove the other columns with [`drop_columns`](../select/drop-columns.md) before calling `avg_by`, as the examples below do, or use [`agg_by`](./aggBy.md) with [`agg.avg`](./AggAvg.md). Use `agg_by` to combine the average with [other aggregations](../../../how-to-guides/combined-aggregations.md) in a single operation.
 
 ## Examples
 
-In this example, `avg_by` returns the average value for the table. Because an average cannot be computed for the string columns `X` and `Y`, these columns are dropped before applying `avg_by`.
+In this example, `avg_by` has no key columns, so it returns one row that holds the average of `Number`. Because `avg_by` cannot average the string columns `X` and `Y`, [`drop_columns`](../select/drop-columns.md) removes these columns first.
 
 ```python order=source,result
 from deephaven import new_table
@@ -50,7 +56,7 @@ source = new_table(
 result = source.drop_columns(cols=["X", "Y"]).avg_by()
 ```
 
-In this example, `avg_by` returns the average value, as grouped by `X`. Because an average cannot be computed for the string column `Y`, this column is dropped before applying `avg_by`.
+In this example, `avg_by` groups by `X` and returns the average of `Number` for each unique value of `X`. Because `avg_by` cannot average the string column `Y`, [`drop_columns`](../select/drop-columns.md) removes this column first.
 
 ```python order=source,result
 from deephaven import new_table
@@ -67,7 +73,7 @@ source = new_table(
 result = source.drop_columns(cols=["Y"]).avg_by(by=["X"])
 ```
 
-In this example, `avg_by` returns the average value, as grouped by `X` and `Y`.
+In this example, `avg_by` groups by `X` and `Y` and returns the average of `Number` for each unique combination of `X` and `Y`. Because both string columns are key columns, this example does not need [`drop_columns`](../select/drop-columns.md).
 
 ```python order=source,result
 from deephaven import new_table
@@ -86,10 +92,15 @@ result = source.avg_by(by=["X", "Y"])
 
 ## Related documentation
 
+- [Aggregations in Deephaven](../../../conceptual/aggregations.md)
+- [Deephaven's table types](../../../conceptual/table-types.md)
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
-- [How to perform dedicated aggregations](../../../how-to-guides/dedicated-aggregations.md)
+- [How to perform multi-aggregations](../../../how-to-guides/combined-aggregations.md)
+- [How to perform single aggregations](../../../how-to-guides/dedicated-aggregations.md)
 - [`agg.avg`](./AggAvg.md)
 - [`agg_by`](./aggBy.md)
 - [`drop_columns`](../select/drop-columns.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/TableOperations.html#avgBy(java.lang.String...))
+- [`int_col`](../create/intCol.md)
+- [`new_table`](../create/newTable.md)
+- [`string_col`](../create/stringCol.md)
 - [Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.Table.avg_by)

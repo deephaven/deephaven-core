@@ -7,7 +7,7 @@ title: pct
 ## Syntax
 
 ```
-pct(percentile: float, cols: str | list[str] | None = None, average_evenly_divided = False) -> Aggregation
+pct(percentile: float, cols: str | Sequence[str] | None = None, average_evenly_divided = False) -> Aggregation
 ```
 
 ## Parameters
@@ -18,7 +18,7 @@ pct(percentile: float, cols: str | list[str] | None = None, average_evenly_divid
 The percentile to calculate.
 
 </Param>
-<Param name="cols" type="str | list[str] | None" optional>
+<Param name="cols" type="str | Sequence[str] | None" optional>
 
 The source column(s) for the calculations. Leave it out only when you pass this aggregation to [`agg_all_by`](./AggAllBy.md), which applies it to every non-key column.
 
@@ -29,11 +29,12 @@ The source column(s) for the calculations. Leave it out only when you pass this 
 </Param>
 <Param name="average_evenly_divided" type="bool">
 
-When the percentile splits the group into two halves, whether to average the two middle values for the output value.
+Whether to average the two values on either side of the percentile's position.
 
-- When set to `True`, the two middle values are averaged.
-- When set to `False`, the smaller value is used. The default is `False`.
-  This flag is only valid for numeric types.
+- When set to `True`, `int`, `long`, `float`, and `double` columns round the percentile's position down instead of to the nearest value. When exactly half of the group's values fall at or below that position, the result is the average of the two values on either side of it. For example, for any percentile below 1.0, a group of two values returns their average. The result column is a `double` (a `float` for `float` columns).
+- When set to `False`, the result is the value nearest the percentile's position in the sorted group, rounding up at the halfway point, with no averaging. The default is `False`.
+
+The flag affects only `int`, `long`, `float`, and `double` columns. Other column types always use the `False` behavior.
 
 </Param>
 </ParamTable>

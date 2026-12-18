@@ -2,48 +2,66 @@
 title: std_by
 ---
 
-`std_by` returns the sample standard deviation for each group. Null values are ignored.
+`std_by` groups a table by the key columns (sometimes called grouping columns or group-by columns), which are the columns named in `by`, and returns the [sample standard deviation](#sample-standard-deviation-formula) of each non-key column for each group. It ignores null values.
 
-Sample standard deviation is calculated as the square root of the [Bessel-corrected sample variance](https://en.wikipedia.org/wiki/Bessel%27s_correction), which can be shown to be an [unbiased estimator](https://en.wikipedia.org/wiki/Bias_of_an_estimator) of population variance under some conditions. However, sample standard deviation is a biased estimator of population standard deviation.
+The sample standard deviation needs at least two non-null values. A group with fewer than two has no defined sample standard deviation:
+
+- A group with exactly one non-null value produces `NaN`.
+- A group with no non-null values produces null.
+- In a `BigInteger` or `BigDecimal` column, both of these groups produce null instead.
+
+In a `float` or `double` column, a group that contains a `NaN` or infinite value produces `NaN`.
 
 > [!CAUTION]
-> Applying this aggregation to a column where the sample standard deviation cannot be computed will result in an error. For example, the sample standard deviation is not defined for a column of string values.
+> `std_by` accepts non-key columns of type `byte`, `short`, `int`, `long`, `float`, `double`, `char`, `BigInteger`, and `BigDecimal`. A non-key column of any other type, such as a string, Boolean, or `Instant` column, raises an error. Key columns can be of any type.
 
 ## Syntax
 
-```
-table.std_by(by: str | list[str] | None = None) -> Table
+```python syntax
+table.std_by(by: str | Sequence[str] | None = None) -> Table
 ```
 
 ## Parameters
 
 <ParamTable>
-<Param name="by" type="str | list[str] | None" optional>
+<Param name="by" type="str | Sequence[str] | None" optional>
 
 The column(s) by which to group data.
 
-- `[]` returns the sample standard deviation for all non-key columns (default).
-- `["X"]` will output the sample standard deviation of each group in column `X`.
-- `["X", "Y"]` will output the sample standard deviation of each group designated from the `X` and `Y` columns.
+- `None` (default) or `[]` returns the sample standard deviation of every column in the table as a single row, or no rows if the source table is empty.
+- `"X"` or `["X"]` returns the sample standard deviation of each non-key column for each unique value in column `X`.
+- `["X", "Y"]` returns the sample standard deviation of each non-key column for each unique combination of values in columns `X` and `Y`.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-A new table containing the sample standard deviation for each group.
+A new table with one row per group, containing the key columns and the sample standard deviation of each non-key column. Each result column is a `double`, except that a `BigInteger` or `BigDecimal` column produces a `BigDecimal` column. When the source table is refreshing, the result updates as rows are added, removed, or modified. On a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables), the result covers every row received since the operation started.
 
-## How to calculate sample standard deviation
+## When to use `std_by`
 
-Sample standard deviation is a measure of the average dispersion of data values from the mean. Unlike sample variance, it is on the same scale as the data, meaning that sample standard deviation can be readily interpreted in the same units as the data. The formula for sample standard deviation is as follows:
+Use `std_by` when you need the sample standard deviation of every non-key column. To compute the sample standard deviation of only some columns, or to combine it with [other aggregations](../../../how-to-guides/combined-aggregations.md) in a single operation, use [`agg_by`](./aggBy.md) with [`agg.std`](./AggStd.md).
+
+## Sample standard deviation formula
+
+Sample standard deviation measures how spread out data values are around the mean. Unlike [sample variance](./varBy.md), sample standard deviation is in the same units as the data. The formula for sample standard deviation is as follows:
 
 $$
 s = \sqrt{\frac{\sum_{i=1}^{n}{(x_i - \bar{x})^2}}{n-1}}
 $$
 
+where:
+
+- $x_i$ is the $i$-th non-null value in the group.
+- $\bar{x}$ is the mean of the non-null values in the group.
+- $n$ is the number of non-null values in the group.
+
+Dividing by $n-1$ instead of $n$ is called [Bessel's correction](https://en.wikipedia.org/wiki/Bessel%27s_correction). When the values are independent samples from the same distribution, it makes the [sample variance](./varBy.md) an [unbiased estimator](https://en.wikipedia.org/wiki/Bias_of_an_estimator) of the population variance. The sample standard deviation is the square root of that variance, and it is still a biased estimator of the population standard deviation.
+
 ## Examples
 
-In this example, `std_by` returns the sample standard deviation of the whole table. Because the sample standard deviation cannot be computed for the string columns `X` and `Y`, these columns are dropped before applying `std_by`.
+In this example, `std_by` returns the sample standard deviation of the whole table. `std_by` raises an error on string non-key columns, so the example drops `X` and `Y` with [`drop_columns`](../select/drop-columns.md) first.
 
 ```python order=source,result
 from deephaven import new_table
@@ -60,7 +78,7 @@ source = new_table(
 result = source.drop_columns(cols=["X", "Y"]).std_by()
 ```
 
-In this example, `std_by` returns the sample standard deviation, as grouped by `X`. Because the sample standard deviation cannot be computed for the string column `Y`, this column is dropped before applying `std_by`.
+In this example, `std_by` returns the sample standard deviation of `Number` for each unique value in `X`. `std_by` raises an error on string non-key columns, so the example drops `Y` with [`drop_columns`](../select/drop-columns.md) first. `X` can stay because it is the key column.
 
 ```python order=source,result
 from deephaven import new_table
@@ -77,7 +95,7 @@ source = new_table(
 result = source.drop_columns(cols=["Y"]).std_by(by=["X"])
 ```
 
-In this example, `std_by` returns the sample standard deviation, as grouped by `X` and `Y`.
+In this example, `std_by` returns the sample standard deviation of `Number` for each unique combination of values in `X` and `Y`. This example does not call [`drop_columns`](../select/drop-columns.md), because `X` and `Y` are key columns and `std_by` aggregates only non-key columns.
 
 ```python order=source,result
 from deephaven import new_table
@@ -94,12 +112,20 @@ source = new_table(
 result = source.std_by(by=["X", "Y"])
 ```
 
+Only two groups contain more than one row: the group where `X` is `A` and `Y` is `M`, and the group where `X` is `B` and `Y` is `P`. The other five groups contain one row each, so their sample standard deviation is `NaN`.
+
 ## Related documentation
 
+- [Aggregations in Deephaven](../../../conceptual/aggregations.md)
+- [Deephaven's table types](../../../conceptual/table-types.md)
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
-- [How to perform dedicated aggregations](../../../how-to-guides/dedicated-aggregations.md)
+- [How to perform multi-aggregations](../../../how-to-guides/combined-aggregations.md)
+- [How to perform single aggregations](../../../how-to-guides/dedicated-aggregations.md)
 - [`agg_by`](./aggBy.md)
 - [`agg.std`](./AggStd.md)
 - [`drop_columns`](../select/drop-columns.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/TableOperations.html#stdBy(java.lang.String...))
+- [`int_col`](../create/intCol.md)
+- [`new_table`](../create/newTable.md)
+- [`string_col`](../create/stringCol.md)
+- [`var_by`](./varBy.md)
 - [Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.Table.std_by)
