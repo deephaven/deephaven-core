@@ -44,7 +44,7 @@ import java.util.stream.Stream;
  * ... and the usage ...
  *
  * <pre>
- * Table t = keyedTranspose(source, List.of(AggCount("Count")), new String[] {"Date"}, new String[] {"Level"});
+ * Table t = keyedTranspose(source, List.of(AggCount("Count")), ColumnName.from("Date"), ColumnName.from("Level"));
  * </pre>
  *
  * The expected output for table "t" is ...
@@ -71,13 +71,17 @@ import java.util.stream.Stream;
  * MySum_INFO)</li>
  * <li>If {@code columnByColumns} > 1: Values for the original columns are separated by an underscore (ex. INFO_OTHER1,
  * WARN_OTHER2)</li>
- * <li>If Reserved Word: Add the prefix "column_" to a name that is a Java keyword or a query language reserved name
- * ({@code in}, {@code not}, {@code i}, {@code ii}, {@code k}). (ex. column_not)</li>
+ * <li>If Reserved Word: Add the prefix "column_" to a name that is a Java keyword, a Java literal ({@code true},
+ * {@code false}, {@code null}), or a query language reserved name ({@code in}, {@code not}, {@code i}, {@code ii},
+ * {@code k}). (ex. column_not)</li>
  * <li>If Illegal Characters: Remove every character other than letters, digits, "_", and "$". (ex. "a-b.c" becomes
  * "abc")</li>
  * <li>If Starts with Number: After removing illegal characters, add the prefix "column_" to the column name. (ex.
  * "1-2.3/4" becomes column_1234)</li>
  * <li>If Duplicate Column Name: Add a suffix to differentiate the columns. (ex. INFO, INFO2)</li>
+ * <li>If nothing remains after removing illegal characters, if removing them leaves a reserved word (for example,
+ * {@code i-} becomes {@code i}), or if the result matches a {@code rowByColumns} column name, the operation throws an
+ * error.</li>
  * </ul>
  *
  * Given the above contract, and to give you more control over the result, it may be necessary to sanitize data values

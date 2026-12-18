@@ -38,12 +38,15 @@ import static io.deephaven.web.client.api.JsTable.EVENT_ROWREMOVED;
 import static io.deephaven.web.client.api.JsTable.EVENT_ROWUPDATED;
 
 /**
- * This object serves as a "handle" to a subscription, allowing it to be acted on directly or canceled outright. If you
- * retain an instance of this, you have two choices - either only use it to call {@link #close()} on it to stop the
- * {@link JsTable table}'s viewport without creating a new one, or listen directly to this object instead of the table
- * for data events, and always call {@link #close()} when finished. Calling any method on this object other than
- * {@link #close()} will result in it continuing to live on after {@link JsTable#setViewport(double, double)
- * setViewport} is called on the original table, or after the table is modified.
+ * A viewport subscription to a table, created by {@link JsTable#createViewportSubscription(Object)}. The subscription
+ * reads the table as it was when the subscription was created, and does not follow later changes to the table's sort,
+ * filters, or custom columns. Listen to this object for data events, change the viewport with {@link #update(Object)},
+ * and call {@link #close()} when the subscription is no longer needed.
+ * <p>
+ * A subscription returned by the deprecated {@link JsTable#setViewport(double, double) setViewport} works differently:
+ * retain it only to call {@link #close()}, which stops the table's viewport without creating a new one, or listen to it
+ * instead of the table, and call {@link #close()} when finished. Calling any other method on it keeps it alive after
+ * {@code setViewport} is called on the original table again, or after the table is modified.
  */
 @TsName(namespace = "dh")
 public class TableViewportSubscription extends AbstractTableSubscription {

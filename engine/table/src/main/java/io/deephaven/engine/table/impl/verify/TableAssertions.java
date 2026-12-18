@@ -28,7 +28,8 @@ public class TableAssertions {
     /**
      * Asserts that the {@code table} is sorted by the given column.
      * <p>
-     * This allows range filters to utilize binary search instead of a linear scan of the table for the given column.
+     * This allows range filters and case-sensitive match filters on the given column to use binary search instead of a
+     * linear scan.
      *
      * @param table The table to apply the assertion to
      * @param column The column that the table is sorted by.
@@ -42,7 +43,8 @@ public class TableAssertions {
     /**
      * Asserts that the {@code table} is sorted by the given column.
      * <p>
-     * This allows range filters to utilize binary search instead of a linear scan of the table for the given column.
+     * This allows range filters and case-sensitive match filters on the given column to use binary search instead of a
+     * linear scan.
      *
      * @param description An optional description which will be included in the exception message if the assertion is
      *        violated.
