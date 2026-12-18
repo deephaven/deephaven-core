@@ -2,40 +2,40 @@
 title: merge_sorted
 ---
 
-`merge_sorted` combines two or more tables into one sorted, aggregate table. This essentially stacks the tables one on top of the other and sorts the result. `merge_sorted` is more efficient than using [`merge`](./merge.md) followed by [`sort`](../sort/sort.md).
+`merge_sorted` combines tables that are each already sorted on a key column into one table sorted on that column, by interleaving their rows. It raises an error if any source table is [ticking](../../../conceptual/table-update-model.md). `merge_sorted` typically does less work than using [`merge`](./merge.md) followed by [`sort`](../sort/sort.md).
 
 ## Syntax
 
-```
-merge_sorted(tables: list[Table], order_by: str) -> Table
+```python syntax
+merge_sorted(tables: Sequence[Table], order_by: str) -> Table
 ```
 
 ## Parameters
 
 <ParamTable>
-<Param name="tables" type="list[Table]">
+<Param name="tables" type="Sequence[Table]">
 
 Source tables to be merged.
 
 - The tables to be merged must include the same columns of the same type.
-- Each table must be already sorted.
+- Each table must already be sorted in ascending order by `order_by`. Otherwise, the order of the result is undefined.
 - Every element must be a table. `None` raises an error.
 
 </Param>
 <Param name="order_by" type="str">
 
-The column by which to sort the merged table.
+The key column. Every source table must already be sorted by it, and `merge_sorted` interleaves rows by its values.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-A new table with the source tables stacked one on top of the other and sorted by the specified column.
+A new table that holds the rows of every source table, sorted by the key column.
 
 ## Examples
 
-In the following example, `source1` is stacked on top of `source2`, and the result is sorted based on the `Number` column.
+The following example combines `source1` and `source2`, which are each already sorted by the `Letter` column, into one table sorted by `Letter`.
 
 ```python order=source1,source2,result
 from deephaven import merge_sorted, new_table
@@ -51,7 +51,7 @@ source2 = new_table(
 result = merge_sorted([source1, source2], "Letter")
 ```
 
-In the following example, three tables are merged and sorted based on the `Number` column.
+The following example combines three tables that are each already sorted by the `Number` column.
 
 ```python order=source1,source2,source3,result
 from deephaven import merge_sorted, new_table
@@ -72,10 +72,15 @@ result = merge_sorted([source1, source2, source3], "Number")
 
 ## Related documentation
 
-- [Create a new table](../../../how-to-guides/new-and-empty-table.md#new_table)
-- [How to vertically stack tables](../../../how-to-guides/merge-tables.md)
-- [Joins: Exact and Relational](../../../how-to-guides/joins-exact-relational.md)
-- [Joins: Time-Series and Range](../../../how-to-guides/joins-timeseries-range.md)
-- [sort](../sort/sort.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/engine/util/TableTools.html#mergeSorted(java.lang.String,io.deephaven.engine.table.Table...))
-- [Pydoc](/core/pydoc/code/deephaven.table_factory.html#deephaven.table_factory.merge_sorted)
+- [Incremental update model](../../../conceptual/table-update-model.md)
+- [Create static tables](../../../how-to-guides/new-and-empty-table.md#new_table)
+- [Merge tables](../../../how-to-guides/merge-tables.md)
+- [Exact and relational joins](../../../how-to-guides/joins-exact-relational.md)
+- [Inexact, time-series, and range joins](../../../how-to-guides/joins-timeseries-range.md)
+- [`int_col`](../create/intCol.md)
+- [`merge`](./merge.md)
+- [`new_table`](../create/newTable.md)
+- [`sort`](../sort/sort.md)
+- [`string_col`](../create/stringCol.md)
+- [`TableTools.mergeSorted` Javadoc](/core/javadoc/io/deephaven/engine/util/TableTools.html#mergeSorted(java.lang.String,io.deephaven.engine.table.Table...))
+- [`merge_sorted` Pydoc](/core/pydoc/code/deephaven.table_factory.html#deephaven.table_factory.merge_sorted)

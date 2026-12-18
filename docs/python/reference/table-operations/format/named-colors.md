@@ -4,7 +4,7 @@ title: Named colors
 
 Deephaven defines 279 named colors. Each one is a constant of the [`Color`](/core/javadoc/io/deephaven/gui/color/Color.html) class, so you can use its name directly in a formatting formula, such as `"Score = bg(BRIGHT_GREEN)"` in [`format_columns`](./format-columns.md). Wherever Deephaven takes a color as a string, such as a plot's `color` argument or [`Color.of_name`](/core/pydoc/code/deephaven.plot.color.html#deephaven.plot.color.Color.of_name), you can pass the name instead, in any case. The exceptions are 3 legacy colors whose string names differ: pass `LEGACY_GREEN` for `DB_GREEN`, `LEGACY_ORANGE` for `DB_ORANGE`, and `LEGACY_PINK` for `DB_PINK`. The table shows the string name next to each one.
 
-This list is generated from the `Color` class. [`NO_FORMATTING`](../../../how-to-guides/format-columns.md) is also a `Color` constant, but it means "apply no color", so it isn't listed here.
+This list is generated from the `Color` class. [`NO_FORMATTING`](../../../how-to-guides/format-columns.md#named-color-values) is also a `Color` constant, but it means "apply no color", so it isn't listed here.
 
 ## Example
 

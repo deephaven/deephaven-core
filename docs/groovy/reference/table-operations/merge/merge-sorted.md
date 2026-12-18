@@ -2,12 +2,13 @@
 title: mergeSorted
 ---
 
-`mergeSorted` combines two or more tables into one sorted, aggregate table. This essentially stacks the tables one on top of the other and sorts the result. `mergeSorted` is more efficient than using [`merge`](./merge.md) followed by [`sort`](../sort/sort.md).
+`mergeSorted` combines tables that are each already sorted on a key column into one table sorted on that column, by interleaving their rows. It throws an error if any source table is [ticking](../../../conceptual/table-update-model.md). `mergeSorted` typically does less work than using [`merge`](./merge.md) followed by [`sort`](../sort/sort.md).
 
 ## Syntax
 
-```
-mergeSorted(keyColumn, tables...)
+```groovy syntax
+mergeSorted(String keyColumn, Table... tables)
+mergeSorted(String keyColumn, Collection<Table> tables)
 ```
 
 ## Parameters
@@ -15,24 +16,15 @@ mergeSorted(keyColumn, tables...)
 <ParamTable>
 <Param name="keyColumn" type="String">
 
-The column by which to sort the merged table.
+The key column. Every source table must already be sorted by it, and `mergeSorted` interleaves rows by its values.
 
 </Param>
-<Param name="tables" type="Table...">
+<Param name="tables" type="Table... | Collection<Table>">
 
-Source tables to be merged.
-
-- The tables to be merged must include the same columns of the same type.
-- Each table must be already sorted.
-- Every input must be a non-null table. A `null` input throws an `UnsupportedOperationException`.
-
-</Param>
-<Param name="tables" type="Collection<Table>">
-
-Source tables to be merged.
+Source tables to be merged, passed as separate arguments or as a `Collection`.
 
 - The tables to be merged must include the same columns of the same type.
-- Each table must be already sorted.
+- Each table must already be sorted in ascending order by `keyColumn`. Otherwise, the order of the result is undefined.
 - Every input must be a non-null table. A `null` input throws an `UnsupportedOperationException`.
 
 </Param>
@@ -40,34 +32,39 @@ Source tables to be merged.
 
 ## Returns
 
-A new table with the source tables stacked one on top of the other and sorted by the specified column.
+A new table that holds the rows of every source table, sorted by the key column.
 
 ## Examples
 
-In the following example, `source1` is stacked on top of `source2`, and the result is sorted based on the `Number` column.
+The following example combines `source1` and `source2`, which are each already sorted by the `Letter` column, into one table sorted by `Letter`.
 
 ```groovy order=source1,source2,result
-source1 = newTable(col("Letter", "A", "D", "E"), col("Number", 3, 4, 7))
-source2 = newTable(col("Letter", "B", "C", "D"), col("Number", 1, 2, 5))
+source1 = newTable(stringCol("Letter", "A", "D", "E"), intCol("Number", 3, 4, 7))
+source2 = newTable(stringCol("Letter", "B", "C", "D"), intCol("Number", 1, 2, 5))
 
 result = mergeSorted("Letter", source1, source2)
 ```
 
-In the following example, three tables are merged and sorted based on the `Number` column.
+The following example combines three tables that are each already sorted by the `Number` column.
 
 ```groovy order=source1,source2,source3,result
-source1 = newTable(col("Letter", "A", "C", "G"), col("Number", 1, 6, 9))
-source2 = newTable(col("Letter", "B", "D", "G"), col("Number", 3, 5, 8))
-source3 = newTable(col("Letter", "D", "E", "F"), col("Number", 2, 4, 7))
+source1 = newTable(stringCol("Letter", "A", "C", "G"), intCol("Number", 1, 6, 9))
+source2 = newTable(stringCol("Letter", "B", "D", "G"), intCol("Number", 3, 5, 8))
+source3 = newTable(stringCol("Letter", "D", "E", "F"), intCol("Number", 2, 4, 7))
 
 result = mergeSorted("Number", source1, source2, source3)
 ```
 
 ## Related documentation
 
-- [Create a new table](../../../how-to-guides/new-and-empty-table.md#newtable)
-- [How to horizontally stack tables](../../../how-to-guides/merge-tables.md)
+- [Incremental update model](../../../conceptual/table-update-model.md)
+- [Create static tables](../../../how-to-guides/new-and-empty-table.md#newtable)
+- [Merge tables](../../../how-to-guides/merge-tables.md)
 - [Exact and relational joins](../../../how-to-guides/joins-exact-relational.md)
-- [Time series and range joins](../../../how-to-guides/joins-timeseries-range.md)
+- [Inexact, time-series, and range joins](../../../how-to-guides/joins-timeseries-range.md)
+- [`intCol`](../create/intCol.md)
+- [`merge`](./merge.md)
+- [`newTable`](../create/newTable.md)
 - [`sort`](../sort/sort.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/engine/util/TableTools.html#mergeSorted(java.lang.String,io.deephaven.engine.table.Table...))
+- [`stringCol`](../create/stringCol.md)
+- [`TableTools.mergeSorted` Javadoc](/core/javadoc/io/deephaven/engine/util/TableTools.html#mergeSorted(java.lang.String,io.deephaven.engine.table.Table...))

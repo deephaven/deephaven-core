@@ -2,74 +2,84 @@
 title: layout_hints
 ---
 
-The `layout_hints` method creates a new table with information about how the UI should layout the table.
-
-> [!NOTE]
-> You can also [show, hide, freeze, group, and reorder](/core/ui/docs/components/table/#column-order-and-visibility) columns using the [`deephaven.ui`](/core/ui/docs/) Python package.
+The `layout_hints` method creates a new table with information about how the UI should lay out the table.
 
 ## Syntax
 
-```
-layout_hints(
-    front: str | list[str] | None = None,
-    back: str | list[str] | None = None,
-    freeze: str | list[str] | None = None,
-    hide: str | list[str] | None = None,
-    column_groups: list[dict] | None = None,
-    search_display_mode: SearchDisplayMode | None = None
-)
+```python syntax
+table.layout_hints(
+    front: str | Sequence[str] | None = None,
+    back: str | Sequence[str] | None = None,
+    freeze: str | Sequence[str] | None = None,
+    hide: str | Sequence[str] | None = None,
+    column_groups: Sequence[dict] | None = None,
+    search_display_mode: SearchDisplayMode | None = None,
+) -> Table
 ```
 
 ## Parameters
 
 <ParamTable>
-<Param name="front" type="str | list[str] | None" optional>
+<Param name="front" type="str | Sequence[str] | None" optional>
 
-The columns to show at the front.
-
-</Param>
-<Param name="back" type="str | list[str] | None" optional>
-
-The columns to show at the back.
+The columns to show at the front of the table, after any [frozen columns](../../../how-to-guides/user-interface/formatting-tables.md#freeze-column). Users cannot move these columns in the UI. Unlike [frozen columns](../../../how-to-guides/user-interface/formatting-tables.md#freeze-column), they scroll horizontally with the rest of the table.
 
 </Param>
-<Param name="freeze" type="str | list[str] | None" optional>
+<Param name="back" type="str | Sequence[str] | None" optional>
 
-The columns to freeze.
-
-</Param>
-<Param name="hide" type="str | list[str] | None" optional>
-
-The columns to hide.
+The columns to show at the back of the table. Users cannot move these columns in the UI. The UI displays them in reverse order: the first column in the list is the last column of the table, the second is just before it, and so on.
 
 </Param>
-<Param name="column_groups" type="list[dict] | None" optional>
+<Param name="freeze" type="str | Sequence[str] | None" optional>
 
-A list of dicts specifying which columns should be grouped in the UI. The dicts can specify the following:
+The columns to [freeze](../../../how-to-guides/user-interface/formatting-tables.md#freeze-column) at the front of the table. Frozen columns stay visible when the table scrolls horizontally.
 
-- `name (str)`: The group name.
-- `children (list[str])`: The column names in the group.
-- `color (str | None)`: The hex color string or Deephaven color name.
+</Param>
+<Param name="hide" type="str | Sequence[str] | None" optional>
+
+The columns to [hide](../../../how-to-guides/user-interface/formatting-tables.md#hide-column) by default. Users can still show them in the UI.
+
+</Param>
+<Param name="column_groups" type="Sequence[dict] | None" optional>
+
+A sequence of dicts, each of which defines a [column group](../../../how-to-guides/user-interface/formatting-tables.md#group-columns) in the UI. Each dict has these keys:
+
+- `name` (`str`, required): The group name. Must be a valid Deephaven column name, and must not match a column in the table.
+- `children` (`Sequence[str]`, required): The names of the columns and other column groups in the group. Each entry must be a column in the table or the name of another group in the same layout hints, and can belong to only one group.
+- `color` (`str | None`, optional): The background color of the group in the UI, as a six-digit hex string that starts with `#` (such as `#001122`) or a [Deephaven color name](./named-colors.md). Write all six digits. A three-digit shorthand such as `#FFF` is read as the number `0x000FFF`, not as white. If `color` is omitted, `None`, or an empty string, the group has no background color.
 
 </Param>
 <Param name="search_display_mode" type="SearchDisplayMode | None" optional>
 
-Sets the search bar to either be explicitly accessible or inaccessible, or to use the system default.
+Whether users can open the table's [search bar](../../../how-to-guides/user-interface/filters.md#search-bar). The value is a [`SearchDisplayMode`](/core/pydoc/code/deephaven.table.html#deephaven.table.SearchDisplayMode):
 
-- `SearchDisplayMode.SHOW`: show the search bar.
-- `SearchDisplayMode.HIDE`: hide the search bar.
-- `SearchDisplayMode.DEFAULT`: use the system default.
+- `SearchDisplayMode.SHOW`: The **Search Bar** option is available in the **Table Options** menu, regardless of user or system settings.
+- `SearchDisplayMode.HIDE`: The **Search Bar** option is not available, regardless of user or system settings.
+- `SearchDisplayMode.DEFAULT`: User and system settings decide whether the option is available.
 
 </Param>
 </ParamTable>
 
+Column names are not checked against the table when the hints are set. If a name does not match a column, the web UI reports an error when it displays the table.
+
 ## Returns
 
-A new table with layout instructions for the UI.
+A new table with layout instructions for the UI. Each call replaces any layout hints the table already has. To combine hints, pass them in one call.
+
+## When to use `layout_hints`
+
+`layout_hints` attaches the layout to the table itself, so it applies wherever the table is displayed. To set column order, visibility, freezing, and groups for a single [`deephaven.ui`](/core/ui/docs/) table component instead, use that component's [column order and visibility](/core/ui/docs/components/table/#column-order-and-visibility) and [column group](/core/ui/docs/components/table/#grouping-columns) options.
 
 ## Examples
 
-In the following example, column `Even` is frozen to the front of the table, `Odd` is moved to the front, `B` is moved to the back, `C` is hidden, and `A` and `E` form a column group called `Vowels`.
+The following example uses every `layout_hints` parameter:
+
+- `freeze` [freezes](../../../how-to-guides/user-interface/formatting-tables.md#freeze-column) column `Even` at the front of the table.
+- `front` moves `Odd` to the front.
+- `back` moves `B` to the back.
+- `hide` [hides](../../../how-to-guides/user-interface/formatting-tables.md#hide-column) `C`.
+- `column_groups` puts `A` and `E` in a [column group](../../../how-to-guides/user-interface/formatting-tables.md#group-columns) named `Vowels`, colored with the [named color](./named-colors.md) `RED`.
+- `search_display_mode` makes the [search bar](../../../how-to-guides/user-interface/filters.md#search-bar) available in the **Table Options** menu.
 
 ```python order=source,result default=result
 from deephaven import new_table
@@ -99,6 +109,17 @@ result = source.layout_hints(
 )
 ```
 
+`result` holds the same data as `source`. Only its layout hints differ, so the changes appear when the UI displays `result`.
+
 ## Related documentation
 
+- [Use table tools in the UI](../../../how-to-guides/user-interface/formatting-tables.md)
+- [Filter without writing queries](../../../how-to-guides/user-interface/filters.md)
+- [`new_table`](../create/newTable.md)
+- [`string_col`](../create/stringCol.md)
+- [`int_col`](../create/intCol.md)
+- [Named colors](./named-colors.md)
+- [`deephaven.ui`](/core/ui/docs/)
+- [`deephaven.ui` table](/core/ui/docs/components/table/)
 - [Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.Table.layout_hints)
+- [`SearchDisplayMode` Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.SearchDisplayMode)
