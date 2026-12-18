@@ -3818,6 +3818,56 @@ public class BarrageChunkFactoryTest {
     }
 
     /**
+     * Uploads the column that pandas makes of a categorical column whose values are all missing: a dictionary of the
+     * Arrow Null type that holds no values, and a null index for every row. pydeephaven declares the type of such a
+     * column to be {@code java.lang.Object}.
+     */
+    @Test
+    public void testDictionaryOfNullValuesDoPut() throws Exception {
+        final int numRows = 3;
+        final int ticket = nextTicket++;
+        final DictionaryEncoding encoding = new DictionaryEncoding(0L, false, new ArrowType.Int(8, true));
+        try (final NullVector dictVec = new NullVector("values");
+                final TinyIntVector indexVec = new TinyIntVector(COLUMN_NAME,
+                        new FieldType(true, new ArrowType.Int(8, true), encoding,
+                                Map.of(DH_TYPE_TAG, Object.class.getCanonicalName())),
+                        allocator);
+                final VectorSchemaRoot source = VectorSchemaRoot.of(indexVec)) {
+            dictVec.setValueCount(0);
+            indexVec.allocateNew(numRows);
+            for (int ii = 0; ii < numRows; ++ii) {
+                indexVec.setNull(ii);
+            }
+            indexVec.setValueCount(numRows);
+            source.setRowCount(numRows);
+
+            final DictionaryProvider.MapDictionaryProvider provider =
+                    new DictionaryProvider.MapDictionaryProvider(new Dictionary(dictVec, encoding));
+            final FlightClient.ClientStreamListener putStream = flightClient.startPut(
+                    FlightDescriptor.path("export", Integer.toString(ticket)), source, provider,
+                    new AsyncPutListener());
+            putStream.putNext();
+            putStream.completed();
+            putStream.getResult();
+        }
+
+        final CompletableFuture<Table> future = new CompletableFuture<>();
+        final SessionState.ExportObject<Table> export = currentSession.getExport(ticket);
+        currentSession.nonExport()
+                .onErrorHandler(e -> future.cancel(true))
+                .require(export)
+                .submit(() -> future.complete(export.get()));
+        final Table uploadedTable = future.get();
+
+        assertEquals(numRows, uploadedTable.size());
+        final ColumnSource<Object> values = uploadedTable.getColumnSource(COLUMN_NAME);
+        assertEquals(Object.class, values.getType());
+        for (int ii = 0; ii < numRows; ++ii) {
+            assertNull("Value at row " + ii, values.get(ii));
+        }
+    }
+
+    /**
      * Verifies Arrow Flight interop for dictionary-encoded Timestamp columns, which Deephaven reinterprets to
      * {@code long} on the wire:
      * <ol>

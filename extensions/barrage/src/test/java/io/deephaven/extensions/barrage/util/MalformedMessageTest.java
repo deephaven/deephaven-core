@@ -7,6 +7,8 @@ import com.google.flatbuffers.FlatBufferBuilder;
 import com.google.protobuf.CodedOutputStream;
 import com.google.protobuf.WireFormat;
 import io.deephaven.chunk.ChunkType;
+import io.deephaven.chunk.ObjectChunk;
+import io.deephaven.chunk.attributes.Values;
 import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.impl.util.BarrageMessage;
@@ -297,12 +299,122 @@ public class MalformedMessageTest {
                 List.of(Field.nullable("item", new ArrowType.Int(32, true))))))), "list size of 0");
     }
 
-    @Test
-    public void converterRejectsADictionaryOfNullValues() {
-        assertInvalidArgument(() -> converterFor(new Schema(List.of(new Field("x",
+    /** A column of Null values that a dictionary encodes, with dictionary indices of {@code indexBits} bits. */
+    private static Schema nullDictionarySchema(final int indexBits) {
+        return new Schema(List.of(new Field("x",
                 new FieldType(true, ArrowType.Null.INSTANCE,
-                        new DictionaryEncoding(1, false, new ArrowType.Int(32, true))),
-                null)))), "has Null values");
+                        new DictionaryEncoding(1, false, new ArrowType.Int(indexBits, true))),
+                null)));
+    }
+
+    /** The metadata of a dictionary batch that declares {@code numValues} values of the Null type, without buffers. */
+    private static byte[] nullDictionaryBatchMetadata(final int numValues, final boolean isDelta) {
+        return WireMessages.dictionaryBatchMetadata(
+                1, isDelta, numValues, new long[][] {node(numValues, numValues)}, new long[0][], 0);
+    }
+
+    private static ByteBuffer nullDictionaryBatch(final int numValues, final boolean isDelta) {
+        return WireMessages.ipc(nullDictionaryBatchMetadata(numValues, isDelta), new byte[0]);
+    }
+
+    /**
+     * The body of a record batch of one column of dictionary indices of {@code indexBits} bits: eight bytes of
+     * validity, then the indices. A {@code null} index is a null row.
+     */
+    private static byte[] indexColumnBody(final int indexBits, final Long... indices) {
+        final int width = indexBits / Byte.SIZE;
+        final ByteBuffer body = ByteBuffer.allocate(Long.BYTES + ((indices.length * width + 7) & ~7))
+                .order(ByteOrder.LITTLE_ENDIAN);
+        long validity = 0;
+        for (int ii = 0; ii < indices.length; ++ii) {
+            if (indices[ii] == null) {
+                continue;
+            }
+            validity |= 1L << ii;
+            final int position = Long.BYTES + ii * width;
+            switch (width) {
+                case 1 -> body.put(position, (byte) (long) indices[ii]);
+                case 2 -> body.putShort(position, (short) (long) indices[ii]);
+                case 4 -> body.putInt(position, (int) (long) indices[ii]);
+                default -> body.putLong(position, indices[ii]);
+            }
+        }
+        body.putLong(0, validity);
+        return body.array();
+    }
+
+    /** The metadata of the record batch whose body is {@code body}, from {@link #indexColumnBody}. */
+    private static byte[] indexColumnMetadata(final int numRows, final byte[] body) {
+        return WireMessages.recordBatchMetadata(numRows, new long[][] {node(numRows, 0)},
+                new long[][] {buffer(0, Long.BYTES), buffer(Long.BYTES, body.length - Long.BYTES)}, body.length);
+    }
+
+    private static BarrageMessage decodeIndices(
+            final ArrowToTableConverter converter,
+            final int indexBits,
+            final Long... indices) {
+        final byte[] body = indexColumnBody(indexBits, indices);
+        return converter.createBarrageMessage(ArrowToTableConverter.parseArrowIpcMessage(
+                WireMessages.ipc(indexColumnMetadata(indices.length, body), body)), 1);
+    }
+
+    private static void assertDecodesNulls(final BarrageMessage msg, final int numRows) {
+        assertThat(msg.length).isEqualTo(numRows);
+        assertThat(msg.addColumnData[0].data).hasSize(1);
+        final ObjectChunk<Object, Values> values = msg.addColumnData[0].data.get(0).asObjectChunk();
+        assertThat(values.size()).isEqualTo(numRows);
+        for (int ii = 0; ii < numRows; ++ii) {
+            assertThat(values.get(ii)).isNull();
+        }
+    }
+
+    @Test
+    public void converterDecodesADictionaryOfNullValuesAsNulls() {
+        // pandas makes this column of a categorical column whose values are all missing: the dictionary holds no
+        // values, of the Null type, and the index of every row is null
+        final ArrowToTableConverter converter = converterFor(nullDictionarySchema(8));
+        converter.addRecordBatch(nullDictionaryBatch(0, false));
+        try (final BarrageMessage msg = decodeIndices(converter, 8, null, null, null)) {
+            assertDecodesNulls(msg, 3);
+        }
+    }
+
+    @Test(timeout = 30_000)
+    public void converterKeepsOnlyTheCountOfADictionaryOfNullValues() {
+        // no bytes back the two billion values that the dictionary batch declares: decoding the values would allocate
+        // a chunk of two billion nulls, which the test JVM's heap cannot hold
+        final ArrowToTableConverter converter = converterFor(nullDictionarySchema(32));
+        converter.addRecordBatch(nullDictionaryBatch(Integer.MAX_VALUE, false));
+        try (final BarrageMessage msg = decodeIndices(converter, 32, 0L, null, Integer.MAX_VALUE - 1L)) {
+            assertDecodesNulls(msg, 3);
+        }
+        // a delta batch may not grow the dictionary past the largest index
+        assertInvalidArgument(() -> converter.addRecordBatch(nullDictionaryBatch(1, true)),
+                "cannot grow by 1 values past");
+    }
+
+    @Test
+    public void converterChecksIndicesAgainstTheCountOfADictionaryOfNullValues() {
+        for (final int indexBits : new int[] {8, 16, 32, 64}) {
+            final ArrowToTableConverter converter = converterFor(nullDictionarySchema(indexBits));
+            converter.addRecordBatch(nullDictionaryBatch(2, false));
+            try (final BarrageMessage msg = decodeIndices(converter, indexBits, 1L, null, 0L)) {
+                assertDecodesNulls(msg, 3);
+            }
+            assertInvalidArgument(() -> decodeIndices(converter, indexBits, 0L, 2L).close(),
+                    "row 1 refers to dictionary index 2, but the dictionary has 2 values");
+            assertInvalidArgument(() -> decodeIndices(converter, indexBits, -1L).close(),
+                    "row 0 refers to dictionary index -1, but the dictionary has 2 values");
+
+            // a delta batch appends values, and any other batch replaces the values
+            converter.addRecordBatch(nullDictionaryBatch(1, true));
+            try (final BarrageMessage msg = decodeIndices(converter, indexBits, 2L)) {
+                assertDecodesNulls(msg, 1);
+            }
+            converter.addRecordBatch(nullDictionaryBatch(1, false));
+            assertInvalidArgument(() -> decodeIndices(converter, indexBits, 1L).close(),
+                    "row 0 refers to dictionary index 1, but the dictionary has 1 values");
+        }
     }
 
     private static final Schema NULL_SCHEMA = new Schema(List.of(Field.nullable("n", ArrowType.Null.INSTANCE)));
@@ -845,6 +957,42 @@ public class MalformedMessageTest {
                         .toArray();
                 assertThat(values).containsExactly(0, 0, 3, 4, 5);
             }
+        }
+    }
+
+    @Test(timeout = 30_000)
+    public void streamReaderKeepsOnlyTheCountOfADictionaryOfNullValues() {
+        final ChunkType[] chunkTypes = {ChunkType.Object};
+        final Class<?>[] types = {Object.class};
+        final Class<?>[] componentTypes = {null};
+        try (final BarrageMessageReaderImpl reader = new BarrageMessageReaderImpl()) {
+            assertThat(reader.safelyParseFrom(OPTIONS, chunkTypes, types, componentTypes,
+                    new WireMessages.KnownLengthStream(WireMessages.flightData(
+                            null, WireMessages.schemaMetadata(nullDictionarySchema(32)), -1, null))))
+                    .isNull();
+            // no bytes back the two billion values that the dictionary batch declares, so none may be allocated
+            assertThat(reader.safelyParseFrom(OPTIONS, chunkTypes, types, componentTypes,
+                    new WireMessages.KnownLengthStream(WireMessages.flightData(
+                            null, nullDictionaryBatchMetadata(Integer.MAX_VALUE, false), 0, new byte[0]))))
+                    .isNull();
+
+            final byte[] body = indexColumnBody(32, Integer.MAX_VALUE - 1L, null);
+            try (final BarrageMessage msg = reader.safelyParseFrom(OPTIONS, chunkTypes, types, componentTypes,
+                    new WireMessages.KnownLengthStream(WireMessages.flightData(
+                            WireMessages.updateMetadata(RowSetFactory.flat(2)),
+                            indexColumnMetadata(2, body), body.length, body)))) {
+                assertThat(msg).isNotNull();
+                assertDecodesNulls(msg, 2);
+            }
+
+            final byte[] badBody = indexColumnBody(32, (long) Integer.MAX_VALUE);
+            assertThatThrownBy(() -> reader.safelyParseFrom(OPTIONS, chunkTypes, types, componentTypes,
+                    new WireMessages.KnownLengthStream(WireMessages.flightData(
+                            WireMessages.updateMetadata(RowSetFactory.flat(1)),
+                            indexColumnMetadata(1, badBody), badBody.length, badBody))))
+                    .isInstanceOf(GrpcMarshallingException.class)
+                    .hasRootCauseInstanceOf(InvalidWireDataException.class)
+                    .rootCause().hasMessageContaining("row 0 refers to dictionary index 2147483647");
         }
     }
 

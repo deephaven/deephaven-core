@@ -150,10 +150,9 @@ public class ArrowToTableConverter {
         final Iterator<ChunkWriter.FieldNodeInfo> fieldNodeIter =
                 new FlatBufferIteratorAdapter<>(valuesBatch.nodesLength(),
                         i -> new ChunkWriter.FieldNodeInfo(valuesBatch.nodes(i)));
-        try (final WritableChunk<Values> valuesChunk = valuesReader.readChunk(
-                fieldNodeIter, BarrageProtoUtil.extractBufferInfo(valuesBatch, mi.bodyLength), mi.inputStream,
-                null, 0, 0)) {
-            dictionaryRegistry.update(dictId, valuesChunk, dictIsDelta);
+        try {
+            dictionaryRegistry.readAndUpdate(dictId, valuesReader, fieldNodeIter,
+                    BarrageProtoUtil.extractBufferInfo(valuesBatch, mi.bodyLength), mi.inputStream, dictIsDelta);
         } catch (final IOException e) {
             throw new UncheckedDeephavenException("Failed to decode DictionaryBatch id=" + dictId, e);
         } catch (final InvalidWireDataException e) {

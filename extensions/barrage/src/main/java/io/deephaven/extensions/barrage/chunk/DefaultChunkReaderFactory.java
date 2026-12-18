@@ -488,11 +488,6 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
             @NotNull final BarrageOptions options,
             @NotNull final DictionaryReaderRegistry registry,
             @Nullable final java.util.Map<Long, ChunkReader<? extends WritableChunk<Values>>> dictValuesReaders) {
-        if (field.getType().getTypeID() == ArrowType.ArrowTypeID.Null) {
-            // every index would decode to null, and the dictionary's values have no buffers to bound their count
-            throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
-                    "Dictionary-encoded field '" + field.getName() + "' has Null values; every index decodes to null");
-        }
         final long dictId = dictEncoding.getId();
         final ArrowType.Int indexArrowType = dictEncoding.getIndexType();
         final int indexBitWidth = indexArrowType.getBitWidth();
@@ -519,6 +514,8 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
         // The values reader produces chunks of the requested Deephaven type, which may be a reinterpreted type (e.g.
         // long for an Instant column), so expand indices into that chunk type rather than the field's default type.
         final ChunkType valuesChunkType = valuesTypeInfo.chunkType();
+        // Values of the Null type get a NullChunkReader. No buffers bound the count of such values, so
+        // DictionaryReaderRegistry#readAndUpdate does not decode the values: the dictionary keeps only the count.
         if (dictValuesReaders != null) {
             dictValuesReaders.computeIfAbsent(dictId,
                     id -> newReaderPojo(valuesTypeInfo, options, false, null, null));
