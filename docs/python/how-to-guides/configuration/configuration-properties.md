@@ -250,12 +250,12 @@ These properties configure the Deephaven web UI defaults.
 
 ## Formula validation
 
-These properties configure validation of the query formulas that clients send over gRPC. See [Formula validation configuration (Groovy)](/core/groovy/docs/conceptual/formula-validation-configuration) for details.
+These properties configure validation of the query formulas that clients send over gRPC. See [Formula validation configuration](../../conceptual/formula-validation-configuration.md) for details.
 
 | Property                                     | Description                                                                                                                                                                                                                      | Default                        |
 | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
 | `ColumnExpressionValidator`                  | Validator type: `parsed` or `method_name`                                                                                                                                                                                        | `parsed`                       |
-| `ColumnExpressionValidator.allowedMethods.*` | Used by the `parsed` validator. Patterns that name the methods that formulas may call. See [Formula validation configuration (Groovy)](/core/groovy/docs/conceptual/formula-validation-configuration) for the pattern syntax.    | Set in `dh-defaults.prop`      |
+| `ColumnExpressionValidator.allowedMethods.*` | Used by the `parsed` validator. Patterns that name the methods that formulas may call. See [Formula validation configuration](../../conceptual/formula-validation-configuration.md) for the pattern syntax.                      | Set in `dh-defaults.prop`      |
 | `ColumnExpressionValidator.annotationSets.*` | Used by the `parsed` validator. Annotation sets of methods that formulas may call. The server combines the values of every property with this prefix. `ColumnExpressionValidator.annotationSets.default` sets the default value. | `base,vector,function_library` |
 
 ## Engine configuration
@@ -332,7 +332,7 @@ PeriodicUpdateGraph.targetCycleDurationMillis=100
 ## Related documentation
 
 - [Periodic Update Graph configuration](../../conceptual/periodic-update-graph-configuration.md)
-- [Formula validation configuration (Groovy)](/core/groovy/docs/conceptual/formula-validation-configuration)
+- [Formula validation configuration](../../conceptual/formula-validation-configuration.md)
 - [Table types](../../conceptual/table-types.md)
 - [Deephaven configuration files](./config-file.md)
 - [Configure the Docker application](./docker-application.md)
