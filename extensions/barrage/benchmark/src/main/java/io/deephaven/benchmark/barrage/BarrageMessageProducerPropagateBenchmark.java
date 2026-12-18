@@ -22,16 +22,13 @@ import io.deephaven.engine.util.TableTools;
 import io.deephaven.extensions.barrage.BarrageMessageWriter;
 import io.deephaven.extensions.barrage.BarrageMessageWriterImpl;
 import io.deephaven.extensions.barrage.BarrageSubscriptionOptions;
-import io.deephaven.extensions.barrage.util.BarrageUtil;
+import io.deephaven.extensions.barrage.ColumnEncoding;
+import io.deephaven.extensions.barrage.util.BarrageSchemaBuilder;
 import io.deephaven.server.barrage.BarrageMessageProducer;
 import io.deephaven.server.session.SessionService;
 import io.deephaven.server.util.TestControlledScheduler;
 import io.deephaven.util.SafeCloseable;
 import io.grpc.stub.StreamObserver;
-import org.apache.arrow.vector.types.pojo.ArrowType;
-import org.apache.arrow.vector.types.pojo.DictionaryEncoding;
-import org.apache.arrow.vector.types.pojo.Field;
-import org.apache.arrow.vector.types.pojo.FieldType;
 import org.apache.arrow.vector.types.pojo.Schema;
 import org.jetbrains.annotations.NotNull;
 import org.openjdk.jmh.annotations.Benchmark;
@@ -54,7 +51,6 @@ import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -207,17 +203,11 @@ public class BarrageMessageProducerPropagateBenchmark {
 
         /** The natural schema of {@code source}, with every column dictionary encoded under its own id. */
         private static Schema dictionaryEncodedSchema(final QueryTable source) {
-            final Schema natural = BarrageUtil.makeSchema(BarrageUtil.DEFAULT_SNAPSHOT_OPTIONS,
-                    source.getDefinition(), Map.of(), false);
-            final List<Field> fields = new ArrayList<>();
-            for (final Field field : natural.getFields()) {
-                fields.add(new Field(field.getName(),
-                        new FieldType(field.isNullable(), field.getType(),
-                                new DictionaryEncoding(fields.size(), false, new ArrowType.Int(32, true)),
-                                field.getMetadata()),
-                        field.getChildren()));
+            final BarrageSchemaBuilder builder = BarrageSchemaBuilder.from(source.getDefinition());
+            for (final String name : builder.getColumnNames()) {
+                builder.putEncoding(name, ColumnEncoding.DICTIONARY_ENCODED_INT32);
             }
-            return new Schema(fields, natural.getCustomMetadata());
+            return builder.build();
         }
 
         /** Subscribes {@code subscribers} new sinks; the next run of the scheduler sends their initial snapshots. */

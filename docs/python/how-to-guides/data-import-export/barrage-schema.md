@@ -26,19 +26,21 @@ Annotate the schema when you are:
 
 You don't always need to annotate a column to get an encoding. Starting in version 43.0, the [server properties](../configuration/configuration-properties.md#how-to-set-properties) [`BarrageUtil.ree.autoDetectEnabled` and `BarrageUtil.dictionary.autoDetectEnabled`](../configuration/configuration-properties.md#barrage-encoding) are both on by default. In 42.x releases, both properties exist but are off by default. While either is enabled, an [Arrow Flight](./arrow-flight.md) client can receive run-end encoded or dictionary-encoded columns from a table you never annotated.
 
-Once a table has a schema attribute, the server takes every column's encoding from that schema, whatever these properties are set to. It doesn't auto-detect an encoding for any column of that table.
+Once a table has a schema attribute, the server follows that schema exactly, regardless of what these properties are set to. It doesn't auto-detect an encoding for any column of that table, so a column the schema leaves unencoded is sent unencoded. To keep the encodings auto-detection picks today and change only some columns, build the schema with `build_schema(table, force_encoding_detection=True, ...)`, as [Choose a starting point](#choose-a-starting-point) describes.
 
 ## Steps to annotate a schema
 
-These steps call Java classes that have no Python wrappers. [Get the Java classes](#get-the-java-classes) shows how to load them.
+The [`deephaven.barrage_schema`](/core/pydoc/code/deephaven.barrage_schema.html) module builds the schema for you with [`build_schema`](../../reference/arrow/build-schema.md):
 
-1. Get the default schema with the Java method [`BarrageUtil.schemaFromTable`](/core/javadoc/io/deephaven/extensions/barrage/util/BarrageUtil.html#schemaFromTable(io.deephaven.engine.table.Table)). It maps every column to its default Arrow type, including the `Utf8` default described above. Start from this schema and replace fields in place.
-2. Replace the target field with explicit Arrow types, such as `Utf8`, `Union`, and `ArrowMap`, which [Get the Java classes](#get-the-java-classes) loads from the Java `ArrowType` class. When you re-encode a column, build its field from the Arrow type of its values instead of reusing the default field.
-3. Keep one field for every column, in the table's column order. The schema sets wire types, not which columns are exported, so a schema that leaves out or reorders columns can make the export fail or pair data with the wrong field. To export fewer columns, select them on the table first.
-4. Attach the schema using [`with_attributes`](../../reference/table-operations/create/withAttributes.md): `table.with_attributes({JTable.BARRAGE_SCHEMA_ATTRIBUTE: new_schema})`, where `JTable` is the Java [`Table`](/core/javadoc/io/deephaven/engine/table/Table.html) class.
-5. Make attaching the schema the last step before export. Most table operations drop the attribute, as the note below lists.
+1. Call `build_schema(table, ...)`. The schema starts with one column per table column, each with the wire type Deephaven sends by default, and the keyword arguments change the columns you need:
+   - `column_types` maps a column to its wire type, as a [pyarrow](https://arrow.apache.org/docs/python/) type such as `pa.string()`, `pa.dense_union([...])`, or `pa.map_(pa.string(), pa.string())`.
+   - `encodings` maps a column to its encoding, a `ColumnEncoding` such as `ColumnEncoding(run_end=RunEndWidth.INT32)`. `build_schema` applies the encodings after the wire types, so an encoding always applies to the column's new wire type.
+   - `exclude` lists the columns to leave out of the export.
+2. Attach the schema with [`with_attributes`](../../reference/table-operations/create/withAttributes.md) as the last step before export: `table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})`. Most table operations drop the attribute, as the note below lists.
 
-If [encoding auto-detection](#encoding-auto-detection) is on, the default schema already carries the encodings the server picked for each column, based on the column's source and a sample of its current data. Attaching the schema locks in those encodings for every column you don't replace. To send a column without its inferred encoding, replace its field too.
+The schema decides which columns Deephaven sends, and in what order: Deephaven sends the schema's fields in the schema's order and doesn't send any table columns the schema leaves out. Before sending any data, Deephaven checks the schema against the table: each field must name a different column of the table, with a wire type Deephaven can write for the column's type and an encoding that applies to the column. A schema that fails the check fails the export; the client sees only an error ID, and the server log lists the problems. To see the problems in your own script, call `schema.check_compatibility(table)`, which lists every problem at once.
+
+The table, not the schema, supplies the display metadata Deephaven sends with each column, such as the column's description and whether the column is sortable. Set those through the table's attributes instead of on the schema.
 
 > [!NOTE]
 > [`with_attributes`](../../reference/table-operations/create/withAttributes.md) returns a new table. These operations keep the schema attribute on their result:
@@ -53,58 +55,28 @@ If [encoding auto-detection](#encoding-auto-detection) is on, the default schema
 >
 > Most other operations drop it, including [`select`](../../reference/table-operations/select/select.md), [`view`](../../reference/table-operations/select/view.md), [`update`](../../reference/table-operations/select/update.md), [`head`](../../reference/table-operations/filter/head.md), and [`agg_by`](../../reference/table-operations/group-and-aggregate/aggBy.md).
 
-## Get the Java classes
+### Choose a starting point
 
-[`BarrageUtil`](/core/javadoc/io/deephaven/extensions/barrage/util/BarrageUtil.html), the Java [`Table`](/core/javadoc/io/deephaven/engine/table/Table.html) class, and the Arrow schema classes have no Python wrappers. To call them from Python, follow these rules, which [Use jpy](../use-jpy.md) covers in more detail:
+The first argument of `build_schema` decides the starting columns:
 
-- Get each class with `jpy.get_type`.
-- Pass a table's `j_table` to Java methods.
-- Pass `None` for a Java `null`.
-- Convert a Python list to a Java list with [`j_array_list`](/core/pydoc/code/deephaven.jcompat.html#deephaven.jcompat.j_array_list).
+- `build_schema(table)` starts from what the table exports now. For a table without a schema attribute, that is one column per table column with the default wire type and no encoding. For a table that already has a schema attribute, such as a table uploaded over [Arrow Flight](./arrow-flight.md), the schema starts from the attribute, so a change keeps the rest of the attribute.
+- `build_schema(table, force_encoding_detection=True)` also sets each column's encoding to the one [auto-detection](#encoding-auto-detection) picks for the table. The detection reads the table's data once, when `build_schema` runs, and the result is fixed in the schema. For a table that already has a schema attribute, `build_schema` keeps the attribute's columns and wire types, but the detection replaces every encoding, so an encoding the detection doesn't pick is dropped.
+- `build_schema(table.definition)` starts over from the table's column definitions: one column per column definition, with the default wire type and no encoding. A schema attribute the table already has is ignored.
+- `build_schema(schema)` starts from an existing `BarrageSchema` or pyarrow schema, and `build_schema(column_types={...})` starts with no columns, for a schema that lists every column.
 
-The examples on this page use the following Java classes. Run this block before any of them:
-
-```python test-set=barrage-schema order=null
-from deephaven import empty_table
-from deephaven.jcompat import j_array_list
-import jpy
-
-BarrageUtil = jpy.get_type("io.deephaven.extensions.barrage.util.BarrageUtil")
-JTable = jpy.get_type("io.deephaven.engine.table.Table")
-ArrayList = jpy.get_type("java.util.ArrayList")
-
-Field = jpy.get_type("org.apache.arrow.vector.types.pojo.Field")
-FieldType = jpy.get_type("org.apache.arrow.vector.types.pojo.FieldType")
-Schema = jpy.get_type("org.apache.arrow.vector.types.pojo.Schema")
-DictionaryEncoding = jpy.get_type(
-    "org.apache.arrow.vector.types.pojo.DictionaryEncoding"
-)
-UnionMode = jpy.get_type("org.apache.arrow.vector.types.UnionMode")
-FloatingPointPrecision = jpy.get_type(
-    "org.apache.arrow.vector.types.FloatingPointPrecision"
-)
-
-# The Arrow types are nested classes of ArrowType, so their Java names use $
-Utf8 = jpy.get_type("org.apache.arrow.vector.types.pojo.ArrowType$Utf8")
-Int = jpy.get_type("org.apache.arrow.vector.types.pojo.ArrowType$Int")
-FloatingPoint = jpy.get_type(
-    "org.apache.arrow.vector.types.pojo.ArrowType$FloatingPoint"
-)
-Struct = jpy.get_type("org.apache.arrow.vector.types.pojo.ArrowType$Struct")
-Union = jpy.get_type("org.apache.arrow.vector.types.pojo.ArrowType$Union")
-ArrowMap = jpy.get_type("org.apache.arrow.vector.types.pojo.ArrowType$Map")
-RunEndEncoded = jpy.get_type(
-    "org.apache.arrow.vector.types.pojo.ArrowType$RunEndEncoded"
-)
-```
+A starting point only seeds the columns, so a schema built from one table can be attached to another table with the same columns.
 
 ## Example: Annotate `Union<String, Double>` columns
 
-The following example creates a table whose `Value` column holds a `String` in even rows and a `Double` in odd rows. The Arrow schema annotates the column as a [dense union](https://arrow.apache.org/docs/format/Columnar.html#dense-union) with `String` and `Double` branches. When Deephaven exports the table over [Arrow Flight](./arrow-flight.md) with [Barrage](../../conceptual/what-is-barrage.md), it sends the column as an Arrow `Union` instead of as strings.
+The following example creates a table whose `Value` column holds a `String` in even rows and a `Double` in odd rows. The schema sends the column as a [dense union](https://arrow.apache.org/docs/format/Columnar.html#dense-union) with `String` and `Double` branches. When Deephaven exports the table over [Arrow Flight](./arrow-flight.md) with [Barrage](../../conceptual/what-is-barrage.md), it sends the column as an Arrow `Union` instead of as strings.
 
-Deephaven writes each value to the first branch whose type is the value's Java class or a supertype of it, and writes each null value to the first branch. The export fails if a non-null value matches no branch. [Sparse unions](https://arrow.apache.org/docs/format/Columnar.html#sparse-union) (`UnionMode.Sparse`) are also supported.
+Deephaven writes each value to the first branch whose type is the value's Java class or a supertype of it, and writes each null value to the first branch. The export fails if a non-null value matches no branch. List the branches in the order Deephaven should try them. [Sparse unions](https://arrow.apache.org/docs/format/Columnar.html#sparse-union) (`pa.sparse_union`) are also supported.
 
 ```python test-set=barrage-schema order=table,union_table
+from deephaven import empty_table
+from deephaven.barrage_schema import BARRAGE_SCHEMA_ATTRIBUTE, build_schema
+import pyarrow as pa
+
 # Table creation: even rows hold a String, odd rows hold a Double
 table = empty_table(20).update(
     [
@@ -113,41 +85,32 @@ table = empty_table(20).update(
     ]
 )
 
-# Get the default schema
-base_schema = BarrageUtil.schemaFromTable(table.j_table)
-fields = ArrayList(base_schema.getFields())
-
-# Define the Union types: String and Double
-string_type = Field("str_val", FieldType(True, Utf8.INSTANCE, None), None)
-double_type = Field(
-    "double_val",
-    FieldType(True, FloatingPoint(FloatingPointPrecision.DOUBLE), None),
-    None,
+# Send Value as a dense union of String and Double
+schema = build_schema(
+    table,
+    column_types={
+        "Value": pa.dense_union(
+            [pa.field("str_val", pa.string()), pa.field("double_val", pa.float64())]
+        )
+    },
 )
-
-# Create the Union field. Dense mode stores each value only in its own branch.
-# The int array [0, 1] maps the type IDs to the child fields
-union_field = Field(
-    "Value",
-    FieldType(True, Union(UnionMode.Dense, jpy.array("int", [0, 1])), None),
-    j_array_list([string_type, double_type]),
-)
-
-# Replace the existing field with the new Union field and create a new schema
-fields.set(fields.indexOf(base_schema.findField("Value")), union_field)
-new_schema = Schema(fields)
+schema.check_compatibility(table)
 
 # Attach the schema. with_attributes returns a new table to export and leaves the original unchanged.
-union_table = table.with_attributes({JTable.BARRAGE_SCHEMA_ATTRIBUTE: new_schema})
+union_table = table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})
 ```
 
 `union_table` looks the same as `table` in the console, because the schema changes only how Deephaven sends the column. To see the `Union` type a client receives, run the check in [Verify the encoding from a subscriber](#verify-the-encoding-from-a-subscriber) against `union_table`.
 
 ## Example: Annotate `Map<String, String>` columns
 
-The following example creates a table with a column of `Map<String, String>`. The Arrow schema annotates the column as an Arrow `Map` with the correct key and value types. When Deephaven exports the table over [Arrow Flight](./arrow-flight.md) with [Barrage](../../conceptual/what-is-barrage.md), it sends the column as a `Map` instead of as strings. An Arrow `Map` holds its key and value fields in a child struct, conventionally named `entries`.
+The following example creates a table with a column of `Map<String, String>`. The schema sends the column as an Arrow `Map` with `String` keys and values, instead of as strings. On the wire, an Arrow `Map` holds its `key` and `value` fields in a child struct named `entries`; `pa.map_` creates that layout.
 
 ```python test-set=barrage-schema order=table,map_string_table
+from deephaven import empty_table
+from deephaven.barrage_schema import BARRAGE_SCHEMA_ATTRIBUTE, build_schema
+import pyarrow as pa
+
 # Table creation: each row holds a Map<String, String>
 table = empty_table(20).update(
     [
@@ -156,41 +119,25 @@ table = empty_table(20).update(
     ]
 )
 
-# Get the default schema
-base_schema = BarrageUtil.schemaFromTable(table.j_table)
-fields = ArrayList(base_schema.getFields())
-
-# Define key/value for Map<String, String>. Map keys can't be null.
-key_field = Field("key", FieldType(False, Utf8.INSTANCE, None), None)
-value_field = Field("value", FieldType(True, Utf8.INSTANCE, None), None)
-
-# Wrap in the required entries struct
-map_entries = Field(
-    "entries", FieldType(False, Struct(), None), j_array_list([key_field, value_field])
-)
-
-# Create the Map field. False means the keys are not sorted.
-map_field = Field(
-    "Map", FieldType(True, ArrowMap(False), None), j_array_list([map_entries])
-)
-
-# Replace the existing field with the new Map field and create a new schema
-fields.set(fields.indexOf(base_schema.findField("Map")), map_field)
-new_schema = Schema(fields)
+schema = build_schema(table, column_types={"Map": pa.map_(pa.string(), pa.string())})
 
 # Attach the schema. with_attributes returns a new table to export and leaves the original unchanged.
-map_string_table = table.with_attributes({JTable.BARRAGE_SCHEMA_ATTRIBUTE: new_schema})
+map_string_table = table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})
 ```
 
 As with the `Union` example, the difference shows only on the wire.
 
-For a `Map<String, Integer>` column, change only the value field: `value_field = Field("value", FieldType(True, Int(32, True), None), None)`.
+For a `Map<String, Integer>` column, change only the value type: `pa.map_(pa.string(), pa.int32())`.
 
 ## Example: Annotate `Map<String, Union>` columns
 
-This example demonstrates using `Union` for values in a `Map` with `String` keys. The `Union` can contain a `Double`, `String`, `Long`, or `Integer`. Each map in the example holds one value of each type.
+This example demonstrates using `Union` for values in a `Map` with `String` keys. The `Union` can contain a `String`, `Double`, `Long`, or `Integer`. Each map in the example holds one value of each type.
 
 ```python test-set=barrage-schema order=table,map_union_table
+from deephaven import empty_table
+from deephaven.barrage_schema import BARRAGE_SCHEMA_ATTRIBUTE, build_schema
+import pyarrow as pa
+
 # Table creation: each map holds a String, a Double, a Long, and an Integer value
 table = empty_table(20).update(
     [
@@ -199,49 +146,18 @@ table = empty_table(20).update(
     ]
 )
 
-# Get the default schema
-base_schema = BarrageUtil.schemaFromTable(table.j_table)
-fields = ArrayList(base_schema.getFields())
-
-# Define the Union (the "value" in the Map)
-string_type = Field("str_val", FieldType(True, Utf8.INSTANCE, None), None)
-double_type = Field(
-    "double_val",
-    FieldType(True, FloatingPoint(FloatingPointPrecision.DOUBLE), None),
-    None,
+value_union = pa.dense_union(
+    [
+        pa.field("str_val", pa.string()),
+        pa.field("double_val", pa.float64()),
+        pa.field("long_val", pa.int64()),
+        pa.field("int_val", pa.int32()),
+    ]
 )
-long_type = Field("long_val", FieldType(True, Int(64, True), None), None)
-int_type = Field("int_val", FieldType(True, Int(32, True), None), None)
-
-# The Union field itself (Dense mode)
-union_value_field = Field(
-    "value",
-    FieldType(True, Union(UnionMode.Dense, jpy.array("int", [0, 1, 2, 3])), None),
-    j_array_list([string_type, double_type, long_type, int_type]),
-)
-
-# Define the Map key (String/Utf8)
-key_field = Field("key", FieldType(False, Utf8.INSTANCE, None), None)
-
-# Wrap the key and Union value into Map entries
-# "entries" is the conventional name for the inner Struct of an Arrow Map; the struct itself (key, then value) is required
-map_entries = Field(
-    "entries",
-    FieldType(False, Struct(), None),
-    j_array_list([key_field, union_value_field]),
-)
-
-# Create the final Map field
-map_field = Field(
-    "Map", FieldType(True, ArrowMap(False), None), j_array_list([map_entries])
-)
-
-# Replace the existing field with the new Map field and create a new schema
-fields.set(fields.indexOf(base_schema.findField("Map")), map_field)
-new_schema = Schema(fields)
+schema = build_schema(table, column_types={"Map": pa.map_(pa.string(), value_union)})
 
 # Attach the schema. with_attributes returns a new table to export and leaves the original unchanged.
-map_union_table = table.with_attributes({JTable.BARRAGE_SCHEMA_ATTRIBUTE: new_schema})
+map_union_table = table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})
 ```
 
 As with the `Union` example, the difference shows only on the wire.
@@ -259,44 +175,33 @@ REE changes only the transport. Deephaven still stores the column unencoded, wit
 
 A record batch is the set of rows [Barrage](../../conceptual/what-is-barrage.md) sends in one Arrow message. Deephaven encodes each record batch separately, so the last run end equals that batch's row count.
 
-The `run_ends` field you supply in the [`BarrageSchema`](/core/javadoc/io/deephaven/engine/table/Table.html#BARRAGE_SCHEMA_ATTRIBUTE) attribute sets the integer width of the run ends:
+The `RunEndWidth` sets the integer width of the run ends:
 
-- `Int16` — the narrowest width, which limits each record batch to 32,767 rows (Java's `Short.MAX_VALUE`).
-- `Int32` — the width auto-detection uses, which allows about 2.1 billion rows per record batch.
-- `Int64` — the widest supported width.
+- `RunEndWidth.INT16` — the narrowest width, which limits each record batch to 32,767 rows (Java's `Short.MAX_VALUE`).
+- `RunEndWidth.INT32` — the width auto-detection uses, which allows about 2.1 billion rows per record batch.
+- `RunEndWidth.INT64` — the widest supported width.
 
 The following example run-end encodes the `Status` column, which holds runs of `OPEN` and `CLOSED` values:
 
 ```python test-set=barrage-schema order=table,ree_table
+from deephaven import empty_table
+from deephaven.barrage_schema import (
+    BARRAGE_SCHEMA_ATTRIBUTE,
+    ColumnEncoding,
+    RunEndWidth,
+    build_schema,
+)
+
 table = empty_table(100).update(
     ["Status = (ii % 10 < 7) ? `OPEN` : `CLOSED`", "Value = (int) ii"]
 )
 
-# Get the default schema
-base_schema = BarrageUtil.schemaFromTable(table.j_table)
-fields = ArrayList(base_schema.getFields())
-
-# run_ends child: non-nullable Int32 index (handles up to ~2 billion logical rows per batch)
-run_ends_field = Field(
-    "run_ends", FieldType(False, Int(32, True), None, None), j_array_list([])
+schema = build_schema(
+    table, encodings={"Status": ColumnEncoding(run_end=RunEndWidth.INT32)}
 )
-# values child: the Arrow type of the values in each run (Utf8 for a String column).
-# Don't reuse the default Status field here: auto-detection may have already encoded it.
-values_field = Field(
-    "values", FieldType(True, Utf8.INSTANCE, None, None), j_array_list([])
-)
-# REE parent: holds no nulls and no buffers; nulls, if any, live in the values child
-ree_field = Field(
-    "Status",
-    FieldType(False, RunEndEncoded.INSTANCE, None, None),
-    j_array_list([run_ends_field, values_field]),
-)
-
-fields.set(fields.indexOf(base_schema.findField("Status")), ree_field)
-new_schema = Schema(fields)
 
 # Attach the schema. with_attributes returns a new table to export and leaves the original unchanged.
-ree_table = table.with_attributes({JTable.BARRAGE_SCHEMA_ATTRIBUTE: new_schema})
+ree_table = table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})
 ```
 
 To confirm that Deephaven sends the column run-end encoded, see [Verify the encoding from a subscriber](#verify-the-encoding-from-a-subscriber) below.
@@ -307,28 +212,36 @@ To confirm that Deephaven sends the column run-end encoded, see [Verify the enco
 
 A string column with 1,000 rows drawn from only 5 distinct values costs 5 full string entries in the dictionary plus 1,000 integer indices, rather than 1,000 full strings.
 
-Dictionary encoding changes only the transport. Deephaven still stores the column unencoded, with its type unchanged.
+Dictionary encoding changes only the transport. Deephaven still stores the column unencoded, with its type unchanged. Dictionary encoding applies to columns of a single value, not to array, `Vector`, or `Map` columns, or to a column sent as a union or a map.
 
-The `DictionaryEncoding` index width controls the integer type used for indices:
+The `DictWidth` sets the integer type used for indices:
 
-- `Int8` (8-bit signed) — the most compact option, but limits a single update or snapshot to at most 128 distinct values, as the caution below explains.
-- `Int16` (16-bit signed) — a compact option, but limits a single update or snapshot to at most 32,768 distinct values.
-- `Int32` (32-bit signed) — the recommended option, which handles up to about 2.1 billion distinct values.
-- `Int64` (64-bit signed) — an accepted option that adds no capacity over `Int32`, because Deephaven computes indices as 32-bit integers.
+- `DictWidth.INT8` (8-bit signed) — the most compact option, but limits a single update or snapshot to at most 128 distinct values, as the caution below explains.
+- `DictWidth.INT16` (16-bit signed) — a compact option, but limits a single update or snapshot to at most 32,768 distinct values.
+- `DictWidth.INT32` (32-bit signed) — the recommended option, which handles up to about 2.1 billion distinct values.
+- `DictWidth.INT64` (64-bit signed) — an accepted option that adds no capacity over `INT32`, because Deephaven computes indices as 32-bit integers.
 
 > [!CAUTION]
 > Deephaven sends dictionary updates as deltas, so entries accumulate as new unique values appear. To prevent unbounded growth on the server and client, Deephaven resets the dictionary before writing a message in either of these cases:
 >
 > - The dictionary has grown larger than the table or the subscriber's [viewport](../../conceptual/what-is-barrage.md#viewports).
-> - The message's new values could push the dictionary past what the index type can represent: 128 distinct values for `Int8`, or 32,768 for `Int16`.
+> - The message's new values could push the dictionary past what the index type can represent: 128 distinct values for `INT8`, or 32,768 for `INT16`.
 >
 > A reset flushes the current dictionary, which then accumulates only newly encountered values. The index limit therefore applies to the distinct values in one message, not to every value the column has ever held.
 >
-> Deephaven throws an error at serialization time if the values in a single update or snapshot exceed what the index type can represent. Use `Int8` or `Int16` only when the number of distinct values a column holds at one time stays within that limit.
+> Deephaven throws an error at serialization time if the values in a single update or snapshot exceed what the index type can represent. Use `INT8` or `INT16` only when the number of distinct values a column holds at one time stays within that limit.
 
 The following example dictionary encodes the `Status` column, which holds only three distinct values:
 
 ```python test-set=barrage-schema order=table,dict_table
+from deephaven import empty_table
+from deephaven.barrage_schema import (
+    BARRAGE_SCHEMA_ATTRIBUTE,
+    ColumnEncoding,
+    DictWidth,
+    build_schema,
+)
+
 table = empty_table(100).update(
     [
         "Status = (ii % 3 == 0) ? `OPEN` : (ii % 3 == 1) ? `CLOSED` : `PENDING`",
@@ -336,30 +249,50 @@ table = empty_table(100).update(
     ]
 )
 
-# Get the default schema
-base_schema = BarrageUtil.schemaFromTable(table.j_table)
-fields = ArrayList(base_schema.getFields())
-
-# Build the dictionary-encoded field:
-#   type       = Utf8 (the Arrow wire type of the dictionary values; Deephaven adds the deephaven:type metadata that records the Java column type)
-#   dictionary = DictionaryEncoding(id=0, ordered=False, indexType=Int32)
-# The id identifies this dictionary within the stream. Use an id that no other field in the schema uses:
-# with auto-detection on, the default schema may already give other columns ids 0, 1, 2, ... in column order.
-# Here Status is the only String column, so no other field can hold id 0.
-dict_field = Field(
-    "Status",
-    FieldType(True, Utf8.INSTANCE, DictionaryEncoding(0, False, Int(32, True)), None),
-    j_array_list([]),
+schema = build_schema(
+    table, encodings={"Status": ColumnEncoding(dictionary=DictWidth.INT32)}
 )
 
-fields.set(fields.indexOf(base_schema.findField("Status")), dict_field)
-new_schema = Schema(fields)
-
 # Attach the schema. with_attributes returns a new table to export and leaves the original unchanged.
-dict_table = table.with_attributes({JTable.BARRAGE_SCHEMA_ATTRIBUTE: new_schema})
+dict_table = table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})
 ```
 
+[`build_schema`](../../reference/arrow/build-schema.md) gives each dictionary its own ID, so you don't track the IDs other columns use. Deephaven sends every dictionary unordered: the server adds values to a dictionary in the order the values first appear in the data.
+
 To confirm that Deephaven sends `Status` dictionary encoded, run the check in [Verify the encoding from a subscriber](#verify-the-encoding-from-a-subscriber) against `dict_table`.
+
+## Example: Combine encodings
+
+A column can be both run-end encoded and dictionary encoded: Deephaven sends each run once, and each run's value as a dictionary index. Give `ColumnEncoding` both a run-end width and a dictionary index width:
+
+```python test-set=barrage-schema order=table,both_table
+from deephaven import empty_table
+from deephaven.barrage_schema import (
+    BARRAGE_SCHEMA_ATTRIBUTE,
+    ColumnEncoding,
+    DictWidth,
+    RunEndWidth,
+    build_schema,
+)
+
+table = empty_table(100).update(
+    ["Status = (ii % 10 < 7) ? `OPEN` : `CLOSED`", "Value = (int) ii"]
+)
+
+schema = build_schema(
+    table,
+    encodings={
+        "Status": ColumnEncoding(run_end=RunEndWidth.INT32, dictionary=DictWidth.INT32)
+    },
+)
+
+# Read back the encoding the schema gives Status
+print(schema.column_encoding("Status"))
+
+both_table = table.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})
+```
+
+`column_encoding` reads a column's encoding back from any schema. Call it on `export_schema(table)` to see the encodings [auto-detection](#encoding-auto-detection) picks for a table you didn't annotate.
 
 ## Verify the encoding from a subscriber
 
@@ -372,47 +305,39 @@ To check the encoding from a subscriber:
 3. Subscribe to `ree_table` over a [URI](../use-uris.md) with [`resolve`](../../reference/data-import-export/uri.md), from a second Deephaven instance or from the same one.
 4. Read the attribute from the table that [`resolve`](../../reference/data-import-export/uri.md) returns. Don't read it from a derived table. Most operations drop the attribute, as [Steps to annotate a schema](#steps-to-annotate-a-schema) describes.
 
-The following code subscribes and prints the encoding of each column:
+The following code subscribes and prints the encoding and wire type of each column:
 
 ```python skip-test
+from deephaven.barrage_schema import BARRAGE_SCHEMA_ATTRIBUTE
 from deephaven.uri import resolve
-import jpy
-
-JTable = jpy.get_type("io.deephaven.engine.table.Table")
-ArrowTypeID = jpy.get_type("org.apache.arrow.vector.types.pojo.ArrowType$ArrowTypeID")
 
 # Subscribe to the exported table; client_table is a live Barrage subscription
 client_table = resolve("dh+plain://localhost:10000/scope/ree_table")
 
-# The schema the server actually exported with, as an org.apache.arrow.vector.types.pojo.Schema
-wire_schema = client_table.j_table.getAttribute(JTable.BARRAGE_SCHEMA_ATTRIBUTE)
+# The schema the server actually exported with, as a BarrageSchema
+wire_schema = client_table.attributes()[BARRAGE_SCHEMA_ATTRIBUTE]
 
-for field in wire_schema.getFields().toArray():
-    ree = field.getType().getTypeID() == ArrowTypeID.RunEndEncoded
-    # A dictionary lives on the field itself, or on the REE values child when doubly encoded
-    values_field = field.getChildren().get(1) if ree else field
-    run_ends = f" run_ends={field.getChildren().get(0).getType()}" if ree else ""
+for name in wire_schema.column_names:
     print(
-        f"{field.getName()}: run_end_encoded={str(ree).lower()}{run_ends}"
-        f" dictionary_encoded={str(values_field.getDictionary() is not None).lower()}"
-        f" arrow_type={values_field.getType()}"
+        f"{name}: encoding={wire_schema.column_encoding(name)}"
+        f" wire_type={wire_schema.wire_field(name).type}"
     )
 ```
 
 This prints:
 
 ```text
-Status: run_end_encoded=true run_ends=Int(32, true) dictionary_encoded=false arrow_type=Utf8
-Value: run_end_encoded=false dictionary_encoded=false arrow_type=Int(32, true)
+Status: encoding=ColumnEncoding(run_end=RunEndWidth.INT32, dictionary=None) wire_type=string
+Value: encoding=None wire_type=int32
 ```
 
-`Status` arrived as `RunEndEncoded` with `Int32` run ends, exactly as annotated, while Deephaven sent `Value` unencoded. Running the same check against `dict_table` from the [dictionary-encoded example](#example-dictionary-encode-a-column) prints `dictionary_encoded=true` for `Status` instead.
+`Status` arrived run-end encoded with `Int32` run ends, exactly as annotated, while Deephaven sent `Value` unencoded. Running the same check against `dict_table` from the [dictionary-encoded example](#example-dictionary-encode-a-column) prints `ColumnEncoding(run_end=None, dictionary=DictWidth.INT32)` for `Status` instead.
 
-The same check works on a static table you did not annotate: it shows which encodings [auto-detection](#encoding-auto-detection) picked. With both auto-detection properties turned off, it prints `false` for `run_end_encoded` and `dictionary_encoded` on every column.
+The same check works on a static table you did not annotate: it shows which encodings [auto-detection](#encoding-auto-detection) picked. With both auto-detection properties turned off, it prints `encoding=None` for every column.
 
 Don't rely on this check for a ticking table you didn't annotate. The server picks encodings by sampling the table's current data each time it computes a schema, so the encoding this check reports can differ from the one the subscription uses. Subscriptions at the same update interval share one schema, computed when the first subscription started. A subscription at a different update interval gets its own. The [server log](#verify-the-encoding-from-the-server-log) records each computation. For an encoding that stays fixed, and that this check reports exactly, annotate the table.
 
-Use `print(wire_schema.toJson())` to dump the entire export schema, including each field's `deephaven:type` metadata, which records the Deephaven column type the field came from.
+Use `print(wire_schema.j_object.toJson())` to dump the entire export schema, including each field's `deephaven:type` metadata, which records the Deephaven column type the field came from.
 
 > [!NOTE]
 > Because both encodings are transport-only, the subscriber's `Status` column is still a `String` and its [`TableDefinition`](/core/pydoc/code/deephaven.table.html#deephaven.table.TableDefinition) is the same either way. The schema attribute is the only place that shows how Deephaven sent the bytes.
@@ -482,7 +407,7 @@ The summary reports where the encodings came from: an explicit [`BarrageSchema`]
 - [`where_in`](../../reference/table-operations/filter/where-in.md)
 - [`where_not_in`](../../reference/table-operations/filter/where-not-in.md)
 - [`with_attributes`](../../reference/table-operations/create/withAttributes.md)
-- [`j_array_list` Pydoc](/core/pydoc/code/deephaven.jcompat.html#deephaven.jcompat.j_array_list)
+- [`deephaven.barrage_schema` Pydoc](/core/pydoc/code/deephaven.barrage_schema.html)
 - [`TableDefinition` Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.TableDefinition)
 - [`BarrageUtil` Javadoc](/core/javadoc/io/deephaven/extensions/barrage/util/BarrageUtil.html)
 - [`Table` Javadoc](/core/javadoc/io/deephaven/engine/table/Table.html)
