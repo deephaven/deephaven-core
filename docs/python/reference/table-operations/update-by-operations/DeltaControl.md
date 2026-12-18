@@ -2,7 +2,7 @@
 title: DeltaControl
 ---
 
-`DeltaControl` is a Python enum that defines ways to handle null values during a [`delta`](./delta.md) [`UpdateByOperation`](./updateBy.md#parameters). `delta` calculates the difference between the current row and the previous row.
+`DeltaControl` is a Python enum that defines ways to handle [null values](../../query-language/types/nulls.md) during a [`delta`](./delta.md) [`UpdateByOperation`](./updateBy.md#parameters). [`delta`](./delta.md) calculates the difference between the current row and the previous row. Pass a `DeltaControl` value as the `delta_control` argument of [`delta`](./delta.md).
 
 ## Syntax
 
@@ -14,15 +14,17 @@ DeltaControl.ZERO_DOMINATES
 
 ## Values
 
+A null current value always produces null, regardless of the `DeltaControl` value. The values below control the output when the current value is valid and the previous value is null. The first row of the table has no previous value, so [`delta`](./delta.md) treats it as following a null value. When [`update_by`](./updateBy.md) is given `by` columns, the same applies to the first row of each group. [`delta`](./delta.md) compares each row with the row directly before it, even when that row holds a null value, so null values are not skipped.
+
 - `DeltaControl.NULL_DOMINATES`: A valid value following a null value returns null. This is the default for [`delta`](./delta.md).
 - `DeltaControl.VALUE_DOMINATES`: A valid value following a null value returns the valid value.
 - `DeltaControl.ZERO_DOMINATES`: A valid value following a null value returns zero.
 
 ## Examples
 
-The following example creates a table with three int columns. Then it uses [`update_by`](./updateBy.md) and invokes the [`delta`](./delta.md) [UpdateByOperation](./updateBy.md#parameters) to demonstrate how the three enum values for `DeltaControl` affect the output.
+The following example creates a table with three `int` columns. Then it uses [`update_by`](./updateBy.md) and invokes the [`delta`](./delta.md) [`UpdateByOperation`](./updateBy.md#parameters) to demonstrate how the three enum values for `DeltaControl` affect the output.
 
-```python order=result,source
+```python order=source,result
 from deephaven import new_table
 from deephaven.updateby import delta, DeltaControl
 from deephaven.column import int_col
@@ -47,13 +49,21 @@ result = source.update_by(
 )
 ```
 
+In each column, the first row has no previous value, so it is treated as following a null value. A valid value after a null value also appears in rows 3, 5, and 8 of `X`, rows 6 and 9 of `Y`, and row 7 of `Z`. In those rows:
+
+- The `_null` columns are null.
+- The `_value` columns equal the input value. The first row of `Y` is 0, so `Y_value` is 0 there.
+- The `_zero` columns are 0.
+
+Rows where the input is null are null in all three output columns. In every other row, all three output columns hold the difference from the previous row. For example, the last row of `X` is 9 - 8 = 1.
+
 ## Related documentation
 
-- [How to use `update_by`](../../../how-to-guides/rolling-aggregations.md)
-- [ternary conditional operator](../../../how-to-guides/ternary-if-how-to.md)
-- ['new_table`](../create/newTable.md)
+- [Rolling aggregations](../../../how-to-guides/rolling-aggregations.md)
+- [Null values](../../query-language/types/nulls.md)
+- [`new_table`](../create/newTable.md)
 - [`delta`](./delta.md)
+- [`int_col`](../create/intCol.md)
 - [`update`](../select/update.md)
 - [`update_by`](./updateBy.md)
-- [Javadoc](/core/javadoc/io/deephaven/api/updateby/OperationControl.html)
-- [Pydoc](/core/pydoc/code/deephaven.updateby.html#deephaven.updateby.BadDataBehavior)
+- [Pydoc](/core/pydoc/code/deephaven.updateby.html#deephaven.updateby.DeltaControl)
