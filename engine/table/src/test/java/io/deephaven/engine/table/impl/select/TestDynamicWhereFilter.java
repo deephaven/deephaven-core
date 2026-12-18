@@ -42,6 +42,7 @@ import io.deephaven.engine.testutil.TstUtils;
 import io.deephaven.engine.testutil.sources.IntTestSource;
 import io.deephaven.engine.testutil.junit4.EngineCleanup;
 import io.deephaven.engine.updategraph.LogicalClock;
+import io.deephaven.engine.util.TableTools;
 import io.deephaven.engine.updategraph.NotificationQueue;
 import io.deephaven.engine.updategraph.UpdateGraph;
 import io.deephaven.test.types.OutOfBandTest;
@@ -2380,6 +2381,93 @@ public class TestDynamicWhereFilter {
     }
 
     // endregion Attempts that cannot commit over the set they read (DH-23666)
+
+    /**
+     * A where on an inverted inclusion filter follows its set table as a whereNotIn does: a key entering the set
+     * removes the rows holding it from the result, and a key leaving the set adds them back.
+     */
+    @Test
+    public void testInvertedFilterFollowsSetChanges() {
+        final QueryTable source = TstUtils.testRefreshingTable(i(10, 20, 30).toTracking(), intCol(KEY, 1, 2, 3));
+        final QueryTable setTable = TstUtils.testRefreshingTable(i(10).toTracking(), intCol(KEY, 1));
+
+        final WhereFilter notInSet =
+                WhereFilterInvertedImpl.of(new DynamicWhereFilter(setTable, true, new MatchPair(KEY, KEY)));
+        final Table result = updateGraph.sharedLock().computeLocked(() -> source.where(notInSet));
+        final Table expected = updateGraph.sharedLock().computeLocked(() -> source.whereNotIn(setTable, KEY));
+        assertTableEquals(newTable(intCol(KEY, 2, 3)), result);
+
+        updateGraph.runWithinUnitTestCycle(() -> {
+            TstUtils.addToTable(setTable, i(20), intCol(KEY, 2));
+            setTable.notifyListeners(i(20), i(), i());
+        });
+        assertTableEquals(newTable(intCol(KEY, 3)), expected);
+        assertTableEquals(expected, result);
+
+        updateGraph.runWithinUnitTestCycle(() -> {
+            TstUtils.removeRows(setTable, i(10));
+            setTable.notifyListeners(i(), i(10), i());
+        });
+        assertTableEquals(newTable(intCol(KEY, 1, 3)), expected);
+        assertTableEquals(expected, result);
+    }
+
+    /**
+     * A negated disjunction inverts the recompute requests of the set filter it holds: {@code not(Z in set || W > 10)}
+     * drops the rows whose key the set gains, and restores those whose key the set loses.
+     */
+    @Test
+    public void testInvertedDisjunctionFollowsSetChanges() {
+        final QueryTable source = TstUtils.testRefreshingTable(i(1, 2, 3).toTracking(),
+                intCol(KEY, 1, 2, 3), intCol(OTHER, 1, 2, 30));
+        final QueryTable setTable = TstUtils.testRefreshingTable(i(1).toTracking(), intCol(KEY, 1));
+
+        final WhereFilter disjunction = DisjunctiveFilter.of(
+                new DynamicWhereFilter(setTable, true, new MatchPair(KEY, KEY)),
+                WhereFilterFactory.getExpression(OTHER + " > 10"));
+        final Table result =
+                updateGraph.sharedLock().computeLocked(() -> source.where(WhereFilterInvertedImpl.of(disjunction)));
+        final Table expected = updateGraph.sharedLock()
+                .computeLocked(() -> source.whereNotIn(setTable, KEY).where(OTHER + " <= 10"));
+        assertTableEquals(newTable(intCol(KEY, 2), intCol(OTHER, 2)), result);
+
+        updateGraph.runWithinUnitTestCycle(() -> {
+            TstUtils.addToTable(setTable, i(2), intCol(KEY, 2));
+            setTable.notifyListeners(i(2), i(), i());
+        });
+        assertEquals(0, expected.size());
+        assertTableEquals(expected, result);
+
+        updateGraph.runWithinUnitTestCycle(() -> {
+            TstUtils.removeRows(setTable, i(1, 2));
+            setTable.notifyListeners(i(), i(1, 2), i());
+        });
+        assertTableEquals(newTable(intCol(KEY, 1, 2), intCol(OTHER, 1, 2)), expected);
+        assertTableEquals(expected, result);
+    }
+
+    /**
+     * A filter on more key columns than a data index covers uses the index whatever the number of key columns, and
+     * selects the rows that an unindexed table's filter does.
+     */
+    @Test
+    public void testPartialIndexWithManyKeyColumns() {
+        final int numColumns = 31;
+        final String[] formulas = new String[numColumns];
+        final String[] names = new String[numColumns];
+        for (int ci = 0; ci < numColumns; ++ci) {
+            names[ci] = "C" + ci;
+            formulas[ci] = names[ci] + " = (int) (ii % " + (ci + 2) + ")";
+        }
+        final Table plain = TableTools.emptyTable(100).update(formulas);
+        final Table indexed = TableTools.emptyTable(100).update(formulas);
+        DataIndexer.getOrCreateDataIndex(indexed, "C0");
+        DataIndexer.getOrCreateDataIndex(indexed, "C0", "C1");
+        final Table setTable = TableTools.emptyTable(100).update(formulas).where("ii % 7 == 3");
+
+        assertTableEquals(plain.whereIn(setTable, names), indexed.whereIn(setTable, names));
+        assertTableEquals(plain.whereNotIn(setTable, names), indexed.whereNotIn(setTable, names));
+    }
 
     /**
      * A key of four columns makes {@code ArrayTuple}s of boxed values, unboxed to be matched and exported: a null

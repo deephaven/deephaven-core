@@ -12,6 +12,7 @@ import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.table.*;
 import io.deephaven.engine.updategraph.NotificationQueue;
 import io.deephaven.engine.liveness.LivenessArtifact;
+import io.deephaven.engine.table.impl.filter.ExtractReindexingFilters;
 import io.deephaven.engine.table.impl.select.MatchFilter;
 import io.deephaven.engine.table.impl.select.WhereFilter;
 import io.deephaven.engine.table.impl.select.WhereFilterDelegating;
@@ -123,6 +124,14 @@ public class WouldMatchOperation implements QueryTable.MemoizableOperation<Query
         if (!crossRowFilters.isEmpty()) {
             throw new UncheckedTableException("wouldMatch filters cannot use cross-row dependencies (virtual row "
                     + "variables or column arrays): " + crossRowFilters);
+        }
+
+        // a reindexing filter releases rows into the table it filters, which here is the parent
+        final List<WhereFilter> reindexingFilters = Arrays.stream(whereFilters)
+                .filter(filter -> !ExtractReindexingFilters.of(filter).isEmpty()).collect(Collectors.toList());
+        if (!reindexingFilters.isEmpty()) {
+            throw new UncheckedTableException("wouldMatch filters cannot be reindexing filters, such as clock "
+                    + "filters: " + reindexingFilters);
         }
 
         compilationProcessor.compile();

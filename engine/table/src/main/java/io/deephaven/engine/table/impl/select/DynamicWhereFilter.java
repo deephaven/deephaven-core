@@ -3,7 +3,6 @@
 //
 package io.deephaven.engine.table.impl.select;
 
-import com.google.common.collect.Sets;
 import io.deephaven.base.ArrayUtil;
 import io.deephaven.base.log.LogOutput;
 import io.deephaven.base.verify.Assert;
@@ -174,14 +173,25 @@ public class DynamicWhereFilter extends WhereFilterLivenessArtifactImpl
             return fullIndex;
         }
 
-        return LivenessScopeStack.computeEnclosed(() -> Sets.powerSet(columnSources).stream()
-                .filter(subset -> !subset.isEmpty() && subset.size() < columnSources.size())
-                .map(indexer::getDataIndex)
-                .filter(Objects::nonNull)
-                .max(Comparator
-                        .comparingLong(dataIndex -> dataIndex.table(DataIndexOptions.USING_PARTIAL_TABLE).size()))
-                .orElse(null),
-                inputTable.isRefreshing(), (final DataIndex result) -> result != null && result.isRefreshing());
+        return LivenessScopeStack.computeEnclosed(() -> {
+            final List<DataIndex> partialIndexes = indexer.dataIndexes(true).stream()
+                    .filter(dataIndex -> {
+                        final Set<ColumnSource<?>> indexed = dataIndex.keyColumnNamesByIndexedColumn().keySet();
+                        return indexed.size() < columnSources.size() && columnSources.containsAll(indexed);
+                    })
+                    .collect(Collectors.toList());
+            // Of the indexes whose tables are computed, the largest table distinguishes the most keys. Failing that,
+            // the index with the most key columns can only distinguish more keys than one with a subset of them, and
+            // its table is the only one computed.
+            return partialIndexes.stream()
+                    .filter(DataIndex::tableIsCached)
+                    .max(Comparator.comparingLong(
+                            dataIndex -> dataIndex.table(DataIndexOptions.USING_PARTIAL_TABLE).size()))
+                    .orElseGet(() -> partialIndexes.stream()
+                            .max(Comparator.comparingInt(
+                                    dataIndex -> dataIndex.keyColumnNamesByIndexedColumn().size()))
+                            .orElse(null));
+        }, inputTable.isRefreshing(), (final DataIndex result) -> result != null && result.isRefreshing());
     }
 
     /**

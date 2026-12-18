@@ -21,6 +21,7 @@ import io.deephaven.engine.liveness.LivenessScopeStack;
 import io.deephaven.engine.primitive.iterator.CloseableIterator;
 import io.deephaven.engine.rowset.*;
 import io.deephaven.engine.table.*;
+import io.deephaven.engine.table.impl.indexer.DataIndexer;
 import io.deephaven.engine.table.impl.select.*;
 import io.deephaven.engine.table.impl.sources.InMemoryColumnSource;
 import io.deephaven.engine.table.impl.sources.IntegerSparseArraySource;
@@ -44,6 +45,7 @@ import io.deephaven.util.SafeCloseable;
 import io.deephaven.util.mutable.MutableInt;
 import io.deephaven.vector.LongVector;
 import io.deephaven.test.types.OutOfBandTest;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.junit.Assert;
 import org.junit.Rule;
 import org.junit.Test;
@@ -1574,6 +1576,50 @@ public class QueryTableSelectUpdateTest {
         final Table wm3 = t.wouldMatch(new WouldMatchPair("AWM", filter3));
         final Table upv3 = t.updateView(List.of(Selectable.of(ColumnName.of("AWM"), filter3)));
         assertTableEquals(wm3, upv3);
+    }
+
+    /**
+     * A static set filter used as a column marks the rows whose key is in the set, in an update and an updateView. As
+     * in a where, each operation needs its own filter.
+     */
+    @Test
+    public void testStaticSetFilterExpression() {
+        final Table setTable = TableTools.newTable(intCol("A", 1, 3));
+        final Table t = TableTools.newTable(intCol("A", 1, 1, 2, 3, 5, 8));
+        final DynamicWhereFilter inSet = new DynamicWhereFilter(setTable, true, new MatchPair("A", "A"));
+        final Table expected = t.updateView("AWM = A == 1 || A == 3");
+
+        assertTableEquals(expected, t.update(List.of(Selectable.of(ColumnName.of("AWM"), inSet))));
+        assertTableEquals(expected, t.updateView(List.of(Selectable.of(ColumnName.of("AWM"), inSet.copy()))));
+        final RuntimeException reused = assertThrows(RuntimeException.class,
+                () -> t.updateView(List.of(Selectable.of(ColumnName.of("AWM"), inSet))));
+        assertTrue(reused.toString(), ExceptionUtils.getRootCause(reused).getMessage().contains("copy()"));
+    }
+
+    /**
+     * A static set filter used as a column of an updateView over a refreshing table with a data index marks the rows
+     * whose key is in the set as the table ticks, and once the index and the filter are released.
+     */
+    @Test
+    public void testStaticSetFilterExpressionOverIndexedRefreshingTable() {
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        final QueryTable source = TstUtils.testRefreshingTable(RowSetFactory.flat(1000).toTracking(),
+                intCol("A", IntStream.range(0, 1000).map(row -> row % 5).toArray()));
+        final Table setTable = TableTools.newTable(intCol("A", 1, 3));
+        final Table result = LivenessScopeStack.computeEnclosed(() -> {
+            DataIndexer.getOrCreateDataIndex(source, "A");
+            final DynamicWhereFilter inSet = new DynamicWhereFilter(setTable, true, new MatchPair("A", "A"));
+            return source.updateView(List.of(Selectable.of(ColumnName.of("AWM"), inSet)));
+        }, true, table -> true);
+        final Table selected = result.select();
+
+        updateGraph.runWithinUnitTestCycle(() -> {
+            addToTable(source, i(1000, 1001), intCol("A", 3, 6));
+            source.notifyListeners(i(1000, 1001), i(), i());
+        });
+        final Table expected = source.updateView("AWM = A == 1 || A == 3");
+        assertTableEquals(expected, result);
+        assertTableEquals(expected, selected);
     }
 
     @Test
