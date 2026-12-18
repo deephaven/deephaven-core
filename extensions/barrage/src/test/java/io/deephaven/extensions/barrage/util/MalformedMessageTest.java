@@ -390,7 +390,7 @@ public class MalformedMessageTest {
         }
         // a delta batch may not grow the dictionary past the largest index
         assertInvalidArgument(() -> converter.addRecordBatch(nullDictionaryBatch(1, true)),
-                "cannot grow by 1 values past");
+                "dictionary would grow past the limit");
     }
 
     @Test

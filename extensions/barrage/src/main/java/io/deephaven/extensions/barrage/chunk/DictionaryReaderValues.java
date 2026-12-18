@@ -242,8 +242,8 @@ final class DictionaryReaderValues implements SafeCloseable {
 
     private void requireOnlyNulls() {
         if (!holdsOnlyNulls) {
-            throw new IllegalStateException("dictionary of " + chunkType + " values cannot take values without "
-                    + "a chunk of the values");
+            throw new IllegalStateException(
+                    "dictionary of " + chunkType + " values cannot be updated with a count of Null values");
         }
     }
 
@@ -253,8 +253,8 @@ final class DictionaryReaderValues implements SafeCloseable {
      */
     private void checkGrowth(final int numValues) {
         if ((long) size + numValues > Integer.MAX_VALUE) {
-            throw new InvalidWireDataException("dictionary of " + size + " values cannot grow by " + numValues
-                    + " values past " + Integer.MAX_VALUE + " values");
+            throw new InvalidWireDataException(
+                    "dictionary would grow past the limit of " + Integer.MAX_VALUE + " values");
         }
     }
 

@@ -50,7 +50,7 @@ public class DictionaryReaderRegistryTest {
             assertThat(dict.size()).isEqualTo(Integer.MAX_VALUE);
             assertThatThrownBy(() -> readNullValues(registry, 1, true))
                     .isInstanceOf(InvalidWireDataException.class)
-                    .hasMessageContaining("cannot grow by 1 values past");
+                    .hasMessageContaining("dictionary would grow past the limit");
             assertThat(dict.size()).isEqualTo(Integer.MAX_VALUE);
 
             // any other batch replaces the values

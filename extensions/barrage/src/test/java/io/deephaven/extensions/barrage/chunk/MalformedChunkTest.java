@@ -896,7 +896,7 @@ public class MalformedChunkTest {
             size.setInt(values, Integer.MAX_VALUE - 1);
             assertThatThrownBy(() -> values.append(delta))
                     .isInstanceOf(InvalidWireDataException.class)
-                    .hasMessageContaining("cannot grow by 2 values");
+                    .hasMessageContaining("dictionary would grow past the limit");
             assertThat(values.size()).isEqualTo(Integer.MAX_VALUE - 1);
             size.setInt(values, 0);
         }
