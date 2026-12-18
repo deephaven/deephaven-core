@@ -2,7 +2,9 @@
 title: getAttributes
 ---
 
-The `getAttributes` method returns all the attributes in the source table's `AttributeMap`.
+The `getAttributes` method returns the source table's attributes as a map of attribute names to values, optionally filtered by key.
+
+Attributes are immutable key-value metadata on a table. The engine sets many attributes automatically. For example, an append-only [input table](../../../how-to-guides/input-tables.md) has the `InputTable`, `AddOnly`, and `AppendOnly` attributes, and a [time table](../create/timeTable.md) has `AddOnly` and `AppendOnly`. Users can attach their own attributes with [`withAttributes`](../select/withAttributes.md), which returns a new table that carries them.
 
 ## Syntax
 
@@ -14,24 +16,28 @@ table.getAttributes(included)
 ## Parameters
 
 <ParamTable>
-<Param name="included" type="Predicate<String>">
+<Param name="included" type="Predicate<String>" optional>
 
-A predicate to determine which attribute keys to include.
+A predicate that selects which attribute keys to include. If omitted, the method returns all attributes.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-All of the attributes in the source table's `AttributeMap`.
+An immutable `Map<String, Object>` of attribute names to values. With `included`, the map contains only the attributes whose keys `included` accepts.
 
-## Examples
+## Example
 
-In this example, we create an [Input Table](../../../how-to-guides/input-tables.md) and then print the result of a call to `getAttributes`, returning our Input Table's `AttributeMap`.
+The following example prints three attribute maps:
+
+- `result`, an append-only [input table](../../../how-to-guides/input-tables.md), has the `InputTable`, `AddOnly`, and `AppendOnly` attributes. The value of `InputTable` is the table's updater object, so it prints as a class name followed by a hash code that differs from run to run. `AddOnly` and `AppendOnly` print as `true`.
+- `result.getAttributes(Predicate.isEqual("AddOnly"))` passes a `Predicate<String>` and returns only the `AddOnly` attribute.
+- `custom`, created from `source` with [`withAttributes`](../select/withAttributes.md), has the user-defined `MyAttribute` attribute.
 
 ```groovy order=:log
 import io.deephaven.engine.table.impl.util.AppendOnlyArrayBackedInputTable
-import io.deephaven.engine.table.AttributeMap
+import java.util.function.Predicate
 
 source = newTable(
     doubleCol("Doubles", 3.1, 5.45, -1.0),
@@ -41,14 +47,25 @@ source = newTable(
 result = AppendOnlyArrayBackedInputTable.make(source)
 
 println result.getAttributes()
+println result.getAttributes(Predicate.isEqual("AddOnly"))
+
+custom = source.withAttributes(Map.of("MyAttribute", "MyValue"))
+
+println custom.getAttributes()
 ```
 
 ## Related documentation
 
-- [`withoutAttributes`](../create/withoutAttributes.md)
+- [Access table metadata](../../../how-to-guides/metadata.md)
+- [Create and use input tables](../../../how-to-guides/input-tables.md)
 - [`getAttribute`](./getAttribute.md)
 - [`getAttributeKeys`](./getAttributeKeys.md)
 - [`hasAttribute`](./hasAttribute.md)
+- [`InputTable`](../create/InputTable.md)
+- [`newTable`](../create/newTable.md)
 - [`retainingAttributes`](../select/retainingAttributes.md)
+- [`timeTable`](../create/timeTable.md)
 - [`withAttributes`](../select/withAttributes.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/engine/table/AttributeMap.html#getAttributes())
+- [`withoutAttributes`](../create/withoutAttributes.md)
+- [`getAttributes()` Javadoc](/core/javadoc/io/deephaven/engine/table/AttributeMap.html#getAttributes())
+- [`getAttributes(Predicate)` Javadoc](/core/javadoc/io/deephaven/engine/table/AttributeMap.html#getAttributes(java.util.function.Predicate))
