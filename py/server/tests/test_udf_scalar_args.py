@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 
 from deephaven import DHError, dtypes, empty_table, new_table
+from deephaven import update_graph as ug
 from deephaven.column import int_col
 from deephaven.dtypes import (
     char_array,
@@ -473,6 +474,125 @@ def test_udf(col: "np.int32 | None") -> "list[int] | None":
     return None if col is None else [col]
 """
         exec(func_str, globals())
+        t = empty_table(10).update(["Y = i % 2 == 0? NULL_INT : i", "Z = test_udf(Y)"])
+        self.assertEqual(t.columns[1].data_type, dtypes.long_array)
+        self.assertEqual(5, t.to_string(cols="Z").count("null"))
+
+    def test_future_annotations_with_quoted_hints_wrapped(self):
+        # The hand-quoted hints must resolve in the module that defines the UDF. The decorator lives in a module
+        # without Optional or np, and a partial or a callable object has no __globals__ of its own.
+        decorator_globals: dict[str, Any] = {}
+        exec(
+            """
+from functools import wraps
+
+def plain_decorator(f):
+    @wraps(f)
+    def wrapper(*args, **kwargs):
+        return f(*args, **kwargs)
+    return wrapper
+
+def bare_udf(col):
+    return None if col is None else [col]
+
+class FunctionLike:
+    # inspect treats this like a function, as it does a Cython function: not a types.FunctionType, but with a
+    # function's attributes, __globals__ among them.
+    def __init__(self, f):
+        self._f = f
+        for name in ("__name__", "__qualname__", "__code__", "__defaults__", "__kwdefaults__", "__annotations__",
+                     "__globals__"):
+            setattr(self, name, getattr(f, name))
+
+    def __call__(self, *args, **kwargs):
+        return self._f(*args, **kwargs)
+""",
+            decorator_globals,
+        )
+        # A decorator that replaces the signature. inspect.signature takes the hints from wrapper.__signature__, so they
+        # resolve in this module, not in the module of the function it wraps.
+        signed_globals: dict[str, Any] = {}
+        exec(
+            """
+import inspect
+from functools import wraps
+from typing import Optional
+
+import numpy as np
+
+def signed_decorator(f):
+    @wraps(f)
+    def wrapper(*args, **kwargs):
+        return f(*args, **kwargs)
+    wrapper.__signature__ = inspect.Signature(
+        [inspect.Parameter("col", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation="Optional[np.int32]")],
+        return_annotation="Optional[list[int]]",
+    )
+    return wrapper
+""",
+            signed_globals,
+        )
+        udf_globals: dict[str, Any] = {
+            "np": np,
+            "Optional": Optional,
+            "plain_decorator": decorator_globals["plain_decorator"],
+            "bare_udf": decorator_globals["bare_udf"],
+            "FunctionLike": decorator_globals["FunctionLike"],
+            "signed_decorator": signed_globals["signed_decorator"],
+        }
+        exec(
+            """
+from __future__ import annotations
+
+from functools import partial, partialmethod
+
+def plain_udf(col: "Optional[np.int32]") -> "Optional[list[int]]":
+    return None if col is None else [col]
+
+class UdfHolder:
+    def method(self, col: "Optional[np.int32]") -> "Optional[list[int]]":
+        return None if col is None else [col]
+
+    partial_method = partialmethod(method)
+
+    def __call__(self, col: "Optional[np.int32]") -> "Optional[list[int]]":
+        return None if col is None else [col]
+
+udfs = {
+    "decorator": plain_decorator(plain_udf),
+    "partial": partial(plain_udf),
+    "partialmethod": UdfHolder().partial_method,
+    "partialmethod from the class": partial(UdfHolder.partial_method, UdfHolder()),
+    "bound method": UdfHolder().method,
+    "callable object": UdfHolder(),
+    "stacked": plain_decorator(partial(plain_decorator(UdfHolder().method))),
+    "function-like object": FunctionLike(plain_udf),
+    "decorator with __signature__": signed_decorator(bare_udf),
+}
+""",
+            udf_globals,
+        )
+        for name, udf in udf_globals["udfs"].items():
+            with self.subTest(name):
+                test_udf = udf  # noqa: F841, used by the query string
+                t = empty_table(10).update(
+                    ["Y = i % 2 == 0? NULL_INT : i", "Z = test_udf(Y)"]
+                )
+                self.assertEqual(t.columns[1].data_type, dtypes.long_array)
+                self.assertEqual(5, t.to_string(cols="Z").count("null"))
+
+    def test_future_annotations_with_quoted_hints_locked(self):
+        # update_graph.py does not import Optional, so this fails if the hints resolve in the decorator's module.
+        func_str = """
+from __future__ import annotations
+
+@ug.shared_locked(empty_table(0))
+def test_udf(col: "Optional[np.int32]") -> "Optional[list[int]]":
+    return None if col is None else [col]
+"""
+        udf_globals = globals() | {"ug": ug}
+        exec(func_str, udf_globals)
+        test_udf = udf_globals["test_udf"]  # noqa: F841, used by the query string
         t = empty_table(10).update(["Y = i % 2 == 0? NULL_INT : i", "Z = test_udf(Y)"])
         self.assertEqual(t.columns[1].data_type, dtypes.long_array)
         self.assertEqual(5, t.to_string(cols="Z").count("null"))
