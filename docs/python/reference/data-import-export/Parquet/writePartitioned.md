@@ -64,7 +64,7 @@ The maximum number of bytes the writer adds to the dictionary before switching t
 </Param>
 <Param name="target_page_size" type="int | None" optional>
 
-The target page size in bytes. If not specified, defaults to 2^20 bytes (1 MiB).
+The target page size in bytes. If not specified, defaults to 2^16 bytes (64 KiB).
 
 </Param>
 <Param name="base_name" type="str | None" optional>
@@ -83,7 +83,7 @@ Whether to generate Parquet `_metadata` and `_common_metadata` files. Defaults t
 </Param>
 <Param name="index_columns" type="Sequence[Sequence[str]] | None" optional>
 
-Sequence of sequences containing the column names for indexes to persist. The write operation stores the index info as sidecar tables. For example, `[["Col1"], ["Col1", "Col2"]]` stores indexes for `["Col1"]` and `["Col1", "Col2"]`. By default, indexes to write are determined by those present on the source table.
+Sequence of sequences containing the column names for indexes to persist. The write operation stores the index info as sidecar tables. For example, `[["Col1"], ["Col1", "Col2"]]` stores indexes for `["Col1"]` and `["Col1", "Col2"]`. By default, indexes to write are determined by those present on the source table. An empty sequence writes no indexes.
 
 </Param>
 <Param name="row_group_info" type="RowGroupInfo | None" optional>
