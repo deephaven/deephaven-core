@@ -1,0 +1,1 @@
+{"file":"conceptual/live-data-ingestion.md","objects":{"readings":{"type":"Table","data":{"columns":[{"name":"Sensor","type":"java.lang.String"},{"name":"Temp","type":"double"}],"rows":[]}}}}
