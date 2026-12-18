@@ -46,6 +46,14 @@ public class ReplicateSourceAndChunkTests {
                 "engine/table/src/test/java/io/deephaven/engine/table/impl/sources/TestCharacterSparseArraySource.java",
                 Collections.emptyMap()));
         charToAllButBoolean(TASK,
+                "engine/table/src/test/java/io/deephaven/engine/table/impl/sources/TestCharacterAdaptiveSparseSource.java");
+        charToAllButBoolean(TASK,
+                "engine/table/src/test/java/io/deephaven/engine/table/impl/sources/sparse/TestCharCompactLeaf.java");
+        fixupObjectAdaptiveSparseSourceTest(charToObject(TASK,
+                "engine/table/src/test/java/io/deephaven/engine/table/impl/sources/TestCharacterAdaptiveSparseSource.java"));
+        fixupObjectCompactLeafTest(charToObject(TASK,
+                "engine/table/src/test/java/io/deephaven/engine/table/impl/sources/sparse/TestCharCompactLeaf.java"));
+        charToAllButBoolean(TASK,
                 "engine/table/src/test/java/io/deephaven/engine/table/impl/sources/TestCharacterImmutableArraySource.java");
         charToAllButBoolean(TASK,
                 "engine/table/src/test/java/io/deephaven/engine/table/impl/sources/TestCharacterImmutable2DArraySource.java");
@@ -103,6 +111,41 @@ public class ReplicateSourceAndChunkTests {
                 "new ObjectArraySource\\(\\)", "new ObjectArraySource<>\\(String.class\\)",
                 "new ObjectSparseArraySource\\(\\)", "new ObjectSparseArraySource<>\\(String.class\\)");
         lines = removeRegion(lines, "boxing imports");
+        FileUtils.writeLines(objectFile, lines);
+    }
+
+    private static void fixupObjectAdaptiveSparseSourceTest(final String objectPath) throws IOException {
+        final File objectFile = new File(objectPath);
+        List<String> lines = FileUtils.readLines(objectFile, Charset.defaultCharset());
+        lines = removeImport(lines, "import static io.deephaven.util.QueryConstants.NULL_OBJECT;");
+        lines = globalReplacements(lines,
+                "NULL_OBJECT", "null",
+                "\\(Object\\) random.nextInt\\(1000\\)", "Integer.toString(random.nextInt(1000))",
+                "ObjectAdaptiveSparseSource makeTestSource",
+                "ObjectAdaptiveSparseSource<Object> makeTestSource",
+                "new ObjectAdaptiveSparseSource\\(\\)", "new ObjectAdaptiveSparseSource<>(Object.class)",
+                "new ObjectAdaptiveSparseSource\\((\\w+), (\\w+)\\)",
+                "new ObjectAdaptiveSparseSource<>(Object.class, null, $1, $2)",
+                "final ObjectAdaptiveSparseSource source", "final ObjectAdaptiveSparseSource<Object> source",
+                "Long2ObjectOpenHashMap expected", "Long2ObjectOpenHashMap<Object> expected",
+                "Long2ObjectOpenHashMap shifted", "Long2ObjectOpenHashMap<Object> shifted",
+                "Long2ObjectOpenHashMap expectedPrev", "Long2ObjectOpenHashMap<Object> expectedPrev",
+                "new Long2ObjectOpenHashMap\\(\\)", "new Long2ObjectOpenHashMap<>()",
+                "new Long2ObjectOpenHashMap\\(expected\\)", "new Long2ObjectOpenHashMap<>(expected)",
+                "ObjectChunk<\\? extends Values>", "ObjectChunk<Object, ? extends Values>",
+                "source.getPrevObject", "source.getPrev",
+                "WritableObjectChunk<Values>", "WritableObjectChunk<Object, Values>",
+                "source.getObject", "source.get");
+        FileUtils.writeLines(objectFile, lines);
+    }
+
+    private static void fixupObjectCompactLeafTest(final String objectPath) throws IOException {
+        final File objectFile = new File(objectPath);
+        List<String> lines = FileUtils.readLines(objectFile, Charset.defaultCharset());
+        lines = removeImport(lines, "import static io.deephaven.util.QueryConstants.NULL_OBJECT;");
+        lines = globalReplacements(lines,
+                "NULL_OBJECT", "null",
+                "WritableObjectChunk<Values>", "WritableObjectChunk<Object, Values>");
         FileUtils.writeLines(objectFile, lines);
     }
 
