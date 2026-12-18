@@ -70,6 +70,7 @@ import io.deephaven.proto.backplane.grpc.InputTableColumnInfo;
 import io.deephaven.proto.flight.util.MessageHelper;
 import io.deephaven.proto.flight.util.SchemaHelper;
 import io.deephaven.proto.util.Exceptions;
+import io.deephaven.util.mutable.MutableLong;
 import io.deephaven.util.type.TypeUtils;
 import io.deephaven.vector.ObjectVector;
 import io.deephaven.vector.Vector;
@@ -1284,7 +1285,7 @@ public class BarrageUtil {
             throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
                     "Invalid Arrow schema: the message has no schema header");
         }
-        final long[] byteBudget = {schema.getByteBuffer().capacity()};
+        final MutableLong byteBudget = new MutableLong(schema.getByteBuffer().capacity());
         try {
             final int numMetadata = vectorLength("schema metadata entries", schema.customMetadataLength());
             for (int ii = 0; ii < numMetadata; ++ii) {
@@ -1308,7 +1309,7 @@ public class BarrageUtil {
     private static void checkFieldShape(
             final org.apache.arrow.flatbuf.Field field,
             final int depth,
-            final long[] byteBudget) {
+            final MutableLong byteBudget) {
         if (depth > MAX_SCHEMA_NESTING_DEPTH) {
             throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
                     "Invalid Arrow schema: fields nest more than " + MAX_SCHEMA_NESTING_DEPTH + " levels deep");
@@ -1349,7 +1350,7 @@ public class BarrageUtil {
         return length;
     }
 
-    private static void chargeKeyValue(final long[] byteBudget, final KeyValue keyValue) {
+    private static void chargeKeyValue(final MutableLong byteBudget, final KeyValue keyValue) {
         chargeSchemaBytes(byteBudget, Integer.BYTES + byteLength(keyValue.keyAsByteBuffer())
                 + byteLength(keyValue.valueAsByteBuffer()));
     }
@@ -1362,9 +1363,9 @@ public class BarrageUtil {
         return contents == null ? 0 : contents.remaining();
     }
 
-    private static void chargeSchemaBytes(final long[] byteBudget, final long bytes) {
-        byteBudget[0] -= bytes;
-        if (byteBudget[0] < 0) {
+    private static void chargeSchemaBytes(final MutableLong byteBudget, final long bytes) {
+        byteBudget.subtract(bytes);
+        if (byteBudget.get() < 0) {
             throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
                     "Invalid Arrow schema: its fields and metadata do not form a tree that its bytes can hold");
         }

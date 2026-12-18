@@ -1206,11 +1206,11 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
      */
     private static int decimalByteWidth(final ArrowType.Decimal decimalType) {
         final int bitWidth = decimalType.getBitWidth();
-        if (bitWidth != 32 && bitWidth != 64 && bitWidth != 128 && bitWidth != 256) {
-            throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
+        return switch (bitWidth) {
+            case 32, 64, 128, 256 -> bitWidth / 8;
+            default -> throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
                     "Unexpected decimal bit width: " + bitWidth);
-        }
-        return bitWidth / 8;
+        };
     }
 
     /**
@@ -1220,7 +1220,13 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
      */
     private static BigInteger bigIntegerScaleFactor(final ArrowType.Decimal decimalType) {
         final int bitWidth = decimalType.getBitWidth();
-        final int maxDigits = bitWidth == 32 ? 9 : bitWidth == 64 ? 18 : bitWidth == 128 ? 38 : 76;
+        final int maxDigits = switch (bitWidth) {
+            case 32 -> 9;
+            case 64 -> 18;
+            case 128 -> 38;
+            // 256 bits: decimalByteWidth has rejected every other width
+            default -> 76;
+        };
         final int scale = decimalType.getScale();
         if (scale < -maxDigits || scale > maxDigits) {
             throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, "Decimal scale " + scale

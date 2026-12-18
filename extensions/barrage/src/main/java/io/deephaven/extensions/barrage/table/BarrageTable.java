@@ -451,27 +451,26 @@ public abstract class BarrageTable extends QueryTable implements BarrageMessage.
 
         // update the column sources (in manageable batch sizes)
         for (int ii = 0; ii < update.addColumnData.length; ++ii) {
-            if (isSubscribedColumn(ii) && !isNullColumn(ii)) {
-                final BarrageMessage.AddColumnData column = update.addColumnData[ii];
-                try (final ChunkSink.FillFromContext fillContext =
-                        destSources[ii].makeFillFromContext(addBatchSize);
-                        final RowSequence.Iterator destIterator = destinationRows.getRowSequenceIterator()) {
-                    // grab the matching rows from each chunk
-                    for (final Chunk<Values> chunk : column.data) {
-                        // track where we are in the current chunk
-                        int chunkOffset = 0;
-                        while (chunkOffset < chunk.size()) {
-                            // don't overrun the chunk boundary
-                            int effectiveBatchSize = Math.min(addBatchSize, chunk.size() - chunkOffset);
-                            final RowSequence chunkKeys =
-                                    destIterator.getNextRowSequenceWithLength(effectiveBatchSize);
-                            Chunk<Values> slicedChunk = chunk.slice(chunkOffset, effectiveBatchSize);
-                            destSources[ii].fillFromChunk(fillContext, slicedChunk, chunkKeys);
-                            chunkOffset += effectiveBatchSize;
-                        }
+            if (!isSubscribedColumn(ii) || isNullColumn(ii)) {
+                continue;
+            }
+            final BarrageMessage.AddColumnData column = update.addColumnData[ii];
+            try (final ChunkSink.FillFromContext fillContext = destSources[ii].makeFillFromContext(addBatchSize);
+                    final RowSequence.Iterator destIterator = destinationRows.getRowSequenceIterator()) {
+                // grab the matching rows from each chunk
+                for (final Chunk<Values> chunk : column.data) {
+                    // track where we are in the current chunk
+                    int chunkOffset = 0;
+                    while (chunkOffset < chunk.size()) {
+                        // don't overrun the chunk boundary
+                        int effectiveBatchSize = Math.min(addBatchSize, chunk.size() - chunkOffset);
+                        final RowSequence chunkKeys = destIterator.getNextRowSequenceWithLength(effectiveBatchSize);
+                        Chunk<Values> slicedChunk = chunk.slice(chunkOffset, effectiveBatchSize);
+                        destSources[ii].fillFromChunk(fillContext, slicedChunk, chunkKeys);
+                        chunkOffset += effectiveBatchSize;
                     }
-                    Assert.assertion(!destIterator.hasMore(), "not all rowsIncluded were processed");
                 }
+                Assert.assertion(!destIterator.hasMore(), "not all rowsIncluded were processed");
             }
         }
     }
@@ -699,7 +698,9 @@ public abstract class BarrageTable extends QueryTable implements BarrageMessage.
         for (int ii = 0; ii < numColumns; ii++) {
             final ColumnDefinition<?> column = schema.tableDef.getColumns().get(ii);
             if (schema.isNullColumn(ii)) {
-                writableSources[ii] = nullColumnSource(column);
+                // every value of a column of the Arrow Null type is null: the source stores nothing and ignores
+                // what is written to the column, however many rows a peer declares
+                writableSources[ii] = NullValueColumnSource.getInstance(column);
             } else if (column.getDataType() == ZonedDateTime.class) {
                 writableSources[ii] = new ZonedDateTimeArraySource(inferZoneId(schema, column));
 
@@ -725,7 +726,8 @@ public abstract class BarrageTable extends QueryTable implements BarrageMessage.
         for (int ii = 0; ii < numColumns; ii++) {
             final ColumnDefinition<?> column = schema.tableDef.getColumns().get(ii);
             if (schema.isNullColumn(ii)) {
-                writableSources[ii] = nullColumnSource(column);
+                // as for the redirected table, the source of a column of the Arrow Null type stores nothing
+                writableSources[ii] = NullValueColumnSource.getInstance(column);
             } else if (column.getDataType() == ZonedDateTime.class) {
                 writableSources[ii] = new ZonedDateTimeArraySource(inferZoneId(schema, column));
             } else {
@@ -736,14 +738,6 @@ public abstract class BarrageTable extends QueryTable implements BarrageMessage.
         }
 
         return finalColumns;
-    }
-
-    /**
-     * Returns the source of a column whose Arrow type is Null. Every value of the column is null, so the source stores
-     * nothing and ignores what is written to the column, however many rows a peer declares.
-     */
-    private static WritableColumnSource<?> nullColumnSource(final ColumnDefinition<?> column) {
-        return NullValueColumnSource.getInstance(column.getDataType(), column.getComponentType());
     }
 
     private static ZoneId inferZoneId(
