@@ -110,13 +110,14 @@ When opening a PR, mirror the CI commands locally: `./gradlew spotlessCheck quic
 
 Protos (`proto/proto-backplane-grpc` and `engine/api-proto`) are checked separately, on pull requests,
 by **Buf** (`.github/workflows/buf.yml`, configured in `buf.yaml`), not by Spotless. Install the buf
-version pinned there and run from the repo root:
+version pinned in `.github/workflows/buf.yml` (currently 1.76.0) and run from the repo root:
 
 ```bash
-buf format -w                            # auto-format; then regenerate the committed stubs:
+buf format -w                                    # auto-format; then regenerate the committed stubs:
 ./gradlew :py-client:updateProtobuf :go:updateProtobuf
 buf lint
-buf breaking --against '.git#ref=main'   # intended breaks need the "buf skip breaking" PR label
+git fetch upstream                               # "upstream": your remote for deephaven/deephaven-core
+buf breaking --against '.git#ref=upstream/main'  # intended breaks need the "buf skip breaking" PR label
 ```
 
 ## Conventions

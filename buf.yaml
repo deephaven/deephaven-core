@@ -1,7 +1,8 @@
 # Checked on pull requests by .github/workflows/buf.yml, with buf 1.76.0. Run locally from the repository root:
 #   buf lint
 #   buf format -w      # then regenerate the committed stubs: ./gradlew :py-client:updateProtobuf :go:updateProtobuf
-#   buf breaking --against '.git#ref=main'
+#   git fetch upstream # "upstream": your remote for deephaven/deephaven-core
+#   buf breaking --against '.git#ref=upstream/main'
 version: v2
 modules:
   - path: proto/proto-backplane-grpc/src/main/proto
