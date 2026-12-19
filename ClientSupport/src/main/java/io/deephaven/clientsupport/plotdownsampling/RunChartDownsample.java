@@ -34,8 +34,8 @@ import org.jetbrains.annotations.Nullable;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -84,10 +84,9 @@ public class RunChartDownsample implements Function<Table, Table> {
 
     public RunChartDownsample(final int pxCount, @Nullable final long[] zoomRange, final String xColumnName,
             final String[] yColumnNames) {
-        // copied before checking, so that a caller changing its arrays cannot change this downsample or its
+        // copied before checking, so that a caller changing its array cannot change this downsample or its
         // memoization key
         this.zoomRange = zoomRange == null ? null : zoomRange.clone();
-        this.yColumnNames = yColumnNames == null ? null : yColumnNames.clone();
         if (pxCount <= 0 || pxCount > MAX_PIXEL_COUNT) {
             throw new IllegalArgumentException(
                     "Pixel count must be between 1 and " + MAX_PIXEL_COUNT + ", was " + pxCount);
@@ -95,18 +94,19 @@ public class RunChartDownsample implements Function<Table, Table> {
         if (xColumnName == null || xColumnName.isEmpty()) {
             throw new IllegalArgumentException("No X column specified");
         }
-        if (this.yColumnNames == null || this.yColumnNames.length == 0) {
+        if (yColumnNames == null || yColumnNames.length == 0) {
             throw new IllegalArgumentException("No Y columns specified");
         }
-        final Set<String> distinctYColumnNames = new HashSet<>();
-        for (final String yColumnName : this.yColumnNames) {
+        // a Y column named more than once is downsampled once, in the place it is first named; the result holds every
+        // column of the source either way
+        final Set<String> distinctYColumnNames = new LinkedHashSet<>();
+        for (final String yColumnName : yColumnNames) {
             if (yColumnName == null || yColumnName.isEmpty()) {
                 throw new IllegalArgumentException("Empty Y column name");
             }
-            if (!distinctYColumnNames.add(yColumnName)) {
-                throw new IllegalArgumentException("Duplicate Y column " + yColumnName);
-            }
+            distinctYColumnNames.add(yColumnName);
         }
+        this.yColumnNames = distinctYColumnNames.toArray(String[]::new);
         if (this.zoomRange != null) {
             if (this.zoomRange.length != 2) {
                 throw new IllegalArgumentException(

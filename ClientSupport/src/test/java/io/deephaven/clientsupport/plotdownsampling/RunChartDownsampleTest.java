@@ -1026,10 +1026,14 @@ public class RunChartDownsampleTest {
             assertSame(result, new RunChartDownsample(400, null, "X", new String[] {"Y"}).apply(source));
             assertSame(zoomed,
                     new RunChartDownsample(100, new long[] {1, 2}, "X", new String[] {"Y"}).apply(source));
+            // a Y column named more than once is downsampled once
+            assertSame(result, new RunChartDownsample(100, null, "X", new String[] {"Y", "Y"}).apply(source));
+            final Table both = new RunChartDownsample(100, null, "X", new String[] {"Y", "Z"}).apply(source);
+            assertSame(both, new RunChartDownsample(100, null, "X", new String[] {"Y", "Z", "Y"}).apply(source));
 
             // any other difference does not
             assertNotSame(result, new RunChartDownsample(600, null, "X", new String[] {"Y"}).apply(source));
-            assertNotSame(result, new RunChartDownsample(100, null, "X", new String[] {"Y", "Z"}).apply(source));
+            assertNotSame(result, both);
             assertNotSame(result, new RunChartDownsample(100, null, "X", new String[] {"Z"}).apply(source));
             assertNotSame(zoomed,
                     new RunChartDownsample(100, new long[] {1, 3}, "X", new String[] {"Y"}).apply(source));
@@ -1097,8 +1101,6 @@ public class RunChartDownsampleTest {
         assertThrows(IllegalArgumentException.class,
                 () -> new RunChartDownsample(100, null, "X", new String[] {"Y", null}));
         assertThrows(IllegalArgumentException.class, () -> new RunChartDownsample(100, null, "X", new String[0]));
-        assertThrows(IllegalArgumentException.class,
-                () -> new RunChartDownsample(100, null, "X", new String[] {"Y", "Y"}));
         assertThrows(IllegalArgumentException.class,
                 () -> new RunChartDownsample(100, new long[] {1, 2, 3}, "X", y));
         assertThrows(IllegalArgumentException.class, () -> new RunChartDownsample(100, new long[] {2, 2}, "X", y));

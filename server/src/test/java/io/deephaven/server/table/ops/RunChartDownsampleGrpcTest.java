@@ -116,7 +116,11 @@ public class RunChartDownsampleGrpcTest extends GrpcTableOperationTestBase<RunCh
 
     @Test
     public void duplicateYColumns() {
-        assertError(request().addYColumnNames("Y").build(), Code.INVALID_ARGUMENT, "Duplicate Y column Y");
+        // a Y column named more than once is downsampled once
+        final ExportedTableCreationResponse once = send(request().build());
+        final ExportedTableCreationResponse twice = send(request().addYColumnNames("Y").build());
+        assertThat(twice.getSuccess()).isTrue();
+        assertThat(twice.getSize()).isEqualTo(once.getSize());
     }
 
     @Test
