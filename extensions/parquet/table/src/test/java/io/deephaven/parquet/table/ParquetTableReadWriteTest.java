@@ -3513,8 +3513,9 @@ public final class ParquetTableReadWriteTest {
      * {@code is_compressed=false}, when the codec does not shrink it. With a codec, {@code compressible} and
      * {@code keysCompressible} are compressed and the other columns are not. The {@code keys} columns are
      * dictionary-encoded strings, read through the dictionary-keys path. {@code allNull} has an empty data section, so
-     * it reads correctly even without is_compressed support. {@code none} is the control: no page is compressed. The
-     * files are generated with:
+     * it reads correctly even without is_compressed support. {@code none} is the control: no page is compressed.
+     * Regenerate with pyarrow 27.0.0: another version may choose differently which sections to store uncompressed, and
+     * the test would then stop covering them. The files are generated with:
      *
      * <pre>
      * import pyarrow as pa

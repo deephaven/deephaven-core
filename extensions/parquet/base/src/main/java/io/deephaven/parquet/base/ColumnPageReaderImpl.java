@@ -3,7 +3,6 @@
 //
 package io.deephaven.parquet.base;
 
-import com.google.common.io.ByteStreams;
 import io.deephaven.UncheckedDeephavenException;
 import io.deephaven.base.MathUtil;
 import io.deephaven.base.Pair;
@@ -219,12 +218,18 @@ final class ColumnPageReaderImpl implements ColumnPageReader {
         final ByteBuffer definitionLevels =
                 getCachedBuffer(channelContext, DEFINITION_LEVELS_BUFFER_KEY, definitionLevelsLength);
         readNBytes(in, definitionLevels.array(), definitionLevels.arrayOffset(), definitionLevelsLength);
-        // Writers may store the data section uncompressed, e.g. when the codec would not shrink it. is_compressed
-        // defaults to true when absent.
-        final InputStream decompressed = header.isIs_compressed()
-                ? compressorAdapter.decompress(in, compressedSize, uncompressedSize,
-                        getDecompressorHolder(channelContext))
-                : ByteStreams.limit(in, compressedSize);
+        final InputStream decompressed;
+        if (header.isIs_compressed()) {
+            decompressed = compressorAdapter.decompress(in, compressedSize, uncompressedSize,
+                    getDecompressorHolder(channelContext));
+        } else {
+            // A writer may store a page's values uncompressed, even in a compressed column chunk.
+            if (compressedSize != uncompressedSize) {
+                throw new IOException("Uncompressed DATA_PAGE_V2 values of " + compressedSize + " bytes, expected "
+                        + uncompressedSize + " for column: " + columnName + ", uri: " + uri);
+            }
+            decompressed = in;
+        }
         return new DataPageV2Partial(repetitionLevels, definitionLevels, decompressed, uncompressedSize);
     }
 
