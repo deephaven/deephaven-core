@@ -46,4 +46,14 @@ public class NullChunkReader<READ_CHUNK_TYPE extends WritableChunk<Values>> exte
         // noinspection unchecked
         return (READ_CHUNK_TYPE) chunk;
     }
+
+    /**
+     * Makes a chunk of {@code size} nulls, for a parent that reads the elements of a Null child without reading the
+     * child's field node through this reader.
+     */
+    WritableChunk<Values> makeNullChunk(final int size) {
+        final WritableChunk<Values> chunk = resultType.makeWritableChunk(size);
+        chunk.fillWithNullValue(0, size);
+        return chunk;
+    }
 }

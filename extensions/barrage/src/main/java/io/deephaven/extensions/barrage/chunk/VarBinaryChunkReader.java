@@ -64,19 +64,9 @@ public class VarBinaryChunkReader<T> extends BaseChunkReader<WritableObjectChunk
             final int numValidityWords = (numElements + 63) / 64;
             try (final WritableLongChunk<Values> isValid = WritableLongChunk.makeWritableChunk(numValidityWords);
                     final WritableIntChunk<Values> offsets = WritableIntChunk.makeWritableChunk(numElements + 1)) {
-                // Read validity buffer:
-                int jj = 0;
-                for (; jj < Math.min(numValidityWords, validityBuffer / 8); ++jj) {
-                    isValid.set(jj, is.readLong());
-                }
-                final long valBufRead = jj * 8L;
-                if (valBufRead < validityBuffer) {
-                    is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, validityBuffer - valBufRead));
-                }
-                // we support short validity buffers
-                for (; jj < numValidityWords; ++jj) {
-                    isValid.set(jj, -1); // -1 is bit-wise representation of all ones
-                }
+                // Read validity buffer, as every other reader does: a buffer that ends partway through a word still
+                // holds the word's low bytes, and a short buffer leaves the rows past the buffer valid
+                readValidityBuffer(is, numValidityWords, validityBuffer, isValid, DEBUG_NAME);
 
                 // Read offsets:
                 readIntBuffer(is, offsets, numElements + 1);
@@ -92,6 +82,9 @@ public class VarBinaryChunkReader<T> extends BaseChunkReader<WritableObjectChunk
                 // Deserialize:
                 int ei = 0;
                 int pendingSkips = 0;
+                // where the previous non-null row ends; no row may start before it, so that the rows read never
+                // overlap and together read no more than the payload, however the null rows' offsets are set
+                int previousEnd = 0;
 
                 for (int vi = 0; vi < numValidityWords; ++vi) {
                     int bitsLeftInThisWord = Math.min(64, numElements - vi * 64);
@@ -103,16 +96,15 @@ public class VarBinaryChunkReader<T> extends BaseChunkReader<WritableObjectChunk
                                 ei += pendingSkips;
                                 pendingSkips = 0;
                             }
-                            // every element read must lie within the payload; checked here, in the decode loop, rather
-                            // than in a separate pass, since a null row's offsets are never read
+                            // every element read must lie within the payload, after the previous non-null element;
+                            // checked here, in the decode loop, rather than in a separate pass, since a null row's
+                            // offsets are never read
                             final int offset = offsets.get(ei);
                             final int end = offsets.get(ei + 1);
-                            if (offset < 0 || end < offset || end > serializedData.length) {
-                                throw new InvalidWireDataException(
-                                        DEBUG_NAME + ": row " + ei + " runs from byte " + offset
-                                                + " to byte " + end + ", outside the " + serializedData.length
-                                                + "-byte payload");
+                            if (offset < previousEnd || end < offset || end > serializedData.length) {
+                                throw invalidRow(ei, offset, end, previousEnd, serializedData.length);
                             }
+                            previousEnd = end;
                             chunk.set(outOffset + ei++, mapper.constructFrom(serializedData, offset, end - offset));
                             validityWord >>= 1;
                             bitsLeftInThisWord--;
@@ -138,5 +130,19 @@ public class VarBinaryChunkReader<T> extends BaseChunkReader<WritableObjectChunk
             }
             throw t;
         }
+    }
+
+    private static InvalidWireDataException invalidRow(
+            final int row,
+            final int offset,
+            final int end,
+            final int previousEnd,
+            final int payloadLength) {
+        if (offset >= 0 && offset < previousEnd) {
+            return new InvalidWireDataException(DEBUG_NAME + ": row " + row + " starts at byte " + offset
+                    + ", before the previous non-null row ends at byte " + previousEnd);
+        }
+        return new InvalidWireDataException(DEBUG_NAME + ": row " + row + " runs from byte " + offset + " to byte "
+                + end + ", outside the " + payloadLength + "-byte payload");
     }
 }

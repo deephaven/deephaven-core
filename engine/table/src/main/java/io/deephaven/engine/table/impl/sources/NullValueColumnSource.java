@@ -65,10 +65,17 @@ public final class NullValueColumnSource<T> extends AbstractColumnSource<T>
                 p -> new NullValueColumnSource<>(clazz, elementType));
     }
 
+    /**
+     * Returns the source of nulls for a column of {@code definition}'s data type and component type.
+     */
+    public static <T2> NullValueColumnSource<T2> getInstance(@NotNull final ColumnDefinition<T2> definition) {
+        return getInstance(definition.getDataType(), definition.getComponentType());
+    }
+
     public static LinkedHashMap<String, ColumnSource<?>> createColumnSourceMap(TableDefinition definition) {
         return definition.getColumnStream().collect(Collectors.toMap(
                 ColumnDefinition::getName,
-                c -> getInstance(c.getDataType(), c.getComponentType()),
+                NullValueColumnSource::getInstance,
                 Assert::neverInvoked,
                 LinkedHashMap::new));
     }

@@ -389,6 +389,7 @@ Deephaven can save data indexes with your data when you [write a table to Parque
 
 - By default, [`write`](../reference/data-import-export/Parquet/writeTable.md) saves every index on the table. [Export to Parquet](./data-import-export/parquet-export.md#optional-arguments) lists the defaults of the other write functions.
 - To save only some indexes, pass their key columns in the `index_columns` argument.
+- To save none, pass an empty list.
 - If you name an index that doesn't exist yet, Deephaven creates a temporary one for the write.
 
 A [static](../conceptual/table-types.md) table read from Parquet files with saved indexes has two kinds of data index, and [`where`](../reference/table-operations/filter/where.md) can use them at different times:
