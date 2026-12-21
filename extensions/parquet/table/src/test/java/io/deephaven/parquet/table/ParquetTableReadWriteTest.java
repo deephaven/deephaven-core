@@ -3510,10 +3510,16 @@ public final class ParquetTableReadWriteTest {
 
     /**
      * Reads V2 pages written by pyarrow 27.0.0 with each codec. pyarrow stores a page's data section uncompressed, with
-     * {@code is_compressed=false}, when the codec does not shrink it: here {@code incompressible} and both null
-     * columns, while {@code compressible} is compressed. The files are generated with:
+     * {@code is_compressed=false}, when the codec does not shrink it. With a codec, {@code compressible} and
+     * {@code keysCompressible} are compressed and the other columns are not. The {@code keys} columns are
+     * dictionary-encoded strings, read through the dictionary-keys path. {@code allNull} has an empty data section, so
+     * it reads correctly even without is_compressed support. {@code none} is the control: no page is compressed. The
+     * files are generated with:
      *
      * <pre>
+     * import pyarrow as pa
+     * import pyarrow.parquet as pq
+     *
      * n = 1000
      * def scramble(i):
      *     v = (i * 2654435761) &amp; 0xFFFFFFFF
@@ -3524,10 +3530,14 @@ public final class ParquetTableReadWriteTest {
      *     "compressible": pa.array([i % 3 for i in range(n)], pa.int64()),
      *     "allNull": pa.array([None] * n, pa.int32()),
      *     "allNullDict": pa.array([None] * n, pa.int32()),
+     *     "keysIncompressible": pa.array([str(scramble(i) % 509) for i in range(n)], pa.string()),
+     *     "keysCompressible": pa.array([str(i % 3) for i in range(n)], pa.string()),
+     *     "keysAllNull": pa.array([None] * n, pa.string()),
      * })
      * for codec in ["none", "snappy", "gzip", "zstd", "lz4"]:
      *     pq.write_table(table, f"ReferenceParquetV2Pages_{codec}.parquet",
-     *                    data_page_version="2.0", compression=codec, use_dictionary=["allNullDict"])
+     *                    data_page_version="2.0", compression=codec,
+     *                    use_dictionary=["allNullDict", "keysIncompressible", "keysCompressible", "keysAllNull"])
      * </pre>
      */
     @Test
@@ -3536,22 +3546,41 @@ public final class ParquetTableReadWriteTest {
                 "incompressible = (int) (ii * 2654435761L)",
                 "compressible = ii % 3",
                 "allNull = (int) null",
-                "allNullDict = (int) null");
+                "allNullDict = (int) null",
+                "keysIncompressible = `` + Math.floorMod((int) (ii * 2654435761L), 509)",
+                "keysCompressible = `` + (ii % 3)",
+                "keysAllNull = (String) null");
         final List<String> failures = new ArrayList<>();
         for (final String codec : List.of("none", "snappy", "gzip", "zstd", "lz4")) {
             final String path = ParquetTableReadWriteTest.class
                     .getResource("/ReferenceParquetV2Pages_" + codec + ".parquet").getFile();
+            final Table fromDisk;
             try {
-                assertTableEquals(expected, readParquetFileFromGitLFS(new File(path)).select());
-            } catch (final RuntimeException | AssertionError e) {
-                Throwable root = e;
-                while (root.getCause() != null) {
-                    root = root.getCause();
+                fromDisk = readParquetFileFromGitLFS(new File(path));
+            } catch (final RuntimeException e) {
+                failures.add(withCauses(codec, e));
+                continue;
+            }
+            for (final String column : expected.getDefinition().getColumnNames()) {
+                try {
+                    assertTableEquals(expected.view(column), fromDisk.select(column));
+                } catch (final RuntimeException | AssertionError e) {
+                    failures.add(withCauses(codec + "." + column, e));
                 }
-                failures.add(codec + ": " + root);
             }
         }
-        assertEquals("V2 page reads that failed, by codec", List.of(), failures);
+        assertEquals("V2 page reads that failed, by codec and column", "", String.join("\n", failures));
+    }
+
+    /**
+     * Formats {@code e} and its chain of causes, one per line, after {@code label}.
+     */
+    private static String withCauses(final String label, final Throwable e) {
+        final StringBuilder sb = new StringBuilder(label).append(':');
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            sb.append("\n    ").append(t);
+        }
+        return sb.toString();
     }
 
     /**
