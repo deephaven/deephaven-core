@@ -15,10 +15,9 @@ For example, to specify that the source is a single Parquet file, use the follow
 ```groovy test-set=1 order=taxi
 import io.deephaven.parquet.table.ParquetInstructions
 import io.deephaven.parquet.table.ParquetTools
-import io.deephaven.parquet.table.ParquetInstructions.ParquetFileLayout
 
 // create ParquetInstructions instance with single-file layout
-instructionsInstance = ParquetInstructions.builder().setFileLayout(ParquetFileLayout.SINGLE_FILE).build()
+instructionsInstance = ParquetInstructions.builder().setFileLayout(ParquetInstructions.ParquetFileLayout.SINGLE_FILE).build()
 
 // pass instructionsInstance to readTable
 taxi = ParquetTools.readTable("/data/examples/Taxi/parquet/taxi.parquet", instructionsInstance)
@@ -55,6 +54,7 @@ Some builder methods apply only when reading, some only when writing, and some t
 - `setIsRefreshing(isRefreshing)`: Sets whether the resulting table refreshes to pick up new files added to the source directory. A read with the `SINGLE_FILE` or `METADATA_PARTITIONED` layout can't be refreshing.
 - `setUnsignedLongTarget(columnName, target)`: Sets the Deephaven type to read the specified unsigned 64-bit integer (`UINT_64`) column as. It applies only when Deephaven infers the table definition. You can't set two different targets for one column name. See [Reading `UINT_64` as a `long`](./parquet-formats.md#reading-uint_64-as-a-long) for how a table definition supplied with [`setTableDefinition`](/core/javadoc/io/deephaven/parquet/table/ParquetInstructions.Builder.html#setTableDefinition(io.deephaven.engine.table.TableDefinition)) takes precedence and for write behavior. The available [`UnsignedLongTarget`](/core/javadoc/io/deephaven/parquet/table/ParquetInstructions.UnsignedLongTarget.html) targets are:
   - `UnsignedLongTarget.BIG_INTEGER`: (default) Read the column as `java.math.BigInteger`, which represents every `UINT_64` value exactly.
+  - `UnsignedLongTarget.BIG_DECIMAL`: Read the column as `java.math.BigDecimal` with a scale of zero, which represents every `UINT_64` value exactly.
   - `UnsignedLongTarget.LONG`: Read the column as `long`. Values greater than 2<sup>63</sup> - 1 have no `long` representation, so reading a page that contains one raises an error.
   - `UnsignedLongTarget.SIGNED_LONG`: Read the column as `long`, reinterpreting the bit pattern as signed. Values greater than 2<sup>63</sup> - 1 read as negative numbers, and 2<sup>63</sup> reads as [`NULL_LONG`](../../reference/query-language/types/nulls.md), which is indistinguishable from a null.
 

@@ -1,0 +1,1 @@
+{"file":"how-to-guides/initialization-and-updates.md","objects":{"source":{"type":"Table","data":{"columns":[{"name":"Timestamp","type":"java.time.Instant"},{"name":"X","type":"long"}],"rows":[[{"value":"2026-12-10 12:31:06.000"},{"value":"0"}]]}},":log":{"type":"Log","data":"Added 1 rows\n"}}}

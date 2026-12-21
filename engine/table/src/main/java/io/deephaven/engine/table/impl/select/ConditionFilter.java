@@ -27,6 +27,7 @@ import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.chunk.*;
 import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeys;
 import io.deephaven.util.SafeCloseableList;
+import io.deephaven.util.datastructures.LongSizedDataStructure;
 import io.deephaven.util.text.Indenter;
 import io.deephaven.util.type.TypeUtils;
 import groovy.json.StringEscapeUtils;
@@ -57,6 +58,7 @@ import static io.deephaven.engine.table.impl.select.DhFormulaColumn.COLUMN_SUFFI
 public class ConditionFilter extends AbstractConditionFilter {
     public static final int CHUNK_SIZE = 4096;
     protected static final String CLASS_NAME = "GeneratedFilterKernel";
+    private static final String I_USAGE = "ConditionFilter i usage";
 
     private Future<Class<?>> filterKernelClassFuture = null;
     /**
@@ -72,12 +74,12 @@ public class ConditionFilter extends AbstractConditionFilter {
     private boolean filterValidForCopy = true;
 
     private ConditionFilter(@NotNull String formula) {
-        super(formula, false);
+        super(formula);
     }
 
     private ConditionFilter(@NotNull String formula, Map<String, String> renames,
             @Nullable Set<String> formulaColumns, @Nullable Map<String, Object> formulaVariables) {
-        super(formula, renames, formulaColumns, formulaVariables, false);
+        super(formula, renames, formulaColumns, formulaVariables);
     }
 
     public static WhereFilter createConditionFilter(@NotNull String formula, FormulaParserConfiguration parser) {
@@ -287,7 +289,7 @@ public class ConditionFilter extends AbstractConditionFilter {
             final WritableIntChunk<Any> wic = ((IntegerContext) context).intChunk;
             wic.setSize(lc.size());
             for (int ii = 0; ii < lc.size(); ++ii) {
-                wic.set(ii, (int) lc.get(ii));
+                wic.set(ii, LongSizedDataStructure.intSize(I_USAGE, lc.get(ii)));
             }
             return wic;
         }
@@ -350,7 +352,7 @@ public class ConditionFilter extends AbstractConditionFilter {
             final Context ctx = (Context) context;
             final WritableIntChunk wic = ctx.chunk.asWritableIntChunk();
             for (int ii = 0; ii < rowSequence.size(); ii++) {
-                wic.set(ii, (int) ctx.pos++);
+                wic.set(ii, LongSizedDataStructure.intSize(I_USAGE, ctx.pos++));
             }
             return wic;
         }
@@ -580,7 +582,7 @@ public class ConditionFilter extends AbstractConditionFilter {
              * @formatter:on
              */
             classBody.append(indenter).append("private final ")
-                    .append(QueryScopeParamTypeUtil.getPrimitiveTypeNameIfAvailable(param.getValue()))
+                    .append(QueryScopeParamTypeUtil.getDeclaredTypeName(param.getValue()))
                     .append(" ").append(param.getName()).append(";\n");
         }
         if (!usedColumnArrays.isEmpty()) {
@@ -614,8 +616,8 @@ public class ConditionFilter extends AbstractConditionFilter {
              * @formatter:off
              * Initializing context parameters:
              *
-             * this.p1 = (Integer) __params[0].getValue();
-             * this.p2 = (Float) __params[1].getValue();
+             * this.p1 = (int) __params[0].getValue();
+             * this.p2 = (float) __params[1].getValue();
              * this.p3 = (String) __params[2].getValue();
              * @formatter:on
              */

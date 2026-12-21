@@ -10,8 +10,9 @@ data. The core engine is Java; it is consumed from Python, Groovy, and a set of 
 (Java, Python, C++, JS, Go, R) that communicate over gRPC + Apache Arrow Flight + the Barrage
 streaming protocol.
 
-This is a large Gradle multi-project monorepo (200+ subprojects). Java 11–25 is required;
-the build uses Gradle toolchain auto-provisioning to fetch the right JDK.
+This is a large Gradle multi-project monorepo (200+ subprojects). Java 17 is the minimum runtime;
+the build compiles with a JDK 21 toolchain, which Gradle auto-provisions, and the nightly runs the
+tests on Java 17, 21, 25 and 27.
 
 ## Build & Run
 
@@ -106,6 +107,18 @@ code is exempt.
 
 When opening a PR, mirror the CI commands locally: `./gradlew spotlessCheck quick` first, then
 `./gradlew check` for the affected modules.
+
+Protos (`proto/proto-backplane-grpc` and `engine/api-proto`) are checked separately, on pull requests,
+by **Buf** (`.github/workflows/buf.yml`, configured in `buf.yaml`), not by Spotless. Install the buf
+version pinned in `.github/workflows/buf.yml` (currently 1.76.0) and run from the repo root:
+
+```bash
+buf format -w                                    # auto-format; then regenerate the committed stubs:
+./gradlew :py-client:updateProtobuf :go:updateProtobuf
+buf lint
+git fetch upstream                               # "upstream": your remote for deephaven/deephaven-core
+buf breaking --against '.git#ref=upstream/main'  # intended breaks need the "buf skip breaking" PR label
+```
 
 ## Conventions
 

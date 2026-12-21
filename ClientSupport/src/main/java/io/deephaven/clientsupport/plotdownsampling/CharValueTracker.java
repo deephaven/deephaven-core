@@ -42,11 +42,19 @@ public final class CharValueTracker extends ValueTracker {
         source.set(maxValuePosition(offset), value);
     }
 
+    /**
+     * Whether a plot draws {@code val} as a gap rather than a point. Such values are tracked with the nulls, and never
+     * become a minimum or maximum.
+     */
+    private static boolean isMissing(char val) {
+        return val == NULL_CHAR;
+    }
+
     @Override
     public void append(int offset, long rowKey, Chunk<? extends Values> valuesChunk, int indexInChunk,
             @Nullable WritableRowSet nulls) {
         final char val = valuesChunk.asCharChunk().get(indexInChunk);
-        if (val == NULL_CHAR) {
+        if (isMissing(val)) {
             if (nulls != null) {
                 nulls.insert(rowKey);
             }
@@ -56,7 +64,7 @@ public final class CharValueTracker extends ValueTracker {
         // if max and min indexes are null, then this is the first non-null value, so we always want it
         final boolean first = maxIndex(offset) == QueryConstants.NULL_LONG;
         Assert.eq(first, "first", minIndex(offset) == QueryConstants.NULL_LONG,
-                "minIndex(" + offset + ") == QueryConstants.NULL_LONG");
+                "minIndex(offset) == QueryConstants.NULL_LONG");
 
         if (first || val > maxValue(offset)) {
             setMaxValue(offset, val);
@@ -74,7 +82,7 @@ public final class CharValueTracker extends ValueTracker {
     public void update(int offset, long rowKey, Chunk<? extends Values> valuesChunk, int indexInChunk,
             @Nullable WritableRowSet nulls) {
         char val = valuesChunk.asCharChunk().get(indexInChunk);
-        if (val == NULL_CHAR) {
+        if (isMissing(val)) {
             if (nulls != null) {
                 nulls.insert(rowKey);
             }
@@ -135,7 +143,7 @@ public final class CharValueTracker extends ValueTracker {
     public void validate(int offset, long rowKey, Chunk<? extends Values> valuesChunk, int indexInChunk,
             @Nullable RowSet nulls) {
         char val = valuesChunk.asCharChunk().get(indexInChunk);
-        if (val == NULL_CHAR) {
+        if (isMissing(val)) {
             // can't check if our min/max is valid, or anything about positions, only can confirm that this rowKey is in
             // nulls
             if (nulls != null) {

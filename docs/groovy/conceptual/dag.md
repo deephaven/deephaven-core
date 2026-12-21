@@ -137,8 +137,9 @@ criticalAlerts = diskMonitor.where("DiskUsagePct > 90")
 handleAlert = new InstrumentedTableUpdateListenerAdapter("DiskAlertListener", criticalAlerts, false) {
     @Override
     void onUpdate(TableUpdate upstream) {
-        def server = criticalAlerts.getColumnSource("Server", String.class)
-        def usage = criticalAlerts.getColumnSource("DiskUsagePct", double.class)
+        // `source` is the table this listener listens to
+        def server = source.getColumnSource("Server", String.class)
+        def usage = source.getColumnSource("DiskUsagePct", double.class)
         upstream.added().forAllRowKeys { long rowKey ->
             println "ALERT: ${server.get(rowKey)} disk usage at ${String.format('%.1f', usage.getDouble(rowKey))}%"
             // In production: sendEmail() or postToSlack()

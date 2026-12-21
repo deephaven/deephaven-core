@@ -102,6 +102,8 @@ If `index_columns` is `None`:
 
 If `index_columns` lists indexes, `write_partitioned` computes any that the source does not have, and raises an error for a single-column index on a partitioning column.
 
+If `index_columns` is an empty sequence, `write_partitioned` writes no indexes.
+
 </Param>
 <Param name="row_group_info" type="RowGroupInfo | None" optional>
 

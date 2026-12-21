@@ -390,11 +390,23 @@ def test_udf(col1, col2: np.ndarray[{_J_TYPE_NP_DTYPE_MAP[j_dtype]}]) -> np.ndar
         with self.subTest("str"):
 
             def f1(p1: np.ndarray[str]) -> np.bool_:
-                return (p1 == "None").any()
+                return (p1 == "deephaven").any()
 
+            # A NumPy str array has no null, so a null String raises.
             t = (
                 empty_table(10)
                 .update(["X = i % 3", "Y = i % 2 == 0? `deephaven`: null"])
+                .group_by("X")
+                .update("Y = Y.toArray()")
+            )
+            with self.assertRaises(DHError) as cm:
+                t.update(["X1 = f1(Y)"])
+            self.assertIn("the String data has a null", str(cm.exception))
+            _udf.vectorized_count = 0
+
+            t = (
+                empty_table(10)
+                .update(["X = i % 3", "Y = i % 2 == 0? `deephaven`: `core`"])
                 .group_by("X")
                 .update("Y = Y.toArray()")
             )
@@ -436,14 +448,16 @@ def test_udf(col1, col2: np.ndarray[{_J_TYPE_NP_DTYPE_MAP[j_dtype]}]) -> np.ndar
             self.assertEqual(_udf.vectorized_count, 1)
             _udf.vectorized_count = 0
 
+            # A NumPy bool array has no null, so a null Boolean raises.
             t = (
                 empty_table(10)
                 .update(["X = i % 3", "Y = i % 2 == 0? true : null"])
                 .group_by("X")
                 .update("Y = Y.toArray()")
             )
-            t1 = t.update(["X1 = f3(Y)"])
-            self.assertEqual(_udf.vectorized_count, 1)
+            with self.assertRaises(DHError) as cm:
+                t.update(["X1 = f3(Y)"])
+            self.assertIn("the Boolean data has a null", str(cm.exception))
             _udf.vectorized_count = 0
 
     def test_no_signature_array(self):

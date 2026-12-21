@@ -36,12 +36,17 @@ import io.deephaven.engine.table.GridAttributes;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableDefinition;
 import io.deephaven.engine.table.impl.BaseTable;
+import io.deephaven.engine.table.impl.UncoalescedTable;
 import io.deephaven.engine.table.impl.ComparatorRegistry;
 import io.deephaven.engine.table.impl.remote.ConstructSnapshot;
 import io.deephaven.engine.table.impl.sources.ReinterpretUtils;
 import io.deephaven.engine.table.impl.util.BarrageMessage;
 import io.deephaven.engine.table.impl.NotificationStepSource;
+import io.deephaven.engine.exceptions.CancellationException;
+import io.deephaven.engine.exceptions.SnapshotUnsuccessfulException;
+import io.deephaven.engine.updategraph.ClockInconsistencyException;
 import io.deephaven.engine.updategraph.UpdateGraph;
+import io.deephaven.engine.updategraph.UpdateGraphWaitForbiddenException;
 import io.deephaven.engine.updategraph.impl.PeriodicUpdateGraph;
 import io.deephaven.extensions.barrage.BarrageMessageWriter;
 import io.deephaven.extensions.barrage.BarrageMessageWriterImpl;
@@ -70,6 +75,7 @@ import io.deephaven.proto.backplane.grpc.InputTableColumnInfo;
 import io.deephaven.proto.flight.util.MessageHelper;
 import io.deephaven.proto.flight.util.SchemaHelper;
 import io.deephaven.proto.util.Exceptions;
+import io.deephaven.util.mutable.MutableLong;
 import io.deephaven.util.type.TypeUtils;
 import io.deephaven.vector.ObjectVector;
 import io.deephaven.vector.Vector;
@@ -1168,6 +1174,15 @@ public class BarrageUtil {
             this.arrowSchema = arrowSchema;
         }
 
+        /**
+         * Whether column {@code columnIndex} has the Arrow Null type: every value of such a column is null, so the
+         * column needs no storage, and its values need not be decoded.
+         */
+        public boolean isNullColumn(final int columnIndex) {
+            final Field field = arrowSchema.getFields().get(columnIndex);
+            return field.getType().getTypeID() == ArrowType.ArrowTypeID.Null && field.getDictionary() == null;
+        }
+
         public ChunkType[] computeWireChunkTypes() {
             return tableDef.getColumnStream()
                     .map(def -> {
@@ -1229,7 +1244,7 @@ public class BarrageUtil {
             @NotNull final org.apache.arrow.flatbuf.Schema schema,
             @Nullable final BarrageOptions options) {
         return convertArrowSchema(
-                Schema.convertSchema(schema),
+                convertFlatbufSchema(schema),
                 options,
                 schema.fieldsLength(),
                 i -> Field.convertField(schema.fields(i)),
@@ -1246,6 +1261,134 @@ public class BarrageUtil {
                         visitor.accept(keyValue.key(), keyValue.value());
                     }
                 });
+    }
+
+    /**
+     * The deepest nesting of fields that a peer's schema may declare, as in Arrow's own IPC reader. Converting a schema
+     * and building its readers both recurse once per level, so the depth must be bounded before either runs.
+     */
+    static final int MAX_SCHEMA_NESTING_DEPTH = 64;
+
+    /**
+     * Checks the shape of a peer's schema before Arrow converts it, or readers are made for its fields: no field may
+     * nest deeper than {@link #MAX_SCHEMA_NESTING_DEPTH}, and the fields and metadata must form a tree. A flatbuffer
+     * can point several child slots at one field, or several metadata entries at one string, so that converting the
+     * schema, which builds a tree and copies every field's name, metadata and type parameters, would visit
+     * exponentially many fields, or copy one string many times over.
+     * <p>
+     * In a tree, every field's table and the strings and vectors that the field or the schema holds are bytes of their
+     * own, so the walk charges each field and each schema metadata entry what it holds against the schema's bytes, and
+     * a schema that holds more than its bytes do is rejected. The charge counts only table headers and the contents of
+     * strings and vectors, which is less than the bytes that a writer that shares no table or string spends.
+     *
+     * @throws io.grpc.StatusRuntimeException with {@code INVALID_ARGUMENT} when the schema's shape is invalid, or its
+     *         flatbuffer cannot be read
+     */
+    static void checkSchemaShape(@NotNull final org.apache.arrow.flatbuf.Schema schema) {
+        if (schema.getByteBuffer() == null) {
+            // a message's header accessor leaves the schema unset, and returns null, when the message has no header
+            throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
+                    "Invalid Arrow schema: the message has no schema header");
+        }
+        final MutableLong byteBudget = new MutableLong(schema.getByteBuffer().capacity());
+        try {
+            final int numMetadata = vectorLength("schema metadata entries", schema.customMetadataLength());
+            for (int ii = 0; ii < numMetadata; ++ii) {
+                chargeKeyValue(byteBudget, schema.customMetadata(ii));
+            }
+            final int numFields = vectorLength("fields", schema.fieldsLength());
+            for (int ii = 0; ii < numFields; ++ii) {
+                checkFieldShape(schema.fields(ii), 1, byteBudget);
+            }
+        } catch (final IllegalArgumentException | IndexOutOfBoundsException e) {
+            // a string or vector whose declared length runs past the buffer
+            throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, "Invalid Arrow schema: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Checks {@code field}, at {@code depth} (a top-level field is at depth 1), and its children, charging each field
+     * the bytes that the field holds against {@code byteBudget}. The recursion is itself bounded by
+     * {@link #MAX_SCHEMA_NESTING_DEPTH}.
+     */
+    private static void checkFieldShape(
+            final org.apache.arrow.flatbuf.Field field,
+            final int depth,
+            final MutableLong byteBudget) {
+        if (depth > MAX_SCHEMA_NESTING_DEPTH) {
+            throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
+                    "Invalid Arrow schema: fields nest more than " + MAX_SCHEMA_NESTING_DEPTH + " levels deep");
+        }
+        chargeSchemaBytes(byteBudget, Integer.BYTES + byteLength(field.nameAsByteBuffer()));
+        final int numMetadata = vectorLength("field metadata entries", field.customMetadataLength());
+        for (int ii = 0; ii < numMetadata; ++ii) {
+            chargeKeyValue(byteBudget, field.customMetadata(ii));
+        }
+        // every Arrow type is a table, even one without parameters, and converting the field reads the table
+        if (field.type(new com.google.flatbuffers.Table()) == null) {
+            throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
+                    "Invalid Arrow schema: a field of type " + field.typeType() + " has no type table");
+        }
+        // the types whose tables hold a string or a vector; every other type's table has a fixed size
+        if (field.typeType() == org.apache.arrow.flatbuf.Type.Timestamp) {
+            final org.apache.arrow.flatbuf.Timestamp timestamp =
+                    (org.apache.arrow.flatbuf.Timestamp) field.type(new org.apache.arrow.flatbuf.Timestamp());
+            chargeSchemaBytes(byteBudget, Integer.BYTES + byteLength(timestamp.timezoneAsByteBuffer()));
+        } else if (field.typeType() == org.apache.arrow.flatbuf.Type.Union) {
+            final org.apache.arrow.flatbuf.Union union =
+                    (org.apache.arrow.flatbuf.Union) field.type(new org.apache.arrow.flatbuf.Union());
+            final int numTypeIds = vectorLength("union type ids", union.typeIdsLength());
+            chargeSchemaBytes(byteBudget, Integer.BYTES + (long) numTypeIds * Integer.BYTES);
+        }
+        final int numChildren = vectorLength("children", field.childrenLength());
+        for (int ii = 0; ii < numChildren; ++ii) {
+            checkFieldShape(field.children(ii), depth + 1, byteBudget);
+        }
+    }
+
+    /** Returns {@code length}, the declared length of a flatbuffer vector of {@code what}, after checking its sign. */
+    private static int vectorLength(final String what, final int length) {
+        if (length < 0) {
+            throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
+                    "Invalid Arrow schema: declares " + length + " " + what);
+        }
+        return length;
+    }
+
+    private static void chargeKeyValue(final MutableLong byteBudget, final KeyValue keyValue) {
+        chargeSchemaBytes(byteBudget, Integer.BYTES + byteLength(keyValue.keyAsByteBuffer())
+                + byteLength(keyValue.valueAsByteBuffer()));
+    }
+
+    /**
+     * The length of a flatbuffer string or vector, or zero when the table omits it. A declared length that runs past
+     * the buffer makes the flatbuffer accessor throw, and a negative one leaves the contents empty.
+     */
+    private static long byteLength(@Nullable final ByteBuffer contents) {
+        return contents == null ? 0 : contents.remaining();
+    }
+
+    private static void chargeSchemaBytes(final MutableLong byteBudget, final long bytes) {
+        byteBudget.subtract(bytes);
+        if (byteBudget.get() < 0) {
+            throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
+                    "Invalid Arrow schema: its fields and metadata do not form a tree that its bytes can hold");
+        }
+    }
+
+    /**
+     * Converts a schema that a peer sent. Arrow rejects a type it does not support, such as a decimal whose bit width
+     * is not 128 or 256, with an unchecked exception; the peer is at fault, so the rejection becomes
+     * {@code INVALID_ARGUMENT}. The schema's fields convert again, one at a time, once this conversion succeeds.
+     */
+    static Schema convertFlatbufSchema(@NotNull final org.apache.arrow.flatbuf.Schema schema) {
+        checkSchemaShape(schema);
+        try {
+            return Schema.convertSchema(schema);
+        } catch (final IllegalArgumentException | UnsupportedOperationException | IndexOutOfBoundsException e) {
+            // an index error comes of an enum value that Arrow looks up without checking, such as a time unit
+            throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, "Invalid Arrow schema: " + e.getMessage());
+        }
     }
 
     public static ConvertedArrowSchema convertArrowSchema(final Schema schema) {
@@ -1515,10 +1658,33 @@ public class BarrageUtil {
     }
 
     /**
-     * Samples {@code sampleSize} rows from {@code rowSet} and returns the ratio of estimated run count to rows sampled.
-     * A ratio near 0 means the column is highly repetitive; 1.0 means every consecutive pair differs.
+     * Chooses the wire encodings for {@code table} from the table's structure and from a sample of the table's data.
+     * <p>
+     * An {@link UncoalescedTable} is neither coalesced nor sampled here, and gets no inferred encodings. Building a
+     * schema must not coalesce a table: an export response or a schema request for a partitioned source table would
+     * otherwise size every location and read data from locations that a later filter would have pruned, and an
+     * unreadable location would fail the request. An existing coalesced result is not sampled either, so the schema of
+     * an uncoalesced table does not depend on whether something else coalesced the table first. Paths that send data
+     * coalesce the table and then build the schema of the coalesced table.
+     *
+     * @param table the table to choose encodings for
+     * @return the chosen encodings, keyed by column name
      */
     static Map<String, ColumnEncoding> inferEncodings(@NotNull final Table table) {
+        if (table instanceof UncoalescedTable) {
+            return Map.of();
+        }
+        return inferEncodingsFromCoalescedTable(table);
+    }
+
+    /**
+     * Chooses the wire encodings for {@code table}, a coalesced table whose row set and column sources can be read
+     * directly, from the table's structure and from a sample of the table's data.
+     *
+     * @param table the table to choose encodings for
+     * @return the chosen encodings, keyed by column name
+     */
+    private static Map<String, ColumnEncoding> inferEncodingsFromCoalescedTable(@NotNull final Table table) {
         final Map<String, ColumnEncoding> encodings = new HashMap<>();
 
         // Structural REE detection inspects only attributes and source types; no snapshot required.
@@ -1616,8 +1782,8 @@ public class BarrageUtil {
     }
 
     /**
-     * Marks columns that are structurally constant for run-end encoding: single-value (or null) sources, and the key
-     * columns of a merged partitioned table (constant per region).
+     * Marks columns that are structurally constant for run-end encoding: single-value (or null) sources. Other columns
+     * get run-end encoding only when sampling finds long runs.
      */
     static void detectStructuralRunEndEncoding(
             @NotNull final Table table,
@@ -1628,14 +1794,6 @@ public class BarrageUtil {
                 encodings.put(name, ColumnEncoding.RUN_END_ENCODED_INT32);
             }
         });
-
-        // Partition tables that have been merged will have constant key columns per region.
-        if (Boolean.TRUE.equals(table.getAttribute(Table.MERGED_TABLE_ATTRIBUTE))
-                && table.hasAttribute(Table.KEY_COLUMNS_ATTRIBUTE)) {
-            for (final String col : ((String) table.getAttribute(Table.KEY_COLUMNS_ATTRIBUTE)).split(",")) {
-                encodings.put(col, ColumnEncoding.RUN_END_ENCODED_INT32);
-            }
-        }
     }
 
     /**
@@ -1651,7 +1809,15 @@ public class BarrageUtil {
             @NotNull final RowSet sampleRowSet,
             @NotNull final Map<String, ColumnEncoding> encodings) {
         table.getColumnSourceMap().forEach((name, source) -> {
-            if (!SymbolTableSource.hasSymbolTable(source, sampleRowSet)) {
+            final boolean hasSymbolTable;
+            try {
+                hasSymbolTable = SymbolTableSource.hasSymbolTable(source, sampleRowSet);
+            } catch (final RuntimeException failure) {
+                throwIfCancellationOrSnapshotControl(failure);
+                logEncodingDetectionFailure(table, name, "dictionary encoding detection", failure);
+                return;
+            }
+            if (!hasSymbolTable) {
                 return;
             }
             // Augment rather than replace.
@@ -1719,6 +1885,11 @@ public class BarrageUtil {
                         }
                         useRee |= (double) numRuns / chunk.size() < REE_RUN_RATIO_THRESHOLD;
                     }
+                } catch (final RuntimeException failure) {
+                    // Leave the column with the encodings chosen before its data was read.
+                    throwIfCancellationOrSnapshotControl(failure);
+                    logEncodingDetectionFailure(table, name, "encoding sampling", failure);
+                    return;
                 }
                 if (useRee || useDict) {
                     encodings.put(name, ColumnEncoding.of(
@@ -1736,6 +1907,42 @@ public class BarrageUtil {
      */
     private static boolean isDictionaryCandidate(@NotNull final Class<?> type) {
         return !type.isArray() && !Vector.class.isAssignableFrom(type) && !Map.class.isAssignableFrom(type);
+    }
+
+    /**
+     * Rethrows {@code failure} when a column's encoding detection must not fall back to no encoding: a cancellation or
+     * interruption, which must stop the work, or an exception that drives the {@link ConstructSnapshot} protocol the
+     * detection runs under, which the snapshot must see to retry the attempt or to fall back to the update graph lock.
+     *
+     * @param failure the failure from reading a column during encoding detection
+     */
+    private static void throwIfCancellationOrSnapshotControl(@NotNull final RuntimeException failure) {
+        if (CancellationException.isCancellation(failure)
+                || failure instanceof ConstructSnapshot.NoSnapshotAllowedException
+                || failure instanceof ClockInconsistencyException
+                || failure instanceof SnapshotUnsuccessfulException
+                || failure instanceof UpdateGraphWaitForbiddenException) {
+            throw failure;
+        }
+    }
+
+    /**
+     * Logs that reading {@code columnName} of {@code table} failed while choosing the column's encoding. Choosing an
+     * encoding is an optimization, so the column is sent without the encoding the failed step would have chosen.
+     *
+     * @param table the table whose encodings are being chosen
+     * @param columnName the column whose data could not be read
+     * @param step the detection step that failed
+     * @param failure the failure
+     */
+    private static void logEncodingDetectionFailure(
+            @NotNull final Table table,
+            @NotNull final String columnName,
+            @NotNull final String step,
+            @NotNull final RuntimeException failure) {
+        log.warn().append("BarrageUtil: ").append(step).append(" failed for column ").append(columnName)
+                .append(" of table ").append(table.getDescription())
+                .append("; sending the column without the encoding that step would choose: ").append(failure).endl();
     }
 
     public static Field arrowFieldFor(

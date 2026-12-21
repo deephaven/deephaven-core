@@ -18,10 +18,12 @@ import io.deephaven.engine.rowset.TrackingWritableRowSet;
 import io.deephaven.chunk.WritableChunk;
 import io.deephaven.chunk.attributes.Values;
 import io.deephaven.engine.table.ColumnDefinition;
+import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.table.SharedContext;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableDefinition;
 import io.deephaven.engine.table.impl.indexer.DataIndexer;
+import io.deephaven.engine.table.impl.sources.ConvertibleTimeSource;
 import io.deephaven.engine.table.impl.sources.LongArraySource;
 import io.deephaven.engine.table.vectors.ColumnVectors;
 import io.deephaven.engine.testutil.*;
@@ -418,6 +420,137 @@ public class QueryTableSortTest extends QueryTableTestBase {
         sortedNoGroups = nogroups.sortDescending("Captain", "Secondary");
         show(sortedIndexed);
         assertTableEquals(sortedNoGroups, sortedIndexed);
+    }
+
+    @Test
+    public void testComparatorSortOfReinterpretedColumns() {
+        // a comparator orders an Instant, Boolean or ZonedDateTime column's own values, though natural order sorts
+        // such a column as a primitive
+        final Instant first = Instant.ofEpochSecond(1);
+        final Instant second = Instant.ofEpochSecond(2);
+        final Instant third = Instant.ofEpochSecond(3);
+        final ZoneId zone = ZoneId.of("America/New_York");
+        final Table table = withZonedCopy(newTable(intCol("Id", 0, 1, 2, 3),
+                instantCol("T", third, null, first, second),
+                col("B", true, null, false, true)), zone);
+        final Comparator<Comparable<Object>> reverseNullsLast = Comparator.nullsLast(Comparator.reverseOrder());
+        for (final String column : new String[] {"T", "B", "Z"}) {
+            final Table sorted = ((QueryTable) table).sort(ComparatorSortColumn.asc(column, reverseNullsLast, true));
+            assertArrayEquals(column, new int[] {0, 3, 2, 1}, ColumnVectors.ofInt(sorted, "Id").toArray());
+        }
+
+        // descending natural order also puts nulls last, so the two sorts agree as rows are added
+        final QueryTable source = testRefreshingTable(i(2, 4, 6).toTracking(),
+                intCol("Id", 0, 1, 2), instantCol("T", third, null, first));
+        final Table comparatorSorted = source.sort(ComparatorSortColumn.asc("T", reverseNullsLast, true));
+        final Table descending = source.sortDescending("T");
+        assertTableEquals(descending, comparatorSorted);
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            addToTable(source, i(3, 8), intCol("Id", 3, 4), instantCol("T", second, null));
+            source.notifyListeners(i(3, 8), i(), i());
+        });
+        assertTableEquals(descending, comparatorSorted);
+    }
+
+    @Test
+    public void testIndexedComparatorSortOfReinterpretedColumns() {
+        // a data index on the column, alone or leading a multi-column sort, keeps the comparator's own values
+        final Comparator<Comparable<Object>> reverseNullsLast = Comparator.nullsLast(Comparator.reverseOrder());
+        for (final String column : new String[] {"T", "B", "Z"}) {
+            final Table fullIndexed = comparatorIndexTable();
+            DataIndexer.getOrCreateDataIndex(fullIndexed, column);
+            assertTableEquals(column + " with a full index", fullIndexed.sortDescending(column),
+                    ((QueryTable) fullIndexed).sort(ComparatorSortColumn.asc(column, reverseNullsLast, true)));
+
+            final Table leadingIndexed = comparatorIndexTable();
+            DataIndexer.getOrCreateDataIndex(leadingIndexed, column);
+            assertTableEquals(column + " with a leading-column index",
+                    leadingIndexed.sort(List.of(SortColumn.desc(ColumnName.of(column)),
+                            SortColumn.desc(ColumnName.of("Id")))),
+                    ((QueryTable) leadingIndexed).sort(ComparatorSortColumn.asc(column, reverseNullsLast, true),
+                            SortColumn.desc(ColumnName.of("Id"))));
+        }
+    }
+
+    /**
+     * Instant, Boolean and ZonedDateTime columns with repeated values and nulls, so data index groups hold several
+     * rows.
+     */
+    private static Table comparatorIndexTable() {
+        final Instant first = Instant.ofEpochSecond(1);
+        final Instant second = Instant.ofEpochSecond(2);
+        return withZonedCopy(newTable(intCol("Id", 0, 1, 2, 3, 4, 5, 6, 7),
+                instantCol("T", second, null, first, second, null, first, second, first),
+                col("B", true, null, false, true, null, false, true, false)), ZoneId.of("America/New_York"));
+    }
+
+    /**
+     * The table with a column Z holding its Instant column T at the given zone, from a zoned time source, which natural
+     * order sorts as a long.
+     */
+    private static Table withZonedCopy(final Table table, final ZoneId zone) {
+        final Map<String, ColumnSource<?>> columns = new LinkedHashMap<>(table.getColumnSourceMap());
+        final ColumnSource<ZonedDateTime> zoned =
+                ((ConvertibleTimeSource) table.getColumnSource("T")).toZonedDateTime(zone);
+        assertTrue(zoned instanceof ConvertibleTimeSource.Zoned);
+        columns.put("Z", zoned);
+        return new QueryTable(RowSetFactory.flat(table.size()).toTracking(), columns);
+    }
+
+    @Test
+    public void testSortColumnLimit() {
+        // the widest method of the generated multi-column kernel takes one parameter per sort column
+        checkSortColumnLimit(false, 250);
+        // a comparator column adds the comparator context to the comparison methods, and an Object column's galloping
+        // insertion continues its search with two more parameters
+        checkSortColumnLimit(true, 248);
+    }
+
+    private static void checkSortColumnLimit(final boolean withComparator, final int maximumColumns) {
+        final QueryTable atLimit = sortColumnLimitTable(maximumColumns, withComparator);
+        final Table sorted = atLimit.sort(sortColumnLimitSpecs(maximumColumns, withComparator));
+        assertArrayEquals(new int[] {0, 0, 1, 1, 1}, ColumnVectors.ofInt(sorted, "C0").toArray());
+        assertArrayEquals(new int[] {1, 3, 0, 2, 4},
+                ColumnVectors.ofInt(sorted, "C" + (maximumColumns - 1)).toArray());
+
+        final QueryTable overLimit = sortColumnLimitTable(maximumColumns + 1, withComparator);
+        final UnsupportedOperationException tooMany = assertThrows(UnsupportedOperationException.class,
+                () -> overLimit.sort(sortColumnLimitSpecs(maximumColumns + 1, withComparator)));
+        assertEquals("Cannot sort by " + (maximumColumns + 1) + " columns; at most " + maximumColumns
+                + " sort columns are supported", tooMany.getMessage());
+    }
+
+    /**
+     * A table of int columns C0..C(numColumns-1) where C0 alternates, the last column descends, and the rest are zero,
+     * so a sort by every column orders C0 first and breaks its ties by the last column. With a comparator, C1 is a
+     * String column of equal values for the comparator to order.
+     */
+    private static QueryTable sortColumnLimitTable(final int numColumns, final boolean withComparator) {
+        final ColumnHolder<?>[] holders = new ColumnHolder[numColumns];
+        for (int ci = 0; ci < numColumns; ++ci) {
+            if (ci == 0) {
+                holders[ci] = intCol("C" + ci, 1, 0, 1, 0, 1);
+            } else if (ci == numColumns - 1) {
+                holders[ci] = intCol("C" + ci, 4, 3, 2, 1, 0);
+            } else if (ci == 1 && withComparator) {
+                holders[ci] = stringCol("C" + ci, "a", "a", "a", "a", "a");
+            } else {
+                holders[ci] = intCol("C" + ci, 0, 0, 0, 0, 0);
+            }
+        }
+        return (QueryTable) TableTools.newTable(holders);
+    }
+
+    private static SortSpec[] sortColumnLimitSpecs(final int numColumns, final boolean withComparator) {
+        final SortSpec[] specs = new SortSpec[numColumns];
+        for (int ci = 0; ci < numColumns; ++ci) {
+            specs[ci] = SortColumn.asc(ColumnName.of("C" + ci));
+        }
+        if (withComparator) {
+            specs[1] = ComparatorSortColumn.asc("C1", Comparator.naturalOrder());
+        }
+        return specs;
     }
 
     @Test

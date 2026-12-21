@@ -20,7 +20,6 @@ import java.util.Iterator;
 import java.util.PrimitiveIterator;
 import java.util.function.Function;
 
-import static io.deephaven.extensions.barrage.chunk.BaseChunkWriter.getNumLongsForBitPackOfSize;
 
 public class BooleanChunkReader extends BaseChunkReader<WritableByteChunk<Values>> {
     private static final String DEBUG_NAME = "BooleanChunkReader";
@@ -50,7 +49,8 @@ public class BooleanChunkReader extends BaseChunkReader<WritableByteChunk<Values
                 final WritableObjectChunk<T, Values> chunk = castOrCreateChunk(
                         outChunk,
                         outOffset,
-                        Math.max(totalRows, inner.size()),
+                        inner.size(),
+                        totalRows,
                         WritableObjectChunk::makeWritableChunk,
                         WritableChunk::asWritableObjectChunk);
 
@@ -81,10 +81,16 @@ public class BooleanChunkReader extends BaseChunkReader<WritableByteChunk<Values
         final long validityBuffer = bufferInfoIter.nextLong();
         final long payloadBuffer = bufferInfoIter.nextLong();
 
+        // the payload must hold every declared element before the element count sizes any allocation; the decode
+        // reads exactly these bytes, so a payload that is not padded to a whole word is read correctly too
+        final long payloadRead = (nodeInfo.numElements + 7L) / 8L;
+        WireValidation.checkBufferLength(DEBUG_NAME, "payload", payloadBuffer, payloadRead);
+
         final WritableByteChunk<Values> chunk = castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, nodeInfo.numElements),
+                nodeInfo.numElements,
+                totalRows,
                 WritableByteChunk::makeWritableChunk,
                 WritableChunk::asWritableByteChunk);
 
@@ -96,16 +102,9 @@ public class BooleanChunkReader extends BaseChunkReader<WritableByteChunk<Values
         try (final WritableLongChunk<Values> isValid = WritableLongChunk.makeWritableChunk(numValidityLongs)) {
             readValidityBuffer(is, numValidityLongs, validityBuffer, isValid, DEBUG_NAME);
 
-            final int numPayloadBytesNeeded = (int) ((nodeInfo.numElements + 7L) / 8L);
-            if (payloadBuffer < numPayloadBytesNeeded) {
-                throw new IllegalStateException("payload buffer is too short for expected number of elements");
-            }
-
             // cannot use deephaven nulls as booleans are not nullable
             useValidityBuffer(conversion, is, nodeInfo, chunk, outOffset, isValid);
 
-            // flight requires that the payload buffer be padded to multiples of 8 bytes
-            final long payloadRead = getNumLongsForBitPackOfSize(nodeInfo.numElements) * 8L;
             final long overhangPayload = payloadBuffer - payloadRead;
             if (overhangPayload > 0) {
                 is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, overhangPayload));
@@ -113,6 +112,22 @@ public class BooleanChunkReader extends BaseChunkReader<WritableByteChunk<Values
         }
 
         return chunk;
+    }
+
+    /**
+     * Reads the payload bits of up to 64 elements: a whole word when all 64 are present, and otherwise only the bytes
+     * that hold {@code numBits} bits, so that the decode never reads past the bytes the payload must hold.
+     */
+    private static long readPayloadWord(final DataInput is, final int numBits) throws IOException {
+        if (numBits == 64) {
+            return is.readLong();
+        }
+        final int numBytes = (numBits + 7) / 8;
+        long word = 0;
+        for (int bi = 0; bi < numBytes; ++bi) {
+            word |= (long) is.readUnsignedByte() << (8 * bi);
+        }
+        return word;
     }
 
     private static void useValidityBuffer(
@@ -131,7 +146,7 @@ public class BooleanChunkReader extends BaseChunkReader<WritableByteChunk<Values
         for (int vi = 0; vi < numValidityWords; ++vi) {
             int bitsLeftInThisWord = Math.min(64, numElements - vi * 64);
             long validityWord = isValid.get(vi);
-            long payloadWord = is.readLong();
+            long payloadWord = readPayloadWord(is, bitsLeftInThisWord);
             do {
                 if ((validityWord & 1) == 1) {
                     if (pendingSkips > 0) {

@@ -437,7 +437,9 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
                 CopyAttributeOperation.Flatten, // add flatten for now because web flattens all views
                 CopyAttributeOperation.Preview));
 
+        // kept only by operations whose result has the same columns as the table that carries the schema
         tempMap.put(BARRAGE_SCHEMA_ATTRIBUTE, EnumSet.of(
+                CopyAttributeOperation.Coalesce,
                 CopyAttributeOperation.Filter,
                 CopyAttributeOperation.FirstBy,
                 CopyAttributeOperation.Flatten,
@@ -547,8 +549,11 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
     @Override
     public Table assertBlink() {
         if (!isRefreshing()) {
+            if (isEmpty()) {
+                return this;
+            }
             throw new IllegalArgumentException(
-                    "assertBlink requires a refreshing table; a static table never removes its rows");
+                    "assertBlink requires a refreshing or empty table; a static table never removes its rows");
         }
         return withAttributes(Map.of(BLINK_TABLE_ATTRIBUTE, true));
     }
@@ -1373,7 +1378,13 @@ public abstract class BaseTable<IMPL_TYPE extends BaseTable<IMPL_TYPE>> extends 
             }
 
             if (currentSortableSet.contains(realColumn.getSourceName())) {
+                // expressions apply in order, so later expressions that read this column read sortable data
                 newSortableSet.add(sc.getName());
+                currentSortableSet.add(sc.getName());
+            } else {
+                // the column now holds the data of a column that is not sortable
+                newSortableSet.remove(sc.getName());
+                currentSortableSet.remove(sc.getName());
             }
         }
 

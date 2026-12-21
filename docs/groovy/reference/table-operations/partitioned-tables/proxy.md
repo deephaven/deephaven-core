@@ -56,4 +56,6 @@ resultFromProxy = proxyReversed.target.merge()
 
 ## Related documentation
 
+- [`snapshot`](../snapshot/snapshot.md)
+- [`snapshotWhen`](../snapshot/snapshot-when.md)
 - [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/engine/table/PartitionedTable.html#proxy(boolean,boolean))

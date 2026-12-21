@@ -124,6 +124,13 @@ line by line. Answer, in writing:
   miss by checking sentences one at a time.
 - **Audience fit:** Concepts used before they're introduced; terms the reader won't know;
   internal jargon; explanations that talk down.
+  When the PR edits a Python docstring or Javadoc, apply this check to it as to a page: a source
+  docstring is user documentation. Describe observable behavior in plain terms. Cut engine terms
+  the reader of that language doesn't use ("initial reference", "reference count", "goes through
+  `Table.view`", names of internal attributes), trivia limits no real call will reach, but keep an enforced bound
+  and its error condition in plain terms (a refresh interval over about 24.8 days fails
+  immediately, so say so rather than quoting 2,147,483,647 ms), and comparisons to the other language's API (a Python docstring doesn't
+  compare itself to a Java parameter).
 - **Progression:** Does the page open with motivation, build one idea on the last, and close with
   a summary or next step? Would a reader know from the headings alone why to read each section?
 - **Scope:** Tangents, implementation notes, or configuration detail that belong on a reference

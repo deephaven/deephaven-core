@@ -91,7 +91,7 @@ Whether to generate Parquet `_metadata` and `_common_metadata` files. These file
 
 Sequence of sequences containing the column names for indexes to persist. The write operation stores the index info for the provided columns as separate index files in a `.dh_metadata/indexes` subdirectory of the Parquet file's directory. For example, if the input is `[["Col1"], ["Col1", "Col2"]]`, the write operation stores the index info for `["Col1"]` and for `["Col1", "Col2"]`.
 
-By default, the write operation persists the [Data Indexes](../../../how-to-guides/data-indexes.md) present on the source table. If `index_columns` lists one or more indexes, the write operation persists only those indexes, and Deephaven computes any that the source table lacks.
+By default, the write operation persists the [Data Indexes](../../../how-to-guides/data-indexes.md) present on the source table. If `index_columns` lists one or more indexes, the write operation persists only those indexes, and Deephaven computes any that the source table lacks. An empty sequence writes no indexes.
 
 </Param>
 <Param name="row_group_info" type="RowGroupInfo | None" optional>
