@@ -4,10 +4,10 @@ title: How scripted UIs and applications work
 
 With Deephaven, you can build a live dashboard the same way you build a query: by writing a Python script. There is no separate front-end project, no JavaScript, and no API for you to design between your data and your screen. Tables and plots in the dashboard update as their data changes, and controls such as pickers and sliders change what the dashboard shows.
 
-This guide explains the ideas that make that work. It covers how [`deephaven.ui`](../how-to-guides/deephaven-ui.md) describes a user interface, where your component code runs, how a component stays current with live data, how [Application Mode](../how-to-guides/application-mode.md) turns a script you ran into an application that is ready whenever the server is, and when to choose `deephaven.ui` over the JS API. For step-by-step instructions, see the [`deephaven.ui` guide](../how-to-guides/deephaven-ui.md) and the [`deephaven.ui` chapter of the Crash Course](../getting-started/crash-course/deephaven-ui.md).
+This guide explains the ideas that make that work. It covers how [`deephaven.ui`](/core/ui/docs/) describes a user interface, where your component code runs, how a component stays current with live data, how [Application Mode](../how-to-guides/application-mode.md) turns a script you ran into an application that is ready whenever the server is, and when to choose `deephaven.ui` over the JS API. For step-by-step instructions, see the [`deephaven.ui` guide](../how-to-guides/deephaven-ui.md) and the [`deephaven.ui` chapter of the Crash Course](../getting-started/crash-course/deephaven-ui.md).
 
 > [!NOTE]
-> [`deephaven.ui`](/core/ui/docs/), the library that builds these dashboards, is a [plugin](../how-to-guides/install-use-plugins.md). The `ghcr.io/deephaven/server` Docker image includes it. For other installations, see [Install and use plugins](../how-to-guides/install-use-plugins.md).
+> [`deephaven.ui`](/core/ui/docs/), the library that builds these dashboards, is a plugin. The `ghcr.io/deephaven/server` Docker image includes it. For other installations, see [Install and use plugins](../how-to-guides/install-use-plugins.md).
 
 ## A UI is a recipe, too
 
