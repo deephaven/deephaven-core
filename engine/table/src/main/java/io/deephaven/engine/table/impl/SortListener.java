@@ -33,15 +33,76 @@ public class SortListener extends BaseTable.ListenerImpl {
     // Do I get my own logger?
     private static final Logger log = LoggerFactory.getLogger(SortListener.class);
 
-    // We like this key because it's in the middle of the (positive 32 bit signed integer) space.
+    // Refreshing sorts center their initial layout on this key, leaving room to grow in both directions. The default
+    // initial layout puts 896 rows in every 16384 keys, so 2^31 rows span about 2^35.2 keys and fit centered here.
     public static final long REBALANCE_MIDPOINT =
-            Configuration.getInstance().getLongWithDefault("QueryTable.intradaySort.rebalance.midpoint", 1L << 30);
+            Configuration.getInstance().getLongWithDefault("QueryTable.intradaySort.rebalance.midpoint", 1L << 35);
     public static final int REBALANCE_RANGE_SIZE =
             Configuration.getInstance().getIntegerWithDefault("QueryTable.intradaySort.rebalance.rangeSize", 64);
     public static final int REBALANCE_GAP_SIZE =
             Configuration.getInstance().getIntegerWithDefault("QueryTable.intradaySort.rebalance.gapSize", 64);
+    /**
+     * When true, spread mode inserts gaps within the window that started it, and past the window skips each gap while
+     * the free keys ahead can hold its backlog and the rows still to add near it, checking again at each later gap.
+     * When false, spread mode inserts gaps until its pass ends.
+     * <p>
+     * Setting this to false does not by itself bring back the behavior from before bounded spread mode existed. To get
+     * the old behavior back, change three settings together:
+     * <ul>
+     * <li>this one to false</li>
+     * <li>{@link #REBALANCE_SPREAD_WINDOW} to 0</li>
+     * <li>{@link SortOperation#INITIAL_LAYOUT_RUN_SIZE} to 0</li>
+     * </ul>
+     * With only this one set to false, spread mode keeps its 128-key window, and so starts far more often than it did
+     * with the old square root window.
+     * <p>
+     * Not final only so that tests and benchmarks can change it. Production code must not assign it.
+     */
+    static boolean REBALANCE_BOUNDED_SPREAD = Configuration.getInstance()
+            .getBooleanWithDefault("QueryTable.intradaySort.rebalance.boundedSpread", true);
+    /**
+     * The keys of the window that starts spread mode when positive; otherwise the square root of the result's size,
+     * which was the only behavior before bounded spread mode existed.
+     * <p>
+     * Not final only so that tests and benchmarks can change it. Production code must not assign it.
+     */
+    static int REBALANCE_SPREAD_WINDOW = Configuration.getInstance()
+            .getIntegerWithDefault("QueryTable.intradaySort.rebalance.spreadWindow", 128);
+    /**
+     * Past the window that started spread mode, a gap is skipped while the backlog fits in the free keys of this many
+     * windows.
+     * <p>
+     * Not final only so that tests and benchmarks can change it. Production code must not assign it.
+     */
+    static int REBALANCE_SPREAD_LOOKAHEAD_WINDOWS = Configuration.getInstance()
+            .getIntegerWithDefault("QueryTable.intradaySort.rebalance.spreadLookaheadWindows", 1);
+    /**
+     * When true, after placing a key the placement loop gallops over the following keys against the result row after
+     * the placement, giving every key that sorts before that row the same placement without searching the row set.
+     * Either setting places every key at the same row; only the number of comparisons differs.
+     * <p>
+     * Not final only so that tests and benchmarks can change it. Production code must not assign it.
+     */
+    static boolean PLACE_RUNS_BEFORE_NEXT_ROW = Configuration.getInstance()
+            .getBooleanWithDefault("QueryTable.intradaySort.placeRunsBeforeNextRow", true);
+    /**
+     * When true, every refreshing sort logs a summary of its recent work at info level after each pass of the
+     * interleave that adds rows: the rows written (added rows plus existing rows moved) and the rows added, summed over
+     * its last 100 such passes, and their ratio. A ratio near 1 means added rows mostly landed on free keys; each unit
+     * above 1 is one existing row moved per added row. A diagnostic, off by default.
+     */
     public static final boolean REBALANCE_EFFORT_TRACKER_ENABLED = Configuration.getInstance()
             .getBooleanWithDefault("QueryTable.intradaySort.rebalance.effortTracker.enabled", false);
+
+    /**
+     * Bounded spread mode looks this many keys ahead for each row it still has to place. The rows to place are the
+     * backlog (rows it has displaced so far) plus the rows still to be added nearby.
+     * <p>
+     * Example with 4: 100 rows to place means looking at the next 400 keys. The 100 rows fit if at most 300 of those
+     * keys already hold a row, that is, if the stretch ahead is no more than three quarters full. While they fit, no
+     * gap is needed; see {@link #gapIsDue}.
+     */
+    private static final int SPREAD_LOOKAHEAD_MULTIPLE = 4;
 
     private final Table parent;
     private final QueryTable result;
@@ -267,9 +328,16 @@ public class SortListener extends BaseTable.ListenerImpl {
                     : ArrayTypeUtils.EMPTY_LONG_ARRAY;
 
             try (final RowSet.SearchIterator ait = resultRowSet.searchIterator()) {
+                long after = -1;
+                // The keys [ii, sameAfterEnd) all follow after: none sorts at or above the row after it.
+                int sameAfterEnd = 0;
                 for (int ii = 0; ii < addedInputKeys.length; ++ii) {
-                    targetComparator.setTarget(addedInputKeys[ii]);
-                    final long after = ait.binarySearchValue(targetComparator, SortingOrder.Ascending.direction);
+                    if (ii >= sameAfterEnd) {
+                        targetComparator.setTarget(addedInputKeys[ii]);
+                        after = ait.binarySearchValue(targetComparator, SortingOrder.Ascending.direction);
+                        sameAfterEnd = PLACE_RUNS_BEFORE_NEXT_ROW ? endBeforeNextRow(ait, after, addedInputKeys, ii + 1)
+                                : ii + 1;
+                    }
                     final long outputKey = after == -1 ? indexKeyForLeftmostInsert : after;
                     final long curr =
                             modifiedNeedsSorting ? currentOutputKeys.get(ii) : REVERSE_LOOKUP_NO_ENTRY_VALUE;
@@ -435,7 +503,8 @@ public class SortListener extends BaseTable.ListenerImpl {
         // resultRowSet.size() >= Integer.MAX_VALUE^2, which we won't reach because we'll run out of memory long
         // before.
         final int minimumRunLength = REBALANCE_RANGE_SIZE + REBALANCE_GAP_SIZE;
-        final int maximumRunLength = Math.max(minimumRunLength, (int) Math.sqrt(resultRowSet.size()));
+        final int maximumRunLength = REBALANCE_SPREAD_WINDOW > 0 ? Math.max(minimumRunLength, REBALANCE_SPREAD_WINDOW)
+                : Math.max(minimumRunLength, (int) Math.sqrt(resultRowSet.size()));
 
         try (final RowSet.SearchIterator gapEvictionIter =
                 (qs.direction == -1) ? resultRowSet.reverseIterator() : resultRowSet.searchIterator();
@@ -507,7 +576,9 @@ public class SortListener extends BaseTable.ListenerImpl {
                     while (qs.hasMoreToAdd()
                             && qs.isBefore(desiredOutputKey, backlogIter.currentValue() + qs.direction)) {
                         if (spreadMode && --writesUntilGap == 0) {
-                            destKey = insertAGap(destKey, qs, modRemoved, mappingChanges, gapEvictionIter);
+                            if (gapIsDue(qs, destKey, maxRunKey, backlogIter.currentValue(), maximumRunLength)) {
+                                destKey = insertAGap(destKey, qs, modRemoved, mappingChanges, gapEvictionIter);
+                            }
                             writesUntilGap = REBALANCE_RANGE_SIZE;
                         }
 
@@ -532,7 +603,9 @@ public class SortListener extends BaseTable.ListenerImpl {
                     while (((!writesPending || qs.isBefore(backlogKey, desiredOutputKey))
                             && qs.isBefore(backlogKey, destKey))) {
                         if (spreadMode && --writesUntilGap == 0) {
-                            destKey = insertAGap(destKey, qs, modRemoved, mappingChanges, gapEvictionIter);
+                            if (gapIsDue(qs, destKey, maxRunKey, backlogIter.currentValue(), maximumRunLength)) {
+                                destKey = insertAGap(destKey, qs, modRemoved, mappingChanges, gapEvictionIter);
+                            }
                             writesUntilGap = REBALANCE_RANGE_SIZE;
                         }
 
@@ -580,6 +653,95 @@ public class SortListener extends BaseTable.ListenerImpl {
         resultRowSet.insert(modAdded.build());
     }
 
+    /**
+     * Whether spread mode leaves a gap at destKey, now that a gap is due. Unbounded spread mode always does. Bounded
+     * spread mode always does inside the window that started it, which ends at maxRunKey. Past that window it does only
+     * while the backlog and the adds near it do not fit in the free keys ahead.
+     *
+     * @param qs the queue state
+     * @param destKey where the next row would be written
+     * @param maxRunKey the end of the window that started spread mode
+     * @param backlogKey the first row of the backlog, or the next result row when the backlog is empty
+     * @param maximumRunLength the keys of the window that starts spread mode
+     * @return whether to leave a gap at destKey
+     */
+    private boolean gapIsDue(final QueueState qs, final long destKey, final long maxRunKey, final long backlogKey,
+            final int maximumRunLength) {
+        return !REBALANCE_BOUNDED_SPREAD || qs.isBefore(destKey, maxRunKey) || !backlogFitsAhead(qs, destKey,
+                backlogKey, (long) REBALANCE_SPREAD_LOOKAHEAD_WINDOWS * maximumRunLength);
+    }
+
+    /**
+     * Whether the backlog and the adds fit in the free keys of the lookahead window.
+     * <ul>
+     * <li>The backlog is the rows that spread mode's writes have displaced so far. They lie from backlogKey up to
+     * destKey.</li>
+     * <li>The near adds are the rows still to add whose output keys are within minimumLookahead keys of destKey.</li>
+     * <li>The lookahead is the window's length: the larger of minimumLookahead and {@link #SPREAD_LOOKAHEAD_MULTIPLE}
+     * times the sum of the backlog and the near adds. The window starts at destKey.</li>
+     * <li>The adds are the rows still to add whose output keys are inside the window.</li>
+     * <li>The rows ahead are the rows of resultRowSet inside the window. The window's other keys are free.</li>
+     * </ul>
+     * The checks at later gaps count adds beyond the window.
+     */
+    private boolean backlogFitsAhead(final QueueState qs, final long destKey, final long backlogKey,
+            final long minimumLookahead) {
+        final long backlog = qs.isBefore(backlogKey, destKey)
+                ? (qs.direction == 1 ? rowsInKeyRange(backlogKey, destKey - 1)
+                        : rowsInKeyRange(destKey + 1, backlogKey))
+                : 0;
+        final long nearAdds = addsBefore(qs, destKey + minimumLookahead * qs.direction);
+        final long lookahead = Math.max(minimumLookahead, SPREAD_LOOKAHEAD_MULTIPLE * (backlog + nearAdds));
+        final long lookaheadEnd = destKey + lookahead * qs.direction;
+        final long adds = lookahead == minimumLookahead ? nearAdds : addsBefore(qs, lookaheadEnd);
+        final long rowsAhead = qs.direction == 1 ? rowsInKeyRange(destKey, lookaheadEnd - 1)
+                : rowsInKeyRange(lookaheadEnd + 1, destKey);
+        return backlog + adds <= lookahead - rowsAhead;
+    }
+
+    /** The number of rows still to add whose output keys are before endKey, in the queue's direction. */
+    private static long addsBefore(final QueueState qs, final long endKey) {
+        if (!qs.hasMoreToAdd()) {
+            return 0;
+        }
+        final long endIdx;
+        if (qs.direction == -1) {
+            endIdx = qs.twiddleIfNegative(Arrays.binarySearch(qs.addedOutputKeys, 0, qs.addedCurrent, endKey));
+        } else {
+            endIdx = qs.twiddleIfNegative(
+                    Arrays.binarySearch(qs.addedOutputKeys, qs.addedCurrent, qs.addedEnd, endKey));
+        }
+        return Math.max(0, qs.direction * (endIdx - qs.addedCurrent));
+    }
+
+    /** The number of rows of resultRowSet whose keys are in [firstKey, lastKey]. */
+    private long rowsInKeyRange(final long firstKey, final long lastKey) {
+        if (firstKey > lastKey) {
+            return 0;
+        }
+        final long first = resultRowSet.find(firstKey);
+        final long last = resultRowSet.find(lastKey);
+        final long firstPosition = first < 0 ? -first - 1 : first;
+        final long endPosition = last < 0 ? -last - 1 : last + 1;
+        return endPosition - firstPosition;
+    }
+
+    /**
+     * Leave a gap of REBALANCE_GAP_SIZE keys starting at destinationSlot, extending in the queue's direction, and
+     * return the key after the gap, where writing resumes.
+     * <p>
+     * The gap's keys go into modRemoved, which the pass removes from resultRowSet when it ends. A row whose key is in
+     * the gap has its slot cleared in mappingChanges. Once destKey moves past the gap, that row is behind destKey, so
+     * it joins the backlog and is written beyond the gap.
+     *
+     * @param destinationSlot the first key of the gap
+     * @param qs the queue state; its direction sets which way the gap extends
+     * @param modRemoved the keys the pass removes from resultRowSet
+     * @param mappingChanges the pending mapping writes
+     * @param gapEvictionIter an iterator over resultRowSet in the queue's direction, which advances monotonically
+     *        across calls in a pass; null when no rows lie ahead of destinationSlot
+     * @return the key after the gap
+     */
     private long insertAGap(final long destinationSlot, final QueueState qs,
             final DirectionalResettableBuilderSequential modRemoved,
             final SortMappingAggregator mappingChanges,
@@ -602,6 +764,61 @@ public class SortListener extends BaseTable.ListenerImpl {
         }
 
         return gapEnd;
+    }
+
+    /**
+     * Find the end of the run of keys, starting at {@code from}, that sort before the result row following
+     * {@code after}, leaving {@code ait} on that row. The key at {@code from - 1} was placed at {@code after}, so it
+     * sorts before that row.
+     *
+     * @param ait the search iterator, positioned on {@code after} unless after is -1
+     * @param after the result row the key at {@code from - 1} follows, or -1 when it precedes every row
+     * @param keys the keys to place, in sorted order
+     * @param from the first key to test
+     * @return one past the last key that sorts before the result row following after
+     */
+    private int endBeforeNextRow(final RowSet.SearchIterator ait, final long after, final long[] keys,
+            final int from) {
+        final long nextRow;
+        if (after == -1) {
+            if (resultRowSet.isEmpty()) {
+                return keys.length;
+            }
+            nextRow = resultRowSet.firstRowKey();
+        } else {
+            if (!ait.hasNext()) {
+                return keys.length;
+            }
+            nextRow = ait.nextLong();
+        }
+        // keys[low] sorts before nextRow; keys[high] does not, or high is keys.length.
+        int low = from - 1;
+        int high = keys.length;
+        int step = 1;
+        while (step < high - low) {
+            final int probe = low + step;
+            if (sortsBefore(keys[probe], nextRow)) {
+                low = probe;
+                step <<= 1;
+            } else {
+                high = probe;
+                break;
+            }
+        }
+        while (high - low > 1) {
+            final int mid = (low + high) >>> 1;
+            if (sortsBefore(keys[mid], nextRow)) {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        return low + 1;
+    }
+
+    private boolean sortsBefore(final long inputKey, final long resultRow) {
+        targetComparator.setTarget(inputKey);
+        return targetComparator.compareTargetTo(resultRow, SortingOrder.Ascending.direction) < 0;
     }
 
     /**
