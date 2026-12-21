@@ -85,6 +85,12 @@ public class SortListener extends BaseTable.ListenerImpl {
      */
     static boolean PLACE_RUNS_BEFORE_NEXT_ROW = Configuration.getInstance()
             .getBooleanWithDefault("QueryTable.intradaySort.placeRunsBeforeNextRow", true);
+    /**
+     * When true, every refreshing sort logs a summary of its recent work at info level after each pass of the
+     * interleave that adds rows: the rows written (added rows plus existing rows moved) and the rows added, summed over
+     * its last 100 such passes, and their ratio. A ratio near 1 means added rows mostly landed on free keys; each unit
+     * above 1 is one existing row moved per added row. A diagnostic, off by default.
+     */
     public static final boolean REBALANCE_EFFORT_TRACKER_ENABLED = Configuration.getInstance()
             .getBooleanWithDefault("QueryTable.intradaySort.rebalance.effortTracker.enabled", false);
 
