@@ -311,7 +311,8 @@ def to_table(
     the reserved word "in" is still rejected.
 
     In a pandas nullable column, each value where isna() is True becomes a Deephaven null. In a Float32 or Float64
-    column, that includes None and np.nan. A NaN that pandas doesn't mark missing stays NaN.
+    column, that includes None and np.nan, unless pandas' future.distinguish_nan_and_na option is on. A NaN that
+    pandas doesn't mark missing stays NaN.
 
     Args:
         df (DataFrame): the pandas DataFrame instance
