@@ -62,7 +62,7 @@ Once a table is set up for indexing, a missing key column raises a `DHError` ins
 
 - `data_index` is called on it with `create_if_absent=True` and at least one key column, even if the call fails because a column is missing.
 - It is [written to Parquet with index columns](../../how-to-guides/data-indexes.md#persist-data-indexes-with-parquet).
-- It is a [partitioned Parquet table](../../how-to-guides/data-import-export/parquet-import.md#read-partitioned-parquet-directories), which has an index on each partitioning column.
+- It is a [Parquet table](../../how-to-guides/data-import-export/parquet-import.md#read-partitioned-parquet-directories) with at least one partitioning column, such as one read from a key-value partitioned directory. Deephaven creates an index on each partitioning column. A flat partitioned directory has no partitioning columns, so it is set up for indexing only if its files have saved indexes, as described in the next item.
 - It is a [static](../../conceptual/table-types.md) Parquet table whose files have [saved indexes](../../how-to-guides/data-indexes.md#persist-data-indexes-with-parquet).
 
 `data_index` raises a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError) if the index cannot be retrieved or created. For example, it raises one when `create_if_absent` is `True` and `key_cols` is empty, or when a key column does not exist, except in the `create_if_absent=False` case listed above.
