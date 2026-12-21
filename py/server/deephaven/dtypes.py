@@ -368,8 +368,7 @@ def array(
         if isinstance(seq, np.ndarray):
             if dtype == bool_:
                 if seq.dtype == np.object_:
-                    # astype(np.int8) fails on a None in an object array, so map None to NULL_BYTE first. Keep the
-                    # byte path: jpy would turn a NULL_BYTE in the array into True.
+                    # astype(np.int8) fails on None, so map None to NULL_BYTE.
                     seq = np.array(
                         [NULL_BYTE if v is None else v for v in seq], dtype=np.int8
                     )

@@ -54,8 +54,8 @@ class CustomClass:
 def _nan_as_null_where_missing(source: Table, df: pd.DataFrame) -> Table:
     """Returns the table that to_table(df) should produce for a df made from source by to_pandas.
 
-    to_table turns every missing value in a nullable float column into a Deephaven null. Depending on the pandas version
-    and the dtype backend, to_pandas can turn a Deephaven NaN into a missing value, so such a NaN comes back as null.
+    to_table turns every missing value in a nullable float column into a Deephaven null. Depending on the pandas
+    version and dtype backend, to_pandas can mark a Deephaven NaN missing, so it comes back as null.
     """
     formulas = []
     for name, null, j_type in [
@@ -549,8 +549,8 @@ class PandasTestCase(BaseTestCase):
 
     def test_to_table_nullable_float_follows_isna(self) -> None:
         # pandas 3 treats NaN as NA in nullable float dtypes unless future.distinguish_nan_and_na is on. pandas plans
-        # to make that option the default and may later drop it. pandas 2 has no such option. So run under every
-        # setting that exists, and derive the expected values from pandas' own isna, never from a fixed list.
+        # to make it the default and may drop the option. pandas 2 lacks it. So run under each setting that exists,
+        # and take the expected values from isna, never from a fixed list.
         settings: list[bool | None] = [None]
         try:
             pd.get_option("future.distinguish_nan_and_na")

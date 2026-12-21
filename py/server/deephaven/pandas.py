@@ -265,15 +265,14 @@ def _map_na(array: np.ndarray | ExtensionArray) -> np.ndarray:
     dh_null = _PANDAS_EXTYPE_DH_NULL_MAP.get(
         type(pd_dtype)
     ) or _PANDAS_EXTYPE_DH_NULL_MAP.get(pd_dtype)
-    # Every masked slot becomes a Deephaven null, and an unmasked NaN stays NaN. A masked slot is "missing" to pandas,
-    # and aggregations skip it, just as they skip a Deephaven null.
+    # Every masked slot becomes a Deephaven null, and an unmasked NaN stays NaN. pandas treats a masked slot as
+    # missing, and aggregations skip it, as they skip a Deephaven null.
     #
-    # Don't read the data under the mask to tell None from NaN. Both leave NaN there, and on pandas 3 NaN and NA are
-    # the same in these dtypes unless pd.options.future.distinguish_nan_and_na is on.
+    # Don't read the data under the mask to tell None from NaN. Both leave NaN there, and pandas 3 treats NaN as NA
+    # in these dtypes unless future.distinguish_nan_and_na is on.
     #
-    # The cost: a Deephaven NaN that goes through to_pandas() with dtype_backend=None, or "numpy_nullable" on pandas
-    # 3, comes back as null when that option is off, which is the default. dtype_backend="pyarrow" keeps NaN and null
-    # apart.
+    # The cost: with that option off, the default, a Deephaven NaN that goes through to_pandas() with
+    # dtype_backend=None, or "numpy_nullable" on pandas 3, comes back as null. "pyarrow" keeps NaN and null apart.
     if isinstance(pd_dtype, (pd.Float32Dtype, pd.Float64Dtype)) and isinstance(
         getattr(array, "_data"), np.ndarray
     ):
@@ -311,8 +310,8 @@ def to_table(
     the reserved word "in" is still rejected.
 
     In a pandas nullable column, each value where isna() is True becomes a Deephaven null. In a Float32 or Float64
-    column, that includes None and np.nan, unless pandas' future.distinguish_nan_and_na option is on. A NaN that
-    pandas doesn't mark missing stays NaN.
+    column, that includes None, and np.nan unless pandas' future.distinguish_nan_and_na option is on. Any other NaN
+    stays NaN.
 
     Args:
         df (DataFrame): the pandas DataFrame instance
