@@ -392,6 +392,9 @@ public class PyCallableWrapperJpyImpl implements PyCallableWrapper {
         // passes it as the whole varargs array and its elements would become separate Python arguments. The compiler
         // builds a plain Object[] for every other call, so a narrower array class means one array argument. A null
         // array in that position arrives as a null args, which means one None argument.
+        // A single argument typed exactly Object[] still gets spread, because its class matches. Fixing that needs the
+        // parser to cast the argument to Object, but then the vectorizer no longer sees a bare column name and stops
+        // vectorizing array columns.
         if (args == null || args.getClass() != Object[].class) {
             args = new Object[] {args};
         }
