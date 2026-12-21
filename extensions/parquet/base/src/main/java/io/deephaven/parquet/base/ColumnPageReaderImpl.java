@@ -3,6 +3,7 @@
 //
 package io.deephaven.parquet.base;
 
+import com.google.common.io.ByteStreams;
 import io.deephaven.UncheckedDeephavenException;
 import io.deephaven.base.MathUtil;
 import io.deephaven.base.Pair;
@@ -223,7 +224,7 @@ final class ColumnPageReaderImpl implements ColumnPageReader {
         final InputStream decompressed = header.isIs_compressed()
                 ? compressorAdapter.decompress(in, compressedSize, uncompressedSize,
                         getDecompressorHolder(channelContext))
-                : in;
+                : ByteStreams.limit(in, compressedSize);
         return new DataPageV2Partial(repetitionLevels, definitionLevels, decompressed, uncompressedSize);
     }
 
