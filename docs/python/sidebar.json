@@ -1436,6 +1436,10 @@
                 "label": "Arrow",
                 "items": [
                   {
+                    "label": "build_schema",
+                    "path": "reference/arrow/build-schema.md"
+                  },
+                  {
                     "label": "read_feather",
                     "path": "reference/arrow/read-feather.md"
                   },

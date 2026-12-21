@@ -7,6 +7,7 @@ import com.google.flatbuffers.FlatBufferBuilder;
 import com.google.protobuf.ByteString;
 import io.deephaven.UncheckedDeephavenException;
 import io.deephaven.base.FileUtils;
+import io.deephaven.base.verify.AssertionFailure;
 import io.deephaven.chunk.Chunk;
 import io.deephaven.chunk.attributes.Values;
 import io.deephaven.engine.context.ExecutionContext;
@@ -18,12 +19,16 @@ import io.deephaven.engine.table.ColumnDefinition;
 import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableDefinition;
+import io.deephaven.engine.table.hierarchical.TreeTable;
 import io.deephaven.engine.rowset.WritableRowSet;
 import io.deephaven.engine.table.impl.DeferredViewTable;
+import io.deephaven.engine.table.impl.NoSuchColumnException;
 import io.deephaven.engine.table.impl.QueryTable;
 import io.deephaven.engine.table.impl.UncoalescedTable;
 import io.deephaven.engine.table.impl.UncoalescedTableImpl;
 import io.deephaven.engine.table.impl.sources.ObjectArraySource;
+import io.deephaven.engine.table.impl.util.BarrageMessage;
+import io.deephaven.engine.table.impl.util.ColumnHolder;
 import io.deephaven.engine.table.impl.sources.NullValueColumnSource;
 import io.deephaven.engine.table.impl.sources.regioned.SymbolTableSource;
 import io.deephaven.engine.testutil.ControlledUpdateGraph;
@@ -34,6 +39,10 @@ import io.deephaven.extensions.barrage.BarrageMessageWriter;
 import io.deephaven.extensions.barrage.BarrageMessageWriterImpl;
 import io.deephaven.extensions.barrage.BarragePerformanceLog;
 import io.deephaven.extensions.barrage.BarrageSubscriptionOptions;
+import io.deephaven.extensions.barrage.chunk.DefaultChunkReaderFactory;
+import io.deephaven.extensions.barrage.chunk.DefaultChunkWriterFactory;
+import io.deephaven.extensions.barrage.chunk.VarBinaryChunkReader;
+import io.deephaven.extensions.barrage.chunk.VarBinaryChunkWriter;
 import io.deephaven.extensions.barrage.ColumnEncoding;
 import io.deephaven.parquet.table.ParquetInstructions;
 import io.deephaven.parquet.table.ParquetTools;
@@ -44,7 +53,9 @@ import io.deephaven.proto.flight.util.SchemaHelper;
 import io.deephaven.vector.IntVector;
 import io.deephaven.vector.IntVectorDirect;
 import io.grpc.stub.StreamObserver;
+import io.deephaven.util.QueryConstants;
 import org.apache.arrow.flatbuf.MessageHeader;
+import org.apache.arrow.flatbuf.RecordBatch;
 import org.apache.arrow.vector.types.Types;
 import org.apache.arrow.vector.types.pojo.ArrowType;
 import org.apache.arrow.vector.types.pojo.DictionaryEncoding;
@@ -59,6 +70,7 @@ import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -397,6 +409,17 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
 
     /** Writes a snapshot of {@code table} with {@code schema} and counts the DictionaryBatch messages it sent. */
     private static int countSnapshotDictionaryBatches(final QueryTable table, final Schema schema) {
+        int numDictionaryBatches = 0;
+        for (final byte[] message : snapshotMessages(table, schema)) {
+            if (messageHeader(message).headerType() == org.apache.arrow.flatbuf.MessageHeader.DictionaryBatch) {
+                ++numDictionaryBatches;
+            }
+        }
+        return numDictionaryBatches;
+    }
+
+    /** Returns the IPC messages a snapshot of {@code table} written with {@code schema} sends. */
+    private static List<byte[]> snapshotMessages(final QueryTable table, final Schema schema) {
         final List<byte[]> messages = new ArrayList<>();
         BarrageUtil.createAndSendSnapshot(new BarrageMessageWriterImpl.ArrowFactory(), table, null, null, false,
                 BarrageUtil.DEFAULT_SNAPSHOT_OPTIONS, schema, new StreamObserver<>() {
@@ -426,18 +449,16 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
                     public void onCompleted() {}
                 }, new BarragePerformanceLog.SnapshotMetricsHelper());
 
-        int numDictionaryBatches = 0;
-        for (final byte[] message : messages) {
-            // an encapsulated IPC message: a continuation marker, the metadata length, then the flatbuffer Message
-            final ByteBuffer bb = ByteBuffer.wrap(message).order(ByteOrder.LITTLE_ENDIAN);
-            final int metadataOffset = bb.getInt(0) == -1 ? 8 : 4;
-            final org.apache.arrow.flatbuf.Message header = org.apache.arrow.flatbuf.Message.getRootAsMessage(
-                    bb.position(metadataOffset).slice().order(ByteOrder.LITTLE_ENDIAN));
-            if (header.headerType() == org.apache.arrow.flatbuf.MessageHeader.DictionaryBatch) {
-                ++numDictionaryBatches;
-            }
-        }
-        return numDictionaryBatches;
+        return messages;
+    }
+
+    /** Returns the flatbuffer header of an encapsulated IPC message. */
+    private static org.apache.arrow.flatbuf.Message messageHeader(final byte[] message) {
+        // an encapsulated IPC message: a continuation marker, the metadata length, then the flatbuffer Message
+        final ByteBuffer bb = ByteBuffer.wrap(message).order(ByteOrder.LITTLE_ENDIAN);
+        final int metadataOffset = bb.getInt(0) == -1 ? 8 : 4;
+        return org.apache.arrow.flatbuf.Message.getRootAsMessage(
+                bb.position(metadataOffset).slice().order(ByteOrder.LITTLE_ENDIAN));
     }
 
     /** Returns {@code schema} with the field {@code column} dictionary encoded (Int32 index, dictionary id 0). */
@@ -856,6 +877,336 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
         assertFieldIsNotREE(schema, "Exchange");
     }
 
+    @Test
+    public void testSchemaAttributeSelectsAndOrdersColumns() {
+        final Table base = newTable(intCol("A", 1), stringCol("B", "x"), doubleCol("C", 1.0));
+        final List<Field> fields = BarrageUtil.schemaFromTable(base).getFields();
+        final Field a = fields.get(0);
+        final Field b = fields.get(1);
+        final Field c = fields.get(2);
+
+        // the export sends the attribute's fields, in the attribute's order
+        assertExportsColumns(base, new Schema(List.of(a, b, c)), "A", "B", "C");
+        assertExportsColumns(base, new Schema(List.of(c, a, b)), "C", "A", "B");
+        // a column the attribute leaves out is not sent
+        assertExportsColumns(base, new Schema(List.of(c, a)), "C", "A");
+
+        assertAttributeRejected(base,
+                new Schema(List.of(a, b, c, new Field("D", FieldType.nullable(new ArrowType.Int(32, true)), null))),
+                "fields that match no column [D]");
+        assertAttributeRejected(base,
+                new Schema(List.of(a, new Field("Bee", b.getFieldType(), b.getChildren()), c)),
+                "fields that match no column [Bee]");
+        assertAttributeRejected(base, new Schema(List.of(a, b, b, c)), "fields named more than once [B]");
+    }
+
+    @Test
+    public void testSchemaAttributeWithUnwritableTypeFailsTheExport() {
+        // the export runs the whole compatibility check, so a String column given an Int32 wire type fails the export
+        // instead of sending buffers a reader cannot parse
+        final Table base = newTable(intCol("A", 1), stringCol("B", "x"), doubleCol("C", 1.0));
+        final List<Field> fields = BarrageUtil.schemaFromTable(base).getFields();
+        final Field intB = new Field("B", FieldType.nullable(new ArrowType.Int(32, true)), null);
+        assertAttributeRejected(base, new Schema(List.of(fields.get(0), intB, fields.get(2))),
+                "Column B: the server cannot write java.lang.String values as Int(32, true)");
+        // every problem is listed, a name mismatch among them
+        final Field extra = new Field("D", FieldType.nullable(new ArrowType.Int(32, true)), null);
+        assertAttributeRejected(base, new Schema(List.of(fields.get(0), intB, extra)),
+                "2 problems", "fields that match no column [D]", "Column B: the server cannot write");
+    }
+
+    @Test
+    public void testSchemaColumnMapRejectsAFieldWithNoColumn() {
+        final Table base = newTable(intCol("A", 1), stringCol("B", "x"));
+        final Schema schema = new Schema(List.of(BarrageUtil.schemaFromTable(base).findField("A"),
+                new Field("D", FieldType.nullable(new ArrowType.Int(32, true)), null)));
+        final NoSuchColumnException error = org.junit.Assert.assertThrows(NoSuchColumnException.class,
+                () -> SchemaColumnMap.of(base.getDefinition(), schema));
+        assertThat(error.getMessage()).contains("[D]").contains("A, B");
+    }
+
+    /**
+     * A snapshot whose column data does not hold one entry per table column cannot be put in schema order, so
+     * {@link SchemaColumnMap#toSchemaOrder} fails instead of sending the data under the wrong fields.
+     */
+    @Test
+    public void testSchemaOrderRejectsColumnDataOfTheWrongLength() {
+        final Table base = newTable(intCol("A", 1), stringCol("B", "x"), doubleCol("C", 1.0));
+        final List<Field> fields = BarrageUtil.schemaFromTable(base).getFields();
+        final SchemaColumnMap columnMap = SchemaColumnMap.of(base.getDefinition(),
+                new Schema(List.of(fields.get(2), fields.get(0))));
+
+        final BarrageMessage adds = new BarrageMessage();
+        adds.addColumnData = new BarrageMessage.AddColumnData[2];
+        org.junit.Assert.assertThrows(AssertionFailure.class, () -> columnMap.toSchemaOrder(adds));
+
+        final BarrageMessage mods = new BarrageMessage();
+        mods.addColumnData = new BarrageMessage.AddColumnData[3];
+        mods.modColumnData = new BarrageMessage.ModColumnData[2];
+        org.junit.Assert.assertThrows(AssertionFailure.class, () -> columnMap.toSchemaOrder(mods));
+
+        final BarrageMessage snapshot = new BarrageMessage();
+        snapshot.addColumnData = new BarrageMessage.AddColumnData[3];
+        snapshot.modColumnData = new BarrageMessage.ModColumnData[3];
+        columnMap.toSchemaOrder(snapshot);
+        assertThat(snapshot.addColumnData).hasSize(2);
+        assertThat(snapshot.modColumnData).hasSize(2);
+    }
+
+    /**
+     * An array of a type the server sends through {@code toString()}, such as {@code Object[]}, travels as a list of
+     * strings, nested as deeply as the column's arrays. The export tags a type and component type a reader can build
+     * from that list, with or without a {@link Table#BARRAGE_SCHEMA_ATTRIBUTE}: {@code Object[]} keeps the column's
+     * type with {@code String} components, while {@code UUID[]}, which cannot hold strings, is tagged {@code String[]},
+     * and {@code Object[][]} keeps the column's type with {@code String[]} components. A Java client then builds a
+     * column definition and readers for the column instead of failing on an invalid component type.
+     */
+    @Test
+    public void testArrayOfToStringTypeTagsReadableTypes() {
+        final Table base = emptyTable(2).update(
+                "O = new Object[] {1, `a`}",
+                "U = new java.util.UUID[] {java.util.UUID.randomUUID()}",
+                "OO = new Object[][] {new Object[] {1, `a`}}");
+        final Map<String, List<String>> expectedTags = Map.of(
+                "O", List.of("java.lang.Object[]", "java.lang.String"),
+                "U", List.of("java.lang.String[]", "java.lang.String"),
+                "OO", List.of("java.lang.Object[][]", "java.lang.String[]"));
+        final Table annotated = base.withAttributes(
+                Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder.from(base).build()));
+        for (final Table table : List.of(base, annotated)) {
+            final Schema schema = BarrageUtil.schemaFromTable(table);
+            for (final Field field : schema.getFields()) {
+                final List<String> tags = expectedTags.get(field.getName());
+                assertThat(field.getMetadata())
+                        .as(field.getName())
+                        .containsEntry("deephaven:type", tags.get(0))
+                        .containsEntry("deephaven:componentType", tags.get(1));
+            }
+            final org.apache.arrow.flatbuf.Schema flatbufSchema =
+                    SchemaHelper.flatbufSchema(ByteBuffer.wrap(schema.serializeAsMessage()));
+            final BarrageUtil.ConvertedArrowSchema converted = BarrageUtil.convertArrowSchema(flatbufSchema);
+            assertThat(converted.tableDef.getColumn("O").getComponentType()).isEqualTo(String.class);
+            assertThat(converted.tableDef.getColumn("U").getDataType()).isEqualTo(String[].class);
+            assertThat(converted.tableDef.getColumn("OO").getComponentType()).isEqualTo(String[].class);
+            converted.computeChunkReaders(DefaultChunkReaderFactory.INSTANCE, flatbufSchema,
+                    BarrageSubscriptionOptions.builder().build());
+
+            // the received definition exports again, with the same tags, and seeds a builder
+            final Schema again = BarrageUtil.makeSchema(
+                    BarrageSubscriptionOptions.builder().build(), converted.tableDef, Map.of(), true);
+            for (final Field field : again.getFields()) {
+                final List<String> tags = expectedTags.get(field.getName());
+                assertThat(field.getMetadata())
+                        .as(field.getName())
+                        .containsEntry("deephaven:type", tags.get(0))
+                        .containsEntry("deephaven:componentType", tags.get(1));
+            }
+            BarrageSchemaBuilder.from(converted.tableDef).build();
+        }
+    }
+
+    /** A type only this test registers a writer and a reader for, so the registration affects no other test. */
+    public static final class RegisteredType {
+        private final String text;
+
+        RegisteredType(final String text) {
+            this.text = text;
+        }
+
+        @Override
+        public String toString() {
+            return text;
+        }
+    }
+
+    /**
+     * A type with a registered writer is sent by that writer, not through {@code toString()}, so an array of the type
+     * keeps the type in the export's type tags, and a client reads the elements with the matching registered reader.
+     */
+    @Test
+    public void testArrayOfRegisteredTypeKeepsTheTypeTags() {
+        DefaultChunkWriterFactory.INSTANCE.register(ArrowType.ArrowTypeID.Utf8, RegisteredType.class,
+                typeInfo -> new VarBinaryChunkWriter<RegisteredType>(typeInfo.arrowField().isNullable(),
+                        (out, item) -> out.write(item.text.getBytes(StandardCharsets.UTF_8))));
+        DefaultChunkReaderFactory.INSTANCE.register(ArrowType.ArrowTypeID.Utf8, RegisteredType.class,
+                (arrowType, typeInfo, options) -> new VarBinaryChunkReader<>(
+                        (buf, off, len) -> new RegisteredType(new String(buf, off, len, StandardCharsets.UTF_8))));
+        final Table base = newTable(new ColumnHolder<>("R", RegisteredType[].class, RegisteredType.class,
+                false, new RegisteredType[][] {{new RegisteredType("a")}}));
+        final Table annotated = base.withAttributes(
+                Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder.from(base).build()));
+        for (final Table table : List.of(base, annotated)) {
+            final Schema schema = BarrageUtil.schemaFromTable(table);
+            assertThat(schema.getFields().get(0).getMetadata())
+                    .containsEntry("deephaven:type", RegisteredType[].class.getCanonicalName())
+                    .containsEntry("deephaven:componentType", RegisteredType.class.getCanonicalName());
+            final org.apache.arrow.flatbuf.Schema flatbufSchema =
+                    SchemaHelper.flatbufSchema(ByteBuffer.wrap(schema.serializeAsMessage()));
+            final BarrageUtil.ConvertedArrowSchema converted = BarrageUtil.convertArrowSchema(flatbufSchema);
+            assertThat(converted.tableDef.getColumn("R").getComponentType()).isEqualTo(RegisteredType.class);
+            converted.computeChunkReaders(DefaultChunkReaderFactory.INSTANCE, flatbufSchema,
+                    BarrageSubscriptionOptions.builder().build());
+        }
+    }
+
+    /**
+     * The list, map, and union writers are chosen by wire type, not registered per Java type, so an array of maps sent
+     * as a list of maps, or an array of objects sent as a list of unions, keeps the column's types in the export's type
+     * tags: a client builds map and union readers for the elements rather than String readers.
+     */
+    @Test
+    public void testArrayOfMapsOrUnionsKeepsTheTypeTags() {
+        final Table base = newTable(
+                new ColumnHolder<>("M", Map[].class, Map.class, false, new Map[][] {{Map.of("a", "b")}}),
+                new ColumnHolder<>("U", Object[].class, Object.class, false, new Object[][] {{"a", 1.0}}));
+        final Field listOfMaps = new Field("M", FieldType.nullable(ArrowType.List.INSTANCE),
+                List.of(WireType.map(String.class, String.class).toColumnField("item")));
+        final Field listOfUnions = new Field("U", FieldType.nullable(ArrowType.List.INSTANCE),
+                List.of(WireType.denseUnion(String.class, Double.class).toColumnField("item")));
+        final Table annotated = base.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE,
+                BarrageSchemaBuilder.from(base).putField(listOfMaps).putField(listOfUnions).build()));
+        final Schema schema = BarrageUtil.schemaFromTable(annotated);
+        assertThat(schema.getFields().get(0).getMetadata())
+                .containsEntry("deephaven:type", "java.util.Map[]")
+                .containsEntry("deephaven:componentType", "java.util.Map");
+        assertThat(schema.getFields().get(1).getMetadata())
+                .containsEntry("deephaven:type", "java.lang.Object[]")
+                .containsEntry("deephaven:componentType", "java.lang.Object");
+        final org.apache.arrow.flatbuf.Schema flatbufSchema =
+                SchemaHelper.flatbufSchema(ByteBuffer.wrap(schema.serializeAsMessage()));
+        final BarrageUtil.ConvertedArrowSchema converted = BarrageUtil.convertArrowSchema(flatbufSchema);
+        assertThat(converted.tableDef.getColumn("M").getComponentType()).isEqualTo(Map.class);
+        assertThat(converted.tableDef.getColumn("U").getComponentType()).isEqualTo(Object.class);
+        converted.computeChunkReaders(DefaultChunkReaderFactory.INSTANCE, flatbufSchema,
+                BarrageSubscriptionOptions.builder().build());
+    }
+
+    /**
+     * A hierarchical table's subscription sends every structural and node column, in definition order, so a schema
+     * attribute on the table sets the wire type of the columns the attribute names, and neither reorders nor leaves out
+     * a column of the hierarchical table's schema.
+     */
+    @Test
+    public void testSchemaAttributeOnTreeKeepsEveryColumnInOrder() {
+        final Table source = newTable(intCol("ID", 1, 2), intCol("Parent", QueryConstants.NULL_INT, 1),
+                stringCol("S", "a", "b"));
+        final TreeTable tree = source.tree("ID", "Parent");
+        // the attribute names S first, as dictionary encoded, and leaves out Parent
+        final Schema attribute = BarrageSchemaBuilder.from(TableDefinition.of(
+                ColumnDefinition.ofString("S"), ColumnDefinition.ofInt("ID")))
+                .putEncoding("S", ColumnEncoding.DICTIONARY_ENCODED_INT32)
+                .build();
+        final TreeTable annotated = tree.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, attribute));
+
+        final FlatBufferBuilder builder = new FlatBufferBuilder();
+        builder.finish(HierarchicalTableSchemaUtil.makeSchemaPayload(builder, annotated));
+        final Schema schema = Schema.convertSchema(
+                org.apache.arrow.flatbuf.Schema.getRootAsSchema(builder.dataBuffer()));
+        final List<String> expectedNames = new ArrayList<>();
+        tree.getStructuralColumnDefinitions().forEach(column -> expectedNames.add(column.getName()));
+        expectedNames.addAll(tree.getNodeDefinition().getColumnNames());
+        assertThat(schema.getFields().stream().map(Field::getName)).containsExactlyElementsOf(expectedNames);
+        assertThat(schema.findField("S").getDictionary()).isNotNull();
+    }
+
+    @Test
+    public void testSchemaAttributeWithUnsignedRunEndsFailsTheExport() {
+        // the writer sizes the run ends from the run_ends type, so the export rejects the attribute instead of
+        // sending other run_ends than the attribute names
+        final Table base = newTable(intCol("A", 1, 1, 2));
+        final Field badRunEnds = new Field("A", FieldType.nullable(ArrowType.RunEndEncoded.INSTANCE), List.of(
+                new Field("run_ends", FieldType.notNullable(new ArrowType.Int(32, false)), null),
+                new Field("values", FieldType.nullable(new ArrowType.Int(32, true)), null)));
+        final Table annotated =
+                base.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, new Schema(List.of(badRunEnds))));
+        final IllegalArgumentException error = org.junit.Assert.assertThrows(IllegalArgumentException.class,
+                () -> BarrageUtil.schemaFromTable(annotated));
+        assertThat(error.getMessage())
+                .contains("run_ends must be a signed 16, 32, or 64 bit integer, not Int(32, false)");
+    }
+
+    /**
+     * A snapshot sends the columns of a {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} in the attribute's order, and leaves out
+     * a column the attribute does not name, for a static table and for a refreshing one, which take different snapshot
+     * paths.
+     */
+    @Test
+    public void testSnapshotSendsSchemaAttributeColumnsInSchemaOrder() {
+        final Table staticTable =
+                newTable(intCol("A", 1, 2, 3), stringCol("B", "x", "y", "z"), doubleCol("C", 1.5, 2.5, 3.5));
+        final QueryTable refreshingTable = TstUtils.testRefreshingTable(RowSetFactory.flat(3).toTracking(),
+                intCol("A", 1, 2, 3), stringCol("B", "x", "y", "z"), doubleCol("C", 1.5, 2.5, 3.5));
+        final List<Field> fields = BarrageUtil.schemaFromTable(staticTable).getFields();
+        final Schema attribute = new Schema(List.of(fields.get(2), fields.get(0)));
+
+        for (final Table table : List.of(staticTable, refreshingTable)) {
+            final String which = table.isRefreshing() ? "refreshing" : "static";
+            final QueryTable annotated =
+                    (QueryTable) table.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, attribute));
+            final List<RecordBatch> batches = new ArrayList<>();
+            for (final byte[] message : snapshotMessages(annotated, BarrageUtil.schemaFromTable(annotated))) {
+                final org.apache.arrow.flatbuf.Message header = messageHeader(message);
+                if (header.headerType() == MessageHeader.RecordBatch) {
+                    batches.add((RecordBatch) header.header(new RecordBatch()));
+                }
+            }
+            assertThat(batches).as(which).hasSize(1);
+            final RecordBatch batch = batches.get(0);
+            // C, then A: B is not sent, and each column has a validity buffer and a data buffer
+            assertThat(batch.nodesLength()).as(which).isEqualTo(2);
+            assertThat(batch.buffersLength()).as(which).isEqualTo(4);
+            assertThat(batch.buffers(1).length()).as(which + ", C holds three doubles").isEqualTo(3 * Double.BYTES);
+            assertThat(batch.buffers(3).length()).as(which + ", A holds three ints")
+                    .isLessThan(3 * Double.BYTES);
+        }
+    }
+
+    /**
+     * The table, not the attribute, supplies the {@code deephaven:} metadata the export generates; the attribute's
+     * {@code deephaven:componentType} and keys outside the {@code deephaven:} prefix still reach the client.
+     */
+    @Test
+    public void testSchemaAttributeGeneratedMetadataComesFromTheTable() {
+        final Table base = newTable(intCol("A", 1), stringCol("B", "x"));
+        final Field b = BarrageUtil.schemaFromTable(base).findField("B");
+        final Map<String, String> metadata = new HashMap<>(b.getMetadata());
+        metadata.put(BarrageUtil.ATTR_DH_PREFIX + "description", "stale description");
+        metadata.put(BarrageUtil.ATTR_DH_PREFIX + "isSortable", "false");
+        metadata.put(BarrageUtil.ATTR_DH_PREFIX + "componentType", "java.lang.Object");
+        metadata.put("custom", "kept");
+        final Field annotatedB = new Field("B", new FieldType(b.isNullable(), b.getType(), null, metadata), null);
+        final Table annotated = base.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE,
+                new Schema(List.of(BarrageUtil.schemaFromTable(base).findField("A"), annotatedB))));
+
+        final Map<String, String> exported = BarrageUtil.schemaFromTable(annotated).findField("B").getMetadata();
+        assertThat(exported).doesNotContainKey(BarrageUtil.ATTR_DH_PREFIX + "description");
+        assertThat(exported).containsEntry(BarrageUtil.ATTR_DH_PREFIX + "isSortable", "true");
+        assertThat(exported).containsEntry(BarrageUtil.ATTR_DH_PREFIX + "componentType", "java.lang.Object");
+        assertThat(exported).containsEntry("custom", "kept");
+    }
+
+    private static void assertExportsColumns(final Table base, final Schema schema, final String... columns) {
+        final Table annotated = base.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, schema));
+        assertThat(BarrageUtil.schemaFromTable(annotated).getFields())
+                .extracting(Field::getName).containsExactly(columns);
+        final SchemaColumnMap columnMap =
+                SchemaColumnMap.of(base.getDefinition(), BarrageUtil.schemaFromTable(annotated));
+        for (int ii = 0; ii < columns.length; ++ii) {
+            assertThat(base.getDefinition().getColumnNames().get(columnMap.tablePosition(ii))).isEqualTo(columns[ii]);
+        }
+        assertThat(columnMap.isIdentity()).isEqualTo(List.of(columns).equals(base.getDefinition().getColumnNames()));
+    }
+
+    private static void assertAttributeRejected(final Table base, final Schema schema, final String... messages) {
+        final Table annotated = base.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, schema));
+        // a plain exception, which the server's error transformer obfuscates for a remote client
+        final IllegalArgumentException error = org.junit.Assert.assertThrows(IllegalArgumentException.class,
+                () -> BarrageUtil.schemaFromTable(annotated));
+        assertThat(error.getMessage())
+                .contains(messages)
+                .contains("table columns are [A, B, C]");
+    }
+
     private static void assertFieldIsREE(final Schema schema, final String columnName) {
         final Field field = schema.findField(columnName);
         assertThat(field).as("field %s", columnName).isNotNull();
@@ -1032,7 +1383,7 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
     }
 
     @Test
-    public void testEncodingsFromSchemaRoundTripsDictionary() {
+    public void testSchemaAttributeRoundTripsDictionary() {
         final TableDefinition tableDef = TableDefinition.of(ColumnDefinition.ofString("Symbol"));
         final Schema dictSchema = BarrageUtil.makeSchema(
                 BarrageSubscriptionOptions.builder().build(),
@@ -1092,7 +1443,7 @@ public class BarrageUtilTest extends RefreshingTableTestCase {
     }
 
     @Test
-    public void testEncodingsFromSchemaRoundTripsReeDictionary() {
+    public void testSchemaAttributeRoundTripsReeDictionary() {
         final TableDefinition tableDef = TableDefinition.of(ColumnDefinition.ofString("Symbol"));
         final Schema composed = BarrageUtil.makeSchema(
                 BarrageSubscriptionOptions.builder().build(),

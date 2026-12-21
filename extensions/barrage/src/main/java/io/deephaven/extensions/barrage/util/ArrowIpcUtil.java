@@ -75,4 +75,18 @@ public class ArrowIpcUtil {
     public static Schema deserialize(byte[] buf, int offset, int length) throws IOException {
         return deserialize(new ByteArrayInputStream(buf, offset, length));
     }
+
+    /**
+     * Reads a schema from an Arrow IPC schema message, such as the bytes pyarrow's {@code Schema.serialize()} returns.
+     * The buffer's position is not changed.
+     *
+     * @param buffer the message, from the buffer's position to the buffer's limit
+     * @return the schema
+     * @throws IOException if the bytes are not a schema message
+     */
+    public static Schema deserialize(ByteBuffer buffer) throws IOException {
+        final byte[] bytes = new byte[buffer.remaining()];
+        buffer.duplicate().get(bytes);
+        return deserialize(bytes, 0, bytes.length);
+    }
 }

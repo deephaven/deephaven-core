@@ -32,11 +32,14 @@ import io.deephaven.engine.util.TableDiff;
 import io.deephaven.engine.util.TableTools;
 import io.deephaven.extensions.barrage.BarrageMessageWriter;
 import io.deephaven.extensions.barrage.BarrageSubscriptionOptions;
+import io.deephaven.extensions.barrage.ColumnEncoding;
 import io.deephaven.extensions.barrage.table.BarrageTable;
 import io.deephaven.extensions.barrage.util.BarrageMessageReaderImpl;
 import io.deephaven.extensions.barrage.util.BarrageProtoUtil;
+import io.deephaven.extensions.barrage.util.BarrageSchemaBuilder;
 import io.deephaven.extensions.barrage.util.BarrageUtil;
 import io.deephaven.extensions.barrage.util.ExposedByteArrayOutputStream;
+import io.deephaven.extensions.barrage.util.WireType;
 import io.deephaven.extensions.barrage.util.GrpcMarshallingException;
 import io.deephaven.server.arrow.ArrowModule;
 import io.deephaven.server.session.SessionService;
@@ -83,6 +86,8 @@ import java.util.stream.IntStream;
 import static io.deephaven.engine.table.impl.remote.ConstructSnapshot.SNAPSHOT_CHUNK_SIZE;
 import static io.deephaven.engine.testutil.TstUtils.*;
 import static io.deephaven.engine.util.TableTools.col;
+import static io.deephaven.engine.util.TableTools.intCol;
+import static io.deephaven.engine.util.TableTools.stringCol;
 import static org.junit.Assert.*;
 
 /**
@@ -439,6 +444,289 @@ public class BarrageMessageTypeRoundTripTest extends BarrageMessageRoundTripTest
         final QueryTable table = getTable(initialSize, random, columnInfo);
         table.setAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE, buildReeDictEncodedSchema(table.getDefinition(), "Sym"));
         return table;
+    }
+
+    /**
+     * A full ticking subscription to a table whose {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} comes from
+     * {@link BarrageSchemaBuilder}: a dictionary-encoded column, a run-end encoded column, a column sent as a wider
+     * integer, and a column the builder never touched. The replica must match the source at every step, and the
+     * subscriber's schema must carry exactly the encodings the builder put.
+     */
+    @Test
+    public void testBarrageSchemaBuilderFullSubscriptionTicking() {
+        final int steps = 20;
+        final int size = 100;
+        final Random random = new Random(3);
+        final ColumnInfo<?, ?>[] columnInfo = initColumnInfos(
+                new String[] {"Sym", "Status", "intCol", "Untouched"},
+                new SetGenerator<>("a", "b", "c"),
+                new SetGenerator<>("open", "closed"),
+                new IntGenerator(0, 100),
+                new SetGenerator<>("x", "y", "z"));
+        final QueryTable sourceTable = getTable(size / 4, random, columnInfo);
+        sourceTable.setAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder.from(sourceTable.getDefinition())
+                .putColumn("intCol", new ArrowType.Int(64, true))
+                .putEncoding("Sym", ColumnEncoding.DICTIONARY_ENCODED_INT16)
+                .putEncoding("Status", ColumnEncoding.RUN_END_ENCODED_INT32)
+                .build());
+
+        final BitSet allCols = new BitSet();
+        allCols.set(0, sourceTable.numColumns());
+
+        final RemoteNugget nugget = new RemoteNugget(() -> sourceTable);
+        final RemoteClient client = nugget.newClient(null, allCols, "builder-schema");
+
+        final Schema received = (Schema) client.barrageTable.getAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE);
+        assertNotNull(received.findField("Sym").getDictionary());
+        assertEquals(ArrowType.ArrowTypeID.RunEndEncoded, received.findField("Status").getType().getTypeID());
+        assertEquals(new ArrowType.Int(64, true), received.findField("intCol").getType());
+        assertNull(received.findField("Untouched").getDictionary());
+        assertEquals(ArrowType.Utf8.INSTANCE, received.findField("Untouched").getType());
+        // the subscriber still builds the source's column types
+        assertEquals(int.class, client.barrageTable.getDefinition().getColumn("intCol").getDataType());
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        for (int step = 0; step < steps; step++) {
+            updateGraph.runWithinUnitTestCycle(() -> GenerateTableUpdates.generateShiftAwareTableUpdates(
+                    GenerateTableUpdates.DEFAULT_PROFILE, size, random, sourceTable, columnInfo));
+            flushProducerTable();
+            nugget.flushClientEvents();
+            updateGraph.runWithinUnitTestCycle(updateSourceCombiner::run);
+            nugget.validate("step " + step);
+        }
+    }
+
+    /**
+     * A full ticking subscription to a sorted {@code lastBy} result, which keeps the source's
+     * {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} but moves the key column to the front. The export sends the fields in the
+     * attribute's order, each paired with the column of the same name, so the replica holds the source's columns in
+     * schema order and the encodings follow their columns.
+     */
+    @Test
+    public void testReorderedSchemaAttributeFullSubscriptionTicking() {
+        final int steps = 20;
+        final int size = 100;
+        final Random random = new Random(5);
+        final ColumnInfo<?, ?>[] columnInfo = initColumnInfos(
+                new String[] {"Sym", "Status", "intCol"},
+                new SetGenerator<>("a", "b", "c"),
+                new SetGenerator<>("open", "closed"),
+                new IntGenerator(0, 100));
+        final QueryTable sourceTable = getTable(size / 4, random, columnInfo);
+        sourceTable.setAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder.from(sourceTable.getDefinition())
+                .putColumn("intCol", new ArrowType.Int(64, true))
+                .putEncoding("Sym", ColumnEncoding.DICTIONARY_ENCODED_INT16)
+                .build());
+
+        // sorted so the fresh lastBy that validate compares against has the same row order as the incremental one
+        final RemoteNugget nugget = new RemoteNugget(() -> sourceTable.lastBy("Status").sort("Status"));
+        final BitSet allCols = new BitSet();
+        allCols.set(0, sourceTable.numColumns());
+        final RemoteClient client = nugget.newClient(null, allCols, "reordered-schema");
+        // the replica's columns are in schema order; compare the lastBy result in the same order
+        client.setTransform(table -> (QueryTable) table.view("Sym", "Status", "intCol"));
+
+        final Schema received = (Schema) client.barrageTable.getAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE);
+        assertEquals(List.of("Sym", "Status", "intCol"),
+                received.getFields().stream().map(Field::getName).collect(Collectors.toList()));
+        assertNotNull(received.findField("Sym").getDictionary());
+        assertNull(received.findField("Status").getDictionary());
+        assertEquals(new ArrowType.Int(64, true), received.findField("intCol").getType());
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        for (int step = 0; step < steps; step++) {
+            updateGraph.runWithinUnitTestCycle(() -> GenerateTableUpdates.generateShiftAwareTableUpdates(
+                    GenerateTableUpdates.DEFAULT_PROFILE, size, random, sourceTable, columnInfo));
+            flushProducerTable();
+            nugget.flushClientEvents();
+            updateGraph.runWithinUnitTestCycle(updateSourceCombiner::run);
+            nugget.validate("step " + step);
+        }
+    }
+
+    /**
+     * A full ticking subscription to a table whose {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} leaves out a column: the
+     * replica holds only the attribute's columns, and an update that modifies only the left-out column changes nothing
+     * the subscriber sees.
+     */
+    @Test
+    public void testSubsetSchemaAttributeFullSubscriptionTicking() {
+        final int steps = 20;
+        final int size = 100;
+        final Random random = new Random(4);
+        final ColumnInfo<?, ?>[] columnInfo = initColumnInfos(
+                new String[] {"intCol", "Sym", "Status"},
+                new IntGenerator(0, 100),
+                new SetGenerator<>("a", "b", "c"),
+                new SetGenerator<>("open", "closed"));
+        final QueryTable sourceTable = getTable(size / 4, random, columnInfo);
+        // Status is left out
+        sourceTable.setAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder.from(sourceTable.getDefinition())
+                .removeColumn("Status")
+                .putEncoding("Sym", ColumnEncoding.DICTIONARY_ENCODED_INT16)
+                .build());
+
+        final RemoteNugget nugget = new RemoteNugget(() -> sourceTable);
+        final BitSet allCols = new BitSet();
+        allCols.set(0, 2);
+        final RemoteClient client = nugget.newClient(null, allCols, "subset-schema");
+
+        assertEquals(List.of("intCol", "Sym"), client.barrageTable.getDefinition().getColumnNames());
+        final Schema received = (Schema) client.barrageTable.getAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE);
+        assertNotNull(received.findField("Sym").getDictionary());
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        for (int step = 0; step < steps; step++) {
+            updateGraph.runWithinUnitTestCycle(() -> GenerateTableUpdates.generateShiftAwareTableUpdates(
+                    GenerateTableUpdates.DEFAULT_PROFILE, size, random, sourceTable, columnInfo));
+            flushProducerTable();
+            nugget.flushClientEvents();
+            updateGraph.runWithinUnitTestCycle(updateSourceCombiner::run);
+            nugget.validate("step " + step);
+        }
+    }
+
+    /**
+     * An update that modifies only a column the {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} leaves out changes nothing a
+     * subscriber can see, so the producer sends no message for the update; an update that also modifies a sent column
+     * is still sent.
+     */
+    @Test
+    public void testUpdateOfOnlyAnOmittedColumnSendsNoMessage() {
+        final QueryTable sourceTable = testRefreshingTable(i(0, 1, 2, 3).toTracking(),
+                intCol("intCol", 0, 1, 2, 3),
+                stringCol("Status", "open", "open", "closed", "open"));
+        sourceTable.setAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE,
+                BarrageSchemaBuilder.from(sourceTable.getDefinition()).removeColumn("Status").build());
+
+        final RemoteNugget nugget = new RemoteNugget(() -> sourceTable);
+        final BitSet allCols = new BitSet();
+        allCols.set(0);
+        final RemoteClient client = nugget.newClient(null, allCols, "omitted-column");
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        flushProducerTable();
+        nugget.flushClientEvents();
+        updateGraph.runWithinUnitTestCycle(updateSourceCombiner::run);
+        assertEquals(0, client.pendingMessageCount());
+
+        for (int step = 0; step < 3; ++step) {
+            final String status = step % 2 == 0 ? "closed" : "open";
+            updateGraph.runWithinUnitTestCycle(() -> {
+                // intCol keeps its values; only Status changes
+                addToTable(sourceTable, i(1, 3), intCol("intCol", 1, 3), stringCol("Status", status, status));
+                sourceTable.notifyListeners(new TableUpdateImpl(i(), i(), i(1, 3), RowSetShiftData.EMPTY,
+                        sourceTable.newModifiedColumnSet("Status")));
+            });
+            flushProducerTable();
+            assertEquals("step " + step, 0, client.pendingMessageCount());
+        }
+
+        updateGraph.runWithinUnitTestCycle(() -> {
+            addToTable(sourceTable, i(2), intCol("intCol", 20), stringCol("Status", "open"));
+            sourceTable.notifyListeners(new TableUpdateImpl(i(), i(), i(2), RowSetShiftData.EMPTY,
+                    sourceTable.newModifiedColumnSet("intCol", "Status")));
+        });
+        flushProducerTable();
+        assertEquals(1, client.pendingMessageCount());
+        nugget.flushClientEvents();
+        updateGraph.runWithinUnitTestCycle(updateSourceCombiner::run);
+        nugget.validate("after a sent column changed");
+    }
+
+    /**
+     * A {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} with a field that names no table column must fail the subscription. The
+     * server's error transformer hides the details from the client, which sees only an error id, while the exception
+     * the server logs names the field.
+     */
+    @Test
+    public void testSchemaAttributeWithExtraFieldFailsSubscription() {
+        final ColumnInfo<?, ?>[] columnInfo = initColumnInfos(
+                new String[] {"Sym", "intCol"},
+                new SetGenerator<>("a", "b", "c"),
+                new IntGenerator(0, 100));
+        final QueryTable sourceTable = getTable(10, new Random(4), columnInfo);
+        sourceTable.setAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder.from(sourceTable.getDefinition())
+                .putColumn("Secret", new ArrowType.Int(32, true))
+                .build());
+
+        final Throwable error = assertThrows(Throwable.class, () -> new RemoteNugget(() -> sourceTable));
+        Throwable cause = error;
+        while (!(cause instanceof IllegalArgumentException) && cause.getCause() != null) {
+            cause = cause.getCause();
+        }
+        assertTrue("expected an IllegalArgumentException, got " + error, cause instanceof IllegalArgumentException);
+        // the server log gets the details
+        assertTrue(cause.getMessage(), cause.getMessage().contains("fields that match no column [Secret]"));
+        // the client gets only an error id
+        final StatusRuntimeException clientVisible =
+                new SessionService.ObfuscatingErrorTransformer().transform(cause);
+        final String description = clientVisible.getStatus().getDescription();
+        assertNotNull(description);
+        assertTrue(description, description.contains("Details Logged w/ID"));
+        assertFalse(description, description.contains("Secret"));
+    }
+
+    /**
+     * An {@code Object} column holding {@code java.util.Map} values, sent as a map through a
+     * {@link Table#BARRAGE_SCHEMA_ATTRIBUTE}: the export's compatibility check accepts the column, and the subscriber
+     * receives the same maps.
+     */
+    @Test
+    public void testObjectColumnOfMapsSentAsMap() {
+        final QueryTable queryTable = (QueryTable) TableTools.emptyTable(3)
+                .update("M = (Object) java.util.Map.of(`k` + i, `v` + i)");
+        queryTable.setRefreshing(true);
+        queryTable.setAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE, BarrageSchemaBuilder.from(queryTable.getDefinition())
+                .putColumn("M", WireType.map(String.class, String.class))
+                .build());
+        final BitSet allColumns = new BitSet();
+        allColumns.set(0);
+
+        final RemoteNugget remoteNugget = new RemoteNugget(() -> queryTable);
+        final RemoteClient remoteClient = remoteNugget.newClient(null, allColumns, "object-maps");
+
+        final Schema received = (Schema) remoteClient.barrageTable.getAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE);
+        assertEquals(ArrowType.ArrowTypeID.Map, received.findField("M").getType().getTypeID());
+        assertEquals(Object.class, remoteClient.barrageTable.getDefinition().getColumn("M").getDataType());
+
+        flushProducerTable();
+        remoteNugget.flushClientEvents();
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(updateSourceCombiner::run);
+        remoteNugget.validate("snapshot");
+    }
+
+    /**
+     * A {@link Table#BARRAGE_SCHEMA_ATTRIBUTE} whose wire type the server cannot write for the column's Java type, a
+     * {@code String} column sent as {@code Int32}, must fail the subscription rather than send buffers the subscriber
+     * cannot read. The client sees only an error id, while the exception the server logs names the column.
+     */
+    @Test
+    public void testSchemaAttributeWithUnwritableTypeFailsSubscription() {
+        final ColumnInfo<?, ?>[] columnInfo = initColumnInfos(
+                new String[] {"Sym", "intCol"},
+                new SetGenerator<>("a", "b", "c"),
+                new IntGenerator(0, 100));
+        final QueryTable sourceTable = getTable(10, new Random(4), columnInfo);
+        // a schema made without the builder, so nothing checked the schema before the export
+        sourceTable.setAttribute(Table.BARRAGE_SCHEMA_ATTRIBUTE, new Schema(List.of(
+                Field.nullable("Sym", new ArrowType.Int(32, true)),
+                Field.nullable("intCol", new ArrowType.Int(32, true)))));
+
+        final Throwable error = assertThrows(Throwable.class, () -> new RemoteNugget(() -> sourceTable));
+        Throwable cause = error;
+        while (!(cause instanceof IllegalArgumentException) && cause.getCause() != null) {
+            cause = cause.getCause();
+        }
+        assertTrue("expected an IllegalArgumentException, got " + error, cause instanceof IllegalArgumentException);
+        assertTrue(cause.getMessage(), cause.getMessage().contains(
+                "Column Sym: the server cannot write java.lang.String values as Int(32, true)"));
+        final StatusRuntimeException clientVisible =
+                new SessionService.ObfuscatingErrorTransformer().transform(cause);
+        final String description = clientVisible.getStatus().getDescription();
+        assertNotNull(description);
+        assertTrue(description, description.contains("Details Logged w/ID"));
+        assertFalse(description, description.contains("Sym"));
     }
 
     /**
