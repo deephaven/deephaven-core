@@ -2,6 +2,7 @@
 # Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 #
 
+import contextlib
 import math
 import unittest
 from dataclasses import dataclass
@@ -545,6 +546,66 @@ class PandasTestCase(BaseTestCase):
                     [False, False, False, True],
                     [row["N"] for row in t.update("N = isNaN(X)").iter_dict(cols="N")],
                 )
+
+    def test_to_table_nullable_float_follows_isna(self) -> None:
+        # pandas 3 treats NaN as NA in nullable float dtypes unless future.distinguish_nan_and_na is on. pandas plans
+        # to make that option the default and may later drop it. pandas 2 has no such option. So run under every
+        # setting that exists, and derive the expected values from pandas' own isna, never from a fixed list.
+        settings: list[bool | None] = [None]
+        try:
+            pd.get_option("future.distinguish_nan_and_na")
+            settings += [False, True]
+        except pd.errors.OptionError:
+            pass
+
+        source = new_table(
+            [
+                double_col("D", [1.5, math.nan, NULL_DOUBLE]),
+                float_col("F", [1.5, math.nan, NULL_FLOAT]),
+            ]
+        )
+        for setting in settings:
+            option = (
+                contextlib.nullcontext()
+                if setting is None
+                else pd.option_context("future.distinguish_nan_and_na", setting)
+            )
+            with option:
+                zero = pd.array([0.0, 1.0], dtype=pd.Float64Dtype())
+                dfs = {
+                    "list": pd.DataFrame(
+                        {
+                            "D": pd.array(
+                                [1.5, np.nan, None, pd.NA], dtype=pd.Float64Dtype()
+                            )
+                        }
+                    ),
+                    "0/0": pd.DataFrame({"D": zero / zero}),
+                    "numpy_nullable": to_pandas(source, dtype_backend="numpy_nullable"),
+                    "None": to_pandas(source, dtype_backend=None),
+                }
+                for name, df in dfs.items():
+                    with self.subTest(setting=setting, data=name):
+                        t = to_table(df)
+                        for col in df.columns:
+                            checks = t.update(
+                                [f"IsNull = isNull({col})", f"IsNaN = isNaN({col})"]
+                            )
+                            rows = list(checks.iter_dict(cols=[col, "IsNull", "IsNaN"]))
+                            for value, missing, row in zip(
+                                df[col].to_numpy(dtype=object, na_value=None),
+                                df[col].isna(),
+                                rows,
+                                strict=True,
+                            ):
+                                self.assertEqual(missing, row["IsNull"])
+                                if missing:
+                                    continue
+                                if math.isnan(value):
+                                    self.assertTrue(row["IsNaN"])
+                                else:
+                                    self.assertFalse(row["IsNaN"])
+                                    self.assertEqual(value, row[col])
 
     def test_to_pandas_string_null(self) -> None:
         t = new_table([string_col("S", ["a", None])])
