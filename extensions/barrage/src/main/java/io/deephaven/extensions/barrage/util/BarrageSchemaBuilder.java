@@ -679,6 +679,12 @@ public final class BarrageSchemaBuilder {
             @Nullable final Class<?> componentType,
             @NotNull final Field field) {
         final ArrowType.ArrowTypeID typeId = field.getType().getTypeID();
+        // the factory picks a registered writer before the built-in list, map, union, and struct writers, so the
+        // built-in shape rules below apply only when no writer is registered
+        if (DefaultChunkWriterFactory.INSTANCE.hasRegisteredWriter(typeId, type)) {
+            checkWriterBuilds(column, type, componentType, field);
+            return;
+        }
         switch (typeId) {
             case Null:
                 return;
@@ -775,18 +781,34 @@ public final class BarrageSchemaBuilder {
                 // factory's fallback is disabled.
                 final boolean toStringCandidate = !type.isPrimitive()
                         && (typeId == ArrowType.ArrowTypeID.Utf8 || typeId == ArrowType.ArrowTypeID.Binary);
-                if (!DefaultChunkWriterFactory.INSTANCE.hasRegisteredWriter(typeId, type) && !toStringCandidate) {
+                if (!toStringCandidate) {
                     throw notWritable(column, type, field, "no writer is registered for the pair");
                 }
-                // A registered supplier can still reject the field, for example an interval unit a Duration cannot
-                // fill, and the fallback can be disabled, so build the writer the export would build.
-                try {
-                    DefaultChunkWriterFactory.INSTANCE.newWriterPojo(BarrageTypeInfo.make(type, componentType, field));
-                } catch (final StatusRuntimeException e) {
-                    throw notWritable(column, type, field, String.valueOf(e.getStatus().getDescription()));
-                } catch (final RuntimeException e) {
-                    throw notWritable(column, type, field, String.valueOf(e.getMessage()));
-                }
+                checkWriterBuilds(column, type, componentType, field);
+        }
+    }
+
+    /**
+     * Builds the writer the export would build for chunks of {@code type} sent as {@code field}. A registered supplier
+     * can still reject the field, for example an interval unit a Duration cannot fill, and the factory's
+     * {@code toString()} fallback can be disabled.
+     *
+     * @param column the column name, for messages
+     * @param type the Java type of the chunks the writer receives
+     * @param componentType the component type of an array or vector {@code type}, or {@code null}
+     * @param field the unencoded field
+     */
+    private static void checkWriterBuilds(
+            @NotNull final String column,
+            @NotNull final Class<?> type,
+            @Nullable final Class<?> componentType,
+            @NotNull final Field field) {
+        try {
+            DefaultChunkWriterFactory.INSTANCE.newWriterPojo(BarrageTypeInfo.make(type, componentType, field));
+        } catch (final StatusRuntimeException e) {
+            throw notWritable(column, type, field, String.valueOf(e.getStatus().getDescription()));
+        } catch (final RuntimeException e) {
+            throw notWritable(column, type, field, String.valueOf(e.getMessage()));
         }
     }
 

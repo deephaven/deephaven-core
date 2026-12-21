@@ -13,6 +13,7 @@ import io.deephaven.extensions.barrage.ColumnEncoding;
 import io.deephaven.extensions.barrage.ColumnEncoding.DictWidth;
 import io.deephaven.extensions.barrage.ColumnEncoding.RunEndWidth;
 import io.deephaven.extensions.barrage.chunk.DefaultChunkWriterFactory;
+import io.deephaven.extensions.barrage.chunk.VarBinaryChunkWriter;
 import io.deephaven.qst.type.Type;
 import io.deephaven.vector.IntVector;
 import io.deephaven.vector.LongVector;
@@ -1229,6 +1230,51 @@ public class BarrageSchemaBuilderTest extends RefreshingTableTestCase {
         // an Object column can hold maps, which the map writer sends
         checkBuilt(BarrageSchemaBuilder.from(DEFINITION).putColumn("O", WireType.map(String.class, String.class)),
                 DEFINITION);
+    }
+
+    /** A class with writers registered for complex wire types; see {@link #testRegisteredWriterOverridesShapeRules}. */
+    private static final class RegisteredShape {
+    }
+
+    /** A class with no registered writer; see {@link #testRegisteredWriterOverridesShapeRules}. */
+    private static final class UnregisteredShape {
+    }
+
+    /**
+     * The writer factory picks a writer registered for a column's Java type and wire type before the built-in list,
+     * map, union, and struct writers, so the compatibility check accepts a wire type the built-in shape rules would
+     * reject when a writer is registered for the pair, and still rejects the same wire type for a class without one.
+     */
+    @Test
+    public void testRegisteredWriterOverridesShapeRules() {
+        // the check only builds the writer, so a writer that never writes a RegisteredShape value is enough here
+        final DefaultChunkWriterFactory.ArrowTypeChunkWriterSupplier supplier =
+                typeInfo -> new VarBinaryChunkWriter<RegisteredShape>(typeInfo.arrowField().isNullable(),
+                        (out, item) -> {
+                        });
+        DefaultChunkWriterFactory.INSTANCE.register(ArrowType.ArrowTypeID.Struct, RegisteredShape.class, supplier);
+        DefaultChunkWriterFactory.INSTANCE.register(ArrowType.ArrowTypeID.List, RegisteredShape.class, supplier);
+
+        final Field struct = new Field("X", FieldType.nullable(ArrowType.Struct.INSTANCE),
+                List.of(Field.nullable("a", ArrowType.Utf8.INSTANCE)));
+        final Field list = new Field("Y", FieldType.nullable(ArrowType.List.INSTANCE),
+                List.of(Field.nullable("item", ArrowType.Utf8.INSTANCE)));
+        final TableDefinition registered = TableDefinition.of(
+                ColumnDefinition.fromGenericType("X", RegisteredShape.class),
+                ColumnDefinition.fromGenericType("Y", RegisteredShape.class));
+        checkBuilt(BarrageSchemaBuilder.empty().putField(struct).putField(list), registered);
+
+        final TableDefinition unregistered = TableDefinition.of(
+                ColumnDefinition.fromGenericType("X", UnregisteredShape.class),
+                ColumnDefinition.fromGenericType("Y", UnregisteredShape.class));
+        assertThatThrownBy(() -> checkBuilt(BarrageSchemaBuilder.empty().putField(struct).putField(list),
+                unregistered))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("2 problems")
+                .hasMessageContaining("Column X: the server cannot write")
+                .hasMessageContaining("the server has no struct writer yet")
+                .hasMessageContaining("Column Y: the server cannot write")
+                .hasMessageContaining("a list needs an array or Vector column");
     }
 
     @Test
