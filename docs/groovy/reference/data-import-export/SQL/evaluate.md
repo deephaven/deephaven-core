@@ -10,7 +10,7 @@ The `evaluate` method executes a SQL query and returns the result as a Deephaven
 > SQL support for Deephaven tables is experimental. The [`Sql`](/core/javadoc/io/deephaven/engine/sql/Sql.html) class and the set of supported SQL features are subject to change.
 
 > [!WARNING]
-> Deephaven does not support every SQL feature. `evaluate` runs outer joins (`LEFT`, `RIGHT`, and `FULL`) as [inner joins](../../../how-to-guides/joins-exact-relational.md) without throwing an exception, so the result drops unmatched rows. For the features that throw an exception instead, see [Execute SQL queries in Deephaven](../../../how-to-guides/data-import-export/execute-sql-queries.md).
+> Deephaven does not support every SQL feature. A query that uses an unsupported feature, such as an outer join (`LEFT`, `RIGHT`, or `FULL`), throws an `UnsupportedOperationException`. Only [inner joins](../../../how-to-guides/joins-exact-relational.md) are supported. For the other unsupported features, see [Execute SQL queries in Deephaven](../../../how-to-guides/data-import-export/execute-sql-queries.md).
 
 ## Syntax
 

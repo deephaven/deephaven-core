@@ -31,7 +31,7 @@ A [`TableSpec`](/core/javadoc/io/deephaven/qst/table/TableSpec.html) that descri
 
 If the query cannot be parsed or planned, for example because it refers to a table that is not in the query scope, `dryRun` throws an exception instead of returning a `TableSpec`.
 
-A `TableSpec` from `dryRun` does not guarantee that the query keeps its standard SQL meaning. For example, `dryRun` accepts outer joins (`LEFT`, `RIGHT`, and `FULL`) without an exception, but the resulting spec describes [inner joins](../../../how-to-guides/joins-exact-relational.md), which is how [`evaluate`](./evaluate.md) runs them. For the SQL features Deephaven supports, see [Execute SQL queries in Deephaven](../../../how-to-guides/data-import-export/execute-sql-queries.md).
+`dryRun` plans the query the same way [`evaluate`](./evaluate.md) does, so a query that uses an unsupported SQL feature, such as an outer join (`LEFT`, `RIGHT`, or `FULL`), throws an `UnsupportedOperationException` from `dryRun` too. Only [inner joins](../../../how-to-guides/joins-exact-relational.md) are supported. For the SQL features Deephaven supports, see [Execute SQL queries in Deephaven](../../../how-to-guides/data-import-export/execute-sql-queries.md).
 
 ## Examples
 
