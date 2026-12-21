@@ -3509,6 +3509,52 @@ public final class ParquetTableReadWriteTest {
     }
 
     /**
+     * Reads V2 pages written by pyarrow 27.0.0 with each codec. pyarrow stores a page's data section uncompressed, with
+     * {@code is_compressed=false}, when the codec does not shrink it: here {@code incompressible} and both null
+     * columns, while {@code compressible} is compressed. The files are generated with:
+     *
+     * <pre>
+     * n = 1000
+     * def scramble(i):
+     *     v = (i * 2654435761) &amp; 0xFFFFFFFF
+     *     return v - (1 &lt;&lt; 32) if v &gt;= (1 &lt;&lt; 31) else v
+     *
+     * table = pa.table({
+     *     "incompressible": pa.array([scramble(i) for i in range(n)], pa.int32()),
+     *     "compressible": pa.array([i % 3 for i in range(n)], pa.int64()),
+     *     "allNull": pa.array([None] * n, pa.int32()),
+     *     "allNullDict": pa.array([None] * n, pa.int32()),
+     * })
+     * for codec in ["none", "snappy", "gzip", "zstd", "lz4"]:
+     *     pq.write_table(table, f"ReferenceParquetV2Pages_{codec}.parquet",
+     *                    data_page_version="2.0", compression=codec, use_dictionary=["allNullDict"])
+     * </pre>
+     */
+    @Test
+    public void testReadParquetV2PagesPerCodec() {
+        final Table expected = emptyTable(1000).update(
+                "incompressible = (int) (ii * 2654435761L)",
+                "compressible = ii % 3",
+                "allNull = (int) null",
+                "allNullDict = (int) null");
+        final List<String> failures = new ArrayList<>();
+        for (final String codec : List.of("none", "snappy", "gzip", "zstd", "lz4")) {
+            final String path = ParquetTableReadWriteTest.class
+                    .getResource("/ReferenceParquetV2Pages_" + codec + ".parquet").getFile();
+            try {
+                assertTableEquals(expected, readParquetFileFromGitLFS(new File(path)).select());
+            } catch (final RuntimeException | AssertionError e) {
+                Throwable root = e;
+                while (root.getCause() != null) {
+                    root = root.getCause();
+                }
+                failures.add(codec + ": " + root);
+            }
+        }
+        assertEquals("V2 page reads that failed, by codec", List.of(), failures);
+    }
+
+    /**
      * Test if the parquet reading code can read pre-generated parquet files which have different number of rows in each
      * page. Following is how these files are generated.
      *

@@ -218,8 +218,12 @@ final class ColumnPageReaderImpl implements ColumnPageReader {
         final ByteBuffer definitionLevels =
                 getCachedBuffer(channelContext, DEFINITION_LEVELS_BUFFER_KEY, definitionLevelsLength);
         readNBytes(in, definitionLevels.array(), definitionLevels.arrayOffset(), definitionLevelsLength);
-        final InputStream decompressed = compressorAdapter.decompress(in, compressedSize, uncompressedSize,
-                getDecompressorHolder(channelContext));
+        // Writers may store the data section uncompressed, e.g. when the codec would not shrink it. is_compressed
+        // defaults to true when absent.
+        final InputStream decompressed = header.isIs_compressed()
+                ? compressorAdapter.decompress(in, compressedSize, uncompressedSize,
+                        getDecompressorHolder(channelContext))
+                : in;
         return new DataPageV2Partial(repetitionLevels, definitionLevels, decompressed, uncompressedSize);
     }
 
