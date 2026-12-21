@@ -103,6 +103,91 @@ public class DeferredViewTableTest {
     }
 
     @Test
+    public void testCopyWithAttributesKeepsAttributesOffReferencedTable() {
+        testCopyWithAttributesKeepsAttributesOffReferencedTable(false);
+        testCopyWithAttributesKeepsAttributesOffReferencedTable(true);
+    }
+
+    private void testCopyWithAttributesKeepsAttributesOffReferencedTable(final boolean sourceRefreshing) {
+        final Table sourceTable = sourceRefreshing
+                ? TstUtils.testRefreshingTable(TableTools.intCol("X", 1, 2, 3))
+                : TableTools.newTable(TableTools.intCol("X", 1, 2, 3));
+        final DeferredViewTable original = DeferredViewTable.wrap(sourceTable.getDefinition(), "test",
+                new DeferredViewTable.TableReference(sourceTable), null);
+        final Table originalCoalesced = original.coalesce();
+
+        // DESCRIPTION_ATTRIBUTE is copied on coalesce. The copy has no deferred operation, so the copy's coalesce
+        // resolves to the original's coalesced table, which is the source table itself.
+        final Table tagged = original.withAttributes(Map.of(Table.DESCRIPTION_ATTRIBUTE, "tagged"));
+        Assertions.assertThat(tagged).isInstanceOf(DeferredViewTable.class);
+        final Table taggedCoalesced = tagged.coalesce();
+
+        Assertions.assertThat(taggedCoalesced.getAttribute(Table.DESCRIPTION_ATTRIBUTE)).isEqualTo("tagged");
+        Assertions.assertThat(taggedCoalesced).isNotSameAs(originalCoalesced);
+        Assertions.assertThat(originalCoalesced.hasAttribute(Table.DESCRIPTION_ATTRIBUTE)).isFalse();
+        Assertions.assertThat(original.coalesce().hasAttribute(Table.DESCRIPTION_ATTRIBUTE)).isFalse();
+        Assertions.assertThat(sourceTable.hasAttribute(Table.DESCRIPTION_ATTRIBUTE)).isFalse();
+        TstUtils.assertTableEquals(sourceTable, taggedCoalesced);
+    }
+
+    @Test
+    public void testCopyRemovingAttributesKeepsRemovedAttributesOffCoalescedResult() {
+        testCopyRemovingAttributesKeepsRemovedAttributesOffCoalescedResult(false);
+        testCopyRemovingAttributesKeepsRemovedAttributesOffCoalescedResult(true);
+    }
+
+    private void testCopyRemovingAttributesKeepsRemovedAttributesOffCoalescedResult(final boolean sourceRefreshing) {
+        // ADD_ONLY_TABLE_ATTRIBUTE is copied on coalesce but sits only on the referenced table, never on a deferred
+        // view, so no copy removes it.
+        final Table sourceTable = (sourceRefreshing
+                ? TstUtils.testRefreshingTable(TableTools.intCol("X", 1, 2, 3))
+                : TableTools.newTable(TableTools.intCol("X", 1, 2, 3)))
+                .withAttributes(Map.of(Table.ADD_ONLY_TABLE_ATTRIBUTE, true));
+        final DeferredViewTable original = DeferredViewTable.wrap(sourceTable.getDefinition(), "test",
+                new DeferredViewTable.TableReference(sourceTable), null);
+
+        // Both attributes are copied on coalesce.
+        final Table tagged = original.withAttributes(Map.of(
+                Table.DESCRIPTION_ATTRIBUTE, "tagged",
+                Table.SORTABLE_COLUMNS_ATTRIBUTE, "X"));
+        final Table taggedCoalesced = tagged.coalesce();
+
+        final Table without = tagged.withoutAttributes(List.of(Table.DESCRIPTION_ATTRIBUTE));
+        Assertions.assertThat(without).isInstanceOf(DeferredViewTable.class);
+        final Table withoutCoalesced = without.coalesce();
+        Assertions.assertThat(withoutCoalesced.hasAttribute(Table.DESCRIPTION_ATTRIBUTE)).isFalse();
+        Assertions.assertThat(withoutCoalesced.getAttribute(Table.SORTABLE_COLUMNS_ATTRIBUTE)).isEqualTo("X");
+        Assertions.assertThat(withoutCoalesced.getAttribute(Table.ADD_ONLY_TABLE_ATTRIBUTE)).isEqualTo(true);
+
+        final Table retained = tagged.retainingAttributes(List.of(Table.SORTABLE_COLUMNS_ATTRIBUTE));
+        Assertions.assertThat(retained).isInstanceOf(DeferredViewTable.class);
+        final Table retainedCoalesced = retained.coalesce();
+        Assertions.assertThat(retainedCoalesced.hasAttribute(Table.DESCRIPTION_ATTRIBUTE)).isFalse();
+        Assertions.assertThat(retainedCoalesced.getAttribute(Table.SORTABLE_COLUMNS_ATTRIBUTE)).isEqualTo("X");
+        Assertions.assertThat(retainedCoalesced.getAttribute(Table.ADD_ONLY_TABLE_ATTRIBUTE)).isEqualTo(true);
+
+        // Neither copy changes the table it was copied from.
+        Assertions.assertThat(taggedCoalesced.getAttribute(Table.DESCRIPTION_ATTRIBUTE)).isEqualTo("tagged");
+        Assertions.assertThat(tagged.coalesce().getAttribute(Table.DESCRIPTION_ATTRIBUTE)).isEqualTo("tagged");
+        TstUtils.assertTableEquals(sourceTable, withoutCoalesced);
+        TstUtils.assertTableEquals(sourceTable, retainedCoalesced);
+    }
+
+    @Test
+    public void testCopyWithoutCoalescedAttributesSharesReferencedTable() {
+        final Table sourceTable = TableTools.newTable(TableTools.intCol("X", 1, 2, 3));
+        final DeferredViewTable original = DeferredViewTable.wrap(sourceTable.getDefinition(), "test",
+                new DeferredViewTable.TableReference(sourceTable), null);
+
+        // PREVIEW_PARENT_TABLE is not copied on coalesce, so the copy has nothing to add to the referenced table.
+        final Table tagged = original.withAttributes(Map.of(Table.PREVIEW_PARENT_TABLE, sourceTable));
+        Assertions.assertThat(tagged).isInstanceOf(DeferredViewTable.class);
+
+        Assertions.assertThat(tagged.coalesce()).isSameAs(original.coalesce());
+        Assertions.assertThat(sourceTable.hasAttribute(Table.PREVIEW_PARENT_TABLE)).isFalse();
+    }
+
+    @Test
     public void testIsRefreshingViaFilter() {
         final TableDefinition resultDef = TableDefinition.of(
                 ColumnDefinition.ofTime("Timestamp"));

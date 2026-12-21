@@ -30,12 +30,13 @@ import java.util.function.LongUnaryOperator;
  * <p>
  * This is only designed to operate against a source table, which must be add-only. If the Timestamp source is a
  * {@link RegionedColumnSource}, then each region is assumed to be a partition. Otherwise, each contiguous range of row
- * keys is assumed to be a partition.
+ * keys is assumed to be a partition. {@link #mostRecentRows(Table, long)} has no timestamp column, so it treats each
+ * region as a partition when any column of the table is a {@link RegionedColumnSource}.
  * <p>
  * If you alter the source table before calling TailInitializationFilter, these assumptions may be violated and the
  * resulting table will not be filtered as desired.
  * <p>
- * Once initialized, the filter returns all new rows, rows that have already been passed are not removed or modified.
+ * Once initialized, the filter passes every new row. Rows already in the result are not removed or modified.
  * <p>
  * <b>Each partition in the input must be sorted by Timestamp, or the resulting table is undefined</b>. Null timestamps
  * are not permitted.
@@ -65,7 +66,7 @@ public class TailInitializationFilter {
      *
      * @param table the source table to filter
      * @param timestampName the name of the timestamp column
-     * @param nanos interval between the last row in a partition, in nanoseconds and rows that match the filter
+     * @param nanos the look-behind window in nanoseconds, measured from the newest timestamp in each partition
      * @return a table with only the most recent values in each partition
      */
     public static Table mostRecent(final Table table, final String timestampName, final long nanos) {

@@ -12,7 +12,6 @@ import io.deephaven.chunk.attributes.ChunkLengths;
 import io.deephaven.chunk.attributes.ChunkPositions;
 import io.deephaven.engine.table.Context;
 import io.deephaven.engine.table.impl.SortingOrder;
-import io.deephaven.engine.table.impl.sort.radix.BooleanIntRadixSortKernel;
 import io.deephaven.engine.table.impl.sort.timsort.*;
 import io.deephaven.chunk.*;
 
@@ -77,8 +76,6 @@ public interface IntSortKernel<SORT_VALUES_ATTR extends Any, PERMUTE_VALUES_ATTR
                 } else {
                     return DoubleIntTimsortDescendingKernel.createContext(size);
                 }
-            case Boolean:
-                return BooleanIntRadixSortKernel.createContext(size, order, preserveValues);
             case Object:
 
                 if (order == SortingOrder.Ascending) {

@@ -18,7 +18,10 @@ import io.deephaven.engine.table.TableUpdate;
 import io.deephaven.engine.table.TableUpdateListener;
 import io.deephaven.engine.table.impl.InstrumentedTableUpdateListener;
 import io.deephaven.engine.table.impl.QueryTable;
+import io.deephaven.engine.table.impl.SimpleListener;
 import io.deephaven.engine.table.impl.TableUpdateValidator;
+import io.deephaven.engine.table.impl.chunkfilter.ChunkFilter;
+import io.deephaven.engine.table.impl.chunkfilter.ChunkMatchFilterFactory;
 import io.deephaven.engine.table.impl.util.RuntimeMemory;
 import io.deephaven.engine.testutil.*;
 import io.deephaven.engine.testutil.generator.IntGenerator;
@@ -27,6 +30,7 @@ import io.deephaven.engine.testutil.testcase.RefreshingTableTestCase;
 import io.deephaven.engine.testutil.junit4.EngineCleanup;
 import io.deephaven.test.types.OutOfBandTest;
 import io.deephaven.time.DateTimeUtils;
+import io.deephaven.util.QueryConstants;
 import io.deephaven.util.SafeCloseable;
 import io.deephaven.util.annotations.ReferentialIntegrity;
 import org.junit.Assert;
@@ -47,6 +51,7 @@ import java.util.stream.Stream;
 import static io.deephaven.engine.testutil.TstUtils.*;
 import static io.deephaven.engine.util.TableTools.col;
 import static io.deephaven.engine.util.TableTools.intCol;
+import static io.deephaven.engine.util.TableTools.longCol;
 import static org.junit.Assert.*;
 
 @Category(OutOfBandTest.class)
@@ -244,10 +249,12 @@ public class TestWindowCheck {
         Assert.assertNull(resultSource.getPrev(3));
 
         // matching previous values uses the previous time, as getPrev does
+        final ChunkFilter inWindowFilter =
+                ChunkMatchFilterFactory.getChunkFilter(Boolean.class, MatchOptions.REGULAR, Boolean.TRUE);
         try (final WritableRowSet prevInWindow =
-                resultSource.match(true, MatchOptions.REGULAR, i(0, 1, 2, 3), Boolean.TRUE);
+                ChunkFilter.applyChunkFilter(i(0, 1, 2, 3), resultSource, true, inWindowFilter);
                 final WritableRowSet inWindow =
-                        resultSource.match(false, MatchOptions.REGULAR, i(0, 1, 2, 3), Boolean.TRUE)) {
+                        ChunkFilter.applyChunkFilter(i(0, 1, 2, 3), resultSource, false, inWindowFilter)) {
             Assert.assertEquals(i(1, 2), prevInWindow);
             Assert.assertEquals(i(2), inWindow);
         }
@@ -722,5 +729,149 @@ public class TestWindowCheck {
         updateGraph.runWithinUnitTestCycle(windowed.second::run);
         TableTools.showWithRowSet(windowed.first);
         assertTableEquals(tableToCheck.updateView("InWindow = false"), windowed.first);
+    }
+
+    /**
+     * A timestamp exactly the window's width before the current time is out of the window, and a row leaves the window
+     * on the first refresh at which its timestamp is that far in the past.
+     */
+    @Test
+    public void testWindowCheckExactBoundary() {
+        final long window = DateTimeUtils.MINUTE;
+        final long start = DateTimeUtils.epochNanos(DateTimeUtils.parseInstant("2022-07-14T09:30:00 NY"));
+        final TestClock timeProvider = new TestClock(start);
+        final QueryTable tableToCheck = testRefreshingTable(i(0, 1, 2, 3, 4).toTracking(),
+                col("Timestamp", instants(start - window - 1, start - window, start - window + 1, start,
+                        QueryConstants.NULL_LONG)));
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        final Pair<Table, WindowCheck.TimeWindowListener> windowed = updateGraph.sharedLock().computeLocked(
+                () -> WindowCheck.addTimeWindowInternal(
+                        timeProvider, tableToCheck, "Timestamp", window, "InWindow", false));
+        final SimpleListener listener = new SimpleListener(windowed.first);
+        windowed.first.addUpdateListener(listener);
+
+        windowed.second.validateQueue();
+        assertInWindow(windowed.first, false, false, true, true, null);
+
+        // one nanosecond later, the row that was one nanosecond inside the window is exactly at its start
+        timeProvider.now = start + 1;
+        updateGraph.runWithinUnitTestCycle(windowed.second::run);
+        windowed.second.validateQueue();
+        assertInWindow(windowed.first, false, false, false, true, null);
+        assertEquals(1, listener.getCount());
+        assertEquals(i(2), listener.getUpdate().modified());
+
+        // a row stays in the window until its timestamp is exactly the window's width in the past
+        timeProvider.now = start + window - 1;
+        updateGraph.runWithinUnitTestCycle(windowed.second::run);
+        windowed.second.validateQueue();
+        assertInWindow(windowed.first, false, false, false, true, null);
+        assertEquals(1, listener.getCount());
+
+        timeProvider.now = start + window;
+        updateGraph.runWithinUnitTestCycle(windowed.second::run);
+        windowed.second.validateQueue();
+        assertInWindow(windowed.first, false, false, false, false, null);
+        assertEquals(2, listener.getCount());
+        assertEquals(i(3), listener.getUpdate().modified());
+    }
+
+    /**
+     * A window of zero holds only the timestamps after the current time, such as the expiration times of options that
+     * have not expired. An option leaves the window at its expiration time.
+     */
+    @Test
+    public void testWindowCheckZeroWindow() {
+        final long start = DateTimeUtils.epochNanos(DateTimeUtils.parseInstant("2022-07-14T09:30:00 NY"));
+        final TestClock timeProvider = new TestClock(start);
+        final QueryTable tableToCheck = testRefreshingTable(i(0, 1, 2, 3, 4).toTracking(),
+                col("Expiration", instants(start - 1, start, start + 1, start + DateTimeUtils.MINUTE,
+                        QueryConstants.NULL_LONG)));
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        final Pair<Table, WindowCheck.TimeWindowListener> windowed = updateGraph.sharedLock().computeLocked(
+                () -> WindowCheck.addTimeWindowInternal(
+                        timeProvider, tableToCheck, "Expiration", 0, "InWindow", false));
+        final SimpleListener listener = new SimpleListener(windowed.first);
+        windowed.first.addUpdateListener(listener);
+
+        windowed.second.validateQueue();
+        assertInWindow(windowed.first, false, false, true, true, null);
+
+        timeProvider.now = start + 1;
+        updateGraph.runWithinUnitTestCycle(windowed.second::run);
+        windowed.second.validateQueue();
+        assertInWindow(windowed.first, false, false, false, true, null);
+        assertEquals(1, listener.getCount());
+        assertEquals(i(2), listener.getUpdate().modified());
+
+        timeProvider.now = start + DateTimeUtils.MINUTE;
+        updateGraph.runWithinUnitTestCycle(windowed.second::run);
+        windowed.second.validateQueue();
+        assertInWindow(windowed.first, false, false, false, false, null);
+        assertEquals(2, listener.getCount());
+        assertEquals(i(3), listener.getUpdate().modified());
+
+        // a static table whose options have all expired, the last exactly now, can never change
+        final QueryTable expired = testTable(i(0, 1).toTracking(), col("Expiration", instants(start - 1, start)));
+        final Pair<Table, WindowCheck.TimeWindowListener> expiredWindowed = WindowCheck.addTimeWindowInternal(
+                new TestClock(start), expired, "Expiration", 0, "InWindow", false);
+        assertFalse(expiredWindowed.first.isRefreshing());
+        assertInWindow(expiredWindowed.first, false, false);
+    }
+
+    /**
+     * Timestamps far from the current time, and windows of extreme widths, are compared exactly, although the time
+     * elapsed between the timestamp and the current time does not fit in a long.
+     */
+    @Test
+    public void testWindowCheckElapsedTimeOverflow() {
+        final long now = DateTimeUtils.epochNanos(DateTimeUtils.parseInstant("2022-07-14T09:30:00 NY"));
+        final long longAgo = DateTimeUtils.epochNanos(DateTimeUtils.parseInstant("1700-01-01T00:00:00 UTC"));
+        // the elapsed times between these timestamps overflow a long
+        assertTrue(now - longAgo < 0);
+        assertTrue(longAgo - Long.MAX_VALUE > 0);
+
+        // a long column, because an Instant column cannot hold every long of nanoseconds
+        final QueryTable tableToCheck = testTable(i(0, 1, 2, 3, 4, 5, 6).toTracking(),
+                longCol("Timestamp", longAgo, now - Long.MAX_VALUE, now - Long.MAX_VALUE + 1, now,
+                        now + DateTimeUtils.MINUTE, now + DateTimeUtils.MINUTE + 1, Long.MAX_VALUE));
+
+        assertInWindow(windowAt(now, tableToCheck, DateTimeUtils.MINUTE),
+                false, false, false, true, true, true, true);
+        assertInWindow(windowAt(now, tableToCheck, Long.MAX_VALUE),
+                false, false, true, true, true, true, true);
+        assertInWindow(windowAt(now, tableToCheck, -DateTimeUtils.MINUTE),
+                false, false, false, false, false, true, true);
+        assertInWindow(windowAt(now, tableToCheck, Long.MIN_VALUE),
+                false, false, false, false, false, false, false);
+
+        // a current time long ago has every later timestamp in its future
+        assertInWindow(windowAt(longAgo, tableToCheck, DateTimeUtils.MINUTE),
+                true, true, true, true, true, true, true);
+        assertInWindow(windowAt(longAgo, tableToCheck, 0),
+                false, true, true, true, true, true, true);
+    }
+
+    private static Table windowAt(final long now, final QueryTable table, final long windowNanos) {
+        return WindowCheck.addTimeWindowInternal(new TestClock(now), table, "Timestamp", windowNanos, "InWindow",
+                false).first;
+    }
+
+    private static Instant[] instants(final long... epochNanos) {
+        return Arrays.stream(epochNanos).mapToObj(DateTimeUtils::epochNanosToInstant).toArray(Instant[]::new);
+    }
+
+    /**
+     * Assert the in-window values of a table whose row keys are 0 through expected.length - 1, both one row at a time
+     * and in chunks.
+     */
+    private static void assertInWindow(final Table windowed, final Boolean... expected) {
+        final ColumnSource<Boolean> resultSource = windowed.getColumnSource("InWindow", Boolean.class);
+        for (int ii = 0; ii < expected.length; ++ii) {
+            assertEquals("row " + ii, expected[ii], resultSource.get(ii));
+        }
+        assertTableEquals(TableTools.newTable(col("InWindow", expected)), windowed.view("InWindow"));
     }
 }

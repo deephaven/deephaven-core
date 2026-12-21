@@ -7,9 +7,9 @@ package io.deephaven.proto.backplane.grpc;
 
 import "deephaven_core/proto/ticket.proto";
 
+option go_package = "github.com/deephaven/deephaven-core/go/internal/proto/session";
 option java_multiple_files = true;
 option optimize_for = SPEED;
-option go_package = "github.com/deephaven/deephaven-core/go/internal/proto/session";
 
 /*
  * User supplied Flight.Ticket(s) should begin with 'e' byte followed by an signed little-endian int. The client is only
@@ -27,27 +27,6 @@ option go_package = "github.com/deephaven/deephaven-core/go/internal/proto/sessi
  * release them.
  */
 service SessionService {
-  /*
-   * Handshake between client and server to create a new session. The response includes a metadata header name and the
-   * token to send on every subsequent request. The auth mechanisms here are unary to best support grpc-web.
-   *
-   * Deprecated: Please use Flight's Handshake or http authorization headers instead.
-   */
-  rpc NewSession(HandshakeRequest) returns (HandshakeResponse) {
-    option deprecated = true;
-  }
-
-  /*
-   * Keep-alive a given token to ensure that a session is not cleaned prematurely. The response may include an updated
-   * token that should replace the existing token for subsequent requests.
-   *
-   * Deprecated: Please use Flight's Handshake with an empty payload.
-   */
-  rpc RefreshSessionToken(HandshakeRequest) returns (HandshakeResponse) {
-    option deprecated = true;
-  }
-
-
   /*
    * Proactively close an open session. Sessions will automatically close on timeout. When a session is closed, all
    * unreleased exports will be automatically released.
@@ -110,7 +89,6 @@ message WrappedAuthenticationRequest {
  * The request that a client provides to a server on handshake.
  */
 message HandshakeRequest {
-
   /*
    * A defined protocol version.
    *
@@ -118,12 +96,12 @@ message HandshakeRequest {
    * - protocol = 0: most recent HandshakeResponse payload
    * - protocol = 1: payload is BasicAuth
    */
-  sint32 auth_protocol = 1 [deprecated=true];
+  sint32 auth_protocol = 1 [deprecated = true];
 
   /*
    * Arbitrary auth/handshake info.
    */
-  bytes payload = 2 [deprecated=true];
+  bytes payload = 2 [deprecated = true];
 }
 
 /*
@@ -132,27 +110,32 @@ message HandshakeRequest {
  * epoch. Clients are encouraged to use the expiration delay and cookie deadline to determine a good time to refresh.
  */
 message HandshakeResponse {
-
   /*
    * The metadata header to identify the session. This value is static and defined via configuration.
    */
-  bytes metadata_header = 1 [deprecated=true];
+  bytes metadata_header = 1 [deprecated = true];
 
   /*
    * Arbitrary session_token to assign to the value to the provided metadata header.
    */
-  bytes session_token = 2 [deprecated=true];
+  bytes session_token = 2 [deprecated = true];
 
   /*
    * When this session_token will be considered invalid by the server.
    */
-  sint64 token_deadline_time_millis = 3 [jstype=JS_STRING, deprecated = true];
+  sint64 token_deadline_time_millis = 3 [
+    jstype = JS_STRING,
+    deprecated = true
+  ];
 
   /*
    * The length of time that this token was intended to live. Note that `refreshSessionToken` may return the
    * existing token to reduce overhead and to prevent denial-of-service caused by refreshing too frequently.
    */
-  sint64 token_expiration_delay_millis = 4 [jstype=JS_STRING, deprecated = true];
+  sint64 token_expiration_delay_millis = 4 [
+    jstype = JS_STRING,
+    deprecated = true
+  ];
 }
 
 message CloseSessionResponse {

@@ -5,8 +5,6 @@ package io.deephaven.time;
 
 import java.time.*;
 import java.util.HashMap;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 // TODO: Move?
 
@@ -56,7 +54,8 @@ public class TimeLiteralReplacedExpression {
 
     /**
      * Converts a query expression to a {@link TimeLiteralReplacedExpression}, where the time, period, and datetime
-     * literals are replaced by instance variables.
+     * literals are replaced by instance variables. Single-quoted text inside a backtick or double-quoted string
+     * literal, or inside a comment, is left unchanged.
      *
      * @param expression query expression to convert.
      * @return a {@link TimeLiteralReplacedExpression} where time, period, and datetime literals have been replaced by
@@ -77,62 +76,75 @@ public class TimeLiteralReplacedExpression {
         int durationIndex = 0;
         int tzIndex = 0;
 
-        final Matcher matcher = Pattern.compile("'[^']*'").matcher(expression);
-
-        while (matcher.find()) {
-            String s = expression.substring(matcher.start() + 1, matcher.end() - 1);
-
-            if (s.length() <= 1) {
-                // leave chars and also bad empty ones alone
+        final int len = expression.length();
+        int pos = 0;
+        while (pos < len) {
+            final char c = expression.charAt(pos);
+            if (c == '/' && pos + 1 < len && (expression.charAt(pos + 1) == '*' || expression.charAt(pos + 1) == '/')) {
+                final int commentEnd = endOfComment(expression, pos);
+                convertedFormula.append(expression, pos, commentEnd);
+                pos = commentEnd;
+                continue;
+            }
+            if (c != '`' && c != '"' && c != '\'') {
+                convertedFormula.append(c);
+                pos++;
+                continue;
+            }
+            final int end = endOfLiteral(expression, pos);
+            if (end < 0) {
+                convertedFormula.append(expression, pos, len);
+                break;
+            }
+            if (c != '\'') {
+                convertedFormula.append(expression, pos, end);
+                pos = end;
                 continue;
             }
 
-            if (DateTimeUtils.parseInstantQuiet(s) != null) {
-                matcher.appendReplacement(convertedFormula, "_instant" + dateTimeIndex);
+            final String s = expression.substring(pos + 1, end - 1);
+            pos = end;
+
+            if (s.length() <= 1 || s.charAt(0) == '\\') {
+                // leave chars, escaped chars, and also bad empty ones alone
+                convertedFormula.append('\'').append(s).append('\'');
+            } else if (DateTimeUtils.parseInstantQuiet(s) != null) {
+                convertedFormula.append("_instant").append(dateTimeIndex);
                 instanceVariablesString.append("        private Instant _instant").append(dateTimeIndex)
-                        .append("=DateTimeUtils.parseInstant(\"")
-                        .append(expression, matcher.start() + 1, matcher.end() - 1).append("\");\n");
+                        .append("=DateTimeUtils.parseInstant(\"").append(s).append("\");\n");
                 newVariables.put("_instant" + dateTimeIndex, Instant.class);
 
                 dateTimeIndex++;
             } else if (DateTimeUtils.parsePeriodQuiet(s) != null) {
-                matcher.appendReplacement(convertedFormula, "_period" + periodIndex);
+                convertedFormula.append("_period").append(periodIndex);
                 instanceVariablesString.append("        private java.time.Period _period").append(periodIndex)
-                        .append("=DateTimeUtils.parsePeriod(\"")
-                        .append(expression, matcher.start() + 1, matcher.end() - 1)
-                        .append("\");\n");
+                        .append("=DateTimeUtils.parsePeriod(\"").append(s).append("\");\n");
                 newVariables.put("_period" + periodIndex, Period.class);
 
                 periodIndex++;
             } else if (DateTimeUtils.parseDurationQuiet(s) != null) {
-                matcher.appendReplacement(convertedFormula, "_duration" + durationIndex);
+                convertedFormula.append("_duration").append(durationIndex);
                 instanceVariablesString.append("        private java.time.Duration _duration").append(durationIndex)
-                        .append("=DateTimeUtils.parseDuration(\"")
-                        .append(expression, matcher.start() + 1, matcher.end() - 1)
-                        .append("\");\n");
+                        .append("=DateTimeUtils.parseDuration(\"").append(s).append("\");\n");
                 newVariables.put("_duration" + durationIndex, Duration.class);
 
                 durationIndex++;
             } else if (DateTimeUtils.parseLocalDateQuiet(s) != null) {
-                matcher.appendReplacement(convertedFormula, "_localDate" + localDateIndex);
+                convertedFormula.append("_localDate").append(localDateIndex);
                 instanceVariablesString.append("        private java.time.LocalDate _localDate").append(localDateIndex)
-                        .append("=DateTimeUtils.parseLocalDate(\"")
-                        .append(expression, matcher.start() + 1, matcher.end() - 1)
-                        .append("\");\n");
+                        .append("=DateTimeUtils.parseLocalDate(\"").append(s).append("\");\n");
                 newVariables.put("_localDate" + localDateIndex, LocalDate.class);
                 localDateIndex++;
             } else if (DateTimeUtils.parseLocalTimeQuiet(s) != null) {
-                matcher.appendReplacement(convertedFormula, "_localTime" + nanosIndex);
+                convertedFormula.append("_localTime").append(nanosIndex);
                 instanceVariablesString.append("        private java.time.LocalTime _localTime").append(nanosIndex)
-                        .append("=DateTimeUtils.parseLocalTime(\"")
-                        .append(expression, matcher.start() + 1, matcher.end() - 1).append("\");\n");
+                        .append("=DateTimeUtils.parseLocalTime(\"").append(s).append("\");\n");
                 newVariables.put("_localTime" + nanosIndex, LocalTime.class);
                 nanosIndex++;
             } else if (DateTimeUtils.parseTimeZoneQuiet(s) != null) {
-                matcher.appendReplacement(convertedFormula, "_timeZone" + tzIndex);
+                convertedFormula.append("_timeZone").append(tzIndex);
                 instanceVariablesString.append("        private java.time.ZoneId _timeZone").append(tzIndex)
-                        .append("=DateTimeUtils.parseTimeZone(\"")
-                        .append(expression, matcher.start() + 1, matcher.end() - 1).append("\");\n");
+                        .append("=DateTimeUtils.parseTimeZone(\"").append(s).append("\");\n");
                 newVariables.put("_timeZone" + tzIndex, ZoneId.class);
                 tzIndex++;
             } else {
@@ -141,10 +153,44 @@ public class TimeLiteralReplacedExpression {
             }
         }
 
-        matcher.appendTail(convertedFormula);
-
         return new TimeLiteralReplacedExpression(
                 convertedFormula.toString(), instanceVariablesString.toString(), newVariables);
+    }
+
+    /**
+     * Returns the index just past the {@code /*} or {@code //} comment that opens at {@code start}, or the expression's
+     * length if it is unterminated. A line comment ends before its line terminator ({@code \n} or {@code \r}).
+     */
+    private static int endOfComment(final String expression, final int start) {
+        if (expression.charAt(start + 1) == '*') {
+            final int close = expression.indexOf("*/", start + 2);
+            return close < 0 ? expression.length() : close + 2;
+        }
+        for (int i = start + 2; i < expression.length(); i++) {
+            final char c = expression.charAt(i);
+            if (c == '\n' || c == '\r') {
+                return i;
+            }
+        }
+        return expression.length();
+    }
+
+    /**
+     * Returns the index just past the backtick, double-quoted, or single-quoted literal that opens at {@code start}, or
+     * -1 if it is unterminated. A backslash escapes the next character, as in
+     * {@code QueryLanguageParser.convertBackticks}.
+     */
+    private static int endOfLiteral(final String expression, final int start) {
+        final char quote = expression.charAt(start);
+        for (int i = start + 1; i < expression.length(); i++) {
+            final char c = expression.charAt(i);
+            if (c == '\\') {
+                i++;
+            } else if (c == quote) {
+                return i + 1;
+            }
+        }
+        return -1;
     }
 
 }

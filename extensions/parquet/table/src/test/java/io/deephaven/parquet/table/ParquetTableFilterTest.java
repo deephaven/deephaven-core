@@ -4,8 +4,10 @@
 package io.deephaven.parquet.table;
 
 import com.google.common.collect.Lists;
+import io.deephaven.api.ColumnName;
 import io.deephaven.api.RawString;
 import io.deephaven.api.filter.Filter;
+import io.deephaven.api.filter.FilterPattern;
 import io.deephaven.base.FileUtils;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.context.QueryScope;
@@ -62,6 +64,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 import java.util.stream.LongStream;
 
@@ -1556,6 +1559,54 @@ public final class ParquetTableFilterTest {
         }
     }
 
+    /**
+     * An inverted filter ({@link WhereFilterInvertedImpl}) pushes the filter inside the inversion down to the row group
+     * metadata and the dictionaries, and agrees with the in-memory table, null rows included.
+     */
+    @Test
+    public void invertedFiltersPushDown() {
+        final String destPath = Path.of(rootFile.getPath(), "invertedPushdown").toString();
+        final int tableSize = 100_000;
+        final Table source = TableTools.emptyTable(tableSize).update(
+                "I = (int) ii",
+                "S = ii % 11 == 0 ? null : `v` + (ii % 5)");
+        writeTables(destPath, splitTable(source, 10, false), EMPTY);
+        final Table diskTable = ParquetTools.readTable(destPath);
+        final Table memTable = diskTable.select();
+
+        // Row group metadata prunes the nine files of rows at or above 10,000 for the plain filter, which proves those
+        // rows match the inversion. The statistics only prune, so the first file's rows still need a scan (DH-19666).
+        final WhereFilter notBelow = WhereFilterInvertedImpl.of(getExpression("I < 10000"));
+        filterAndVerifyResults(diskTable, memTable, notBelow);
+        assertInvertedPrunes(notBelow, diskTable, tableSize);
+
+        // Dictionary, through the match filter: a null row does not match the values, so the inverted match keeps the
+        // null row.
+        final WhereFilter notV1 = WhereFilterInvertedImpl.of(getExpression("S in `v1`, `v3`"));
+        filterAndVerifyResults(diskTable, memTable, notV1);
+        assertInvertedPrunes(notV1, diskTable, tableSize);
+        Assert.assertFalse(diskTable.where(notV1.copy()).where("isNull(S)").isEmpty());
+
+        // Dictionary, through the chunk filter a pattern filter exposes: a null row does not match the pattern, so the
+        // inverted pattern keeps the null row.
+        final WhereFilter notPattern = WhereFilterInvertedImpl.of(WhereFilter.of(FilterPattern.of(
+                ColumnName.of("S"), Pattern.compile("v1"), FilterPattern.Mode.MATCHES, false)));
+        filterAndVerifyResults(diskTable, memTable, notPattern);
+        assertInvertedPrunes(notPattern, diskTable, tableSize);
+        Assert.assertFalse(diskTable.where(notPattern.copy()).where("isNull(S)").isEmpty());
+    }
+
+    /**
+     * A where on {@code diskTable} with the inverted {@code filter} scans fewer than half of the rows.
+     */
+    private static void assertInvertedPrunes(final WhereFilter filter, final Table diskTable, final int tableSize) {
+        final RowSetCapturingFilter capturing = new RowSetCapturingFilter(filter.copy());
+        diskTable.where(capturing).coalesce();
+        Assert.assertTrue(filter + " should be pushed down, but scanned " + capturing.numRowsProcessed()
+                + " of " + tableSize + " rows",
+                capturing.numRowsProcessed() < tableSize / 2);
+    }
+
     private static void assertPrunes(final String expr, final Table diskTable, final int tableSize) {
         final RowSetCapturingFilter capturing = new RowSetCapturingFilter(getExpression(expr));
         diskTable.where(capturing).coalesce();
@@ -2960,8 +3011,8 @@ public final class ParquetTableFilterTest {
                 WhereFilterInvertedImpl.of(filterB.withDeclaredBarriers("b1")),
                 WhereFilterInvertedImpl.of(filterA.withRespectedBarriers("b1")));
         result = diskTable.where(f).coalesce();
-        // filterA not recognized as a range filter (because of the inversion), so applied to index table rows.
-        assertEquals(97, filterA.numRowsProcessed());
+        // The filter inside filterA's inversion is a range filter, answered by binary search on the index, as above.
+        assertEquals(0, filterA.numRowsProcessed());
         assertEquals(100_000, filterB.numRowsProcessed());
 
         assertEquals(26430, result.size());

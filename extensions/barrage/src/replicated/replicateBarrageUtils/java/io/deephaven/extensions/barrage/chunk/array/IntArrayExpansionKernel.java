@@ -106,7 +106,8 @@ public class IntArrayExpansionKernel implements ArrayExpansionKernel<int[]> {
         final WritableObjectChunk<int[], A> result = BaseChunkReader.castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, itemsInBatch),
+                itemsInBatch,
+                totalRows,
                 WritableObjectChunk::makeWritableChunk,
                 WritableChunk::asWritableObjectChunk);
 

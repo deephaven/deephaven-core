@@ -2,7 +2,7 @@
 title: write
 ---
 
-The `write` method will write a table to a standard Parquet file.
+The `write` function writes a table to a standard Parquet file.
 
 ## Syntax
 
@@ -76,7 +76,7 @@ The maximum number of bytes the writer should add to the dictionary before switc
 </Param>
 <Param name="target_page_size" type="int | None" optional>
 
-The target page size in bytes. If not specified, defaults to 2^20 bytes (1 MiB).
+The target page size in bytes. If not specified, defaults to 2^16 bytes (64 KiB).
 
 </Param>
 <Param name="generate_metadata_files" type="bool | None" optional>
@@ -86,7 +86,7 @@ Whether to generate Parquet `_metadata` and `_common_metadata` files. These file
 </Param>
 <Param name="index_columns" type="Sequence[Sequence[str]] | None" optional>
 
-Sequence of sequences containing the column names for indexes to persist. The write operation will store the index info for the provided columns as sidecar tables. For example, if the input is `[["Col1"], ["Col1", "Col2"]]`, the write operation will store the index info for `["Col1"]` and for `["Col1", "Col2"]`. By default, data indexes to write are determined by those present on the source table.
+Sequence of sequences containing the column names for indexes to persist. The write operation will store the index info for the provided columns as sidecar tables. For example, if the input is `[["Col1"], ["Col1", "Col2"]]`, the write operation will store the index info for `["Col1"]` and for `["Col1", "Col2"]`. By default, data indexes to write are determined by those present on the source table. An empty sequence writes no indexes.
 
 </Param>
 <Param name="row_group_info" type="RowGroupInfo | None" optional>

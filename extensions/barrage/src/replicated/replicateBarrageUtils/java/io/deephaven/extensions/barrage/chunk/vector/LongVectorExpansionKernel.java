@@ -111,7 +111,8 @@ public class LongVectorExpansionKernel implements VectorExpansionKernel<LongVect
         final WritableObjectChunk<LongVector, A> result = BaseChunkReader.castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, itemsInBatch),
+                itemsInBatch,
+                totalRows,
                 WritableObjectChunk::makeWritableChunk,
                 WritableChunk::asWritableObjectChunk);
 

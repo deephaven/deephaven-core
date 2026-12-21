@@ -35,6 +35,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayDeque;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ScheduledExecutorService;
@@ -151,6 +152,7 @@ public class BarrageRedirectedTable extends BarrageTable {
         if (update.isSnapshot) {
             updateServerViewport(update.snapshotRowSet, update.snapshotColumns, update.snapshotRowSetIsReversed);
         }
+        checkColumnData(update);
 
         // make sure that these RowSet updates make some sense compared with each other, and our current view of the
         // table
@@ -229,31 +231,7 @@ public class BarrageRedirectedTable extends BarrageTable {
                     }
                 }
 
-                // update the column sources (in manageable batch sizes)
-                for (int ii = 0; ii < update.addColumnData.length; ++ii) {
-                    if (isSubscribedColumn(ii)) {
-                        final BarrageMessage.AddColumnData column = update.addColumnData[ii];
-                        try (final ChunkSink.FillFromContext fillContext =
-                                destSources[ii].makeFillFromContext(addBatchSize);
-                                final RowSequence.Iterator destIterator = destinationRowSet.getRowSequenceIterator()) {
-                            // grab the matching rows from each chunk
-                            for (final Chunk<Values> chunk : column.data) {
-                                // track where we are in the current chunk
-                                int chunkOffset = 0;
-                                while (chunkOffset < chunk.size()) {
-                                    // don't overrun the chunk boundary
-                                    int effectiveBatchSize = Math.min(addBatchSize, chunk.size() - chunkOffset);
-                                    final RowSequence chunkKeys =
-                                            destIterator.getNextRowSequenceWithLength(effectiveBatchSize);
-                                    Chunk<Values> slicedChunk = chunk.slice(chunkOffset, effectiveBatchSize);
-                                    destSources[ii].fillFromChunk(fillContext, slicedChunk, chunkKeys);
-                                    chunkOffset += effectiveBatchSize;
-                                }
-                            }
-                            Assert.assertion(!destIterator.hasMore(), "not all rowsIncluded were processed");
-                        }
-                    }
-                }
+                fillAddedRows(update, destinationRowSet);
             }
 
             final ModifiedColumnSet modifiedColumnSet = getModifiedColumnSetForUpdates();
@@ -267,6 +245,10 @@ public class BarrageRedirectedTable extends BarrageTable {
                 // perform the modification operations in batches for efficiency
                 final int modBatchSize = (int) Math.min(column.rowsModified.size(), BATCH_SIZE);
                 modifiedColumnSet.setColumnWithIndex(ii);
+                if (isNullColumn(ii)) {
+                    // the column's values are all null, before and after the modification
+                    continue;
+                }
 
                 try (final ChunkSource.FillContext redirContext = rowRedirection.makeFillContext(modBatchSize, null);
                         final ChunkSink.FillFromContext fillContext = destSources[ii].makeFillFromContext(modBatchSize);
@@ -392,12 +374,19 @@ public class BarrageRedirectedTable extends BarrageTable {
         UpdateCoalescer coalescer = null;
         boolean acknowledged = false;
         try {
-            for (final BarrageMessage update : localPendingUpdates) {
+            final Iterator<BarrageMessage> updates = localPendingUpdates.iterator();
+            while (updates.hasNext()) {
+                final BarrageMessage update = updates.next();
                 final long startTm = System.nanoTime();
                 // A snapshot carrying no viewport is how the server acknowledges that a full subscription is
                 // satisfied.
                 acknowledged |= update.isSnapshot && update.snapshotRowSet == null;
-                coalescer = processUpdate(update, coalescer);
+                try {
+                    coalescer = processUpdate(update, coalescer);
+                } catch (final Throwable err) {
+                    releaseFailedBatch(update, updates, localPendingUpdates);
+                    throw err;
+                }
                 update.close();
                 recordMetric(stats -> stats.processUpdate, System.nanoTime() - startTm);
             }
@@ -412,6 +401,10 @@ public class BarrageRedirectedTable extends BarrageTable {
                 // publish.
                 incomplete = false;
                 maybeEnablePrevTracking();
+                // The rows applied while incomplete may have changed this table on this cycle, which publishes no
+                // update. Record the step before the subscription completes, so that a concurrent snapshot reads the
+                // current values rather than the previous ones.
+                setLastNotificationStep(getUpdateGraph().clock().currentStep());
             }
             return null;
         } finally {

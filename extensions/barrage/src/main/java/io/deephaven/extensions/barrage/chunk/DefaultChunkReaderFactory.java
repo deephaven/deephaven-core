@@ -342,6 +342,19 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
         } else {
             mode = ListChunkReader.Mode.FIXED;
             fixedSizeLength = ((ArrowType.FixedSizeList) field.getType()).getListSize();
+            // every row of an empty fixed-size list is the same empty array, which the list's buffers do not bound
+            if (fixedSizeLength < 1) {
+                throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
+                        "Fixed-size list declares a list size of " + fixedSizeLength + "; the size must be positive");
+            }
+            // every row of a fixed-size list of Null elements is the same array of nulls, which no buffer bounds;
+            // the index buffer of dictionary-encoded Null elements does bound the rows
+            final Field elementField = field.getChildren().get(0);
+            if (elementField.getType().getTypeID() == ArrowType.ArrowTypeID.Null
+                    && !BarrageUtil.isDictionaryEncoded(elementField)) {
+                throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
+                        "Fixed-size list of Null elements; every row is the same array of nulls");
+            }
         }
 
         final BarrageTypeInfo<Field> componentTypeInfo;
@@ -397,6 +410,11 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
             @Nullable final Map<Long, ChunkReader<? extends WritableChunk<Values>>> dictValuesReaders) {
         // TODO (DH-18680): user controlled destination map type (such as immutable map)
         final Field structField = field.getChildren().get(0);
+        // a map's keys must not be null; with keys of the Null type, neither child's buffers would bound the entries
+        if (structField.getChildren().get(0).getType().getTypeID() == ArrowType.ArrowTypeID.Null) {
+            throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
+                    "Map with Null keys; a map's keys must not be null");
+        }
         final BarrageTypeInfo<Field> keyTypeInfo = BarrageUtil.getDefaultType(structField.getChildren().get(0));
         final BarrageTypeInfo<Field> valueTypeInfo = BarrageUtil.getDefaultType(structField.getChildren().get(1));
 
@@ -414,6 +432,14 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
             @NotNull final BarrageOptions options,
             @Nullable final DictionaryReaderRegistry registry,
             @Nullable final Map<Long, ChunkReader<? extends WritableChunk<Values>>> dictValuesReaders) {
+        // the run ends' buffers bound the run count, so the run ends must be integers; a run ends child of a type that
+        // has no buffers, such as the Null type, would let a batch declare runs that no bytes back
+        final ArrowType runEndsType = field.getChildren().get(0).getType();
+        if (runEndsType.getTypeID() != ArrowType.ArrowTypeID.Int) {
+            throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
+                    "Run-end-encoded field '" + field.getName() + "' has run ends of type " + runEndsType
+                            + "; run ends must be 16, 32 or 64 bit integers");
+        }
         final BarrageTypeInfo<Field> runEndsTypeInfo = BarrageUtil.getDefaultType(field.getChildren().get(0));
         // Like the writer, read the values child as the requested Deephaven type, which may be a reinterpreted type
         // (e.g. long for an Instant column), and expand runs into that chunk type rather than the field's default type.
@@ -491,6 +517,8 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
         // The values reader produces chunks of the requested Deephaven type, which may be a reinterpreted type (e.g.
         // long for an Instant column), so expand indices into that chunk type rather than the field's default type.
         final ChunkType valuesChunkType = valuesTypeInfo.chunkType();
+        // Values of the Null type get a NullChunkReader. No buffers bound the count of such values, so
+        // DictionaryReaderRegistry#readAndUpdate does not decode the values: the dictionary keeps only the count.
         if (dictValuesReaders != null) {
             dictValuesReaders.computeIfAbsent(dictId,
                     id -> newReaderPojo(valuesTypeInfo, options, false, null, null));
@@ -1051,7 +1079,14 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
             final ArrowType arrowType,
             final BarrageTypeInfo<Field> typeInfo,
             final BarrageOptions options) {
-        return new VarBinaryChunkReader<>(ArrowIpcUtil::deserialize);
+        return new VarBinaryChunkReader<>((buf, offset, length) -> {
+            try {
+                return ArrowIpcUtil.deserialize(buf, offset, length);
+            } catch (final IOException e) {
+                // the value is the peer's: a value that does not hold a whole schema message is invalid wire data
+                throw new InvalidWireDataException("a schema value is not a serialized schema: " + e.getMessage());
+            }
+        });
     }
 
     private static ChunkReader<WritableObjectChunk<LocalTime, Values>> timeToLocalTime(
@@ -1164,14 +1199,53 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
                 });
     }
 
+    /**
+     * Returns the byte width of a decimal column's values, after checking the bit width that the schema declares. Arrow
+     * decimals are 32, 64, 128 or 256 bits wide. Any scale is valid: a {@link BigDecimal} holds the unscaled value and
+     * the scale as they are.
+     */
+    private static int decimalByteWidth(final ArrowType.Decimal decimalType) {
+        final int bitWidth = decimalType.getBitWidth();
+        return switch (bitWidth) {
+            case 32, 64, 128, 256 -> bitWidth / 8;
+            default -> throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
+                    "Unexpected decimal bit width: " + bitWidth);
+        };
+    }
+
+    /**
+     * Returns the power of ten by which a decimal read as a {@link BigInteger} is scaled. The power, and the integer
+     * that a negative scale produces, grow with the scale, so the scale's magnitude may not exceed the most digits that
+     * a value of the decimal's width holds; a larger positive scale would truncate every value to zero anyway.
+     */
+    private static BigInteger bigIntegerScaleFactor(final ArrowType.Decimal decimalType) {
+        final int bitWidth = decimalType.getBitWidth();
+        final int maxDigits = switch (bitWidth) {
+            case 32 -> 9;
+            case 64 -> 18;
+            case 128 -> 38;
+            // 256 bits: decimalByteWidth has rejected every other width
+            default -> 76;
+        };
+        final int scale = decimalType.getScale();
+        if (scale < -maxDigits || scale > maxDigits) {
+            throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, "Decimal scale " + scale
+                    + " is outside [-" + maxDigits + ", " + maxDigits + "] for a " + bitWidth
+                    + "-bit decimal read as a BigInteger");
+        }
+        return BigInteger.TEN.pow(Math.abs(scale));
+    }
+
     private static ChunkReader<WritableObjectChunk<BigInteger, Values>> decimalToBigInteger(
             final ArrowType arrowType,
             final BarrageTypeInfo<Field> typeInfo,
             final BarrageOptions options) {
         // note this mapping is particularly useful if scale == 0
         final ArrowType.Decimal decimalType = (ArrowType.Decimal) arrowType;
-        final int byteWidth = decimalType.getBitWidth() / 8;
+        final int byteWidth = decimalByteWidth(decimalType);
         final int scale = decimalType.getScale();
+        // computed once for the column, not once per value; a negative scale multiplies the unscaled value
+        final BigInteger scaleFactor = bigIntegerScaleFactor(decimalType);
 
         return new FixedWidthChunkReader<>(byteWidth, false, options, dataInput -> {
             final byte[] value = new byte[byteWidth];
@@ -1190,7 +1264,7 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
             if (scale == 0) {
                 return unscaledValue;
             }
-            return unscaledValue.divide(BigInteger.TEN.pow(scale));
+            return scale > 0 ? unscaledValue.divide(scaleFactor) : unscaledValue.multiply(scaleFactor);
         });
     }
 
@@ -1223,7 +1297,7 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
             final BarrageTypeInfo<Field> typeInfo,
             final BarrageOptions options) {
         final ArrowType.Decimal decimalType = (ArrowType.Decimal) arrowType;
-        final int byteWidth = decimalType.getBitWidth() / 8;
+        final int byteWidth = decimalByteWidth(decimalType);
         final int scale = decimalType.getScale();
 
         return new FixedWidthChunkReader<>(byteWidth, false, options, dataInput -> {
@@ -1709,12 +1783,25 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
         return new BooleanChunkReader();
     }
 
+    /**
+     * Returns the byte width of a fixed-size binary column's values, after checking that the schema declares a positive
+     * width. Every value of a zero-width column is the same empty array, which the column's buffers do not bound, so
+     * that a peer could make the reader allocate one array per declared row from a message of a few bytes.
+     */
+    private static int fixedSizeBinaryWidth(final ArrowType.FixedSizeBinary fixedSizeBinary) {
+        final int byteWidth = fixedSizeBinary.getByteWidth();
+        if (byteWidth < 1) {
+            throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
+                    "Fixed-size binary declares a byte width of " + byteWidth + "; the width must be positive");
+        }
+        return byteWidth;
+    }
+
     private static ChunkReader<WritableObjectChunk<byte[], Values>> fixedSizeBinaryToByteArray(
             final ArrowType arrowType,
             final BarrageTypeInfo<Field> typeInfo,
             final BarrageOptions options) {
-        final ArrowType.FixedSizeBinary fixedSizeBinary = (ArrowType.FixedSizeBinary) arrowType;
-        final int elementWidth = fixedSizeBinary.getByteWidth();
+        final int elementWidth = fixedSizeBinaryWidth((ArrowType.FixedSizeBinary) arrowType);
         return new FixedWidthChunkReader<>(elementWidth, false, options, (dataInput) -> {
             final byte[] value = new byte[elementWidth];
             dataInput.readFully(value);
@@ -1726,8 +1813,7 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
             final ArrowType arrowType,
             final BarrageTypeInfo<Field> typeInfo,
             final BarrageOptions options) {
-        final ArrowType.FixedSizeBinary fixedSizeBinary = (ArrowType.FixedSizeBinary) arrowType;
-        final int elementWidth = fixedSizeBinary.getByteWidth();
+        final int elementWidth = fixedSizeBinaryWidth((ArrowType.FixedSizeBinary) arrowType);
         return new FixedWidthChunkReader<>(elementWidth, false, options, (dataInput) -> {
             final byte[] value = new byte[elementWidth];
             dataInput.readFully(value);
@@ -1739,8 +1825,7 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
             final ArrowType arrowType,
             final BarrageTypeInfo<Field> typeInfo,
             final BarrageOptions options) {
-        final ArrowType.FixedSizeBinary fixedSizeBinary = (ArrowType.FixedSizeBinary) arrowType;
-        final int elementWidth = fixedSizeBinary.getByteWidth();
+        final int elementWidth = fixedSizeBinaryWidth((ArrowType.FixedSizeBinary) arrowType);
         return new FixedWidthChunkReader<>(elementWidth, false, options, (dataInput) -> {
             final byte[] value = new byte[elementWidth];
             dataInput.readFully(value);

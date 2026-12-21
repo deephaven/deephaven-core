@@ -43,13 +43,13 @@ import java.util.*;
  * </p>
  *
  * <p>
- * For each output value column, all of the constituent input columns columns must have the same type. If the types are
+ * For each output value column, all of the constituent input columns must have the same type. If the types are
  * different, then an IllegalArgumentException is thrown.
  * </p>
  *
  * <p>
- * For example, when calling @{code ColumnsToRowsTransform.columnsToRows(inTable, "Name", new String[]{"IV", "DV"}, new
- * String[]{"Apple", "Banana", "Canteloupe"}, new String[][]{new String[]{"Val1", "Val2", "Val3"}, new String[]{"D1",
+ * For example, when calling {@code ColumnsToRowsTransform.columnsToRows(inTable, "Name", new String[]{"IV", "DV"}, new
+ * String[]{"Apple", "Banana", "Cantaloupe"}, new String[][]{new String[]{"Val1", "Val2", "Val3"}, new String[]{"D1",
  * "D2", "D3"}});}, on this table:
  *
  * <pre>
@@ -66,10 +66,10 @@ import java.util.*;
  * ----------+----------+----------+--------------------
  * AAPL      |Apple     |         1|                 7.7
  * AAPL      |Banana    |         3|                 9.9
- * AAPL      |Canteloupe|         5|               11.11
+ * AAPL      |Cantaloupe|         5|               11.11
  * SPY       |Apple     |         2|                 8.8
  * SPY       |Banana    |         4|                10.1
- * SPY       |Canteloupe|         6|               12.12
+ * SPY       |Cantaloupe|         6|               12.12
  * </pre>
  * </p>
  */
@@ -113,7 +113,7 @@ public class ColumnsToRowsTransform {
      * @param labels the labels for the transposed columns, must be parallel to each element of transposeColumns
      * @param transposeColumns an array parallel to valueColumns; each element is in turn an array of input column names
      *        that are constituents for the output column. The input columns within each element must be the same type,
-     *        and the cardinality much match labels.
+     *        and the cardinality must match labels.
      * @return the transformed table
      */
     public static Table columnsToRows(final Table source, final String labelColumn, final String[] valueColumns,

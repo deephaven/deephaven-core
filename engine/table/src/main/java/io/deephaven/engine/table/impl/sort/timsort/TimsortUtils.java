@@ -11,6 +11,12 @@ public class TimsortUtils {
     public static final int INITIAL_GALLOP = 7;
 
     /**
+     * The galloping insertion sort of the Object, comparator and Object-keyed indirect kernels moves a stretch of at
+     * least this many elements with copyFromChunk, and a shorter stretch with a loop.
+     */
+    public static final int INSERTION_COPY_SHIFT = 8;
+
+    /**
      * Given a length of our input, we should pick a number that is between 32 and 64; ideally such that (length / run)
      * is just under 2^n &lt; length, but only by a little bit.
      *

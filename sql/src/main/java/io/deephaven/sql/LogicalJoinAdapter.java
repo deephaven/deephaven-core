@@ -11,6 +11,7 @@ import io.deephaven.api.filter.FilterComparison.Operator;
 import io.deephaven.qst.table.JoinTable;
 import io.deephaven.qst.table.TableSpec;
 import io.deephaven.qst.table.WhereTable;
+import org.apache.calcite.rel.core.JoinRelType;
 import org.apache.calcite.rel.logical.LogicalJoin;
 
 import java.util.ArrayList;
@@ -18,6 +19,15 @@ import java.util.List;
 
 final class LogicalJoinAdapter {
     public static TableSpec indexTable(SqlRootContext rootContext, LogicalJoin join, IndexRef indexRef) {
+        // SQLTODO(join-type)
+        //
+        // The JoinTable built below is an inner join. Without this check, LEFT, RIGHT, FULL, SEMI and ANTI joins would
+        // silently return inner-join results. qst has no outer join operation to translate them to.
+        if (join.getJoinType() != JoinRelType.INNER) {
+            throw new UnsupportedSqlOperation(String.format(
+                    "SQLTODO(join-type): %s joins are not supported, only INNER joins are", join.getJoinType()),
+                    LogicalJoin.class);
+        }
         // C_0, C_1, ... C_{ L - 1 }
         final TableSpec left = RelNodeAdapterIndexRef.of(rootContext, join.getLeft(), indexRef);
         // C_L, ..., C_{ L + R - 1 }

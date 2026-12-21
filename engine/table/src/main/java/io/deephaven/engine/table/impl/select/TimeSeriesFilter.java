@@ -13,6 +13,8 @@ import io.deephaven.engine.table.impl.InstrumentedTableUpdateListenerAdapter;
 import io.deephaven.engine.table.impl.NotificationAwareDependency;
 import io.deephaven.engine.table.impl.NotificationStepReceiver;
 import io.deephaven.engine.table.impl.QueryTable;
+import io.deephaven.engine.table.impl.chunkfilter.ChunkFilter;
+import io.deephaven.engine.table.impl.chunkfilter.ChunkMatchFilterFactory;
 import io.deephaven.engine.updategraph.UpdateGraph;
 import io.deephaven.engine.util.WindowCheck;
 import io.deephaven.time.DateTimeUtils;
@@ -26,7 +28,7 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * TimeSeriesFilter filters a timestamp colum within the table for recent rows.
+ * TimeSeriesFilter filters a timestamp column within the table for recent rows.
  *
  * <p>
  * The filtered column must be an Instant or long containing nanoseconds since the epoch. The computation of recency is
@@ -149,6 +151,13 @@ public class TimeSeriesFilter
         return new Builder();
     }
 
+    /**
+     * Matches the rows whose in-window column is {@code TRUE}. A chunk filter holds no per-call state, so every window
+     * listener, and every thread, shares the one instance.
+     */
+    private static final ChunkFilter IN_WINDOW_FILTER =
+            ChunkMatchFilterFactory.getChunkFilter(Boolean.class, MatchOptions.REGULAR, Boolean.TRUE);
+
     private final String columnName;
     private final long periodNanos;
     private final boolean invert;
@@ -209,6 +218,10 @@ public class TimeSeriesFilter
             final long periodNanos,
             final boolean invert,
             @Nullable final Clock clock) {
+        if (periodNanos == Long.MAX_VALUE) {
+            // the window includes its start, so it is one nanosecond wider than the period
+            throw new IllegalArgumentException("TimeSeriesFilter period must be less than Long.MAX_VALUE nanoseconds");
+        }
         this.columnName = columnName;
         this.periodNanos = periodNanos;
         this.invert = invert;
@@ -354,7 +367,7 @@ public class TimeSeriesFilter
             // The original filter did not include nulls for a regular filter, so we do not include them here either to
             // maintain compatibility. That also means the inverted filter is going to include nulls (as the null is
             // less than the current time using Deephaven long comparisons).
-            return windowColumnSource.match(usePrev, MatchOptions.REGULAR, rowSet, Boolean.TRUE);
+            return ChunkFilter.applyChunkFilter(rowSet, windowColumnSource, usePrev, IN_WINDOW_FILTER);
         }
     }
 

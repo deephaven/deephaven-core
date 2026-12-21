@@ -62,7 +62,7 @@ public static class TableComparer {
 
         if (expHasMore != actHasMore) {
           throw new Exception(
-            $"Iterators have unequal length. After consuming {rowsConsumed} rows, expectedHasMore={expHasMore}, actualHasMore={actHasMore}");
+            $"Column {i} ({exp.Field.Name}): Iterators have unequal length. After consuming {rowsConsumed} rows, expectedHasMore={expHasMore}, actualHasMore={actHasMore}");
         }
 
         if (!expHasMore) {
@@ -74,8 +74,9 @@ public static class TableComparer {
           var expRendered = ArrowUtil.RenderObject(expIter.Current);
           var actRendered = ArrowUtil.RenderObject(actIter.Current);
           throw new Exception(
-            $"Values differ at row {rowsConsumed}: expected={expRendered}, actual={actRendered}");
+            $"Column {i} ({exp.Field.Name}): Values differ at row {rowsConsumed}: expected={expRendered}, actual={actRendered}");
         }
+        ++rowsConsumed;
       }
     }
   }

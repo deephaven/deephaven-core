@@ -181,14 +181,14 @@ public final class IcebergTableAdapter {
      * </tr>
      * </table>
      *
-     * @return A Table containing a list of all tables in the given namespace.
+     * @return A static Table containing one row per snapshot of this Iceberg table.
      */
     public Table snapshots() {
         // Retrieve the current list of snapshots
         final List<Snapshot> snapshots = listSnapshots();
         final long size = snapshots.size();
 
-        // Create and return a table containing the namespaces as strings
+        // Create and return a table containing one row per snapshot
         final Map<String, ColumnSource<?>> columnSourceMap = new LinkedHashMap<>();
 
         // Create the column source(s)
@@ -256,7 +256,7 @@ public final class IcebergTableAdapter {
     }
 
     /**
-     * Retrieve the current {@link Schema schema} of an Iceberg table.
+     * Retrieve all {@link Schema schemas} of an Iceberg table, keyed by schema ID. Refreshes the table metadata first.
      */
     public synchronized Map<Integer, Schema> schemas() {
         refresh();

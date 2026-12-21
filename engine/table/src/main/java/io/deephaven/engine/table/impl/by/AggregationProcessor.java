@@ -590,8 +590,9 @@ public class AggregationProcessor implements AggregationContextFactory {
         final IterativeChunkedAggregationOperator makePercentileOperator(final Class<?> type, final String name,
                 final double percentile, final boolean averageEvenlyDivided, final boolean onlyAdds) {
             if (!table.isRefreshing()) {
+                // with no group-by columns, the one group receives every row of the table
                 return StaticPercentileOperator.make(type, compareConsistentWithEquality(type), percentile,
-                        averageEvenlyDivided, name);
+                        averageEvenlyDivided, name, groupByColumnNames.length == 0 ? table.size() : 0);
             }
             return new SsmChunkedPercentileOperator(type, compareConsistentWithEquality(type), percentile,
                     averageEvenlyDivided, onlyAdds, name);
@@ -645,10 +646,18 @@ public class AggregationProcessor implements AggregationContextFactory {
                 inputSource = sortSource;
                 inputType = sortSource.getType();
             } else {
-                // Create a tuple source, because our underlying SSA does not handle multiple sort columns
-                inputSource = TupleSourceFactory.makeTupleSource(
-                        Arrays.stream(sortColumnNames).map(table::getColumnSource).toArray(ColumnSource[]::new));
-                // tuples order their elements by compareTo but test them for equality with equals
+                // Combine the sort columns into one Object column, because our underlying SSA does not handle multiple
+                // sort columns. The typed tuples of two or three columns compare their elements as sort does, and so
+                // does the ArrayTuple of more columns, except for float and double elements, which it compares by
+                // compareTo; a key compares those as sort does.
+                final ColumnSource<?>[] sortSources =
+                        Arrays.stream(sortColumnNames).map(table::getColumnSource).toArray(ColumnSource[]::new);
+                final boolean floatingPoint = Arrays.stream(sortSources)
+                        .anyMatch(cs -> cs.getChunkType() == ChunkType.Float || cs.getChunkType() == ChunkType.Double);
+                inputSource = sortSources.length > 3 && floatingPoint
+                        ? new SortedFirstOrLastKeySource(sortSources)
+                        : TupleSourceFactory.makeTupleSource(sortSources);
+                // tuples and keys order their elements by compareTo but test them for equality with equals
                 inputType = Object.class;
             }
             addOperator(

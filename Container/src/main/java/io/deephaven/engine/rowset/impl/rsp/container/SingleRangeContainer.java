@@ -454,6 +454,12 @@ public final class SingleRangeContainer extends ImmutableContainer {
         }
 
         @Override
+        public boolean gallopSearch(final ContainerUtil.TargetComparator comp) {
+            // A single range, which a caller searches as its current range.
+            return search(comp);
+        }
+
+        @Override
         public boolean hasNext() {
             return hasNext;
         }

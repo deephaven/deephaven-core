@@ -4,10 +4,12 @@ title: addTimeWindow
 
 The `addTimeWindow` method adds a Boolean column to the source table.
 
-- The Boolean column's value will be `false` when the row's timestamp is older than the specified number of nanoseconds.
-- If the timestamp is within _N_ nanoseconds (`windowNanos`) of the current time, the result column is `true`.
+- The Boolean column's value is `true` when the row's timestamp is less than `windowNanos` nanoseconds before the current time.
+- The value is `false` when the timestamp is `windowNanos` or more nanoseconds before the current time. A timestamp exactly `windowNanos` nanoseconds before the current time is outside the window.
+- When `windowNanos` is `0` or more, timestamps after the current time are inside the window. A negative `windowNanos` marks only the timestamps more than `-windowNanos` nanoseconds after the current time.
 - If the timestamp is null, the value is null.
-  The resulting table adds a new row whenever the source table ticks, and modifies a row's value in the `result` column (from `true` to `false`) when it passes out of the window.
+
+The resulting table adds a new row whenever the source table ticks, and modifies a row's value in the `result` column (from `true` to `false`) when it passes out of the window.
 
 ## Syntax
 
@@ -31,7 +33,8 @@ The timestamp column in the source table to monitor.
 <Param name="windowNanos" type="long">
 
 How much time, in nanoseconds, to include in the window.
-Rows with a `"Timestamp"` value greater than or equal to the current time minus `windowNanos` will be marked `true` in the new output column.
+Rows with a timestamp greater than the current time minus `windowNanos` are marked `true` in the new output column.
+A `windowNanos` of `0` marks only the rows whose timestamps are after the current time. For example, apply it to an expiration time column to mark the options that have not yet expired.
 Results are refreshed on each [`UpdateGraph`](/core/javadoc/io/deephaven/engine/updategraph/UpdateGraph.html) cycle.
 
 </Param>
