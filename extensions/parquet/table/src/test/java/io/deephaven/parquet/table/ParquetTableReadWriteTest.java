@@ -3509,6 +3509,69 @@ public final class ParquetTableReadWriteTest {
     }
 
     /**
+     * Reads a snappy file whose V2 pages of {@code I} are stored uncompressed ({@code is_compressed=false}), written by
+     * {@code ReferenceRequiredColumnsV2.py}, and its V1 counterpart.
+     */
+    @Test
+    public void testReadUncompressedParquetV2Pages() {
+        final Table expected = emptyTable(5_000).update(
+                "I = i", "L = ii * 3", "D = ii / 3.0", "Str = `value-` + ii", "Sym = `sym-` + (ii % 50)");
+        for (final String name : new String[] {"ReferenceRequiredColumnsV1", "ReferenceRequiredColumnsV2"}) {
+            final String path = ParquetTableReadWriteTest.class.getResource("/" + name + ".parquet").getFile();
+            assertTableEquals(expected, readParquetFileFromGitLFS(new File(path)));
+        }
+    }
+
+    /**
+     * Reads V2 pages written by {@code ReferenceParquetV2Pages.py} with each codec, where pyarrow stores the sections
+     * the codec doesn't shrink uncompressed ({@code is_compressed=false}). The {@code keys} columns are dictionary
+     * encoded, read through the dictionary-keys path. {@code allNull} has an empty data section, so it reads correctly
+     * even without is_compressed support; {@code none} is the control, with no page compressed.
+     */
+    @Test
+    public void testReadParquetV2PagesPerCodec() {
+        final Table expected = emptyTable(1000).update(
+                "incompressible = (int) (ii * 2654435761L)",
+                "compressible = ii % 3",
+                "allNull = (int) null",
+                "allNullDict = (int) null",
+                "keysIncompressible = `` + Math.floorMod((int) (ii * 2654435761L), 509)",
+                "keysCompressible = `` + (ii % 3)",
+                "keysAllNull = (String) null");
+        final List<String> failures = new ArrayList<>();
+        for (final String codec : List.of("none", "snappy", "gzip", "zstd", "lz4")) {
+            final String path = ParquetTableReadWriteTest.class
+                    .getResource("/ReferenceParquetV2Pages_" + codec + ".parquet").getFile();
+            final Table fromDisk;
+            try {
+                fromDisk = readParquetFileFromGitLFS(new File(path));
+            } catch (final RuntimeException e) {
+                failures.add(withCauses(codec, e));
+                continue;
+            }
+            for (final String column : expected.getDefinition().getColumnNames()) {
+                try {
+                    assertTableEquals(expected.view(column), fromDisk.select(column));
+                } catch (final RuntimeException | AssertionError e) {
+                    failures.add(withCauses(codec + "." + column, e));
+                }
+            }
+        }
+        assertEquals("V2 page reads that failed, by codec and column", "", String.join("\n", failures));
+    }
+
+    /**
+     * Formats {@code e} and its chain of causes, one per line, after {@code label}.
+     */
+    private static String withCauses(final String label, final Throwable e) {
+        final StringBuilder sb = new StringBuilder(label).append(':');
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            sb.append("\n    ").append(t);
+        }
+        return sb.toString();
+    }
+
+    /**
      * Test if the parquet reading code can read pre-generated parquet files which have different number of rows in each
      * page. Following is how these files are generated.
      *

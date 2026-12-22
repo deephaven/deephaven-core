@@ -59,6 +59,7 @@ def safeReplicators = [
     replicateRegionAndRegionedSourceTests: 'ReplicateRegionAndRegionedSourceTests',
     replicateToPage: 'ReplicateToPage',
     replicatePageMaterializers: 'ReplicatePageMaterializers',
+    replicateRunCopyKernel: 'ReplicateRunCopyKernel',
     replicateDownsamplingValueTrackers: 'ReplicateDownsamplingValueTrackers',
     replicateBarrageUtils: 'ReplicateBarrageUtils',
     replicateKafka: 'ReplicateKafka',
