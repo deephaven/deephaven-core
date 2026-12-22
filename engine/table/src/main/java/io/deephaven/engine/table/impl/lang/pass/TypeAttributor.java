@@ -375,8 +375,9 @@ public final class TypeAttributor {
     }
 
     /**
-     * As the parser: only {@code !} and unary minus are supported. On a boolean either keeps the operand's type;
-     * otherwise {@code !} becomes not, and minus becomes negate, unboxing a boxed operand first.
+     * As the parser: only {@code !} and unary minus are supported. On a boolean either keeps the operand's type, and so
+     * does minus on a number literal, which stays a constant as in Java; otherwise {@code !} becomes not, and minus
+     * becomes negate, unboxing a boxed operand first.
      */
     private void typeUnary(final UnaryExpr n) {
         final UnaryExpr.Operator op = n.getOperator();
@@ -389,8 +390,8 @@ public final class TypeAttributor {
             return;
         }
         final Class<?> operandType = operand.getData(TYPE);
-        if (boolean.class.equals(operandType)) {
-            n.setData(TYPE, boolean.class);
+        if (boolean.class.equals(operandType) || isNegatedNumberLiteral(n)) {
+            n.setData(TYPE, operandType);
             return;
         }
         final boolean unbox = op == UnaryExpr.Operator.MINUS && TypeUtils.isBoxedType(operandType);
@@ -450,6 +451,23 @@ public final class TypeAttributor {
             n.setData(FAILURE, new QueryLanguageParser.IncompatibleTypesException(
                     "Incompatible types in condition operation not supported : " + classA + ' ' + classB));
         }
+    }
+
+    /**
+     * Whether {@code n} is unary minus on an integer, long or floating point literal, possibly in parentheses or itself
+     * negated, such as {@code -1} or {@code - -1.5}. It is not bound to negate: a literal is never null, and Java
+     * counts it as a constant (JLS 15.29). A char literal is excluded, since negate gives null for {@code NULL_CHAR}.
+     */
+    public static boolean isNegatedNumberLiteral(final UnaryExpr n) {
+        if (n.getOperator() != UnaryExpr.Operator.MINUS) {
+            return false;
+        }
+        Expression operand = n.getExpression();
+        while (operand.isEnclosedExpr()) {
+            operand = operand.asEnclosedExpr().getInner();
+        }
+        return operand.isIntegerLiteralExpr() || operand.isLongLiteralExpr() || operand.isDoubleLiteralExpr()
+                || operand.isUnaryExpr() && isNegatedNumberLiteral(operand.asUnaryExpr());
     }
 
     /**

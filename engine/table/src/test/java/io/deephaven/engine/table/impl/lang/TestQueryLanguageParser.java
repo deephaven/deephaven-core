@@ -272,7 +272,7 @@ public class TestQueryLanguageParser {
         check(expression, resultExpression, boolean.class, new String[] {});
 
         expression = "-1";
-        resultExpression = "negate(1)";
+        resultExpression = "-1";
         check(expression, resultExpression, int.class, new String[] {});
 
         expression = "!false";
@@ -3329,7 +3329,7 @@ public class TestQueryLanguageParser {
         check(expression, resultExpression, long.class, new String[] {});
 
         expression = "1 + -1283209200466";
-        resultExpression = "plus(1, negate(1283209200466L))";
+        resultExpression = "plus(1, -1283209200466L)";
         check(expression, resultExpression, long.class, new String[] {});
     }
 
@@ -3549,7 +3549,7 @@ public class TestQueryLanguageParser {
         expression =
                 "(float)(myInt%14==0 ? null : myInt%10==0 ? 1.0F/0.0F: myInt%5==0 ? -1.0F/0.0F : (float) myIntObj*(Math.random()*2-1))";
         resultExpression =
-                "floatCast((eq(remainder(myInt, 14), 0) ? NULL_DOUBLE : eq(remainder(myInt, 10), 0) ? divide(1.0F, 0.0F) : eq(remainder(myInt, 5), 0) ? divide(negate(1.0F), 0.0F) : multiply(floatCast(intCast(myIntObj)), (minus(multiply(Math.random(), 2), 1)))))";
+                "floatCast((eq(remainder(myInt, 14), 0) ? NULL_DOUBLE : eq(remainder(myInt, 10), 0) ? divide(1.0F, 0.0F) : eq(remainder(myInt, 5), 0) ? divide(-1.0F, 0.0F) : multiply(floatCast(intCast(myIntObj)), (minus(multiply(Math.random(), 2), 1)))))";
         check(expression, resultExpression, float.class, new String[] {"myInt", "myIntObj"});
     }
 

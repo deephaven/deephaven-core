@@ -13,6 +13,7 @@ import io.deephaven.vector.IntVectorDirect;
 import org.junit.Assume;
 import org.junit.Test;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -53,6 +54,39 @@ public class FormulaConditionalTypingTest extends FormulaBackendTestBase {
         assertColumn("X > 1 ? Character.valueOf('a') : 1", char.class, (char) 1, 'a');
         assertEquals(List.of(1L), filterPositions(source(), "(X > 1 ? 'a' : 1) == 97"));
         assertEquals(List.of(0L, 1L), filterPositions(source(), "(X > 1 ? (byte) 1 : 1) == 1"));
+    }
+
+    // A negated literal is a constant to Java, so the generated code must keep it one; -1 beside a char does not fit.
+    @Test
+    public void negatedConstantBranchTakesNarrowerType() {
+        final List<String> mismatches = new ArrayList<>();
+        checkColumn(mismatches, "X > 1 ? (byte) X : -1", byte.class, (byte) -1, (byte) 2);
+        checkColumn(mismatches, "X > 1 ? (byte) 1 : -1", byte.class, (byte) -1, (byte) 1);
+        checkColumn(mismatches, "X > 1 ? (short) 1 : (-2)", short.class, (short) -2, (short) 1);
+        checkColumn(mismatches, "X > 1 ? (byte) 1 : - -3", byte.class, (byte) 3, (byte) 1);
+        checkColumn(mismatches, "X > 1 ? (byte) 2 : -(1)", byte.class, (byte) -1, (byte) 2);
+        checkColumn(mismatches, "X > 1 ? (byte) 2 : -(-1)", byte.class, (byte) 1, (byte) 2);
+        checkColumn(mismatches, "X > 1 ? (byte) 2 : -(-(1))", byte.class, (byte) 1, (byte) 2);
+        checkColumn(mismatches, "X > 1 ? 'a' : -1", int.class, -1, 97);
+        assertEquals(List.of(), mismatches);
+    }
+
+    private static void checkColumn(final List<String> mismatches, final String expr, final Class<?> type,
+            final Object... values) {
+        try {
+            final Class<?> actualType = formulaType(source(), expr);
+            final List<Object> actual = formulaValues(source(), expr);
+            if (actualType != type || !Arrays.asList(values).equals(actual)) {
+                mismatches.add(expr + ": " + actualType + " " + actual);
+            }
+        } catch (RuntimeException e) {
+            Throwable root = e;
+            while (root.getCause() != null) {
+                root = root.getCause();
+            }
+            mismatches.add(expr + ": " + root.getMessage().lines().filter(l -> l.contains("lossy")).findFirst()
+                    .orElse(root.getMessage()));
+        }
     }
 
     @Test

@@ -563,6 +563,10 @@ public final class JavacShaping extends GenericVisitorAdapter<Class<?>, JavacSha
 
     @Override
     public Class<?> visit(UnaryExpr n, VisitArgs args) {
+        if (TypeAttributor.isNegatedNumberLiteral(n)) {
+            // visited, so an int literal too large for an int gets its L
+            return n.getExpression().accept(typeRecorder, args);
+        }
         final Class<?> ret = getTypeWithCaching(n.getExpression());
         if (!boolean.class.equals(ret)) {
             // OperatorLowering made it not() or negate() on anything else

@@ -23,7 +23,8 @@ import java.lang.reflect.Method;
  * {@code isNull(x)}, {@code -x} becomes {@code negate(x)} (unboxing a boxed {@code x} with its {@code xValue()}
  * method), {@code (int) x} becomes {@code intCast(x)} (unboxing first when it also widens), and {@code v[i]} on a
  * non-array becomes {@code v.get(i)}. The rest stay as written: string concatenation, {@code &&}, {@code ||}, operators
- * on two booleans, {@code !} and {@code -} on a boolean, reference and redundant casts, and array indexing.
+ * on two booleans, {@code !} and {@code -} on a boolean, {@code -} on a number literal, reference and redundant casts,
+ * and array indexing.
  * <p>
  * Out: each call carries the replaced node's {@link TypeAttributor#TYPE TYPE} and {@link TypeAttributor#MEMBER MEMBER},
  * and {@link #LOWERED_FROM} pointing at it. A call created inside one is not typed, but is bound: an unboxing

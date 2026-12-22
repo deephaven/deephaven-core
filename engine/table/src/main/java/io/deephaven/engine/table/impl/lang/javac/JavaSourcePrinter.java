@@ -32,6 +32,7 @@ import com.github.javaparser.ast.type.ArrayType;
 import com.github.javaparser.ast.type.ClassOrInterfaceType;
 import com.github.javaparser.ast.type.PrimitiveType;
 import com.github.javaparser.ast.visitor.VoidVisitorWithDefaults;
+import io.deephaven.engine.table.impl.lang.pass.TypeAttributor;
 
 /**
  * Prints an expression tree that {@code QueryLanguageParser} has rewritten as the Java source the formula and filter
@@ -142,10 +143,14 @@ public final class JavaSourcePrinter extends VoidVisitorWithDefaults<StringBuild
 
     @Override
     public void visit(final UnaryExpr n, final StringBuilder out) {
-        if (n.getOperator() != UnaryExpr.Operator.LOGICAL_COMPLEMENT) {
+        if (TypeAttributor.isNegatedNumberLiteral(n)) {
+            // the space keeps - -1 from printing as a decrement
+            out.append(n.getExpression().isUnaryExpr() ? "- " : "-");
+        } else if (n.getOperator() == UnaryExpr.Operator.LOGICAL_COMPLEMENT) {
+            out.append('!');
+        } else {
             defaultAction(n, out);
         }
-        out.append('!');
         n.getExpression().accept(this, out);
     }
 
