@@ -43,10 +43,11 @@ public final class ParquetUtils {
 
     /**
      * @return the key value derived from the file path, used for storing each file's metadata in the combined
-     *         {@value #METADATA_FILE_NAME} and {@value #COMMON_METADATA_FILE_NAME} files.
+     *         {@value #METADATA_FILE_NAME} and {@value #COMMON_METADATA_FILE_NAME} files. Both {@code /} and {@code \}
+     *         are replaced with {@code _}, so the key does not depend on the operating system.
      */
     public static String getPerFileMetadataKey(final String filePath) {
-        return "deephaven_per_file_" + filePath.replace(File.separatorChar, '_');
+        return "deephaven_per_file_" + filePath.replace(URI_SEPARATOR_CHAR, '_').replace('\\', '_');
     }
 
     /**
