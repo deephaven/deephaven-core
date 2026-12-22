@@ -35,7 +35,6 @@ import org.jetbrains.annotations.NotNull;
 
 import javax.inject.Inject;
 import javax.inject.Singleton;
-import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.DirectoryNotEmptyException;
@@ -50,7 +49,9 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.regex.PatternSyntaxException;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 
 import static com.google.common.io.Files.asByteSource;
 
@@ -114,14 +115,32 @@ public class FilesystemStorageServiceGrpcImpl extends StorageServiceGrpc.Storage
     }
 
     private Path resolveOrThrow(String incomingPath) {
-        if (incomingPath.startsWith(File.separator)) {
-            incomingPath = incomingPath.substring(1);
+        return resolveOrThrow(root, incomingPath);
+    }
+
+    /**
+     * Resolves a StorageService path against {@code root}. StorageService paths are {@code /}-separated regardless of
+     * the host filesystem's separator.
+     */
+    static Path resolveOrThrow(Path root, String incomingPath) {
+        if (incomingPath.startsWith(REQUIRED_PATH_PREFIX)) {
+            incomingPath = incomingPath.substring(REQUIRED_PATH_PREFIX.length());
         }
         Path resolved = root.resolve(incomingPath).normalize();
         if (resolved.startsWith(root)) {
             return resolved;
         }
         throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, "Invalid path: " + incomingPath);
+    }
+
+    /**
+     * Converts a filesystem path under {@code root} to a StorageService path, joining name elements with {@code /}
+     * rather than the host filesystem's separator.
+     */
+    static String toStoragePath(Path root, Path path) {
+        return REQUIRED_PATH_PREFIX + StreamSupport.stream(root.relativize(path).spliterator(), false)
+                .map(Path::toString)
+                .collect(Collectors.joining("/"));
     }
 
     private void requireNotRoot(Path path, String message) {
@@ -140,7 +159,7 @@ public class FilesystemStorageServiceGrpcImpl extends StorageServiceGrpc.Storage
         PathMatcher matcher =
                 request.hasFilterGlob() ? createPathFilter(request.getFilterGlob()) : ignore -> true;
         Path dir = resolveOrThrow(request.getPath());
-        builder.setCanonicalPath(REQUIRED_PATH_PREFIX + root.relativize(dir));
+        builder.setCanonicalPath(toStoragePath(root, dir));
         try (Stream<Path> list = Files.list(dir)) {
             for (Path p : (Iterable<Path>) list::iterator) {
                 if (!matcher.matches(dir.relativize(p))) {
@@ -149,7 +168,7 @@ public class FilesystemStorageServiceGrpcImpl extends StorageServiceGrpc.Storage
                 BasicFileAttributes attrs = Files.readAttributes(p, BasicFileAttributes.class);
                 boolean isDirectory = attrs.isDirectory();
                 ItemInfo.Builder info = ItemInfo.newBuilder()
-                        .setPath(REQUIRED_PATH_PREFIX + root.relativize(p));
+                        .setPath(toStoragePath(root, p));
                 if (isDirectory) {
                     info.setType(ItemType.DIRECTORY);
                 } else {
@@ -168,11 +187,11 @@ public class FilesystemStorageServiceGrpcImpl extends StorageServiceGrpc.Storage
         responseObserver.onCompleted();
     }
 
-    private static PathMatcher createPathFilter(String filterGlob) {
+    static PathMatcher createPathFilter(String filterGlob) {
         if (filterGlob.contains("**")) {
             throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, "Bad glob, only single `*`s are supported");
         }
-        if (filterGlob.contains(File.separator)) {
+        if (filterGlob.contains("/")) {
             throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
                     "Bad glob, only the same directory can be checked");
         }
