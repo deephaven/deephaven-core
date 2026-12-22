@@ -2,17 +2,17 @@
 title: transform
 ---
 
-The `transform` method applies the supplied `transformer` to all constituent tables of a [`PartitionedTable`](../../../how-to-guides/partitioned-tables.md) and produces a new `PartitionedTable` containing the results.
+`transform` applies a function to every constituent table of a [partitioned table](../../../how-to-guides/partitioned-tables.md), and returns a new partitioned table of the results. Constituent tables are the tables that a partitioned table holds.
 
-The first overload records the enclosing [`ExecutionContext`](../../../conceptual/execution-context.md) and opens it each time `transformer` runs, unless that context is systemic. The default context of a script session is systemic, so when this overload is called from the console, `transformer` must open an `ExecutionContext` itself before it uses the query language, as the first two examples below show. This overload expects `transformer` to produce refreshing results if and only if the underlying table of the `PartitionedTable` is refreshing.
+If the partitioned table is [refreshing](../../../conceptual/table-types.md#standard-streaming-tables), changes to it propagate to the result.
 
-The second overload opens the supplied `ExecutionContext` each time `transformer` runs and takes an explicit `expectRefreshingResults` flag.
+To apply table operations to every constituent without writing a function, use [`proxy`](./proxy.md). To apply a function to pairs of constituents from two partitioned tables, use [`partitionedTransform`](./partitionedTransform.md).
 
 ## Syntax
 
 ```groovy syntax
-transform(UnaryOperator<Table> transformer, NotificationQueue.Dependency... dependencies)
-transform(ExecutionContext executionContext, UnaryOperator<Table> transformer, boolean expectRefreshingResults, NotificationQueue.Dependency... dependencies)
+transform(transformer, dependencies...)
+transform(executionContext, transformer, expectRefreshingResults, dependencies...)
 ```
 
 ## Parameters
@@ -20,33 +20,47 @@ transform(ExecutionContext executionContext, UnaryOperator<Table> transformer, b
 <ParamTable>
 <Param name="executionContext" type="ExecutionContext">
 
-The `ExecutionContext` in which to run `transformer`. If `NULL`, `transform` does not open an `ExecutionContext` for `transformer`.
+The [`ExecutionContext`](../../../conceptual/execution-context.md) in which to run `transformer`. Used only by the second overload. If `null`, no context is opened for `transformer`. See [Execution context](#execution-context).
 
 </Param>
 <Param name="transformer" type="UnaryOperator<Table>">
 
-The operation to apply to each constituent table. It takes a table and returns a table. `transformer` must be stateless, safe for concurrent use, and able to return a valid result for an empty input table.
+A function, such as a closure, that takes a [`Table`](/core/javadoc/io/deephaven/engine/table/Table.html) and returns a table.
+
+The function must be stateless and safe for concurrent use. It must also return a valid result for an empty input table, because it is called once with an empty table to determine the columns of the result.
 
 </Param>
 <Param name="expectRefreshingResults" type="boolean">
 
-Whether to expect that the results of applying `transformer` may be refreshing. If `true`, the resulting `PartitionedTable` is always backed by a refreshing table. This hint is important for transforms of static inputs that might produce refreshing output, because it ensures correct liveness management. Incorrectly specifying `false` results in exceptions.
+Whether `transformer` can return [refreshing](../../../conceptual/table-types.md#standard-streaming-tables) tables. Used only by the second overload. The first overload uses `true` when the partitioned table is refreshing, and `false` otherwise.
+
+Set this to `true` if the partitioned table is static but `transformer` can return a refreshing table. If this is `false` in that case, and no `dependencies` are given, `transform` throws an exception. When this is `true`, the underlying [`table`](./table.md) of the result is always refreshing.
 
 </Param>
 <Param name="dependencies" type="NotificationQueue.Dependency...">
 
-Additional dependencies that must be satisfied before applying `transformer` to added or modified constituents during update processing. Use this when `transformer` uses additional `Table` or `PartitionedTable` inputs besides the constituents of this `PartitionedTable`.
+Any other [refreshing](../../../conceptual/table-types.md#standard-streaming-tables) tables or partitioned tables that `transformer` uses. During update processing, `transformer` is not applied to new or changed constituents until these are up to date.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-A new `PartitionedTable` containing the results of applying `transformer` to all constituent tables.
+A new [`PartitionedTable`](/core/javadoc/io/deephaven/engine/table/PartitionedTable.html) that contains the results of applying `transformer` to each constituent table. It has the same key columns as the original.
+
+## Execution context
+
+Some table operations need an [execution context](../../../conceptual/execution-context.md), such as [`update`](../select/update.md) and [`where`](../filter/where.md), which evaluate query strings. If `transformer` uses one of these operations without a usable context, `transform` throws an exception. If the error occurs on a constituent that is added later, the result table fails instead. Operations such as [`head`](../filter/head.md) and [`reverse`](../sort/reverse.md) do not need one.
+
+The first overload runs `transformer` in the context that is current when `transform` is called, unless that context is systemic, which means that the system supplied it. The default context of a console session is systemic, so it is not passed on to `transformer`. There are three ways to supply a context:
+
+- Get the current context with [`ExecutionContext.getContext`](/core/javadoc/io/deephaven/engine/context/ExecutionContext.html#getContext()), and open it inside `transformer`. The first two examples on this page do this.
+- Create a context with [`ExecutionContext.makeExecutionContext(false)`](/core/javadoc/io/deephaven/engine/context/ExecutionContext.html#makeExecutionContext(boolean)), and call `transform` while it is open. `transformer` then runs in that context.
+- Pass a context to the second overload.
 
 ## Examples
 
-The following example partitions a table by `IntCol` and applies a transformation that adds a new column, `IntCol2`, to each constituent. It then retrieves the constituent for key `3`. The closure opens the script session's `ExecutionContext` before it calls [`update`](../select/update.md).
+The following example adds a column to each constituent of a partitioned table with [`update`](../select/update.md). `addOne` opens the session's execution context because `update` evaluates a query string. [`constituentFor`](./constituentFor.md) then returns the constituent whose key is `3`.
 
 ```groovy order=source,result3
 import io.deephaven.engine.context.ExecutionContext
@@ -68,22 +82,22 @@ resultPartitioned = sourcePartitioned.transform(addOne)
 result3 = resultPartitioned.constituentFor(3)
 ```
 
-The following example partitions a table by `Sym` and applies aggregations to each constituent. It then retrieves the constituent for symbol `A`.
+The following example adds a `Z` column to each constituent with [`update`](../select/update.md), then aggregates by `Sym` and `Z` with [`aggBy`](../group-and-aggregate/aggBy.md). [`constituentFor`](./constituentFor.md) then returns the constituent whose key is `A`.
 
-```groovy order=resultA,source
-import static io.deephaven.api.agg.Aggregation.AggSum
-import static io.deephaven.api.agg.Aggregation.AggCount
+```groovy order=source,resultA
 import static io.deephaven.api.agg.Aggregation.AggAvg
+import static io.deephaven.api.agg.Aggregation.AggCount
+import static io.deephaven.api.agg.Aggregation.AggSum
 import io.deephaven.engine.context.ExecutionContext
 import io.deephaven.util.SafeCloseable
 
-source = emptyTable(100).update('Sym = (i % 2 == 0) ? `A` : `B`', 'X = randomInt(0, 100)', 'Y = randomDouble(-50.0, 50.0)')
+source = emptyTable(100).update('Sym = (i % 2 == 0) ? `A` : `B`', 'X = i', 'Y = i * 0.5')
 
 defaultCtx = ExecutionContext.getContext()
 
 applyAggs = { t ->
     try (SafeCloseable ignored = defaultCtx.open()) {
-        return t.update('Z = X % 5').aggBy([AggSum('SumX = X'), AggCount('Z'), AggAvg('AvgY = Y')], 'Sym')
+        return t.update('Z = X % 5').aggBy([AggSum('SumX = X'), AggCount('Count'), AggAvg('AvgY = Y')], 'Sym', 'Z')
     }
 }
 
@@ -92,12 +106,12 @@ partitionedResult = partitionedSource.transform(applyAggs)
 resultA = partitionedResult.constituentFor('A')
 ```
 
-The following example applies the same aggregations as the previous example with the second overload. It passes the script session's `ExecutionContext` to `transform`, so the closure does not open a context itself. Because the source table is static and the aggregations do not produce refreshing results, it passes `false` for `expectRefreshingResults`.
+The following example applies the same aggregations with the second overload. It passes the session's execution context to `transform`, so the closure does not open a context itself. The source table is static and the aggregations do not return refreshing tables, so `expectRefreshingResults` is `false`.
 
-```groovy order=resultB,source
-import static io.deephaven.api.agg.Aggregation.AggSum
-import static io.deephaven.api.agg.Aggregation.AggCount
+```groovy order=source,resultB
 import static io.deephaven.api.agg.Aggregation.AggAvg
+import static io.deephaven.api.agg.Aggregation.AggCount
+import static io.deephaven.api.agg.Aggregation.AggSum
 import io.deephaven.engine.context.ExecutionContext
 
 source = emptyTable(100).update('Sym = (i % 2 == 0) ? `A` : `B`', 'X = i', 'Y = i * 0.5')
@@ -105,7 +119,7 @@ source = emptyTable(100).update('Sym = (i % 2 == 0) ? `A` : `B`', 'X = i', 'Y = 
 defaultCtx = ExecutionContext.getContext()
 
 applyAggs = { t ->
-    return t.update('Z = X % 5').aggBy([AggSum('SumX = X'), AggCount('Z'), AggAvg('AvgY = Y')], 'Sym')
+    t.update('Z = X % 5').aggBy([AggSum('SumX = X'), AggCount('Count'), AggAvg('AvgY = Y')], 'Sym', 'Z')
 }
 
 partitionedSource = source.partitionBy('Sym')
@@ -115,11 +129,23 @@ resultB = partitionedResult.constituentFor('B')
 
 ## Related documentation
 
-- [Create and use partitioned tables](../../../how-to-guides/partitioned-tables.md)
 - [Execution Context](../../../conceptual/execution-context.md)
-- [`emptyTable`](../create/emptyTable.md)
-- [`partitionBy`](../group-and-aggregate/partitionBy.md)
+- [Table types](../../../conceptual/table-types.md)
+- [Create and use partitioned tables](../../../how-to-guides/partitioned-tables.md)
+- [`AggAvg`](../group-and-aggregate/AggAvg.md)
+- [`aggBy`](../group-and-aggregate/aggBy.md)
+- [`AggCount`](../group-and-aggregate/AggCount.md)
+- [`AggSum`](../group-and-aggregate/AggSum.md)
 - [`constituentFor`](./constituentFor.md)
+- [`emptyTable`](../create/emptyTable.md)
+- [`head`](../filter/head.md)
+- [`partitionBy`](../group-and-aggregate/partitionBy.md)
 - [`partitionedTransform`](./partitionedTransform.md)
+- [`proxy`](./proxy.md)
+- [`reverse`](../sort/reverse.md)
+- [`table`](./table.md)
 - [`update`](../select/update.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/engine/table/PartitionedTable.html#transform(java.util.function.UnaryOperator,io.deephaven.engine.updategraph.NotificationQueue.Dependency...))
+- [`where`](../filter/where.md)
+- [`ExecutionContext` Javadoc](/core/javadoc/io/deephaven/engine/context/ExecutionContext.html)
+- [`Table` Javadoc](/core/javadoc/io/deephaven/engine/table/Table.html)
+- [Javadoc](/core/javadoc/io/deephaven/engine/table/PartitionedTable.html#transform(java.util.function.UnaryOperator,io.deephaven.engine.updategraph.NotificationQueue.Dependency...))

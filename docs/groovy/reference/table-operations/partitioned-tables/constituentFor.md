@@ -2,16 +2,14 @@
 title: constituentFor
 ---
 
-The `constituentFor` method returns a single constituent for the supplied key column values.
+`constituentFor` returns the constituent table of a [partitioned table](../../../how-to-guides/partitioned-tables.md) that has the given key values. A constituent table is one of the tables that a partitioned table holds.
 
 > [!NOTE]
-> If `constituentChangesPermitted() = true`, this method may return different results if invoked multiple times.
-
-The result will be managed by the enclosing liveness scope.
+> If [`constituentChangesPermitted`](./constituentChangesPermitted.md) returns `true`, this method can return a different result each time it is called.
 
 ## Syntax
 
-```
+```groovy syntax
 constituentFor(keyColumnValues...)
 ```
 
@@ -20,21 +18,25 @@ constituentFor(keyColumnValues...)
 <ParamTable>
 <Param name="keyColumnValues" type="Object...">
 
-Ordered, boxed values for the key columns, in the same order as [`keyColumnNames`](./keyColumnNames.md).
-
-The `keyColumnValues` can be thought of as a tuple constraining the values for the corresponding key columns for the result row.
-If there are no matching rows, the result is null. If there are multiple matching rows, an `UnsupportedOperationException` is thrown.
+The key values of the constituent table to return. Give one value for each key column, in the order of [`keyColumnNames`](./keyColumnNames.md).
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-A single constituent for the supplied `keyColumnValues`.
+The matching constituent [`Table`](/core/javadoc/io/deephaven/engine/table/Table.html), or `null` if no constituent has the given key values. If the constituent is [refreshing](../../../conceptual/table-types.md#standard-streaming-tables), the enclosing [liveness scope](../../../conceptual/liveness-scope-concept.md) manages it.
+
+The method throws an exception in the following cases:
+
+- `IllegalArgumentException` if the number of values is not the same as the number of key columns, or if a value cannot be converted to the data type of its key column.
+- `UnsupportedOperationException` if more than one constituent has the given key values. This does not happen for a partitioned table created with [`partitionBy`](../group-and-aggregate/partitionBy.md), because its keys are always unique. [`uniqueKeys`](./uniqueKeys.md) returns whether a partitioned table guarantees unique keys.
 
 ## Examples
 
-```groovy order=:log
+The following example partitions `source` by the `X` column, then gets the constituent where `X` is `A`.
+
+```groovy order=result,source
 source = newTable(
     stringCol("X", "A", "B", "A", "C", "B", "A", "B", "B", "C"),
     stringCol("Y", "M", "N", "O", "N", "P", "M", "O", "P", "M"),
@@ -43,9 +45,35 @@ source = newTable(
 
 partitionedTable = source.partitionBy("X")
 
-println partitionedTable.constituentFor("Number")
+result = partitionedTable.constituentFor("A")
+```
+
+The following example partitions `source` by two key columns, then gets the constituent where `X` is `A` and `Y` is `M`.
+
+```groovy order=result,source
+source = newTable(
+    stringCol("X", "A", "B", "A", "C", "B", "A", "B", "B", "C"),
+    stringCol("Y", "M", "N", "O", "N", "P", "M", "O", "P", "M"),
+    intCol("Number", 55, 76, 20, 130, 230, 50, 73, 137, 214),
+)
+
+partitionedTable = source.partitionBy("X", "Y")
+
+result = partitionedTable.constituentFor("A", "M")
 ```
 
 ## Related documentation
 
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/engine/table/PartitionedTable.html#constituentFor(java.lang.Object...))
+- [Liveness scopes](../../../conceptual/liveness-scope-concept.md)
+- [Table types](../../../conceptual/table-types.md)
+- [Create and use partitioned tables](../../../how-to-guides/partitioned-tables.md)
+- [`constituentChangesPermitted`](./constituentChangesPermitted.md)
+- [`constituents`](./constituents.md)
+- [`intCol`](../create/intCol.md)
+- [`keyColumnNames`](./keyColumnNames.md)
+- [`newTable`](../create/newTable.md)
+- [`partitionBy`](../group-and-aggregate/partitionBy.md)
+- [`stringCol`](../create/stringCol.md)
+- [`uniqueKeys`](./uniqueKeys.md)
+- [`Table` Javadoc](/core/javadoc/io/deephaven/engine/table/Table.html)
+- [Javadoc](/core/javadoc/io/deephaven/engine/table/PartitionedTable.html#constituentFor(java.lang.Object...))

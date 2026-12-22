@@ -2343,7 +2343,7 @@
                     "path": "reference/table-operations/partitioned-tables/keys.md"
                   },
                   {
-                    "label": "Metadata methods",
+                    "label": "Metadata properties",
                     "path": "reference/table-operations/partitioned-tables/metadata-methods.md"
                   },
                   {

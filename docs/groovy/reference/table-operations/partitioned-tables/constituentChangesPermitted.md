@@ -2,41 +2,46 @@
 title: constituentChangesPermitted
 ---
 
-The `constituentChangesPermitted` method returns a boolean value indicating whether changes to the constituents of a partitioned table are permitted. This is completely unrelated to whether the constituents themselves are refreshing, or whether the underlying partitioned table is refreshing.
+`constituentChangesPermitted` returns whether the set of constituent tables in a [partitioned table](../../../how-to-guides/partitioned-tables.md) can change. Constituent tables are the tables that a partitioned table holds. The set changes when the partitioned table's underlying [`table`](./table.md) adds or removes a row, or replaces the table in a row.
 
-> [!NOTE]
-> The underlying partitioned table must be refreshing if it contains any refreshing constituents.
-
-Partitioned tables that specify `constituentChangesPermitted() == false` must be guaranteed never to change their constituents. Formally, it is expected that `table` will never report additions, removals, or shifts, and that any modifications reported will not change values in the "constituent" column (that is, `table().getColumnSource(constituentColumnName())`).
+This method does not describe the data inside the constituent tables. When it returns `false`, the data in the constituent tables can still change. If any constituent table is [refreshing](../../../conceptual/table-types.md#standard-streaming-tables), the underlying [`table`](./table.md) is refreshing too.
 
 ## Syntax
 
-```
+```groovy syntax
 constituentChangesPermitted()
 ```
 
 ## Parameters
 
-This function does not take any parameters.
+This method takes no parameters.
 
 ## Returns
 
-A boolean value indicating whether changes to the constituents of a partitioned table are permitted.
+A `boolean`:
+
+- `true` if the set of constituent tables can change. For a partitioned table created with [`partitionBy`](../group-and-aggregate/partitionBy.md), this is the case when the source table is [refreshing](../../../conceptual/table-types.md#standard-streaming-tables), because new key values add constituents.
+- `false` if the set of constituent tables cannot change. This is always the case when the underlying [`table`](./table.md) is static.
 
 ## Examples
 
+The following example partitions a static table and a refreshing table. It prints `false` for the static table and `true` for the refreshing table.
+
 ```groovy order=:log
-source = newTable(
-    stringCol("X", "A", "B", "A", "C", "B", "A", "B", "B", "C"),
-    stringCol("Y", "M", "N", "O", "N", "P", "M", "O", "P", "M"),
-    intCol("Number", 55, 76, 20, 130, 230, 50, 73, 137, 214),
-)
+staticSource = emptyTable(10).update("X = i % 2")
+tickingSource = timeTable("PT1s").update("X = ii % 2")
 
-partitionedTable = source.partitionBy("X")
-
-println partitionedTable.constituentChangesPermitted()
+println staticSource.partitionBy("X").constituentChangesPermitted()
+println tickingSource.partitionBy("X").constituentChangesPermitted()
 ```
 
 ## Related documentation
 
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/engine/table/PartitionedTable.html#constituentChangesPermitted())
+- [Table types](../../../conceptual/table-types.md)
+- [Create and use partitioned tables](../../../how-to-guides/partitioned-tables.md)
+- [`emptyTable`](../create/emptyTable.md)
+- [`partitionBy`](../group-and-aggregate/partitionBy.md)
+- [`table`](./table.md)
+- [`timeTable`](../create/timeTable.md)
+- [`update`](../select/update.md)
+- [Javadoc](/core/javadoc/io/deephaven/engine/table/PartitionedTable.html#constituentChangesPermitted())

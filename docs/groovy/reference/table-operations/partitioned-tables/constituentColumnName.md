@@ -2,23 +2,25 @@
 title: constituentColumnName
 ---
 
-The `constituentColumnName` method returns the name of the "constituent" column in a partitioned table. The constituent column is the column that is used to partition the table.
+`constituentColumnName` returns the name of the constituent column of a [partitioned table](../../../how-to-guides/partitioned-tables.md). The constituent column is the column of the underlying [`table`](./table.md) that holds the constituent tables. To get the names of the columns that identify each constituent, use [`keyColumnNames`](./keyColumnNames.md).
 
 ## Syntax
 
-```
+```groovy syntax
 constituentColumnName()
 ```
 
 ## Parameters
 
-This function does not take any parameters.
+This method takes no parameters.
 
 ## Returns
 
-The name of the partitioned table's "constituent" column, as a String.
+The name of the constituent column, as a `String`. It is `__CONSTITUENT__` for partitioned tables created with [`partitionBy`](../group-and-aggregate/partitionBy.md) or [`PartitionedTableFactory.ofTables`](/core/javadoc/io/deephaven/engine/table/PartitionedTableFactory.html#ofTables(io.deephaven.engine.table.Table...)). Partitioned tables created another way can use a different name.
 
 ## Examples
+
+The following example partitions a table with [`partitionBy`](../group-and-aggregate/partitionBy.md) and prints the name of the constituent column, `__CONSTITUENT__`.
 
 ```groovy order=:log
 source = newTable(
@@ -29,9 +31,17 @@ source = newTable(
 
 partitionedTable = source.partitionBy("X")
 
-println partitionedTable.constituentChangesPermitted()
+println partitionedTable.constituentColumnName()
 ```
 
 ## Related documentation
 
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/engine/table/PartitionedTable.html#constituentColumnName())
+- [Create and use partitioned tables](../../../how-to-guides/partitioned-tables.md)
+- [`intCol`](../create/intCol.md)
+- [`keyColumnNames`](./keyColumnNames.md)
+- [`newTable`](../create/newTable.md)
+- [`partitionBy`](../group-and-aggregate/partitionBy.md)
+- [`stringCol`](../create/stringCol.md)
+- [`table`](./table.md)
+- [`PartitionedTableFactory` Javadoc](/core/javadoc/io/deephaven/engine/table/PartitionedTableFactory.html)
+- [Javadoc](/core/javadoc/io/deephaven/engine/table/PartitionedTable.html#constituentColumnName())
