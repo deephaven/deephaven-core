@@ -2,27 +2,24 @@
 title: rolling_formula_tick
 ---
 
-`rolling_formula_tick` creates a rolling formula column in an [`update_by`](./updateBy.md) table operation for the supplied column names, using ticks as the windowing unit.
+`rolling_formula_tick` creates a rolling calculation from a user-defined [formula](../../../how-to-guides/formulas.md) for an [`update_by`](./updateBy.md) table operation. For each row, it applies a formula to the values in a window of rows. The window is measured in ticks, which are rows. For a time-based window, use [`rolling_formula_time`](./rolling-formula-time.md).
 
-Ticks are row counts, and you may specify the reverse and forward window in number of rows to include. The current row is considered to belong to the reverse window, but not the forward window. Also, negative values are allowed and can be used to generate completely forward or completely reverse windows. Here are some examples of window values:
+For common calculations, Deephaven has dedicated operations, such as [`rolling_sum_tick`](./rolling-sum-tick.md) and [`rolling_avg_tick`](./rolling-avg-tick.md). To keep the values in each window as an array, use [`rolling_group_tick`](./rolling-group-tick.md).
 
-- `rev_ticks = 1, fwd_ticks = 0` - contains only the current row.
-- `rev_ticks = 10, fwd_ticks = 0` - contains 9 previous rows and the current row.
-- `rev_ticks = 0, fwd_ticks = 10` - contains the following 10 rows, but excludes the current row.
-- `rev_ticks = 10, fwd_ticks = 10` - contains the previous 9 rows, the current row, and the 10 rows following.
-- `rev_ticks = 10, fwd_ticks = -5` - contains 5 rows, beginning at 9 rows before, ending at 5 rows before the current row (inclusive).
-- `rev_ticks = 11, fwd_ticks = -1` - contains 10 rows, beginning at 10 rows before, ending at 1 row before the current row (inclusive).
-- `rev_ticks = -5, fwd_ticks = 10` - contains 5 rows, beginning 5 rows following, ending at 10 rows following the current row (inclusive).
+There are two ways to call it:
+
+- **Named columns**: The formula names its output column and its input columns, as in `formula="Total = sum(Price * Size)"`. This is the preferred form.
+- **Placeholder**: The formula uses the placeholder in `formula_param` for its input, and `cols` lists the columns to apply it to, as in `formula="sum(x * x)", formula_param="x", cols="Out = Price"`. This form is deprecated.
 
 ## Syntax
 
 ```python syntax
 rolling_formula_tick(
-  formula: str,
-  formula_param: str | None = None,
-  cols: str | list[str] | None = None,
-  rev_ticks: int = 0,
-  fwd_ticks: int = 0
+    formula: str,
+    formula_param: str | None = None,
+    cols: str | Sequence[str] | None = None,
+    rev_ticks: int = 0,
+    fwd_ticks: int = 0,
 ) -> UpdateByOperation
 ```
 
@@ -31,35 +28,41 @@ rolling_formula_tick(
 <ParamTable>
 <Param name="formula" type="str">
 
-The user-defined [formula](../../../how-to-guides/formulas.md) to apply to each group. The [formula](../../../how-to-guides/formulas.md) can contain a combination of any of the following:
+The formula to apply to each window. When `formula_param` is not given, the formula must name its output column, as in `"Total = sum(Price * Size)"`.
 
-- Built-in functions such as min, max, etc.
-- Mathematical arithmetic such as `*`, `+`, `/`, etc.
-- [Python functions](../../../how-to-guides/python-functions.md)
+A formula can use:
 
-If `formula_param` is not `None`, the formula can only be applied to one column at a time, and it is applied to the specified `formula_param`. If `formula_param` is `None`, the formula is applied to any column or literal value present in the formula. The use of `formula_param` is deprecated.
+- Input columns. Each one is an [array](../../query-language/types/arrays.md) of the values in the window. `Instant` input columns are not supported. Boolean input columns are supported only when `formula_param` is given.
+- Grouping columns, when `formula_param` is not given. A grouping column is a column that the `by` argument of [`update_by`](./updateBy.md#parameters) names. Every row in a group has the same value, so the formula receives a single value, not an array.
+- [Built-in functions](../../query-language/query-library/auto-imported/index.md) such as `sum`, `avg`, `min`, and `max`.
+- Arithmetic operators such as `+`, `-`, `*`, and `/`.
+- User-defined [Python functions](../../../how-to-guides/python-functions.md).
 
-Key column(s) can be used as input to the formula. When this happens, key values are treated as scalars.
-
-</Param>
-<Param name="formula_param" type="str | None" optional>
-
-The parameter name within the formula. If `formula_param` is `each`, then `formula` must contain `each`. For example, `max(each)`, `min(each)`, etc. Use of this parameter is deprecated.
+A formula cannot use the [special variables](../../query-language/variables/special-variables.md) `i`, `ii`, or `k`, or [column arrays](../../query-language/types/arrays.md#columns-as-arrays) such as `Price_`.
 
 </Param>
-<Param name="cols" type="str | list[str] | None" optional>
+<Param name="formula_param" optional type="str | None">
 
-The column(s) to be operated on. These can include expressions to rename the output (e.g., `NewCol = Col`). When left empty, the rolling formula operation is performed on all columns.
-
-</Param>
-<Param name="rev_ticks" type="int" optional>
-
-The look-behind window size in rows. If positive, it defines the maximum number of rows _before_ the current row that will be used. If negative, it defines the minimum number of rows _after_ the current row that will be used. Includes the current row.
+The name that stands for the input column in `formula`. For example, if `formula` is `"sum(x * x)"`, then `formula_param` is `"x"`. The default value is `None`, which means that `formula` names its own columns. Use of this parameter is deprecated.
 
 </Param>
-<Param name="fwd_ticks" type="int" optional>
+<Param name="cols" optional type="str | Sequence[str] | None">
 
-The look-forward window size in rows. If positive, it defines the maximum number of rows _after_ the current row that will be used. If negative, it defines the minimum number of rows _before_ the current row that will be used.
+The columns to apply the formula to, as a string or a sequence of strings. Used only with `formula_param`, and ignored otherwise:
+
+- `"Out = X"` applies the formula to `X` and writes the result to a new column, `Out`.
+- `"X"` replaces `X` with the result.
+- An empty sequence or `None`, the default value, applies the formula to every column in the table except the grouping columns. If one of those columns is an `Instant` column, or has a type that the formula does not support, list the other columns explicitly.
+
+</Param>
+<Param name="rev_ticks" optional type="int">
+
+The look-behind window size, in ticks (rows). The current row is included, so `3` covers the current row and the two rows before it. A negative value starts the window after the current row. The default value is `0`, which starts the window one row after the current row. See [Window bounds](#window-bounds).
+
+</Param>
+<Param name="fwd_ticks" optional type="int">
+
+The look-ahead window size, in ticks (rows). The current row is not included, so `3` covers the three rows after it. A negative value ends the window before the current row. The default value is `0`, which ends the window at the current row. See [Window bounds](#window-bounds).
 
 </Param>
 </ParamTable>
@@ -68,75 +71,159 @@ The look-forward window size in rows. If positive, it defines the maximum number
 
 An [`UpdateByOperation`](./updateBy.md#parameters) to be used in an [`update_by`](./updateBy.md) table operation.
 
+## Window bounds
+
+The current row counts toward `rev_ticks` and not toward `fwd_ticks`. A negative value moves that end of the window to the other side of the current row. The following table shows the rows that some windows cover:
+
+| `rev_ticks` | `fwd_ticks` | Rows in the window                                                           |
+| ----------- | ----------- | ---------------------------------------------------------------------------- |
+| `1`         | `0`         | The current row only                                                         |
+| `10`        | `0`         | The 9 rows before the current row, and the current row                       |
+| `0`         | `10`        | The 10 rows after the current row                                            |
+| `10`        | `10`        | The 9 rows before the current row, the current row, and the 10 rows after it |
+| `10`        | `-5`        | 5 rows: from 9 rows before the current row through 5 rows before it          |
+| `11`        | `-1`        | 10 rows: from 10 rows before the current row through 1 row before it         |
+| `-5`        | `10`        | 5 rows: from 6 rows after the current row through 10 rows after it           |
+
+The sum of `rev_ticks` and `fwd_ticks` is the window size in rows. It must be at least 1, so give at least one of the two arguments.
+
+When the `by` argument of [`update_by`](./updateBy.md#parameters) names grouping columns, a window holds only rows from the current row's group, and ticks count rows within that group. Near the start or end of the table or group, a window holds only the rows that exist.
+
+## Null and NaN handling
+
+Values and windows are handled as follows:
+
+- **Null and NaN values**: [Null](../../query-language/types/nulls.md) and [NaN](../../query-language/types/NaNs.md) values are passed to the formula, and the functions in the formula decide how to handle them. For example, `sum` skips null values.
+- **Windows with no rows**: The formula receives empty arrays. For example, `count(X)` returns 0 and `sum(X)` returns null.
+
 ## Examples
 
-The following example performs an [`update_by`](./updateBy.md) on the `source` table using `rolling_formula_tick`. It calculates a formula using the key column `Sym` as one of the input parameters. `Sym` is a string column; it is presented to the formula as a single string, since each key value exists only once per bucket.
+### Formula with one input column
 
-```python order=source,result
+The following example calculates the sum of squared prices for each ticker. It uses a window of three rows: the current row and the two rows before it with the same ticker.
+
+```python order=result,source
 from deephaven.updateby import rolling_formula_tick
 from deephaven import empty_table
 
-source = empty_table(20).update(
+source = empty_table(10).update(
     [
-        "Sym = (ii % 2 == 0) ? `A` : `B`",
-        "IntCol = randomInt(0, 10)",
-        "LongCol = randomLong(0, 100)",
-    ]
-)
-
-result = source.update_by(
-    rolling_formula_tick(
-        formula="OutVal = sum(IntCol) - max(LongCol) + (Sym == null ? 0 : Sym.length())",
-        rev_ticks=4,
-        fwd_ticks=2,
-    ),
-    by="Sym",
-)
-```
-
-The following example performs an [`update_by`](./updateBy.md) on the `prices` table using a `rolling_formula_tick` operation to calculate a rolling sum of squares of prices.
-
-```python order=prices,result
-from deephaven.updateby import rolling_formula_tick, rolling_formula_time
-from deephaven import empty_table
-
-prices = empty_table(20).update(
-    [
-        "Timestamp = '2024-02-23T09:30:00 ET' + ii * SECOND",
         "Ticker = (i % 2 == 0) ? `NVDA` : `GOOG`",
-        "Price = randomDouble(100.0, 500.0)",
+        "Price = 100.0 + (i * 37) % 50",
+        "Size = i % 3 + 1",
     ]
 )
 
-formula_tick = rolling_formula_tick(
-    formula="SumPriceSquared_Tick = sum(Price * Price)",
-    rev_ticks=5,
+result = source.update_by(
+    ops=rolling_formula_tick(
+        formula="SumPriceSquared = sum(Price * Price)", rev_ticks=3
+    ),
+    by="Ticker",
 )
-
-result = prices.update_by(ops=[formula_tick], by="Ticker")
 ```
 
-The following example performs an [`update_by`](./updateBy.md) on the `prices` table using a `rolling_formula_tick` operation to calculate a rolling average of multiple columns. Since the formulas are applied to multiple columns at a time, no `each` parameter is given.
+In the fifth row of `result`, the window holds the prices 100.0, 124.0, and 148.0, so `SumPriceSquared` is `47280.0`.
 
-```python order=source,result
-from deephaven import empty_table
+### Formula with multiple input columns
+
+The following example uses the same source table and window as [Formula with one input column](#formula-with-one-input-column). Its formula uses both `Price` and `Size` to calculate a rolling volume-weighted average price (VWAP) for each ticker.
+
+```python order=result,source
 from deephaven.updateby import rolling_formula_tick
+from deephaven import empty_table
 
-source = empty_table(20).update(
-    ["X = i", "Y = 2 * i", "Z = 3 * i", "Letter = (X % 2 == 0) ? `A` : `B`"]
+source = empty_table(10).update(
+    [
+        "Ticker = (i % 2 == 0) ? `NVDA` : `GOOG`",
+        "Price = 100.0 + (i * 37) % 50",
+        "Size = i % 3 + 1",
+    ]
 )
 
 result = source.update_by(
-    ops=rolling_formula_tick(formula="Output=sum(X + Y + Z)", rev_ticks=5), by="Letter"
+    ops=rolling_formula_tick(
+        formula="Vwap = sum(Price * Size) / sum(Size)", rev_ticks=3
+    ),
+    by="Ticker",
 )
 ```
+
+In the fifth row of `result`, the window holds the prices 100.0, 124.0, and 148.0 with sizes 1, 3, and 2, so `Vwap` is `128.0`.
+
+### Formula with a grouping column
+
+The following example uses the same source table and window as [Formula with one input column](#formula-with-one-input-column). Its formula uses `Ticker`, which is the grouping column in the `by` argument. `Ticker` is a single string in the formula, and `Price` is an array.
+
+```python order=result,source
+from deephaven.updateby import rolling_formula_tick
+from deephaven import empty_table
+
+source = empty_table(10).update(
+    [
+        "Ticker = (i % 2 == 0) ? `NVDA` : `GOOG`",
+        "Price = 100.0 + (i * 37) % 50",
+        "Size = i % 3 + 1",
+    ]
+)
+
+result = source.update_by(
+    ops=rolling_formula_tick(
+        formula="Summary = Ticker + `: ` + max(Price)", rev_ticks=3
+    ),
+    by="Ticker",
+)
+```
+
+In the fifth row of `result`, `Summary` is `NVDA: 148.0`.
+
+### Formula with a placeholder
+
+The following example uses the deprecated placeholder form to apply one formula to two columns. `formula_param="x"` names the placeholder `x`, which stands for `Price` in one calculation and for `Size` in the other. The source table and window are the same as in [Formula with one input column](#formula-with-one-input-column).
+
+```python order=result,source
+from deephaven.updateby import rolling_formula_tick
+from deephaven import empty_table
+
+source = empty_table(10).update(
+    [
+        "Ticker = (i % 2 == 0) ? `NVDA` : `GOOG`",
+        "Price = 100.0 + (i * 37) % 50",
+        "Size = i % 3 + 1",
+    ]
+)
+
+result = source.update_by(
+    ops=rolling_formula_tick(
+        formula="sum(x * x)",
+        formula_param="x",
+        cols=["SumPriceSquared = Price", "SumSizeSquared = Size"],
+        rev_ticks=3,
+    ),
+    by="Ticker",
+)
+```
+
+`SumPriceSquared` has the same values as in [Formula with one input column](#formula-with-one-input-column).
 
 ## Related documentation
 
 - [How to use `update_by`](../../../how-to-guides/rolling-aggregations.md)
-- [Create an empty table](../../../how-to-guides/new-and-empty-table.md#empty_table)
+- [How to create an empty table](../../../how-to-guides/new-and-empty-table.md#empty_table)
+- [How to handle null, NaN, and infinity values](../../../how-to-guides/null-inf-nan.md)
+- [How to use formulas](../../../how-to-guides/formulas.md)
+- [How to work with arrays](../../../how-to-guides/work-with-arrays.md)
+- [How to use Python functions in query strings](../../../how-to-guides/python-functions.md)
 - [Ternary conditional operator](../../../how-to-guides/ternary-if-how-to.md)
+- [`empty_table`](../create/emptyTable.md)
+- [Built-in functions](../../query-language/query-library/auto-imported/index.md)
 - [`update`](../select/update.md)
 - [`update_by`](./updateBy.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/updateby/UpdateByOperation.html#RollingGroup(long,long,java.lang.String...))
-- [Pydoc](/core/pydoc/code/deephaven.updateby.html#deephaven.updateby.rolling_group_tick)
+- [`rolling_formula_time`](./rolling-formula-time.md)
+- [`rolling_sum_tick`](./rolling-sum-tick.md)
+- [`rolling_avg_tick`](./rolling-avg-tick.md)
+- [`rolling_group_tick`](./rolling-group-tick.md)
+- [Arrays](../../query-language/types/arrays.md)
+- [NaN values](../../query-language/types/NaNs.md)
+- [Null values](../../query-language/types/nulls.md)
+- [Special variables](../../query-language/variables/special-variables.md)
+- [Pydoc](/core/pydoc/code/deephaven.updateby.html#deephaven.updateby.rolling_formula_tick)
