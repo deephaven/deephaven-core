@@ -4,7 +4,7 @@ title: How scripted UIs and applications work
 
 With Deephaven, you can build a live dashboard the same way you build a query: by writing a Python script. There is no separate front-end project, no JavaScript, and no API for you to design between your data and your screen. Tables and plots in the dashboard update as their data changes, and controls such as pickers and sliders change what the dashboard shows.
 
-This guide explains the ideas that make that work. It covers how [`deephaven.ui`](/core/ui/docs/) describes a user interface, where your component code runs, how a component stays current with live data, how [Application Mode](../how-to-guides/application-mode.md) turns a script you ran into an application that is ready whenever the server is, and when to choose `deephaven.ui` over the JS API. For step-by-step instructions, see the [`deephaven.ui` guide](../how-to-guides/deephaven-ui.md) and the [`deephaven.ui` chapter of the Crash Course](../getting-started/crash-course/deephaven-ui.md).
+This guide explains the ideas that make that work. It covers how [`deephaven.ui`](/core/ui/docs/) describes a user interface, where your component code runs, how a component stays current with live data, how [Application Mode](../how-to-guides/application-mode.md) turns a script you ran into an application that is ready whenever the server is, and when to choose [`deephaven.ui`](/core/ui/docs/) over the [JS API](../how-to-guides/use-jsapi.md). For step-by-step instructions, see the [`deephaven.ui` guide](../how-to-guides/deephaven-ui.md) and the [`deephaven.ui` chapter of the Crash Course](../getting-started/crash-course/deephaven-ui.md).
 
 > [!NOTE]
 > [`deephaven.ui`](/core/ui/docs/), the library that builds these dashboards, is a plugin. The `ghcr.io/deephaven/server` Docker image includes it. For other installations, see [Install and use plugins](../how-to-guides/install-use-plugins.md).
@@ -80,7 +80,7 @@ A component built on a live table updates in two ways, and neither requires you 
 
 Both paths come from the same place: the [update graph](./dag.md) that keeps every live table current. A component reads from that graph like any other query does, so there is no separate layer to keep in sync with your data.
 
-Running a component again costs more than updating a table in place. The table hooks are best for small amounts of data, such as one value or a few rows. Display large or fast-changing tables with `ui.table` or a plot, and let the browser handle the updates.
+Running a component again costs more than updating a table in place. The table hooks are best for small amounts of data, such as one value or a few rows. Display large or fast-changing tables with [`ui.table`](/core/ui/docs/components/table/) or a plot, and let the browser handle the updates.
 
 ## From a script you ran to an application you shipped
 
@@ -139,16 +139,16 @@ To set up an application, including where the server looks for application files
 
 [`deephaven.ui`](/core/ui/docs/) isn't the only way to build a user interface on Deephaven data. The [JS API](../how-to-guides/use-jsapi.md) lets a JavaScript or TypeScript web application connect to a Deephaven server and work with its tables, and [`web-client-ui`](https://github.com/deephaven/web-client-ui) provides the React components that the Deephaven IDE itself is built from.
 
-| If you want to…                                                    | Use                                                                                                                                         |
-| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Build a dashboard or tool quickly, in Python, next to your queries | [`deephaven.ui`](/core/ui/docs/)                                                                                                            |
-| Share it with people who use the Deephaven IDE                     | [`deephaven.ui`](/core/ui/docs/), published with [Application Mode](../how-to-guides/application-mode.md)                                   |
-| Build your own web application, with your own branding and layout  | The [JS API](../how-to-guides/use-jsapi.md), with [`web-client-ui`](https://github.com/deephaven/web-client-ui) components if you want them |
-| Show a `deephaven.ui` component inside a web page you already have | `deephaven.ui`, displayed in an [IFrame](../how-to-guides/use-iframes.md)                                                                   |
-| Work with Deephaven data inside a web application you already have | The [JS API](../how-to-guides/use-jsapi.md)                                                                                                 |
-| Add a new kind of panel or widget to the Deephaven IDE             | A [JavaScript plugin](../how-to-guides/create-js-plugins.md)                                                                                |
+| If you want to…                                                                      | Use                                                                                                                                         |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Build a dashboard or tool quickly, in Python, next to your queries                   | [`deephaven.ui`](/core/ui/docs/)                                                                                                            |
+| Share it with people who use the Deephaven IDE                                       | [`deephaven.ui`](/core/ui/docs/), published with [Application Mode](../how-to-guides/application-mode.md)                                   |
+| Build your own web application, with your own branding and layout                    | The [JS API](../how-to-guides/use-jsapi.md), with [`web-client-ui`](https://github.com/deephaven/web-client-ui) components if you want them |
+| Show a [`deephaven.ui`](/core/ui/docs/) component inside a web page you already have | [`deephaven.ui`](/core/ui/docs/), displayed in an [IFrame](../how-to-guides/use-iframes.md)                                                 |
+| Work with Deephaven data inside a web application you already have                   | The [JS API](../how-to-guides/use-jsapi.md)                                                                                                 |
+| Add a new kind of panel or widget to the Deephaven IDE                               | A [JavaScript plugin](../how-to-guides/create-js-plugins.md)                                                                                |
 
-In short, choose [`deephaven.ui`](/core/ui/docs/) when you want to write the interface in Python next to your data, and the JS API when you build the interface yourself, in JavaScript or TypeScript.
+In short, choose [`deephaven.ui`](/core/ui/docs/) when you want to write the interface in Python next to your data, and the [JS API](../how-to-guides/use-jsapi.md) when you build the interface yourself, in JavaScript or TypeScript.
 
 ## Related documentation
 
@@ -173,6 +173,7 @@ In short, choose [`deephaven.ui`](/core/ui/docs/) when you want to write the int
 - [`ui.panel`](/core/ui/docs/components/panel/)
 - [`ui.picker`](/core/ui/docs/components/picker/)
 - [`ui.row`](/core/ui/docs/components/dashboard/)
+- [`ui.table`](/core/ui/docs/components/table/)
 - [`ui.table`](/core/ui/docs/components/table/)
 - [`ui.text`](/core/ui/docs/components/text/)
 - [`use_cell_data`](/core/ui/docs/hooks/use_cell_data/)
