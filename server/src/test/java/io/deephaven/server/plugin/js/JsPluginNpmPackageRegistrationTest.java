@@ -8,6 +8,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import java.io.File;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -31,6 +32,9 @@ public class JsPluginNpmPackageRegistrationTest {
             "c:\\lower",
     };
 
+    // A native path is only a valid local path under the host platform's rules
+    private static final boolean IS_WINDOWS = File.separatorChar == '\\';
+
     @Rule
     public final TemporaryFolder folder = new TemporaryFolder();
 
@@ -53,8 +57,8 @@ public class JsPluginNpmPackageRegistrationTest {
     @Test
     public void localPathsAndFileUris() throws IOException {
         final Path dir = folder.newFolder("plugin").toPath();
+        assertThat(packageRootPath(dir.toString(), IS_WINDOWS)).isEqualTo(dir);
         for (final boolean isWindows : new boolean[] {false, true}) {
-            assertThat(packageRootPath(dir.toString(), isWindows)).isEqualTo(dir);
             assertThat(packageRootPath(dir.toUri().toString(), isWindows)).isEqualTo(dir);
         }
     }
@@ -62,8 +66,8 @@ public class JsPluginNpmPackageRegistrationTest {
     @Test
     public void localPathsWithSpaces() throws IOException {
         final Path dir = folder.newFolder("my plugins", "plugin").toPath();
+        assertThat(packageRootPath(dir.toString(), IS_WINDOWS)).isEqualTo(dir);
         for (final boolean isWindows : new boolean[] {false, true}) {
-            assertThat(packageRootPath(dir.toString(), isWindows)).isEqualTo(dir);
             // Percent-encoded spaces continue to be decoded
             assertThat(packageRootPath(dir.toUri().toString(), isWindows)).isEqualTo(dir);
             assertThat(packageRootPath(dir.toUri().getRawPath(), isWindows)).isEqualTo(dir);
@@ -101,7 +105,7 @@ public class JsPluginNpmPackageRegistrationTest {
         Files.writeString(dir.resolve(JsPluginNpmPackageRegistration.PACKAGE_JSON),
                 "{\"name\": \"my-plugin\", \"version\": \"0.0.1\", \"main\": \"dist/index.js\"}",
                 StandardCharsets.UTF_8);
-        final JsPlugin plugin = JsPluginFromNpmPackage.of(packageRootPath(dir.toString(), false));
+        final JsPlugin plugin = JsPluginFromNpmPackage.of(packageRootPath(dir.toString(), IS_WINDOWS));
         assertThat(plugin.name()).isEqualTo("my-plugin");
         assertThat(plugin.path()).isEqualTo(dir);
     }
