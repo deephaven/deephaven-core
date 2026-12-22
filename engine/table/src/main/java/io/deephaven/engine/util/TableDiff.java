@@ -32,7 +32,7 @@ public class TableDiff {
      *
      * @param actualResult the actual result from an operation
      * @param expectedResult the expected result from the operation
-     * @param maxDiffLines the maximum number of lines in the output
+     * @param maxDiffLines stop comparing after this many differences are found
      * @param itemsToSkip classes of changes to ignore
      * @return a pair containing an error description String and the first different line
      */
@@ -186,8 +186,9 @@ public class TableDiff {
          */
         ColumnsOrder,
         /**
-         * Doubles and Floats are not treated as differences if they are within a factor of
-         * {@link #DOUBLE_EXACT_THRESHOLD} or {@link #FLOAT_EXACT_THRESHOLD}. DoublesExact must also be set.
+         * Doubles and Floats are not treated as differences if their relative difference (the absolute difference
+         * divided by the smaller absolute value) is at most {@link #DOUBLE_EXACT_THRESHOLD} or
+         * {@link #FLOAT_EXACT_THRESHOLD}. DoublesExact must also be set.
          */
         DoubleFraction
     }

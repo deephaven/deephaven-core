@@ -117,6 +117,50 @@ public class RowSetUtils {
     }
 
     /**
+     * Same contract as {@link #rangeSearch(long, long, Comparator)}, galloping forward from {@code begin}.
+     */
+    public static long gallopRangeSearch(final long begin, final long end, final Comparator comp) {
+        long low = begin;
+        int c = comp.directionToTargetFrom(low);
+        if (c <= 0) {
+            return low;
+        }
+        // A target at or past end takes two comparisons, as with rangeSearch.
+        if (low == end || comp.directionToTargetFrom(end) >= 0) {
+            return end;
+        }
+        // Keys at or above high compare below the target.
+        long high = end;
+        long step = 1;
+        while (step < high - low) {
+            final long probe = low + step;
+            c = comp.directionToTargetFrom(probe);
+            if (c < 0) {
+                high = probe;
+                break;
+            }
+            if (c == 0) {
+                return probe;
+            }
+            low = probe;
+            // Each probe advances low by step, so a probing step is at most (end - begin) / 2 and doubling it fits.
+            step *= 2;
+        }
+        while (high - low > 1) {
+            final long mid = low + (high - low) / 2;
+            c = comp.directionToTargetFrom(mid);
+            if (c < 0) {
+                high = mid;
+            } else if (c > 0) {
+                low = mid;
+            } else {
+                return mid;
+            }
+        }
+        return low;
+    }
+
+    /**
      * Look for the biggest value of i that satisfies begin &lt;= i &lt;= end and comp.directionToTargetFrom(i) &gt; 0,
      * or some value that satisfies comp.directionToTargetFrom(i) == 0.
      *

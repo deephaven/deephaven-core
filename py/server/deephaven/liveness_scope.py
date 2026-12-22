@@ -104,7 +104,9 @@ class _BaseLivenessScope(JObjectWrapper):
         self.j_scope = _JLivenessScope()
 
     def _release(self) -> None:
-        """Closes the LivenessScope and releases all the query graph resources.
+        """Releases the scope's initial reference. When its reference count reaches zero, which happens immediately
+        unless another liveness manager still manages the scope, the scope drops its references to every query graph
+        resource it manages.
 
         Raises:
             DHError if this instance has been released too many times
@@ -119,7 +121,7 @@ class _BaseLivenessScope(JObjectWrapper):
         """Preserves a query graph node (usually a Table) to keep it live for the outer scope.
 
         Args:
-            referent (Union[JObjectWrapper, jpy.JType]): an object to preserve in the next outer liveness scope
+            referent (JObjectWrapper | jpy.JType): an object to preserve in the next outer liveness scope
 
         Raises:
             DHError if the object isn't a liveness node, or this instance isn't currently at the top of the stack
@@ -151,7 +153,7 @@ class _BaseLivenessScope(JObjectWrapper):
         a Python wrapper around a LivenessReferent
 
         Args:
-            referent (Union[JObjectWrapper, jpy.JType]): the object to manage by this scope
+            referent (JObjectWrapper | jpy.JType): the object to manage by this scope
 
         Returns: None
 
@@ -171,7 +173,7 @@ class _BaseLivenessScope(JObjectWrapper):
         a Python wrapper around a LivenessReferent
 
         Args:
-            referent (Union[JObjectWrapper, jpy.JType]): the object to unmanage from this scope
+            referent (JObjectWrapper | jpy.JType): the object to unmanage from this scope
 
         Returns: None
 
@@ -208,7 +210,9 @@ class LivenessScope(_BaseLivenessScope):
         super().__init__()
 
     def release(self) -> None:
-        """Closes the LivenessScope and releases all the managed resources.
+        """Releases the scope's initial reference. When its reference count reaches zero, which happens immediately
+        unless another liveness manager still manages the scope, the scope drops its references to everything it
+        manages.
 
         Raises:
             DHError if this instance has been released too many times

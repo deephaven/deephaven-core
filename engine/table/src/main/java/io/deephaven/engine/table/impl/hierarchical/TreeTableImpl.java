@@ -15,6 +15,7 @@ import io.deephaven.engine.table.hierarchical.TreeTable;
 import io.deephaven.engine.table.impl.*;
 import io.deephaven.engine.table.impl.by.AggregationProcessor;
 import io.deephaven.engine.table.impl.by.AggregationRowLookup;
+import io.deephaven.engine.table.impl.remote.ConstructSnapshot;
 import io.deephaven.engine.table.impl.select.WhereFilter;
 import io.deephaven.engine.table.impl.sources.NullValueColumnSource;
 import org.apache.commons.lang3.mutable.MutableObject;
@@ -183,12 +184,16 @@ public class TreeTableImpl extends HierarchicalTableImpl<TreeTable, TreeTableImp
             return withNodeOperations(makeNodeOperationsRecorder().where(Filter.and(nodeFilters)));
         }
 
-        final QueryTable filteredSource = (QueryTable) source.apply(
-                new TreeTableFilter.Operator(this, sourceFilters.toArray(WhereFilter.ZERO_LENGTH_WHERE_FILTER_ARRAY)));
-        final QueryTable filteredTree = computeTree(filteredSource, parentIdentifierColumn);
-        return new TreeTableImpl(getAttributes(), filteredSource, filteredTree, sourceRowLookup, identifierColumn,
-                parentIdentifierColumn, nodeFilterColumns, accumulateOperations(nodeOperations, nodeFiltersRecorder),
-                availableColumnDefinitions);
+        return ConstructSnapshot.callWithLockRetention(source, () -> {
+            final QueryTable filteredSource = (QueryTable) source.apply(new TreeTableFilter.Operator(
+                    this, sourceFilters.toArray(WhereFilter.ZERO_LENGTH_WHERE_FILTER_ARRAY)));
+            final QueryTable filteredTree = computeTree(filteredSource, parentIdentifierColumn);
+            return new TreeTableImpl(getAttributes(), filteredSource, filteredTree, sourceRowLookup, identifierColumn,
+                    parentIdentifierColumn, nodeFilterColumns,
+                    TreeNodeOperationsRecorder.accumulate(nodeOperations,
+                            (TreeNodeOperationsRecorder) nodeFiltersRecorder, getNodeDefinition()),
+                    availableColumnDefinitions);
+        });
     }
 
     /**
@@ -209,20 +214,11 @@ public class TreeTableImpl extends HierarchicalTableImpl<TreeTable, TreeTableImp
             return noopResult();
         }
         return new TreeTableImpl(getAttributes(), source, tree, sourceRowLookup, identifierColumn,
-                parentIdentifierColumn, nodeFilterColumns, accumulateOperations(this.nodeOperations, nodeOperations),
+                parentIdentifierColumn, nodeFilterColumns, TreeNodeOperationsRecorder.accumulate(this.nodeOperations,
+                        (TreeNodeOperationsRecorder) nodeOperations, getNodeDefinition()),
                 ((TreeNodeOperationsRecorder) nodeOperations).getRecordedFormats().isEmpty()
                         ? availableColumnDefinitions
                         : null);
-    }
-
-    private static TreeNodeOperationsRecorder accumulateOperations(
-            @Nullable final TreeNodeOperationsRecorder existing,
-            @Nullable final NodeOperationsRecorder added) {
-        if (added == null) {
-            return existing;
-        }
-        final TreeNodeOperationsRecorder addedTyped = (TreeNodeOperationsRecorder) added;
-        return existing == null ? addedTyped : existing.withOperations(addedTyped);
     }
 
     @Override
@@ -235,19 +231,21 @@ public class TreeTableImpl extends HierarchicalTableImpl<TreeTable, TreeTableImp
     public TreeTable rebase(@NotNull final Table newSource) {
         checkRebaseDefinition("TreeTable", source, newSource);
 
-        final QueryTable newSourceQueryTable = (QueryTable) newSource.coalesce();
-
-        return makeTreeInternal(newSourceQueryTable, identifierColumn, parentIdentifierColumn, getAttributes(),
-                nodeFilterColumns, nodeOperations, availableColumnDefinitions);
+        return ConstructSnapshot.callWithLockRetention(newSource,
+                () -> makeTreeInternal((QueryTable) newSource.coalesce(),
+                        identifierColumn, parentIdentifierColumn, getAttributes(),
+                        nodeFilterColumns, nodeOperations, availableColumnDefinitions));
     }
 
     public static TreeTable makeTree(
             @NotNull final QueryTable source,
             @NotNull final ColumnName identifierColumn,
             @NotNull final ColumnName parentIdentifierColumn) {
-        return makeTreeInternal(source, identifierColumn, parentIdentifierColumn,
-                source.getAttributes(ak -> shouldCopyAttribute(ak, BaseTable.CopyAttributeOperation.Tree)), Set.of(),
-                null, null);
+        return ConstructSnapshot.callWithLockRetention(source,
+                () -> makeTreeInternal(source, identifierColumn, parentIdentifierColumn,
+                        source.getAttributes(ak -> shouldCopyAttribute(ak, BaseTable.CopyAttributeOperation.Tree)),
+                        Set.of(),
+                        null, null));
     }
 
     private static @NotNull TreeTableImpl makeTreeInternal(

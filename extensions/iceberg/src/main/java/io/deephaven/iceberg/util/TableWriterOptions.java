@@ -17,9 +17,10 @@ import java.util.Set;
 public abstract class TableWriterOptions {
 
     /**
-     * The {@link TableDefinition} to use when writing Iceberg data files, instead of the one implied by the table being
-     * written itself. This definition can be used to skip some columns or add additional columns with {@code null}
-     * values.
+     * The {@link TableDefinition} to use when writing Iceberg data files. Every column must map to a field in the
+     * Iceberg schema; the definition may omit optional fields, but must include required fields and every partition
+     * field as a partitioning column. Tables written by the writer must have the same columns as the non-partitioning
+     * columns of this definition. The definition must have at least one column.
      */
     public abstract TableDefinition tableDefinition();
 

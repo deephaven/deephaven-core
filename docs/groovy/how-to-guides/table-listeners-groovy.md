@@ -72,14 +72,18 @@ t2 = timeTable("PT2S").update("X = i * 2").tail(5)
 recorder1 = new ListenerRecorder("t1", t1, null)
 recorder2 = new ListenerRecorder("t2", t2, null)
 
+// The anonymous listener class below cannot read script variables, so copy the recorders into local variables
+def rec1 = recorder1
+def rec2 = recorder2
+
 h = new MergedListener([recorder1, recorder2], [], "Description", null) {
     def counter = 0
 
     @Override
     void process() {
         counter++
-        TableUpdate tu1 = recorder1.getUpdate()
-        TableUpdate tu2 = recorder2.getUpdate()
+        TableUpdate tu1 = rec1.getUpdate()
+        TableUpdate tu2 = rec2.getUpdate()
         if (tu1 != null) {
             println "MERGED LISTENER: counter=${counter} t1 update=${tu1}"
         }
@@ -133,8 +137,9 @@ h1 = new InstrumentedTableUpdateListenerAdapter(t1, false) {
     @Override
     public void onUpdate(TableUpdate upstream) {
         RowSet.Iterator iter = upstream.added().iterator()
-        ColumnSource<Instant> colSrc1 = t1.getColumnSource("Timestamp", Instant.class)
-        ColumnSource<Integer> colSrc2 = t1.getColumnSource("X", int.class)
+        // `source` is the table this listener listens to
+        ColumnSource<Instant> colSrc1 = source.getColumnSource("Timestamp", Instant.class)
+        ColumnSource<Integer> colSrc2 = source.getColumnSource("X", int.class)
 
         while (iter.hasNext()) {
             long rowKey = iter.next()
@@ -172,7 +177,8 @@ h1 = new InstrumentedTableUpdateListenerAdapter("listener", t1, false) {
             return
         }
 
-        ColumnSource<Integer> xCol = t1.getColumnSource("X", int.class)
+        // `source` is the table this listener listens to
+        ColumnSource<Integer> xCol = source.getColumnSource("X", int.class)
 
         RowSet.Iterator prevIt = prevModified.iterator()
         RowSet.Iterator currIt = currModified.iterator()
@@ -365,23 +371,26 @@ sourceB = timeTable("PT2S")
     .dropColumns("Timestamp")
     .lastBy("Letter")
 
+// The anonymous listener class below cannot read script variables, so copy sourceB into a local variable
+def tableB = sourceB
 
 listener = new InstrumentedTableUpdateListenerAdapter("listener", sourceA, false) {
 
     @Override
     boolean canExecute(long step) {
         // Wait until sourceB has finished processing the current update cycle
-        return super.canExecute(step) && sourceB.satisfied(step)
+        return super.canExecute(step) && tableB.satisfied(step)
     }
 
     @Override
     void onUpdate(TableUpdate upstream) {
-        def x = sourceA.getColumnSource("X", long.class)
+        // `source` is the table this listener listens to
+        def x = source.getColumnSource("X", long.class)
         upstream.added().forAllRowKeys { long rowKey ->
             println "From Source A: ${x.getLong(rowKey)}"
         }
 
-        def iterator = sourceB.columnIterator("Y")
+        def iterator = tableB.columnIterator("Y")
         def sourceBdata = ""
 
         try {
@@ -527,7 +536,8 @@ orders = timeTable("PT1S").update("OrderId = ii").tail(5)
 listener = new InstrumentedTableUpdateListenerAdapter("listener", orders, false) {
     @Override
     void onUpdate(TableUpdate upstream) {
-        def orderId = orders.getColumnSource("OrderId", long.class)
+        // `source` is the table this listener listens to
+        def orderId = source.getColumnSource("OrderId", long.class)
 
         upstream.added().forAllRowKeys { long rowKey ->
             println "Send order ${orderId.getLong(rowKey)} to the broker"

@@ -5,11 +5,11 @@ syntax = "proto3";
 
 package io.deephaven.proto.backplane.grpc;
 
+import "deephaven_core/proto/ticket.proto";
+
+option go_package = "github.com/deephaven/deephaven-core/go/internal/proto/table";
 option java_multiple_files = true;
 option optimize_for = SPEED;
-option go_package = "github.com/deephaven/deephaven-core/go/internal/proto/table";
-
-import "deephaven_core/proto/ticket.proto";
 
 service TableService {
   /*
@@ -184,7 +184,7 @@ service TableService {
   /*
    * Aggregates all non-grouping columns against a single aggregation specification.
    */
-  rpc AggregateAll(AggregateAllRequest) returns (ExportedTableCreationResponse) {};
+  rpc AggregateAll(AggregateAllRequest) returns (ExportedTableCreationResponse) {}
 
   /*
    * Produce an aggregated result by grouping the source_id table according to the group_by_columns and applying
@@ -192,7 +192,7 @@ service TableService {
    * the encounter order within the source_id table, thereby ensuring that the row key for a given group never
    * changes.
    */
-  rpc Aggregate(AggregateRequest) returns (ExportedTableCreationResponse) {};
+  rpc Aggregate(AggregateRequest) returns (ExportedTableCreationResponse) {}
 
   /*
    * Takes a single snapshot of the source_id table.
@@ -305,7 +305,7 @@ message ExportedTableCreationResponse {
   // The current number of rows for this table. If this is negative, the table isn't coalesced, meaning the
   // size isn't known without scanning partitions. Typically, the client should filter the data by the
   // partitioning columns first.
-  sint64 size = 6 [jstype=JS_STRING];
+  sint64 size = 6 [jstype = JS_STRING];
 }
 
 message FetchTableRequest {
@@ -337,13 +337,13 @@ message ExportedTableUpdatesRequest {
 
 message ExportedTableUpdateMessage {
   Ticket export_id = 1;
-  sint64 size = 2 [jstype=JS_STRING];
+  sint64 size = 2 [jstype = JS_STRING];
   string update_failure_message = 3;
 }
 
 message EmptyTableRequest {
   Ticket result_id = 1;
-  sint64 size = 2 [jstype=JS_STRING];
+  sint64 size = 2 [jstype = JS_STRING];
 }
 
 message TimeTableRequest {
@@ -468,7 +468,6 @@ message UpdateByDeltaOptions {
 // capable of processing state between rows. This operation will group the table by the specified set of keys if
 // provided before applying the operation.
 message UpdateByRequest {
-
   message UpdateByOptions {
     // If redirections should be used for output sources instead of sparse array sources.
     // If unset, defaults to server-provided defaults.
@@ -503,25 +502,15 @@ message UpdateByRequest {
   message UpdateByOperation {
     message UpdateByColumn {
       message UpdateBySpec {
-        message UpdateByCumulativeSum {
+        message UpdateByCumulativeSum {}
 
-        }
+        message UpdateByCumulativeMin {}
 
-        message UpdateByCumulativeMin {
+        message UpdateByCumulativeMax {}
 
-        }
+        message UpdateByCumulativeProduct {}
 
-        message UpdateByCumulativeMax {
-
-        }
-
-        message UpdateByCumulativeProduct {
-
-        }
-
-        message UpdateByFill {
-
-        }
+        message UpdateByFill {}
 
         message UpdateByEma {
           UpdateByEmOptions options = 1;
@@ -603,7 +592,7 @@ message UpdateByRequest {
           UpdateByWindowScale reverse_window_scale = 1;
           UpdateByWindowScale forward_window_scale = 2;
           string formula = 3;
-          string param_token = 4;
+          string param_token = 4 [deprecated = true];
         }
 
         message UpdateByRollingCountWhere {
@@ -613,14 +602,14 @@ message UpdateByRequest {
           UpdateByWindowScale forward_window_scale = 2;
           // The output column name
           string result_column = 3;
-          // The filters tp apply before counting
+          // The filters to apply before counting
           repeated string filters = 4;
         }
 
         message UpdateByCumulativeCountWhere {
           // The output column name
           string result_column = 1;
-          // The filters tp apply before counting
+          // The filters to apply before counting
           repeated string filters = 2;
         }
 
@@ -688,13 +677,13 @@ message UnstructuredFilterTableRequest {
 message HeadOrTailRequest {
   Ticket result_id = 1;
   TableReference source_id = 2;
-  sint64 num_rows = 3 [jstype=JS_STRING];
+  sint64 num_rows = 3 [jstype = JS_STRING];
 }
 
 message HeadOrTailByRequest {
   Ticket result_id = 1;
   TableReference source_id = 2;
-  sint64 num_rows = 3 [jstype=JS_STRING];
+  sint64 num_rows = 3 [jstype = JS_STRING];
   repeated string group_by_column_specs = 4;
 }
 
@@ -982,7 +971,7 @@ message AggSpec {
       NullValue null_value = 1;
       string string_value = 2;
       sint32 int_value = 3;
-      sint64 long_value = 4 [jstype=JS_STRING];
+      sint64 long_value = 4 [jstype = JS_STRING];
       float float_value = 5;
       double double_value = 6;
       bool bool_value = 7;
@@ -1001,49 +990,27 @@ message AggSpec {
     string weight_column = 1;
   }
 
-  message AggSpecAbsSum {
+  message AggSpecAbsSum {}
 
-  }
+  message AggSpecAvg {}
 
-  message AggSpecAvg {
+  message AggSpecFirst {}
 
-  }
+  message AggSpecFreeze {}
 
-  message AggSpecFirst {
+  message AggSpecGroup {}
 
-  }
+  message AggSpecLast {}
 
-  message AggSpecFreeze {
+  message AggSpecMax {}
 
-  }
+  message AggSpecMin {}
 
-  message AggSpecGroup {
+  message AggSpecStd {}
 
-  }
+  message AggSpecSum {}
 
-  message AggSpecLast {
-
-  }
-
-  message AggSpecMax {
-
-  }
-
-  message AggSpecMin {
-
-  }
-
-  message AggSpecStd {
-
-  }
-
-  message AggSpecSum {
-
-  }
-
-  message AggSpecVar {
-
-  }
+  message AggSpecVar {}
 
   oneof type {
     AggSpecAbsSum abs_sum = 1;
@@ -1052,7 +1019,7 @@ message AggSpec {
     AggSpecCountDistinct count_distinct = 4;
     AggSpecDistinct distinct = 5;
     AggSpecFirst first = 6;
-    AggSpecFormula formula = 7;
+    AggSpecFormula formula = 7 [deprecated = true];
     AggSpecFreeze freeze = 8;
     AggSpecGroup group = 9;
     AggSpecLast last = 10;
@@ -1159,17 +1126,17 @@ message FilterTableRequest {
 }
 
 message SeekRowRequest {
-    Ticket source_id = 1;
-    sint64 starting_row = 2 [jstype=JS_STRING];
-    string column_name = 3;
-    Literal seek_value = 4;
-    bool insensitive = 5;
-    bool contains = 6;
-    bool is_backward = 7;
+  Ticket source_id = 1;
+  sint64 starting_row = 2 [jstype = JS_STRING];
+  string column_name = 3;
+  Literal seek_value = 4;
+  bool insensitive = 5;
+  bool contains = 6;
+  bool is_backward = 7;
 }
 
 message SeekRowResponse {
-    sint64 result_row = 1 [jstype=JS_STRING];
+  sint64 result_row = 1 [jstype = JS_STRING];
 }
 
 message Reference {
@@ -1181,8 +1148,8 @@ message Literal {
     string string_value = 1;
     double double_value = 2;
     bool bool_value = 3;
-    sint64 long_value = 4 [jstype=JS_STRING];
-    sint64 nano_time_value = 5 [jstype=JS_STRING]; // nanos since the epoch
+    sint64 long_value = 4 [jstype = JS_STRING];
+    sint64 nano_time_value = 5 [jstype = JS_STRING]; // nanos since the epoch
   }
 }
 // could also inline this to each place that uses it
@@ -1318,8 +1285,8 @@ message MetaTableRequest {
 
 message RunChartDownsampleRequest {
   message ZoomRange {
-    optional int64 min_date_nanos = 1 [jstype=JS_STRING];
-    optional int64 max_date_nanos = 2 [jstype=JS_STRING];
+    optional int64 min_date_nanos = 1 [jstype = JS_STRING];
+    optional int64 max_date_nanos = 2 [jstype = JS_STRING];
   }
   Ticket result_id = 1;
   TableReference source_id = 2;
@@ -1333,15 +1300,12 @@ message RunChartDownsampleRequest {
 message CreateInputTableRequest {
   message InputTableKind {
     // Creates an in-memory append-only table - rows cannot be modified or deleted.
-    message InMemoryAppendOnly {
-
-    }
+    message InMemoryAppendOnly {}
     // Creates an in-memory table that supports updates and deletes by keys.
     message InMemoryKeyBacked {
       repeated string key_columns = 1;
     }
-    message Blink {
-    }
+    message Blink {}
     oneof kind {
       InMemoryAppendOnly in_memory_append_only = 1;
       InMemoryKeyBacked in_memory_key_backed = 2;
@@ -1384,8 +1348,8 @@ message ColumnStatisticsRequest {
 message SliceRequest {
   Ticket result_id = 1;
   TableReference source_id = 2;
-  sint64 first_position_inclusive = 3 [jstype=JS_STRING];
-  sint64 last_position_exclusive = 4 [jstype=JS_STRING];
+  sint64 first_position_inclusive = 3 [jstype = JS_STRING];
+  sint64 last_position_exclusive = 4 [jstype = JS_STRING];
 }
 
 message BatchTableRequest {
@@ -1421,7 +1385,7 @@ message BatchTableRequest {
       NaturalJoinTablesRequest natural_join = 24;
       ExactJoinTablesRequest exact_join = 25;
       LeftJoinTablesRequest left_join = 26;
-      AsOfJoinTablesRequest as_of_join = 27 [deprecated=true];
+      AsOfJoinTablesRequest as_of_join = 27 [deprecated = true];
       FetchTableRequest fetch_table = 28;
       ApplyPreviewColumnsRequest apply_preview_columns = 30;
       CreateInputTableRequest create_input_table = 31;

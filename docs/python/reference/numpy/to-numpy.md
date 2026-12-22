@@ -13,7 +13,7 @@ The `to_numpy` method produces a NumPy array from a table.
 ## Syntax
 
 ```python syntax
-to_numpy(table: Table, cols: List[str]) -> numpy.ndarray
+to_numpy(table: Table, cols: list[str] | None = None) -> numpy.ndarray
 ```
 
 ## Parameters
@@ -24,7 +24,7 @@ to_numpy(table: Table, cols: List[str]) -> numpy.ndarray
 The source table to convert to a `numpy.ndarray`.
 
 </Param>
-<Param name="cols" type="List[str]">
+<Param name="cols" type="list[str] | None" optional>
 
 The names of columns in the source table to be included in the result. The default is `None`, which includes all columns.
 
@@ -34,6 +34,8 @@ The names of columns in the source table to be included in the result. The defau
 ## Returns
 
 A `numpy.ndarray` from the given Java array and the Table column definition.
+
+`to_numpy` raises an error when a `Boolean` or `String` column holds a [null](../query-language/types/nulls.md), because NumPy `bool` and `str` arrays have no null value. Filter out the nulls with [`where`](../table-operations/filter/where.md) first, or use [`to_pandas`](../pandas/to-pandas.md) to keep them.
 
 ## Examples
 

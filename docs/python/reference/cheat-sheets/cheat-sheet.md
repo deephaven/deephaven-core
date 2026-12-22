@@ -330,7 +330,7 @@ ends_with_example = static_source_1.where(["String2.endsWith(`M`)"])
 
 ### Number examples
 
-The `mod_example_1` filter condition uses the row-position variable [`i`](../query-language/variables/special-variables.md). See [Get the row number](#get-the-row-number) for when [`i` and `ii`](../query-language/variables/special-variables.md) are allowed in formulas. The engine doesn't check `where` filters, so a filter that uses [`i`](../query-language/variables/special-variables.md) on a ticking table runs, but its results can go stale as rows change.
+The `mod_example_1` filter condition uses the row-position variable [`i`](../query-language/variables/special-variables.md). See [Get the row number](#get-the-row-number) for when [`i` and `ii`](../query-language/variables/special-variables.md) are allowed in formulas and [filters](../../how-to-guides/filters.md).
 
 ```python test-set=1 order=null
 equals_example = static_source_2.where(["Int2 = 44"])
@@ -539,7 +539,7 @@ lazy_update_example = static_source_2.lazy_update(["Int2Sqrt = sqrt(Int2)"])
 [`i` and `ii`](../query-language/variables/special-variables.md) are built-in variables that hold a row's position in the table. [`i`](../query-language/variables/special-variables.md) is an `int` and [`ii`](../query-language/variables/special-variables.md) is a `long`.
 
 > [!CAUTION]
-> A row's position can change as rows are added or removed. By default, the engine allows [`i` and `ii`](../query-language/variables/special-variables.md) in a formula on a ticking table only if the table is [append-only](../../conceptual/table-types.md#specialization-1-append-only) or a [blink table](../../conceptual/table-types.md#specialization-3-blink). An [add-only table](../../conceptual/table-types.md#specialization-2-add-only) whose row keys match its row positions also qualifies. The engine doesn't check `where` filters, so a filter that uses [`i` or `ii`](../query-language/variables/special-variables.md) on a ticking table runs, but its results can go stale as rows change.
+> A row's position can change as rows are added or removed. By default, the engine allows [`i` and `ii`](../query-language/variables/special-variables.md) in a formula or [filter](../../how-to-guides/filters.md) on a ticking table only if the table is [append-only](../../conceptual/table-types.md#specialization-1-append-only) or a [blink table](../../conceptual/table-types.md#specialization-3-blink). A flat [add-only table](../../conceptual/table-types.md#specialization-2-add-only) also qualifies.
 
 ```python test-set=1 order=null
 get_row_num = static_source_2.update_view(["RowNumInt = i", "RowNumLong = ii"])
@@ -1212,6 +1212,14 @@ csv_manual_header = read_csv(
     headless=True,
 )
 
+# import headerless CSV, name the columns in file order, and set some types by name
+csv_named_types = read_csv(
+    "https://media.githubusercontent.com/media/deephaven/examples/main/DeNiro/csv/deniro_headerless.csv",
+    header=["Year", "Rotten Tom Score", "Title"],
+    col_types={"Rotten Tom Score": dht.int64, "Year": dht.int64},
+    headless=True,
+)
+
 # !!! WRITE CSV !!!
 # export / write CSV to local /data/ directory
 from deephaven import write_csv
@@ -1649,7 +1657,7 @@ result = source.snapshot_when(trigger_table=trigger)
 
 ### Capture the history of ticking tables
 
-Pass `history=True` to [`snapshot_when`](../table-operations/snapshot/snapshot-when.md) to append a full snapshot of the source table's rows each time the trigger table ticks, instead of replacing the previous snapshot. The result keeps the history of the ticking table.
+Pass `history=True` to [`snapshot_when`](../table-operations/snapshot/snapshot-when.md) to append a full snapshot of the source table's rows each time the trigger table ticks, instead of replacing the previous snapshot. The result keeps the history of the ticking table. The result also starts with one snapshot for each row the trigger table already holds.
 
 ```python ticking-table order=null
 from deephaven import time_table

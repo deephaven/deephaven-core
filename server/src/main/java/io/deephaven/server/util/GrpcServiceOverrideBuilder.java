@@ -4,6 +4,7 @@
 package io.deephaven.server.util;
 
 import com.google.rpc.Code;
+import io.deephaven.auth.ServiceAuthWiring.AuthorizingServerCallHandler;
 import io.deephaven.proto.util.Exceptions;
 import io.deephaven.server.browserstreaming.BrowserStream;
 import io.deephaven.server.browserstreaming.BrowserStreamInterceptor;
@@ -14,6 +15,7 @@ import io.deephaven.io.logger.Logger;
 import io.grpc.MethodDescriptor;
 import io.grpc.ServerCallHandler;
 import io.grpc.ServerInterceptors;
+import io.grpc.ServerMethodDefinition;
 import io.grpc.ServerServiceDefinition;
 import io.grpc.ServiceDescriptor;
 import io.grpc.stub.ServerCallStreamObserver;
@@ -37,8 +39,38 @@ public class GrpcServiceOverrideBuilder {
             this.handler = handler;
         }
 
-        private void addMethod(ServerServiceDefinition.Builder builder) {
-            builder.addMethod(method, handler);
+        /**
+         * Adds this override to {@code builder}. If {@code baseDefinition} authorizes the method being overridden, the
+         * override is wrapped in the same authorization checks.
+         */
+        private void addMethod(
+                final ServerServiceDefinition baseDefinition,
+                final ServerServiceDefinition.Builder builder) {
+            final ServerMethodDefinition<ReqT, RespT> override = ServerMethodDefinition.create(method, handler);
+            final ServerMethodDefinition<?, ?> base = baseDefinition.getMethod(method.getFullMethodName());
+            if (base == null || !(base.getServerCallHandler() instanceof AuthorizingServerCallHandler)) {
+                builder.addMethod(override);
+                return;
+            }
+            final Class<?> baseRequestClass = requestClass(base.getMethodDescriptor());
+            if (baseRequestClass == null || baseRequestClass != requestClass(method)) {
+                // the authorization callbacks accept the base method's request type, so they cannot be applied to
+                // an override that may deliver anything else
+                throw new IllegalStateException("Cannot apply the authorization of " + method.getFullMethodName()
+                        + " to its override: the override's request type does not match " + baseRequestClass);
+            }
+            // noinspection unchecked
+            final AuthorizingServerCallHandler<ReqT, ?> authorization =
+                    (AuthorizingServerCallHandler<ReqT, ?>) base.getServerCallHandler();
+            builder.addMethod(authorization.authorize(override));
+        }
+
+        private static Class<?> requestClass(final MethodDescriptor<?, ?> descriptor) {
+            final MethodDescriptor.Marshaller<?> marshaller = descriptor.getRequestMarshaller();
+            if (marshaller instanceof MethodDescriptor.ReflectableMarshaller) {
+                return ((MethodDescriptor.ReflectableMarshaller<?>) marshaller).getMessageClass();
+            }
+            return null;
         }
     }
 
@@ -187,7 +219,7 @@ public class GrpcServiceOverrideBuilder {
         ServerServiceDefinition.Builder serviceBuilder = ServerServiceDefinition.builder(serviceDescriptor);
 
         // add method overrides
-        overrides.forEach(dp -> dp.addMethod(serviceBuilder));
+        overrides.forEach(dp -> dp.addMethod(baseDefinition, serviceBuilder));
 
         // add non-overridden methods
         baseDefinition.getMethods().stream()

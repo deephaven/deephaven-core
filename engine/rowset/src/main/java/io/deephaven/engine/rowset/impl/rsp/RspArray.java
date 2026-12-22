@@ -25,6 +25,7 @@ import java.util.PrimitiveIterator;
 import java.util.function.IntToLongFunction;
 import java.util.function.LongConsumer;
 
+
 import static io.deephaven.engine.rowset.impl.RowSetUtils.Comparator;
 
 /**
@@ -1567,14 +1568,40 @@ public abstract class RspArray<T extends RspArray> extends RefCountedCow<T> {
     }
 
     public int searchSpanIndex(final int startPos, final Comparator comp) {
-        int i = binarySearchKeys(startPos, size, comp);
-        if (i < 0) {
-            i = -i - 2;
-            if (i < startPos) {
-                return startPos;
+        Assert.lt(startPos, "startPos", size, "size");
+        int low = startPos;
+        int c = comp.directionToTargetFrom(firstValueAtIndex(low));
+        if (c <= 0) {
+            return startPos;
+        }
+        // Spans at or after high start at a value comparing below the target; size itself is never probed.
+        int high = size;
+        int step = 1;
+        while (step < high - low) {
+            final int probe = low + step;
+            c = comp.directionToTargetFrom(firstValueAtIndex(probe));
+            if (c < 0) {
+                high = probe;
+                break;
+            }
+            if (c == 0) {
+                return probe;
+            }
+            low = probe;
+            step *= 2;
+        }
+        while (high - low > 1) {
+            final int mid = (low + high) >>> 1;
+            c = comp.directionToTargetFrom(firstValueAtIndex(mid));
+            if (c < 0) {
+                high = mid;
+            } else if (c > 0) {
+                low = mid;
+            } else {
+                return mid;
             }
         }
-        return i;
+        return low;
     }
 
     public long getSpanCardinalityAtIndexMaybeAcc(final int i) {
@@ -2353,24 +2380,6 @@ public abstract class RspArray<T extends RspArray> extends RefCountedCow<T> {
             }
         }
         return -(x + 1);
-    }
-
-    public int binarySearchKeys(final int fromIndex, final int toIndex, final Comparator comp) {
-        int low = fromIndex;
-        int high = toIndex - 1;
-        while (low <= high) {
-            final int middleIndex = (low + high) / 2;
-            final long middleValue = firstValueAtIndex(middleIndex);
-            final int c = comp.directionToTargetFrom(middleValue);
-            if (c < 0) {
-                high = middleIndex - 1;
-            } else if (c > 0) {
-                low = middleIndex + 1;
-            } else {
-                return middleIndex;
-            }
-        }
-        return -(low + 1);
     }
 
     public static long unsignedShortToLong(final short x) {

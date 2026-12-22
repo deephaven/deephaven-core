@@ -23,6 +23,7 @@ import io.deephaven.engine.table.impl.util.BarrageMessage;
 import io.deephaven.extensions.barrage.BarragePerformanceLog;
 import io.deephaven.extensions.barrage.BarrageMessageWriter;
 import io.deephaven.extensions.barrage.BarrageSubscriptionOptions;
+import io.deephaven.extensions.barrage.chunk.InvalidWireDataException;
 import io.deephaven.extensions.barrage.table.BarrageTable;
 import io.deephaven.extensions.barrage.util.ArrowToTableConverter;
 import io.deephaven.extensions.barrage.util.BarrageProtoUtil;
@@ -54,6 +55,21 @@ import java.util.*;
 public class ArrowFlightUtil {
     private static final Logger log = LoggerFactory.getLogger(ArrowFlightUtil.class);
 
+    /**
+     * Reports a message whose framing declares impossible sizes as {@code INVALID_ARGUMENT}, the status the converter
+     * gives the record batches and dictionary batches inside a well-framed message.
+     */
+    private static StatusRuntimeException invalidMessage(final InvalidWireDataException err) {
+        return Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, "Invalid message: " + err.getMessage());
+    }
+
+    /**
+     * Writes each message's streams to the call. Every method locks this adapter and then the delegate. That is the
+     * order {@link GrpcUtil}'s methods take them in, since they lock the observer they are given before calling it, so
+     * a thread that writes directly and a thread that writes through {@link GrpcUtil} cannot each hold one lock while
+     * waiting for the other. A failed write can run the call's cancel handler on the writing thread, and that handler
+     * reports the error through {@link GrpcUtil}.
+     */
     private static class MessageViewAdapter implements StreamObserver<BarrageMessageWriter.MessageView> {
         private final StreamObserver<InputStream> delegate;
 
@@ -61,7 +77,7 @@ public class ArrowFlightUtil {
             this.delegate = delegate;
         }
 
-        public void onNext(final BarrageMessageWriter.MessageView value) {
+        public synchronized void onNext(final BarrageMessageWriter.MessageView value) {
             synchronized (delegate) {
                 try {
                     value.forEachStream(delegate::onNext);
@@ -72,14 +88,14 @@ public class ArrowFlightUtil {
         }
 
         @Override
-        public void onError(final Throwable t) {
+        public synchronized void onError(final Throwable t) {
             synchronized (delegate) {
                 delegate.onError(t);
             }
         }
 
         @Override
-        public void onCompleted() {
+        public synchronized void onCompleted() {
             synchronized (delegate) {
                 delegate.onCompleted();
             }
@@ -161,8 +177,9 @@ public class ArrowFlightUtil {
         private Flight.FlightDescriptor flightDescriptor;
         private Schema schema;
         /**
-         * Set when the stream is abandoned: its session expired, or a message failed. The decoded dictionaries have
-         * been released then, and later messages are ignored.
+         * Set when the stream is abandoned: its session expired, the client cancelled or failed the stream, or a
+         * message or the stream's completion failed. The decoded dictionaries and the partial result table have been
+         * released then, and later messages are ignored.
          */
         private boolean abandoned;
 
@@ -200,10 +217,16 @@ public class ArrowFlightUtil {
             }
         }
 
-        /** Releases the decoded dictionaries and ignores any later message. Callers hold this observer's monitor. */
-        private void abandon() {
-            abandoned = true;
+        /**
+         * Releases the decoded dictionaries and the partial result table. Callers hold this observer's monitor, or run
+         * where gRPC serializes the call's callbacks.
+         */
+        private void releaseStreamState() {
             releaseDictionaries();
+            if (resultTable != null) {
+                resultTable.dropReference();
+                resultTable = null;
+            }
         }
 
         private void processMessage(final InputStream request) {
@@ -212,6 +235,8 @@ public class ArrowFlightUtil {
                 mi = BarrageProtoUtil.parseProtoMessage(request);
             } catch (final IOException err) {
                 throw errorTransformer.transform(err);
+            } catch (final InvalidWireDataException err) {
+                throw invalidMessage(err);
             }
 
             if (mi.descriptor != null) {
@@ -236,6 +261,13 @@ public class ArrowFlightUtil {
 
             if (mi.header == null) {
                 return; // nothing to do!
+            }
+
+            // The descriptor's publish request is the stream's authorization check, so no upload data is decoded
+            // before the descriptor has been published.
+            if (flightDescriptor == null) {
+                throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
+                        "Flight descriptor must be provided with or before the schema");
             }
 
             if (mi.header.headerType() == MessageHeader.Schema) {
@@ -276,12 +308,14 @@ public class ArrowFlightUtil {
             GrpcUtil.safelyOnNext(observer, Flight.PutResult.getDefaultInstance());
         }
 
-        private void onCancel() {
-            releaseDictionaries();
-            if (resultTable != null) {
-                resultTable.dropReference();
-                resultTable = null;
+        // synchronized against close(), which session expiration calls from another thread; both release the result
+        // table, which the first of them to run must release alone
+        private synchronized void onCancel() {
+            if (abandoned) {
+                return;
             }
+            abandoned = true;
+            releaseStreamState();
             if (resultExportBuilder != null) {
                 // this thrown error propagates to observer
                 resultExportBuilder.submit(() -> {
@@ -293,9 +327,14 @@ public class ArrowFlightUtil {
             session.removeOnCloseCallback(this);
         }
 
+        // synchronized against close(), which session expiration calls from another thread
         @Override
-        public void onError(final Throwable t) {
+        public synchronized void onError(final Throwable t) {
+            if (abandoned) {
+                return;
+            }
             // ok; we're done then
+            abandoned = true;
             failStream(t);
         }
 
@@ -307,11 +346,7 @@ public class ArrowFlightUtil {
          * the call as well, racing this export failure, so both must report the same status.
          */
         private void failStream(final Throwable t) {
-            releaseDictionaries();
-            if (resultTable != null) {
-                resultTable.dropReference();
-                resultTable = null;
-            }
+            releaseStreamState();
             if (resultExportBuilder != null) {
                 // this thrown error propagates to observer
                 resultExportBuilder.submit(() -> {
@@ -326,8 +361,23 @@ public class ArrowFlightUtil {
             session.removeOnCloseCallback(this);
         }
 
+        // synchronized against close(), which session expiration calls from another thread
         @Override
-        public void onCompleted() {
+        public synchronized void onCompleted() {
+            if (abandoned) {
+                return;
+            }
+            try {
+                completeStream();
+            } catch (final RuntimeException err) {
+                // as in onNext: release what the stream holds and fail its export before the error propagates
+                abandoned = true;
+                failStream(err);
+                throw err;
+            }
+        }
+
+        private void completeStream() {
             // the client sends no more batches, so no more dictionary-encoded columns are decoded
             releaseDictionaries();
             if (resultExportBuilder == null) {
@@ -371,11 +421,14 @@ public class ArrowFlightUtil {
         public void close() {
             // close() is intended to be invoked only though session expiration
             GrpcUtil.safelyError(observer, Code.UNAUTHENTICATED, "Session expired");
-            // Once the call is closed, gRPC calls none of onError, onCancel or onCompleted, so release the decoded
-            // dictionaries here. Holding the monitor waits out a message being decoded, and abandoning the stream stops
-            // a later message from decoding more.
+            // Once the call is closed, gRPC calls none of onError, onCancel or onCompleted, so release what the stream
+            // holds here. Holding the monitor waits out a message being decoded, and abandoning the stream stops a
+            // later message from decoding more.
             synchronized (this) {
-                abandon();
+                abandoned = true;
+                releaseStreamState();
+                // the session's expiration cancels the stream's export, so the export needs no failure of its own
+                resultExportBuilder = null;
             }
         }
     }
@@ -514,6 +567,8 @@ public class ArrowFlightUtil {
                 message = BarrageProtoUtil.parseProtoMessage(request);
             } catch (final IOException err) {
                 throw errorTransformer.transform(err);
+            } catch (final InvalidWireDataException err) {
+                throw invalidMessage(err);
             }
 
             final Handler handler;

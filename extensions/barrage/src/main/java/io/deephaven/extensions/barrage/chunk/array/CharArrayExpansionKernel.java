@@ -104,7 +104,8 @@ public class CharArrayExpansionKernel implements ArrayExpansionKernel<char[]> {
         final WritableObjectChunk<char[], A> result = BaseChunkReader.castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, itemsInBatch),
+                itemsInBatch,
+                totalRows,
                 WritableObjectChunk::makeWritableChunk,
                 WritableChunk::asWritableObjectChunk);
 

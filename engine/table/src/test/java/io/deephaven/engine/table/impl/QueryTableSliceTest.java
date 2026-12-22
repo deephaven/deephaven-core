@@ -532,6 +532,14 @@ public class QueryTableSliceTest extends QueryTableTestBase {
         doSlicePctTest(table, "765", 0.25, 0.5);
         doSlicePctTest(table, "43", 0.5, 0.75);
         doSlicePctTest(table, "210", 0.75, 1);
+
+        // Test for invalid parameters (negative, >1 or NaN)
+        assertThrows(IllegalArgumentException.class, () -> table.slicePct(-0.5, 1));
+        assertThrows(IllegalArgumentException.class, () -> table.slicePct(1.5, 1));
+        assertThrows(IllegalArgumentException.class, () -> table.slicePct(0, -0.5));
+        assertThrows(IllegalArgumentException.class, () -> table.slicePct(0, 1.5));
+        assertThrows(IllegalArgumentException.class, () -> table.slicePct(Double.NaN, 1));
+        assertThrows(IllegalArgumentException.class, () -> table.slicePct(0, Double.NaN));
     }
 
     private void doSlicePctTest(QueryTable table, String expected, double startPercentInclusive,
@@ -563,7 +571,7 @@ public class QueryTableSliceTest extends QueryTableTestBase {
         assertTableEquals(table.headPct(1), table);
         assertTableEquals(table.tailPct(1), table);
 
-        // Test for invalid parameters (negative or >1)
+        // Test for invalid parameters (negative, >1 or NaN)
         try {
             table.headPct(-0.5);
             Assert.fail("Exception expected for invalid arguments");
@@ -584,6 +592,8 @@ public class QueryTableSliceTest extends QueryTableTestBase {
             Assert.fail("Exception expected for invalid arguments");
         } catch (IllegalArgumentException expected) {
         }
+        assertThrows(IllegalArgumentException.class, () -> table.headPct(Double.NaN));
+        assertThrows(IllegalArgumentException.class, () -> table.tailPct(Double.NaN));
     }
 
     @Test

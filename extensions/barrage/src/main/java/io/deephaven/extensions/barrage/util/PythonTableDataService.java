@@ -354,7 +354,8 @@ public class PythonTableDataService extends AbstractTableDataService {
                     new FlatBufferIteratorAdapter<>(batch.nodesLength(),
                             i -> new ChunkWriter.FieldNodeInfo(batch.nodes(i)));
 
-            final PrimitiveIterator.OfLong bufferInfoIter = ArrowToTableConverter.extractBufferInfo(batch);
+            final PrimitiveIterator.OfLong bufferInfoIter = BarrageProtoUtil.extractBufferInfo(
+                    batch, recordBatchMessageInfo.bodyLength);
 
             // extract partitioning values and box them to be used as Comparable in the map
             for (int ci = 0; ci < partitioningValuesSchema.fieldsLength(); ++ci) {
@@ -498,7 +499,8 @@ public class PythonTableDataService extends AbstractTableDataService {
                                 new FlatBufferIteratorAdapter<>(batch.nodesLength(),
                                         i -> new ChunkWriter.FieldNodeInfo(batch.nodes(i)));
 
-                        final PrimitiveIterator.OfLong bufferInfoIter = ArrowToTableConverter.extractBufferInfo(batch);
+                        final PrimitiveIterator.OfLong bufferInfoIter = BarrageProtoUtil.extractBufferInfo(
+                                batch, recordBatchMessageInfo.bodyLength);
 
                         resultChunks.add(reader.readChunk(
                                 fieldNodeIter, bufferInfoIter, recordBatchMessageInfo.inputStream, null, 0, 0));

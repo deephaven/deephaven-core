@@ -33,15 +33,76 @@ public class SortListener extends BaseTable.ListenerImpl {
     // Do I get my own logger?
     private static final Logger log = LoggerFactory.getLogger(SortListener.class);
 
-    // We like this key because it's in the middle of the (positive 32 bit signed integer) space.
+    // Refreshing sorts center their initial layout on this key, leaving room to grow in both directions. The default
+    // initial layout puts 896 rows in every 16384 keys, so 2^31 rows span about 2^35.2 keys and fit centered here.
     public static final long REBALANCE_MIDPOINT =
-            Configuration.getInstance().getLongWithDefault("QueryTable.intradaySort.rebalance.midpoint", 1L << 30);
+            Configuration.getInstance().getLongWithDefault("QueryTable.intradaySort.rebalance.midpoint", 1L << 35);
     public static final int REBALANCE_RANGE_SIZE =
             Configuration.getInstance().getIntegerWithDefault("QueryTable.intradaySort.rebalance.rangeSize", 64);
     public static final int REBALANCE_GAP_SIZE =
             Configuration.getInstance().getIntegerWithDefault("QueryTable.intradaySort.rebalance.gapSize", 64);
+    /**
+     * When true, spread mode inserts gaps within the window that started it, and past the window skips each gap while
+     * the free keys ahead can hold its backlog and the rows still to add near it, checking again at each later gap.
+     * When false, spread mode inserts gaps until its pass ends.
+     * <p>
+     * Setting this to false does not by itself bring back the behavior from before bounded spread mode existed. To get
+     * the old behavior back, change three settings together:
+     * <ul>
+     * <li>this one to false</li>
+     * <li>{@link #REBALANCE_SPREAD_WINDOW} to 0</li>
+     * <li>{@link SortOperation#INITIAL_LAYOUT_RUN_SIZE} to 0</li>
+     * </ul>
+     * With only this one set to false, spread mode keeps its 128-key window, and so starts far more often than it did
+     * with the old square root window.
+     * <p>
+     * Not final only so that tests and benchmarks can change it. Production code must not assign it.
+     */
+    static boolean REBALANCE_BOUNDED_SPREAD = Configuration.getInstance()
+            .getBooleanWithDefault("QueryTable.intradaySort.rebalance.boundedSpread", true);
+    /**
+     * The keys of the window that starts spread mode when positive; otherwise the square root of the result's size,
+     * which was the only behavior before bounded spread mode existed.
+     * <p>
+     * Not final only so that tests and benchmarks can change it. Production code must not assign it.
+     */
+    static int REBALANCE_SPREAD_WINDOW = Configuration.getInstance()
+            .getIntegerWithDefault("QueryTable.intradaySort.rebalance.spreadWindow", 128);
+    /**
+     * Past the window that started spread mode, a gap is skipped while the backlog fits in the free keys of this many
+     * windows.
+     * <p>
+     * Not final only so that tests and benchmarks can change it. Production code must not assign it.
+     */
+    static int REBALANCE_SPREAD_LOOKAHEAD_WINDOWS = Configuration.getInstance()
+            .getIntegerWithDefault("QueryTable.intradaySort.rebalance.spreadLookaheadWindows", 1);
+    /**
+     * When true, after placing a key the placement loop gallops over the following keys against the result row after
+     * the placement, giving every key that sorts before that row the same placement without searching the row set.
+     * Either setting places every key at the same row; only the number of comparisons differs.
+     * <p>
+     * Not final only so that tests and benchmarks can change it. Production code must not assign it.
+     */
+    static boolean PLACE_RUNS_BEFORE_NEXT_ROW = Configuration.getInstance()
+            .getBooleanWithDefault("QueryTable.intradaySort.placeRunsBeforeNextRow", true);
+    /**
+     * When true, every refreshing sort logs a summary of its recent work at info level after each pass of the
+     * interleave that adds rows: the rows written (added rows plus existing rows moved) and the rows added, summed over
+     * its last 100 such passes, and their ratio. A ratio near 1 means added rows mostly landed on free keys; each unit
+     * above 1 is one existing row moved per added row. A diagnostic, off by default.
+     */
     public static final boolean REBALANCE_EFFORT_TRACKER_ENABLED = Configuration.getInstance()
             .getBooleanWithDefault("QueryTable.intradaySort.rebalance.effortTracker.enabled", false);
+
+    /**
+     * Bounded spread mode looks this many keys ahead for each row it still has to place. The rows to place are the
+     * backlog (rows it has displaced so far) plus the rows still to be added nearby.
+     * <p>
+     * Example with 4: 100 rows to place means looking at the next 400 keys. The 100 rows fit if at most 300 of those
+     * keys already hold a row, that is, if the stretch ahead is no more than three quarters full. While they fit, no
+     * gap is needed; see {@link #gapIsDue}.
+     */
+    private static final int SPREAD_LOOKAHEAD_MULTIPLE = 4;
 
     private final Table parent;
     private final QueryTable result;
@@ -187,6 +248,7 @@ public class SortListener extends BaseTable.ListenerImpl {
             final boolean modifiedNeedsSorting =
                     upstream.modifiedColumnSet().containsAny(sortColumnSet) && upstream.modified().isNonempty();
             final long REVERSE_LOOKUP_NO_ENTRY_VALUE = reverseLookup.defaultReturnValue();
+            SortHelpers.checkTickingSortSize(parent.getRowSet().size());
 
             // We use these in enough places that we might as well just grab them (and check their sizes) here.
             upstream.added().intSize("validating added elements");
@@ -265,28 +327,36 @@ public class SortListener extends BaseTable.ListenerImpl {
             final long[] propagatedModOutputKeys = modifiedNeedsSorting ? new long[upstream.modified().intSize()]
                     : ArrayTypeUtils.EMPTY_LONG_ARRAY;
 
-            final RowSet.SearchIterator ait = resultRowSet.searchIterator();
-            for (int ii = 0; ii < addedInputKeys.length; ++ii) {
-                targetComparator.setTarget(addedInputKeys[ii]);
-                final long after = ait.binarySearchValue(targetComparator, SortingOrder.Ascending.direction);
-                final long outputKey = after == -1 ? indexKeyForLeftmostInsert : after;
-                final long curr =
-                        modifiedNeedsSorting ? currentOutputKeys.get(ii) : REVERSE_LOOKUP_NO_ENTRY_VALUE;
-
-                // check if new location differs from current location or if the previous row needs to slot here
-                if (curr != outputKey || (numAddedKeys > 0 && addedOutputKeys[numAddedKeys - 1] == curr)) {
-                    // true for all adds and reordered mods
-                    addedInputKeys[numAddedKeys] = addedInputKeys[ii];
-                    addedOutputKeys[numAddedKeys] = outputKey;
-                    ++numAddedKeys;
-
-                    // check if we need to remove an existing mapping
-                    if (curr != REVERSE_LOOKUP_NO_ENTRY_VALUE) {
-                        removedOutputKeys.set(numRemovedKeys++, curr);
+            try (final RowSet.SearchIterator ait = resultRowSet.searchIterator()) {
+                long after = -1;
+                // The keys [ii, sameAfterEnd) all follow after: none sorts at or above the row after it.
+                int sameAfterEnd = 0;
+                for (int ii = 0; ii < addedInputKeys.length; ++ii) {
+                    if (ii >= sameAfterEnd) {
+                        targetComparator.setTarget(addedInputKeys[ii]);
+                        after = ait.binarySearchValue(targetComparator, SortingOrder.Ascending.direction);
+                        sameAfterEnd = PLACE_RUNS_BEFORE_NEXT_ROW ? endBeforeNextRow(ait, after, addedInputKeys, ii + 1)
+                                : ii + 1;
                     }
-                } else {
-                    // thus this is a non-reordering mod
-                    propagatedModOutputKeys[numPropagatedModdedKeys++] = outputKey;
+                    final long outputKey = after == -1 ? indexKeyForLeftmostInsert : after;
+                    final long curr =
+                            modifiedNeedsSorting ? currentOutputKeys.get(ii) : REVERSE_LOOKUP_NO_ENTRY_VALUE;
+
+                    // check if new location differs from current location or if the previous row needs to slot here
+                    if (curr != outputKey || (numAddedKeys > 0 && addedOutputKeys[numAddedKeys - 1] == curr)) {
+                        // true for all adds and reordered mods
+                        addedInputKeys[numAddedKeys] = addedInputKeys[ii];
+                        addedOutputKeys[numAddedKeys] = outputKey;
+                        ++numAddedKeys;
+
+                        // check if we need to remove an existing mapping
+                        if (curr != REVERSE_LOOKUP_NO_ENTRY_VALUE) {
+                            removedOutputKeys.set(numRemovedKeys++, curr);
+                        }
+                    } else {
+                        // thus this is a non-reordering mod
+                        propagatedModOutputKeys[numPropagatedModdedKeys++] = outputKey;
+                    }
                 }
             }
 
@@ -433,129 +503,138 @@ public class SortListener extends BaseTable.ListenerImpl {
         // resultRowSet.size() >= Integer.MAX_VALUE^2, which we won't reach because we'll run out of memory long
         // before.
         final int minimumRunLength = REBALANCE_RANGE_SIZE + REBALANCE_GAP_SIZE;
-        final int maximumRunLength = Math.max(minimumRunLength, (int) Math.sqrt(resultRowSet.size()));
+        final int maximumRunLength = REBALANCE_SPREAD_WINDOW > 0 ? Math.max(minimumRunLength, REBALANCE_SPREAD_WINDOW)
+                : Math.max(minimumRunLength, (int) Math.sqrt(resultRowSet.size()));
 
-        final RowSet.SearchIterator gapEvictionIter =
+        try (final RowSet.SearchIterator gapEvictionIter =
                 (qs.direction == -1) ? resultRowSet.reverseIterator() : resultRowSet.searchIterator();
-        final RowSet.SearchIterator backlogIter =
-                (qs.direction == -1) ? resultRowSet.reverseIterator() : resultRowSet.searchIterator();
+                final RowSet.SearchIterator backlogIter =
+                        (qs.direction == -1) ? resultRowSet.reverseIterator() : resultRowSet.searchIterator()) {
 
-        long destKey = qs.addedOutputKeys[qs.addedCurrent];
-        while (qs.hasMoreToAdd()) {
-            // precondition: backlog starts empty
-            long desiredOutputKey = qs.addedOutputKeys[qs.addedCurrent];
-            boolean tableEmpty = !backlogIter.advance(desiredOutputKey);
+            long destKey = qs.addedOutputKeys[qs.addedCurrent];
+            while (qs.hasMoreToAdd()) {
+                // precondition: backlog starts empty
+                long desiredOutputKey = qs.addedOutputKeys[qs.addedCurrent];
+                boolean tableEmpty = !backlogIter.advance(desiredOutputKey);
 
-            if (qs.isBefore(destKey, desiredOutputKey)) {
-                destKey = desiredOutputKey;
-            }
-
-            if (tableEmpty) {
-                // finish this update; backlog will forever be empty
-                long writesUntilGap = Math.max(1, REBALANCE_RANGE_SIZE / 2);
-
-                do {
-                    // insert extra space at the end of the table; because it's the right thing to do
-                    if (--writesUntilGap == 0) {
-                        destKey = insertAGap(destKey, qs, modRemoved, mappingChanges, null);
-                        writesUntilGap = REBALANCE_RANGE_SIZE;
-                    }
-
-                    resultAdded.appendKey(destKey);
-                    mappingChanges.append(destKey, qs.addedInputKeys[qs.addedCurrent]);
-                    destKey += qs.direction;
-                    qs.addedCurrent += qs.direction;
-                } while (qs.hasMoreToAdd());
-
-                break;
-            }
-
-            // determine if we must be in spreading mode
-            final long maxRunKey = desiredOutputKey + maximumRunLength * (long) qs.direction;
-
-            // note: this is an (over) approximation of cardinality since binarySearch will give any index if exists
-            long addedMaxIdx;
-            if (qs.direction == -1) {
-                addedMaxIdx = qs.twiddleIfNegative(
-                        Arrays.binarySearch(qs.addedOutputKeys, 0, qs.addedCurrent, maxRunKey));
-            } else {
-                addedMaxIdx = qs.twiddleIfNegative(
-                        Arrays.binarySearch(qs.addedOutputKeys, qs.addedCurrent, qs.addedEnd, maxRunKey));
-            }
-
-            // note: if RowSet.SearchIterator had an O(1) method to get pos we should prefer that over RowSet#find, turn
-            // maxRunKey into an advancing iterator (similar to gapEvictionIter), and also use that method to compute
-            // sizeToShift
-            final long backMaxIdx = qs.twiddleIfNegative(resultRowSet.find(maxRunKey));
-
-            long sizeToAdd = qs.direction * (addedMaxIdx - qs.addedCurrent);
-            long sizeToShift = qs.direction * (backMaxIdx - resultRowSet.find(backlogIter.currentValue()));
-
-            final boolean spreadMode = sizeToAdd + sizeToShift >= maximumRunLength;
-
-            long writesUntilGap = REBALANCE_RANGE_SIZE;
-            boolean backlogged = false;
-
-            // stay in this loop until we might need to enable spreading; don't leave this loop while backlog is
-            // non-empty
-            while (!tableEmpty && (backlogged || sizeToAdd > 0
-                    && (spreadMode || (sizeToAdd + sizeToShift) <= qs.direction * (maxRunKey - destKey)))) {
-                // Add anything prior to the next possible backlog item.
-                while (qs.hasMoreToAdd() && qs.isBefore(desiredOutputKey, backlogIter.currentValue() + qs.direction)) {
-                    if (spreadMode && --writesUntilGap == 0) {
-                        destKey = insertAGap(destKey, qs, modRemoved, mappingChanges, gapEvictionIter);
-                        writesUntilGap = REBALANCE_RANGE_SIZE;
-                    }
-
-                    checkDestinationSlotOk(destKey);
-                    mappingChanges.append(destKey, qs.addedInputKeys[qs.addedCurrent]);
-                    resultAdded.appendKey(destKey);
-
-                    ++numWrites;
-                    --sizeToAdd;
-                    destKey += qs.direction;
-                    qs.addedCurrent += qs.direction;
-
-                    if (qs.hasMoreToAdd()) {
-                        desiredOutputKey = qs.addedOutputKeys[qs.addedCurrent];
-                    }
+                if (qs.isBefore(destKey, desiredOutputKey)) {
+                    destKey = desiredOutputKey;
                 }
 
-                // Either, all items have been added, or next item comes after the backlog item(s) is(are) processed.
-                long backlogKey = backlogIter.currentValue();
-                final boolean writesPending = qs.hasMoreToAdd();
-                while (((!writesPending || qs.isBefore(backlogKey, desiredOutputKey))
-                        && qs.isBefore(backlogKey, destKey))) {
-                    if (spreadMode && --writesUntilGap == 0) {
-                        destKey = insertAGap(destKey, qs, modRemoved, mappingChanges, gapEvictionIter);
-                        writesUntilGap = REBALANCE_RANGE_SIZE;
-                    }
+                if (tableEmpty) {
+                    // finish this update; backlog will forever be empty
+                    long writesUntilGap = Math.max(1, REBALANCE_RANGE_SIZE / 2);
 
-                    // insert this item
-                    checkDestinationSlotOk(destKey);
-                    modAdded.appendKey(destKey);
-                    mappingChanges.append(destKey, sortMapping.get(backlogKey));
-                    resultShifted.noteRequiredShift(backlogKey, destKey - backlogKey);
+                    do {
+                        // insert extra space at the end of the table; because it's the right thing to do
+                        if (--writesUntilGap == 0) {
+                            destKey = insertAGap(destKey, qs, modRemoved, mappingChanges, null);
+                            writesUntilGap = REBALANCE_RANGE_SIZE;
+                        }
 
-                    ++numWrites;
-                    --sizeToShift;
-                    destKey += qs.direction;
+                        checkDestinationSlotOk(destKey);
+                        resultAdded.appendKey(destKey);
+                        mappingChanges.append(destKey, qs.addedInputKeys[qs.addedCurrent]);
+                        destKey += qs.direction;
+                        qs.addedCurrent += qs.direction;
+                    } while (qs.hasMoreToAdd());
 
-                    if (tableEmpty = !backlogIter.hasNext()) {
-                        break; // done inserting from backlog
-                    }
-                    backlogKey = backlogIter.nextLong();
+                    break;
                 }
 
-                // must disable shift coalescing if any keys between last shift and next shift are not shifted
-                backlogged = (writesPending && qs.isBefore(desiredOutputKey, destKey)) ||
-                        (!tableEmpty && qs.isBefore(backlogIter.currentValue(), destKey));
-                if (!backlogged) {
-                    // note that we don't bother counting the number of shifted rows we're skipping
-                    resultShifted.noteBacklogNowEmpty();
-                    tableEmpty = !writesPending || !backlogIter.advance(desiredOutputKey);
-                    if (qs.isBefore(destKey, desiredOutputKey)) {
-                        destKey = desiredOutputKey;
+                // determine if we must be in spreading mode
+                final long maxRunKey = desiredOutputKey + maximumRunLength * (long) qs.direction;
+
+                // note: this is an (over) approximation of cardinality since binarySearch will give any index if exists
+                long addedMaxIdx;
+                if (qs.direction == -1) {
+                    addedMaxIdx = qs.twiddleIfNegative(
+                            Arrays.binarySearch(qs.addedOutputKeys, 0, qs.addedCurrent, maxRunKey));
+                } else {
+                    addedMaxIdx = qs.twiddleIfNegative(
+                            Arrays.binarySearch(qs.addedOutputKeys, qs.addedCurrent, qs.addedEnd, maxRunKey));
+                }
+
+                // note: if RowSet.SearchIterator had an O(1) method to get pos we should prefer that over RowSet#find,
+                // turn maxRunKey into an advancing iterator (similar to gapEvictionIter), and also use that method to
+                // compute sizeToShift
+                final long backMaxIdx = qs.twiddleIfNegative(resultRowSet.find(maxRunKey));
+
+                long sizeToAdd = qs.direction * (addedMaxIdx - qs.addedCurrent);
+                long sizeToShift = qs.direction * (backMaxIdx - resultRowSet.find(backlogIter.currentValue()));
+
+                final boolean spreadMode = sizeToAdd + sizeToShift >= maximumRunLength;
+
+                long writesUntilGap = REBALANCE_RANGE_SIZE;
+                boolean backlogged = false;
+
+                // stay in this loop until we might need to enable spreading; don't leave this loop while backlog is
+                // non-empty
+                while (!tableEmpty && (backlogged || sizeToAdd > 0
+                        && (spreadMode || (sizeToAdd + sizeToShift) <= qs.direction * (maxRunKey - destKey)))) {
+                    // Add anything prior to the next possible backlog item.
+                    while (qs.hasMoreToAdd()
+                            && qs.isBefore(desiredOutputKey, backlogIter.currentValue() + qs.direction)) {
+                        if (spreadMode && --writesUntilGap == 0) {
+                            if (gapIsDue(qs, destKey, maxRunKey, backlogIter.currentValue(), maximumRunLength)) {
+                                destKey = insertAGap(destKey, qs, modRemoved, mappingChanges, gapEvictionIter);
+                            }
+                            writesUntilGap = REBALANCE_RANGE_SIZE;
+                        }
+
+                        checkDestinationSlotOk(destKey);
+                        mappingChanges.append(destKey, qs.addedInputKeys[qs.addedCurrent]);
+                        resultAdded.appendKey(destKey);
+
+                        ++numWrites;
+                        --sizeToAdd;
+                        destKey += qs.direction;
+                        qs.addedCurrent += qs.direction;
+
+                        if (qs.hasMoreToAdd()) {
+                            desiredOutputKey = qs.addedOutputKeys[qs.addedCurrent];
+                        }
+                    }
+
+                    // Either, all items have been added, or next item comes after the backlog item(s) is(are)
+                    // processed.
+                    long backlogKey = backlogIter.currentValue();
+                    final boolean writesPending = qs.hasMoreToAdd();
+                    while (((!writesPending || qs.isBefore(backlogKey, desiredOutputKey))
+                            && qs.isBefore(backlogKey, destKey))) {
+                        if (spreadMode && --writesUntilGap == 0) {
+                            if (gapIsDue(qs, destKey, maxRunKey, backlogIter.currentValue(), maximumRunLength)) {
+                                destKey = insertAGap(destKey, qs, modRemoved, mappingChanges, gapEvictionIter);
+                            }
+                            writesUntilGap = REBALANCE_RANGE_SIZE;
+                        }
+
+                        // insert this item
+                        checkDestinationSlotOk(destKey);
+                        modAdded.appendKey(destKey);
+                        mappingChanges.append(destKey, sortMapping.get(backlogKey));
+                        resultShifted.noteRequiredShift(backlogKey, destKey - backlogKey);
+
+                        ++numWrites;
+                        --sizeToShift;
+                        destKey += qs.direction;
+
+                        if (tableEmpty = !backlogIter.hasNext()) {
+                            break; // done inserting from backlog
+                        }
+                        backlogKey = backlogIter.nextLong();
+                    }
+
+                    // must disable shift coalescing if any keys between last shift and next shift are not shifted
+                    backlogged = (writesPending && qs.isBefore(desiredOutputKey, destKey)) ||
+                            (!tableEmpty && qs.isBefore(backlogIter.currentValue(), destKey));
+                    if (!backlogged) {
+                        // note that we don't bother counting the number of shifted rows we're skipping
+                        resultShifted.noteBacklogNowEmpty();
+                        tableEmpty = !writesPending || !backlogIter.advance(desiredOutputKey);
+                        if (qs.isBefore(destKey, desiredOutputKey)) {
+                            destKey = desiredOutputKey;
+                        }
                     }
                 }
             }
@@ -574,6 +653,95 @@ public class SortListener extends BaseTable.ListenerImpl {
         resultRowSet.insert(modAdded.build());
     }
 
+    /**
+     * Whether spread mode leaves a gap at destKey, now that a gap is due. Unbounded spread mode always does. Bounded
+     * spread mode always does inside the window that started it, which ends at maxRunKey. Past that window it does only
+     * while the backlog and the adds near it do not fit in the free keys ahead.
+     *
+     * @param qs the queue state
+     * @param destKey where the next row would be written
+     * @param maxRunKey the end of the window that started spread mode
+     * @param backlogKey the first row of the backlog, or the next result row when the backlog is empty
+     * @param maximumRunLength the keys of the window that starts spread mode
+     * @return whether to leave a gap at destKey
+     */
+    private boolean gapIsDue(final QueueState qs, final long destKey, final long maxRunKey, final long backlogKey,
+            final int maximumRunLength) {
+        return !REBALANCE_BOUNDED_SPREAD || qs.isBefore(destKey, maxRunKey) || !backlogFitsAhead(qs, destKey,
+                backlogKey, (long) REBALANCE_SPREAD_LOOKAHEAD_WINDOWS * maximumRunLength);
+    }
+
+    /**
+     * Whether the backlog and the adds fit in the free keys of the lookahead window.
+     * <ul>
+     * <li>The backlog is the rows that spread mode's writes have displaced so far. They lie from backlogKey up to
+     * destKey.</li>
+     * <li>The near adds are the rows still to add whose output keys are within minimumLookahead keys of destKey.</li>
+     * <li>The lookahead is the window's length: the larger of minimumLookahead and {@link #SPREAD_LOOKAHEAD_MULTIPLE}
+     * times the sum of the backlog and the near adds. The window starts at destKey.</li>
+     * <li>The adds are the rows still to add whose output keys are inside the window.</li>
+     * <li>The rows ahead are the rows of resultRowSet inside the window. The window's other keys are free.</li>
+     * </ul>
+     * The checks at later gaps count adds beyond the window.
+     */
+    private boolean backlogFitsAhead(final QueueState qs, final long destKey, final long backlogKey,
+            final long minimumLookahead) {
+        final long backlog = qs.isBefore(backlogKey, destKey)
+                ? (qs.direction == 1 ? rowsInKeyRange(backlogKey, destKey - 1)
+                        : rowsInKeyRange(destKey + 1, backlogKey))
+                : 0;
+        final long nearAdds = addsBefore(qs, destKey + minimumLookahead * qs.direction);
+        final long lookahead = Math.max(minimumLookahead, SPREAD_LOOKAHEAD_MULTIPLE * (backlog + nearAdds));
+        final long lookaheadEnd = destKey + lookahead * qs.direction;
+        final long adds = lookahead == minimumLookahead ? nearAdds : addsBefore(qs, lookaheadEnd);
+        final long rowsAhead = qs.direction == 1 ? rowsInKeyRange(destKey, lookaheadEnd - 1)
+                : rowsInKeyRange(lookaheadEnd + 1, destKey);
+        return backlog + adds <= lookahead - rowsAhead;
+    }
+
+    /** The number of rows still to add whose output keys are before endKey, in the queue's direction. */
+    private static long addsBefore(final QueueState qs, final long endKey) {
+        if (!qs.hasMoreToAdd()) {
+            return 0;
+        }
+        final long endIdx;
+        if (qs.direction == -1) {
+            endIdx = qs.twiddleIfNegative(Arrays.binarySearch(qs.addedOutputKeys, 0, qs.addedCurrent, endKey));
+        } else {
+            endIdx = qs.twiddleIfNegative(
+                    Arrays.binarySearch(qs.addedOutputKeys, qs.addedCurrent, qs.addedEnd, endKey));
+        }
+        return Math.max(0, qs.direction * (endIdx - qs.addedCurrent));
+    }
+
+    /** The number of rows of resultRowSet whose keys are in [firstKey, lastKey]. */
+    private long rowsInKeyRange(final long firstKey, final long lastKey) {
+        if (firstKey > lastKey) {
+            return 0;
+        }
+        final long first = resultRowSet.find(firstKey);
+        final long last = resultRowSet.find(lastKey);
+        final long firstPosition = first < 0 ? -first - 1 : first;
+        final long endPosition = last < 0 ? -last - 1 : last + 1;
+        return endPosition - firstPosition;
+    }
+
+    /**
+     * Leave a gap of REBALANCE_GAP_SIZE keys starting at destinationSlot, extending in the queue's direction, and
+     * return the key after the gap, where writing resumes.
+     * <p>
+     * The gap's keys go into modRemoved, which the pass removes from resultRowSet when it ends. A row whose key is in
+     * the gap has its slot cleared in mappingChanges. Once destKey moves past the gap, that row is behind destKey, so
+     * it joins the backlog and is written beyond the gap.
+     *
+     * @param destinationSlot the first key of the gap
+     * @param qs the queue state; its direction sets which way the gap extends
+     * @param modRemoved the keys the pass removes from resultRowSet
+     * @param mappingChanges the pending mapping writes
+     * @param gapEvictionIter an iterator over resultRowSet in the queue's direction, which advances monotonically
+     *        across calls in a pass; null when no rows lie ahead of destinationSlot
+     * @return the key after the gap
+     */
     private long insertAGap(final long destinationSlot, final QueueState qs,
             final DirectionalResettableBuilderSequential modRemoved,
             final SortMappingAggregator mappingChanges,
@@ -599,19 +767,77 @@ public class SortListener extends BaseTable.ListenerImpl {
     }
 
     /**
+     * Find the end of the run of keys, starting at {@code from}, that sort before the result row following
+     * {@code after}, leaving {@code ait} on that row. The key at {@code from - 1} was placed at {@code after}, so it
+     * sorts before that row.
+     *
+     * @param ait the search iterator, positioned on {@code after} unless after is -1
+     * @param after the result row the key at {@code from - 1} follows, or -1 when it precedes every row
+     * @param keys the keys to place, in sorted order
+     * @param from the first key to test
+     * @return one past the last key that sorts before the result row following after
+     */
+    private int endBeforeNextRow(final RowSet.SearchIterator ait, final long after, final long[] keys,
+            final int from) {
+        final long nextRow;
+        if (after == -1) {
+            if (resultRowSet.isEmpty()) {
+                return keys.length;
+            }
+            nextRow = resultRowSet.firstRowKey();
+        } else {
+            if (!ait.hasNext()) {
+                return keys.length;
+            }
+            nextRow = ait.nextLong();
+        }
+        // keys[low] sorts before nextRow; keys[high] does not, or high is keys.length.
+        int low = from - 1;
+        int high = keys.length;
+        int step = 1;
+        while (step < high - low) {
+            final int probe = low + step;
+            if (sortsBefore(keys[probe], nextRow)) {
+                low = probe;
+                step <<= 1;
+            } else {
+                high = probe;
+                break;
+            }
+        }
+        while (high - low > 1) {
+            final int mid = (low + high) >>> 1;
+            if (sortsBefore(keys[mid], nextRow)) {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        return low + 1;
+    }
+
+    private boolean sortsBefore(final long inputKey, final long resultRow) {
+        targetComparator.setTarget(inputKey);
+        return targetComparator.compareTargetTo(resultRow, SortingOrder.Ascending.direction) < 0;
+    }
+
+    /**
      * The following may clarify what we are doing: lKey (the "target") is in input coordinates rKey (the "probe") is in
      * output coordinates. Each probe looks up the previous input key of rKey once, and then compares the previous
-     * values of the input columns at that key, which are the previous values of the sorted columns at rKey.
+     * values of the input columns at that key, which are the previous values of the sorted columns at rKey. Each
+     * column's comparator holds the target's current value, read by the first probe that compares that column, so one
+     * placement reads each of the target's values at most once.
      */
     private class TargetComparator implements RowSet.TargetComparator {
         private long lKey;
-        private final ColumnComparatorFactory.IComparator[] comparators;
+        // The comparators of columns [0, numTargetColumnsHeld) hold lKey's current values.
+        private int numTargetColumnsHeld;
+        private final ColumnComparatorFactory.HeldTargetComparator[] comparators;
 
         TargetComparator() {
-            this.comparators = new ColumnComparatorFactory.IComparator[columnsToSortBy.length];
+            this.comparators = new ColumnComparatorFactory.HeldTargetComparator[columnsToSortBy.length];
             for (int ii = 0; ii < columnsToSortBy.length; ii++) {
-                comparators[ii] = ColumnComparatorFactory.createComparatorLeftCurrRightPrev(columnsToSortBy[ii],
-                        columnsToSortBy[ii],
+                comparators[ii] = ColumnComparatorFactory.createHeldTargetComparatorCurrToPrev(columnsToSortBy[ii],
                         SortListener.this.comparators[ii]);
             }
             setTarget(-1);
@@ -619,13 +845,18 @@ public class SortListener extends BaseTable.ListenerImpl {
 
         public void setTarget(final long lKey) {
             this.lKey = lKey;
+            numTargetColumnsHeld = 0;
         }
 
         @Override
         public int compareTargetTo(final long rKey, final int dir) {
             final long rInputKey = sortMapping.getPrev(rKey);
-            for (int ii = 0; ii < columnsToSortBy.length; ++ii) {
-                final int difference = comparators[ii].compare(lKey, rInputKey);
+            for (int ii = 0; ii < comparators.length; ++ii) {
+                if (ii == numTargetColumnsHeld) {
+                    comparators[ii].setTarget(lKey);
+                    ++numTargetColumnsHeld;
+                }
+                final int difference = comparators[ii].compareTargetToPrev(rInputKey);
                 if (difference != 0) {
                     return difference * order[ii].direction * dir;
                 }
@@ -959,19 +1190,22 @@ public class SortListener extends BaseTable.ListenerImpl {
 
     private static void showGaps(RowSet rowSet) {
         long freeStart = 0;
-        for (RowSet.RangeIterator i = rowSet.rangeIterator(); i.hasNext();) {
-            i.next();
-            long freeEnd = i.currentRangeStart() - 1;
-            long freeSize = freeEnd - freeStart + 1;
+        try (final RowSet.RangeIterator rit = rowSet.rangeIterator()) {
+            while (rit.hasNext()) {
+                rit.next();
+                long freeEnd = rit.currentRangeStart() - 1;
+                long freeSize = freeEnd - freeStart + 1;
 
-            long usedStart = i.currentRangeStart();
-            long usedEnd = i.currentRangeEnd();
+                long usedStart = rit.currentRangeStart();
+                long usedEnd = rit.currentRangeEnd();
 
-            long usedSize = usedEnd - usedStart + 1;
-            System.out.printf("free %14d [%14d..%14d] [0x%10x..0x%10x]  used %14d [%14d..%14d] [0x%10x..0x%10x]%n",
-                    freeSize, freeStart, freeEnd, freeStart, freeEnd,
-                    usedSize, usedStart, usedEnd, usedStart, usedEnd);
-            freeStart = usedEnd + 1;
+                long usedSize = usedEnd - usedStart + 1;
+                System.out.printf(
+                        "free %14d [%14d..%14d] [0x%10x..0x%10x]  used %14d [%14d..%14d] [0x%10x..0x%10x]%n",
+                        freeSize, freeStart, freeEnd, freeStart, freeEnd,
+                        usedSize, usedStart, usedEnd, usedStart, usedEnd);
+                freeStart = usedEnd + 1;
+            }
         }
     }
 }

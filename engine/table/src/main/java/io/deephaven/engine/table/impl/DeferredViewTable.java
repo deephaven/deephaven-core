@@ -491,8 +491,27 @@ public class DeferredViewTable extends RedefinableTable<DeferredViewTable> {
             // DVT with both a view and a filter
             Assert.eqZero(splitAndApply.postViewFilters.length, "splitAndApply.postViewFilters.length");
         } else {
-            result = tableReference.get();
-            result = applyDeferredViews(result);
+            final Table referenced = tableReference.get();
+            result = applyDeferredViews(referenced);
+            if (result == referenced) {
+                // With no deferred operation to apply, the result is the referenced table itself: another table's
+                // memoized coalesced result, or a table the caller holds. Copying this table's attributes onto the
+                // referenced table would hand the attributes to every other holder of the referenced table, so the
+                // result takes the attributes as a copy of the referenced table instead.
+                final Map<String, Object> attributesToCopy =
+                        getAttributes(ak -> shouldCopyAttribute(ak, CopyAttributeOperation.Coalesce));
+                // The original table's coalesced result carries the original's attributes. Remove the attributes
+                // this copy dropped (withoutAttributes, retainingAttributes); keep attributes the original lacks,
+                // such as attributes the coalesce set.
+                final Set<String> attributesToRemove = tableReference instanceof CopiedTableReference
+                        ? tableReference.table.getAttributes(
+                                ak -> shouldCopyAttribute(ak, CopyAttributeOperation.Coalesce) && !hasAttribute(ak))
+                                .keySet()
+                        : Set.of();
+                return attributesToCopy.isEmpty() && attributesToRemove.isEmpty()
+                        ? result
+                        : result.withAttributes(attributesToCopy, attributesToRemove);
+            }
         }
         copyAttributes((BaseTable<?>) result, CopyAttributeOperation.Coalesce);
         return result;

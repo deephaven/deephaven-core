@@ -733,49 +733,63 @@ public abstract class SortedRanges extends RefCountedCow<SortedRanges> implement
             return advanceImpl(v);
         }
 
-        private static int searchPos(
+        // startPos points to the beginning of a range.
+        private static int gallopSearchPos(
                 final MutableLong outData,
                 final SortedRanges sar,
-                final RowSetUtils.Comparator comp, final int startPos) { // startPos points to the beginning of a
-                                                                         // range.
-            final long endPosUnpackedData = sar.unpackedGet(sar.count - 1);
-            final long endPosUnpackedValue = Math.abs(endPosUnpackedData);
-            int c = comp.directionToTargetFrom(endPosUnpackedValue);
+                final RowSetUtils.Comparator comp, final int startPos) {
+            final long lastUnpackedData = sar.unpackedGet(sar.count - 1);
+            int c = comp.directionToTargetFrom(Math.abs(lastUnpackedData));
             if (c >= 0) {
-                outData.set(endPosUnpackedData);
+                outData.set(lastUnpackedData);
                 return sar.count - 1;
             }
-            int maxPos = sar.count - 1;
-            final long startPosUnpackedValue = sar.unpackedGet(startPos);
-            c = comp.directionToTargetFrom(startPosUnpackedValue);
+            // Positions at or above high hold values comparing below the target.
+            int high = sar.count - 1;
+            final long startUnpackedValue = sar.unpackedGet(startPos);
+            c = comp.directionToTargetFrom(startUnpackedValue);
             if (c <= 0) {
                 if (c == 0) {
-                    outData.set(startPosUnpackedValue);
+                    outData.set(startUnpackedValue);
                     return startPos;
                 }
                 return startPos - 1;
             }
-            int minPos = startPos;
-            long minPosUnpackedData = startPosUnpackedValue;
-            while (maxPos - minPos > 1) {
-                final int midPos = (minPos + maxPos) / 2;
-                final long midPosUnpackedData = sar.unpackedGet(midPos);
-                final long midPosUnpackedValue = Math.abs(midPosUnpackedData);
-                c = comp.directionToTargetFrom(midPosUnpackedValue);
-                if (c > 0) {
-                    minPos = midPos;
-                    minPosUnpackedData = midPosUnpackedData;
-                    continue;
-                }
+            int low = startPos;
+            long lowUnpackedData = startUnpackedValue;
+            int step = 1;
+            while (step < high - low) {
+                final int probe = low + step;
+                final long probeUnpackedData = sar.unpackedGet(probe);
+                c = comp.directionToTargetFrom(Math.abs(probeUnpackedData));
                 if (c < 0) {
-                    maxPos = midPos;
-                    continue;
+                    high = probe;
+                    break;
                 }
-                outData.set(midPosUnpackedData);
-                return midPos;
+                if (c == 0) {
+                    outData.set(probeUnpackedData);
+                    return probe;
+                }
+                low = probe;
+                lowUnpackedData = probeUnpackedData;
+                step *= 2;
             }
-            outData.set(minPosUnpackedData);
-            return minPos;
+            while (high - low > 1) {
+                final int mid = (low + high) >>> 1;
+                final long midUnpackedData = sar.unpackedGet(mid);
+                c = comp.directionToTargetFrom(Math.abs(midUnpackedData));
+                if (c < 0) {
+                    high = mid;
+                } else if (c > 0) {
+                    low = mid;
+                    lowUnpackedData = midUnpackedData;
+                } else {
+                    outData.set(midUnpackedData);
+                    return mid;
+                }
+            }
+            outData.set(lowUnpackedData);
+            return low;
         }
 
         @Override
@@ -802,8 +816,8 @@ public abstract class SortedRanges extends RefCountedCow<SortedRanges> implement
                     }
                     return -1;
                 }
-                currRangeStart = RowSetUtils.rangeSearch(currRangeStart, currRangeEnd,
-                        (final long v) -> comp.compareTargetTo(v, dir));
+                final RowSetUtils.Comparator rangeComp = (final long v) -> comp.compareTargetTo(v, dir);
+                currRangeStart = RowSetUtils.gallopRangeSearch(currRangeStart, currRangeEnd, rangeComp);
                 return currRangeStart;
             }
             if (sar == null || nextRangeIdx == sar.count) {
@@ -813,7 +827,7 @@ public abstract class SortedRanges extends RefCountedCow<SortedRanges> implement
             }
             final RowSetUtils.Comparator ixComp = (final long v) -> comp.compareTargetTo(v, dir);
             final MutableLong outValue = new MutableLong();
-            final int i = searchPos(outValue, sar, ixComp, nextRangeIdx);
+            final int i = gallopSearchPos(outValue, sar, ixComp, nextRangeIdx);
             if (i < nextRangeIdx) {
                 currRangeStart = currRangeEnd;
                 return currRangeStart;

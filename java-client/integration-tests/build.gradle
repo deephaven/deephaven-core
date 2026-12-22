@@ -130,7 +130,7 @@ def createTlsServer = tasks.register('createTlsServer', DockerCreateContainer) {
     t.targetImageId serverImage.flatMap { it.imageId }
     t.containerName.set tlsContainerName
     t.envVars.set(['START_OPTS': tlsStartOpts])
-    t.hostConfig.binds.set([(devCerts.absolutePath): '/dev-certs'])
+    t.hostConfig.binds.set([(devCerts.absolutePath): '/dev-certs:ro,z'])
     t.exposePorts('tcp', [10000])
     t.hostConfig.portBindings.set(['10000'])
     t.healthCheck.cmd.set([tlsHealthCheck])

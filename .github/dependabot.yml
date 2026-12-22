@@ -1,12 +1,23 @@
 version: 2
 updates:
   - package-ecosystem: "github-actions"
-    directory: "/"
+    # "/" covers .github/workflows and a root action.yml; composite actions live under .github/actions.
+    directories:
+      - "/"
+      - "/.github/actions/*"
+    groups:
+      # One pull request per action across all directories, so their pins stay in step.
+      github-actions:
+        patterns:
+          - "*"
+        group-by: dependency-name
     open-pull-requests-limit: 99
     schedule:
-      interval: "weekly"
+      # "daily" runs only on weekdays; cron checks every day.
+      interval: "cron"
+      cronjob: "0 9 * * *"
     cooldown:
-      default-days: 7
+      default-days: 3
     commit-message:
       prefix: "chore(github-actions)"
     labels:
@@ -20,7 +31,11 @@ updates:
     directory: "/"
     open-pull-requests-limit: 99
     schedule:
-      interval: "weekly"
+      # "daily" runs only on weekdays; cron checks every day.
+      interval: "cron"
+      cronjob: "0 9 * * *"
+    cooldown:
+      default-days: 3
     commit-message:
       prefix: "chore(gradle)"
     labels:
@@ -34,7 +49,11 @@ updates:
     directory: "/go"
     open-pull-requests-limit: 99
     schedule:
-      interval: "weekly"
+      # "daily" runs only on weekdays; cron checks every day.
+      interval: "cron"
+      cronjob: "0 9 * * *"
+    cooldown:
+      default-days: 3
     commit-message:
       prefix: "chore(gomod)"
     labels:

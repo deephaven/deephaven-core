@@ -1566,7 +1566,8 @@ public interface TableOperations<TOPS extends TableOperations<TOPS, TABLE>, TABL
     // -------------------------------------------------------------------------------------------
 
     /**
-     * Creates a new table without the {@code columnNames} from {@code this}.
+     * Creates a new table without the {@code columnNames} from {@code this}. Each of {@code columnNames} must be a
+     * column of {@code this}; otherwise, the operation fails.
      *
      * @param columnNames the columns to drop
      * @return the table
@@ -1575,7 +1576,8 @@ public interface TableOperations<TOPS extends TableOperations<TOPS, TABLE>, TABL
     TOPS dropColumns(String... columnNames);
 
     /**
-     * Creates a new table without the {@code columnNames} from {@code this}.
+     * Creates a new table without the {@code columnNames} from {@code this}. Each of {@code columnNames} must be a
+     * column of {@code this}; otherwise, the operation fails.
      *
      * @param columnNames the columns to drop
      * @return the table
@@ -1584,7 +1586,8 @@ public interface TableOperations<TOPS extends TableOperations<TOPS, TABLE>, TABL
     TOPS dropColumns(Collection<String> columnNames);
 
     /**
-     * Creates a new table without the {@code columnNames} from {@code this}.
+     * Creates a new table without the {@code columnNames} from {@code this}. Each of {@code columnNames} must be a
+     * column of {@code this}; otherwise, the operation fails.
      *
      * @param columnNames the columns to drop
      * @return the table

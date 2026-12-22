@@ -13,12 +13,6 @@ from collections.abc import Callable
 from functools import wraps
 from typing import TYPE_CHECKING, ParamSpec, TypeVar
 
-# isort: split
-# Unused here. _udf evaluates a decorated UDF's hand-quoted type hints in the decorator's module, so
-# removing these names makes a UDF wrapped by shared_locked, exclusive_locked or auto_locking_op fail
-# with NameError when its hints use Optional or Union.
-from typing import Optional, Union  # noqa: F401
-
 import jpy
 
 from deephaven import DHError
@@ -35,7 +29,8 @@ _R = TypeVar("_R")
 auto_locking = True
 """Whether to automatically acquire the Update Graph (UG) shared lock for an unsafe operation on a refreshing 
 table when the current thread doesn't own either the UG shared or the UG exclusive lock. The newly obtained lock will 
-be released after the table operation finishes. Auto locking is turned on by default."""
+be released after the table operation finishes. Auto locking is turned on by default. Turning it off is meant for
+tests. With it off, an unsafe operation on a refreshing table fails unless the caller holds the lock."""
 
 
 class UpdateGraph(JObjectWrapper):
@@ -59,7 +54,7 @@ def has_exclusive_lock(
     """Checks if the current thread is holding the provided Update Graph's (UG) exclusive lock.
 
     Args:
-        ug (Union[UpdateGraph, Table, PartitionedTable, PartitionedTableProxy]): The Update Graph (UG) or a
+        ug (UpdateGraph | Table | PartitionedTable | PartitionedTableProxy): The Update Graph (UG) or a
             table-like object.
 
     Returns:
@@ -77,7 +72,7 @@ def has_shared_lock(
     """Checks if the current thread is holding the provided Update Graph's (UG) shared lock.
 
     Args:
-        ug (Union[UpdateGraph, Table, PartitionedTable, PartitionedTableProxy]): The Update Graph (UG) or a
+        ug (UpdateGraph | Table | PartitionedTable | PartitionedTableProxy): The Update Graph (UG) or a
             table-like object.
 
     Returns:
@@ -96,7 +91,7 @@ def exclusive_lock(
     """Context manager for running a block of code under an Update Graph (UG) exclusive lock.
 
     Args:
-        ug (Union[UpdateGraph, Table, PartitionedTable, PartitionedTableProxy]): The Update Graph (UG) or a
+        ug (UpdateGraph | Table | PartitionedTable | PartitionedTableProxy): The Update Graph (UG) or a
             table-like object.
     """
     if not isinstance(ug, UpdateGraph):
@@ -117,7 +112,7 @@ def shared_lock(ug: UpdateGraph | Table | PartitionedTable | PartitionedTablePro
     """Context manager for running a block of code under an Update Graph (UG) shared lock.
 
     Args:
-        ug (Union[UpdateGraph, Table, PartitionedTable, PartitionedTableProxy]): The Update Graph (UG) or a
+        ug (UpdateGraph | Table | PartitionedTable | PartitionedTableProxy): The Update Graph (UG) or a
             table-like object.
     """
     if not isinstance(ug, UpdateGraph):
@@ -141,7 +136,7 @@ def exclusive_locked(
     lock. The lock is released after the function returns regardless of what happens inside the function.
 
     Args:
-        ug (Union[UpdateGraph, Table, PartitionedTable, PartitionedTableProxy]): The Update Graph (UG) or a
+        ug (UpdateGraph | Table | PartitionedTable | PartitionedTableProxy): The Update Graph (UG) or a
             table-like object.
     """
     if not isinstance(ug, UpdateGraph):
@@ -165,7 +160,7 @@ def shared_locked(
     The lock is released after the function returns regardless of what happens inside the function.
 
     Args:
-        ug (Union[UpdateGraph, Table, PartitionedTable, PartitionedTableProxy]): The Update Graph (UG) or a
+        ug (UpdateGraph | Table | PartitionedTable | PartitionedTableProxy): The Update Graph (UG) or a
             table-like object.
     """
     if not isinstance(ug, UpdateGraph):
@@ -211,7 +206,7 @@ def _serial_table_operations_safe(
     Update Graph (UG) without locking.
 
     Args:
-        ug (Union[UpdateGraph, Table, PartitionedTable, PartitionedTableProxy]): The Update Graph (UG) or a
+        ug (UpdateGraph | Table | PartitionedTable | PartitionedTableProxy): The Update Graph (UG) or a
             table-like object.
 
     Returns:
@@ -230,7 +225,7 @@ def _current_thread_processes_updates(
     """Checks if the current thread processes updates for the provided Update Graph (UG).
 
     Args:
-        ug (Union[UpdateGraph, Table, PartitionedTable, PartitionedTableProxy]): The Update Graph (UG) or a
+        ug (UpdateGraph | Table | PartitionedTable | PartitionedTableProxy): The Update Graph (UG) or a
             table-like object.
 
     Returns:

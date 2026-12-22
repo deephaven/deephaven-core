@@ -13,9 +13,7 @@ import software.amazon.awssdk.awscore.client.builder.AwsSyncClientBuilder;
 import software.amazon.awssdk.core.client.builder.SdkAsyncClientBuilder;
 import software.amazon.awssdk.core.client.builder.SdkClientBuilder;
 import software.amazon.awssdk.core.client.builder.SdkSyncClientBuilder;
-import software.amazon.awssdk.core.client.config.ClientAsyncConfiguration;
 import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
-import software.amazon.awssdk.core.client.config.SdkAdvancedAsyncClientOption;
 import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.http.SdkHttpClient;
 import software.amazon.awssdk.http.async.SdkAsyncHttpClient;
@@ -24,24 +22,14 @@ import software.amazon.awssdk.http.crt.AwsCrtHttpClient;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.retries.StandardRetryStrategy;
 import software.amazon.awssdk.services.s3.*;
-import software.amazon.awssdk.utils.ThreadFactoryBuilder;
 
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executor;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.function.Function;
-
-import static io.deephaven.util.thread.ThreadHelpers.getOrComputeThreadCountProperty;
 
 final class S3ClientFactory {
 
-    private static final int NUM_FUTURE_COMPLETION_THREADS =
-            getOrComputeThreadCountProperty("S3.numFutureCompletionThreads", -1);
-    private static final int NUM_SCHEDULED_EXECUTOR_THREADS =
-            getOrComputeThreadCountProperty("S3.numScheduledExecutorThreads", 5);
     // The default retries value of 3 matches the value from the deprecated
     // software.amazon.awssdk.core.retry.RetryMode#STANDARD
     // which allowed 2 retries (3 attempts).
@@ -50,9 +38,6 @@ final class S3ClientFactory {
     private static final Logger log = LoggerFactory.getLogger(S3ClientFactory.class);
     private static final Map<HttpClientConfig, SdkAsyncHttpClient> httpAsyncClientCache = new ConcurrentHashMap<>();
     private static final Map<HttpClientConfig, SdkHttpClient> httpSyncClientCache = new ConcurrentHashMap<>();
-
-    private static volatile Executor futureCompletionExecutor;
-    private static volatile ScheduledExecutorService scheduledExecutor;
 
     static S3AsyncClient getAsyncClient(@NotNull final S3Instructions instructions) {
         return buildForS3(S3ClientFactory::getAsyncClientBuilder, instructions, S3AsyncClient.class);
@@ -67,7 +52,7 @@ final class S3ClientFactory {
             @NotNull final S3Instructions instructions) {
         builder
                 .applyMutation(b -> applyAsyncHttpClient(b, instructions))
-                .applyMutation(b -> applyAsyncConfiguration(b, instructions))
+                .applyMutation(SharedS3Executors::applyFutureCompletionExecutor)
                 .applyMutation(b -> applyAllSharedCommon(b, instructions));
     }
 
@@ -134,15 +119,6 @@ final class S3ClientFactory {
         builder.httpClient(getOrBuildHttpAsyncClient(instructions));
     }
 
-    private static <Builder extends SdkAsyncClientBuilder<Builder, Client>, Client> void applyAsyncConfiguration(
-            @NotNull final Builder builder,
-            @SuppressWarnings("unused") @NotNull final S3Instructions instructions) {
-        builder.asyncConfiguration(ClientAsyncConfiguration.builder()
-                .advancedOption(SdkAdvancedAsyncClientOption.FUTURE_COMPLETION_EXECUTOR,
-                        ensureAsyncFutureCompletionExecutor())
-                .build());
-    }
-
     private static <Builder extends SdkClientBuilder<Builder, Client>, Client> void applyOverrideConfiguration(
             @NotNull final Builder builder,
             @NotNull final S3Instructions instructions) {
@@ -152,13 +128,13 @@ final class S3ClientFactory {
                 // .retryPolicy(RetryPolicy.builder(RetryMode.ADAPTIVE).fastFailRateLimiting(true).build())
                 .retryStrategy(StandardRetryStrategy.builder()
                         .maxAttempts(RETRY_STRATEGY_MAX_ATTEMPTS)
-                        .build())
-                // Adding a metrics publisher may be useful for debugging, but it's very verbose.
-                // .addMetricPublisher(LoggingMetricPublisher.create(Level.INFO, Format.PRETTY))
-                .scheduledExecutorService(ensureScheduledExecutor());
+                        .build());
+        // Adding a metrics publisher may be useful for debugging, but it's very verbose.
+        // overideConfigurationBuilder.addMetricPublisher(LoggingMetricPublisher.create(Level.INFO, Format.PRETTY));
         instructions.profileName().ifPresent(overideConfigurationBuilder::defaultProfileName);
         instructions.aggregatedProfileFile().ifPresent(overideConfigurationBuilder::defaultProfileFile);
         builder.overrideConfiguration(overideConfigurationBuilder.build());
+        SharedS3Executors.applyScheduledExecutor(builder);
     }
 
     private static <Builder extends AwsClientBuilder<Builder, Client>, Client> void applyCredentialsProvider(
@@ -244,42 +220,5 @@ final class S3ClientFactory {
 
     private static SdkHttpClient getOrBuildHttpSyncClient(@NotNull final S3Instructions instructions) {
         return httpSyncClientCache.computeIfAbsent(HttpClientConfig.of(instructions), HttpClientConfig::buildSync);
-    }
-
-    /**
-     * The following executor will be used to complete the futures returned by the async client. This is a shared
-     * executor across all clients with fixed number of threads. This pattern is inspired by the default executor used
-     * by the SDK
-     * ({@code software.amazon.awssdk.core.client.builder.SdkDefaultClientBuilder#resolveAsyncFutureCompletionExecutor})
-     *
-     */
-    private static Executor ensureAsyncFutureCompletionExecutor() {
-        if (futureCompletionExecutor == null) {
-            synchronized (S3ClientFactory.class) {
-                if (futureCompletionExecutor == null) {
-                    futureCompletionExecutor = Executors.newFixedThreadPool(NUM_FUTURE_COMPLETION_THREADS,
-                            new ThreadFactoryBuilder().threadNamePrefix("s3-async-future-completion").build());
-                }
-            }
-        }
-        return futureCompletionExecutor;
-    }
-
-    /**
-     * The following executor will be used to schedule tasks for the async client, such as timeouts and retries. This is
-     * a shared executor across all clients with fixed number of threads. This pattern is inspired by the default
-     * executor used by the SDK
-     * ({@code software.amazon.awssdk.core.client.builder.SdkDefaultClientBuilder#resolveScheduledExecutorService}).
-     */
-    private static ScheduledExecutorService ensureScheduledExecutor() {
-        if (scheduledExecutor == null) {
-            synchronized (S3ClientFactory.class) {
-                if (scheduledExecutor == null) {
-                    scheduledExecutor = Executors.newScheduledThreadPool(NUM_SCHEDULED_EXECUTOR_THREADS,
-                            new ThreadFactoryBuilder().threadNamePrefix("s3-scheduled-executor").build());
-                }
-            }
-        }
-        return scheduledExecutor;
     }
 }

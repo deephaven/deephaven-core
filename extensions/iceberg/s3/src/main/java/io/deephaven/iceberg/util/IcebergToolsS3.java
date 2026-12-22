@@ -162,10 +162,10 @@ public final class IcebergToolsS3 {
      * AWS / S3 connectivity details; specifically, this allows for the parity of construction logic between
      * Iceberg-managed and Deephaven-managed AWS clients. For advanced use-cases, users are encouraged to use
      * {@link S3Instructions#profileName() profiles} which allows a rich degree of configurability. The
-     * {@code instructions} will automatically be used as special instructions if
-     * {@link IcebergReadInstructions#dataInstructions()} is not explicitly set. The caller is still responsible for
-     * providing any other properties necessary to configure their {@link org.apache.iceberg.catalog.Catalog}
-     * implementation.
+     * {@code instructions} will automatically be used as special instructions for reading and writing data files when
+     * {@link IcebergReadInstructions#dataInstructions()} or {@link TableWriterOptions#dataInstructions()} is not
+     * explicitly set. The caller is still responsible for providing any other properties necessary to configure their
+     * {@link org.apache.iceberg.catalog.Catalog} implementation.
      *
      * <p>
      * In cases where the caller prefers to use Iceberg's AWS properties (found amongst {@link AwsProperties},
