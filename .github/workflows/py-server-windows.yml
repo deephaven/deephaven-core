@@ -1,0 +1,154 @@
+name: "Python Server (Windows)"
+
+# Tests the deephaven-server Python package, the embedded server, on Windows, as a customer installs and uses it. The
+# deephaven-core test suites don't run here; the checks exercise the server through the installed wheels.
+# - build (Linux): builds the deephaven-server, deephaven-core and pydeephaven wheels the same way the Nightly Python
+#   Test Matrix CI does, and uploads them as an artifact.
+# - test (Windows, PowerShell): downloads the wheels, installs them in a fresh venv, and runs
+#   .github/py-server-windows/smoke_test.py and windows_checks.py through .github/scripts/py-server-windows.ps1.
+#
+# Java versions: pull requests and pushes check Java 21, the version the build uses. The nightly run checks 17, 21
+# and 25, the versions the wheel ships separate VM options for. A manual run takes one version or all three.
+#
+# To run it by hand: Actions > "Python Server (Windows)" > Run workflow, or
+#   gh workflow run py-server-windows.yml --ref <branch> -f java-version=all
+# GitHub offers manual runs only for workflows on the repository's default branch. Before this file is there, push the
+# branch as py-windows/<name> to run it.
+
+on:
+  schedule:
+    # 3AM EST == 8AM UTC, an hour after the nightly Python test matrix
+    - cron: '0 8 * * *'
+  workflow_dispatch:
+    inputs:
+      java-version:
+        description: 'Java version for the checks'
+        type: choice
+        options: [ '21', '17', '25', 'all' ]
+        default: '21'
+      python-version:
+        description: 'Python version, as uv accepts it (for example 3.10, 3.14 or 3.14t)'
+        required: false
+        default: '3.14'
+  pull_request:
+    branches: [ 'main', 'rc/v*' ]
+    paths-ignore: [ 'docs/**' ]
+  push:
+    branches: [ 'main', 'check/**', 'py-windows/**' ]
+    paths-ignore: [ 'docs/**' ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Cancel superseded runs for pull requests and check/** branches, let the others finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/check/') }}
+
+env:
+  PYTHON_VERSION: ${{ inputs.python-version || '3.14' }}
+
+jobs:
+  build:
+    name: "Build wheels (Linux)"
+    if: ${{ github.repository_owner == 'deephaven' || github.event_name != 'schedule' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+
+      - name: Setup JDKs
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: 'temurin'
+          java-version: |
+            21
+
+      - name: Setup Gradle
+        uses: ./.github/actions/gradle-setup
+
+      - name: Setup gradle properties
+        run: |
+          .github/scripts/gradle-properties.sh 21 >> gradle.properties
+          cat gradle.properties
+
+      - name: Build the wheels
+        run: ./gradlew --scan :py-embedded-server:assemble :py-server:assemble :py-client:assemble
+
+      - name: Upload the wheels
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: py-server-windows-wheels
+          path: |
+            py/embedded-server/build/wheel/*.whl
+            py/server/build/wheel/*.whl
+            py/client/build/wheel/*.whl
+          retention-days: 1
+
+  test:
+    name: "Test (Windows, Java ${{ matrix.java-version }})"
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        java-version: ${{ fromJSON((github.event_name == 'schedule' || inputs.java-version == 'all') && '["17", "21", "25"]' || format('["{0}"]', inputs.java-version || '21')) }}
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # Check out with LF line endings, as on Linux, so test data files read the same on both.
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+
+      - name: Download the wheels
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: py-server-windows-wheels
+          # upload-artifact stores files relative to their deepest common folder, py/. Downloading into py/ puts each
+          # wheel back where py-server-windows.ps1 looks for it.
+          path: py
+
+      - name: Setup JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: 'temurin'
+          java-version: ${{ matrix.java-version }}
+
+      - name: Setup uv
+        # py-server-windows.ps1 uses uv to get the Python version and make the venv.
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          # As in the nightly matrix: a uv cache per job would crowd the Gradle caches out of the Actions cache.
+          enable-cache: false
+
+      - name: Run the checks
+        run: |
+          .github/scripts/py-server-windows.ps1 -PythonVersion $env:PYTHON_VERSION
+          exit $LASTEXITCODE
+
+      - name: Upload the check logs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: py-server-windows-java${{ matrix.java-version }}-py${{ env.PYTHON_VERSION }}-logs
+          path: build/py-server-windows/*.log
+
+      - name: Upload JVM error logs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: py-server-windows-java${{ matrix.java-version }}-py${{ env.PYTHON_VERSION }}-jvm-err
+          path: |
+            **/hs_err_pid*.log
+            **/*_pid*.log
+          if-no-files-found: ignore
