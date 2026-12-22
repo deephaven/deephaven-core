@@ -128,6 +128,10 @@ public class SparsePageReadTest {
         return path;
     }
 
+    /**
+     * Under each of {@link #FILTERS}, every column of {@link #writeTestTable()} reads the same values sparsely as from
+     * whole pages.
+     */
     @Test
     public void testFiltersMatchDense() {
         assertSparseMatchesDense(writeTestTable(), true);
@@ -161,6 +165,10 @@ public class SparsePageReadTest {
         }
     }
 
+    /**
+     * Files written by other tools, covering page formats and encodings that Deephaven doesn't write, read sparsely
+     * where they can and match a whole-page read.
+     */
     @Test
     public void testReferenceFilesMatchDense() {
         // The V1/V2 and mixed-encoding files are not written by Deephaven, and the latter cover both page stores.
@@ -187,7 +195,8 @@ public class SparsePageReadTest {
     }
 
     /**
-     * A dictionary column's {@code long} reinterpretation reads its keys from a page store of their own.
+     * A dictionary column's {@code long} reinterpretation reads its keys from a page store of their own. Read sparsely,
+     * they match a whole-page read.
      */
     @Test
     public void testDictionaryKeysMatchDense() {
@@ -268,6 +277,10 @@ public class SparsePageReadTest {
         }
     }
 
+    /**
+     * A scattered read of pages that a whole-page read has already cached fills from those pages, without decoding
+     * sparsely.
+     */
     @Test
     public void testCachedPagesAreReused() {
         final String path = writeTestTable();
@@ -347,8 +360,8 @@ public class SparsePageReadTest {
 
     /**
      * Pages that don't start at a multiple of the RowSet block size, read at about 10% density in fills large enough
-     * that their rows are stored as bitmaps. Shifting a RowSet per fill, or appending one bitmap to another, once
-     * allocated quadratically in the rows per block.
+     * that their rows are stored as bitmaps. Allocation must stay linear in the rows per block, which shifting a RowSet
+     * per fill, or appending one bitmap to another, would make quadratic.
      */
     @Test
     public void testUnalignedPagesAllocateLinearly() {
@@ -618,8 +631,8 @@ public class SparsePageReadTest {
     }
 
     /**
-     * A viewport scrolling in file order without a hint, with a fresh context per step, reopens the page the previous
-     * step ended on, decompressing it again. Those reopens are misses, so a page many steps land on is cached whole.
+     * A viewport scrolling in file order, with a fresh context per step, reopens the page the previous step ended on,
+     * decompressing it again. Those reopens are misses, so a page many steps land on is cached whole.
      */
     @Test
     public void testForwardScrollMisses() {
@@ -667,7 +680,8 @@ public class SparsePageReadTest {
     }
 
     /**
-     * A fill that starts on a page behind rows requested there is a miss.
+     * A fill on a fresh context that needs rows a page's cached values lack is a miss, even when those rows lie behind
+     * the ones an earlier fill read there.
      */
     @Test
     public void testReadBehindIsMiss() {
