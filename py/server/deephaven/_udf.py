@@ -104,8 +104,7 @@ class _ParsedParam:
 
                         # Optional typehint on primitive types requires checking for nulls
                         if "N" in self.encoded_types:
-                            # A Boolean or String is not a primitive, so it is not in the map, and jpy passes its null
-                            # as None
+                            # Non-primitive types are not in the map, and jpy passes their nulls as None
                             null_value = _PRIMITIVE_DTYPE_NULL_MAP.get(
                                 dtypes.from_np_dtype(np.dtype(arg_type_str))
                             )
