@@ -5,7 +5,8 @@ name: "Python Server (Windows)"
 # - build (Linux): builds the deephaven-server, deephaven-core and pydeephaven wheels the same way the Nightly Python
 #   Test Matrix CI does, and uploads them as an artifact.
 # - test (Windows, PowerShell): downloads the wheels, installs them in a fresh venv, and runs
-#   .github/py-server-windows/smoke_test.py and windows_checks.py through .github/scripts/py-server-windows.ps1.
+#   .github/py-server-windows/smoke_test.py and windows_checks.py through .github/scripts/py-server-windows.ps1, then
+#   smoke_test.py again from a venv in a folder whose path has non-ASCII characters.
 #
 # Java versions: pull requests and pushes check Java 21, the version the build uses. The nightly run checks 17, 21
 # and 25, the versions the wheel ships separate VM options for. A manual run takes one version or all three.
