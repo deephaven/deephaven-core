@@ -1,12 +1,29 @@
 #
 # Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 #
+import shlex
 import sys
 import webbrowser
 
 import click
 
 from .server import Server
+
+
+def _split_args(value: str | None) -> list[str] | None:
+    """Splits a space-separated option value. Double or single quotes group a value that has spaces, such as
+    "C:\\Program Files\\libs\\x.jar". Backslashes are kept as they are, for Windows paths, and '#' is not a comment.
+    A value with unbalanced quotes is split on spaces only."""
+    if not value:
+        return None
+    lexer = shlex.shlex(value, posix=True)
+    lexer.whitespace_split = True
+    lexer.escape = ""
+    lexer.commenters = ""
+    try:
+        return list(lexer)
+    except ValueError:
+        return value.split()
 
 
 @click.group()
@@ -46,13 +63,9 @@ def server(
     """
     click.echo("Starting Deephaven server...")
 
-    jvm_args_l: list[str] | None = jvm_args.split() if jvm_args else None
-    default_jvm_args_l: list[str] | None = (
-        default_jvm_args.split() if default_jvm_args else None
-    )
-    extra_classpath_l: list[str] | None = (
-        extra_classpath.split() if extra_classpath else None
-    )
+    jvm_args_l = _split_args(jvm_args)
+    default_jvm_args_l = _split_args(default_jvm_args)
+    extra_classpath_l = _split_args(extra_classpath)
 
     s = Server(
         host=host,

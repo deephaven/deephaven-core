@@ -1,0 +1,84 @@
+#
+# Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
+#
+
+import unittest
+from unittest import mock
+
+from click.testing import CliRunner
+
+from deephaven_server import cli
+
+
+class SplitArgsTest(unittest.TestCase):
+    def test_space_separated(self):
+        self.assertEqual(
+            cli._split_args("-Xmx4g   -Dauthentication.psk=PythonR0cks!"),
+            ["-Xmx4g", "-Dauthentication.psk=PythonR0cks!"],
+        )
+        self.assertEqual(
+            cli._split_args("/path/to/libs/*.jar /other/x.jar"),
+            ["/path/to/libs/*.jar", "/other/x.jar"],
+        )
+        self.assertIsNone(cli._split_args(None))
+        self.assertIsNone(cli._split_args(""))
+
+    def test_quotes_group_values_with_spaces(self):
+        self.assertEqual(
+            cli._split_args(r'"C:\Program Files\libs\x.jar" C:\libs\y.jar'),
+            [r"C:\Program Files\libs\x.jar", r"C:\libs\y.jar"],
+        )
+        self.assertEqual(
+            cli._split_args("'/opt/my libs/*.jar' -Dname=\"First Last\""),
+            ["/opt/my libs/*.jar", "-Dname=First Last"],
+        )
+
+    def test_documented_examples(self):
+        # docs/python/getting-started/pip-install.md, after the shell removes the outer double quotes
+        self.assertEqual(
+            cli._split_args("-Xmx4g '-Dmy.dir=C:\\My Files'"),
+            ["-Xmx4g", r"-Dmy.dir=C:\My Files"],
+        )
+        self.assertEqual(
+            cli._split_args(r"'C:\Program Files\libs\*.jar' C:\libs\other.jar"),
+            [r"C:\Program Files\libs\*.jar", r"C:\libs\other.jar"],
+        )
+
+    def test_backslashes_and_hashes_are_kept(self):
+        self.assertEqual(
+            cli._split_args(r"C:\Users\stan\libs\x.jar -Dauthentication.psk=a#b\c"),
+            [r"C:\Users\stan\libs\x.jar", r"-Dauthentication.psk=a#b\c"],
+        )
+
+    def test_unbalanced_quotes_split_on_spaces(self):
+        self.assertEqual(
+            cli._split_args("-Dgreeting=it's -Xmx1g"), ["-Dgreeting=it's", "-Xmx1g"]
+        )
+
+
+class ServerCommandTest(unittest.TestCase):
+    def test_options_reach_the_server(self):
+        with mock.patch.object(cli, "Server") as server:
+            server.return_value.authentication_handlers = []
+            CliRunner().invoke(
+                cli.cli,
+                [
+                    "server",
+                    "--no-browser",
+                    "--jvm-args",
+                    '-Xmx1g -Dname="First Last"',
+                    "--extra-classpath",
+                    r'"C:\Program Files\libs\x.jar" C:\libs\y.jar',
+                ],
+            )
+        kwargs = server.call_args.kwargs
+        self.assertEqual(kwargs["jvm_args"], ["-Xmx1g", "-Dname=First Last"])
+        self.assertEqual(
+            kwargs["extra_classpath"],
+            [r"C:\Program Files\libs\x.jar", r"C:\libs\y.jar"],
+        )
+        self.assertIsNone(kwargs["default_jvm_args"])
+
+
+if __name__ == "__main__":
+    unittest.main()

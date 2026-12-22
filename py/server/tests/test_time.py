@@ -3,7 +3,9 @@
 #
 
 import datetime
+import types
 import unittest
+import unittest.mock
 import zoneinfo
 from time import sleep
 
@@ -478,6 +480,35 @@ class TimeTestCase(BaseTestCase):
         with self.assertRaises(TypeError):
             to_datetime(False)
             self.fail("Expected TypeError")
+
+    def test_to_datetime_before_1970(self):
+        target = datetime.datetime(1969, 7, 20, 20, 17, 40, 123456)
+        dt = _JDateTimeUtils.parseInstant("1969-07-20T20:17:40.123456Z")
+        self.assertEqual(to_datetime(dt), target)
+        dt = _JDateTimeUtils.parseZonedDateTime("1969-07-20T20:17:40.123456Z")
+        self.assertEqual(to_datetime(dt), target)
+
+    def test_to_datetime_when_fromtimestamp_fails(self):
+        # On Windows, datetime.fromtimestamp raises OSError for times before 1970, so to_datetime uses the JVM instead
+        import deephaven.time as dh_time
+
+        class FailingDatetime(datetime.datetime):
+            @classmethod
+            def fromtimestamp(cls, *args, **kwargs):
+                raise OSError(22, "Invalid argument")
+
+        for text in ("1969-07-20T20:17:40.123456Z", "2021-12-10T14:21:17.123456Z"):
+            with self.subTest(text=text):
+                expected = to_datetime(_JDateTimeUtils.parseInstant(text))
+                with unittest.mock.patch.object(
+                    dh_time, "datetime", types.SimpleNamespace(datetime=FailingDatetime)
+                ):
+                    self.assertEqual(
+                        to_datetime(_JDateTimeUtils.parseInstant(text)), expected
+                    )
+                    self.assertEqual(
+                        to_datetime(_JDateTimeUtils.parseZonedDateTime(text)), expected
+                    )
 
     def test_to_pd_timestamp(self):
         target = pd.Timestamp(

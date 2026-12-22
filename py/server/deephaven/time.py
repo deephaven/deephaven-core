@@ -36,6 +36,7 @@ _JLocalDate = jpy.get_type("java.time.LocalDate")
 _JLocalTime = jpy.get_type("java.time.LocalTime")
 _JInstant = jpy.get_type("java.time.Instant")
 _JZonedDateTime = jpy.get_type("java.time.ZonedDateTime")
+_JZoneId = jpy.get_type("java.time.ZoneId")
 _JDuration = jpy.get_type("java.time.Duration")
 _JPeriod = jpy.get_type("java.time.Period")
 _JSimpleDateFormat = jpy.get_type("java.text.SimpleDateFormat")
@@ -756,6 +757,18 @@ def to_time(dt: None | LocalTime | ZonedDateTime) -> datetime.time | None:
         raise DHError(e) from e
 
 
+def _local_datetime(ts: float, instant: Instant) -> datetime.datetime:
+    """The local date time for an epoch timestamp, as datetime.datetime.fromtimestamp(ts) returns it. On Windows,
+    fromtimestamp can't convert times before 1970, so those use the JVM's time zone rules instead."""
+    try:
+        return datetime.datetime.fromtimestamp(ts)
+    except (OSError, OverflowError, ValueError):
+        zdt = instant.atZone(_JZoneId.systemDefault())
+        year, month, day = _JPythonTimeComponents.getLocalDateComponents(zdt)
+        hour, minute, second, nano = _JPythonTimeComponents.getLocalTimeComponents(zdt)
+        return datetime.datetime(year, month, day, hour, minute, second, nano // 1000)
+
+
 def to_datetime(dt: None | Instant | ZonedDateTime) -> datetime.datetime | None:
     """
     Converts a Java date time to a datetime.datetime.
@@ -776,11 +789,11 @@ def to_datetime(dt: None | Instant | ZonedDateTime) -> datetime.datetime | None:
         elif isinstance(dt, Instant.j_type):
             epoch_second, nano = _JPythonTimeComponents.getInstantComponents(dt)
             ts = epoch_second + (nano / _NANOS_PER_SECOND)
-            return datetime.datetime.fromtimestamp(ts)
+            return _local_datetime(ts, dt)
         elif isinstance(dt, ZonedDateTime.j_type):
             epoch_second, nano = _JPythonTimeComponents.getInstantComponents(dt)
             ts = epoch_second + (nano / _NANOS_PER_SECOND)
-            return datetime.datetime.fromtimestamp(ts)
+            return _local_datetime(ts, dt.toInstant())
         else:
             raise TypeError(
                 "Unsupported conversion: " + str(type(dt)) + " -> datetime.datetime"
