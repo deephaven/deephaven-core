@@ -31,7 +31,7 @@ Whether to check that each join key exists in only one constituent of each parti
 
 The check adds work and reduces parallelism. It can catch data errors that would otherwise produce [unexpected results](#join-partitioned-tables).
 
-As of Deephaven Core 42.0, `proxy()` skips this check. Earlier versions run it by default.
+As of Deephaven Core 42.0, calling `proxy` with no arguments skips this check. Earlier versions run it by default.
 
 </Param>
 </ParamTable>

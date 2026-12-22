@@ -24,12 +24,12 @@ To match a null key, use a sequence that contains `None`, such as `[None]`.
 
 ## Returns
 
-The matching constituent table, or `None` if no constituent has the given key values. When [`constituent_changes_permitted`](./metadata-methods.md#constituent_changes_permitted) is `True`, the result can differ each time the method is called.
+The matching constituent table, or `None` if no constituent has the given key values. A value whose type does not match its key column can also return `None`, such as an integer for a string column. When [`constituent_changes_permitted`](./metadata-methods.md#constituent_changes_permitted) is `True`, the result can differ each time the method is called.
 
 A [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError) is raised in the following cases:
 
 - The number of values is not the same as the number of key columns.
-- A value cannot be converted to the data type of its key column.
+- A numeric key column cannot represent the value, such as a string or `1.5` for an integer column.
 - More than one constituent has the given key values. This does not happen for a partitioned table created with [`partition_by`](../group-and-aggregate/partitionBy.md), because its keys are always unique. [`unique_keys`](./metadata-methods.md#unique_keys) shows whether a partitioned table guarantees unique keys.
 
 ## Examples

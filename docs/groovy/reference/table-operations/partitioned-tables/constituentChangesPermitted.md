@@ -2,7 +2,7 @@
 title: constituentChangesPermitted
 ---
 
-`constituentChangesPermitted` returns whether the set of constituent tables in a [partitioned table](../../../how-to-guides/partitioned-tables.md) can change. Constituent tables are the tables that a partitioned table holds. The set changes when the partitioned table's underlying [`table`](./table.md) adds or removes a row, or replaces the table in a row.
+`constituentChangesPermitted` returns whether the set of constituent tables in a [partitioned table](../../../how-to-guides/partitioned-tables.md) can change. Constituent tables are the tables that a partitioned table holds. The set changes when the partitioned table's underlying [`table`](./table.md) adds or removes a row, or replaces the table in a row. When this method returns `false`, rows in the underlying table also cannot shift to new positions.
 
 This method does not describe the data inside the constituent tables. When it returns `false`, the data in the constituent tables can still change. If any constituent table is [refreshing](../../../conceptual/table-types.md#standard-streaming-tables), the underlying [`table`](./table.md) is refreshing too.
 
@@ -27,7 +27,7 @@ A `boolean`:
 
 The following example partitions a static table and a refreshing table. It prints `false` for the static table and `true` for the refreshing table.
 
-```groovy order=:log
+```groovy ticking-table order=:log
 staticSource = emptyTable(10).update("X = i % 2")
 tickingSource = timeTable("PT1s").update("X = ii % 2")
 

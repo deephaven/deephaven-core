@@ -56,7 +56,7 @@ The column definitions of the constituent tables, as a [`TableDefinitionLike`](.
 
 Whether the set of constituent tables can change, which happens when `table` adds, removes, or replaces rows in the constituent column. When `table` is static, this value is ignored and treated as `False`.
 
-The value is not checked when the partitioned table is created. If it is `False` and the set of constituent tables changes, the result of [`merge`](./partitioned-table-merge.md) fails with an error.
+The value is not checked when the partitioned table is created. If it is `False` and the set of constituent tables changes, or rows in `table` shift to new positions, the result of [`merge`](./partitioned-table-merge.md) fails with an error.
 
 </Param>
 </ParamTable>

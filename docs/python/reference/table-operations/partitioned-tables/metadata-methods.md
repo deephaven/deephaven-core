@@ -17,7 +17,7 @@ partitioned_table = source.partition_by(["IntCol"])
 
 ## `constituent_changes_permitted`
 
-Whether the set of constituent tables can change. The set changes when the [underlying table](#table) adds or removes a row, or replaces the table in a row.
+Whether the set of constituent tables can change. The set changes when the [underlying table](#table) adds or removes a row, or replaces the table in a row. When this property is `False`, rows in the underlying table also cannot shift to new positions.
 
 This property does not describe the data inside the constituent tables. When it is `False`, the data in the constituent tables can still change.
 

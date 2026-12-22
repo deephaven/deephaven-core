@@ -25,11 +25,11 @@ The key values of the constituent table to return. Give one value for each key c
 
 ## Returns
 
-The matching constituent [`Table`](/core/javadoc/io/deephaven/engine/table/Table.html), or `null` if no constituent has the given key values. If the constituent is [refreshing](../../../conceptual/table-types.md#standard-streaming-tables), the enclosing [liveness scope](../../../conceptual/liveness-scope-concept.md) manages it.
+The matching constituent [`Table`](/core/javadoc/io/deephaven/engine/table/Table.html), or `null` if no constituent has the given key values. A value whose type does not match its key column can also return `null`, such as an integer for a `String` column. If the constituent is [refreshing](../../../conceptual/table-types.md#standard-streaming-tables), the enclosing [liveness scope](../../../conceptual/liveness-scope-concept.md) manages it.
 
 The method throws an exception in the following cases:
 
-- `IllegalArgumentException` if the number of values is not the same as the number of key columns, or if a value cannot be converted to the data type of its key column.
+- `IllegalArgumentException` if the number of values is not the same as the number of key columns, or if a numeric key column cannot represent the value, such as a `String` or `1.5` for an `int` column.
 - `UnsupportedOperationException` if more than one constituent has the given key values. This does not happen for a partitioned table created with [`partitionBy`](../group-and-aggregate/partitionBy.md), because its keys are always unique. [`uniqueKeys`](./uniqueKeys.md) returns whether a partitioned table guarantees unique keys.
 
 ## Examples
