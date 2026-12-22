@@ -5,14 +5,17 @@ package io.deephaven.server.plugin.js;
 
 import dagger.Binds;
 import dagger.multibindings.IntoSet;
+import io.deephaven.base.FileUtils;
 import io.deephaven.configuration.Configuration;
 import io.deephaven.plugin.Registration;
 import io.deephaven.plugin.js.JsPlugin;
 
 import javax.inject.Inject;
+import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.file.FileSystem;
 import java.nio.file.FileSystemNotFoundException;
 import java.nio.file.FileSystems;
@@ -47,6 +50,8 @@ public final class JsPluginNpmPackageRegistration implements Registration {
     public static final String VERSION = "version";
     public static final String MAIN = "main";
 
+    private static final boolean IS_WINDOWS = File.separatorChar == '\\';
+
     // TODO(deephaven-core#4817): JS Plugins development is slow
     // We may wish to make parsing NPM package.json easier with a bespoke "deephaven" field, or try to exactly match
     // the semantics of the existing "files" field. This may not be necessary if the top-level directory of "main" works
@@ -80,19 +85,45 @@ public final class JsPluginNpmPackageRegistration implements Registration {
             if (packageRoot == null) {
                 continue;
             }
-            URI uri = URI.create(packageRoot);
-            if (uri.getScheme() == null) {
-                uri = URI.create("file:" + packageRoot);
-            }
-            final FileSystem fileSystem = getOrCreateFileSystem(uri);
             final JsPlugin plugin;
             try {
-                plugin = JsPluginFromNpmPackage.of(fileSystem.provider().getPath(uri));
+                plugin = JsPluginFromNpmPackage.of(packageRootPath(packageRoot, IS_WINDOWS));
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }
             callback.register(plugin);
         }
+    }
+
+    /**
+     * Converts a {@value io.deephaven.server.plugin.js.JsPluginModule#DEEPHAVEN_JS_PLUGINS_PREFIX} package root
+     * configuration value to a {@link Path}. The value may be a URI, such as {@code file:///path/to/js} or
+     * {@code jar:file:/path/to/js.zip!/js}, or a local path. On Windows, a path that starts with a drive letter, such
+     * as {@code C:\path\to\js} or {@code C:/path/to/js}, is always treated as a local path. A value that isn't a valid
+     * URI, such as a path containing spaces, is treated as a local path unless it appears to have a scheme.
+     *
+     * @param packageRoot the configuration value
+     * @param isWindows whether to apply Windows path rules
+     * @return the package root path
+     */
+    static Path packageRootPath(final String packageRoot, final boolean isWindows) {
+        if (FileUtils.isWindowsDrivePath(packageRoot, isWindows)) {
+            // Otherwise the drive letter would be parsed as a one-letter URI scheme
+            return Path.of(packageRoot);
+        }
+        URI uri;
+        try {
+            uri = new URI(packageRoot);
+        } catch (URISyntaxException e) {
+            if (FileUtils.startsWithScheme(packageRoot)) {
+                throw new IllegalArgumentException(e.getMessage(), e);
+            }
+            return Path.of(packageRoot);
+        }
+        if (uri.getScheme() == null) {
+            uri = URI.create("file:" + packageRoot);
+        }
+        return getOrCreateFileSystem(uri).provider().getPath(uri);
     }
 
     private static FileSystem getOrCreateFileSystem(URI uri) {
