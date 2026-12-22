@@ -17,7 +17,8 @@ import org.jetbrains.annotations.NotNull;
 import java.lang.reflect.Array;
 
 /**
- * The decoded values of some of a page's rows, cached in place of the whole page. Immutable.
+ * The decoded values of some of a page's rows, cached in place of the whole page. Immutable: concurrent readers use it
+ * without a lock, so {@code rows} and {@code values} must never be modified, and {@code rows} must never be closed.
  */
 final class SparsePage<ATTR extends Any> extends PageCache.IntrusivePage<ATTR> {
 

@@ -352,6 +352,9 @@ public abstract class ColumnChunkPageStore<ATTR extends Any>
                 page = getPage(holder.get(), pageNum);
             }
             final SparseState<ATTR> state = sparseState(pageNum);
+            // Unlocked, so it may miss a concurrent publishSparse, leaving sparse values cached alongside the whole
+            // page
+            // until they're evicted. That's harmless: both hold the same file data.
             if (state.pageRef != null || state.misses.get() != 0) {
                 // The whole page supersedes any sparse values; drop them and restart the count as readPage does, once
                 // the page is cached.
