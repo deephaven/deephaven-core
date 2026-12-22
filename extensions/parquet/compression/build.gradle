@@ -31,4 +31,11 @@ dependencies {
     implementation(libs.snappy.java) {
         because 'Provides snappy compression for parquet, with native support for all platforms deephaven works on'
     }
+
+    constraints {
+        implementation(libs.zstd.jni) {
+            // used by parquet-hadoop
+            because 'CVE-2026-150713'
+        }
+    }
 }
