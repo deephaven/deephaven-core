@@ -60,13 +60,13 @@ In this example, we create two plots, demonstrating the `requireAllFiltersToDisp
 ```groovy skip-test
 import static io.deephaven.csv.CsvTools.readCsv
 
-// use a small table, because plot2 shows all instruments together until a filter is applied,
-// and large line charts need X values in ascending order
+// use a small table, because scatter plots show every point
 source = readCsv("https://media.githubusercontent.com/media/deephaven/examples/main/CryptoCurrencyHistory/CSV/CryptoTrades_20210922.csv").head(10_000)
 oc = oneClick(source, true, "Instrument")
 oc2 = oneClick(source, false, "Instrument")
-plot = plot("Plot", oc, "Timestamp", "Price").show()
-plot2 = plot("Plot", oc2, "Timestamp", "Price").show()
+// use scatter plots, because plot2 shows all instruments together until a filter is applied
+plot = plot("Plot", oc, "Timestamp", "Price").plotStyle("scatter").show()
+plot2 = plot("Plot", oc2, "Timestamp", "Price").plotStyle("scatter").show()
 ```
 
 ![A dialog appears on the newly created `plot` stating that a filter control or table link must be created to display the plot](../../assets/reference/oneClickTrueFalse.png)
