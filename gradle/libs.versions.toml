@@ -13,7 +13,7 @@ json-smart = "2.5.2"
 httpcore5 = "5.4.3"
 httpclient = "5.6.4"
 
-classgraph = "4.8.180"
+classgraph = "4.8.201"
 commons-compress = "1.28.0"
 commons-io = "2.21.0"
 commons-lang3 = "3.20.0"

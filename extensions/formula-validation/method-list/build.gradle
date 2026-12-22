@@ -11,6 +11,12 @@ dependencies {
     implementation libs.rewrite.java
     // openrewrite brings an older Jackson; align the shaded copy with our version
     implementation platform(libs.jackson.bom)
+    constraints {
+        implementation(libs.classgraph) {
+            // used by openrewrite, and included in the shaded jar
+            because 'CVE-2026-145564'
+        }
+    }
 
     testImplementation project(":engine-test-utils")
     testImplementation project(":extensions-validation-base")
