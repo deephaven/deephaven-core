@@ -1,20 +1,23 @@
-name: "Python Server (Windows)"
+name: "Windows Acceptance"
 
-# Tests the deephaven-server Python package, the embedded server, on Windows, as a customer installs and uses it. The
-# deephaven-core test suites don't run here; the checks exercise the server through the installed wheels.
-# - build (Linux): builds the deephaven-server, deephaven-core and pydeephaven wheels the same way the Nightly Python
-#   Test Matrix CI does, and uploads them as an artifact.
-# - test (Windows, PowerShell): downloads the wheels, installs them in a fresh venv, and runs
-#   .github/py-server-windows/smoke_test.py and windows_checks.py through .github/scripts/py-server-windows.ps1, then
-#   smoke_test.py again from a venv in a folder whose path has non-ASCII characters.
+# Acceptance checks for Deephaven on Windows, run against the artifacts customers install. The deephaven-core test
+# suites don't run here. The server wheels are built once, and each suite gets its own Windows job:
+# - build-server (Linux): builds the deephaven-server, deephaven-core and pydeephaven wheels the same way the Nightly
+#   Python Test Matrix CI does, and uploads them as an artifact.
+# - python-server (Windows, PowerShell): .github/scripts/windows-acceptance-python-server.ps1 installs the wheels in a
+#   fresh venv and runs the checks in py/embedded-server/windows-acceptance (smoke_test.py, windows_checks.py) against
+#   the embedded server, then smoke_test.py again from a venv in a folder whose path has non-ASCII characters.
+# Suites for the clients (Python, Java, C#, C++) are meant to follow the same pattern: a job that needs build-server,
+# its checks in the client's own project, and a runner, .github/scripts/windows-acceptance-<suite>.ps1, built on the
+# shared helpers in .github/scripts/windows-acceptance.psm1.
 #
 # Java versions: pull requests and pushes check Java 21, the version the build uses. The nightly run checks 17, 21
 # and 25, the versions the wheel ships separate VM options for. A manual run takes one version or all three.
 #
-# To run it by hand: Actions > "Python Server (Windows)" > Run workflow, or
-#   gh workflow run py-server-windows.yml --ref <branch> -f java-version=all
+# To run it by hand: Actions > "Windows Acceptance" > Run workflow, or
+#   gh workflow run windows-acceptance.yml --ref <branch> -f java-version=all
 # GitHub offers manual runs only for workflows on the repository's default branch. Before this file is there, push the
-# branch as py-windows/<name> to run it.
+# branch as windows-acceptance/<name> to run it.
 
 on:
   schedule:
@@ -35,7 +38,7 @@ on:
     branches: [ 'main', 'rc/v*' ]
     paths-ignore: [ 'docs/**' ]
   push:
-    branches: [ 'main', 'check/**', 'py-windows/**' ]
+    branches: [ 'main', 'check/**', 'windows-acceptance/**' ]
     paths-ignore: [ 'docs/**' ]
 
 permissions:
@@ -50,8 +53,8 @@ env:
   PYTHON_VERSION: ${{ inputs.python-version || '3.14' }}
 
 jobs:
-  build:
-    name: "Build wheels (Linux)"
+  build-server:
+    name: "Build server wheels (Linux)"
     if: ${{ github.repository_owner == 'deephaven' || github.event_name != 'schedule' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -82,16 +85,16 @@ jobs:
       - name: Upload the wheels
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: py-server-windows-wheels
+          name: windows-acceptance-server-wheels
           path: |
             py/embedded-server/build/wheel/*.whl
             py/server/build/wheel/*.whl
             py/client/build/wheel/*.whl
           retention-days: 1
 
-  test:
-    name: "Test (Windows, Java ${{ matrix.java-version }})"
-    needs: build
+  python-server:
+    name: "Python server (Windows, Java ${{ matrix.java-version }})"
+    needs: build-server
     strategy:
       fail-fast: false
       matrix:
@@ -114,9 +117,9 @@ jobs:
       - name: Download the wheels
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: py-server-windows-wheels
+          name: windows-acceptance-server-wheels
           # upload-artifact stores files relative to their deepest common folder, py/. Downloading into py/ puts each
-          # wheel back where py-server-windows.ps1 looks for it.
+          # wheel back where the suites look for it.
           path: py
 
       - name: Setup JDK
@@ -126,7 +129,7 @@ jobs:
           java-version: ${{ matrix.java-version }}
 
       - name: Setup uv
-        # py-server-windows.ps1 uses uv to get the Python version and make the venv.
+        # The suite uses uv to get the Python version and make the venv.
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           # As in the nightly matrix: a uv cache per job would crowd the Gradle caches out of the Actions cache.
@@ -134,21 +137,21 @@ jobs:
 
       - name: Run the checks
         run: |
-          .github/scripts/py-server-windows.ps1 -PythonVersion $env:PYTHON_VERSION
+          .github/scripts/windows-acceptance-python-server.ps1 -PythonVersion $env:PYTHON_VERSION
           exit $LASTEXITCODE
 
       - name: Upload the check logs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: py-server-windows-java${{ matrix.java-version }}-py${{ env.PYTHON_VERSION }}-logs
-          path: build/py-server-windows/*.log
+          name: windows-acceptance-python-server-java${{ matrix.java-version }}-py${{ env.PYTHON_VERSION }}-logs
+          path: build/windows-acceptance/python-server/*.log
 
       - name: Upload JVM error logs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: py-server-windows-java${{ matrix.java-version }}-py${{ env.PYTHON_VERSION }}-jvm-err
+          name: windows-acceptance-python-server-java${{ matrix.java-version }}-py${{ env.PYTHON_VERSION }}-jvm-err
           path: |
             **/hs_err_pid*.log
             **/*_pid*.log
