@@ -219,6 +219,32 @@ def test_udf(col: {nullable}) -> bool: # Optional enables auto DH null conversio
                                 5, res.to_string(num_rows=10, cols="Z").count("true")
                             )
 
+    def test_optional_np_numeric_prefers_python_type(self) -> None:
+        t = empty_table(2).update(
+            [
+                "L = i == 0 ? 1L : NULL_LONG",
+                "D = i == 0 ? 1.5 : NULL_DOUBLE",
+                "C = i == 0 ? 'a' : NULL_CHAR",
+            ]
+        )
+        cases = {
+            # A Python type in the Union wins over the slower NumPy type, in either order.
+            "np.int64 | int | None": ("L", ["1", "None"]),
+            "int | np.int64 | None": ("L", ["1", "None"]),
+            "np.float64 | float | None": ("D", ["1.5", "None"]),
+            # A NumPy type is used when it is the only match.
+            "np.int64 | None": ("L", [repr(np.int64(1)), "None"]),
+            "np.float64 | None": ("D", [repr(np.float64(1.5)), "None"]),
+            "np.uint16 | None": ("C", [repr(np.uint16(97)), "None"]),
+        }
+        for th, (col, expected) in cases.items():
+            with self.subTest(th):
+                exec(f"def f(x: {th}) -> str:\n    return repr(x)", globals())
+                # The first formula is vectorized, the second is not.
+                t1 = t.update([f"R = f({col})", f"R2 = `` + f({col})"])
+                self.assertEqual(expected, list(to_numpy(t1, ["R"]).ravel()))
+                self.assertEqual(expected, list(to_numpy(t1, ["R2"]).ravel()))
+
     def test_str_bool_datetime(self):
         with self.subTest("str"):
             t = empty_table(10).update(
