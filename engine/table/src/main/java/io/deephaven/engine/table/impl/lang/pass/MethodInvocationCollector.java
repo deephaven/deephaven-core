@@ -16,6 +16,8 @@ import org.jpy.PyObject;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
@@ -64,7 +66,16 @@ public final class MethodInvocationCollector {
     /** What the expression {@code root} uses. */
     public Used collect(final Expression root) {
         final Used used = new Used();
+        // the package and class segments of a class name, which a variable of the same name does not reach
+        final Set<Node> inClassName = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (final FieldAccessExpr className : root.findAll(FieldAccessExpr.class,
+                n -> n.containsData(TypeAttributor.CLASS_NAME))) {
+            className.getScope().walk(inClassName::add);
+        }
         root.walk(Node.TreeTraversal.PREORDER, n -> {
+            if (inClassName.contains(n)) {
+                return;
+            }
             if (n instanceof MethodCallExpr) {
                 call((MethodCallExpr) n, used);
             } else if (n instanceof ObjectCreationExpr) {

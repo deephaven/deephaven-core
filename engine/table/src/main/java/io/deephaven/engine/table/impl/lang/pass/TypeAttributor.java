@@ -70,6 +70,12 @@ public final class TypeAttributor {
     /** On a method call argument the parser converts before the call: a vector passed as its array, or as Object. */
     public static final DataKey<Boolean> CONVERTED = new DataKey<>() {};
 
+    /**
+     * On a field access whose whole text is a class name, such as {@code java.lang.Math}. Its scope names a package or
+     * class, even where a variable has the name of its first segment; the scope's own types and bindings are not used.
+     */
+    public static final DataKey<Boolean> CLASS_NAME = new DataKey<>() {};
+
     private final NameResolver nameResolver;
     private final ClassLookup classLookup;
     private final OverloadResolver overloadResolver;
@@ -688,6 +694,7 @@ public final class TypeAttributor {
             final Class<?> wholeName = classLookup.findClass(n.toString());
             if (wholeName != null) {
                 n.setData(TYPE, wholeName);
+                n.setData(CLASS_NAME, true);
                 return;
             }
         } catch (RuntimeException e) {

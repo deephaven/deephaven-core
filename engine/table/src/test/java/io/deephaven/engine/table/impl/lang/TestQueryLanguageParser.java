@@ -2121,6 +2121,25 @@ public class TestQueryLanguageParser {
         assertTrue("getAttribute not recorded:\n" + String.join("\n", missing), missing.isEmpty());
     }
 
+    // A qualified class name is a class even when a variable is named like its first segment (Python's import io):
+    // the variable is not used, and a Python object's attributes are not read.
+    @Test
+    public void testClassNameBeatsVariableNamedLikeItsPackage() throws Exception {
+        variables.put("java", int.class);
+        variables.put("io", PyObject.class);
+        final List<String> mismatches = new ArrayList<>();
+        for (final String expression : List.of("java.lang.Math.abs(-3)", "io.deephaven.util.QueryConstants.NULL_INT")) {
+            final QueryLanguageParser.Result result = new QueryLanguageParser(expression, packageImports, classImports,
+                    staticImports, variables, variableParameterizedTypes).getResult();
+            final Collection<Method> methods = result.formulaMethodInvocations().getUsedMethods();
+            if (!result.getVariablesUsed().isEmpty()
+                    || methods.stream().anyMatch(m -> m.getName().equals("getAttribute"))) {
+                mismatches.add(expression + ": variables " + result.getVariablesUsed() + ", methods " + methods);
+            }
+        }
+        assertEquals(List.of(), mismatches);
+    }
+
     // A call through a query-scope function records the method that dispatches it, Python or Groovy, written with
     // call or without; only a call without it is flagged as implicit. A Python method called on an object records its
     // attribute read and the dispatch, not the wrapper the javac source creates.
