@@ -104,13 +104,10 @@ class _ParsedParam:
 
                         # Optional typehint on primitive types requires checking for nulls
                         if "N" in self.encoded_types:
-                            # jpy passes a null Boolean or String as None, and any other null as a DH null constant
-                            null_value = (
-                                None
-                                if arg_type_str in {"?", "U"}
-                                else _PRIMITIVE_DTYPE_NULL_MAP[
-                                    dtypes.from_np_dtype(np.dtype(arg_type_str))
-                                ]
+                            # A Boolean or String is not a primitive, so it is not in the map, and jpy passes its null
+                            # as None
+                            null_value = _PRIMITIVE_DTYPE_NULL_MAP.get(
+                                dtypes.from_np_dtype(np.dtype(arg_type_str))
                             )
                             if effective_type in {int, float, bool}:
                                 self.arg_converter = partial(
