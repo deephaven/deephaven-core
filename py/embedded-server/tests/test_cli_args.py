@@ -50,6 +50,17 @@ class SplitArgsTest(unittest.TestCase):
             [r"C:\Users\stan\libs\x.jar", r"-Dauthentication.psk=a#b\c"],
         )
 
+    def test_unicode_whitespace_splits_unquoted_values(self):
+        # str.split() splits on any Unicode whitespace, such as a non-breaking space copied from a web page
+        self.assertEqual(
+            cli._split_args("-Xmx4g\u00a0-Dname=demo\u2003-Da=b"),
+            ["-Xmx4g", "-Dname=demo", "-Da=b"],
+        )
+        self.assertEqual(
+            cli._split_args("'-Dname=First\u00a0Last' -Xmx1g"),
+            ["-Dname=First\u00a0Last", "-Xmx1g"],
+        )
+
     def test_unbalanced_quotes_split_on_spaces(self):
         self.assertEqual(
             cli._split_args("-Dgreeting=it's -Xmx1g"), ["-Dgreeting=it's", "-Xmx1g"]

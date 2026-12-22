@@ -17,6 +17,8 @@ def _split_args(value: str | None) -> list[str] | None:
     if not value:
         return None
     lexer = shlex.shlex(value, posix=True)
+    # Split on any Unicode whitespace, as str.split() does, not only shlex's default space, tab, CR and LF
+    lexer.whitespace = "".join({char for char in value if char.isspace()})
     lexer.whitespace_split = True
     lexer.escape = ""
     lexer.commenters = ""
