@@ -85,7 +85,7 @@ class _ParsedParam:
                 if arg_type_str.startswith(
                     "["
                 ):  # array type (corresponding to numpy ndarray, Sequence, etc.)
-                    dtype = dtypes.from_np_dtype(np.dtype(arg_type_str[1]))
+                    dtype = dtypes.from_np_dtype(dtypes._code_np_dtype(arg_type_str[1]))
                     self.arg_converter = partial(
                         _j_array_to_numpy_array,
                         dtype,
@@ -105,7 +105,9 @@ class _ParsedParam:
                         # Optional typehint on primitive types requires checking for DH nulls
                         if "N" in self.encoded_types:
                             if null_value := _PRIMITIVE_DTYPE_NULL_MAP.get(
-                                dtypes.from_np_dtype(np.dtype(arg_type_str))
+                                dtypes.from_np_dtype(
+                                    dtypes._code_np_dtype(arg_type_str)
+                                )
                             ):
                                 if effective_type in {int, float, bool}:
                                     self.arg_converter = partial(
@@ -187,7 +189,7 @@ class _ParsedReturnAnnotation:
         elif t in _NUMPY_INT_TYPE_CODES:
             if self.none_allowed:
                 null_value = _PRIMITIVE_DTYPE_NULL_MAP.get(
-                    dtypes.from_np_dtype(np.dtype(t))
+                    dtypes.from_np_dtype(dtypes._code_np_dtype(t))
                 )
                 self.ret_converter = partial(
                     lambda nv, x: nv if x is None else int(x), null_value
@@ -197,7 +199,7 @@ class _ParsedReturnAnnotation:
         elif t in _NUMPY_FLOATING_TYPE_CODES:
             if self.none_allowed:
                 null_value = _PRIMITIVE_DTYPE_NULL_MAP.get(
-                    dtypes.from_np_dtype(np.dtype(t))
+                    dtypes.from_np_dtype(dtypes._code_np_dtype(t))
                 )
                 self.ret_converter = partial(
                     lambda nv, x: nv if x is None else float(x), null_value
@@ -310,13 +312,17 @@ def _np_dtype_char(t: type | str) -> str:
     if t in (datetime, pd.Timestamp):
         return "M"
 
+    # Python ints map to Java longs on every platform, though numpy 1.x makes them 32-bit on Windows
+    if t is int:
+        return "l"
+
     try:
         np_dtype = np.dtype(t)
         if (
             np_dtype.char == "O" and t is not object
         ):  # np.dtype() returns np.dtype('O') for unrecognized types
             return "X"
-        return np_dtype.char
+        return dtypes._np_dtype_code(np_dtype)
     except (
         Exception
     ):  # numpy raise different types of exceptions for unrecognized types
@@ -505,12 +511,12 @@ if numba:
 
             p_sig.params = []
             p_sig.ret_annotation = _ParsedReturnAnnotation()
-            p_sig.ret_annotation.encoded_type = rt_char
+            p_sig.ret_annotation.encoded_type = _numba_type_code(rt_char)
 
             if isinstance(fn, numba.np.ufunc.dufunc.DUFunc):  # type: ignore[union-attr]
                 for i, p in enumerate(params):
                     pa = _ParsedParam(i + 1)
-                    pa.encoded_types.append(p)
+                    pa.encoded_types.append(_numba_type_code(p))
                     pa.effective_types.append(np.dtype(p).type)
                     p_sig.params.append(pa)
             else:  # GUFunc
@@ -524,11 +530,11 @@ if numba:
                 for i, (p, d) in enumerate(zip(params, input_decl)):
                     pa = _ParsedParam(i + 1)
                     if d:
-                        pa.encoded_types.append("[" + p)
+                        pa.encoded_types.append("[" + _numba_type_code(p))
                         pa.effective_types.append(np.dtype(p).type)
                         pa.has_array = True
                     else:
-                        pa.encoded_types.append(p)
+                        pa.encoded_types.append(_numba_type_code(p))
                         pa.effective_types.append(np.dtype(p).type)
                     p_sig.params.append(pa)
 
@@ -539,6 +545,15 @@ if numba:
             raise DHError(
                 message=f"numba decorated functions must have an explicitly defined signature: {fn}"
             )
+
+
+def _numba_type_code(numba_char: str) -> str:
+    """Converts a numpy character code from a numba signature, which depends on the platform, to a Deephaven type
+    code."""
+    try:
+        return dtypes._np_dtype_code(np.dtype(numba_char))
+    except TypeError:
+        return numba_char
 
 
 def _parse_np_ufunc_signature(fn: numpy.ufunc) -> _ParsedSignature:
@@ -620,7 +635,7 @@ def _udf_parser(fn: Callable) -> Callable | None:
     return_array = p_sig.ret_annotation.has_array
     ret_np_char = p_sig.ret_annotation.encoded_type[-1]
     ret_dtype: DType = dtypes.from_np_dtype(
-        np.dtype(ret_np_char if ret_np_char != "X" else "O")
+        dtypes._code_np_dtype(ret_np_char if ret_np_char != "X" else "O")
     )
 
     @wraps(fn)
