@@ -78,7 +78,8 @@ class JvmOptionPathTest(unittest.TestCase):
                 self.assertIn("non-ASCII", str(caught[0].message))
 
     def test_windows_short_path_off_windows(self):
-        self.assertIsNone(start_jvm._windows_short_path("/tmp"))
+        with mock.patch.object(sys, "platform", "linux"):
+            self.assertIsNone(start_jvm._windows_short_path("/tmp"))
 
 
 class StartJvmOptionPathsTest(unittest.TestCase):
