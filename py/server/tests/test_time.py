@@ -506,6 +506,11 @@ class TimeTestCase(BaseTestCase):
             "1900-02-28T23:59:59.999999Z",
             "1500-01-01T00:00:00Z",
             "2021-12-10T14:21:17.123456Z",
+            # Sub-microsecond parts round to the nearest microsecond, as fromtimestamp does, and can carry
+            "1969-07-20T20:17:40.123456900Z",
+            "1969-07-20T20:17:40.123456100Z",
+            "1969-12-31T23:59:58.999999600Z",
+            "1969-12-31T23:59:59.999999600Z",
         ):
             with self.subTest(text=text):
                 expected = to_datetime(_JDateTimeUtils.parseInstant(text))

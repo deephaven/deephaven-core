@@ -5,6 +5,7 @@
 """This module defines functions for handling Deephaven date/time data."""
 
 import datetime
+import math
 import zoneinfo
 from typing import Literal, TypeAlias
 
@@ -760,21 +761,25 @@ def to_time(dt: None | LocalTime | ZonedDateTime) -> datetime.time | None:
 _SECONDS_PER_400_YEARS = 146097 * 86400
 
 
-def _local_datetime(epoch_second: int, nano: int) -> datetime.datetime:
-    """The local date time for an epoch time, as datetime.datetime.fromtimestamp returns it, in Python's local time
-    zone. On Windows, fromtimestamp can't convert times before 1970. Those are shifted by whole 400-year cycles into the
-    range it handles, converted there, and shifted back."""
-    ts = epoch_second + (nano / _NANOS_PER_SECOND)
+def _local_datetime(ts: float) -> datetime.datetime:
+    """The local date time for an epoch timestamp, as datetime.datetime.fromtimestamp(ts) returns it, in Python's local
+    time zone. On Windows, fromtimestamp can't convert times before 1970. Those are shifted by whole 400-year cycles
+    into the range it handles, converted there, and shifted back."""
     try:
         return datetime.datetime.fromtimestamp(ts)
     except (OSError, OverflowError, ValueError):
-        cycles = -(epoch_second // _SECONDS_PER_400_YEARS)
+        # Split ts into whole seconds and microseconds the way fromtimestamp does: round half to even, then carry
+        frac, whole = math.modf(ts)
+        seconds, micros = int(whole), round(frac * 1_000_000)
+        if micros >= 1_000_000:
+            seconds, micros = seconds + 1, micros - 1_000_000
+        elif micros < 0:
+            seconds, micros = seconds - 1, micros + 1_000_000
+        cycles = -(seconds // _SECONDS_PER_400_YEARS)
         shifted = datetime.datetime.fromtimestamp(
-            epoch_second + cycles * _SECONDS_PER_400_YEARS
+            seconds + cycles * _SECONDS_PER_400_YEARS
         )
-        return shifted.replace(
-            year=shifted.year - 400 * cycles, microsecond=nano // 1000
-        )
+        return shifted.replace(year=shifted.year - 400 * cycles, microsecond=micros)
 
 
 def to_datetime(dt: None | Instant | ZonedDateTime) -> datetime.datetime | None:
@@ -796,10 +801,12 @@ def to_datetime(dt: None | Instant | ZonedDateTime) -> datetime.datetime | None:
             return None
         elif isinstance(dt, Instant.j_type):
             epoch_second, nano = _JPythonTimeComponents.getInstantComponents(dt)
-            return _local_datetime(epoch_second, nano)
+            ts = epoch_second + (nano / _NANOS_PER_SECOND)
+            return _local_datetime(ts)
         elif isinstance(dt, ZonedDateTime.j_type):
             epoch_second, nano = _JPythonTimeComponents.getInstantComponents(dt)
-            return _local_datetime(epoch_second, nano)
+            ts = epoch_second + (nano / _NANOS_PER_SECOND)
+            return _local_datetime(ts)
         else:
             raise TypeError(
                 "Unsupported conversion: " + str(type(dt)) + " -> datetime.datetime"
