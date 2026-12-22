@@ -46,9 +46,11 @@ from deephaven import read_csv
 from deephaven.plot.selectable_dataset import one_click
 from deephaven.plot.figure import Figure
 
+# use a small table, because the plot shows all instruments together until a filter is applied,
+# and large line charts need X values in ascending order
 source = read_csv(
     "https://media.githubusercontent.com/media/deephaven/examples/main/CryptoCurrencyHistory/CSV/CryptoTrades_20210922.csv"
-)
+).head(10_000)
 oc = one_click(t=source, by=["Instrument"])
 plot = Figure().plot_xy(series_name="Plot", t=oc, x="Timestamp", y="Price").show()
 ```

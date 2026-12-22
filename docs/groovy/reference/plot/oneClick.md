@@ -49,7 +49,8 @@ In this example, we create a source table, then use `oneClick` to create a [`Sel
 ```groovy skip-test
 import static io.deephaven.csv.CsvTools.readCsv
 
-source = readCsv("https://media.githubusercontent.com/media/deephaven/examples/main/CryptoCurrencyHistory/CSV/CryptoTrades_20210922.csv")
+// sort by time, because large line charts need X values in ascending order
+source = readCsv("https://media.githubusercontent.com/media/deephaven/examples/main/CryptoCurrencyHistory/CSV/CryptoTrades_20210922.csv").sort("Timestamp")
 oc = oneClick(source, "Instrument")
 plot = plot("Plot", oc, "Timestamp", "Price").show()
 ```
@@ -59,7 +60,9 @@ In this example, we create two plots, demonstrating the `requireAllFiltersToDisp
 ```groovy skip-test
 import static io.deephaven.csv.CsvTools.readCsv
 
-source = readCsv("https://media.githubusercontent.com/media/deephaven/examples/main/CryptoCurrencyHistory/CSV/CryptoTrades_20210922.csv")
+// use a small table, because plot2 shows all instruments together until a filter is applied,
+// and large line charts need X values in ascending order
+source = readCsv("https://media.githubusercontent.com/media/deephaven/examples/main/CryptoCurrencyHistory/CSV/CryptoTrades_20210922.csv").head(10_000)
 oc = oneClick(source, true, "Instrument")
 oc2 = oneClick(source, false, "Instrument")
 plot = plot("Plot", oc, "Timestamp", "Price").show()

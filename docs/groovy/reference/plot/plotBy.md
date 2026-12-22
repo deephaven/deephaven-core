@@ -57,7 +57,8 @@ The following example plots data from a Deephaven table.
 ```groovy order=null
 import static io.deephaven.csv.CsvTools.readCsv
 
-source = readCsv("https://media.githubusercontent.com/media/deephaven/examples/main/CryptoCurrencyHistory/CSV/CryptoTrades_20210922.csv")
+// sort by time, because large line charts need X values in ascending order
+source = readCsv("https://media.githubusercontent.com/media/deephaven/examples/main/CryptoCurrencyHistory/CSV/CryptoTrades_20210922.csv").sort("Timestamp")
 
 result = plotBy("Sept22", source, "Timestamp", "Price", "Instrument").show()
 ```

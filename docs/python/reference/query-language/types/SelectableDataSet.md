@@ -15,9 +15,10 @@ from deephaven import read_csv
 from deephaven.plot.selectable_dataset import one_click
 from deephaven.plot import Figure
 
+# sort by time, because large line charts need X values in ascending order
 source = read_csv(
     "https://media.githubusercontent.com/media/deephaven/examples/main/CryptoCurrencyHistory/CSV/CryptoTrades_20210922.csv"
-)
+).sort("Timestamp")
 result = one_click(t=source, by=["Instrument"], require_all_filters=True)
 f = Figure()
 plot = f.plot_xy(series_name="Plot", t=result, x="Timestamp", y="Price").show()
@@ -34,9 +35,10 @@ from deephaven import read_csv
 from deephaven.plot.selectable_dataset import one_click_partitioned_table
 from deephaven.plot import Figure
 
+# sort by time, because large line charts need X values in ascending order
 source = read_csv(
     "https://media.githubusercontent.com/media/deephaven/examples/main/CryptoCurrencyHistory/CSV/CryptoTrades_20210922.csv"
-)
+).sort("Timestamp")
 partitioned_source = source.partition_by("Exchange")
 
 result = one_click_partitioned_table(pt=partitioned_source, require_all_filters=True)
