@@ -5,6 +5,7 @@
 """This module defines functions for handling Deephaven date/time data."""
 
 import datetime
+import math
 import zoneinfo
 from typing import Literal, TypeAlias
 
@@ -756,6 +757,31 @@ def to_time(dt: None | LocalTime | ZonedDateTime) -> datetime.time | None:
         raise DHError(e) from e
 
 
+# Seconds in 400 Gregorian years. The calendar repeats exactly every 400 years.
+_SECONDS_PER_400_YEARS = 146097 * 86400
+
+
+def _local_datetime(ts: float) -> datetime.datetime:
+    """The local date time for an epoch timestamp, as datetime.datetime.fromtimestamp(ts) returns it, in Python's local
+    time zone. On Windows, fromtimestamp can't convert times before 1970. Those are shifted by whole 400-year cycles
+    into the range it handles, converted there, and shifted back."""
+    try:
+        return datetime.datetime.fromtimestamp(ts)
+    except (OSError, OverflowError, ValueError):
+        # Split ts into whole seconds and microseconds the way fromtimestamp does: round half to even, then carry
+        frac, whole = math.modf(ts)
+        seconds, micros = int(whole), round(frac * 1_000_000)
+        if micros >= 1_000_000:
+            seconds, micros = seconds + 1, micros - 1_000_000
+        elif micros < 0:
+            seconds, micros = seconds - 1, micros + 1_000_000
+        cycles = -(seconds // _SECONDS_PER_400_YEARS)
+        shifted = datetime.datetime.fromtimestamp(
+            seconds + cycles * _SECONDS_PER_400_YEARS
+        )
+        return shifted.replace(year=shifted.year - 400 * cycles, microsecond=micros)
+
+
 def to_datetime(dt: None | Instant | ZonedDateTime) -> datetime.datetime | None:
     """
     Converts a Java date time to a datetime.datetime.
@@ -776,11 +802,11 @@ def to_datetime(dt: None | Instant | ZonedDateTime) -> datetime.datetime | None:
         elif isinstance(dt, Instant.j_type):
             epoch_second, nano = _JPythonTimeComponents.getInstantComponents(dt)
             ts = epoch_second + (nano / _NANOS_PER_SECOND)
-            return datetime.datetime.fromtimestamp(ts)
+            return _local_datetime(ts)
         elif isinstance(dt, ZonedDateTime.j_type):
             epoch_second, nano = _JPythonTimeComponents.getInstantComponents(dt)
             ts = epoch_second + (nano / _NANOS_PER_SECOND)
-            return datetime.datetime.fromtimestamp(ts)
+            return _local_datetime(ts)
         else:
             raise TypeError(
                 "Unsupported conversion: " + str(type(dt)) + " -> datetime.datetime"
