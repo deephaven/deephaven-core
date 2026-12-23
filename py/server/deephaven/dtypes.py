@@ -9,7 +9,6 @@ Each data type is represented by a DType class which supports creating arrays of
 
 from __future__ import annotations
 
-import datetime
 from collections.abc import Callable, Sequence
 from typing import Any, TypeAlias, Union, cast
 
@@ -422,93 +421,3 @@ def from_np_dtype(np_dtype: np.dtype | pd.api.extensions.ExtensionDtype) -> DTyp
             return dtype
 
     return PyObject
-
-
-_NUMPY_INT_TYPE_CODES = {"b", "h", "H", "i", "l"}
-_NUMPY_FLOATING_TYPE_CODES = {"f", "d"}
-
-# Deephaven's type codes are numpy's character codes on platforms where a C long is 64 bits. On Windows, a C long is
-# 32 bits, so numpy's code for int64 is 'q' and 'l' means int32. Converting by kind and size keeps the codes the same on
-# every platform.
-_NP_KIND_SIZE_TO_CODE = {
-    ("b", 1): "?",
-    ("i", 1): "b",
-    ("i", 2): "h",
-    ("u", 2): "H",
-    ("i", 4): "i",
-    ("i", 8): "l",
-    ("f", 4): "f",
-    ("f", 8): "d",
-}
-_CODE_TO_NP_DTYPE = {
-    "?": np.dtype(np.bool_),
-    "b": np.dtype(np.int8),
-    "h": np.dtype(np.int16),
-    "H": np.dtype(np.uint16),
-    "i": np.dtype(np.int32),
-    "l": np.dtype(np.int64),
-    "f": np.dtype(np.float32),
-    "d": np.dtype(np.float64),
-}
-
-
-def _np_dtype_code(np_dtype: np.dtype) -> str:
-    """Returns the Deephaven type code for a numpy dtype, which is the same on every platform."""
-    return _NP_KIND_SIZE_TO_CODE.get((np_dtype.kind, np_dtype.itemsize), np_dtype.char)
-
-
-def _code_np_dtype(code: str) -> np.dtype:
-    """Returns the numpy dtype for a Deephaven type code, which is the same on every platform."""
-    return _CODE_TO_NP_DTYPE.get(code) or np.dtype(code)
-
-
-def _is_py_null(x: Any) -> bool:
-    """Checks if the value is a Python null value, i.e. None or NaN, or Pandas.NA."""
-    if x is None:
-        return True
-
-    try:
-        return bool(pd.isna(x))
-    except (TypeError, ValueError):
-        return False
-
-
-def _scalar(x: Any, dtype: DType) -> Any:
-    """Converts a Python value to a Java scalar value. It converts the numpy primitive types, string to
-    their Python equivalents so that JPY can handle them. For datetime values, it converts them to Java Instant.
-    Otherwise, it returns the value as is."""
-
-    # NULL_BOOL will appear in Java as a byte value which causes a cast error. We just let JPY converts it to Java null
-    # and the engine has casting logic to handle it.
-    if (
-        (dt := _PRIMITIVE_DTYPE_NULL_MAP.get(dtype))
-        and _is_py_null(x)
-        and dtype not in (bool_, char)
-    ):
-        return dt
-
-    try:
-        if hasattr(x, "dtype"):
-            if x.dtype.char == "H":  # np.uint16 maps to Java char
-                return Character(int(x))
-            elif x.dtype.char in _NUMPY_INT_TYPE_CODES:
-                return int(x)
-            elif x.dtype.char in _NUMPY_FLOATING_TYPE_CODES:
-                return float(x)
-            elif x.dtype.char == "?":
-                return bool(x)
-            elif x.dtype.char == "U":
-                return str(x)
-            elif x.dtype.char == "O":
-                return x
-            elif x.dtype.char == "M":
-                from deephaven.time import to_j_instant
-
-                return to_j_instant(x)
-        elif isinstance(x, (datetime.datetime, pd.Timestamp)):
-            from deephaven.time import to_j_instant
-
-            return to_j_instant(x)
-        return x
-    except Exception:
-        return x
