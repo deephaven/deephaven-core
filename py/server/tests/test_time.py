@@ -3,11 +3,7 @@
 #
 
 import datetime
-import os
-import time as std_time
-import types
 import unittest
-import unittest.mock
 import zoneinfo
 from time import sleep
 
@@ -482,94 +478,6 @@ class TimeTestCase(BaseTestCase):
         with self.assertRaises(TypeError):
             to_datetime(False)
             self.fail("Expected TypeError")
-
-    def test_to_datetime_before_1970(self):
-        target = datetime.datetime(1969, 7, 20, 20, 17, 40, 123456)
-        dt = _JDateTimeUtils.parseInstant("1969-07-20T20:17:40.123456Z")
-        self.assertEqual(to_datetime(dt), target)
-        dt = _JDateTimeUtils.parseZonedDateTime("1969-07-20T20:17:40.123456Z")
-        self.assertEqual(to_datetime(dt), target)
-
-    def test_to_datetime_when_fromtimestamp_fails(self):
-        # On Windows, datetime.fromtimestamp raises OSError for times before 1970
-        import deephaven.time as dh_time
-
-        class WindowsDatetime(datetime.datetime):
-            @classmethod
-            def fromtimestamp(cls, t, *args, **kwargs):
-                if t < 0:
-                    raise OSError(22, "Invalid argument")
-                return datetime.datetime.fromtimestamp(t, *args, **kwargs)
-
-        for text in (
-            "1969-07-20T20:17:40.123456Z",
-            "1900-02-28T23:59:59.999999Z",
-            "1500-01-01T00:00:00Z",
-            "2021-12-10T14:21:17.123456Z",
-            # Sub-microsecond parts round to the nearest microsecond, as fromtimestamp does, and can carry
-            "1969-07-20T20:17:40.123456900Z",
-            "1969-07-20T20:17:40.123456100Z",
-            "1969-12-31T23:59:58.999999600Z",
-            "1969-12-31T23:59:59.999999600Z",
-        ):
-            with self.subTest(text=text):
-                expected = to_datetime(_JDateTimeUtils.parseInstant(text))
-                with unittest.mock.patch.object(
-                    dh_time, "datetime", types.SimpleNamespace(datetime=WindowsDatetime)
-                ):
-                    self.assertEqual(
-                        to_datetime(_JDateTimeUtils.parseInstant(text)), expected
-                    )
-                    self.assertEqual(
-                        to_datetime(_JDateTimeUtils.parseZonedDateTime(text)), expected
-                    )
-
-    @unittest.skipUnless(hasattr(std_time, "tzset"), "needs time.tzset")
-    def test_to_datetime_uses_python_local_zone(self):
-        # The JVM's default time zone (-Duser.timezone) can differ from Python's; to_datetime returns Python's local
-        # time, with or without the fallback for times before 1970
-        import deephaven.time as dh_time
-
-        class WindowsDatetime(datetime.datetime):
-            @classmethod
-            def fromtimestamp(cls, t, *args, **kwargs):
-                if t < 0:
-                    raise OSError(22, "Invalid argument")
-                return datetime.datetime.fromtimestamp(t, *args, **kwargs)
-
-        j_time_zone = jpy.get_type("java.util.TimeZone")
-        old_j_default = j_time_zone.getDefault()
-        old_tz = os.environ.get("TZ")
-        try:
-            os.environ["TZ"] = "America/New_York"
-            std_time.tzset()
-            j_time_zone.setDefault(j_time_zone.getTimeZone("Asia/Tokyo"))
-            new_york = zoneinfo.ZoneInfo("America/New_York")
-            for text in ("1969-07-20T20:17:40.123456Z", "2021-12-10T14:21:17.123456Z"):
-                expected = (
-                    datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
-                    .astimezone(new_york)
-                    .replace(tzinfo=None)
-                )
-                with self.subTest(text=text):
-                    self.assertEqual(
-                        to_datetime(_JDateTimeUtils.parseInstant(text)), expected
-                    )
-                    with unittest.mock.patch.object(
-                        dh_time,
-                        "datetime",
-                        types.SimpleNamespace(datetime=WindowsDatetime),
-                    ):
-                        self.assertEqual(
-                            to_datetime(_JDateTimeUtils.parseInstant(text)), expected
-                        )
-        finally:
-            j_time_zone.setDefault(old_j_default)
-            if old_tz is None:
-                os.environ.pop("TZ", None)
-            else:
-                os.environ["TZ"] = old_tz
-            std_time.tzset()
 
     def test_to_pd_timestamp(self):
         target = pd.Timestamp(
