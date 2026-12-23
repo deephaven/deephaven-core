@@ -4587,7 +4587,7 @@ public abstract class RspArray<T extends RspArray> extends RefCountedCow<T> {
             if (flen > 0) {
                 // The last key itself, not one past it: a span can end at Long.MAX_VALUE, where one past overflows.
                 final long lastKey = getKeyForLastBlockInFullSpan(key, flen) + BLOCK_LAST;
-                // Counts with an int, and is written out here, for the reasons in forEachLongInSpanWithOffset.
+                // See forEachLongInSpanWithOffset for why this loop counts with an int and is written out here.
                 long blockStart = key;
                 while (blockStart <= lastKey) {
                     final int count = (int) Math.min(lastKey - blockStart, BLOCK_LAST) + 1;
