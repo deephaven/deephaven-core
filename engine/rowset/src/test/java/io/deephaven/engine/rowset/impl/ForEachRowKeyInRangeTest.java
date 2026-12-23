@@ -103,8 +103,29 @@ public class ForEachRowKeyInRangeTest {
         assertEquals(last + 1, next[0]);
     }
 
+    /** A slice that starts inside a full block span visits the rest of that span, then continues into the next span. */
+    @Test(timeout = 60_000)
+    public void testSliceContinuesPastFullBlockSpan() {
+        final long firstSpanLast = 3L * BLOCK_SIZE - 1;
+        final long secondSpanStart = 10L * BLOCK_SIZE;
+        final long secondSpanLast = secondSpanStart + 5;
+        for (final long offset : new long[] {1, BLOCK_SIZE, BLOCK_SIZE + 3, firstSpanLast}) {
+            try (final WritableRowSet rowSet =
+                    rspOf(new long[] {0, firstSpanLast}, new long[] {secondSpanStart, secondSpanLast});
+                    final RowSequence slice = rowSet.getRowSequenceByPosition(offset, Long.MAX_VALUE)) {
+                final long[] next = {offset};
+                assertTrue(slice.forEachRowKey(k -> {
+                    final boolean expected = k == next[0];
+                    next[0] = k == firstSpanLast ? secondSpanStart : k + 1;
+                    return expected;
+                }));
+                assertEquals(secondSpanLast + 1, next[0]);
+            }
+        }
+    }
+
     /** A full block span visits its keys a block at a time, starting from any offset. */
-    @Test
+    @Test(timeout = 60_000)
     public void testFullBlockSpans() {
         for (final long spanStart : new long[] {0, 5L * BLOCK_SIZE, Long.MAX_VALUE - 3L * BLOCK_SIZE + 1}) {
             final long spanLast = spanStart + (3L * BLOCK_SIZE - 1);
