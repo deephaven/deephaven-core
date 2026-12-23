@@ -37,7 +37,7 @@ public class ForEachRowKeyInRangeTest {
         final List<Long> expected = expected(first, count);
 
         final List<Long> keys = new ArrayList<>();
-        assertTrue(RowSetUtils.forEachRowKeyInRange(first, last, BLOCK, keys::add));
+        assertTrue(RowSetUtils.forEachRowKeyInBlocks(first, last, BLOCK, keys::add));
         assertEquals(expected, keys);
 
         keys.clear();
@@ -48,7 +48,14 @@ public class ForEachRowKeyInRangeTest {
         for (int accepted = 0; accepted < count; ++accepted) {
             final int stopAt = accepted + 1;
             keys.clear();
-            assertFalse(RowSetUtils.forEachRowKeyInRange(first, last, BLOCK, k -> {
+            assertFalse(RowSetUtils.forEachRowKeyInBlocks(first, last, BLOCK, k -> {
+                keys.add(k);
+                return keys.size() < stopAt;
+            }));
+            assertEquals(expected.subList(0, stopAt), keys);
+
+            keys.clear();
+            assertFalse(RowSetUtils.forEachRowKeyInRange(first, last, k -> {
                 keys.add(k);
                 return keys.size() < stopAt;
             }));

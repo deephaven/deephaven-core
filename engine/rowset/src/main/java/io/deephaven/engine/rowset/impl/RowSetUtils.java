@@ -43,17 +43,43 @@ public class RowSetUtils {
      */
     public static boolean forEachRowKeyInRange(
             final long first, final long last, @NotNull final LongAbortableConsumer consumer) {
-        return forEachRowKeyInRange(first, last, MAX_KEYS_PER_BLOCK, consumer);
+        // C2 must inline this method, forEachRowKeyAtDistance and forEachRowKeyInBlock to be able to inline the
+        // consumer.
+        // It always does if they have at most 35 bytes of bytecode (MaxInlineSize). It inlines larger methods only if
+        // they look hot at the time, so keep them within that size.
+        if (last == first) {
+            // Single keys are common in sparse row sets, and are faster without the loop.
+            return consumer.accept(first);
+        }
+        return forEachRowKeyAtDistance(first, last - first, consumer);
     }
 
+    /**
+     * Visit the keys from {@code first} to {@code first + distance}, inclusive.
+     */
+    private static boolean forEachRowKeyAtDistance(
+            final long first, final long distance, final LongAbortableConsumer consumer) {
+        if (distance < 0) {
+            return true;
+        }
+        if (distance >= MAX_KEYS_PER_BLOCK) {
+            return forEachRowKeyInBlocks(first, distance, consumer);
+        }
+        return forEachRowKeyInBlock(first, (int) distance + 1, consumer);
+    }
+
+    private static boolean forEachRowKeyInBlocks(
+            final long first, final long distance, final LongAbortableConsumer consumer) {
+        return forEachRowKeyInBlocks(first, first + distance, MAX_KEYS_PER_BLOCK, consumer);
+    }
+
+    /**
+     * Visit the keys in {@code [first, last]}, which must not be empty, in blocks of {@code maxKeysPerBlock}.
+     */
     @VisibleForTesting
-    static boolean forEachRowKeyInRange(
+    static boolean forEachRowKeyInBlocks(
             final long first, final long last, final int maxKeysPerBlock,
             @NotNull final LongAbortableConsumer consumer) {
-        if (last <= first) {
-            // Single keys are common in sparse row sets, and are faster without the loop.
-            return last < first || consumer.accept(first);
-        }
         long blockStart = first;
         // Compare distances, which cannot overflow; blockStart + maxKeysPerBlock can.
         while (last - blockStart >= maxKeysPerBlock) {
