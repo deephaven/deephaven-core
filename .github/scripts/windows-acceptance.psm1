@@ -75,7 +75,9 @@ function New-DeephavenVenv([string] $Path, [string] $PythonVersion, [string[]] $
     # Record the versions the checks run on. Single quotes only: Windows PowerShell 5.1 mangles double quotes it passes.
     $showVersions = @'
 import importlib.metadata as m
-print('Python packages:', ', '.join(n + '==' + m.version(n) for n in ('numpy', 'pandas', 'pyarrow', 'jpy')))
+names = ('numpy', 'pandas', 'pyarrow', 'jpy', 'grpcio')
+found = [d for d in m.distributions() if d.metadata['Name'].lower() in names]
+print('Python packages:', ', '.join(sorted(d.metadata['Name'] + '==' + d.version for d in found)))
 '@
     & $python -c $showVersions | Out-Host
     return $python
