@@ -43,34 +43,31 @@ public class RowSetUtils {
      */
     public static boolean forEachRowKeyInRange(
             final long first, final long last, @NotNull final LongAbortableConsumer consumer) {
-        // C2 must inline this method, forEachRowKeyAtDistance and forEachRowKeyInBlock to be able to inline the
-        // consumer.
-        // It always does if they have at most 35 bytes of bytecode (MaxInlineSize). It inlines larger methods only if
-        // they look hot at the time, so keep them within that size.
-        if (last == first) {
-            // Single keys are common in sparse row sets, and are faster without the loop.
-            return consumer.accept(first);
-        }
-        return forEachRowKeyAtDistance(first, last - first, consumer);
+        // C2 must inline this method, forEachRowKeyAfter and forEachRowKeyInBlock to be able to inline the consumer. It
+        // does so for any call that is not rare if they have at most 35 bytes of bytecode (MaxInlineSize). It inlines
+        // larger methods only if they look hot at the time, so keep them within that size.
+        //
+        // Visit the first key outside of the loop, because ranges of one key are common in sparse row sets and are
+        // faster without it. Do not give them a branch of their own: C2 does not inline the consumer in a branch that
+        // was rarely taken, and all row sequences share this method's profile.
+        return last < first || (consumer.accept(first) && forEachRowKeyAfter(first, last - first, consumer));
     }
 
     /**
-     * Visit the keys from {@code first} to {@code first + distance}, inclusive.
+     * Visit the {@code count} keys that follow {@code key}.
      */
-    private static boolean forEachRowKeyAtDistance(
-            final long first, final long distance, final LongAbortableConsumer consumer) {
-        if (distance < 0) {
-            return true;
+    private static boolean forEachRowKeyAfter(
+            final long key, final long count, final LongAbortableConsumer consumer) {
+        if (count > MAX_KEYS_PER_BLOCK) {
+            return forEachRowKeyInBlocks(key + 1, key + count, consumer);
         }
-        if (distance >= MAX_KEYS_PER_BLOCK) {
-            return forEachRowKeyInBlocks(first, distance, consumer);
-        }
-        return forEachRowKeyInBlock(first, (int) distance + 1, consumer);
+        // If count is zero then key + 1 may overflow, but it is not used.
+        return forEachRowKeyInBlock(key + 1, (int) count, consumer);
     }
 
     private static boolean forEachRowKeyInBlocks(
-            final long first, final long distance, final LongAbortableConsumer consumer) {
-        return forEachRowKeyInBlocks(first, first + distance, MAX_KEYS_PER_BLOCK, consumer);
+            final long first, final long last, final LongAbortableConsumer consumer) {
+        return forEachRowKeyInBlocks(first, last, MAX_KEYS_PER_BLOCK, consumer);
     }
 
     /**

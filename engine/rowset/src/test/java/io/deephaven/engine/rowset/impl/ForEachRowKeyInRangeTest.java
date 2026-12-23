@@ -104,7 +104,8 @@ public class ForEachRowKeyInRangeTest {
     @Test
     public void testDefaultBlockBoundary() {
         final long first = 7;
-        final long last = first + (1L << 30);
+        // The first key is visited before the blocks, so this leaves one key for a second block.
+        final long last = first + (1L << 30) + 1;
         final long[] next = {first};
         assertTrue(RowSetUtils.forEachRowKeyInRange(first, last, k -> k == next[0]++));
         assertEquals(last + 1, next[0]);
