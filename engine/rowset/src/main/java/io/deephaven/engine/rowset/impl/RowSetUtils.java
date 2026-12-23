@@ -24,17 +24,20 @@ public class RowSetUtils {
     private static final int MAX_KEYS_PER_BLOCK = 1 << 30;
 
     /**
-     * Pass each key in {@code [first, last]} to {@code consumer}, in order, until it returns false. A range with
-     * {@code last < first} is empty. {@code last} may be {@link Long#MAX_VALUE}.
+     * Pass each key in {@code [first, last]} to {@code consumer}, in order, until it returns false.
      *
      * <p>
-     * The keys are counted with an {@code int} on purpose. C2 guards a loop that counts with a {@code long} with a loop
-     * limit check that a short range fails. Once a method has been recompiled too often, C2 emits that check so that
-     * failing it neither recompiles the method nor records the failure. Each later call that fails the check then
-     * deoptimizes, for as long as the compiled code lives.
+     * The range is empty if {@code last < first}. Otherwise {@code first} must not be negative. {@code last} may be
+     * {@link Long#MAX_VALUE}.
      *
-     * @param first the first key to visit; must not be negative
-     * @param last the last key to visit, inclusive; must be at least -1
+     * <p>
+     * Use this rather than a loop that counts with a {@code long}. C2 guards such a loop with a loop limit check, which
+     * fails for a range that has one key left. C2 normally recompiles the method without the check after a failure. In
+     * a method that has already been recompiled too often, it instead leaves the check in place, and every later
+     * failure deoptimizes the call. A loop that counts with an {@code int} from zero needs no such check.
+     *
+     * @param first the first key to visit
+     * @param last the last key to visit, inclusive
      * @param consumer the consumer of the keys
      * @return false if {@code consumer} returned false, true otherwise
      */
@@ -47,10 +50,12 @@ public class RowSetUtils {
     static boolean forEachRowKeyInRange(
             final long first, final long last, final int maxKeysPerBlock,
             @NotNull final LongAbortableConsumer consumer) {
-        if (last < first) {
-            return true;
+        if (last <= first) {
+            // Single keys are common in sparse row sets, and are faster without the loop.
+            return last < first || consumer.accept(first);
         }
         long blockStart = first;
+        // Compare distances, which cannot overflow; blockStart + maxKeysPerBlock can.
         while (last - blockStart >= maxKeysPerBlock) {
             if (!forEachRowKeyInBlock(blockStart, maxKeysPerBlock, consumer)) {
                 return false;

@@ -3,17 +3,22 @@
 //
 package io.deephaven.engine.rowset.impl;
 
+import io.deephaven.engine.rowset.RowSequence;
+import io.deephaven.engine.rowset.WritableRowSet;
 import org.junit.Test;
 
 import java.util.ArrayList;
 import java.util.List;
 
+import static io.deephaven.engine.rowset.impl.RowSetTestCommon.rspOf;
+import static io.deephaven.engine.rowset.impl.rsp.RspArray.BLOCK_SIZE;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 /**
- * Tests {@link RowSetUtils#forEachRowKeyInRange}, with blocks small enough that a range spans several of them.
+ * Tests {@link RowSetUtils#forEachRowKeyInRange}, mostly with blocks small enough that a range spans several of them,
+ * and the equivalent loops over the full block spans of an RSP row set.
  */
 public class ForEachRowKeyInRangeTest {
 
@@ -86,5 +91,49 @@ public class ForEachRowKeyInRangeTest {
             return keys.size() < 10;
         }));
         assertEquals(expected(0, 10), keys);
+    }
+
+    /** Crosses a block boundary at the block size used outside of tests. */
+    @Test
+    public void testDefaultBlockBoundary() {
+        final long first = 7;
+        final long last = first + (1L << 30);
+        final long[] next = {first};
+        assertTrue(RowSetUtils.forEachRowKeyInRange(first, last, k -> k == next[0]++));
+        assertEquals(last + 1, next[0]);
+    }
+
+    /** A full block span visits its keys a block at a time, starting from any offset. */
+    @Test
+    public void testFullBlockSpans() {
+        for (final long spanStart : new long[] {0, 5L * BLOCK_SIZE, Long.MAX_VALUE - 3L * BLOCK_SIZE + 1}) {
+            final long spanLast = spanStart + (3L * BLOCK_SIZE - 1);
+            try (final WritableRowSet rowSet = rspOf(new long[] {spanStart, spanLast})) {
+                for (final long offset : new long[] {0, 1, BLOCK_SIZE - 1, BLOCK_SIZE, 2L * BLOCK_SIZE + 3,
+                        3L * BLOCK_SIZE - 1}) {
+                    try (final RowSequence slice = rowSet.getRowSequenceByPosition(offset, Long.MAX_VALUE)) {
+                        checkVisits(slice, spanStart + offset, spanLast);
+                    }
+                }
+                checkVisits(rowSet, spanStart, spanLast);
+            }
+        }
+    }
+
+    private static void checkVisits(final RowSequence rowSequence, final long first, final long last) {
+        final long size = last - first + 1;
+        final long[] visited = {0};
+        assertTrue(rowSequence.forEachRowKey(k -> k == first + visited[0]++));
+        assertEquals(size, visited[0]);
+
+        // Stop at the first key, around the first block boundary, and at the last key.
+        for (final long stopAfter : new long[] {1, BLOCK_SIZE, BLOCK_SIZE + 1, size}) {
+            if (stopAfter > size) {
+                continue;
+            }
+            visited[0] = 0;
+            assertFalse(rowSequence.forEachRowKey(k -> ++visited[0] < stopAfter));
+            assertEquals(stopAfter, visited[0]);
+        }
     }
 }
