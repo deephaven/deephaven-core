@@ -9,6 +9,7 @@ Each data type is represented by a DType class which supports creating arrays of
 
 from __future__ import annotations
 
+import datetime
 from collections.abc import Callable, Sequence
 from typing import Any, TypeAlias, Union, cast
 
@@ -421,3 +422,59 @@ def from_np_dtype(np_dtype: np.dtype | pd.api.extensions.ExtensionDtype) -> DTyp
             return dtype
 
     return PyObject
+
+
+_NUMPY_INT_TYPE_CODES = {"b", "h", "H", "i", "l"}
+_NUMPY_FLOATING_TYPE_CODES = {"f", "d"}
+
+
+def _is_py_null(x: Any) -> bool:
+    """Checks if the value is a Python null value, i.e. None or NaN, or Pandas.NA."""
+    if x is None:
+        return True
+
+    try:
+        return bool(pd.isna(x))
+    except (TypeError, ValueError):
+        return False
+
+
+def _scalar(x: Any, dtype: DType) -> Any:
+    """Converts a Python value to a Java scalar value. It converts the numpy primitive types, string to
+    their Python equivalents so that JPY can handle them. For datetime values, it converts them to Java Instant.
+    Otherwise, it returns the value as is."""
+
+    # NULL_BOOL will appear in Java as a byte value which causes a cast error. We just let JPY converts it to Java null
+    # and the engine has casting logic to handle it.
+    if (
+        (dt := _PRIMITIVE_DTYPE_NULL_MAP.get(dtype))
+        and _is_py_null(x)
+        and dtype not in (bool_, char)
+    ):
+        return dt
+
+    try:
+        if hasattr(x, "dtype"):
+            if x.dtype.char == "H":  # np.uint16 maps to Java char
+                return Character(int(x))
+            elif x.dtype.char in _NUMPY_INT_TYPE_CODES:
+                return int(x)
+            elif x.dtype.char in _NUMPY_FLOATING_TYPE_CODES:
+                return float(x)
+            elif x.dtype.char == "?":
+                return bool(x)
+            elif x.dtype.char == "U":
+                return str(x)
+            elif x.dtype.char == "O":
+                return x
+            elif x.dtype.char == "M":
+                from deephaven.time import to_j_instant
+
+                return to_j_instant(x)
+        elif isinstance(x, (datetime.datetime, pd.Timestamp)):
+            from deephaven.time import to_j_instant
+
+            return to_j_instant(x)
+        return x
+    except Exception:
+        return x

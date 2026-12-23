@@ -23,6 +23,8 @@ from deephaven import dtypes
 from deephaven._dep import soft_dependency
 from deephaven.dtypes import (
     _BUILDABLE_ARRAY_DTYPE_MAP,
+    _NUMPY_FLOATING_TYPE_CODES,
+    _NUMPY_INT_TYPE_CODES,
     _PRIMITIVE_DTYPE_NULL_MAP,
     DType,
 )
@@ -55,14 +57,12 @@ _CODE_TO_NP_DTYPE = {
 # numpy dtypes of the same kind and size are equal, so np.longlong is found under np.int64.
 _NP_DTYPE_TO_CODE = {np_dtype: code for code, np_dtype in _CODE_TO_NP_DTYPE.items()}
 
-_NUMPY_INT_TYPE_CODES = {"b", "h", "H", "i", "l"}
-_NUMPY_FLOATING_TYPE_CODES = {"f", "d"}
 _SUPPORTED_NP_TYPE_CODES = _CODE_TO_NP_DTYPE.keys() | {"U", "M", "O"}
 
 
 def _np_dtype_code(np_type: Any) -> str:
-    """Returns the type code for a numpy dtype, or for anything numpy.dtype() accepts, such as a numpy scalar type or a
-    character code from a numba signature. A type without a code of its own gets numpy's character code."""
+    """Returns the type code for a numpy dtype, or for anything numpy.dtype() accepts, such as a numpy scalar type. A
+    type without a code of its own gets numpy's character code."""
     np_dtype = np.dtype(np_type)
     return _NP_DTYPE_TO_CODE.get(np_dtype, np_dtype.char)
 
@@ -70,6 +70,12 @@ def _np_dtype_code(np_type: Any) -> str:
 def _code_np_dtype(code: str) -> np.dtype:
     """Returns the numpy dtype for a type code."""
     return _CODE_TO_NP_DTYPE.get(code) or np.dtype(code)
+
+
+def _numba_type_code(numba_chars: str) -> str:
+    """Converts the numpy character codes in a numba signature, which depend on the platform, to type codes. A
+    guvectorize function with several outputs has one character for each."""
+    return "".join(_np_dtype_code(c) for c in numba_chars)
 
 
 def _is_lossless_convertible(from_type: str, to_type: str) -> bool:
@@ -534,19 +540,16 @@ if numba:
             # handle
             # multiple signatures for vectorization https://github.com/deephaven/deephaven-core/issues/4762
             sig = sigs[0]
-            params, rt_chars = sig.split("->")
+            params, rt_char = sig.split("->")
 
             p_sig.params = []
             p_sig.ret_annotation = _ParsedReturnAnnotation()
-            # a guvectorize function has one character for each output
-            p_sig.ret_annotation.encoded_type = "".join(
-                _np_dtype_code(c) for c in rt_chars
-            )
+            p_sig.ret_annotation.encoded_type = _numba_type_code(rt_char)
 
             if isinstance(fn, numba.np.ufunc.dufunc.DUFunc):  # type: ignore[union-attr]
                 for i, p in enumerate(params):
                     pa = _ParsedParam(i + 1)
-                    pa.encoded_types.append(_np_dtype_code(p))
+                    pa.encoded_types.append(_numba_type_code(p))
                     pa.effective_types.append(np.dtype(p).type)
                     p_sig.params.append(pa)
             else:  # GUFunc
@@ -560,11 +563,11 @@ if numba:
                 for i, (p, d) in enumerate(zip(params, input_decl)):
                     pa = _ParsedParam(i + 1)
                     if d:
-                        pa.encoded_types.append("[" + _np_dtype_code(p))
+                        pa.encoded_types.append("[" + _numba_type_code(p))
                         pa.effective_types.append(np.dtype(p).type)
                         pa.has_array = True
                     else:
-                        pa.encoded_types.append(_np_dtype_code(p))
+                        pa.encoded_types.append(_numba_type_code(p))
                         pa.effective_types.append(np.dtype(p).type)
                     p_sig.params.append(pa)
 
