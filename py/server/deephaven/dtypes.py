@@ -427,40 +427,6 @@ def from_np_dtype(np_dtype: np.dtype | pd.api.extensions.ExtensionDtype) -> DTyp
 _NUMPY_INT_TYPE_CODES = {"b", "h", "H", "i", "l"}
 _NUMPY_FLOATING_TYPE_CODES = {"f", "d"}
 
-# Deephaven's type codes are numpy's character codes on platforms where a C long is 64 bits. On Windows, a C long is
-# 32 bits, so numpy's code for int64 is 'q' and 'l' means int32. Converting by kind and size keeps the codes the same on
-# every platform.
-_NP_KIND_SIZE_TO_CODE = {
-    ("b", 1): "?",
-    ("i", 1): "b",
-    ("i", 2): "h",
-    ("u", 2): "H",
-    ("i", 4): "i",
-    ("i", 8): "l",
-    ("f", 4): "f",
-    ("f", 8): "d",
-}
-_CODE_TO_NP_DTYPE = {
-    "?": np.dtype(np.bool_),
-    "b": np.dtype(np.int8),
-    "h": np.dtype(np.int16),
-    "H": np.dtype(np.uint16),
-    "i": np.dtype(np.int32),
-    "l": np.dtype(np.int64),
-    "f": np.dtype(np.float32),
-    "d": np.dtype(np.float64),
-}
-
-
-def _np_dtype_code(np_dtype: np.dtype) -> str:
-    """Returns the Deephaven type code for a numpy dtype, which is the same on every platform."""
-    return _NP_KIND_SIZE_TO_CODE.get((np_dtype.kind, np_dtype.itemsize), np_dtype.char)
-
-
-def _code_np_dtype(code: str) -> np.dtype:
-    """Returns the numpy dtype for a Deephaven type code, which is the same on every platform."""
-    return _CODE_TO_NP_DTYPE.get(code) or np.dtype(code)
-
 
 def _is_py_null(x: Any) -> bool:
     """Checks if the value is a Python null value, i.e. None or NaN, or Pandas.NA."""

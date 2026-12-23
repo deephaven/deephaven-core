@@ -7,7 +7,7 @@ import numpy as np
 import numpy.typing as npt
 
 from deephaven import dtypes, empty_table
-from deephaven._udf import _parse_signature
+from deephaven._udf import _code_np_dtype, _np_dtype_code, _parse_signature
 from deephaven.pandas import to_pandas
 from tests.testbase import BaseTestCase
 
@@ -30,14 +30,14 @@ class UdfPlatformTypeCodesTestCase(BaseTestCase):
             (np.bool_, "?"),
         ):
             with self.subTest(np_type=np_type):
-                self.assertEqual(dtypes._np_dtype_code(np.dtype(np_type)), code)
-                self.assertEqual(dtypes._code_np_dtype(code), np.dtype(np_type))
-        self.assertEqual(dtypes._code_np_dtype("l").itemsize, 8)
-        self.assertEqual(dtypes._code_np_dtype("i").itemsize, 4)
+                self.assertEqual(_np_dtype_code(np.dtype(np_type)), code)
+                self.assertEqual(_code_np_dtype(code), np.dtype(np_type))
+        self.assertEqual(_code_np_dtype("l").itemsize, 8)
+        self.assertEqual(_code_np_dtype("i").itemsize, 4)
         # Unsupported types keep numpy's own code, which differs by platform (uint32 is 'L' on Windows, 'I' on Linux)
         for np_type in (np.uint32, np.float16):
             with self.subTest(np_type=np_type):
-                code = dtypes._np_dtype_code(np.dtype(np_type))
+                code = _np_dtype_code(np.dtype(np_type))
                 self.assertEqual(code, np.dtype(np_type).char)
                 self.assertNotIn(code, {"?", "b", "h", "H", "i", "l", "f", "d"})
 
