@@ -202,8 +202,12 @@ for form, (tag, arg) in PATH_FORMS.items():
 
     def parquet_pyarrow_hive(arg=arg, tag=tag):
         d = base / f"pyarrow hive {tag}"
+        # Version 1 data pages: Deephaven can't read pyarrow 27's default, version 2 (see KNOWN_ISSUES)
         pq.write_to_dataset(
-            pa.Table.from_pandas(to_pandas(t)), d, partition_cols=["Group"]
+            pa.Table.from_pandas(to_pandas(t)),
+            d,
+            partition_cols=["Group"],
+            data_page_version="1.0",
         )
         return assert_same(t, parquet.read(arg(d)))
 
@@ -929,6 +933,8 @@ print(f"{counts['PASS']} passed, {counts['WARN']} warnings, {counts['FAIL']} fai
 
 # Known Windows issues these checks don't fail on yet. Revisit them; see the study notes for details.
 KNOWN_ISSUES = [
+    "Not Windows-specific: Deephaven can't read parquet files with version 2 data pages, which pyarrow 27 writes by "
+    "default (java.io.IOException: FAILED_TO_UNCOMPRESS(5)). The pyarrow hive checks write version 1 pages.",
     "Default data/config/cache folders are wrong (relative) when pwsh.exe comes before powershell.exe on PATH: "
     "dev.dirs 26 spawns PowerShell to find them (deephaven-core #4265, #4266).",
     "jpy: PyObject getIntValue()/getLongValue() use a 32-bit C long on Windows, so casting a Python object column "
