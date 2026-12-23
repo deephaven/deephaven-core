@@ -22,7 +22,7 @@ The calendar to add:
 
 Calendar names are not case-sensitive, and [`calendar_names`](./calendar-names.md) lists them in uppercase. A name that contains a space or a hyphen raises a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError).
 
-If a calendar with the same name is already available, a `DHError` is raised. To replace a calendar, remove the old one first with [`remove_calendar`](./remove-calendar.md).
+If a different calendar with the same name is already available, a `DHError` is raised. This includes a second copy loaded from the same file. To replace a calendar, remove the old one first with [`remove_calendar`](./remove-calendar.md).
 
 </Param>
 </ParamTable>

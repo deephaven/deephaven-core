@@ -30,7 +30,8 @@ The time duration value to convert. If `None` or a null value such as `pandas.Na
 - A `str` uses one of two formats:
   - `[-]PnDTnHnMn.nS`, the ISO 8601 duration format. Each `n` is a whole number, except that seconds can have a fraction. Any `n` can be negative, and units that are zero can be left out. For example, `PT1H` is one hour, `P2DT3H4M` is 2 days, 3 hours, and 4 minutes, and `-PT1M5.5S` is negative 1 minute and 5.5 seconds.
   - `[-]PThh:mm:ss[.nnnnnnnnn]`. For example, `PT01:02:03` is 1 hour, 2 minutes, and 3 seconds.
-- A [`datetime.timedelta`](https://docs.python.org/3/library/datetime.html#datetime.timedelta) or [`pandas.Timedelta`](https://pandas.pydata.org/docs/reference/api/pandas.Timedelta.html) converts directly.
+- A [`pandas.Timedelta`](https://pandas.pydata.org/docs/reference/api/pandas.Timedelta.html) converts exactly.
+- A [`datetime.timedelta`](https://docs.python.org/3/library/datetime.html#datetime.timedelta) longer than about 830 days can differ by some nanoseconds. For an exact result, pass a `pandas.Timedelta` or an `int`.
 - A [`numpy.timedelta64`](https://numpy.org/doc/stable/reference/arrays.scalars.html#numpy.timedelta64) in years or months converts with the average length of a year (365.2425 days) or month (one twelfth of that).
 
 </Param>

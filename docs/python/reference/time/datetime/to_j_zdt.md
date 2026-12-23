@@ -31,7 +31,7 @@ The date-time value to convert. If `None` or a null value such as `pandas.NaT` i
 - A `datetime.datetime` without a time zone is read in the local time zone of the Python process. The result uses the server's [default time zone](./dh_time_zone.md).
 - A [`numpy.datetime64`](https://numpy.org/doc/stable/reference/arrays.scalars.html#numpy.datetime64), or a `pandas.Timestamp` without a time zone, is read as UTC. The result uses the server's default time zone.
 
-A `datetime.datetime` or `pandas.Timestamp` converts through a floating-point number of seconds, so the result can differ from the input by less than a microsecond. For an exact result, pass a `numpy.datetime64`. A `pandas.Timestamp` converts to one with [`to_datetime64`](https://pandas.pydata.org/docs/reference/api/pandas.Timestamp.to_datetime64.html).
+A `datetime.datetime` or `pandas.Timestamp` converts through a floating-point number of seconds, so the result can differ slightly from the input. For an exact result, pass a `numpy.datetime64`. A `pandas.Timestamp` converts to one with [`to_datetime64`](https://pandas.pydata.org/docs/reference/api/pandas.Timestamp.to_datetime64.html).
 
 </Param>
 </ParamTable>
