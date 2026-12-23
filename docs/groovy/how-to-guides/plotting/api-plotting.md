@@ -92,8 +92,8 @@ plotBy(seriesName, source, xCol, yCol, groupByCol).show()
 ```groovy test-set=2 order=source,plotByInstrument default=plotByInstrument
 import static io.deephaven.csv.CsvTools.readCsv
 
-// source the data
-source = readCsv("https://media.githubusercontent.com/media/deephaven/examples/main/CryptoCurrencyHistory/CSV/CryptoTrades_20210922.csv")
+// source the data, sorted by time because large line charts need X values in ascending order
+source = readCsv("https://media.githubusercontent.com/media/deephaven/examples/main/CryptoCurrencyHistory/CSV/CryptoTrades_20210922.csv").sort("Timestamp")
 
 // plot the data
 plotByInstrument = plotBy("Sept22", source, "Timestamp", "Price", "Instrument").show()
@@ -740,7 +740,8 @@ The following example uses [`oneClick(t, byColumns...)`](../../reference/plot/on
 ```groovy skip-test
 import static io.deephaven.csv.CsvTools.readCsv
 
-source = readCsv("https://media.githubusercontent.com/media/deephaven/examples/main/CryptoCurrencyHistory/CSV/CryptoTrades_20210922.csv")
+// sort by time, because large line charts need X values in ascending order
+source = readCsv("https://media.githubusercontent.com/media/deephaven/examples/main/CryptoCurrencyHistory/CSV/CryptoTrades_20210922.csv").sort("Timestamp")
 oc = oneClick(source, "Instrument")
 plotOneClick = plot("Plot", oc, "Timestamp", "Price").show()
 ```
