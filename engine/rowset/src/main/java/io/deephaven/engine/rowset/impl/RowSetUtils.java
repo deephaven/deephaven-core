@@ -9,11 +9,99 @@ import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeyRanges;
 import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeys;
 import io.deephaven.engine.rowset.RowSequence;
 import io.deephaven.chunk.WritableLongChunk;
+import io.deephaven.util.annotations.VisibleForTesting;
+import io.deephaven.util.datastructures.LongAbortableConsumer;
 import io.deephaven.util.datastructures.LongRangeConsumer;
 import io.deephaven.util.mutable.MutableLong;
 import org.apache.commons.lang3.mutable.MutableBoolean;
+import org.jetbrains.annotations.NotNull;
 
 public class RowSetUtils {
+
+    /**
+     * The most keys that {@link #forEachRowKeyInRange} visits in one pass of its {@code int} loop.
+     */
+    private static final int MAX_KEYS_PER_BLOCK = 1 << 30;
+
+    /**
+     * Pass each key in {@code [first, last]} to {@code consumer}, in order, until it returns false.
+     *
+     * <p>
+     * The range is empty if {@code last < first}. Otherwise {@code first} must not be negative. {@code last} may be
+     * {@link Long#MAX_VALUE}.
+     *
+     * <p>
+     * Use this rather than a loop that counts with a {@code long}. C2 guards such a loop with a loop limit check, which
+     * fails for a range that has one key left. C2 normally recompiles the method without the check after a failure. In
+     * a method that has already been recompiled too often, it instead leaves the check in place, and every later
+     * failure deoptimizes the call. A loop that counts with an {@code int} from zero needs no such check.
+     *
+     * <p>
+     * The repeated deoptimization was observed on Linux x86-64 with both Eclipse Temurin 17.0.21.1 and 25.0.3. The C2
+     * inlining behavior noted in this class and in RspArray was observed on at least one of them. Other JVMs may
+     * differ.
+     *
+     * @param first the first key to visit
+     * @param last the last key to visit, inclusive
+     * @param consumer the consumer of the keys
+     * @return false if {@code consumer} returned false, true otherwise
+     */
+    public static boolean forEachRowKeyInRange(
+            final long first, final long last, @NotNull final LongAbortableConsumer consumer) {
+        // C2 must inline this method, forEachRowKeyAfter and forEachRowKeyInBlock to be able to inline the consumer. It
+        // does so for any call that is not rare if they have at most 35 bytes of bytecode (MaxInlineSize). It inlines
+        // larger methods only if they look hot at the time, so keep them within that size.
+        //
+        // Visit the first key outside of the loop, because ranges of one key are common in sparse row sets and are
+        // faster without it. Do not give them a branch of their own: C2 does not inline the consumer in a branch that
+        // was rarely taken, and all row sequences share this method's profile.
+        return last < first || (consumer.accept(first) && forEachRowKeyAfter(first, last - first, consumer));
+    }
+
+    /**
+     * Visit the {@code count} keys that follow {@code key}.
+     */
+    private static boolean forEachRowKeyAfter(
+            final long key, final long count, final LongAbortableConsumer consumer) {
+        if (count > MAX_KEYS_PER_BLOCK) {
+            return forEachRowKeyInBlocks(key + 1, key + count, consumer);
+        }
+        // If count is zero then key + 1 may overflow, but it is not used.
+        return forEachRowKeyInBlock(key + 1, (int) count, consumer);
+    }
+
+    private static boolean forEachRowKeyInBlocks(
+            final long first, final long last, final LongAbortableConsumer consumer) {
+        return forEachRowKeyInBlocks(first, last, MAX_KEYS_PER_BLOCK, consumer);
+    }
+
+    /**
+     * Visit the keys in {@code [first, last]}, which must not be empty, in blocks of {@code maxKeysPerBlock}.
+     */
+    @VisibleForTesting
+    static boolean forEachRowKeyInBlocks(
+            final long first, final long last, final int maxKeysPerBlock,
+            @NotNull final LongAbortableConsumer consumer) {
+        long blockStart = first;
+        // Compare distances, which cannot overflow; blockStart + maxKeysPerBlock can.
+        while (last - blockStart >= maxKeysPerBlock) {
+            if (!forEachRowKeyInBlock(blockStart, maxKeysPerBlock, consumer)) {
+                return false;
+            }
+            blockStart += maxKeysPerBlock;
+        }
+        return forEachRowKeyInBlock(blockStart, (int) (last - blockStart) + 1, consumer);
+    }
+
+    private static boolean forEachRowKeyInBlock(
+            final long first, final int count, @NotNull final LongAbortableConsumer consumer) {
+        for (int ii = 0; ii < count; ++ii) {
+            if (!consumer.accept(first + ii)) {
+                return false;
+            }
+        }
+        return true;
+    }
 
     static String toString(RowSet rowSet, int maxRanges) {
         int count = 0;
