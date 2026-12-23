@@ -272,8 +272,12 @@ public final class QueryLanguageParser {
             final MethodInvocationCollector.Used used = new MethodInvocationCollector(overloadResolver)
                     .collect((Expression) wrapperNode.getChildNodes().get(0));
             // PARITY(DH-24517): hash order, as before; the kernel formula orders its column parameters by a HashMap of
-            // the same names and its adapter passes chunks in this set's order
-            final HashSet<String> variablesUsed = new HashSet<>(used.variables);
+            // the same names and its adapter passes chunks in this set's order. Grown by add, as that map is:
+            // HashSet(Collection) sizes differently on JDK 17.
+            // Note that the current kernel impl can use this set in an unsafe way anyway, and we aren't fixing that,
+            // this only ensures parity long enough to deprecate and remove the generated source impl.
+            final HashSet<String> variablesUsed = new HashSet<>();
+            variablesUsed.addAll(used.variables);
             final FormulaMethodInvocations formulaMethodInvocations = used.invocations();
 
             final JavacShaping javacShaping = new JavacShaping(this.queryScopeVariables, this.columnVariables,

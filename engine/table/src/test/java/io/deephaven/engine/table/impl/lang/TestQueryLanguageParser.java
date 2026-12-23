@@ -2121,6 +2121,19 @@ public class TestQueryLanguageParser {
         assertTrue("getAttribute not recorded:\n" + String.join("\n", missing), missing.isEmpty());
     }
 
+    // variablesUsed iterates as a HashSet grown one add at a time, as the kernel formula's column map does; a copied
+    // HashSet sizes differently on JDK 17 at 12 names.
+    @Test
+    public void testVariablesUsedHashOrder() throws Exception {
+        final List<String> names = List.of("P", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K");
+        names.forEach(n -> variables.put(n, int.class));
+        final QueryLanguageParser.Result result = new QueryLanguageParser(String.join(" + ", names), packageImports,
+                classImports, staticImports, variables, variableParameterizedTypes).getResult();
+        final Set<String> grown = new HashSet<>();
+        names.forEach(grown::add);
+        assertEquals(new ArrayList<>(grown), new ArrayList<>(result.getVariablesUsed()));
+    }
+
     // A qualified class name is a class even when a variable is named like its first segment (Python's import io):
     // the variable is not used, and a Python object's attributes are not read.
     @Test
