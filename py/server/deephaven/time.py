@@ -36,6 +36,7 @@ _JPythonTimeComponents = jpy.get_type(
 _JLocalDate = jpy.get_type("java.time.LocalDate")
 _JLocalTime = jpy.get_type("java.time.LocalTime")
 _JInstant = jpy.get_type("java.time.Instant")
+_JZoneId = jpy.get_type("java.time.ZoneId")
 _JZonedDateTime = jpy.get_type("java.time.ZonedDateTime")
 _JDuration = jpy.get_type("java.time.Duration")
 _JPeriod = jpy.get_type("java.time.Period")
@@ -760,11 +761,32 @@ def to_time(dt: None | LocalTime | ZonedDateTime) -> datetime.time | None:
 # Seconds in 400 Gregorian years. The calendar repeats exactly every 400 years.
 _SECONDS_PER_400_YEARS = 146097 * 86400
 
+# A winter and a summer time in a recent year (2025-01-15 and 2025-07-15, 12:00 UTC), for comparing time zones
+_ZONE_CHECK_TIMESTAMPS = (1736942400, 1752580800)
+
+
+def _jvm_zone_is_python_zone() -> bool:
+    """Whether the JVM's default time zone gives the same UTC offsets as Python's local time zone, in a recent winter
+    and summer. They normally do, since both come from the operating system's setting, unless one is overridden, for
+    example with -Duser.timezone or TZ."""
+    rules = _JZoneId.systemDefault().getRules()
+    for ts in _ZONE_CHECK_TIMESTAMPS:
+        python_offset = datetime.datetime.fromtimestamp(ts).astimezone().utcoffset()
+        jvm_offset = rules.getOffset(_JInstant.ofEpochSecond(ts)).getTotalSeconds()
+        if python_offset is None or python_offset.total_seconds() != jvm_offset:
+            return False
+    return True
+
 
 def _local_datetime(ts: float) -> datetime.datetime:
     """The local date time for an epoch timestamp, as datetime.datetime.fromtimestamp(ts) returns it, in Python's local
-    time zone. On Windows, fromtimestamp can't convert times before 1970. Those are shifted by whole 400-year cycles
-    into the range it handles, converted there, and shifted back."""
+    time zone.
+
+    On Windows, fromtimestamp can't convert times before 1970, and Windows has no history of a zone's UTC offset and
+    daylight saving time rules for them. Those times use the JVM's rules for its default time zone, which has that
+    history, when that zone matches Python's local zone. Otherwise they are shifted by whole 400-year cycles into the
+    range fromtimestamp handles, converted there, and shifted back, which keeps the date right but applies the rules
+    of the shifted year."""
     try:
         return datetime.datetime.fromtimestamp(ts)
     except (OSError, OverflowError, ValueError):
@@ -775,6 +797,11 @@ def _local_datetime(ts: float) -> datetime.datetime:
             seconds, micros = seconds + 1, micros - 1_000_000
         elif micros < 0:
             seconds, micros = seconds - 1, micros + 1_000_000
+        if _jvm_zone_is_python_zone():
+            zdt = _JInstant.ofEpochSecond(seconds).atZone(_JZoneId.systemDefault())
+            year, month, day = _JPythonTimeComponents.getLocalDateComponents(zdt)
+            hour, minute, second, _ = _JPythonTimeComponents.getLocalTimeComponents(zdt)
+            return datetime.datetime(year, month, day, hour, minute, second, micros)
         cycles = -(seconds // _SECONDS_PER_400_YEARS)
         shifted = datetime.datetime.fromtimestamp(
             seconds + cycles * _SECONDS_PER_400_YEARS

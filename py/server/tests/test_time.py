@@ -571,6 +571,67 @@ class TimeTestCase(BaseTestCase):
                 os.environ["TZ"] = old_tz
             std_time.tzset()
 
+    @unittest.skipUnless(hasattr(std_time, "tzset"), "needs time.tzset")
+    def test_to_datetime_fallback_uses_historical_rules(self):
+        # When the JVM's default time zone is Python's, the fallback for times before 1970 uses the zone's rules for the
+        # original date, which the JVM has, rather than those of a later year
+        import deephaven.time as dh_time
+
+        class WindowsDatetime(datetime.datetime):
+            @classmethod
+            def fromtimestamp(cls, t, *args, **kwargs):
+                if t < 0:
+                    raise OSError(22, "Invalid argument")
+                return datetime.datetime.fromtimestamp(t, *args, **kwargs)
+
+        j_time_zone = jpy.get_type("java.util.TimeZone")
+        old_j_default = j_time_zone.getDefault()
+        old_tz = os.environ.get("TZ")
+        try:
+            os.environ["TZ"] = "America/New_York"
+            std_time.tzset()
+            j_time_zone.setDefault(j_time_zone.getTimeZone("America/New_York"))
+            new_york = zoneinfo.ZoneInfo("America/New_York")
+            # 1969-03-20 was before that year's start of daylight saving time (April 27), so 07:00 EST. Today's rules,
+            # which start it in early March, would give 08:00 EDT.
+            cases = {
+                "1969-03-20T12:00:00Z": datetime.datetime(1969, 3, 20, 7, 0),
+                "1969-07-20T20:17:40.123456Z": datetime.datetime(
+                    1969, 7, 20, 16, 17, 40, 123456
+                ),
+                # The day before the first US daylight saving time began; today's rules would apply it
+                "1918-03-30T12:00:00Z": None,
+                # "War Time", daylight saving time all year; today's rules would give standard time in February
+                "1945-02-01T12:00:00Z": None,
+            }
+            for text, expected in cases.items():
+                if expected is None:
+                    expected = (
+                        datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+                        .astimezone(new_york)
+                        .replace(tzinfo=None)
+                    )
+                with self.subTest(text=text):
+                    with unittest.mock.patch.object(
+                        dh_time,
+                        "datetime",
+                        types.SimpleNamespace(datetime=WindowsDatetime),
+                    ):
+                        self.assertEqual(
+                            to_datetime(_JDateTimeUtils.parseInstant(text)), expected
+                        )
+                        self.assertEqual(
+                            to_datetime(_JDateTimeUtils.parseZonedDateTime(text)),
+                            expected,
+                        )
+        finally:
+            j_time_zone.setDefault(old_j_default)
+            if old_tz is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = old_tz
+            std_time.tzset()
+
     def test_to_pd_timestamp(self):
         target = pd.Timestamp(
             year=2021,
