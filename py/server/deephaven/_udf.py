@@ -40,7 +40,42 @@ numba = soft_dependency("numba")
 test_vectorization = False
 vectorized_count = 0
 
-_SUPPORTED_NP_TYPE_CODES = {"b", "h", "H", "i", "l", "f", "d", "?", "U", "M", "O"}
+# The type codes describe a UDF's signature to the query engine. They must match the ones in
+# PyCallableWrapperJpyImpl.java. They are numpy's character codes on platforms where a C long is 64 bits. On Windows a
+# C long is 32 bits, so numpy's code for int64 is 'q' and 'l' means int32. Use _np_dtype_code and _code_np_dtype rather
+# than numpy.dtype.char and numpy.dtype(code), so that the codes are the same on every platform.
+_CODE_TO_NP_DTYPE = {
+    "?": np.dtype(np.bool_),
+    "b": np.dtype(np.int8),
+    "h": np.dtype(np.int16),
+    "H": np.dtype(np.uint16),
+    "i": np.dtype(np.int32),
+    "l": np.dtype(np.int64),
+    "f": np.dtype(np.float32),
+    "d": np.dtype(np.float64),
+}
+# numpy dtypes of the same kind and size are equal, so np.longlong is found under np.int64.
+_NP_DTYPE_TO_CODE = {np_dtype: code for code, np_dtype in _CODE_TO_NP_DTYPE.items()}
+
+_SUPPORTED_NP_TYPE_CODES = _CODE_TO_NP_DTYPE.keys() | {"U", "M", "O"}
+
+
+def _np_dtype_code(np_type: Any) -> str:
+    """Returns the type code for a numpy dtype, or for anything numpy.dtype() accepts, such as a numpy scalar type. A
+    type without a code of its own gets numpy's character code."""
+    np_dtype = np.dtype(np_type)
+    return _NP_DTYPE_TO_CODE.get(np_dtype, np_dtype.char)
+
+
+def _code_np_dtype(code: str) -> np.dtype:
+    """Returns the numpy dtype for a type code."""
+    return _CODE_TO_NP_DTYPE.get(code) or np.dtype(code)
+
+
+def _numba_type_code(numba_chars: str) -> str:
+    """Converts the numpy character codes in a numba signature, which depend on the platform, to type codes. A
+    guvectorize function with several outputs has one character for each."""
+    return "".join(_np_dtype_code(c) for c in numba_chars)
 
 
 def _is_lossless_convertible(from_type: str, to_type: str) -> bool:
@@ -85,7 +120,7 @@ class _ParsedParam:
                 if arg_type_str.startswith(
                     "["
                 ):  # array type (corresponding to numpy ndarray, Sequence, etc.)
-                    dtype = dtypes.from_np_dtype(np.dtype(arg_type_str[1]))
+                    dtype = dtypes.from_np_dtype(_code_np_dtype(arg_type_str[1]))
                     self.arg_converter = partial(
                         _j_array_to_numpy_array,
                         dtype,
@@ -105,7 +140,7 @@ class _ParsedParam:
                         # Optional typehint on primitive types requires checking for DH nulls
                         if "N" in self.encoded_types:
                             if null_value := _PRIMITIVE_DTYPE_NULL_MAP.get(
-                                dtypes.from_np_dtype(np.dtype(arg_type_str))
+                                dtypes.from_np_dtype(_code_np_dtype(arg_type_str))
                             ):
                                 if effective_type in {int, float, bool}:
                                     self.arg_converter = partial(
@@ -187,7 +222,7 @@ class _ParsedReturnAnnotation:
         elif t in _NUMPY_INT_TYPE_CODES:
             if self.none_allowed:
                 null_value = _PRIMITIVE_DTYPE_NULL_MAP.get(
-                    dtypes.from_np_dtype(np.dtype(t))
+                    dtypes.from_np_dtype(_code_np_dtype(t))
                 )
                 self.ret_converter = partial(
                     lambda nv, x: nv if x is None else int(x), null_value
@@ -197,7 +232,7 @@ class _ParsedReturnAnnotation:
         elif t in _NUMPY_FLOATING_TYPE_CODES:
             if self.none_allowed:
                 null_value = _PRIMITIVE_DTYPE_NULL_MAP.get(
-                    dtypes.from_np_dtype(np.dtype(t))
+                    dtypes.from_np_dtype(_code_np_dtype(t))
                 )
                 self.ret_converter = partial(
                     lambda nv, x: nv if x is None else float(x), null_value
@@ -310,13 +345,17 @@ def _np_dtype_char(t: type | str) -> str:
     if t in (datetime, pd.Timestamp):
         return "M"
 
+    # Python ints map to Java longs on every platform, though numpy 1.x makes them 32-bit on Windows
+    if t is int:
+        return "l"
+
     try:
         np_dtype = np.dtype(t)
         if (
             np_dtype.char == "O" and t is not object
         ):  # np.dtype() returns np.dtype('O') for unrecognized types
             return "X"
-        return np_dtype.char
+        return _np_dtype_code(np_dtype)
     except (
         Exception
     ):  # numpy raise different types of exceptions for unrecognized types
@@ -505,12 +544,12 @@ if numba:
 
             p_sig.params = []
             p_sig.ret_annotation = _ParsedReturnAnnotation()
-            p_sig.ret_annotation.encoded_type = rt_char
+            p_sig.ret_annotation.encoded_type = _numba_type_code(rt_char)
 
             if isinstance(fn, numba.np.ufunc.dufunc.DUFunc):  # type: ignore[union-attr]
                 for i, p in enumerate(params):
                     pa = _ParsedParam(i + 1)
-                    pa.encoded_types.append(p)
+                    pa.encoded_types.append(_numba_type_code(p))
                     pa.effective_types.append(np.dtype(p).type)
                     p_sig.params.append(pa)
             else:  # GUFunc
@@ -524,11 +563,11 @@ if numba:
                 for i, (p, d) in enumerate(zip(params, input_decl)):
                     pa = _ParsedParam(i + 1)
                     if d:
-                        pa.encoded_types.append("[" + p)
+                        pa.encoded_types.append("[" + _numba_type_code(p))
                         pa.effective_types.append(np.dtype(p).type)
                         pa.has_array = True
                     else:
-                        pa.encoded_types.append(p)
+                        pa.encoded_types.append(_numba_type_code(p))
                         pa.effective_types.append(np.dtype(p).type)
                     p_sig.params.append(pa)
 
@@ -664,7 +703,7 @@ def _udf_parser(fn: Callable) -> Callable | None:
     return_array = p_sig.ret_annotation.has_array
     ret_np_char = p_sig.ret_annotation.encoded_type[-1]
     ret_dtype: DType = dtypes.from_np_dtype(
-        np.dtype(ret_np_char if ret_np_char != "X" else "O")
+        _code_np_dtype(ret_np_char if ret_np_char != "X" else "O")
     )
 
     @wraps(fn)
