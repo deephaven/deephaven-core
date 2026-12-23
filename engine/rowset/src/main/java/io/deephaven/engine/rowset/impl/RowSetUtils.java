@@ -36,6 +36,11 @@ public class RowSetUtils {
      * a method that has already been recompiled too often, it instead leaves the check in place, and every later
      * failure deoptimizes the call. A loop that counts with an {@code int} from zero needs no such check.
      *
+     * <p>
+     * The repeated deoptimization was observed on Linux x86-64 with both Eclipse Temurin 17.0.21.1 and 25.0.3. The C2
+     * inlining behavior noted in this class and in RspArray was observed on at least one of them. Other JVMs may
+     * differ.
+     *
      * @param first the first key to visit
      * @param last the last key to visit, inclusive
      * @param consumer the consumer of the keys
