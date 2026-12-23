@@ -9,11 +9,66 @@ import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeyRanges;
 import io.deephaven.engine.rowset.chunkattributes.OrderedRowKeys;
 import io.deephaven.engine.rowset.RowSequence;
 import io.deephaven.chunk.WritableLongChunk;
+import io.deephaven.util.annotations.VisibleForTesting;
+import io.deephaven.util.datastructures.LongAbortableConsumer;
 import io.deephaven.util.datastructures.LongRangeConsumer;
 import io.deephaven.util.mutable.MutableLong;
 import org.apache.commons.lang3.mutable.MutableBoolean;
+import org.jetbrains.annotations.NotNull;
 
 public class RowSetUtils {
+
+    /**
+     * The most keys that {@link #forEachRowKeyInRange} visits in one pass of its {@code int} loop.
+     */
+    private static final int MAX_KEYS_PER_BLOCK = 1 << 30;
+
+    /**
+     * Pass each key in {@code [first, last]} to {@code consumer}, in order, until it returns false. A range with
+     * {@code last < first} is empty. {@code last} may be {@link Long#MAX_VALUE}.
+     *
+     * <p>
+     * The keys are counted with an {@code int} on purpose. C2 guards a loop that counts with a {@code long} with a loop
+     * limit check that a short range fails. Once a method has been recompiled too often, C2 emits that check so that
+     * failing it neither recompiles the method nor records the failure. Each later call that fails the check then
+     * deoptimizes, for as long as the compiled code lives.
+     *
+     * @param first the first key to visit; must not be negative
+     * @param last the last key to visit, inclusive; must be at least -1
+     * @param consumer the consumer of the keys
+     * @return false if {@code consumer} returned false, true otherwise
+     */
+    public static boolean forEachRowKeyInRange(
+            final long first, final long last, @NotNull final LongAbortableConsumer consumer) {
+        return forEachRowKeyInRange(first, last, MAX_KEYS_PER_BLOCK, consumer);
+    }
+
+    @VisibleForTesting
+    static boolean forEachRowKeyInRange(
+            final long first, final long last, final int maxKeysPerBlock,
+            @NotNull final LongAbortableConsumer consumer) {
+        if (last < first) {
+            return true;
+        }
+        long blockStart = first;
+        while (last - blockStart >= maxKeysPerBlock) {
+            if (!forEachRowKeyInBlock(blockStart, maxKeysPerBlock, consumer)) {
+                return false;
+            }
+            blockStart += maxKeysPerBlock;
+        }
+        return forEachRowKeyInBlock(blockStart, (int) (last - blockStart) + 1, consumer);
+    }
+
+    private static boolean forEachRowKeyInBlock(
+            final long first, final int count, @NotNull final LongAbortableConsumer consumer) {
+        for (int ii = 0; ii < count; ++ii) {
+            if (!consumer.accept(first + ii)) {
+                return false;
+            }
+        }
+        return true;
+    }
 
     static String toString(RowSet rowSet, int maxRanges) {
         int count = 0;

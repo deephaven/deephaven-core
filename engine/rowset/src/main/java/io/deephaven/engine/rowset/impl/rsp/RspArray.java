@@ -3,6 +3,7 @@
 //
 package io.deephaven.engine.rowset.impl.rsp;
 
+import io.deephaven.engine.rowset.impl.RowSetUtils;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.configuration.Configuration;
 import io.deephaven.engine.rowset.RowSequence;
@@ -4539,16 +4540,7 @@ public abstract class RspArray<T extends RspArray> extends RefCountedCow<T> {
                 // Bounded by the span's last key rather than by one past it: a span reaching the top of the key
                 // space would overflow there, and the loop would read that as having nothing to visit.
                 final long lastKey = getKeyForLastBlockInFullSpan(key, flen) + BLOCK_LAST;
-                for (long v = key + offset; v <= lastKey; ++v) {
-                    final boolean wantMore = lc.accept(v);
-                    if (!wantMore) {
-                        return false;
-                    }
-                    if (v == lastKey) {
-                        break;
-                    }
-                }
-                return true;
+                return RowSetUtils.forEachRowKeyInRange(key + offset, lastKey, lc);
             }
             final Container c = view.getContainer();
             final boolean wantMore = c.forEach(
@@ -4581,16 +4573,7 @@ public abstract class RspArray<T extends RspArray> extends RefCountedCow<T> {
                 // Bounded by the span's last key rather than by one past it: a span reaching the top of the key
                 // space would overflow there, and the loop would read that as having nothing to visit.
                 final long lastKey = getKeyForLastBlockInFullSpan(key, flen) + BLOCK_LAST;
-                for (long v = key; v <= lastKey; ++v) {
-                    final boolean wantMore = lc.accept(v);
-                    if (!wantMore) {
-                        return false;
-                    }
-                    if (v == lastKey) {
-                        break;
-                    }
-                }
-                return true;
+                return RowSetUtils.forEachRowKeyInRange(key, lastKey, lc);
             }
             final Container c = view.getContainer();
             final boolean wantMore = c.forEach(

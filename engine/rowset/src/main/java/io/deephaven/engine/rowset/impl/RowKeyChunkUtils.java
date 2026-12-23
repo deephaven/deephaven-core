@@ -138,8 +138,9 @@ public class RowKeyChunkUtils {
         for (int idx = srcOffset; idx + 1 < chunk.size() && destOffset < dest.size(); idx += 2) {
             final long start = chunk.get(idx);
             final long range = chunk.get(idx + 1) - start + 1; // note that due to checks above, range cannot overflow
-            for (long jdx = 0; jdx < range && destOffset < dest.size(); ++jdx) {
-                dest.set(destOffset++, start + jdx);
+            final int count = (int) Math.min(range, dest.size() - destOffset);
+            for (int ii = 0; ii < count; ++ii) {
+                dest.set(destOffset++, start + ii);
             }
         }
 
