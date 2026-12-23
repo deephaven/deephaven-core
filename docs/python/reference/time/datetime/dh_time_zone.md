@@ -2,19 +2,19 @@
 title: dh_time_zone
 ---
 
-`dh_time_zone` returns the current Deephaven system time zone.
+`dh_time_zone` returns the default time zone of the Deephaven server. To change the default, see [How to set the timezone](../../community-questions/set-timezone.md).
 
 > [!IMPORTANT]
-> In query strings, users should choose the built-in function [`timeZone`](https://deephaven.io/core/javadoc/io/deephaven/time/DateTimeUtils.html#timeZone(java.lang.String)) instead of `dh_time_zone`. For more information, see:
+> In [query strings](../../../how-to-guides/query-string-overview.md), use the built-in function [`timeZone`](/core/javadoc/io/deephaven/time/DateTimeUtils.html#timeZone()) instead of `dh_time_zone`. For more information, see:
 >
 > - [Time in Deephaven](../../../conceptual/time-in-deephaven.md)
-> - [Java/Python boundary crossings](../../../conceptual/python-java-boundary.md)
+> - [The Python-Java boundary](../../../conceptual/python-java-boundary.md)
 > - [Auto-imported functions](../../query-language/query-library/auto-imported/index.md)
 
 ## Syntax
 
 ```python syntax
-time_zone() -> TimeZone
+dh_time_zone() -> TimeZone
 ```
 
 ## Parameters
@@ -23,18 +23,27 @@ This function takes no parameters.
 
 ## Returns
 
-Returns a Java TimeZone.
+The default time zone as a [`TimeZone`](/core/pydoc/code/deephaven.dtypes.html#deephaven.dtypes.TimeZone), which is a Java `java.time.ZoneId`.
 
 ## Examples
+
+The following example prints the default time zone.
 
 ```python order=:log
 from deephaven.time import dh_time_zone
 
-tz = dh_time_zone()
-
-print(tz)
+print(dh_time_zone())
 ```
 
-## Related Documentation
+## Related documentation
 
+- [Time in Deephaven](../../../conceptual/time-in-deephaven.md)
+- [The Python-Java boundary and how it affects query efficiency](../../../conceptual/python-java-boundary.md)
+- [An overview of query strings](../../../how-to-guides/query-string-overview.md)
+- [Auto-imported functions](../../query-language/query-library/auto-imported/index.md)
+- [How to set the timezone](../../community-questions/set-timezone.md)
+- [`dh_now`](./dh_now.md)
+- [`dh_today`](./dh_today.md)
+- [`time_zone_alias_add`](./time_zone_alias_add.md)
+- [`to_j_time_zone`](./to_j_time_zone.md)
 - [Pydoc](/core/pydoc/code/deephaven.time.html#deephaven.time.dh_time_zone)

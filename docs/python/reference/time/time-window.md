@@ -2,14 +2,17 @@
 title: time_window
 ---
 
-The `time_window` method creates a new table by applying a time window to the source table and adding a new Boolean column.
+`time_window` adds a Boolean column to a table that shows whether each row's timestamp is within a given amount of time of the current time.
 
-- The Boolean column's value is `true` when the row's timestamp is less than `window` nanoseconds before the current time.
-- The value is `false` when the timestamp is `window` or more nanoseconds before the current time. A timestamp exactly `window` nanoseconds before the current time is outside the window.
-- When `window` is `0` or more, timestamps after the current time are inside the window. A negative `window` marks only the timestamps more than `-window` nanoseconds after the current time.
-- If the timestamp is null, the value is null.
+The value of the new column is:
 
-The resulting table adds a new row whenever the source table ticks, and modifies a row's value in the `result` column (from `true` to `false`) when it passes out of the window.
+- `True` when the timestamp is less than `window` nanoseconds before the current time.
+- `False` when the timestamp is `window` or more nanoseconds before the current time. A timestamp exactly `window` nanoseconds before the current time is outside the window.
+- Null when the timestamp is null.
+
+When `window` is `0` or more, timestamps after the current time are inside the window. A negative `window` marks only the timestamps more than `-window` nanoseconds after the current time.
+
+The result keeps every row of the source table. It updates when the source table updates, and also when a row's timestamp passes out of the window. The row's value in the new column changes from `True` to `False` in the next [update cycle](../../conceptual/dag.md#update-graph-cycles).
 
 ## Syntax
 
@@ -27,31 +30,30 @@ The source table.
 </Param>
 <Param name="ts_col" type="str">
 
-The timestamp column in the source table to monitor.
+The name of the timestamp column in the source table. The column must hold [`Instant`](../query-language/types/date-time.md#instant) values, or `long` values that are nanoseconds since the epoch. Convert a [`ZonedDateTime`](../query-language/types/date-time.md#zoneddatetime) column to `Instant` with the built-in function [`toInstant`](/core/javadoc/io/deephaven/time/DateTimeUtils.html#toInstant(java.time.ZonedDateTime)) first, because most `ZonedDateTime` columns cause an exception.
 
 </Param>
 <Param name="window" type="int">
 
-How much time, in nanoseconds, to include in the window.
-Rows with a timestamp greater than the current time minus `window` are marked `true` in the new output column.
+The size of the window, in nanoseconds.
+
 A `window` of `0` marks only the rows whose timestamps are after the current time. For example, apply it to an expiration time column to mark the options that have not yet expired.
-Results are refreshed on each [`UpdateGraph`](/core/javadoc/io/deephaven/engine/updategraph/UpdateGraph.html) cycle.
 
 </Param>
 <Param name="bool_col" type="str">
 
-The name of the new Boolean column.
+The name of the new Boolean column. If the source table already has a column with this name, the new column replaces it.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-A new table that contains an in-window Boolean column.
+A new table with all of the source table's rows and columns, plus the new Boolean column.
 
 ## Examples
 
-The following example creates a time table, and then applies `time_window` to show whether a given row is within the last 10 seconds.
+The following example creates a [time table](../table-operations/create/timeTable.md) that adds a row every second. It then applies `time_window` to show whether each row is less than five seconds old.
 
 ```python order=null ticking-table
 from deephaven.experimental import time_window
@@ -59,13 +61,15 @@ from deephaven import time_table
 
 source = time_table("PT00:00:01")
 
-result = time_window(source, "Timestamp", 5000000000, "WithinLastFiveSeconds")
+result = time_window(source, "Timestamp", 5_000_000_000, "WithinLastFiveSeconds")
 ```
 
-![The above `result` table, which displays only rows that ticked within the last five seconds](../../assets/reference/windowcheckpy.gif)
+![The `result` table ticking. `WithinLastFiveSeconds` is true for rows from the last five seconds and false for older rows](../../assets/reference/windowcheckpy.gif)
 
 ## Related documentation
 
-- [Create a time table](../table-operations/create/timeTable.md)
+- [Deephaven's live directed acyclic graph (DAG)](../../conceptual/dag.md)
 - [How to use filters](../../how-to-guides/use-filters.md)
-- [Javadoc](/core/javadoc/io/deephaven/engine/util/WindowCheck.html)
+- [Date-time type](../query-language/types/date-time.md)
+- [`time_table`](../table-operations/create/timeTable.md)
+- [Pydoc](/core/pydoc/code/deephaven.experimental.html#deephaven.experimental.time_window)
