@@ -35,7 +35,7 @@ google-findbugs = "3.0.2"
 google-java-allocation-instrumenter = "3.3.6"
 google-rpc-protos="2.85.0"
 graalvm = "25.6.5.1"
-groovy = "6.0.1"
+groovy = "6.0.2"
 
 # Only bump this in concert with netty (which will update boringssl). See the dependency matrix
 # for particular gRPC versions at https://github.com/grpc/grpc-java/blob/master/SECURITY.md#netty
