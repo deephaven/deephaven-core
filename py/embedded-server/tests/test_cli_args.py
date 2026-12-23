@@ -61,10 +61,21 @@ class SplitArgsTest(unittest.TestCase):
             ["-Dname=First\u00a0Last", "-Xmx1g"],
         )
 
-    def test_unbalanced_quotes_split_on_spaces(self):
+    def test_unclosed_quotes_are_errors(self):
+        for value in (
+            "-Dgreeting=it's -Xmx1g",
+            "'C:\\Program Files\\x.jar",
+            '-Dname="First Last',
+        ):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    cli._split_args(value)
+
+    def test_quote_characters_inside_the_other_quotes(self):
         self.assertEqual(
-            cli._split_args("-Dgreeting=it's -Xmx1g"), ["-Dgreeting=it's", "-Xmx1g"]
+            cli._split_args('"-Dgreeting=it\'s" -Xmx1g'), ["-Dgreeting=it's", "-Xmx1g"]
         )
+        self.assertEqual(cli._split_args("'-Dsay=\"hi\"'"), ['-Dsay="hi"'])
 
 
 class ServerCommandTest(unittest.TestCase):
@@ -89,6 +100,19 @@ class ServerCommandTest(unittest.TestCase):
             [r"C:\Program Files\libs\x.jar", r"C:\libs\y.jar"],
         )
         self.assertIsNone(kwargs["default_jvm_args"])
+
+    def test_unclosed_quote_is_a_usage_error(self):
+        for option in ("--jvm-args", "--extra-classpath", "--default-jvm-args"):
+            with self.subTest(option=option):
+                with mock.patch.object(cli, "Server") as server:
+                    result = CliRunner().invoke(
+                        cli.cli,
+                        ["server", "--no-browser", option, "'C:\\Program Files\\x.jar"],
+                    )
+                server.assert_not_called()
+                self.assertEqual(result.exit_code, 2, result.output)
+                self.assertIn(f"Invalid value for '{option}'", result.output)
+                self.assertIn("No closing quotation", result.output)
 
 
 if __name__ == "__main__":
