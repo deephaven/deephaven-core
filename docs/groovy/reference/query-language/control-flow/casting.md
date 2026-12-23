@@ -2,97 +2,141 @@
 title: Casting
 ---
 
-Casting is one of the operators used to construct [formulas](../../../how-to-guides/formulas.md).
+Casting converts a value from one data type to another. In the Deephaven Query Language (DQL), a cast in a [formula](../../../how-to-guides/formulas.md) sets the data type of the resulting column, so that later operations receive the type they need. This page lists the cast syntax and conversion rules. For common scenarios, see the [Casting how-to guide](../../../how-to-guides/casting.md).
+
+## Syntax
+
+```syntax
+(type)value
+```
+
+- `type` - the type to convert to: a primitive type, an array type such as `double[]`, or an object type such as `String`.
+- `value` - the literal, column, variable, or expression to convert.
 
 ## Usage
 
-`(type)` casting - Casts from one numeric primitive type handled by Java to another.
+### Numeric types
 
-- byte
-- short
-- int
-- long
-- float
-- double
+A cast converts a value of any of the following types to any other:
 
-> [!NOTE]
-> Deephaven [column expressions](../../../how-to-guides/use-select-view-update.md) are [Java](https://docs.oracle.com/javase/specs/jls/se7/html/jls-5.html#jls-5.5) expressions with some extra features, the rules of casting and numbers are consistent with Java.
+| Type     | Bytes | Description                                                    | Range of non-null values                                |
+| -------- | ----- | -------------------------------------------------------------- | ------------------------------------------------------- |
+| `byte`   | 1     | signed whole numbers                                           | -127 to 127                                             |
+| `short`  | 2     | signed whole numbers                                           | -32,767 to 32,767                                       |
+| `int`    | 4     | signed whole numbers                                           | -2,147,483,647 to 2,147,483,647                         |
+| `long`   | 8     | signed whole numbers                                           | -9,223,372,036,854,775,807 to 9,223,372,036,854,775,807 |
+| `float`  | 4     | signed floating-point numbers with about 7 significant digits  | about -3.4E38 to 3.4E38                                 |
+| `double` | 8     | signed floating-point numbers with about 15 significant digits | about -1.8E308 to 1.8E308                               |
+| `char`   | 2     | single characters, as UTF-16 code units                        | 0 to 65,534                                             |
 
-Each number type has an allotted number of bytes used to store information. Depending on your data needs, consider the data type used in your application.
+Each type reserves one value outside its range as its [null](../types/nulls.md) value.
 
-| Type   | Bytes | Description                   | Example                                    | Example                                   |
-| ------ | ----- | ----------------------------- | ------------------------------------------ | ----------------------------------------- |
-| byte   | 1     | signed whole numbers          | -123                                       | 123                                       |
-| short  | 2     | signed whole numbers          | -30,000                                    | 30,000                                    |
-| int    | 4     | signed whole numbers          | -2,634,123                                 | 2,634,123                                 |
-| long   | 8     | signed whole numbers          | -8,293,193,496                             | 8,293,193,496                             |
-| float  | 4     | signed floating point numbers | -8,293,193,496.2948293                     | 8,293,193,496.2948293                     |
-| double | 8     | signed floating point numbers | -64,123,542,927,328,293,193,496.2948293231 | 64,123,542,927,328,293,193,496.2948293231 |
+Formulas are [Java](https://docs.oracle.com/javase/specs/jls/se17/html/jls-5.html#jls-5.5) expressions with some extra features. Numeric casts follow the Java rules, with one difference: a cast from a null value gives the null value of the target type.
 
-## Example
+- A cast from a whole number to a narrower whole-number type keeps only the lowest bytes, so an out-of-range value wraps around. For example, `(byte)300` is `44`.
+- A cast from a floating-point number to a whole-number type drops the fraction. For example, `(int)3.9` is `3`. A [NaN](../types/NaNs.md) becomes `0`.
+- A cast from a floating-point number to `int` or `long` turns an out-of-range value into the closest limit of that type. A cast to `short`, `byte`, or `char` converts to `int` first and then wraps around.
+- A cast from a `double` outside the range of `float` gives positive or negative infinity.
+
+> [!CAUTION]
+> A cast can produce [null](../types/nulls.md) from a non-null value. This happens when the result equals the null value of the target type, as in `(byte)128`. If the data is near the limits of a type, use a type with a larger range.
+
+### Strings
+
+`(String)` sets the type of a value that is already a string, such as a string that a [Groovy closure](../../../how-to-guides/groovy-closures.md) returns. Without a cast, such a value can produce a `java.lang.Object` column. The full name, `java.lang.String`, is not necessary.
+
+`(String)` does not convert a primitive value to a string. Use `String.valueOf` instead, as in `String.valueOf(X)`. To convert a string to a number, use a [parse function](../query-library/auto-imported/parse.md), such as `parseInt`.
+
+## Examples
 
 ### Widening conversion
 
-When operations are applied on a type of number that widen the type, the casting will automatically change.
+A widening conversion changes a number to a type with a larger range, such as `int` to `long`. Operations on numbers can also widen the result without a cast.
 
-In the following example, column `A` is assigned an integer row element in the `source` table. When operations are applied to that number that require more precision than integer, type allows the new columns to be casted to doubles.
+In the following example, the cast widens the `int` variable [`i`](../variables/special-variables.md) to a `long`. `B` is a `double` column because [`sqrt`](../query-library/auto-imported/math.md) returns a `double`. `C` is a `double` column because dividing two whole numbers in a query string gives a `double`, unlike in Java. The [`meta`](../../table-operations/metadata/meta.md) table shows the column types:
 
 ```groovy order=source,result
-source = emptyTable(10).update(
-                "A = (long) i",
-                "B = A * sqrt(2)",
-                "C = A / 2"
-            )
+source = emptyTable(10).update("A = (long)i", "B = A * sqrt(2)", "C = A / 2")
 
 result = source.meta()
 ```
 
-### Manually casting
+### Narrowing conversion
 
-When writing queries, one might need to narrow the casting of the number type. The following example takes a number and reduces the bytes used to store that information. Since the bytes are truncated when narrowing the casting, spurious numbers will result if the number requires more bytes to hold the data.
+A narrowing conversion changes a number to a type with a smaller range, which can lose information. The following example casts the largest and smallest values of each numeric type to every type:
 
-The table below shows the minimum and maximum values for each data type.
-
-> [!CAUTION]
-> The boundary point of each number type might be assigned unexpected values, such as [null](../types/nulls.md) or infinity. If the data is near these boundaries, use a type that allows for more storage.
-
-```groovy order=numbersMax,numbersMin,numbersMinMeta,numbersMaxMeta
+```groovy order=numbersMax,numbersMin
 numbersMax = newTable(
-    doubleCol("MaxNumbers",(2 - 1 / (2**52)) * (2**1023) ,(2 - 1 / (2**23)) * (2**127), (2**63) - 1, (2**31)-1, (2**15) - 1, (2**7) - 1),
+    doubleCol("MaxNumbers", MAX_FINITE_DOUBLE, MAX_FINITE_FLOAT, MAX_LONG, MAX_INT, MAX_SHORT, MAX_BYTE)
 ).view(
-    "DoubleMax = (double) MaxNumbers",
-    "FloatMax = (float) MaxNumbers",
-    "LongMax = (long) MaxNumbers",
-    "IntMax = (int) MaxNumbers",
-    "ShortMax = (short) MaxNumbers",
-    "ByteMax = (byte) MaxNumbers",
-).formatColumns("DoubleMax=Decimal(`0.0E0`)", "FloatMax=Decimal(`0.0E0`)", "LongMax=Decimal(`0.0E0`)")
+    "DoubleMax = MaxNumbers",
+    "FloatMax = (float)MaxNumbers",
+    "LongMax = (long)MaxNumbers",
+    "IntMax = (int)MaxNumbers",
+    "ShortMax = (short)MaxNumbers",
+    "ByteMax = (byte)MaxNumbers",
+)
 
 numbersMin = newTable(
-    doubleCol("MinNumbers",1 / (2**1074), 1 / (2**149), -(2**63)+513, -(2**31)+2, -1*(2**15)+1, -(2**7)+1)
+    doubleCol("MinNumbers", MIN_FINITE_DOUBLE, MIN_FINITE_FLOAT, MIN_LONG, MIN_INT, MIN_SHORT, MIN_BYTE)
 ).view(
-    "DoubleMin = (double) MinNumbers",
-    "FloatMin = (float) MinNumbers",
-    "LongMin = (long) MinNumbers",
-    "IntMin = (int) MinNumbers",
-    "ShortMin = (short) MinNumbers ",
-    "ByteMin = (byte) MinNumbers ",
-).formatColumns("DoubleMin=Decimal(`0.0E0`)", "FloatMin=Decimal(`0.0E0`)", "LongMin=Decimal(`0.0E0`)")
+    "DoubleMin = MinNumbers",
+    "FloatMin = (float)MinNumbers",
+    "LongMin = (long)MinNumbers",
+    "IntMin = (int)MinNumbers",
+    "ShortMin = (short)MinNumbers",
+    "ByteMin = (byte)MinNumbers",
+)
+```
 
-numbersMinMeta = numbersMin.meta().view("Name", "DataType")
-numbersMaxMeta = numbersMax.meta().view("Name", "DataType")
+The results show the conversion rules:
+
+- In `numbersMax`, the largest `double` becomes infinity as a `float`. Values too large for `long` and `int` become the maximum of those types, while the `short` and `byte` results wrap around to unrelated numbers.
+- In `numbersMin`, values too small for `long` and `int` become the lowest value of those types, which is their null value. The `MIN_LONG` row is also null as a `long`, because a `double` cannot store `MIN_LONG` exactly and rounds it to the null value.
+- In both tables, the `int` limits are rounded in the `float` column, because a `float` has only about 7 significant digits.
+
+### Cast to a string
+
+In the following example, `getColor` is a [Groovy closure](../../../how-to-guides/groovy-closures.md) that returns a string. Without a cast, the `NoCast` column has the type `java.lang.Object`. The cast makes `Color` a `java.lang.String` column. `Position` converts a number to a string with `String.valueOf`:
+
+```groovy order=source,sourceMeta
+colors = ["Red", "Blue", "Green"]
+getColor = { int n -> colors[n] }
+
+source = emptyTable(6).update(
+    "NoCast = getColor(i % 3)",
+    "Color = (String)getColor(i % 3)",
+    "Position = String.valueOf(i)",
+)
+
+sourceMeta = source.meta()
 ```
 
 ## Related documentation
 
-- [Access metadata](../../../how-to-guides/metadata.md)
+- [Access table metadata](../../../how-to-guides/metadata.md)
+- [Built-in query language constants](../../../how-to-guides/built-in-constants.md)
+- [Built-in query language functions](../../../how-to-guides/built-in-functions.md)
+- [Built-in query language variables](../../../how-to-guides/built-in-variables.md)
+- [Casting how-to guide](../../../how-to-guides/casting.md)
 - [Create an empty table](../../../how-to-guides/new-and-empty-table.md#emptytable)
-- [How to use filters](../../../how-to-guides/filters.md)
-- [How to use select, view, and update](../../../how-to-guides/use-select-view-update.md)
-- [How to use Deephaven's built-in query language functions](../../../how-to-guides/built-in-functions.md)
-- [Query language functions](../query-library/query-language-function-reference.md)
+- [Filter table data](../../../how-to-guides/use-filters.md)
+- [Filters](../../../how-to-guides/filters.md)
 - [Formulas](../../../how-to-guides/formulas.md)
+- [Groovy closures in queries](../../../how-to-guides/groovy-closures.md)
+- [Operators](../../../how-to-guides/operators.md)
+- [Select and create columns](../../../how-to-guides/use-select-view-update.md)
+- [Auto-imported functions](../query-library/auto-imported/index.md)
+- [Math functions](../query-library/auto-imported/math.md)
+- [Parse functions](../query-library/auto-imported/parse.md)
+- [NaNs](../types/NaNs.md)
+- [Nulls](../types/nulls.md)
+- [Special variables and constants](../variables/special-variables.md)
+- [Strings](../types/strings.md)
+- [Query language functions](../query-library/query-language-function-reference.md)
+- [`doubleCol`](../../table-operations/create/doubleCol.md)
+- [`emptyTable`](../../table-operations/create/emptyTable.md)
 - [`meta`](../../table-operations/metadata/meta.md)
+- [`newTable`](../../table-operations/create/newTable.md)
 - [`update`](../../table-operations/select/update.md)
-
-<!-- TODO: [514](https://github.com/deephaven/deephaven.io/issues/514)link to "Filters" and "Select" generally in docs #514-->
+- [`view`](../../table-operations/select/view.md)
