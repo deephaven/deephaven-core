@@ -956,9 +956,10 @@ from deephaven import read_csv
 from deephaven.plot.selectable_dataset import one_click
 from deephaven.plot.figure import Figure
 
+# sort by time, because large line charts need X values in ascending order
 source = read_csv(
     "https://media.githubusercontent.com/media/deephaven/examples/main/CryptoCurrencyHistory/CSV/CryptoTrades_20210922.csv"
-)
+).sort("Timestamp")
 oc = one_click(t=source, by=["Instrument"], require_all_filters=True)
 plot = Figure().plot_xy(series_name="Plot", t=oc, x="Timestamp", y="Price").show()
 ```

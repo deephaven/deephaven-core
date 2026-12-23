@@ -17,6 +17,7 @@ import io.deephaven.extensions.s3.Credentials;
 import io.deephaven.extensions.s3.S3Instructions;
 import io.deephaven.extensions.s3.UniversalS3SeekableChannelProviderPlugin;
 import io.deephaven.extensions.s3.testlib.S3SeekableChannelTestSetup;
+import io.deephaven.parquet.table.pagestore.ColumnChunkPageStore;
 import io.deephaven.test.types.OutOfBandTest;
 import io.deephaven.util.channel.CachedChannelProvider;
 import io.deephaven.util.channel.SeekableChannelsProvider;
@@ -136,6 +137,38 @@ abstract class S3ParquetTestBase extends S3SeekableChannelTestSetup {
         ParquetTools.writeTable(table, uri.toString(), instructions);
         final Table fromS3 = ParquetTools.readTable(uri.toString(), instructions);
         assertTableEquals(table, fromS3);
+    }
+
+    /**
+     * Sparse reads, which decode just the requested rows of a page, must return the same values over S3 as the source
+     * table.
+     */
+    @Test
+    public final void readScatteredRowsSparsely() {
+        // Str has too many values for a dictionary, so it is PLAIN; Sym is dictionary-encoded.
+        final Table table = TableTools.emptyTable(200_000).update(
+                "L = ii",
+                "D = ii / 3.0",
+                "Str = `value-` + ii",
+                "Sym = `sym-` + (ii % 50)");
+        final URI uri = uri("table.parquet");
+        final ParquetInstructions instructions = ParquetInstructions.builder()
+                .setSpecialInstructions(s3Instructions(
+                        S3Instructions.builder()
+                                .readTimeout(Duration.ofSeconds(TIMEOUT_SECONDS)))
+                        .build())
+                .build();
+        ParquetTools.writeTable(table, uri.toString(), instructions);
+        final String filter = "ii % 25 < 2";
+        // Take the sparse path for every uncached page.
+        final double oldMaxDensity = ColumnChunkPageStore.setSparseReadMaxDensity(1.0);
+        final int oldMisses = ColumnChunkPageStore.setSparseMissesBeforeFullCaching(Integer.MAX_VALUE);
+        try {
+            assertTableEquals(table.where(filter), ParquetTools.readTable(uri.toString(), instructions).where(filter));
+        } finally {
+            ColumnChunkPageStore.setSparseReadMaxDensity(oldMaxDensity);
+            ColumnChunkPageStore.setSparseMissesBeforeFullCaching(oldMisses);
+        }
     }
 
     @Test

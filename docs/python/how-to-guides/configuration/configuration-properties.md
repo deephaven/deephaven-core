@@ -266,6 +266,15 @@ These properties configure the query engine: its update cycle, calendar and time
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------- |
 | `PeriodicUpdateGraph.targetCycleDurationMillis` | Target cycle duration for the [Periodic Update Graph](../../conceptual/periodic-update-graph-configuration.md) in milliseconds | `1000`  |
 
+### Parquet reads
+
+When a query reads only a few scattered rows of a Parquet page, Deephaven decodes just those rows and caches their values, rather than decoding and caching the whole page. Array, vector, and nested columns, and single-row reads, always use whole pages, and a contiguous range of rows counts as dense. These properties tune this behavior.
+
+| Property                                             | Description                                                                                                                                                                                                                                      | Default |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
+| `ColumnChunkPageStore.sparseReadMaxDensity`          | Largest fraction of the rows in a read's range on a page that the read decodes sparsely; a page is decoded whole once its cached values would cover more than this fraction of its rows. `0` disables sparse reads and restores whole-page reads | `0.125` |
+| `ColumnChunkPageStore.sparseMissesBeforeFullCaching` | Number of times a page can be read sparsely for rows it has not cached; the next such read decodes and caches the whole page. Evicting the page from memory restarts the count                                                                   | `2`     |
+
 ### Calendar and time zone
 
 These properties set the default business calendar, the calendars the server loads at startup, and the time zone aliases the server recognizes. To load your own calendars, see [Work with calendars](../business-calendar.md).

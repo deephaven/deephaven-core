@@ -178,6 +178,22 @@ public class DefaultChunkWriterFactory implements ChunkWriter.Factory {
         return registeredFactories.get(typeId);
     }
 
+    /**
+     * Whether a writer is registered for {@code deephavenType} sent as {@code typeId}. Only registered pairs count: the
+     * {@code toString} fallback for unknown types, and the list, map, union, and run-end encoded writers, which are not
+     * registered per Java type, are not considered.
+     *
+     * @param typeId the Arrow type id
+     * @param deephavenType the Java type of the chunks the writer receives
+     * @return whether a writer is registered for the pair
+     */
+    public boolean hasRegisteredWriter(
+            @NotNull final ArrowType.ArrowTypeID typeId,
+            @NotNull final Class<?> deephavenType) {
+        final Map<Class<?>, ArrowTypeChunkWriterSupplier> knownWriters = lookupWriterFactory(typeId);
+        return knownWriters != null && knownWriters.containsKey(deephavenType);
+    }
+
     @Override
     public <T extends Chunk<Values>> ChunkWriter<T> newWriter(
             @NotNull final BarrageTypeInfo<org.apache.arrow.flatbuf.Field> typeInfo) {

@@ -269,7 +269,7 @@ export default plugin;
 
 ### Use color generators and define your palette
 
-The Deephaven design system is based on the [Adobe Spectrum](https://opensource.adobe.com/spectrum-design-data/tokens/color-palette/) color system. It uses a palette that consists of:
+The Deephaven design system is based on the [Adobe Spectrum](https://spectrum.adobe.com/page/color-palette/) color system. It uses a palette that consists of:
 
 - 11 shades (50, 75, and 100-900) of a `gray` palette used for background colors
 - 14 shades (100-1400) of each of 13 hues: `red`, `orange`, `yellow`, `chartreuse`, `celery`, `green`, `seafoam`, `cyan`, `blue`, `indigo`, `purple`, `fuchsia`, and `magenta`

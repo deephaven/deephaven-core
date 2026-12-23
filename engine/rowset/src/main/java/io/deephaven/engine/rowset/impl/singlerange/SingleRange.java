@@ -109,18 +109,7 @@ public abstract class SingleRange implements OrderedLongSet {
 
     @Override
     public final boolean ixForEachLong(final LongAbortableConsumer lc) {
-        final long end = rangeEnd();
-        for (long v = rangeStart(); v <= end; ++v) {
-            if (!lc.accept(v)) {
-                return false;
-            }
-            if (v == end) {
-                // Stepping past the end would wrap when it is the last key of the key space, and the wrapped value
-                // compares as still inside the range.
-                break;
-            }
-        }
-        return true;
+        return RowSetUtils.forEachRowKeyInRange(rangeStart(), rangeEnd(), lc);
     }
 
     @Override
@@ -371,9 +360,7 @@ public abstract class SingleRange implements OrderedLongSet {
                 return -1;
             }
             final RowSetUtils.Comparator comp = (long k) -> tc.compareTargetTo(k, dir);
-            return curr = RowSetUtils.GALLOP_SEARCH
-                    ? RowSetUtils.gallopRangeSearch(curr, last, comp)
-                    : RowSetUtils.rangeSearch(curr, last, comp);
+            return curr = RowSetUtils.gallopRangeSearch(curr, last, comp);
         }
     }
 

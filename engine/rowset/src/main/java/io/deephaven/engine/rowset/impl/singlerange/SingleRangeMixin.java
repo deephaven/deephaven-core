@@ -3,6 +3,7 @@
 //
 package io.deephaven.engine.rowset.impl.singlerange;
 
+import io.deephaven.engine.rowset.impl.RowSetUtils;
 import io.deephaven.engine.rowset.RowSequenceFactory;
 import io.deephaven.util.datastructures.LongAbortableConsumer;
 import io.deephaven.util.datastructures.LongRangeAbortableConsumer;
@@ -13,18 +14,7 @@ import io.deephaven.engine.rowset.RowSequence;
  */
 public interface SingleRangeMixin extends RowSequence {
     default boolean forEachRowKey(final LongAbortableConsumer lc) {
-        final long end = rangeEnd();
-        for (long v = rangeStart(); v <= end; ++v) {
-            if (!lc.accept(v)) {
-                return false;
-            }
-            if (v == end) {
-                // Stepping past the end would wrap when it is the last key of the key space, and the wrapped value
-                // compares as still inside the range.
-                break;
-            }
-        }
-        return true;
+        return RowSetUtils.forEachRowKeyInRange(rangeStart(), rangeEnd(), lc);
     }
 
     default boolean forEachRowKeyRange(final LongRangeAbortableConsumer larc) {
