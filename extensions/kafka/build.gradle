@@ -85,6 +85,10 @@ dependencies {
         implementation(libs.httpclient) {
             because 'CVE-2026-64607'
         }
+        implementation(libs.zstd.jni) {
+            // used by kafka-clients
+            because 'CVE-2026-150713'
+        }
     }
 }
 
