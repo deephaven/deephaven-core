@@ -768,7 +768,13 @@ _ZONE_CHECK_TIMESTAMPS = (1736942400, 1752580800)
 def _jvm_zone_is_python_zone() -> bool:
     """Whether the JVM's default time zone gives the same UTC offsets as Python's local time zone, in a recent winter
     and summer. They normally do, since both come from the operating system's setting, unless one is overridden, for
-    example with -Duser.timezone or TZ."""
+    example with -Duser.timezone or TZ.
+
+    Matching offsets don't prove the zones are the same: two zones can agree today and differ in the past. That only
+    matters where Python's local zone has a history of its own, and _local_datetime only calls this when fromtimestamp
+    fails, which is on Windows. There, Python's local zone is either the Windows time zone setting, which the JVM's
+    default zone is derived from and which has no history before 1970, or a POSIX-style TZ such as EST5EDT, never an
+    IANA zone such as America/Detroit."""
     rules = _JZoneId.systemDefault().getRules()
     for ts in _ZONE_CHECK_TIMESTAMPS:
         python_offset = datetime.datetime.fromtimestamp(ts).astimezone().utcoffset()
