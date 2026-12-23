@@ -16,8 +16,8 @@ name: "Windows Acceptance"
 #
 # To run it by hand: Actions > "Windows Acceptance" > Run workflow, or
 #   gh workflow run windows-acceptance.yml --ref <branch> -f java-version=all
-# GitHub offers manual runs only for workflows on the repository's default branch. Before this file is there, push the
-# branch as windows-acceptance/<name> to run it.
+# GitHub offers manual runs only for workflows on the repository's default branch. Before this file is there, push a
+# branch named windows-acceptance-<name> to run it.
 
 on:
   schedule:
@@ -38,7 +38,7 @@ on:
     branches: [ 'main', 'rc/v*' ]
     paths-ignore: [ 'docs/**' ]
   push:
-    branches: [ 'main', 'check/**', 'windows-acceptance/**' ]
+    branches: [ 'main', 'check/**', 'windows-acceptance-*' ]
     paths-ignore: [ 'docs/**' ]
 
 permissions:
