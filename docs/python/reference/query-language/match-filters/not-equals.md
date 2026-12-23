@@ -13,7 +13,7 @@ columnName != value
 - `columnName` - the column to filter on.
 - `value` - the value to compare with the column. This can be a literal, a [query-scope](../../../how-to-guides/query-scope.md) variable, another column, or an expression. [String](../types/strings.md) literals are enclosed in backticks, and string comparisons are case-sensitive.
 
-A null column value does not equal any non-null value, so `!=` keeps those rows. To remove them, add the filter `columnName != null`. Every row passes `columnName != NaN`, because a [NaN](../types/NaNs.md) does not equal anything, including another NaN.
+A null column value does not equal any non-null value, so `!=` keeps those rows. To remove them, add the filter `columnName != null`. In a `float` or `double` column, every row passes `columnName != NaN`, because a [NaN](../types/NaNs.md) does not equal anything, including another NaN.
 
 ## Examples
 

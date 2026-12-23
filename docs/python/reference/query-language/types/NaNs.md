@@ -42,7 +42,7 @@ result = source.update(
 
 ## Detect NaNs
 
-A NaN does not equal any value, including another NaN, so `X == NAN_DOUBLE` is never `true`. To detect NaN values, use the [`isNaN`](/core/javadoc/io/deephaven/function/Numeric.html#isNaN(double)) function. It returns `false` for null values:
+A NaN does not equal any value, including another NaN, so `X == NAN_DOUBLE` is never `true` when `X` is a `float` or `double` column. To detect NaN values, use the [`isNaN`](/core/javadoc/io/deephaven/function/Numeric.html#isNaN(double)) function. It returns `false` for null values:
 
 ```python test-set=1 order=detected
 detected = result.update(

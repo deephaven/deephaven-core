@@ -14,7 +14,7 @@ columnName == value
 - `columnName` - the column to filter on.
 - `value` - the value to compare with the column. This can be a literal, a [query-scope](../../../how-to-guides/query-scope.md) variable, another column, or an expression. [String](../types/strings.md) literals are enclosed in backticks, and string comparisons are case-sensitive.
 
-To match [null](../types/nulls.md) values, use `columnName = null`. An equals filter never matches [NaN](../types/NaNs.md) values, because a NaN does not equal anything, including another NaN. To match NaN values, use [`in`](./in.md) or the [`isNaN`](/core/javadoc/io/deephaven/function/Numeric.html#isNaN(double)) function.
+To match [null](../types/nulls.md) values, use `columnName = null`. In a `float` or `double` column, an equals filter never matches [NaN](../types/NaNs.md) values, because a NaN does not equal anything, including another NaN. To match NaN values, use [`in`](./in.md) or the [`isNaN`](/core/javadoc/io/deephaven/function/Numeric.html#isNaN(double)) function.
 
 ## Examples
 
