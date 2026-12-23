@@ -807,7 +807,11 @@ def _local_datetime(ts: float) -> datetime.datetime:
             zdt = _JInstant.ofEpochSecond(seconds).atZone(_JZoneId.systemDefault())
             year, month, day = _JPythonTimeComponents.getLocalDateComponents(zdt)
             hour, minute, second, _ = _JPythonTimeComponents.getLocalTimeComponents(zdt)
-            return datetime.datetime(year, month, day, hour, minute, second, micros)
+            # fold=1 marks the second occurrence of a local time repeated when the clocks go back, as fromtimestamp sets
+            fold = int(zdt.withEarlierOffsetAtOverlap().toEpochSecond() != seconds)
+            return datetime.datetime(
+                year, month, day, hour, minute, second, micros, fold=fold
+            )
         cycles = -(seconds // _SECONDS_PER_400_YEARS)
         shifted = datetime.datetime.fromtimestamp(
             seconds + cycles * _SECONDS_PER_400_YEARS

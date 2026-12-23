@@ -603,6 +603,9 @@ class TimeTestCase(BaseTestCase):
                 "1918-03-30T12:00:00Z": None,
                 # "War Time", daylight saving time all year; today's rules would give standard time in February
                 "1945-02-01T12:00:00Z": None,
+                # Daylight saving time ended at 06:00 UTC, so 01:30 happened twice; the second has fold=1
+                "1969-10-26T05:30:00Z": datetime.datetime(1969, 10, 26, 1, 30),
+                "1969-10-26T06:30:00Z": datetime.datetime(1969, 10, 26, 1, 30, fold=1),
             }
             for text, expected in cases.items():
                 if expected is None:
@@ -617,13 +620,14 @@ class TimeTestCase(BaseTestCase):
                         "datetime",
                         types.SimpleNamespace(datetime=WindowsDatetime),
                     ):
-                        self.assertEqual(
-                            to_datetime(_JDateTimeUtils.parseInstant(text)), expected
-                        )
-                        self.assertEqual(
+                        # Equality of naive datetimes ignores fold, so compare it too
+                        for actual in (
+                            to_datetime(_JDateTimeUtils.parseInstant(text)),
                             to_datetime(_JDateTimeUtils.parseZonedDateTime(text)),
-                            expected,
-                        )
+                        ):
+                            self.assertEqual(
+                                (actual, actual.fold), (expected, expected.fold)
+                            )
         finally:
             j_time_zone.setDefault(old_j_default)
             if old_tz is None:
