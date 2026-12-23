@@ -14,6 +14,11 @@ name: "Windows Acceptance"
 # Java versions: pull requests and pushes check Java 21, the version the build uses. The nightly run checks 17, 21
 # and 25, the versions the wheel ships separate VM options for. A manual run takes one version or all three.
 #
+# Python dependencies: pull requests and pushes install the wheels with the versions the server Docker image pins
+# (docker/server-jetty/src/main/server-jetty/requirements.txt), which Check CI's Python tests also use, so their results
+# don't change when numpy, pandas or pyarrow publish a release. The nightly run installs the newest releases, as the
+# nightly Python test matrix does, to catch such releases early. A manual run takes either.
+#
 # To run it by hand: Actions > "Windows Acceptance" > Run workflow, or
 #   gh workflow run windows-acceptance.yml --ref <branch> -f java-version=all
 # GitHub offers manual runs only for workflows on the repository's default branch. Before this file is there, push a
@@ -34,6 +39,11 @@ on:
         description: 'Python version, as uv accepts it (for example 3.10, 3.14 or 3.14t)'
         required: false
         default: '3.14'
+      dependencies:
+        description: 'Python dependency versions: pinned (the server image''s) or newest'
+        type: choice
+        options: [ 'pinned', 'newest' ]
+        default: 'pinned'
   pull_request:
     branches: [ 'main', 'rc/v*' ]
     paths-ignore: [ 'docs/**' ]
@@ -51,6 +61,7 @@ concurrency:
 
 env:
   PYTHON_VERSION: ${{ inputs.python-version || '3.14' }}
+  PYTHON_DEPENDENCIES: ${{ github.event_name == 'schedule' && 'newest' || inputs.dependencies || 'pinned' }}
 
 jobs:
   build-server:
@@ -137,7 +148,8 @@ jobs:
 
       - name: Run the checks
         run: |
-          .github/scripts/windows-acceptance-python-server.ps1 -PythonVersion $env:PYTHON_VERSION
+          $suite = '.github/scripts/windows-acceptance-python-server.ps1'
+          & $suite -PythonVersion $env:PYTHON_VERSION -Dependencies $env:PYTHON_DEPENDENCIES
           exit $LASTEXITCODE
 
       - name: Upload the check logs

@@ -28,15 +28,57 @@ function Get-DeephavenWheels([string] $Root) {
 
 <#
 .SYNOPSIS
-Makes a fresh uv venv at Path for PythonVersion and installs the wheels. Returns the venv's python.exe.
+The versions the server Docker image installs with the Deephaven packages (numpy, pandas, pyarrow, numba, ...), for
+New-DeephavenVenv's -Constraints. They're the versions Check CI's Python tests run on.
 #>
-function New-DeephavenVenv([string] $Path, [string] $PythonVersion, [string[]] $Wheels) {
+function Get-DeephavenPins([string] $Root) {
+    return (Join-Path $Root 'docker\server-jetty\src\main\server-jetty\requirements.txt')
+}
+
+<#
+.SYNOPSIS
+Makes a fresh uv venv at Path for PythonVersion and installs the wheels, then ExtraPackages (requirement strings) one at
+a time. Returns the venv's python.exe.
+.PARAMETER Constraints
+A constraints file, such as Get-DeephavenPins, that fixes the versions of the wheels' dependencies. Without it, uv
+installs the newest versions. If the pinned versions don't install on PythonVersion (the pins are for the server
+image's Python), the venv gets the newest versions instead, with a warning.
+#>
+function New-DeephavenVenv([string] $Path, [string] $PythonVersion, [string[]] $Wheels, [string] $Constraints = '',
+    [string[]] $ExtraPackages = @()) {
     # --managed-python uses uv's own Python build, at the newest patch release, as the nightly Python test matrix does.
     & uv venv --quiet --managed-python --python $PythonVersion $Path | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "uv venv failed for Python $PythonVersion" }
-    & uv pip install --quiet --python $Path @Wheels | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw 'Installing the Deephaven wheels failed' }
-    return (Join-Path $Path 'Scripts\python.exe')
+    $constraintArgs = @()
+    if ($Constraints) {
+        & uv pip install --quiet --python $Path --constraint $Constraints @Wheels | Out-Host
+        if ($LASTEXITCODE -eq 0) {
+            $constraintArgs = @('--constraint', $Constraints)
+            Write-Host "Installed with the versions pinned in $Constraints"
+        }
+        else {
+            $message = "The versions pinned in $Constraints don't install on Python $PythonVersion; using the newest."
+            if ($env:GITHUB_ACTIONS -eq 'true') { $message = "::warning title=dependencies::$message" }
+            Write-Host $message
+        }
+    }
+    if ($constraintArgs.Count -eq 0) {
+        & uv pip install --quiet --python $Path @Wheels | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw 'Installing the Deephaven wheels failed' }
+    }
+    # One at a time, so a package with no wheel for this Python doesn't block the rest. Tests that need it skip or fail.
+    foreach ($package in $ExtraPackages) {
+        & uv pip install --quiet --python $Path @constraintArgs $package | Out-Host
+        if ($LASTEXITCODE -ne 0) { Write-Host "Skipping ${package}: not installable on Python $PythonVersion" }
+    }
+    $python = Join-Path $Path 'Scripts\python.exe'
+    # Record the versions the checks run on. Single quotes only: Windows PowerShell 5.1 mangles double quotes it passes.
+    $showVersions = @'
+import importlib.metadata as m
+print('Python packages:', ', '.join(n + '==' + m.version(n) for n in ('numpy', 'pandas', 'pyarrow', 'jpy')))
+'@
+    & $python -c $showVersions | Out-Host
+    return $python
 }
 
 <#
@@ -90,4 +132,5 @@ function Publish-CheckReport([string] $Title, [string[]] $Checks, [string[]] $Fa
     }
 }
 
-Export-ModuleMember -Function Get-DeephavenWheels, New-DeephavenVenv, Invoke-Check, Publish-CheckReport
+Export-ModuleMember -Function Get-DeephavenWheels, Get-DeephavenPins, New-DeephavenVenv, Invoke-Check,
+    Publish-CheckReport

@@ -9,7 +9,7 @@ Windows acceptance checks in py/embedded-server/windows-acceptance against the e
 
 .DESCRIPTION
 Makes a fresh uv venv for -PythonVersion, installs the deephaven-server, deephaven-core and pydeephaven wheels from
-py/*/build/wheel, then runs:
+py/*/build/wheel, with their dependencies at the versions -Dependencies selects, then runs:
 1. smoke_test.py: starts the embedded server and runs a query
 2. windows_checks.py: the Windows checks (paths, storage service, JS plugins, UDFs, time, CLI)
 3. smoke_test.py again, from a second venv in a folder whose path has non-ASCII characters and spaces, under
@@ -27,7 +27,12 @@ Needs uv and the three wheels: ./gradlew :py-embedded-server:assemble :py-server
 param(
     # Any version uv accepts, for example 3.10, 3.14 or 3.14t (free-threaded)
     [Parameter(Mandatory = $true)]
-    [string] $PythonVersion
+    [string] $PythonVersion,
+
+    # pinned: the versions the server Docker image installs, which Check CI's Python tests use. newest: the newest
+    # releases, as the nightly Python test matrix uses.
+    [ValidateSet('pinned', 'newest')]
+    [string] $Dependencies = 'pinned'
 )
 
 Set-StrictMode -Version 3.0
@@ -43,6 +48,7 @@ $Work = Join-Path $Build 'work'
 $NonAsciiRoot = Join-Path $env:LOCALAPPDATA "dh v$([char]0x00E4)st checks"
 
 $wheels = @(Get-DeephavenWheels $Root)
+$constraints = if ($Dependencies -eq 'pinned') { Get-DeephavenPins $Root } else { '' }
 foreach ($dir in @($Build, $NonAsciiRoot)) {
     if (Test-Path $dir) {
         Remove-Item -Recurse -Force $dir
@@ -50,7 +56,7 @@ foreach ($dir in @($Build, $NonAsciiRoot)) {
 }
 New-Item -ItemType Directory -Force -Path $Work | Out-Null
 
-$python = New-DeephavenVenv (Join-Path $Build 'venv') $PythonVersion $wheels
+$python = New-DeephavenVenv (Join-Path $Build 'venv') $PythonVersion $wheels -Constraints $constraints
 & $python -VV
 # The checks' output goes to a pipe rather than a console. Python before 3.15 then writes in the Windows code page,
 # which can't encode some of the names the checks print. UTF-8 mode makes it write UTF-8, as on a console.
@@ -72,7 +78,8 @@ if ($shortRoot -notmatch '^[\x00-\x7F]*$') {
     $failed += 'non_ascii_smoke_test'
 }
 else {
-    $nonAsciiPython = New-DeephavenVenv (Join-Path $NonAsciiRoot 'venv') $PythonVersion $wheels
+    $nonAsciiVenv = Join-Path $NonAsciiRoot 'venv'
+    $nonAsciiPython = New-DeephavenVenv $nonAsciiVenv $PythonVersion $wheels -Constraints $constraints
     $passed = Invoke-Check 'non_ascii_smoke_test' $nonAsciiPython (Join-Path $CheckDir 'smoke_test.py') $Work $Build
     # The server warns, and the JVM may fail, when a path has no ASCII short name
     $warned = Select-String -Path (Join-Path $Build 'non_ascii_smoke_test.log') -Pattern 'no ASCII short' -Quiet
@@ -81,7 +88,8 @@ else {
 Remove-Item -Recurse -Force $NonAsciiRoot -ErrorAction SilentlyContinue
 
 $report = Join-Path $Build 'windows_checks.log'
-Publish-CheckReport "Python server on Windows (Python $PythonVersion)" $checks $failed $report
+$title = "Python server on Windows (Python $PythonVersion, $Dependencies dependencies)"
+Publish-CheckReport $title $checks $failed $report
 if ($failed.Count -gt 0) {
     Write-Host "Failed: $($failed -join ', ')"
     exit 1
