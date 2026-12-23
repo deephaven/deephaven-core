@@ -120,9 +120,14 @@ public class FilesystemStorageServiceGrpcImpl extends StorageServiceGrpc.Storage
 
     /**
      * Resolves a StorageService path against {@code root}. StorageService paths are {@code /}-separated regardless of
-     * the host filesystem's separator.
+     * the host filesystem's separator. A backslash is rejected: Windows would read it as a separator and other hosts as
+     * part of a name, so the same path could name different files, or escape {@code root}, depending on the host.
      */
     static Path resolveOrThrow(Path root, String incomingPath) {
+        if (incomingPath.indexOf('\\') >= 0) {
+            throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
+                    "Invalid path, separate names with / rather than \\: " + incomingPath);
+        }
         if (incomingPath.startsWith(REQUIRED_PATH_PREFIX)) {
             incomingPath = incomingPath.substring(REQUIRED_PATH_PREFIX.length());
         }

@@ -51,6 +51,16 @@ public class FilesystemStorageServiceGrpcImplTest {
     }
 
     @Test
+    public void rejectsBackslashes() throws IOException {
+        final Path root = root();
+        assertInvalidArgument(() -> resolveOrThrow(root, "\\notebooks"));
+        assertInvalidArgument(() -> resolveOrThrow(root, "/notebooks\\foo.py"));
+        assertInvalidArgument(() -> resolveOrThrow(root, "/notebooks\\..\\..\\outside"));
+        assertInvalidArgument(() -> resolveOrThrow(root, "/notebooks/..\\../outside"));
+        assertInvalidArgument(() -> resolveOrThrow(root, "\\\\localhost\\C$\\outside"));
+    }
+
+    @Test
     public void storagePathsUseForwardSlashes() throws IOException {
         final Path root = root();
         assertThat(toStoragePath(root, root)).isEqualTo("/");
