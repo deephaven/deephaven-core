@@ -2,7 +2,7 @@
 title: read_feather
 ---
 
-`read_feather` reads an Arrow Feather file into a Deephaven table. It reads only Feather V2 files, the format that PyArrow's [`write_feather`](https://arrow.apache.org/docs/python/generated/pyarrow.feather.write_feather.html) writes by default, and raises a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError) for a Feather V1 file.
+`read_feather` reads an Arrow Feather file into a Deephaven table. It reads only Feather V2 files - the format that PyArrow's [`write_feather`](https://arrow.apache.org/docs/python/generated/pyarrow.feather.write_feather.html) writes by default - and raises a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError) for a Feather V1 file.
 
 ## Syntax
 
