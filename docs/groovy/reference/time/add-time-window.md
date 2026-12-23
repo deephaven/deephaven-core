@@ -30,7 +30,7 @@ The source table.
 </Param>
 <Param name="timestampColumn" type="String">
 
-The name of the timestamp column in the source table. The column must hold `Instant` values, or `long` values that are nanoseconds since the epoch.
+The name of the timestamp column in the source table. The column must hold `Instant` values, or `long` values that are nanoseconds since the epoch. Convert a `ZonedDateTime` column to `Instant` with [`toInstant`](./datetime/toInstant.md) first, because most `ZonedDateTime` columns cause an exception.
 
 </Param>
 <Param name="windowNanos" type="long">
@@ -70,4 +70,5 @@ result = WindowCheck.addTimeWindow(source, "Timestamp", SECOND * 10, "WithinLast
 - [Deephaven's live directed acyclic graph (DAG)](../../conceptual/dag.md)
 - [How to use filters](../../how-to-guides/filters.md)
 - [`timeTable`](../table-operations/create/timeTable.md)
+- [`toInstant`](./datetime/toInstant.md)
 - [Javadoc](/core/javadoc/io/deephaven/engine/util/WindowCheck.html)
