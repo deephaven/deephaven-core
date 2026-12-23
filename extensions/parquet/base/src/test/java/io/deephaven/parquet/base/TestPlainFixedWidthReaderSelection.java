@@ -42,6 +42,7 @@ class TestPlainFixedWidthReaderSelection {
                 new PageHeader(PageType.DATA_PAGE, 0, 0), 0);
     }
 
+    /** PLAIN fixed-width pages get our reader whatever the factory, on heap and direct buffers. */
     @Test
     void plainPagesGetDeephavensReaderForAnyFactory() {
         for (final PrimitiveTypeName type : FIXED_WIDTH) {

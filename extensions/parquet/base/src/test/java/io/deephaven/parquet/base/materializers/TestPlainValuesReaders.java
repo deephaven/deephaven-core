@@ -145,7 +145,8 @@ class TestPlainValuesReaders {
      * Materialize a page with runs of values separated by nulls, as {@code materializeWithNulls} and the sparse cursor
      * do, once with parquet's reader and once with ours, which must take the bulk path. After every fifth run the
      * reader also skips a value, as the sparse cursor skips the rows it doesn't want; the gap is null-filled either
-     * way.
+     * way. Then compare a whole page filled in one request, which takes a converting materializer's copy loop past its
+     * first scratch chunk.
      */
     private static void assertMaterializesLikeStock(
             final PageMaterializerFactory factory, final Object nullValue,
@@ -153,6 +154,8 @@ class TestPlainValuesReaders {
         final Object expected = materialize(factory, nullValue, stock(type, encoded));
         final Object actual = materialize(factory, nullValue, bulkOnly(type, encoded));
         assertThat(actual).isEqualTo(expected);
+        assertThat(factory.makeMaterializerNonNull(bulkOnly(type, encoded), COUNT).fillAll())
+                .isEqualTo(factory.makeMaterializerNonNull(stock(type, encoded), COUNT).fillAll());
     }
 
     private static Object materialize(
@@ -176,6 +179,7 @@ class TestPlainValuesReaders {
         return materializer.data();
     }
 
+    /** Factories without a bulk path still read one value at a time, interleaved with skips; compare bit for bit. */
     @Test
     void perValueReadsMatchStock() {
         final ValuesReader stockInts = stock(PrimitiveTypeName.INT32, ints());
@@ -203,6 +207,7 @@ class TestPlainValuesReaders {
         }
     }
 
+    /** The materializers that copy straight into the page array, without a scratch buffer. */
     @Test
     void identityMaterializersMatchStock() {
         assertMaterializesLikeStock(IntMaterializer.FACTORY, Integer.MIN_VALUE, PrimitiveTypeName.INT32, ints());
@@ -282,6 +287,7 @@ class TestPlainValuesReaders {
                 }));
     }
 
+    /** Agreeing with parquet's readers isn't enough on its own; check the values against what was written. */
     @Test
     void materializedValuesAreTheWrittenOnes() {
         final int[] actual = (int[]) IntMaterializer.FACTORY
@@ -333,6 +339,7 @@ class TestPlainValuesReaders {
         }
     }
 
+    /** {@code make} returns null for other types, so the caller falls back to parquet's reader. */
     @Test
     void onlyFixedWidthTypesHaveAReader() {
         final ByteBuffer heap = ByteBuffer.allocate(16);
@@ -342,6 +349,7 @@ class TestPlainValuesReaders {
         }
     }
 
+    /** A direct page buffer has no backing array, and its values may start past position 0. */
     @Test
     void readsDirectBuffers() {
         final byte[] encoded = longs();
