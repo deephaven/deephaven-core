@@ -16,6 +16,7 @@ import java.util.UUID;
 
 import org.jetbrains.annotations.NotNull;
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Test;
 
 import static org.junit.Assert.*;
@@ -169,6 +170,62 @@ public class FileUtilsTest {
         Assert.assertFalse(FileUtils.startsWithScheme("nocolon"));
         Assert.assertFalse(FileUtils.startsWithScheme("/file/path"));
         Assert.assertFalse(FileUtils.startsWithScheme("/file/path:something"));
+    }
+
+    private static final String[] WINDOWS_DRIVE_PATHS = {
+            "C:\\a\\b.parquet",
+            "C:/a/b.parquet",
+            "C:/dir with spaces/b.parquet",
+            "c:\\lower",
+    };
+
+    @Test
+    public void testIsWindowsDrivePath() {
+        for (final String drivePath : WINDOWS_DRIVE_PATHS) {
+            assertTrue(drivePath, FileUtils.isWindowsDrivePath(drivePath, true));
+            assertFalse(drivePath, FileUtils.isWindowsDrivePath(drivePath, false));
+        }
+        for (final String other : new String[] {
+                "s3://bucket/key",
+                "s3://bucket/path with spaces/cool",
+                "file:/foo",
+                "file:///C:/foo",
+                "C:relative",
+                "CC:/x",
+                "/C:/x",
+                "\\Users\\x",
+                "relative/path",
+        }) {
+            assertFalse(other, FileUtils.isWindowsDrivePath(other, true));
+            assertFalse(other, FileUtils.isWindowsDrivePath(other, false));
+        }
+    }
+
+    @Test
+    public void testWindowsAbsolutePathToFileURI() throws URISyntaxException {
+        windowsFileUriHelper("C:\\a\\b.parquet", "file:/C:/a/b.parquet");
+        windowsFileUriHelper("C:/a/b.parquet", "file:/C:/a/b.parquet");
+        windowsFileUriHelper("C:/dir with spaces/b.parquet", "file:/C:/dir%20with%20spaces/b.parquet");
+        windowsFileUriHelper("c:\\lower", "file:/c:/lower");
+    }
+
+    private static void windowsFileUriHelper(final String absPath, final String expectedFileURI)
+            throws URISyntaxException {
+        assertEquals(expectedFileURI, FileUtils.absolutePathToFileURI(absPath, '\\', false).toString());
+        assertEquals(expectedFileURI + "/", FileUtils.absolutePathToFileURI(absPath, '\\', true).toString());
+    }
+
+    /**
+     * On other platforms, a drive-letter-like source is not special: {@code C:/path} is a valid URI with a one-letter
+     * scheme.
+     */
+    @Test
+    public void testDriveLetterPathsOnNonWindows() {
+        Assume.assumeFalse(File.separatorChar == '\\');
+        assertEquals("C:/a/b.parquet", FileUtils.convertToURI("C:/a/b.parquet", false).toString());
+        assertEquals("C:/a/b.parquet/", FileUtils.convertToURI("C:/a/b.parquet", true).toString());
+        badUriString("C:\\a\\b.parquet", false, "Failed to convert to URI: 'C:\\a\\b.parquet'");
+        badUriString("C:/dir with spaces/b.parquet", true, "Failed to convert to URI: 'C:/dir with spaces/b.parquet'");
     }
 
     @Test
