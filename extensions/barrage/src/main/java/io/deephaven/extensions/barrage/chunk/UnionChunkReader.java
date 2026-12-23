@@ -90,7 +90,7 @@ public class UnionChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, 
                 for (final ChunkReader<? extends WritableChunk<Values>> reader : readers) {
                     // noinspection EmptyTryBlock
                     try (final SafeCloseable ignored =
-                            reader.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0)) {
+                            readChildChunk(reader, fieldNodeIter, bufferInfoIter, is, 0)) {
                         // do nothing; we need each reader to consume fieldNodeIter and bufferInfoIter
                     }
                 }
@@ -126,10 +126,21 @@ public class UnionChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, 
                 // noinspection unchecked
                 final ObjectChunk<T, Values>[] chunks = new ObjectChunk[readers.size()];
 
+                // the element count of each child, against which the rows' offsets are checked
+                final int[] childSizes = new int[readers.size()];
+
                 for (int ii = 0; ii < readers.size(); ++ii) {
-                    final WritableChunk<Values> chunk =
-                            readers.get(ii).readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0);
+                    final ChunkReader<? extends WritableChunk<Values>> reader = readers.get(ii);
+                    if (reader instanceof NullChunkReader) {
+                        // a Null child has no buffers, and every element is null: the rows are checked against the
+                        // length that the child's field node declares, and a row that selects the child is null
+                        // without a chunk of nulls as long as the offsets reach
+                        childSizes[ii] = fieldNodeIter.next().numElements;
+                        continue;
+                    }
+                    final WritableChunk<Values> chunk = reader.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0);
                     closeableList.add(chunk);
+                    childSizes[ii] = chunk.size();
 
                     final ChunkBoxer.BoxerKernel boxer = ChunkBoxer.getBoxer(chunk.getChunkType(), chunk.size());
                     closeableList.add(boxer);
@@ -142,7 +153,8 @@ public class UnionChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, 
                     final byte coi = columnsOfInterest.get(ii);
                     final Integer mappedIndex = typeToIndex.get(coi);
                     if (mappedIndex == null) {
-                        throw new IllegalStateException("union column uses unexpected column of interest: " + coi);
+                        throw new InvalidWireDataException("union row " + ii + " has type id " + coi
+                                + ", which the union's schema does not declare");
                     }
                     final int offset;
                     if (offsets != null) {
@@ -150,13 +162,14 @@ public class UnionChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, 
                     } else {
                         offset = ii;
                     }
-                    if (offset < 0 || offset >= chunks[mappedIndex].size()) {
+                    if (offset < 0 || offset >= childSizes[mappedIndex]) {
                         throw new InvalidWireDataException("union row " + ii + " refers to element " + offset
-                                + " of child " + mappedIndex + ", which has " + chunks[mappedIndex].size()
+                                + " of child " + mappedIndex + ", which has " + childSizes[mappedIndex]
                                 + " elements");
                     }
 
-                    result.set(outOffset + ii, chunks[mappedIndex].get(offset));
+                    // a Null child has no chunk
+                    result.set(outOffset + ii, chunks[mappedIndex] == null ? null : chunks[mappedIndex].get(offset));
                 }
 
                 return result;

@@ -6,6 +6,7 @@ package io.deephaven.iceberg.util;
 import java.util.HashMap;
 import java.util.Map;
 
+import io.deephaven.extensions.s3.SharedS3Executors;
 import org.apache.iceberg.aws.AwsClientFactories;
 import org.apache.iceberg.aws.AwsClientFactory;
 import org.apache.iceberg.aws.AwsClientProperties;
@@ -46,6 +47,8 @@ public class DeephavenAwsClientFactory implements AwsClientFactory {
 
     @Override
     public S3Client s3() {
+        // No SharedS3Executors.applyScheduledExecutor here, unlike s3Async(): a sync client uses its scheduled executor
+        // only for API-call timeouts, which Iceberg does not set, so that pool never starts a thread.
         return delegate.s3();
     }
 
@@ -77,6 +80,9 @@ public class DeephavenAwsClientFactory implements AwsClientFactory {
                 .applyMutation(
                         b -> s3FileIOProperties.applyCredentialConfigurations(awsClientProperties, b))
                 .applyMutation(s3FileIOProperties::applyEndpointConfigurations)
+                // A REST catalog can give each table its own FileIO, and so its own client; share the threads.
+                .applyMutation(SharedS3Executors::applyScheduledExecutor)
+                .applyMutation(SharedS3Executors::applyFutureCompletionExecutor)
                 .build();
     }
 }

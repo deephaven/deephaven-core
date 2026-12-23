@@ -80,6 +80,7 @@ Only reads use this parameter, and only for columns that carry the `UINT_64` [lo
 Options are:
 
 - `UnsignedLongTarget.BIG_INTEGER`: Read the column as `java.math.BigInteger`, which represents every `UINT_64` value exactly.
+- `UnsignedLongTarget.BIG_DECIMAL`: Read the column as `java.math.BigDecimal` with a scale of zero, which represents every `UINT_64` value exactly.
 - `UnsignedLongTarget.LONG`: Read the column as `long`. Values greater than 2<sup>63</sup> - 1 have no `long` representation. The call to `read` succeeds, but accessing a Parquet data page (a block of stored values) that contains such a value raises an error.
 - `UnsignedLongTarget.SIGNED_LONG`: Read the column as `long`, reinterpreting the bit pattern as signed. Values greater than 2<sup>63</sup> - 1 read as negative numbers. The value 2<sup>63</sup> reads as [`NULL_LONG`](../../query-language/types/nulls.md), Deephaven's null value for `long`, so it is indistinguishable from an actual null.
 

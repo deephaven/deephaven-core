@@ -17,6 +17,8 @@ import org.jetbrains.annotations.NotNull;
 
 import java.io.DataInput;
 import java.io.IOException;
+import java.util.Iterator;
+import java.util.PrimitiveIterator;
 import java.util.function.Function;
 import java.util.function.IntFunction;
 
@@ -197,6 +199,33 @@ public abstract class BaseChunkReader<READ_CHUNK_TYPE extends WritableChunk<Valu
         return ChunkType.fromElementType(dest);
     }
 
+    /**
+     * Reads the child of a nested column, of which the parent uses at most {@code maxElements} elements. A child of the
+     * Arrow Null type has no buffers, so nothing in the message bounds the element count that its field node declares:
+     * such a child is read at no more than the length the parent uses, and the parent's own checks then find a child
+     * too short for the parent's offsets. Any other child is read at its own length, which its buffers bound.
+     *
+     * @param child the child's reader
+     * @param fieldNodeIter the field nodes, positioned at the child's
+     * @param bufferInfoIter the buffer lengths, positioned at the child's
+     * @param is the message body, positioned at the child's buffers
+     * @param maxElements the most elements of the child that the parent uses
+     * @return the child's elements
+     */
+    static WritableChunk<Values> readChildChunk(
+            @NotNull final ChunkReader<? extends WritableChunk<Values>> child,
+            @NotNull final Iterator<ChunkWriter.FieldNodeInfo> fieldNodeIter,
+            @NotNull final PrimitiveIterator.OfLong bufferInfoIter,
+            @NotNull final DataInput is,
+            final long maxElements) throws IOException {
+        if (child instanceof NullChunkReader) {
+            // a Null child has no buffers, so only the child's field node is read
+            final int declared = fieldNodeIter.next().numElements;
+            return ((NullChunkReader<?>) child).makeNullChunk((int) Math.min(declared, Math.max(0, maxElements)));
+        }
+        return child.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0);
+    }
+
     protected static void readValidityBuffer(
             @NotNull final DataInput is,
             final int numValidityLongs,
@@ -208,7 +237,14 @@ public abstract class BaseChunkReader<READ_CHUNK_TYPE extends WritableChunk<Valu
         for (; jj < Math.min(numValidityLongs, validityBufferLength / 8); ++jj) {
             isValid.set(jj, is.readLong());
         }
-        final long valBufRead = jj * 8L;
+        long valBufRead = jj * 8L;
+        // a buffer that ends partway through a word still holds the word's low bytes, which must not be skipped: a
+        // skipped word would leave its null rows valid
+        if (jj < numValidityLongs && valBufRead < validityBufferLength) {
+            final int numBytes = (int) (validityBufferLength - valBufRead);
+            isValid.set(jj++, readPartialValidityWord(is, numBytes));
+            valBufRead += numBytes;
+        }
         if (valBufRead < validityBufferLength) {
             is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, validityBufferLength - valBufRead));
         }
@@ -216,5 +252,18 @@ public abstract class BaseChunkReader<READ_CHUNK_TYPE extends WritableChunk<Valu
         for (; jj < numValidityLongs; ++jj) {
             isValid.set(jj, -1); // -1 is bit-wise representation of all ones
         }
+    }
+
+    /**
+     * Reads the last word of a validity buffer that ends partway through the word. The buffer holds the word's low
+     * {@code numBytes} bytes, from 1 to 7, and the rows past the buffer are valid, as the rows past a short validity
+     * buffer are.
+     */
+    private static long readPartialValidityWord(@NotNull final DataInput is, final int numBytes) throws IOException {
+        long word = -1L << (numBytes * 8);
+        for (int bb = 0; bb < numBytes; ++bb) {
+            word |= (is.readByte() & 0xFFL) << (bb * 8);
+        }
+        return word;
     }
 }

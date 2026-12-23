@@ -25,7 +25,6 @@ import java.util.PrimitiveIterator;
 import java.util.function.IntToLongFunction;
 import java.util.function.LongConsumer;
 
-import io.deephaven.engine.rowset.impl.RowSetUtils;
 
 import static io.deephaven.engine.rowset.impl.RowSetUtils.Comparator;
 
@@ -1569,20 +1568,6 @@ public abstract class RspArray<T extends RspArray> extends RefCountedCow<T> {
     }
 
     public int searchSpanIndex(final int startPos, final Comparator comp) {
-        if (RowSetUtils.GALLOP_SEARCH) {
-            return gallopSpanIndex(startPos, comp);
-        }
-        int i = binarySearchKeys(startPos, size, comp);
-        if (i < 0) {
-            i = -i - 2;
-            if (i < startPos) {
-                return startPos;
-            }
-        }
-        return i;
-    }
-
-    private int gallopSpanIndex(final int startPos, final Comparator comp) {
         Assert.lt(startPos, "startPos", size, "size");
         int low = startPos;
         int c = comp.directionToTargetFrom(firstValueAtIndex(low));
@@ -2395,24 +2380,6 @@ public abstract class RspArray<T extends RspArray> extends RefCountedCow<T> {
             }
         }
         return -(x + 1);
-    }
-
-    public int binarySearchKeys(final int fromIndex, final int toIndex, final Comparator comp) {
-        int low = fromIndex;
-        int high = toIndex - 1;
-        while (low <= high) {
-            final int middleIndex = (low + high) / 2;
-            final long middleValue = firstValueAtIndex(middleIndex);
-            final int c = comp.directionToTargetFrom(middleValue);
-            if (c < 0) {
-                high = middleIndex - 1;
-            } else if (c > 0) {
-                low = middleIndex + 1;
-            } else {
-                return middleIndex;
-            }
-        }
-        return -(low + 1);
     }
 
     public static long unsignedShortToLong(final short x) {

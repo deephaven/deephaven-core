@@ -34,7 +34,7 @@ An iterable must support more than one pass. Deephaven consumes a one-shot itera
 
 ## Examples
 
-The following example gets a `TableDefinition` from a table using its [`definition`](/core/pydoc/code/deephaven.table.html#deephaven.table.Table.definition) attribute. A `TableDefinition` is a `TableDefinitionLike`, so any function that accepts a `TableDefinitionLike` also accepts the resulting `definition`:
+The following example gets a [`TableDefinition`](/core/pydoc/code/deephaven.table.html#deephaven.table.TableDefinition) from a table using its [`definition`](/core/pydoc/code/deephaven.table.html#deephaven.table.Table.definition) attribute. A `TableDefinition` is a `TableDefinitionLike`, so any function that accepts a `TableDefinitionLike` also accepts the resulting `definition`:
 
 ```python order=:log,source
 from deephaven import empty_table

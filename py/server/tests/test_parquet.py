@@ -26,6 +26,7 @@ from deephaven.column import (
 )
 from deephaven.constants import NULL_LONG
 from deephaven.experimental import s3
+from deephaven.experimental.data_index import data_index
 from deephaven.pandas import to_pandas, to_table
 from deephaven.parquet import (
     ColumnInstruction,
@@ -951,6 +952,52 @@ class ParquetTestCase(BaseTestCase):
         self.verify_index_files(".dh_metadata/indexes/x", expected_num_index_files=2)
         self.verify_index_files(".dh_metadata/indexes/y,z", expected_num_index_files=2)
 
+    def test_write_with_empty_index_columns(self):
+        table = empty_table(20).update(["Key = i % 4", "V = i"])
+        data_index(table, ["Key"])
+
+        default_dir = os.path.join(self.temp_dir.name, "default")
+        write(table, os.path.join(default_dir, "t.parquet"))
+        self.verify_index_files(os.path.join(default_dir, ".dh_metadata/indexes/Key"))
+
+        empty_dir = os.path.join(self.temp_dir.name, "empty")
+        write(table, os.path.join(empty_dir, "t.parquet"), index_columns=[])
+        self.assertEqual(os.listdir(empty_dir), ["t.parquet"])
+
+    def test_column_instruction_requires_both_names(self):
+        table = empty_table(5).update(["x = i"])
+        path = os.path.join(self.temp_dir.name, "t.parquet")
+        write(table, path)
+
+        for ci in (
+            ColumnInstruction(column_name="x"),
+            ColumnInstruction(parquet_column_name="x"),
+            ColumnInstruction(),
+        ):
+            for op in (
+                lambda: write(table, path, col_instructions=[ci]),
+                lambda: read(path, col_instructions=[ci]),
+            ):
+                with self.subTest(ci=ci), self.assertRaises(DHError) as cm:
+                    op()
+                self.assertIn(
+                    "requires both column_name and parquet_column_name",
+                    str(cm.exception),
+                )
+
+    def test_column_instruction_empty_parquet_column_name(self):
+        table = empty_table(5).update(["x = i", "y = i * 2"])
+        path = os.path.join(self.temp_dir.name, "t.parquet")
+        ci = ColumnInstruction(column_name="x", parquet_column_name="")
+
+        write(table, path, col_instructions=[ci])
+        self.assertEqual(pyarrow.parquet.read_schema(path).names, ["", "y"])
+        self.assert_table_equals(table, read(path, col_instructions=[ci]))
+
+    def test_row_group_info_by_groups_rejects_zero_max_rows(self):
+        with self.assertRaises(Exception):
+            RowGroupInfo.by_groups(["x"], max_rows=0)
+
     def test_write_with_definition(self):
         table = empty_table(3).update(
             formulas=["a=i", "b=(double)(i/10.0)", "c=(double)(i*i)", "d=ii"]
@@ -1081,6 +1128,36 @@ class ParquetTestCase(BaseTestCase):
             self.assertEqual(table_from_disk.columns[0].data_type, dtypes.BigInteger)
             self.assert_table_equals(table_from_disk, expected)
 
+    def test_unsigned_long_target_big_decimal(self):
+        # 2**63 and above only read back correctly when interpreted as unsigned.
+        values = [0, 1, 2**63 - 1, 2**63, 2**63 + 1, 2**64 - 1, None]
+        file_name = self._write_uint64_parquet("uint64_big_decimal.parquet", values)
+
+        j_big_decimal = dtypes.BigDecimal.j_type
+        expected = new_table(
+            [
+                InputColumn(
+                    name="uint64Col",
+                    data_type=dtypes.BigDecimal,
+                    input_data=[
+                        None if value is None else j_big_decimal(str(value))
+                        for value in values
+                    ],
+                )
+            ]
+        )
+
+        col_instructions = [
+            ColumnInstruction(
+                column_name="uint64Col",
+                parquet_column_name="uint64Col",
+                unsigned_long_target=UnsignedLongTarget.BIG_DECIMAL,
+            )
+        ]
+        table_from_disk = read(file_name, col_instructions=col_instructions)
+        self.assertEqual(table_from_disk.columns[0].data_type, dtypes.BigDecimal)
+        self.assert_table_equals(table_from_disk, expected)
+
     def test_unsigned_long_target_long(self):
         # LONG rejects anything above 2**63 - 1, so this file stays in range.
         file_name = self._write_uint64_parquet(
@@ -1135,7 +1212,6 @@ class ParquetTestCase(BaseTestCase):
         )
         self.assert_table_equals(table_from_disk, expected)
 
-    @unittest.skip("DH-19432: Parquet v2 page reading does not check is_compressed")
     def test_v2_pages(self):
         def test_v2_pages_helper(dh_table):
             write(dh_table, "data_from_dh.parquet")
