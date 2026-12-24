@@ -6,14 +6,13 @@ package io.deephaven.lang.parse;
 import io.deephaven.internal.log.LoggerFactory;
 import io.deephaven.io.logger.Logger;
 import io.deephaven.lang.api.ParseCancelled;
-import io.deephaven.lang.generated.Chunker;
-import io.deephaven.lang.generated.ChunkerDocument;
 import io.deephaven.lang.generated.ParseException;
 import io.deephaven.lang.generated.TokenMgrException;
 import io.deephaven.lang.shared.lsp.CompletionCancelled;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.Optional;
+import java.util.concurrent.Executor;
 
 /**
  * An object to represent the operation of parsing documents from users.
@@ -22,6 +21,10 @@ import java.util.Optional;
  * operations sucking down CPU.
  *
  * Only one version (the newest) of a given document will be parsed; all others will be cancelled.
+ *
+ * Parses run as tasks on an {@link Executor} that is shared by many documents, at most one task per document at a time.
+ * A parse is cancelled by interrupting the thread that runs it; that thread is only interrupted while it is parsing
+ * this document, so the interrupt never reaches another document's task.
  */
 public class PendingParse {
 
@@ -63,14 +66,23 @@ public class PendingParse {
         /**
          * Attempt to perform a document parse.
          *
-         * @return true if parsing was successful, false if it failed with a parse exception, and null if we were
-         *         interrupted.
+         * @return true if parsing was successful, false if it failed or the document is longer than the maximum, and
+         *         null if we were interrupted.
          */
         private Boolean parse() {
+            if (text.length() > maxDocumentLength) {
+                if (LOGGER.isWarnEnabled()) {
+                    LOGGER.warn()
+                            .append("Parser for ").append(uri)
+                            .append(": Not parsing version ").append(version)
+                            .append(", whose length ").append(text.length())
+                            .append(" exceeds the maximum of ").append(maxDocumentLength)
+                            .endl();
+                }
+                return false;
+            }
             try {
-                final Chunker chunker = new Chunker(text);
-                final ChunkerDocument chunkerDocument = chunker.Document();
-                result = new ParsedDocument(chunkerDocument, text);
+                result = documentParser.parse(text);
                 return true;
             } catch (ParseCancelled expected) {
                 // Cancelled, nothing to do here
@@ -84,6 +96,16 @@ public class PendingParse {
                             .endl();
                 }
                 return false;
+            } catch (Throwable t) {
+                // Anything else is a parser bug, or a StackOverflowError from deeply nested input. The parser holds
+                // no state outside this parse, and completions are optional, so treat the document as unparseable
+                // rather than let the failure escape the parse task and reach the fatal error reporter.
+                LOGGER.error()
+                        .append("Parser for ").append(uri)
+                        .append(": Unexpected failure while parsing version ").append(version)
+                        .append(": ").append(t)
+                        .endl();
+                return false;
             }
         }
     }
@@ -94,10 +116,24 @@ public class PendingParse {
     private final String uri;
 
     /**
-     * The thread doing the parse work. We (over)use this field to interrupt the parser, and as an object monitor to
-     * un/pause our threads.
+     * Runs our parse tasks; shared with other documents.
      */
-    private final Thread parseThread;
+    private final Executor executor;
+
+    /**
+     * Turns document text into a {@link ParsedDocument}.
+     */
+    private final CompletionParser.DocumentParser documentParser;
+
+    /**
+     * The longest document, in characters, that we parse.
+     */
+    private final int maxDocumentLength;
+
+    /**
+     * Guards our parse state, and is the monitor that completion requests wait on for a parse to finish.
+     */
+    private final Object lock = new Object();
 
     /**
      * Set whenever the document is mutated and we need to reparse. This is volatile so we can read the `String text`
@@ -117,74 +153,121 @@ public class PendingParse {
     private ParseJob completedState;
 
     /**
+     * True while a parse task for this document is queued on or running in the executor.
+     */
+    private boolean taskScheduled;
+    /**
+     * The thread that is parsing this document, or null when no parse is running. Only this thread is interrupted to
+     * cancel a parse.
+     */
+    private Thread parsingThread;
+
+    /**
      * Always true while user is connected to IDE session. False once user disconnects and we need to stop working.
      */
     private volatile boolean alive;
     /**
      * Set to false when we know a document change is incoming, but a new parse has not been requested. Used to keep the
-     * parser thread cleared while we are waiting.
+     * parser from starting stale work while we are waiting.
      */
     private volatile boolean valid;
 
-    PendingParse(String uri) {
+    PendingParse(
+            @NotNull final String uri,
+            @NotNull final Executor executor,
+            @NotNull final CompletionParser.DocumentParser documentParser,
+            final int maxDocumentLength) {
         this.uri = uri;
+        this.executor = executor;
+        this.documentParser = documentParser;
+        this.maxDocumentLength = maxDocumentLength;
         alive = true;
-        parseThread = new Thread(this::parse, "ParserFor" + uri);
-        parseThread.setDaemon(true);
-        parseThread.start();
     }
 
-    private ParseJob awaitNext() {
-        while (alive) {
-            synchronized (parseThread) {
-                if (valid && targetState != null && targetState != lastParseState) {
-                    // we'll set lastParseState if a parse completes, whether with success or failure.
-                    // targetState _might_ get processed more than once, if a superfluous interrupt is issued;
-                    // note that we can probably replace lastParseState w/ a `boolean finished` field in the ParseJob
-                    return targetState;
-                }
-                try {
-                    // wait until there is a new targetState to process.
-                    parseThread.wait();
-                } catch (InterruptedException expected) {
-                    // Let the loop come back around - interrupt() is used as well as notify().
-                }
-            }
+    /**
+     * @return the job a parse task should run next, or null if there is nothing to parse
+     */
+    private ParseJob nextJob() {
+        // we'll set lastParseState if a parse completes, whether with success or failure.
+        // targetState _might_ get processed more than once, if a superfluous interrupt is issued.
+        final ParseJob localTargetState = targetState;
+        if (alive && valid && localTargetState != null && localTargetState != lastParseState) {
+            return localTargetState;
         }
         return null;
     }
 
-    private void parse() {
-        ParseJob pending;
-        // awaitNext() will return the targetState so long as it has never completed a parse attempt
-        while ((pending = awaitNext()) != null) {
-            // Perform the parsing. This is a potentially expensive operation.
-            final Boolean success = pending.parse();
-            synchronized (parseThread) {
-                // we'll return true if parse succeeded, false if failed, and null if interrupted.
-                if (Boolean.TRUE.equals(success)) {
-                    // pending state was successfully parsed, signal that it has a completed document, and should not be
-                    // run again
-                    completedState = lastParseState = pending;
-                } else if (Boolean.FALSE.equals(success)) { // failed
-                    // signal that the pending state cannot be parsed, so don't try again.
-                    // In this state, we will allow fallback to V1 parser if the document has not changed since we
-                    // failed,
-                    // otherwise, we will cancel all parse attempts until the document no longer causes the parser to
-                    // blow up.
-                    lastParseState = pending;
-                }
-                // wake up anyone waiting on us (in finishParse())
-                // note that if the parse was cancelled, we still want to wake up pending completion requests,
-                // since they are no longer valid and should be cancelled.
-                parseThread.notifyAll();
+    /**
+     * Queue a parse task if there is work to do and no task is already queued or running. Must be called while holding
+     * {@link #lock}.
+     */
+    private void scheduleIfNeeded() {
+        if (taskScheduled || nextJob() == null) {
+            return;
+        }
+        taskScheduled = true;
+        try {
+            executor.execute(this::runParse);
+        } catch (RuntimeException e) {
+            taskScheduled = false;
+            throw e;
+        }
+    }
+
+    /**
+     * Interrupt the thread parsing this document, if one is. Must be called while holding {@link #lock}.
+     */
+    private void interruptParser() {
+        if (parsingThread != null) {
+            parsingThread.interrupt();
+        }
+    }
+
+    /**
+     * A parse task: parse the newest version of the document, then queue another task if the document has changed in
+     * the meantime. Each task parses one version, so that documents that share the executor take turns.
+     */
+    private void runParse() {
+        final ParseJob pending;
+        synchronized (lock) {
+            pending = nextJob();
+            if (pending == null) {
+                taskScheduled = false;
+                return;
             }
+            parsingThread = Thread.currentThread();
+        }
+        // Perform the parsing. This is a potentially expensive operation.
+        // we'll return true if parse succeeded, false if failed, and null if interrupted.
+        final Boolean success = pending.parse();
+        synchronized (lock) {
+            parsingThread = null;
+            // Clear an interrupt meant for this parse, so it cannot reach the executor's next task. Interrupts are
+            // only issued while holding the lock and parsingThread is set, so none can arrive after this.
+            // noinspection ResultOfMethodCallIgnored
+            Thread.interrupted();
+            if (!alive) {
+                // the document was closed while we parsed; keep none of its state
+            } else if (Boolean.TRUE.equals(success)) {
+                // pending state was successfully parsed, signal that it has a completed document, and should not be
+                // run again
+                completedState = lastParseState = pending;
+            } else if (Boolean.FALSE.equals(success)) {
+                // signal that the pending state cannot be parsed, so don't try again until the document changes.
+                lastParseState = pending;
+            }
+            taskScheduled = false;
+            scheduleIfNeeded();
+            // wake up anyone waiting on us (in finishParse())
+            // note that if the parse was cancelled, we still want to wake up pending completion requests,
+            // since they are no longer valid and should be cancelled.
+            lock.notifyAll();
         }
     }
 
     /**
      * Called when the document has been updated and we need to reparse the latest document text.
-     * 
+     *
      * @param version The monaco-supplied version string. Monatomically increasing (TODO: test editor undo operations)
      * @param text The full text of the document
      * @param force A boolean to signal if we should forcibly parse, ignoring current state.
@@ -196,38 +279,33 @@ public class PendingParse {
         // document diff application has likely resulted in a malformed document.
         // TODO: test if we _can_ even get into a bad state
         if (force || (localTargetState = targetState) == null || localTargetState.version.compareTo(version) < 0) {
-
-            // first, interrupt, in case the parser is running a stale job, we want it to die (it checks interrupt
-            // state).
-            // it's unlikely this will do much, since we already interrupted in invalidate(), but it's possible to need
-            // this if there's three edits in flight at once; invalidate() cancels the first, we cancel the second,
-            // and then we queue up the third, current request, below.
-            parseThread.interrupt();
-
-            synchronized (parseThread) {
-                // next, set the targetState so the parse thread can pick up the work we want.
-                // we do this inside this synchronized block, so the logic in finishParse() can consider targetState
-                // atomic
-                // (we only *read* targetState field outside of a synchronized block).
+            synchronized (lock) {
+                if (!alive) {
+                    // closed documents hold no text and are not parsed
+                    return;
+                }
+                // interrupt, in case the parser is running a stale job, we want it to die (it checks interrupt
+                // state). It's unlikely this will do much, since we already interrupted in invalidate(), but it's
+                // possible to need this if there's three edits in flight at once; invalidate() cancels the first, we
+                // cancel the second, and then we queue up the third, current request, below.
+                interruptParser();
+                // set the targetState so the next parse task picks up the work we want. We do this inside the
+                // synchronized block, so the logic in finishParse() can consider targetState atomic (we only *read*
+                // targetState field outside of a synchronized block).
                 targetState = new ParseJob(version, text);
                 // allows parse attempts to occur. We set valid=false when we invalidate() a parse upon receiving
                 // document updates.
                 valid = true;
-                // now, just in case this thread was paused in this method call, we want to be sure that the job is
-                // picked up,
-                // WITHOUT telling the parser to cancel (if it has already started working on targetState).
-                // i.e. if we interrupted the thread and then the parse thread woke up, it would have noticed
-                // valid=false,
-                // and gone back to sleep; so, we issue an extra wake up here. It's very unlikely to occur, but better
-                // to be safe...
-                parseThread.notifyAll();
+                // if a task is already queued or running, it queues the next one when it finishes
+                scheduleIfNeeded();
+                lock.notifyAll();
             }
         }
     }
 
     /**
      * Called inside CompletionQuery to request / block on a parsed document.
-     * 
+     *
      * @return Optional.empty() if we have either failed a parse, or never parsed a document (tells calling code to
      *         fallback to V1 autocomplete). Optional.of(validDocument) iff we have successfully parsed a document and
      *         no new changes have arrived.
@@ -236,7 +314,7 @@ public class PendingParse {
     Optional<ParsedDocument> finishParse() {
         final ParseJob localTargetState = targetState;
         // I don't like big synchronized blocks, but the only "expensive" thing we do in here is some logging.
-        synchronized (parseThread) {
+        synchronized (lock) {
             // loop while alive, valid, and not finished parsing.
             while (alive && valid && localTargetState != lastParseState) {
                 if (localTargetState != targetState) {
@@ -255,7 +333,7 @@ public class PendingParse {
                     throw new CompletionCancelled();
                 }
                 try {
-                    parseThread.wait();
+                    lock.wait();
                 } catch (InterruptedException failure) {
                     if (LOGGER.isWarnEnabled()) {
                         LOGGER.warn()
@@ -299,13 +377,19 @@ public class PendingParse {
     }
 
     /**
-     * Called when the user session is ended, and we need to shutdown.
+     * Called when the document is closed or the user session is ended, and we need to shutdown.
+     *
+     * The document's text and parse results are released at once: a parse task for this document may still be queued on
+     * the shared executor, and it should not keep the text alive until a thread reaches it.
      */
     public void cancel() {
-        alive = false;
-        parseThread.interrupt();
-        synchronized (parseThread) {
-            parseThread.notifyAll();
+        synchronized (lock) {
+            alive = false;
+            interruptParser();
+            targetState = null;
+            lastParseState = null;
+            completedState = null;
+            lock.notifyAll();
         }
     }
 
@@ -320,16 +404,22 @@ public class PendingParse {
     /**
      * Called when the document has been updated, but before we are ready to submit new text to be parsed.
      *
-     * We'll just interrupt the parser thread, so it has time to cancel any work before our caller submits the new work.
-     * Note that we don't update the targetState field, since we use it to return the current text.
+     * We'll just interrupt the parser, so it has time to cancel any work before our caller submits the new work. Note
+     * that we don't update the targetState field, since we use it to return the current text.
      *
      * Our caller must call getText() above and then apply diffs to create new document text before it can call
-     * .requestParse(). Calling invalidate() gives the parser thread a little extra time to realize that it is
-     * processing stale input and throw ParseCancelled(), so the parser thread can be ready to immediately start work
-     * when .requestParse() is called.
+     * .requestParse(). Calling invalidate() gives the parse task a little extra time to realize that it is processing
+     * stale input and throw ParseCancelled(), so the executor can be ready to immediately start work when
+     * .requestParse() is called.
      */
     public void invalidate() {
         valid = false;
-        parseThread.interrupt();
+        synchronized (lock) {
+            interruptParser();
+            // A completion request may be waiting on a parse that has not started, so there is no parse to interrupt
+            // and nothing else to wake it; and if the edit cannot be applied, requestParse() is never called. Wake it,
+            // so that it sees the document is invalid and cancels.
+            lock.notifyAll();
+        }
     }
 }
