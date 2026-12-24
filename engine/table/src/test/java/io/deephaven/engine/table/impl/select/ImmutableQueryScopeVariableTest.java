@@ -139,6 +139,37 @@ public class ImmutableQueryScopeVariableTest {
     }
 
     @Test
+    public void prevFilteringRefusedWithColumnArrays() {
+        final QueryTable source = testRefreshingTable(i(0, 1, 2).toTracking(), intCol("X", 1, 5, 9));
+        QueryScope.addParam("v", 2);
+        // Column arrays read current values, so X_[i] == X holds only where X did not change.
+        final List<String> formulas = List.of("X > v && X_[i] == X", "X > 2 && X_[i] == X");
+
+        final Map<String, ConditionFilter> filters = new LinkedHashMap<>();
+        for (final String formula : formulas) {
+            final ConditionFilter filter = (ConditionFilter) ConditionFilter.createConditionFilter(formula);
+            filter.init(source.getDefinition());
+            filters.put(formula, filter);
+        }
+
+        final List<String> mismatches = new ArrayList<>();
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            addToTable(source, i(0, 1), intCol("X", 10, 0));
+            try (final RowSet prevRows = source.getRowSet().copyPrev()) {
+                for (final Map.Entry<String, ConditionFilter> e : filters.entrySet()) {
+                    try (final WritableRowSet result = e.getValue().filter(prevRows, prevRows, source, true)) {
+                        mismatches.add(e.getKey() + ": filtered previous values (rows " + result
+                                + "), expected refusal");
+                    } catch (final WhereFilter.PreviousFilteringNotSupported expected) {
+                    }
+                }
+            }
+        });
+        assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
+    }
+
+    @Test
     public void formulaStatelessOnlyForImmutableVariables() {
         final Table source = TableTools.newTable(intCol("X", 1));
         final boolean saved = QueryTable.STATELESS_SELECT_BY_DEFAULT;

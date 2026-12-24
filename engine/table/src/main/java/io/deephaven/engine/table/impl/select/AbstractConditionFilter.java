@@ -305,6 +305,9 @@ public abstract class AbstractConditionFilter extends WhereFilterImpl implements
             throw new PreviousFilteringNotSupported(
                     "Previous filter with mutable query-scope variables not supported.");
         }
+        if (usePrev && !usedColumnArrays.isEmpty()) {
+            throw new PreviousFilteringNotSupported("Previous filter with column arrays not supported.");
+        }
 
         final Filter filter;
         try {
