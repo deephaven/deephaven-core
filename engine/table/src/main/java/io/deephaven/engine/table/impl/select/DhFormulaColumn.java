@@ -865,6 +865,10 @@ public class DhFormulaColumn extends AbstractFormulaColumn {
      * @return true if the value is immutable
      */
     static boolean isImmutableValue(final Object value) {
+        // A Table is the same data set even as it ticks. Off the update graph, an operation reading it either needs no
+        // lock or takes one; on it, a table holding Table values must list them as dependencies, so they are current
+        // when an operation is instantiated. Stateless formulas run in parallel, which partitioned-table transforms
+        // need.
         return value == null || value instanceof Table || ClassUtils.isJvmImmutableType(value.getClass());
     }
 
