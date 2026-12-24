@@ -771,7 +771,8 @@ def _fromtimestamp(ts: float) -> datetime.datetime:
                 e,
                 "to_datetime can't convert times before 1970 on Windows with Python older than 3.15, because "
                 "Python's datetime.fromtimestamp() doesn't support them there. Use Python 3.15 or later, or "
-                "to_pd_timestamp() or to_np_datetime64(), which return the time in UTC on every platform.",
+                "to_pd_timestamp() or to_np_datetime64(), which return the time in UTC on every platform, for "
+                "times between 1677-09-21 and 2262-04-11 (the range of nanoseconds since 1970).",
             ) from e
         raise
 
