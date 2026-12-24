@@ -7,9 +7,6 @@ import org.jetbrains.annotations.NotNull;
 
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
-import java.math.BigDecimal;
-import java.math.BigInteger;
-import java.time.*;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -350,26 +347,6 @@ public class TypeUtils {
 
     public static boolean isBoxedType(Class<?> exprType) {
         return BOXED_TYPES.contains(exprType);
-    }
-
-    // Exact classes: BigInteger and BigDecimal are not final, and a subclass may be mutable.
-    private static final Set<Class<?>> JVM_IMMUTABLE_TYPES = Set.of(
-            String.class, BigInteger.class, BigDecimal.class, UUID.class,
-            Instant.class, ZonedDateTime.class, OffsetDateTime.class, OffsetTime.class,
-            LocalDate.class, LocalTime.class, LocalDateTime.class,
-            Duration.class, Period.class, Year.class, YearMonth.class, MonthDay.class,
-            DayOfWeek.class, Month.class);
-
-    /**
-     * Whether instances of {@code type} are immutable JDK values: the boxed primitives, {@link String},
-     * {@link BigInteger}, {@link BigDecimal}, {@link UUID}, the {@code java.time} value types, and any {@link ZoneId}.
-     *
-     * @param type the runtime class of a value
-     * @return true if every instance of {@code type} is immutable
-     */
-    public static boolean isJvmImmutableType(@NotNull final Class<?> type) {
-        // ZoneId's only subclasses are the JDK's ZoneOffset and the package-private ZoneRegion, both immutable.
-        return isBoxedType(type) || JVM_IMMUTABLE_TYPES.contains(type) || ZoneId.class.isAssignableFrom(type);
     }
 
     public static String nullConstantForType(Class<?> type) {

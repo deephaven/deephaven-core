@@ -35,6 +35,7 @@ import io.deephaven.engine.util.caching.C14nUtil;
 import io.deephaven.internal.log.LoggerFactory;
 import io.deephaven.io.logger.Logger;
 import io.deephaven.util.CompletionStageFuture;
+import io.deephaven.util.type.ClassUtils;
 import io.deephaven.util.type.TypeUtils;
 import io.deephaven.vector.VectorFactory;
 import org.jetbrains.annotations.NotNull;
@@ -857,14 +858,14 @@ public class DhFormulaColumn extends AbstractFormulaColumn {
 
     /**
      * Whether a query-scope value contributes no state to a formula or filter that reads it: null, a {@link Table}, or
-     * a {@link TypeUtils#isJvmImmutableType JVM immutable type}. Any other value may be mutable, so a formula reading
+     * a {@link ClassUtils#isJvmImmutableType JVM immutable type}. Any other value may be mutable, so a formula reading
      * it must be evaluated in order, and a filter reading it must not filter previous values off the lock.
      *
      * @param value the query-scope value
      * @return true if the value is immutable
      */
     static boolean isImmutableValue(final Object value) {
-        return value == null || value instanceof Table || TypeUtils.isJvmImmutableType(value.getClass());
+        return value == null || value instanceof Table || ClassUtils.isJvmImmutableType(value.getClass());
     }
 
     private boolean isUsedColumnStateless(String columnName) {
