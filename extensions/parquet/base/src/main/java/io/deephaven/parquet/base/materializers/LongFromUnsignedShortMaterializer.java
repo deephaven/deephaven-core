@@ -6,6 +6,7 @@ package io.deephaven.parquet.base.materializers;
 import io.deephaven.parquet.base.PageMaterializer;
 import io.deephaven.parquet.base.PageMaterializerFactory;
 import org.apache.parquet.column.values.ValuesReader;
+import org.jetbrains.annotations.Nullable;
 
 public class LongFromUnsignedShortMaterializer extends LongMaterializerBase implements PageMaterializer {
 
@@ -26,7 +27,8 @@ public class LongFromUnsignedShortMaterializer extends LongMaterializerBase impl
     }
 
     private final ValuesReader dataReader;
-    /** {@link #dataReader} when the page is PLAIN-encoded, else null. */
+    /** {@link #dataReader} when the page is PLAIN-encoded. */
+    @Nullable
     private final PlainIntValuesReader plainReader;
 
     private LongFromUnsignedShortMaterializer(ValuesReader dataReader, int numValues) {

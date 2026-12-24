@@ -7,6 +7,7 @@ import io.deephaven.UncheckedDeephavenException;
 import io.deephaven.parquet.base.PageMaterializer;
 import io.deephaven.parquet.base.PageMaterializerFactory;
 import org.apache.parquet.column.values.ValuesReader;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Materializes an unsigned 64-bit parquet int as a primitive {@code long}, rejecting values that exceed
@@ -38,7 +39,8 @@ public class LongFromUnsignedLongMaterializer extends LongMaterializerBase imple
     }
 
     private final ValuesReader dataReader;
-    /** {@link #dataReader} when the page is PLAIN-encoded, else null. */
+    /** {@link #dataReader} when the page is PLAIN-encoded. */
+    @Nullable
     private final PlainLongValuesReader plainReader;
 
     private LongFromUnsignedLongMaterializer(ValuesReader dataReader, int numValues) {

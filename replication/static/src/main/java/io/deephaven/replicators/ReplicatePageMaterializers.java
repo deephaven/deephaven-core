@@ -279,13 +279,14 @@ public class ReplicatePageMaterializers {
 
     /**
      * Boolean pages are bit-packed, so they never get a PLAIN fixed-width reader; drop the plain path along with its
-     * region markers.
+     * region markers and the {@code Nullable} import that only the plain reader uses.
      */
     private static String removePlainReader(final String path) throws IOException {
         final File file = new File(path);
         final List<String> lines =
                 ReplicationUtils.removeRegion(FileUtils.readLines(file, Charset.defaultCharset()), "plainReader");
-        lines.removeIf(line -> line.trim().matches("// (end)?region plainReader"));
+        lines.removeIf(line -> line.trim().matches("// (end)?region plainReader")
+                || line.equals("import org.jetbrains.annotations.Nullable;"));
         FileUtils.writeLines(file, lines);
         return path;
     }

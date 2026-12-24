@@ -7,6 +7,7 @@ import io.deephaven.UncheckedDeephavenException;
 import io.deephaven.parquet.base.PageMaterializer;
 import io.deephaven.parquet.base.PageMaterializerFactory;
 import org.apache.parquet.column.values.ValuesReader;
+import org.jetbrains.annotations.Nullable;
 
 import static io.deephaven.parquet.base.materializers.ParquetMaterializerUtils.MAX_CONVERTIBLE_MICROS;
 import static io.deephaven.parquet.base.materializers.ParquetMaterializerUtils.MICRO;
@@ -33,7 +34,8 @@ public class InstantNanosFromMicrosMaterializer extends LongMaterializerBase imp
     }
 
     private final ValuesReader dataReader;
-    /** {@link #dataReader} when the page is PLAIN-encoded, else null. */
+    /** {@link #dataReader} when the page is PLAIN-encoded. */
+    @Nullable
     private final PlainLongValuesReader plainReader;
 
     private InstantNanosFromMicrosMaterializer(ValuesReader dataReader, int numValues) {

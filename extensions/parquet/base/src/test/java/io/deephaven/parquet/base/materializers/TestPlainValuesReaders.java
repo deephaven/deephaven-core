@@ -27,9 +27,13 @@ import java.util.function.Supplier;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+/**
+ * {@link PlainValuesReaders} checked against parquet's own PLAIN readers: per-value reads, the bulk path of every
+ * materializer, bounds checks, and direct buffers.
+ */
 class TestPlainValuesReaders {
 
-    /** More than two scratch chunks, and not a multiple of one. */
+    /** More than two scratch chunks, and not a multiple of the chunk size, so the last chunk is partial. */
     private static final int COUNT = 2 * PlainIntValuesReader.SCRATCH_SIZE + 452;
 
     /** Builds a PLAIN page with parquet's own writer, so the bytes are what a real page would hold. */

@@ -6,6 +6,7 @@ package io.deephaven.parquet.base.materializers;
 import io.deephaven.parquet.base.PageMaterializer;
 import io.deephaven.parquet.base.PageMaterializerFactory;
 import org.apache.parquet.column.values.ValuesReader;
+import org.jetbrains.annotations.Nullable;
 
 import java.time.LocalDate;
 
@@ -28,7 +29,8 @@ public class LocalDateMaterializer extends ObjectMaterializerBase<LocalDate> imp
     }
 
     private final ValuesReader dataReader;
-    /** {@link #dataReader} when the page is PLAIN-encoded, else null. */
+    /** {@link #dataReader} when the page is PLAIN-encoded. */
+    @Nullable
     private final PlainIntValuesReader plainReader;
 
     private LocalDateMaterializer(ValuesReader dataReader, int numValues) {

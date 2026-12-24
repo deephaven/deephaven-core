@@ -10,6 +10,7 @@ package io.deephaven.parquet.base.materializers;
 import io.deephaven.parquet.base.PageMaterializer;
 import io.deephaven.parquet.base.PageMaterializerFactory;
 import org.apache.parquet.column.values.ValuesReader;
+import org.jetbrains.annotations.Nullable;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -46,7 +47,8 @@ public class LocalDateTimeFromNanosMaterializer extends ObjectMaterializerBase<L
     }
 
     private final ValuesReader dataReader;
-    /** {@link #dataReader} when the page is PLAIN-encoded, else null. */
+    /** {@link #dataReader} when the page is PLAIN-encoded. */
+    @Nullable
     private final PlainLongValuesReader plainReader;
 
     private LocalDateTimeFromNanosMaterializer(ValuesReader dataReader, int numValues) {
