@@ -32,7 +32,7 @@ NumPy business day calendars have no partial business days. If `True`, the funct
 
 ## Returns
 
-A [`numpy.busdaycalendar`](https://numpy.org/doc/stable/reference/generated/numpy.busdaycalendar.html) whose weekmask marks the calendar's weekend days as non-business days and whose holidays are the calendar's holidays, including partial holidays only when `include_partial` is `True`.
+A [`numpy.busdaycalendar`](https://numpy.org/doc/stable/reference/generated/numpy.busdaycalendar.html) whose weekmask, the seven true-or-false values that say which days from Monday to Sunday are business days, marks the calendar's weekend days as non-business days. Its holidays are the calendar's holidays, including partial holidays only when `include_partial` is `True`.
 
 The NumPy calendar does not keep the business calendar's valid date range. NumPy treats dates outside that range as business days or weekend days according to the weekmask alone.
 
