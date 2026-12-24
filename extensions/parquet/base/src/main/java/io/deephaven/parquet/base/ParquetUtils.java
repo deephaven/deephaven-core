@@ -12,7 +12,6 @@ import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 
-import static io.deephaven.base.FileUtils.URI_SEPARATOR;
 import static io.deephaven.base.FileUtils.URI_SEPARATOR_CHAR;
 
 public final class ParquetUtils {
@@ -29,7 +28,7 @@ public final class ParquetUtils {
     private static final String MAGIC_STR = "PAR1";
     public static final byte[] MAGIC = MAGIC_STR.getBytes(StandardCharsets.US_ASCII);
 
-    private static final String WINDOWS_FILE_SEPARATOR = "\\";
+    private static final char WINDOWS_FILE_SEPARATOR_CHAR = '\\';
 
     /**
      * The number of bytes to buffer before flushing while writing parquet files and metadata files.
@@ -43,10 +42,12 @@ public final class ParquetUtils {
 
     /**
      * @return the key value derived from the file path, used for storing each file's metadata in the combined
-     *         {@value #METADATA_FILE_NAME} and {@value #COMMON_METADATA_FILE_NAME} files.
+     *         {@value #METADATA_FILE_NAME} and {@value #COMMON_METADATA_FILE_NAME} files. Both {@code /} and {@code \}
+     *         are replaced with {@code _}, so the key does not depend on the operating system.
      */
     public static String getPerFileMetadataKey(final String filePath) {
-        return "deephaven_per_file_" + filePath.replace(File.separatorChar, '_');
+        return "deephaven_per_file_"
+                + filePath.replace(URI_SEPARATOR_CHAR, '_').replace(WINDOWS_FILE_SEPARATOR_CHAR, '_');
     }
 
     /**
@@ -98,7 +99,8 @@ public final class ParquetUtils {
         final URI relativeURI;
         try {
             // Sanitize the relative path before resolving it to avoid issues with separators and special characters
-            relativeURI = new URI(null, null, relativePath.replace(WINDOWS_FILE_SEPARATOR, URI_SEPARATOR), null);
+            relativeURI =
+                    new URI(null, null, relativePath.replace(WINDOWS_FILE_SEPARATOR_CHAR, URI_SEPARATOR_CHAR), null);
         } catch (final URISyntaxException e) {
             throw new UncheckedDeephavenException("Failed to create URI from relative path: " + relativePath, e);
         }
