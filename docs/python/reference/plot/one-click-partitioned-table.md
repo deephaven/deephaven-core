@@ -20,7 +20,7 @@ one_click_partitioned_table(
 <ParamTable>
 <Param name="pt" type="PartitionedTable">
 
-The source [partitioned table](../../how-to-guides/partitioned-tables.md). It must have at least one key column.
+The source [partitioned table](../../how-to-guides/partitioned-tables.md). It must have at least one key column, and its constituent tables must contain the key columns. When creating it with [`partition_by`](../table-operations/group-and-aggregate/partitionBy.md), leave `drop_keys` as `False`.
 
 </Param>
 <Param name="require_all_filters" type="bool" optional>

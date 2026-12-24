@@ -2,7 +2,7 @@
 title: plot_xy_hist
 ---
 
-The `plot_xy_hist` method creates a histogram, which divides numeric data into equal intervals (bins) and shows how many values fall in each one. The data comes from a [table](../../how-to-guides/new-and-empty-table.md) or from a Python list. If the [table](../../how-to-guides/new-and-empty-table.md) is ticking, the plot updates in real time.
+The `plot_xy_hist` method creates a histogram, which divides numeric data into equal intervals (bins) and shows how many values fall in each one. Bins that hold no values are not drawn. The data comes from a [table](../../how-to-guides/new-and-empty-table.md) or from a Python list. If the [table](../../how-to-guides/new-and-empty-table.md) is ticking, the plot updates in real time.
 
 Deephaven recommends [Deephaven Express](/core/plotly/docs/) for most plotting tasks. The built-in plotting API is no longer under active development.
 

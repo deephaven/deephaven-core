@@ -7,7 +7,7 @@ The `plotStyle` method sets how a plot draws its data, for example as lines, bar
 ## Syntax
 
 ```groovy syntax
-plotStyle(plotStyle)
+figure.plotStyle(plotStyle)
 ```
 
 ## Parameters

@@ -38,7 +38,7 @@ The [table](../../how-to-guides/new-and-empty-table.md) or [`SelectableDataSet`]
 </Param>
 <Param name="x" type="str | list[Instant] | None" optional>
 
-The name of the column in `t` that holds the X values, which are usually timestamps.
+The name of the column in `t` that holds the X values, which are usually timestamps. With `by`, the column type must be `Instant` or `java.util.Date`.
 
 </Param>
 <Param name="open" type="str | list[int] | list[float] | list[Instant] | None" optional>

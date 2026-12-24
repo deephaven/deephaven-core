@@ -64,7 +64,7 @@ result = source.update("X = 2 + 3 * sqrt(A) + a")
 
 ### User-defined functions in a query string
 
-A [closure](../../../how-to-guides/groovy-closures.md) assigned to a top-level variable is in the query scope, so [query strings](../../../how-to-guides/query-string-overview.md) can call it by name. A script method, such as `def myFunction(int a) { ... }`, is not in the query scope. The `(int)` cast is needed because a [closure](../../../how-to-guides/groovy-closures.md) returns an [`Object`](../types/objects.md).
+A [closure](../../../how-to-guides/groovy-closures.md) assigned at the top level without `def` or a type is in the query scope, so [query strings](../../../how-to-guides/query-string-overview.md) can call it by name. A closure declared with `def`, or a script method such as `def myFunction(int a) { ... }`, is not in the query scope. A [closure](../../../how-to-guides/groovy-closures.md) returns an [`Object`](../types/objects.md), so the example casts the result to `int` before it multiplies.
 
 ```groovy order=source,result
 myFunction = { int a -> a * (a + 1) }

@@ -33,7 +33,7 @@ A [`SelectableDataSet`](/core/javadoc/io/deephaven/plot/filters/SelectableDataSe
 </Param>
 <Param name="time" type="String">
 
-The name of the column in `t` or `sds` that holds the time values.
+The name of the column in `t` or `sds` that holds the time values. The column type must be `Instant` or `Date`.
 
 </Param>
 <Param name="open" type="String">

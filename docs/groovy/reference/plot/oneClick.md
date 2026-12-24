@@ -20,7 +20,7 @@ oneClick(t, requireAllFiltersToDisplay, byColumns...)
 <ParamTable>
 <Param name="pTable" type="PartitionedTable">
 
-The source [partitioned table](../../how-to-guides/partitioned-tables.md). Its key columns are the columns that users can filter on, and it must have at least one.
+The source [partitioned table](../../how-to-guides/partitioned-tables.md). Its key columns are the columns that users can filter on, and it must have at least one. Its constituent tables must contain the key columns, so do not set `dropKeys` to `true` when creating it with [`partitionBy`](../table-operations/group-and-aggregate/partitionBy.md).
 
 </Param>
 <Param name="t" type="Table">

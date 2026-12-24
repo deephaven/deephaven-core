@@ -10,6 +10,8 @@ title: plot_style
 Figure().axes(plot_style: str | PlotStyle | None = None) -> Figure
 ```
 
+The [`axes`](/core/pydoc/code/deephaven.plot.figure.html#deephaven.plot.figure.Figure.axes) method raises an error if every argument is `None`.
+
 ## Parameters
 
 <ParamTable>

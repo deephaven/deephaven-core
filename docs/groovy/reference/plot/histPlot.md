@@ -2,7 +2,7 @@
 title: histPlot
 ---
 
-The `histPlot` method creates a histogram, which divides numeric data into equal intervals (bins) and shows how many values fall in each one. The data comes from a [table](../../how-to-guides/new-and-empty-table.md) or from [arrays](../query-language/types/arrays.md) and lists. If the [table](../../how-to-guides/new-and-empty-table.md) is ticking, the plot updates in real time.
+The `histPlot` method creates a histogram, which divides numeric data into equal intervals (bins) and shows how many values fall in each one. Bins that hold no values are not drawn. The data comes from a [table](../../how-to-guides/new-and-empty-table.md) or from [arrays](../query-language/types/arrays.md) and lists. If the [table](../../how-to-guides/new-and-empty-table.md) is ticking, the plot updates in real time.
 
 ## Syntax
 
