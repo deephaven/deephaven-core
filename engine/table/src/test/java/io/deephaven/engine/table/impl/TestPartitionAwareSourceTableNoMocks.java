@@ -658,9 +658,9 @@ public class TestPartitionAwareSourceTableNoMocks {
 
     /**
      * One thread coalesces a deferred table during an update cycle without the update graph lock. Its condition uses a
-     * query scope parameter, so it cannot filter previous values, and the deferred where's snapshot waits for the
-     * shared lock. Another thread, already waiting for the exclusive lock when that happens, holds it once the cycle
-     * completes and coalesces the same deferred table. The two coalesces' where operations never overlap, both
+     * mutable query-scope variable, so it cannot filter previous values, and the deferred where's snapshot waits for
+     * the shared lock. Another thread, already waiting for the exclusive lock when that happens, holds it once the
+     * cycle completes and coalesces the same deferred table. The two coalesces' where operations never overlap, both
      * coalesces complete with the same result, and only that result filters rows added afterwards.
      */
     @Test
@@ -687,9 +687,10 @@ public class TestPartitionAwareSourceTableNoMocks {
             // the lock-free thread's attempt can then be abandoned only at the deferred where's snapshot
             source.coalesce();
         }
-        ExecutionContext.getContext().getQueryScope().putParam("threshold", 0L);
+        // an array is mutable, so the condition cannot filter previous values
+        ExecutionContext.getContext().getQueryScope().putParam("threshold", new long[] {0L});
         // copies of the filters, one for each coalesce, share what they capture
-        final RowSetCapturingFilter filter = new RowSetCapturingFilter(RawString.of("II + threshold >= 0"));
+        final RowSetCapturingFilter filter = new RowSetCapturingFilter(RawString.of("II + threshold[0] >= 0"));
         final OverlapRecordingFilter overlapRecordingFilter = new OverlapRecordingFilter(filter);
         final Table coalesced = coalesceWhileExclusiveLockHolderCoalesces(source.where(overlapRecordingFilter));
         assertEquals(4 * partitionSize, coalesced.size());
