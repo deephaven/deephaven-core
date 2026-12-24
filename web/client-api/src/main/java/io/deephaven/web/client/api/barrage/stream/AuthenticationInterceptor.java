@@ -118,7 +118,9 @@ public class AuthenticationInterceptor implements ClientInterceptor {
             if (status != null && status.getCode().equals(Status.Code.UNAUTHENTICATED)) {
                 this.state = State.UNAUTHENTICATED;
                 lastHeaderValue = null;
-            } else if (authHeader != null) {
+            } else if (authHeader != null && (status == null || status.isOk())) {
+                // A stream that fails without trailers is closed with the headers it received when it opened, which
+                // may carry a token older than the current one, so only headers and successful closes are trusted.
                 this.state = State.AUTHENTICATED;
                 lastHeaderValue = authHeader;
             }
