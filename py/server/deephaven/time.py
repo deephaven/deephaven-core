@@ -5,7 +5,7 @@
 """This module defines functions for handling Deephaven date/time data."""
 
 import datetime
-import math
+import sys
 import zoneinfo
 from typing import Literal, TypeAlias
 
@@ -36,7 +36,6 @@ _JPythonTimeComponents = jpy.get_type(
 _JLocalDate = jpy.get_type("java.time.LocalDate")
 _JLocalTime = jpy.get_type("java.time.LocalTime")
 _JInstant = jpy.get_type("java.time.Instant")
-_JZoneId = jpy.get_type("java.time.ZoneId")
 _JZonedDateTime = jpy.get_type("java.time.ZonedDateTime")
 _JDuration = jpy.get_type("java.time.Duration")
 _JPeriod = jpy.get_type("java.time.Period")
@@ -758,65 +757,23 @@ def to_time(dt: None | LocalTime | ZonedDateTime) -> datetime.time | None:
         raise DHError(e) from e
 
 
-# Seconds in 400 Gregorian years. The calendar repeats exactly every 400 years.
-_SECONDS_PER_400_YEARS = 146097 * 86400
-
-# A winter and a summer time in a recent year (2025-01-15 and 2025-07-15, 12:00 UTC), for comparing time zones
-_ZONE_CHECK_TIMESTAMPS = (1736942400, 1752580800)
+# Before Python 3.15, datetime.fromtimestamp() on Windows can't convert times before 1970, or just after it west of UTC
+_WINDOWS_FROMTIMESTAMP_LIMITED = sys.platform == "win32" and sys.version_info < (3, 15)
 
 
-def _jvm_zone_is_python_zone() -> bool:
-    """Whether the JVM's default time zone gives the same UTC offsets as Python's local time zone, in a recent winter
-    and summer. They normally do, since both come from the operating system's setting, unless one is overridden, for
-    example with -Duser.timezone or TZ.
-
-    Matching offsets don't prove the zones are the same: two zones can agree today and differ in the past. That only
-    matters where Python's local zone has a history of its own, and _local_datetime only calls this when fromtimestamp
-    fails, which is on Windows. There, Python's local zone is either the Windows time zone setting, which the JVM's
-    default zone is derived from and which has no history before 1970, or a POSIX-style TZ such as EST5EDT, never an
-    IANA zone such as America/Detroit."""
-    rules = _JZoneId.systemDefault().getRules()
-    for ts in _ZONE_CHECK_TIMESTAMPS:
-        python_offset = datetime.datetime.fromtimestamp(ts).astimezone().utcoffset()
-        jvm_offset = rules.getOffset(_JInstant.ofEpochSecond(ts)).getTotalSeconds()
-        if python_offset is None or python_offset.total_seconds() != jvm_offset:
-            return False
-    return True
-
-
-def _local_datetime(ts: float) -> datetime.datetime:
-    """The local date time for an epoch timestamp, as datetime.datetime.fromtimestamp(ts) returns it, in Python's local
-    time zone.
-
-    On Windows, fromtimestamp can't convert times before 1970, and Windows has no history of a zone's UTC offset and
-    daylight saving time rules for them. Those times use the JVM's rules for its default time zone, which has that
-    history, when that zone matches Python's local zone. Otherwise they are shifted by whole 400-year cycles into the
-    range fromtimestamp handles, converted there, and shifted back, which keeps the date right but applies the rules
-    of the shifted year."""
+def _fromtimestamp(ts: float) -> datetime.datetime:
+    """datetime.datetime.fromtimestamp(ts), with a clear error where Windows can't convert it."""
     try:
         return datetime.datetime.fromtimestamp(ts)
-    except (OSError, OverflowError, ValueError):
-        # Split ts into whole seconds and microseconds the way fromtimestamp does: round half to even, then carry
-        frac, whole = math.modf(ts)
-        seconds, micros = int(whole), round(frac * 1_000_000)
-        if micros >= 1_000_000:
-            seconds, micros = seconds + 1, micros - 1_000_000
-        elif micros < 0:
-            seconds, micros = seconds - 1, micros + 1_000_000
-        if _jvm_zone_is_python_zone():
-            zdt = _JInstant.ofEpochSecond(seconds).atZone(_JZoneId.systemDefault())
-            year, month, day = _JPythonTimeComponents.getLocalDateComponents(zdt)
-            hour, minute, second, _ = _JPythonTimeComponents.getLocalTimeComponents(zdt)
-            # fold=1 marks the second occurrence of a local time repeated when the clocks go back, as fromtimestamp sets
-            fold = int(zdt.withEarlierOffsetAtOverlap().toEpochSecond() != seconds)
-            return datetime.datetime(
-                year, month, day, hour, minute, second, micros, fold=fold
-            )
-        cycles = -(seconds // _SECONDS_PER_400_YEARS)
-        shifted = datetime.datetime.fromtimestamp(
-            seconds + cycles * _SECONDS_PER_400_YEARS
-        )
-        return shifted.replace(year=shifted.year - 400 * cycles, microsecond=micros)
+    except OSError as e:
+        if _WINDOWS_FROMTIMESTAMP_LIMITED:
+            raise DHError(
+                e,
+                "to_datetime can't convert times before 1970 on Windows with Python older than 3.15, because "
+                "Python's datetime.fromtimestamp() doesn't support them there. Use Python 3.15 or later, or "
+                "to_pd_timestamp() or to_np_datetime64(), which return the time in UTC on every platform.",
+            ) from e
+        raise
 
 
 def to_datetime(dt: None | Instant | ZonedDateTime) -> datetime.datetime | None:
@@ -831,7 +788,8 @@ def to_datetime(dt: None | Instant | ZonedDateTime) -> datetime.datetime | None:
         datetime.datetime
 
     Raises:
-        DHError, TypeError
+        DHError, TypeError: On Windows with Python older than 3.15, a time before 1970 raises a DHError, because
+            Python's datetime.fromtimestamp() doesn't support it there.
     """
     try:
         if dt is None:
@@ -839,17 +797,17 @@ def to_datetime(dt: None | Instant | ZonedDateTime) -> datetime.datetime | None:
         elif isinstance(dt, Instant.j_type):
             epoch_second, nano = _JPythonTimeComponents.getInstantComponents(dt)
             ts = epoch_second + (nano / _NANOS_PER_SECOND)
-            return _local_datetime(ts)
+            return _fromtimestamp(ts)
         elif isinstance(dt, ZonedDateTime.j_type):
             epoch_second, nano = _JPythonTimeComponents.getInstantComponents(dt)
             ts = epoch_second + (nano / _NANOS_PER_SECOND)
-            return _local_datetime(ts)
+            return _fromtimestamp(ts)
         else:
             raise TypeError(
                 "Unsupported conversion: " + str(type(dt)) + " -> datetime.datetime"
             )
-    except TypeError as e:
-        raise e
+    except (TypeError, DHError):
+        raise
     except Exception as e:
         raise DHError(e) from e
 

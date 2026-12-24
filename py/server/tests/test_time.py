@@ -3,8 +3,7 @@
 #
 
 import datetime
-import os
-import time as std_time
+import sys
 import types
 import unittest
 import unittest.mock
@@ -483,98 +482,24 @@ class TimeTestCase(BaseTestCase):
             to_datetime(False)
             self.fail("Expected TypeError")
 
+    @unittest.skipIf(
+        sys.platform == "win32" and sys.version_info < (3, 15),
+        "datetime.fromtimestamp() can't convert times before 1970 on Windows before Python 3.15",
+    )
     def test_to_datetime_before_1970(self):
-        target = datetime.datetime(1969, 7, 20, 20, 17, 40, 123456)
-        dt = _JDateTimeUtils.parseInstant("1969-07-20T20:17:40.123456Z")
-        self.assertEqual(to_datetime(dt), target)
-        dt = _JDateTimeUtils.parseZonedDateTime("1969-07-20T20:17:40.123456Z")
-        self.assertEqual(to_datetime(dt), target)
-
-    def test_to_datetime_when_fromtimestamp_fails(self):
-        # On Windows, datetime.fromtimestamp raises OSError for times before 1970
-        import deephaven.time as dh_time
-
-        class WindowsDatetime(datetime.datetime):
-            @classmethod
-            def fromtimestamp(cls, t, *args, **kwargs):
-                if t < 0:
-                    raise OSError(22, "Invalid argument")
-                return datetime.datetime.fromtimestamp(t, *args, **kwargs)
-
-        for text in (
-            "1969-07-20T20:17:40.123456Z",
-            "1900-02-28T23:59:59.999999Z",
-            "1500-01-01T00:00:00Z",
-            "2021-12-10T14:21:17.123456Z",
-            # Sub-microsecond parts round to the nearest microsecond, as fromtimestamp does, and can carry
-            "1969-07-20T20:17:40.123456900Z",
-            "1969-07-20T20:17:40.123456100Z",
-            "1969-12-31T23:59:58.999999600Z",
-            "1969-12-31T23:59:59.999999600Z",
-        ):
+        for text in ("1969-07-20T20:17:40.123456Z", "1900-01-01T00:00:00Z"):
             with self.subTest(text=text):
-                expected = to_datetime(_JDateTimeUtils.parseInstant(text))
-                with unittest.mock.patch.object(
-                    dh_time, "datetime", types.SimpleNamespace(datetime=WindowsDatetime)
-                ):
-                    self.assertEqual(
-                        to_datetime(_JDateTimeUtils.parseInstant(text)), expected
-                    )
-                    self.assertEqual(
-                        to_datetime(_JDateTimeUtils.parseZonedDateTime(text)), expected
-                    )
-
-    @unittest.skipUnless(hasattr(std_time, "tzset"), "needs time.tzset")
-    def test_to_datetime_uses_python_local_zone(self):
-        # The JVM's default time zone (-Duser.timezone) can differ from Python's; to_datetime returns Python's local
-        # time, with or without the fallback for times before 1970
-        import deephaven.time as dh_time
-
-        class WindowsDatetime(datetime.datetime):
-            @classmethod
-            def fromtimestamp(cls, t, *args, **kwargs):
-                if t < 0:
-                    raise OSError(22, "Invalid argument")
-                return datetime.datetime.fromtimestamp(t, *args, **kwargs)
-
-        j_time_zone = jpy.get_type("java.util.TimeZone")
-        old_j_default = j_time_zone.getDefault()
-        old_tz = os.environ.get("TZ")
-        try:
-            os.environ["TZ"] = "America/New_York"
-            std_time.tzset()
-            j_time_zone.setDefault(j_time_zone.getTimeZone("Asia/Tokyo"))
-            new_york = zoneinfo.ZoneInfo("America/New_York")
-            for text in ("1969-07-20T20:17:40.123456Z", "2021-12-10T14:21:17.123456Z"):
                 expected = (
                     datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
-                    .astimezone(new_york)
+                    .astimezone()
                     .replace(tzinfo=None)
                 )
-                with self.subTest(text=text):
-                    self.assertEqual(
-                        to_datetime(_JDateTimeUtils.parseInstant(text)), expected
-                    )
-                    with unittest.mock.patch.object(
-                        dh_time,
-                        "datetime",
-                        types.SimpleNamespace(datetime=WindowsDatetime),
-                    ):
-                        self.assertEqual(
-                            to_datetime(_JDateTimeUtils.parseInstant(text)), expected
-                        )
-        finally:
-            j_time_zone.setDefault(old_j_default)
-            if old_tz is None:
-                os.environ.pop("TZ", None)
-            else:
-                os.environ["TZ"] = old_tz
-            std_time.tzset()
+                self.assertEqual(
+                    to_datetime(_JDateTimeUtils.parseInstant(text)), expected
+                )
 
-    @unittest.skipUnless(hasattr(std_time, "tzset"), "needs time.tzset")
-    def test_to_datetime_fallback_uses_historical_rules(self):
-        # When the JVM's default time zone is Python's, the fallback for times before 1970 uses the zone's rules for the
-        # original date, which the JVM has, rather than those of a later year
+    def test_to_datetime_windows_limit(self):
+        # Before Python 3.15, datetime.fromtimestamp() raises OSError on Windows for times before 1970
         import deephaven.time as dh_time
 
         class WindowsDatetime(datetime.datetime):
@@ -584,57 +509,32 @@ class TimeTestCase(BaseTestCase):
                     raise OSError(22, "Invalid argument")
                 return datetime.datetime.fromtimestamp(t, *args, **kwargs)
 
-        j_time_zone = jpy.get_type("java.util.TimeZone")
-        old_j_default = j_time_zone.getDefault()
-        old_tz = os.environ.get("TZ")
-        try:
-            os.environ["TZ"] = "America/New_York"
-            std_time.tzset()
-            j_time_zone.setDefault(j_time_zone.getTimeZone("America/New_York"))
-            new_york = zoneinfo.ZoneInfo("America/New_York")
-            # 1969-03-20 was before that year's start of daylight saving time (April 27), so 07:00 EST. Today's rules,
-            # which start it in early March, would give 08:00 EDT.
-            cases = {
-                "1969-03-20T12:00:00Z": datetime.datetime(1969, 3, 20, 7, 0),
-                "1969-07-20T20:17:40.123456Z": datetime.datetime(
-                    1969, 7, 20, 16, 17, 40, 123456
-                ),
-                # The day before the first US daylight saving time began; today's rules would apply it
-                "1918-03-30T12:00:00Z": None,
-                # "War Time", daylight saving time all year; today's rules would give standard time in February
-                "1945-02-01T12:00:00Z": None,
-                # Daylight saving time ended at 06:00 UTC, so 01:30 happened twice; the second has fold=1
-                "1969-10-26T05:30:00Z": datetime.datetime(1969, 10, 26, 1, 30),
-                "1969-10-26T06:30:00Z": datetime.datetime(1969, 10, 26, 1, 30, fold=1),
-            }
-            for text, expected in cases.items():
-                if expected is None:
-                    expected = (
-                        datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
-                        .astimezone(new_york)
-                        .replace(tzinfo=None)
-                    )
-                with self.subTest(text=text):
-                    with unittest.mock.patch.object(
-                        dh_time,
-                        "datetime",
-                        types.SimpleNamespace(datetime=WindowsDatetime),
-                    ):
-                        # Equality of naive datetimes ignores fold, so compare it too
-                        for actual in (
-                            to_datetime(_JDateTimeUtils.parseInstant(text)),
-                            to_datetime(_JDateTimeUtils.parseZonedDateTime(text)),
-                        ):
-                            self.assertEqual(
-                                (actual, actual.fold), (expected, expected.fold)
-                            )
-        finally:
-            j_time_zone.setDefault(old_j_default)
-            if old_tz is None:
-                os.environ.pop("TZ", None)
-            else:
-                os.environ["TZ"] = old_tz
-            std_time.tzset()
+        windows = types.SimpleNamespace(datetime=WindowsDatetime)
+        with unittest.mock.patch.object(dh_time, "datetime", windows):
+            with unittest.mock.patch.object(
+                dh_time, "_WINDOWS_FROMTIMESTAMP_LIMITED", True
+            ):
+                for dt in (
+                    _JDateTimeUtils.parseInstant("1969-07-20T20:17:40Z"),
+                    _JDateTimeUtils.parseZonedDateTime("1969-07-20T20:17:40Z"),
+                ):
+                    with self.subTest(dt=str(dt)):
+                        with self.assertRaises(DHError) as cm:
+                            to_datetime(dt)
+                        self.assertIn("Python 3.15", str(cm.exception))
+                later = _JDateTimeUtils.parseInstant("2021-12-10T14:21:17Z")
+                self.assertEqual(
+                    to_datetime(later),
+                    datetime.datetime.fromtimestamp(1639146077),
+                )
+            # Elsewhere, the OSError is reported as before
+            with unittest.mock.patch.object(
+                dh_time, "_WINDOWS_FROMTIMESTAMP_LIMITED", False
+            ):
+                with self.assertRaises(DHError) as cm:
+                    to_datetime(_JDateTimeUtils.parseInstant("1969-07-20T20:17:40Z"))
+                self.assertNotIn("Python 3.15", str(cm.exception))
+                self.assertIsInstance(cm.exception.__cause__, OSError)
 
     def test_to_pd_timestamp(self):
         target = pd.Timestamp(
