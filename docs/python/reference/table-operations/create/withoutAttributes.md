@@ -26,7 +26,7 @@ A table with the specified attributes removed. Names that are not attributes of 
 
 ## Examples
 
-The following example removes the `InputTable` attribute from an [input table](./input-table.md) and uses [`attributes`](../metadata/attributes.md) to show the attributes before and after. The result is no longer an input table, but it shares the input table's data and keeps its other attributes, such as `AddOnly` and `AppendOnly`.
+The following example removes the [`InputTable`](/core/javadoc/io/deephaven/engine/table/Table.html#INPUT_TABLE_ATTRIBUTE) attribute from an [input table](./input-table.md) and uses [`attributes`](../metadata/attributes.md) to show the attributes before and after. The result is no longer an input table, but it shares the input table's data and keeps its other attributes, such as `AddOnly` and `AppendOnly`.
 
 ```python order=:log,source,result
 from deephaven import empty_table, input_table
