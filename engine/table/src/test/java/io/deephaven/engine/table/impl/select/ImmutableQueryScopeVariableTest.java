@@ -92,6 +92,8 @@ public class ImmutableQueryScopeVariableTest {
                 new Case("UUID", new UUID(1, 2), true),
                 new Case("null", null, true),
                 new Case("Table", TableTools.emptyTable(1), true),
+                // Exact class only: a subclass of a non-final type may be mutable.
+                new Case("BigInteger subclass", new BigInteger("1") {}, false),
                 new Case("int[]", new int[] {1}, false),
                 new Case("ArrayList", new ArrayList<>(List.of(1)), false));
     }
