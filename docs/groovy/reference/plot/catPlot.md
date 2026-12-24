@@ -2,139 +2,55 @@
 title: catPlot
 ---
 
-The `catPlot` method creates category histograms using data from Deephaven tables.
+The `catPlot` method creates a category plot, which shows one Y value for each discrete category on the X axis. If the source [table](../../how-to-guides/new-and-empty-table.md) is ticking, the plot updates in real time.
 
 ## Syntax
 
-```
+```groovy syntax
 catPlot(seriesName, t, categories, y)
-catPlot(seriesName, categories, y)
 catPlot(seriesName, sds, categories, y)
 catPlot(seriesName, categories, y)
 ```
 
 ## Parameters
 
-<ParamTable>
-<Param name="seriesName" type="String">
+With `t` or `sds`, `categories` and `y` are column names. Without them, they hold the values themselves. The UI cannot display a plot made that way, so put the values in a [table](../../how-to-guides/new-and-empty-table.md) first, for example with [`newTable`](../table-operations/create/newTable.md).
 
-The name (as a [String](../query-language/types/strings.md)) you want to use to identify the series on the plot itself.
+<ParamTable>
+<Param name="seriesName" type="Comparable">
+
+The name that identifies the series on the plot. This is usually a [string](../query-language/types/strings.md).
 
 </Param>
 <Param name="t" type="Table">
 
-The table that holds the data to be plotted.
-
-</Param>
-<Param name="categories" type="String">
-
-The name of the column from `t` or `sds` to be used for the categories.
-
-</Param>
-<Param name="categories" type="IndexableData<T>">
-
-The indexable data to be used for the categories.
-
-</Param>
-<Param name="categories" type="List<T>">
-
-The list of data to be used for the categories.
-
-</Param>
-<Param name="categories" type="double[]">
-
-The array of data to be used for the categories.
-
-</Param>
-<Param name="categories" type="float[]">
-
-The array of data to be used for the categories.
-
-</Param>
-<Param name="categories" type="int[]">
-
-The array of data to be used for the categories.
-
-</Param>
-<Param name="categories" type="long[]">
-
-The array of data to be used for the categories.
-
-</Param>
-<Param name="categories" type="<T>[]">
-
-The array of data to be used for the categories.
+The [table](../../how-to-guides/new-and-empty-table.md) that holds the data.
 
 </Param>
 <Param name="sds" type="SelectableDataSet">
 
-Selectable data set (e.g., OneClick filterable table).
+A [`SelectableDataSet`](/core/javadoc/io/deephaven/plot/filters/SelectableDataSet.html) that holds the data. Create one with [`oneClick`](./oneClick.md) so that users can filter the plot from the UI.
 
 </Param>
-<Param name="y" type="String">
+<Param name="categories" type="String | T[] | List<T> | IndexableData<T>">
 
-Y-values.
-
-</Param>
-<Param name="y" type="IndexableNumericData<T>">
-
-Y-values.
+The name of the column that holds the categories, or the categories themselves. If a category appears in more than one row of `t`, the plot shows the value from the last of those rows. `T` extends `Comparable`, so a primitive array such as `int[]` does not work: use `Integer[]` instead. [`IndexableData`](/core/javadoc/io/deephaven/plot/datasets/data/IndexableData.html) categories require [`IndexableNumericData`](/core/javadoc/io/deephaven/plot/datasets/data/IndexableNumericData.html) values for `y`.
 
 </Param>
-<Param name="y" type="double[]">
+<Param name="y" type="String | double[] | float[] | int[] | long[] | short[] | Instant[] | Date[] | T[] | List<T> | IndexableNumericData">
 
-Y-values.
-
-</Param>
-<Param name="y" type="float[]">
-
-Y-values.
-
-</Param>
-<Param name="y" type="int[]">
-
-Y-values.
-
-</Param>
-<Param name="y" type="long[]">
-
-Y-values.
-
-</Param>
-<Param name="y" type="short[]">
-
-Y-values.
-
-</Param>
-<Param name="y" type="DateTime[]">
-
-Y-values.
-
-</Param>
-<Param name="y" type="Date[]">
-
-Y-values.
-
-</Param>
-<Param name="y" type="List<T>">
-
-Y-values.
-
-</Param>
-<Param name="y" type="<T>[]">
-
-Y-values.
+The name of the column that holds the Y values, or the Y values themselves. `T` extends `Number`.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-A category plot.
+A new [`Figure`](/core/javadoc/io/deephaven/plot/Figure.html) that contains the category plot.
 
 ## Examples
 
-The following example plots data from a Deephaven table.
+The following example plots one value for each category in a [table](../../how-to-guides/new-and-empty-table.md).
 
 ```groovy order=source,result default=result
 source = newTable(
@@ -143,14 +59,27 @@ source = newTable(
 )
 
 result = catPlot("Categories Plot", source, "Categories", "Values")
-    .chartTitle("Categories And Values")
+    .chartTitle("Categories and Values")
     .show()
 ```
 
-<!--TODO: https://github.com/deephaven/deephaven.io/issues/2459 Add code examples -->
+To plot one series for each value in a grouping column, use [`catPlotBy`](./catPlotBy.md).
+
+To add error bars, use [`catErrorBar`](/core/javadoc/io/deephaven/plot/PlottingConvenience.html) with a [table](../../how-to-guides/new-and-empty-table.md) and the `LINE` [plot style](./plotStyle.md). The UI does not show error bars in the default bar style, and it cannot display them with a [`SelectableDataSet`](/core/javadoc/io/deephaven/plot/filters/SelectableDataSet.html).
 
 ## Related documentation
 
 - [How to use the Chart Builder](../../how-to-guides/user-interface/chart-builder.md)
 - [How to create category plots with the built-in API](../../how-to-guides/plotting/api-plotting.md#category)
-- [Javadoc](https://docs.deephaven.io/core/javadoc/io/deephaven/plot/Figure.html#catPlot(java.lang.Comparable,io.deephaven.engine.table.Table,java.lang.String,java.lang.String))
+- [Create new and empty tables](../../how-to-guides/new-and-empty-table.md)
+- [`catHistPlot`](./catHistPlot.md)
+- [`catPlotBy`](./catPlotBy.md)
+- [`newTable`](../table-operations/create/newTable.md)
+- [`oneClick`](./oneClick.md)
+- [`plotStyle`](./plotStyle.md)
+- [Strings](../query-language/types/strings.md)
+- [`IndexableData` Javadoc](/core/javadoc/io/deephaven/plot/datasets/data/IndexableData.html)
+- [`IndexableNumericData` Javadoc](/core/javadoc/io/deephaven/plot/datasets/data/IndexableNumericData.html)
+- [`PlottingConvenience` Javadoc](/core/javadoc/io/deephaven/plot/PlottingConvenience.html)
+- [`SelectableDataSet` Javadoc](/core/javadoc/io/deephaven/plot/filters/SelectableDataSet.html)
+- [Javadoc](/core/javadoc/io/deephaven/plot/Figure.html#catPlot(java.lang.Comparable,io.deephaven.engine.table.Table,java.lang.String,java.lang.String))

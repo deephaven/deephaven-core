@@ -2,110 +2,111 @@
 title: plot_ohlc
 ---
 
-The `plot_ohlc` method creates open, high, low, close (OHLC) plots using data from tables.
+The `plot_ohlc` method creates open, high, low, close (OHLC) plots. An OHLC plot shows four prices for each time slice: the first, highest, lowest, and last. If the source [table](../../how-to-guides/new-and-empty-table.md) is ticking, the plot updates in real time.
+
+Deephaven recommends [Deephaven Express](/core/plotly/docs/) for most plotting tasks. The built-in plotting API is no longer under active development.
 
 ## Syntax
 
-```python skip-test
+```python syntax
 plot_ohlc(
     series_name: str,
     t: Table | SelectableDataSet | None = None,
-    x: str | list[DateTime] | None = None,
-    open: str | list[int] | list[float] | list[DateTime] | None = None,
-    high: str | list[int] | list[float] | list[DateTime] | None = None,
-    low: str | list[int] | list[float] | list[DateTime] | None = None,
-    close: str | list[int] | list[float] | list[DateTime] | None = None,
+    x: str | list[Instant] | None = None,
+    open: str | list[int] | list[float] | list[Instant] | None = None,
+    high: str | list[int] | list[float] | list[Instant] | None = None,
+    low: str | list[int] | list[float] | list[Instant] | None = None,
+    close: str | list[int] | list[float] | list[Instant] | None = None,
     by: list[str] | None = None,
 ) -> Figure
 ```
 
 ## Parameters
 
-Every call needs `x`, `open`, `high`, `low` and `close`. Pass `t` when they are column names, and leave it out when they hold the values. `by` needs `t`.
+Pass `t`, `x`, `open`, `high`, `low`, and `close`. The signature also accepts lists of values in place of column names, without `t`. The UI cannot display a plot made that way, so put the values in a [table](../../how-to-guides/new-and-empty-table.md) first, for example with [`new_table`](../table-operations/create/newTable.md).
 
 <ParamTable>
 <Param name="series_name" type="str">
 
-The name you want to use to identify the series on the plot itself.
+The name that identifies the series on the plot.
 
 </Param>
 <Param name="t" type="Table | SelectableDataSet | None" optional>
 
-The table (or other selectable data set) that holds the data to be plotted.
+The [table](../../how-to-guides/new-and-empty-table.md) or [`SelectableDataSet`](../query-language/types/SelectableDataSet.md) that holds the data.
 
 </Param>
-<Param name="x" type="str | list[DateTime] | None" optional>
+<Param name="x" type="str | list[Instant] | None" optional>
 
-The name of the column of data to be used for the X value.
-
-</Param>
-<Param name="open" type="str | list[int] | list[float] | list[DateTime] | None" optional>
-
-The name of the column of data to be used for the open value.
+The name of the column in `t` that holds the X values, which are usually timestamps.
 
 </Param>
-<Param name="high" type="str | list[int] | list[float] | list[DateTime] | None" optional>
+<Param name="open" type="str | list[int] | list[float] | list[Instant] | None" optional>
 
-The name of the column of data to be used for the high value.
-
-</Param>
-<Param name="low" type="str | list[int] | list[float] | list[DateTime] | None" optional>
-
-The name of the column of data to be used for the low value.
+The name of the column in `t` that holds the open values.
 
 </Param>
-<Param name="close" type="str | list[int] | list[float] | list[DateTime] | None" optional>
+<Param name="high" type="str | list[int] | list[float] | list[Instant] | None" optional>
 
-The name of the column of data to be used for the close value.
+The name of the column in `t` that holds the high values.
+
+</Param>
+<Param name="low" type="str | list[int] | list[float] | list[Instant] | None" optional>
+
+The name of the column in `t` that holds the low values.
+
+</Param>
+<Param name="close" type="str | list[int] | list[float] | list[Instant] | None" optional>
+
+The name of the column in `t` that holds the close values.
 
 </Param>
 <Param name="by" type="list[str] | None" optional>
 
-Columns that hold grouping data.
+The grouping columns. The plot has one series for each unique value, or combination of values, in these columns. Each series name combines `series_name` and the group's value. Requires `t`. `by` does not work with a [`SelectableDataSet`](../query-language/types/SelectableDataSet.md).
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-An open, high, low, close (OHLC) plot with a single axes.
+A new [`Figure`](/core/pydoc/code/deephaven.plot.figure.html#deephaven.plot.figure.Figure) that contains the OHLC series.
 
 ## Examples
 
-The following example plots data from a Deephaven table.
+### Plot one series
 
-```python test-set=1 order=null
-from deephaven import read_csv
-from deephaven import agg
+The following example groups BTC trades into one-minute bins and uses [`agg_by`](../table-operations/group-and-aggregate/aggBy.md) to compute the open, high, low, and close price of each bin. The trades in the file are not in time order, so the example [sorts](../table-operations/sort/sort.md) them by `Timestamp` first. That way, [`agg.first`](../table-operations/group-and-aggregate/AggFirst.md) and [`agg.last`](../table-operations/group-and-aggregate/AggLast.md) return the earliest and latest trade in each bin.
+
+```python test-set=1 order=btc_plot,btc_ohlc
+from deephaven import agg, read_csv
 from deephaven.plot.figure import Figure
 
-crypto_trades = read_csv(
-    "https://media.githubusercontent.com/media/deephaven/examples/main/CryptoCurrencyHistory/CSV/CryptoTrades_20210922.csv"
+crypto_trades = (
+    read_csv(
+        "https://media.githubusercontent.com/media/deephaven/examples/main/CryptoCurrencyHistory/CSV/CryptoTrades_20210922.csv"
+    )
+    .update(["TimestampBin = lowerBin(Timestamp, MINUTE)"])
+    .sort("Timestamp")
 )
 
 agg_list = [
-    agg.last(cols=["CloseTime = Timestamp"]),
-    agg.first(cols=["OpenTime = Timestamp"]),
+    agg.first(cols=["Open = Price"]),
     agg.max_(cols=["High = Price"]),
     agg.min_(cols=["Low = Price"]),
+    agg.last(cols=["Close = Price"]),
 ]
 
-btc_bin = crypto_trades.where(filters=["Instrument=`BTC/USD`"]).update(
-    formulas=["TimestampBin = lowerBin(Timestamp, MINUTE)"]
+btc_ohlc = crypto_trades.where("Instrument = `BTC/USD`").agg_by(
+    agg_list, by=["TimestampBin"]
 )
 
-t_ohlc = (
-    btc_bin.agg_by(agg_list, by=["TimestampBin"])
-    .join(table=btc_bin, on=["CloseTime = Timestamp"], joins=["Close = Price"])
-    .join(table=btc_bin, on=["OpenTime = Timestamp"], joins=["Open = Price"])
-)
-
-plot_ohlc = (
+btc_plot = (
     Figure()
-    .figure_title("BTC OHLC - Aug 22 2021")
+    .figure_title("BTC OHLC - Sep 22 2021")
     .plot_ohlc(
         series_name="BTC",
-        t=t_ohlc,
+        t=btc_ohlc,
         x="TimestampBin",
         open="Open",
         high="High",
@@ -116,47 +117,53 @@ plot_ohlc = (
 )
 ```
 
-## Shared Axes
+### Plot one series per group
 
-Just like [XY series](./plot.md) plots, the Open, High, Low and Close plot can also be used to present multiple series on the same chart, including the use of multiple X or Y axes. An example of this follows:
+The following example uses `by` to plot daily stock prices, with one series for each value in the `Symbol` column.
 
-```python test-set=1 order=null
-from deephaven import agg as agg
+```python order=grouped_plot,stock_ohlc
+from deephaven import read_csv
 from deephaven.plot.figure import Figure
 
-btc_bin = crypto_trades.where(filters=["Instrument=`BTC/USD`"]).update(
-    formulas=["TimestampBin = lowerBin(Timestamp, MINUTE)"]
+stock_ohlc = (
+    read_csv(
+        "https://media.githubusercontent.com/media/deephaven/examples/main/TechStockPortfolio/csv/tech_stock_portfolio_slim.csv"
+    )
+    .where("Symbol in `INTC`, `MSFT`")
+    .update("Date = parseInstant(Date + `T00:00:00 ET`)")
 )
 
-eth_bin = crypto_trades.where(filters=["Instrument=`ETH/USD`"]).update(
-    formulas=["TimestampBin = lowerBin(Timestamp, MINUTE)"]
-)
-
-agg_list = [
-    agg.last(cols=["CloseTime = Timestamp"]),
-    agg.first(cols=["OpenTime = Timestamp"]),
-    agg.max_(["High = Price"]),
-    agg.min_(["Low = Price"]),
-]
-
-btc_ohlc = (
-    btc_bin.agg_by(agg_list, by=["TimestampBin"])
-    .join(table=btc_bin, on=["CloseTime = Timestamp"], joins=["Close = Price"])
-    .join(table=btc_bin, on=["OpenTime = Timestamp"], joins=["Open = Price"])
-)
-
-eth_ohlc = (
-    eth_bin.agg_by(agg_list, by=["TimestampBin"])
-    .join(table=eth_bin, on=["CloseTime = Timestamp"], joins=["Close = Price"])
-    .join(table=eth_bin, on=["OpenTime = Timestamp"], joins=["Open = Price"])
-)
-
-plot_ohlc = (
+grouped_plot = (
     Figure()
-    .figure_title("BTC and ETC OHLC - Aug 22 2021")
+    .plot_ohlc(
+        series_name="Stock",
+        t=stock_ohlc,
+        x="Date",
+        open="Open",
+        high="High",
+        low="Low",
+        close="Close",
+        by=["Symbol"],
+    )
+    .show()
+)
+```
+
+## Shared axes
+
+Like [XY series](./plot.md) plots, OHLC plots can show multiple series on the same chart, including on multiple X or Y axes. In the following example, [`x_twin`](/core/pydoc/code/deephaven.plot.figure.html#deephaven.plot.figure.Figure.x_twin) gives ETH its own Y axis, so that its much lower price does not flatten the series. The example reuses the `crypto_trades`, `agg_list`, and `btc_ohlc` variables from [Plot one series](#plot-one-series).
+
+```python test-set=1 order=btc_eth_plot,eth_ohlc
+eth_ohlc = crypto_trades.where("Instrument = `ETH/USD`").agg_by(
+    agg_list, by=["TimestampBin"]
+)
+
+btc_eth_plot = (
+    Figure()
+    .figure_title("BTC and ETH OHLC - Sep 22 2021")
     .plot_ohlc(
         series_name="BTC",
-        t=t_ohlc,
+        t=btc_ohlc,
         x="TimestampBin",
         open="Open",
         high="High",
@@ -166,7 +173,7 @@ plot_ohlc = (
     .x_twin()
     .plot_ohlc(
         series_name="ETH",
-        t=t_ohlc,
+        t=eth_ohlc,
         x="TimestampBin",
         open="Open",
         high="High",
@@ -181,5 +188,14 @@ plot_ohlc = (
 
 - [How to use the Chart Builder](../../how-to-guides/user-interface/chart-builder.md)
 - [How to create OHLC plots with the built-in API](../../how-to-guides/plotting/api-plotting.md#ohlc)
-- [`plot`](./plot.md)
+- [Create new and empty tables](../../how-to-guides/new-and-empty-table.md)
+- [Deephaven Express](/core/plotly/docs/)
+- [`agg_by`](../table-operations/group-and-aggregate/aggBy.md)
+- [`agg.first`](../table-operations/group-and-aggregate/AggFirst.md)
+- [`agg.last`](../table-operations/group-and-aggregate/AggLast.md)
+- [`new_table`](../table-operations/create/newTable.md)
+- [`plot_xy`](./plot.md)
+- [`sort`](../table-operations/sort/sort.md)
+- [`SelectableDataSet`](../query-language/types/SelectableDataSet.md)
+- [`x_twin` Pydoc](/core/pydoc/code/deephaven.plot.figure.html#deephaven.plot.figure.Figure.x_twin)
 - [Pydoc](/core/pydoc/code/deephaven.plot.figure.html#deephaven.plot.figure.Figure.plot_ohlc)

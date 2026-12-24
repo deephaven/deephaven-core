@@ -2,7 +2,9 @@
 title: one_click
 ---
 
-The `one_click` method creates a [`SelectableDataSet`](../../reference/query-language/types/SelectableDataSet.md) with the specified columns from a source table. This is useful for dynamic plotting, where Deephaven requires a [`SelectableDataSet`](../../reference/query-language/types/SelectableDataSet.md) instead of a standard table to execute certain operations.
+The `one_click` method creates a [`SelectableDataSet`](../query-language/types/SelectableDataSet.md) from a [table](../../how-to-guides/new-and-empty-table.md), so that a plot can be filtered from the UI. It partitions the [table](../../how-to-guides/new-and-empty-table.md) by the columns in `by`, and filters on those columns choose which rows a plot displays.
+
+This is the data source for a [dynamic plot](../../how-to-guides/plotting/api-plotting.md#dynamic-plots): a plot that redraws to show only the rows that match the values a user picks in the UI.
 
 ## Syntax
 
@@ -15,20 +17,20 @@ one_click(t: Table, by: list[str] | None = None, require_all_filters: bool = Fal
 <ParamTable>
 <Param name="t" type="Table">
 
-The source table.
+The source [table](../../how-to-guides/new-and-empty-table.md).
 
 </Param>
 <Param name="by" type="list[str] | None" optional>
 
-The selected columns.
+The columns that users can filter on. At least one column is required: leaving `by` at its default of `None` raises an error.
 
 </Param>
 <Param name="require_all_filters" type="bool" optional>
 
-Whether to display data when some, but not all, [input filters](../../how-to-guides/user-interface/filters.md) are applied.
+Whether the plot waits until every column in `by` has a [filter](../../how-to-guides/user-interface/filters.md).
 
-- `False` (default) will display data when not all filters are applied.
-- `True` will only display data when appropriate filters are applied.
+- `False` (default): The plot displays data before all the filters are set.
+- `True`: The plot displays data only after a filter is set on every column in `by`.
 
 </Param>
 </ParamTable>
@@ -39,9 +41,9 @@ A [`SelectableDataSet`](../query-language/types/SelectableDataSet.md).
 
 ## Examples
 
-In this example, we create a source table, then use `one_click` to create a [`SelectableDataSet`](../query-language/types/SelectableDataSet.md) copy of the table. Then, we use [`plot_xy`](./plot.md) to turn our [`SelectableDataSet`](../query-language/types/SelectableDataSet.md) into a plot, which can then be filtered via [**Controls > Input Filter**](../../how-to-guides/user-interface/filters.md#input-filters) in the user interface.
+The following example reads a [table](../../how-to-guides/new-and-empty-table.md) with [`read_csv`](../data-import-export/CSV/readCsv.md) and passes it to `one_click` to create a [`SelectableDataSet`](../query-language/types/SelectableDataSet.md) that filters on `Instrument`. It then plots the data set with [`plot_xy`](./plot.md). To filter the plot, select [**Controls > Input Filter**](../../how-to-guides/user-interface/filters.md#input-filters) in the UI.
 
-```python order=null
+```python order=plot
 from deephaven import read_csv
 from deephaven.plot.selectable_dataset import one_click
 from deephaven.plot.figure import Figure
@@ -61,11 +63,13 @@ plot = (
 )
 ```
 
-![A user creates a plot using the Input Filter tool](../../assets/reference/plot/oneclick.gif)
-
 ## Related documentation
 
-- [How to create plots with the built-in API](../../how-to-guides/plotting/api-plotting.md)
-- [`read_csv`](../../reference/data-import-export/CSV/readCsv.md)
+- [How to create dynamic plots with the built-in API](../../how-to-guides/plotting/api-plotting.md#dynamic-plots)
+- [Filter without writing queries](../../how-to-guides/user-interface/filters.md)
+- [Create new and empty tables](../../how-to-guides/new-and-empty-table.md)
+- [`one_click_partitioned_table`](./one-click-partitioned-table.md)
 - [`plot_xy`](./plot.md)
+- [`read_csv`](../data-import-export/CSV/readCsv.md)
+- [`SelectableDataSet`](../query-language/types/SelectableDataSet.md)
 - [Pydoc](/core/pydoc/code/deephaven.plot.selectable_dataset.html#deephaven.plot.selectable_dataset.one_click)
