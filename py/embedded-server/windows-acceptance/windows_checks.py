@@ -48,7 +48,7 @@ import numpy.typing as npt
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
-from deephaven import empty_table, parquet, read_csv, write_csv
+from deephaven import DHError, empty_table, parquet, read_csv, write_csv
 from deephaven._udf import _parse_signature
 from deephaven.experimental.data_index import has_data_index
 from deephaven.pandas import to_pandas
@@ -445,11 +445,19 @@ check("udf: values above 2^31 and nulls", udf_big_values_and_nulls)
 
 # to_datetime returns a naive local time. Compare with the JVM's own conversion to local time.
 _JZoneId = jpy.get_type("java.time.ZoneId")
+# Before Python 3.15, Python's datetime.fromtimestamp() can't convert times before 1970 on Windows, so to_datetime
+# raises a DHError that says so. That's the intended behavior there; Python 3.15 converts them.
+_FROMTIMESTAMP_LIMITED = sys.version_info < (3, 15)
 
 
 def to_datetime_check(iso):
     instant = to_j_instant(iso)
-    got = to_datetime(instant)
+    try:
+        got = to_datetime(instant)
+    except DHError as e:
+        if _FROMTIMESTAMP_LIMITED and "Python 3.15" in str(e):
+            return "not supported before Python 3.15 on Windows: a clear DHError, as intended"
+        raise
     want = datetime.fromisoformat(
         str(instant.atZone(_JZoneId.systemDefault()).toLocalDateTime().toString())
     )
@@ -934,7 +942,7 @@ KNOWN_ISSUES = [
     "jpy: PyObject getIntValue()/getLongValue() use a 32-bit C long on Windows, so casting a Python object column "
     "with ints beyond 2^31 fails with OverflowError.",
     "deephaven.time.to_j_instant fails with OSError for a naive datetime before or just after 1970 "
-    "(datetime.timestamp() on Windows).",
+    "(datetime.timestamp() on Windows before Python 3.15).",
     "JS plugin manifest.json 'main' gets a backslash on Windows (JsPluginManifestEntry uses Path.toString()).",
     "deephaven server --extra-classpath splits an unquoted path with spaces, by design; quote it inside the value.",
 ]
