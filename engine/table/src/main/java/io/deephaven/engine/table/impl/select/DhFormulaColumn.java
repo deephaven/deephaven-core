@@ -860,15 +860,15 @@ public class DhFormulaColumn extends AbstractFormulaColumn {
      * Whether a query-scope value contributes no state to a formula or filter that reads it: null, a {@link Table}, or
      * a {@link ClassUtils#isJvmImmutableType JVM immutable type}. Any other value may be mutable, so a formula reading
      * it must be evaluated in order, and a filter reading it must not filter previous values off the lock.
+     * <p>
+     * A Table is the same data set even as it ticks. Off the update graph, an operation reading it either needs no lock
+     * or takes one; on it, a table holding Table values must list them as dependencies, so they are current when an
+     * operation is instantiated. Stateless formulas run in parallel, which partitioned-table transforms need.
      *
      * @param value the query-scope value
      * @return true if the value is immutable
      */
     static boolean isImmutableValue(final Object value) {
-        // A Table is the same data set even as it ticks. Off the update graph, an operation reading it either needs no
-        // lock or takes one; on it, a table holding Table values must list them as dependencies, so they are current
-        // when an operation is instantiated. Stateless formulas run in parallel, which partitioned-table transforms
-        // need.
         return value == null || value instanceof Table || ClassUtils.isJvmImmutableType(value.getClass());
     }
 
