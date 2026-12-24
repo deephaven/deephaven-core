@@ -34,7 +34,7 @@ NumPy business day calendars have no partial business days. If `True`, the funct
 
 A [`numpy.busdaycalendar`](https://numpy.org/doc/stable/reference/generated/numpy.busdaycalendar.html) whose weekmask, the seven true-or-false values that say which days from Monday to Sunday are business days, marks the calendar's weekend days as non-business days. Its holidays are the calendar's holidays, including partial holidays only when `include_partial` is `True`.
 
-The NumPy calendar does not keep the business calendar's valid date range. NumPy treats dates outside that range as business days or weekend days according to the weekmask alone.
+The NumPy calendar does not keep the business calendar's valid date range. NumPy accepts dates outside that range and uses the weekmask and the holiday list to decide whether they are business days. The holiday list may not cover those dates.
 
 Raises a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError) if `cal` is `None` or is not a Java [`BusinessCalendar`](/core/javadoc/io/deephaven/time/calendar/BusinessCalendar.html), or if the conversion fails.
 
