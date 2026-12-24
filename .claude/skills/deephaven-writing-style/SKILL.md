@@ -73,6 +73,7 @@ Capitalize:
 - ScriptSession
 - Barrage
 - Barrier (the concurrency-control concept and class; the generic phrase "ordering barrier" in prose stays lowercase)
+- Selectable, Filter, and ConcurrencyControl (the classes and the concepts they name; the operation "filter" stays lowercase)
 
 ## Code formatting
 
@@ -181,7 +182,7 @@ In a small number of cases, method names may differ from the snake_case/camelCas
 
 ## Backticks
 
-Enclose: method names (`naturalJoin`), classes (`SystemTableLogger`), variables (`t`), file paths (`/tmp/etcd.snap`), and **column names in prose** ("column `A` finishes before column `B`", "the `Price` column"). Corpus count on 2026-10-07 across `docs/python`: about 509 backticked column names in prose (`` column `Name` ``, `` `Name` column ``) against about 59 bare ones, and the bare ones are mostly headings and UI labels, so backticking is the standard. Don't change column names inside fenced code blocks or code comments, and don't backtick the generic word "column".
+Enclose: method names (`naturalJoin`), classes (`SystemTableLogger`), variables (`t`), file paths (`/tmp/etcd.snap`), and **column names in prose** ("column `A` finishes before column `B`", "the `Price` column"). Don't change column names inside fenced code blocks or code comments, and don't backtick the generic word "column".
 
 ## Code example tags
 

@@ -54,10 +54,8 @@ weigh:
   headings, and some pages nest a ` ``` ` example inside a ` ```` ` outer fence (e.g.
   `docs/snapshotter/README.md`). This awk one-liner tracks the opening fence's backtick count and
   only closes on a line with at least that many, which handles plain and nested column-1 backtick
-  fences — but this doc set also contains fence styles it does *not* recognize: indented fences
-  (`docs/python/how-to-guides/debugging/embedded-setup.md:119`,
-  `docs/groovy/how-to-guides/install-use-plugins.md:46`) and blockquoted fences
-  (`docs/python/how-to-guides/use-uris.md:186`), plus `~~~` fences it was never meant to catch.
+  fences — but it does *not* recognize fences that are indented (common under list items) or
+  blockquoted, or `~~~` fences.
   It's a fast first pass, not full coverage:
   `` awk 'match($0,/^`{3,}/){len=RLENGTH; if(!f){f=1;delim=len} else if(len>=delim){f=0}; next} f{next} /^#/{print NR": "$0}' <file> ``.
   Treat its output as a draft, not ground truth — skim the file once yourself against the

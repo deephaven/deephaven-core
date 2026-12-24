@@ -318,13 +318,13 @@ it can be excluded from the report.
 | **New or changed Groovy API** | `engine/table/src/main/java/.../GroovyDeephavenSession.java`, `engine/table/src/main/resources/groovy/`, `@ScriptApi`-annotated methods, server console wiring | New bindings, changed script-session behavior |
 | **New or changed gRPC services** | `proto/proto-backplane-grpc/`, `server/src/.../server/` | New RPCs, changed request/response shapes, new services |
 | **New or changed configuration properties** | `props/`, `Configuration/`, `*Configuration.java`, system properties parsed from `-D` flags | New properties, changed defaults, removed properties |
-| **New or changed server behavior** | `server/`, `server-jetty-app/`, authentication/authorization changes | Startup behavior, auth flows, deployment changes |
+| **New or changed server behavior** | `server/`, `server/jetty-app/`, authentication/authorization changes | Startup behavior, auth flows, deployment changes |
 | **New or changed extensions/integrations** | `extensions/*/`, new connectors (Parquet, Kafka, Iceberg, S3, CSV, JSON, JDBC, Arrow) | New data source support, changed import/export behavior |
 | **New or changed client APIs** | `java-client/`, `py/client/`, `cpp-client/`, `R/`, `web/client-api/` | New client methods, changed connection behavior |
 | **New or changed table operations** | `engine/table/impl/` (joins, aggregations, filters, update-by, sort) | New operations, changed operation semantics |
 | **New or changed SQL support** | `engine/sql/`, `sql/` | New SQL syntax, changed query behavior |
 | **UI changes** | `web/client-ui/`, `web/client-api/`, plugin UI | New UI features, changed workflows |
-| **New or changed Docker/deployment** | `docker/`, `server-jetty-app/`, Gradle application tasks | Changed deployment steps, new images, new startup flags |
+| **New or changed Docker/deployment** | `docker/`, `server/jetty-app/`, Gradle application tasks | Changed deployment steps, new images, new startup flags |
 
 ### What makes a change internal-only
 
@@ -336,11 +336,11 @@ it can be excluded from the report.
 | **Internal refactoring** | Package-private classes, `@InternalUseOnly` classes, unchanged public API | No user-visible change |
 | **Performance-only** | Same API, same behavior, faster execution | No docs unless new config knobs or changed defaults |
 | **Dependency updates** | `gradle/libs.versions.toml`, version bumps | Unless a user-facing dependency changed its API |
-| **Liveness/ref-counting internals** | `engine/liveness/`, `ReferenceCounted` changes | Engine internal |
+| **Liveness/ref-counting internals** | `engine/updategraph/src/main/java/io/deephaven/engine/liveness/`, `ReferenceCounted` changes | Engine internal |
 | **UpdateGraph internals** | Notification ordering, cycle mechanics | Engine internal unless new user-facing config |
 | **Documentation-only changes** | `docs/`, `.devin/rules/`, `.claude/skills/` | Already documentation or tooling |
 
-**Tie-break rule:** some paths appear in both tables (e.g., `*.gradle` files, `server-jetty-app/`,
+**Tie-break rule:** some paths appear in both tables (e.g., `*.gradle` files, `server/jetty-app/`,
 dependency updates). When a commit touches files that match both user-facing and internal-only
 rows, **the user-facing classification wins** — inspect the diff. A Gradle change that modifies
 application startup flags or deployment behavior is user-facing even though `*.gradle` is listed
