@@ -267,7 +267,7 @@ Figure().plot_cat(series_name="series_name", t=t, category="Category", y="Y").sh
 - `t` is the table that holds the data you want to plot.
 - `category` is the name of the column that holds the category values.
 - `y` is the name of the column that holds the Y values.
-- `y_low` and `y_high` (optional) are the names of columns that hold lower and upper Y error-bar values. Passing both creates a category error-bar plot.
+- `y_low` and `y_high` (optional) are the names of columns that hold lower and upper Y error-bar values. Pass both, and set the [plot style](../../reference/plot/plotStyle.md) to `LINE`, because the default bar style does not show error bars. Error bars do not work with `by`.
 - `by` (optional) is a list of one or more columns that hold grouping data. Deephaven plots a separate series for each unique value, or combination of values, in the `by` columns.
 - [`show`](/core/pydoc/code/deephaven.plot.figure.html#deephaven.plot.figure.Figure.show) returns a displayable version of the figure. Assign the result to a variable to see the plot in the console.
 
@@ -694,7 +694,7 @@ Your table may already have the structure [`plot_treemap`](../../reference/plot/
 - An ID column, which identifies each item.
 - A parent column, which names the item each one sits under.
 
-Following the parents up from any item must end at one top-level value, called the root. The root doesn't need a row of its own. In the examples below, `root` appears only in the parent column. When your table has this structure, use the following syntax:
+Following the parents up from any item ends at a top-level value, called the root. The root doesn't need a row of its own. In the examples below, `root` appears only in the parent column. When your table has this structure, use the following syntax:
 
 ```python syntax
 Figure().plot_treemap(

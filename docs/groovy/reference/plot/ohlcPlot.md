@@ -2,307 +2,123 @@
 title: ohlcPlot
 ---
 
-The `ohlcPlot` method creates open, high, low, close (OHLC) plots using data from tables.
+The `ohlcPlot` method creates open, high, low, close (OHLC) plots. An OHLC plot shows four prices for each time slice: the first, highest, lowest, and last. If the source [table](../../how-to-guides/new-and-empty-table.md) is ticking, the plot updates in real time.
 
 ## Syntax
 
-```
+```groovy syntax
 ohlcPlot(seriesName, t, time, open, high, low, close)
-ohlcPlot(seriesName, time, open high, low, close)
 ohlcPlot(seriesName, sds, time, open, high, low, close)
-ohlcPlot(seriesName, t, time, open, high, low, close)
+ohlcPlot(seriesName, time, open, high, low, close)
 ```
-
-<!--
-
-(seriesName, [x], [y])
-(seriesName, function)
--->
 
 ## Parameters
 
-<ParamTable>
-<Param name="seriesName" type="String">
+With `t` or `sds`, `time`, `open`, `high`, `low`, and `close` are column names. Without them, they hold the values themselves. The UI cannot display a plot made that way, so put the values in a [table](../../how-to-guides/new-and-empty-table.md) first, for example with [`newTable`](../table-operations/create/newTable.md).
 
-The name you want to use to identify the series on the plot itself.
+<ParamTable>
+<Param name="seriesName" type="Comparable">
+
+The name that identifies the series on the plot. This is usually a [string](../query-language/types/strings.md).
 
 </Param>
-<Param name="t" type="table">
+<Param name="t" type="Table">
 
-The table that holds the data to be plotted.
+The [table](../../how-to-guides/new-and-empty-table.md) that holds the data.
 
 </Param>
 <Param name="sds" type="SelectableDataSet">
 
-A selectable data set (e.g., OneClick filterable table).
+A [`SelectableDataSet`](/core/javadoc/io/deephaven/plot/filters/SelectableDataSet.html) that holds the data. Create one with [`oneClick`](./oneClick.md) so that users can filter the plot from the UI.
 
 </Param>
-<Param name="time" type="String">
+<Param name="time" type="String | Instant[] | Date[] | IndexableNumericData">
 
-Column in `t` or `sds` that holds time data.
-
-</Param>
-<Param name="time" type="IndexableNumericData">
-
-Time data.
+The name of the column that holds the time values, or the time values themselves. [`IndexableNumericData`](/core/javadoc/io/deephaven/plot/datasets/data/IndexableNumericData.html) time values require [`IndexableNumericData`](/core/javadoc/io/deephaven/plot/datasets/data/IndexableNumericData.html) prices.
 
 </Param>
-<Param name="time" type="DateTime">
+<Param name="open" type="String | double[] | float[] | int[] | long[] | short[] | T[] | List<T> | IndexableNumericData">
 
-Time data.
-
-</Param>
-<Param name="time" type="Date">
-
-Time data.
+The name of the column that holds the open values, or the open values themselves. `T` extends `Number`.
 
 </Param>
-<Param name="open" type="String">
+<Param name="high" type="String | double[] | float[] | int[] | long[] | short[] | T[] | List<T> | IndexableNumericData">
 
-The column in `t` or `sds` that contains the open data.
-
-</Param>
-<Param name="open" type="IndexableNumericData">
-
-Open data.
+The name of the column that holds the high values, or the high values themselves. `T` extends `Number`.
 
 </Param>
-<Param name="open" type="double[]">
+<Param name="low" type="String | double[] | float[] | int[] | long[] | short[] | T[] | List<T> | IndexableNumericData">
 
-Open data.
-
-</Param>
-<Param name="open" type="float[]">
-
-Open data.
+The name of the column that holds the low values, or the low values themselves. `T` extends `Number`.
 
 </Param>
-<Param name="open" type="int[]">
+<Param name="close" type="String | double[] | float[] | int[] | long[] | short[] | T[] | List<T> | IndexableNumericData">
 
-Open data.
-
-</Param>
-<Param name="open" type="long[]">
-
-Open data.
-
-</Param>
-<Param name="open" type="short[]">
-
-Open data.
-
-</Param>
-<Param name="open" type="List<T>">
-
-Open data.
-
-</Param>
-<Param name="open" type="<T>[]">
-
-Open data.
-
-</Param>
-<Param name="high" type="String">
-
-The column in `t` or `sds` that contains the high data.
-
-</Param>
-<Param name="high" type="IndexableNumericData">
-
-High data.
-
-</Param>
-<Param name="high" type="double[]">
-
-High data.
-
-</Param>
-<Param name="high" type="float[]">
-
-High data.
-
-</Param>
-<Param name="high" type="int[]">
-
-High data.
-
-</Param>
-<Param name="high" type="long[]">
-
-High data.
-
-</Param>
-<Param name="high" type="short[]">
-
-High data.
-
-</Param>
-<Param name="high" type="List<T>">
-
-High data.
-
-</Param>
-<Param name="high" type="<T>[]">
-
-High data.
-
-</Param>
-<Param name="low" type="String">
-
-The column in `t` or `sds` that contains the low data.
-
-</Param>
-<Param name="low" type="IndexableNumericData">
-
-Low data.
-
-</Param>
-<Param name="low" type="double[]">
-
-Low data.
-
-</Param>
-<Param name="low" type="float[]">
-
-Low data.
-
-</Param>
-<Param name="low" type="int[]">
-
-Low data.
-
-</Param>
-<Param name="low" type="long[]">
-
-Low data.
-
-</Param>
-<Param name="low" type="short[]">
-
-Low data.
-
-</Param>
-<Param name="low" type="List<T>">
-
-Low data.
-
-</Param>
-<Param name="low" type="<T>[]">
-
-Low data.
-
-</Param>
-<Param name="close" type="String">
-
-The column in `t` or `sds` that contains the close data.
-
-</Param>
-<Param name="close" type="IndexableNumericData">
-
-Close data.
-
-</Param>
-<Param name="close" type="double[]">
-
-Close data.
-
-</Param>
-<Param name="close" type="float[]">
-
-Close data.
-
-</Param>
-<Param name="close" type="int[]">
-
-Close data.
-
-</Param>
-<Param name="close" type="long[]">
-
-Close data.
-
-</Param>
-<Param name="close" type="short[]">
-
-Close data.
-
-</Param>
-<Param name="close" type="List<T>">
-
-Close data.
-
-</Param>
-<Param name="close" type="<T>[]">
-
-Close data.
+The name of the column that holds the close values, or the close values themselves. `T` extends `Number`.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-An open, high, low, close (OHLC) plot with a single axes.
+A new [`Figure`](/core/javadoc/io/deephaven/plot/Figure.html) that contains the OHLC series.
 
 ## Examples
 
-The following example plots data from a Deephaven table.
+The following example groups BTC trades into one-minute bins and uses [`aggBy`](../table-operations/group-and-aggregate/aggBy.md) to compute the open, high, low, and close price of each bin. The trades in the file are not in time order, so the example [sorts](../table-operations/sort/sort.md) them by `Timestamp` first. That way, [`AggFirst`](../table-operations/group-and-aggregate/AggFirst.md) and [`AggLast`](../table-operations/group-and-aggregate/AggLast.md) return the earliest and latest trade in each bin.
 
-```groovy test-set=1 order=cryptoTrades,btcBin,tOHLC,plotOHLC default=plotOHLC
+```groovy test-set=1 order=btcPlot,btcOHLC default=btcPlot
 import static io.deephaven.csv.CsvTools.readCsv
-import static io.deephaven.api.agg.Aggregation.AggAvg
 
 cryptoTrades = readCsv("https://media.githubusercontent.com/media/deephaven/examples/main/CryptoCurrencyHistory/CSV/CryptoTrades_20210922.csv")
+    .update("TimestampBin = lowerBin(Timestamp, MINUTE)")
+    .sort("Timestamp")
 
-agg_list = [
-    AggLast("CloseTime = Timestamp"),\
-    AggFirst("OpenTime = Timestamp"),\
-    AggMax("High = Price"),\
+aggList = [
+    AggFirst("Open = Price"),
+    AggMax("High = Price"),
     AggMin("Low = Price"),
+    AggLast("Close = Price"),
 ]
 
-btcBin = cryptoTrades.where("Instrument=`BTC/USD`").update("TimestampBin = lowerBin(Timestamp, MINUTE)")
-tOHLC = btcBin.aggBy(agg_list, "TimestampBin").\
- join(btcBin,"CloseTime = Timestamp","Close = Price").\
- join(btcBin,"OpenTime = Timestamp","Open = Price")
+btcOHLC = cryptoTrades.where("Instrument = `BTC/USD`").aggBy(aggList, "TimestampBin")
 
-plotOHLC = ohlcPlot("BTC", tOHLC, "TimestampBin", "Open", "High", "Low", "Close")\
-   .chartTitle("BTC OHLC - Aug 22 2021")\
-   .show()
+btcPlot = ohlcPlot("BTC", btcOHLC, "TimestampBin", "Open", "High", "Low", "Close")
+    .chartTitle("BTC OHLC - Sep 22 2021")
+    .show()
 ```
 
-## Shared Axes
+To plot one series for each value in a grouping column, use [`ohlcPlotBy`](./ohlcPlotBy.md).
 
-Just like [XY series](./plot.md) plots, the Open, High, Low and Close plot can also be used to present multiple series on the same chart, including the use of multiple X or Y axes. An example of this follows:
+## Shared axes
 
-```groovy test-set=1 order=btcBin,ethBin,btcOHLC,ethOHLC,plotOHLC default=plotOHLC
-btcBin = cryptoTrades.where("Instrument=`BTC/USD`").update("TimestampBin = lowerBin(Timestamp, MINUTE)")
-ethBin = cryptoTrades.where("Instrument=`ETH/USD`").update("TimestampBin = lowerBin(Timestamp, MINUTE)")
+Like [XY series](./plot.md) plots, OHLC plots can show multiple series on the same chart, including on multiple X or Y axes. In the following example, [`twinX`](/core/javadoc/io/deephaven/plot/Axes.html#twinX()) gives ETH its own Y axis, so that its much lower price does not flatten the series. The example reuses the `cryptoTrades`, `aggList`, and `btcOHLC` variables from the [Examples](#examples) section.
 
-agg_list = [
-    AggLast("CloseTime = Timestamp"),\
-    AggFirst("OpenTime = Timestamp"),\
-    AggMax("High = Price"),\
-    AggMin("Low = Price"),
-]
+```groovy test-set=1 order=btcEthPlot,ethOHLC default=btcEthPlot
+ethOHLC = cryptoTrades.where("Instrument = `ETH/USD`").aggBy(aggList, "TimestampBin")
 
-btcOHLC = btcBin.aggBy(agg_list, "TimestampBin").\
- join(btcBin,"CloseTime = Timestamp","Close = Price").\
- join(btcBin,"OpenTime = Timestamp","Open = Price")
-
-ethOHLC = ethBin.aggBy(agg_list, "TimestampBin").\
- join(ethBin,"CloseTime = Timestamp","Close = Price").\
- join(ethBin,"OpenTime = Timestamp","Open = Price")
-
-plotOHLC = ohlcPlot("BTC", btcOHLC, "TimestampBin", "Open", "High", "Low", "Close")\
-   .chartTitle("BTC and ETC OHLC - Aug 22 2021")\
-   .twinX()\
-   .ohlcPlot("ETH", ethOHLC, "TimestampBin", "Open", "High", "Low", "Close")\
-   .show()
+btcEthPlot = ohlcPlot("BTC", btcOHLC, "TimestampBin", "Open", "High", "Low", "Close")
+    .chartTitle("BTC and ETH OHLC - Sep 22 2021")
+    .twinX()
+    .ohlcPlot("ETH", ethOHLC, "TimestampBin", "Open", "High", "Low", "Close")
+    .show()
 ```
 
 ## Related documentation
 
 - [How to use the Chart Builder](../../how-to-guides/user-interface/chart-builder.md)
 - [How to create OHLC plots with the built-in API](../../how-to-guides/plotting/api-plotting.md#ohlc)
+- [Create new and empty tables](../../how-to-guides/new-and-empty-table.md)
+- [`aggBy`](../table-operations/group-and-aggregate/aggBy.md)
+- [`AggFirst`](../table-operations/group-and-aggregate/AggFirst.md)
+- [`AggLast`](../table-operations/group-and-aggregate/AggLast.md)
+- [`newTable`](../table-operations/create/newTable.md)
+- [`ohlcPlotBy`](./ohlcPlotBy.md)
+- [`oneClick`](./oneClick.md)
 - [`plot`](./plot.md)
-- [Javadoc](https://docs.deephaven.io/core/javadoc/io/deephaven/plot/Figure.html#ohlcPlot(java.lang.Comparable,io.deephaven.engine.table.Table,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String))
+- [`sort`](../table-operations/sort/sort.md)
+- [Strings](../query-language/types/strings.md)
+- [`IndexableNumericData` Javadoc](/core/javadoc/io/deephaven/plot/datasets/data/IndexableNumericData.html)
+- [`SelectableDataSet` Javadoc](/core/javadoc/io/deephaven/plot/filters/SelectableDataSet.html)
+- [`twinX` Javadoc](/core/javadoc/io/deephaven/plot/Axes.html#twinX())
+- [Javadoc](/core/javadoc/io/deephaven/plot/Figure.html#ohlcPlot(java.lang.Comparable,io.deephaven.engine.table.Table,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String))

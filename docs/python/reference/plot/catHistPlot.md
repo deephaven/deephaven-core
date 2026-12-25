@@ -2,7 +2,9 @@
 title: plot_cat_hist
 ---
 
-The `plot_cat_hist` method creates category histograms using data from Deephaven tables or [arrays](../query-language/types/arrays.md).
+The `plot_cat_hist` method creates a category histogram, which shows how many times each distinct value appears in the data. The data comes from a [table](../../how-to-guides/new-and-empty-table.md) or from a Python list. If the [table](../../how-to-guides/new-and-empty-table.md) is ticking, the plot updates in real time.
+
+Deephaven recommends [Deephaven Express](/core/plotly/docs/) for most plotting tasks. The built-in plotting API is no longer under active development.
 
 ## Syntax
 
@@ -10,7 +12,7 @@ The `plot_cat_hist` method creates category histograms using data from Deephaven
 plot_cat_hist(
     series_name: str,
     t: Table | SelectableDataSet | None = None,
-    category: str | list[str] | list[int] | list[float] | None = None
+    category: str | list[str] | list[int] | list[float] | None = None,
 ) -> Figure
 ```
 
@@ -21,28 +23,30 @@ Every call needs `category`. Pass `t` when it is a column name, and leave it out
 <ParamTable>
 <Param name="series_name" type="str">
 
-The name (as a [String](../query-language/types/strings.md)) you want to use to identify the series on the plot itself.
+The name that identifies the series on the plot.
 
 </Param>
 <Param name="t" type="Table | SelectableDataSet | None" optional>
 
-The table (or other selectable data set) that holds the data to be plotted.
+The [table](../../how-to-guides/new-and-empty-table.md) that holds the data. Omit `t` to plot values from a Python list. The signature also accepts a [`SelectableDataSet`](../query-language/types/SelectableDataSet.md), but the UI cannot display a plot made from one.
 
 </Param>
 <Param name="category" type="str | list[str] | list[int] | list[float] | None" optional>
 
-The list containing the discrete values.
+The name of the column in `t` that holds the values to count, or a list of values to count.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-A category histogram plot.
+A new [`Figure`](/core/pydoc/code/deephaven.plot.figure.html#deephaven.plot.figure.Figure) that contains the category histogram.
 
 ## Examples
 
-The following example plots data from a Deephaven table.
+### Count values in a table
+
+The following example counts the values in a [table](../../how-to-guides/new-and-empty-table.md) column.
 
 ```python order=new_plot,source
 from deephaven.plot.figure import Figure
@@ -59,10 +63,28 @@ new_plot = (
 )
 ```
 
+### Count values in a list
+
+The following example counts the values in a Python list, without a [table](../../how-to-guides/new-and-empty-table.md).
+
+```python order=list_plot
+from deephaven.plot.figure import Figure
+
+list_plot = (
+    Figure()
+    .plot_cat_hist(series_name="Keys count", category=["C", "B", "B", "A", "A", "A"])
+    .chart_title(title="Count of Each Key")
+    .show()
+)
+```
+
 ## Related documentation
 
 - [How to use the Chart Builder](../../how-to-guides/user-interface/chart-builder.md)
-- [How to create plots with the built-in API](../../how-to-guides/plotting/api-plotting.md)
-- [Arrays](../query-language/types/arrays.md)
-- [Figure](/core/pydoc/code/deephaven.plot.figure.html#deephaven.plot.figure.Figure)
+- [How to create category histograms with the built-in API](../../how-to-guides/plotting/api-plotting.md#category-histogram)
+- [Create new and empty tables](../../how-to-guides/new-and-empty-table.md)
+- [Deephaven Express](/core/plotly/docs/)
+- [`plot_cat`](./catPlot.md)
+- [`plot_xy_hist`](./histPlot.md)
+- [`SelectableDataSet`](../query-language/types/SelectableDataSet.md)
 - [Pydoc](/core/pydoc/code/deephaven.plot.figure.html#deephaven.plot.figure.Figure.plot_cat_hist)

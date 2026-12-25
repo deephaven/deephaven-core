@@ -457,7 +457,7 @@ plotOHLC = ohlcPlot("BTC", tOHLC, "TimestampBin", "Open", "High", "Low", "Close"
 
 ### Plot by a grouping column
 
-The [`ohlcPlotBy`](/core/javadoc/io/deephaven/plot/PlottingConvenience.html#ohlcPlotBy(java.lang.Comparable,io.deephaven.engine.table.Table,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String...)) method plots a separate OHLC series for each value in a grouping column:
+The [`ohlcPlotBy`](../../reference/plot/ohlcPlotBy.md) method plots a separate OHLC series for each value in a grouping column:
 
 ```groovy syntax
 ohlcPlotBy(seriesName, source, timeCol, openCol, highCol, lowCol, closeCol, groupByCol).show()
@@ -553,7 +553,7 @@ Your table may already have the structure [`treemapPlot`](/core/javadoc/io/deeph
 - An ID column, which identifies each item.
 - A parent column, which names the item each one sits under.
 
-Following the parents up from any item must end at one top-level value, called the root. The root doesn't need a row of its own. In the examples below, `root` appears only in the parent column. When your table has this structure, use the following syntax:
+Following the parents up from any item ends at a top-level value, called the root. The root doesn't need a row of its own. In the examples below, `root` appears only in the parent column. When your table has this structure, use the following syntax:
 
 ```groovy syntax
 treemapPlot(seriesName, source, ids, parents, values, labels, hoverTexts, colors).show()
@@ -797,6 +797,7 @@ You can also pair a dynamic plot with a [Dropdown Filter](../user-interface/filt
 - [`merge`](../../reference/table-operations/merge/merge.md)
 - [`newTable`](../../reference/table-operations/create/newTable.md)
 - [`ohlcPlot`](../../reference/plot/ohlcPlot.md)
+- [`ohlcPlotBy`](../../reference/plot/ohlcPlotBy.md)
 - [`oneClick`](../../reference/plot/oneClick.md)
 - [`piePlot`](../../reference/plot/piePlot.md)
 - [`plot`](../../reference/plot/plot.md)
@@ -821,7 +822,6 @@ You can also pair a dynamic plot with a [Dropdown Filter](../user-interface/filt
 - [`lineStyle` Javadoc](/core/javadoc/io/deephaven/plot/Figure.html#lineStyle(io.deephaven.plot.LineStyle))
 - [`LineStyle` Javadoc](/core/javadoc/io/deephaven/plot/LineStyle.html)
 - [`newChart` Javadoc](/core/javadoc/io/deephaven/plot/Figure.html#newChart(int,int))
-- [`ohlcPlotBy` Javadoc](/core/javadoc/io/deephaven/plot/PlottingConvenience.html#ohlcPlotBy(java.lang.Comparable,io.deephaven.engine.table.Table,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String...))
 - [`PlottingConvenience` Javadoc](/core/javadoc/io/deephaven/plot/PlottingConvenience.html)
 - [`pointColor` Javadoc](/core/javadoc/io/deephaven/plot/Figure.html#pointColor(java.lang.String))
 - [`pointShape` Javadoc](/core/javadoc/io/deephaven/plot/Figure.html#pointShape(java.lang.String))

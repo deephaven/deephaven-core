@@ -2,15 +2,17 @@
 title: one_click_partitioned_table
 ---
 
-The `one_click_partitioned_table` method creates a [`SelectableDataSet`](../../reference/query-language/types/SelectableDataSet.md) with the specified columns from a table map. This is useful in dynamic plotting, where Deephaven requires a [`SelectableDataSet`](../../reference/query-language/types/SelectableDataSet.md) instead of a standard table to execute certain operations.
+The `one_click_partitioned_table` method creates a [`SelectableDataSet`](../query-language/types/SelectableDataSet.md) from a [partitioned table](../../how-to-guides/partitioned-tables.md), so that a plot can be filtered from the UI. The key columns of the [partitioned table](../../how-to-guides/partitioned-tables.md) become the columns that users can filter on.
+
+This is the data source for a [dynamic plot](../../how-to-guides/plotting/api-plotting.md#dynamic-plots): a plot that redraws to show only the rows that match the values a user picks in the UI.
 
 ## Syntax
 
 ```python syntax
 one_click_partitioned_table(
     pt: PartitionedTable,
-    require_all_filters: bool = False
-    ) -> SelectableDataSet
+    require_all_filters: bool = False,
+) -> SelectableDataSet
 ```
 
 ## Parameters
@@ -18,12 +20,15 @@ one_click_partitioned_table(
 <ParamTable>
 <Param name="pt" type="PartitionedTable">
 
-The source table.
+The source [partitioned table](../../how-to-guides/partitioned-tables.md). It must have at least one key column, and its constituent tables must contain the key columns. When creating it with [`partition_by`](../table-operations/group-and-aggregate/partitionBy.md), leave `drop_keys` as `False`.
 
 </Param>
 <Param name="require_all_filters" type="bool" optional>
 
-Whether to display data when some, but not all, [Input Filters](../../how-to-guides/user-interface/filters.md#input-filters) are applied. `False` will display data when not all filters are selected; `True` will only display data when appropriate filters are selected.
+Whether the plot waits until every key column has a [filter](../../how-to-guides/user-interface/filters.md).
+
+- `False` (default): The plot displays data before all the filters are set.
+- `True`: The plot displays data only after a filter is set on every key column.
 
 </Param>
 </ParamTable>
@@ -34,7 +39,7 @@ A [`SelectableDataSet`](../query-language/types/SelectableDataSet.md).
 
 ## Examples
 
-In this example, we create a source table, then use [`partition_by`](../../reference/table-operations/group-and-aggregate/partitionBy.md) to create a partitioned table. Next, we use `one_click_partitioned_table` to create a [`SelectableDataSet`](../../reference/query-language/types/SelectableDataSet.md) copy of the table. Finally, we use [`plot_xy`](../../reference/plot/plot.md) to turn our [`SelectableDataSet`](../../reference/query-language/types/SelectableDataSet.md) into a plot, which can then be filtered via [**Controls > Input Filter**](../../how-to-guides/user-interface/filters.md#input-filters) in the user interface.
+The following example partitions a [table](../../how-to-guides/new-and-empty-table.md) by `Exchange` with [`partition_by`](../table-operations/group-and-aggregate/partitionBy.md), then passes the [partitioned table](../../how-to-guides/partitioned-tables.md) to `one_click_partitioned_table`. It plots the resulting [`SelectableDataSet`](../query-language/types/SelectableDataSet.md) with [`plot_xy`](./plot.md). Because `require_all_filters` is `True`, the plot shows no data until a user filters on `Exchange`, for example with [**Controls > Input Filter**](../../how-to-guides/user-interface/filters.md#input-filters). Until then, the plot shows a message with **Add Input Filters** and **Open Linker Tool** buttons.
 
 ```python skip-test
 from deephaven import read_csv
@@ -52,15 +57,17 @@ oc = one_click_partitioned_table(pt=partitioned_source, require_all_filters=True
 plot = Figure().plot_xy(series_name="Plot", t=oc, x="Timestamp", y="Price").show()
 ```
 
-![A user applies a one-click filter to a partitioned table](../../assets/reference/plot/oneclick-partitioned.gif)
-
-Note that multiple filters can be used at once. For example:
-
-![Four filters are applied to a table at once](../../assets/reference/plot/multi-filter.png)
+To let users filter on more than one column, partition by more than one column, such as `source.partition_by(["Exchange", "Instrument"])`.
 
 ## Related documentation
 
-- [How to create plots with the built-in API](../../how-to-guides/plotting/api-plotting.md)
-- [`read_csv`](../../reference/data-import-export/CSV/readCsv.md)
+- [How to create dynamic plots with the built-in API](../../how-to-guides/plotting/api-plotting.md#dynamic-plots)
+- [Create and use partitioned tables](../../how-to-guides/partitioned-tables.md)
+- [Filter without writing queries](../../how-to-guides/user-interface/filters.md)
+- [Create new and empty tables](../../how-to-guides/new-and-empty-table.md)
+- [`one_click`](./one-click.md)
+- [`partition_by`](../table-operations/group-and-aggregate/partitionBy.md)
 - [`plot_xy`](./plot.md)
-- [Pydoc](/core/pydoc/code/deephaven.plot.selectable_dataset.html#deephaven.plot.selectable_dataset.one_click)
+- [`read_csv`](../data-import-export/CSV/readCsv.md)
+- [`SelectableDataSet`](../query-language/types/SelectableDataSet.md)
+- [Pydoc](/core/pydoc/code/deephaven.plot.selectable_dataset.html#deephaven.plot.selectable_dataset.one_click_partitioned_table)

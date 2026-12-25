@@ -2,196 +2,97 @@
 title: plot
 ---
 
-The `plot` method creates XY series plots using data from tables.
+The `plot` method creates an XY series plot, such as a line chart or a scatter plot. If the source [table](../../how-to-guides/new-and-empty-table.md) is ticking, the plot updates in real time.
 
 ## Syntax
 
-```
-plot(seriesName, x, y)
-plot(seriesName, function)
+```groovy syntax
 plot(seriesName, t, x, y)
-plot(seriesName, x, y, hasXTimeAxis, hasYTimeAxis)
 plot(seriesName, sds, x, y)
+plot(seriesName, x, y)
+plot(seriesName, x, y, hasXTimeAxis, hasYTimeAxis)
+plot(seriesName, function)
 ```
-
-<!--
-
-(seriesName, [x], [y])
-(seriesName, function)
--->
 
 ## Parameters
 
-<ParamTable>
-<Param name="seriesName" type="String">
+With `t` or `sds`, `x` and `y` are column names. Without them, they hold the values themselves. The UI cannot display a plot made that way, so put the values in a [table](../../how-to-guides/new-and-empty-table.md) first, for example with [`newTable`](../table-operations/create/newTable.md).
 
-The name you want to use to identify the series on the plot itself.
+<ParamTable>
+<Param name="seriesName" type="Comparable">
+
+The name that identifies the series on the plot. This is usually a [string](../query-language/types/strings.md).
 
 </Param>
 <Param name="t" type="Table">
 
-The table.
+The [table](../../how-to-guides/new-and-empty-table.md) that holds the data.
 
 </Param>
 <Param name="sds" type="SelectableDataSet">
 
-Selectable data set (e.g. OneClick filterable table).
+A [`SelectableDataSet`](/core/javadoc/io/deephaven/plot/filters/SelectableDataSet.html) that holds the data. Create one with [`oneClick`](./oneClick.md) so that users can filter the plot from the UI.
 
 </Param>
-<Param name="x" type="String">
+<Param name="x" type="String | double[] | float[] | int[] | long[] | short[] | Instant[] | Date[] | T[] | List<T> | IndexableNumericData">
 
-The column in `t` or `sds` that contains the X variable data.
-
-</Param>
-<Param name="x" type="double[]">
-
-X values.
+The name of the column that holds the X values, or the X values themselves. `T` extends `Number`. [`IndexableNumericData`](/core/javadoc/io/deephaven/plot/datasets/data/IndexableNumericData.html) is only for the overload with `hasXTimeAxis` and `hasYTimeAxis`.
 
 </Param>
-<Param name="x" type="float[]">
+<Param name="y" type="String | double[] | float[] | int[] | long[] | short[] | Instant[] | Date[] | T[] | List<T> | IndexableNumericData">
 
-X values.
-
-</Param>
-<Param name="x" type="int[]">
-
-X values.
-
-</Param>
-<Param name="x" type="long[]">
-
-X values.
-
-</Param>
-<Param name="x" type="short[]">
-
-X values.
-
-</Param>
-<Param name="x" type="IndexableNumericData[]">
-
-X values.
-
-</Param>
-<Param name="x" type="DateTime[]">
-
-X values.
-
-</Param>
-<Param name="x" type="Date[]">
-
-X values.
-
-</Param>
-<Param name="x" type="List<T>">
-
-X values.
-
-</Param>
-<Param name="x" type="<T>[]">
-
-X values.
-
-</Param>
-<Param name="y" type="String">
-
-The column in `t` or `sds` that contains the Y variable data.
-
-</Param>
-<Param name="y" type="double[]">
-
-Y values.
-
-</Param>
-<Param name="y" type="float[]">
-
-Y values.
-
-</Param>
-<Param name="y" type="int[]">
-
-Y values.
-
-</Param>
-<Param name="y" type="long[]">
-
-Y values.
-
-</Param>
-<Param name="y" type="short[]">
-
-Y values.
-
-</Param>
-<Param name="y" type="IndexableNumericData[]">
-
-Y values.
-
-</Param>
-<Param name="y" type="DateTime[]">
-
-Y values.
-
-</Param>
-<Param name="y" type="Date[]">
-
-Y values.
-
-</Param>
-<Param name="y" type="List<T>">
-
-Y values.
-
-</Param>
-<Param name="y" type="<T>[]">
-
-Y values.
+The name of the column that holds the Y values, or the Y values themselves. `T` extends `Number`. [`IndexableNumericData`](/core/javadoc/io/deephaven/plot/datasets/data/IndexableNumericData.html) is only for the overload with `hasXTimeAxis` and `hasYTimeAxis`.
 
 </Param>
 <Param name="hasXTimeAxis" type="boolean">
 
-Whether or not to treat the X values as time data.
+Whether to treat the X values as times. Used only with [`IndexableNumericData`](/core/javadoc/io/deephaven/plot/datasets/data/IndexableNumericData.html) values. Other types get a time axis automatically when they hold timestamps.
 
 </Param>
 <Param name="hasYTimeAxis" type="boolean">
 
-Whether or not to treat the Y values as time data.
+Whether to treat the Y values as times. Used only with [`IndexableNumericData`](/core/javadoc/io/deephaven/plot/datasets/data/IndexableNumericData.html) values. Other types get a time axis automatically when they hold timestamps.
 
 </Param>
-<Param name="function" type="groovy.lang.CLosure<T>">
+<Param name="function" type="Closure<T> | DoubleUnaryOperator">
 
-Function to plot.
-
-</Param>
-<Param name="function" type="DoubleUnaryOperator">
-
-Function to plot.
+The function to plot, as a [closure](../../how-to-guides/groovy-closures.md) or a `DoubleUnaryOperator`. It takes an X value and returns the Y value. `T` extends `Number`. The UI cannot display a function plot, so compute the values in a [table](../../how-to-guides/new-and-empty-table.md) column instead.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-An XY series plot with a single axes.
+A new [`Figure`](/core/javadoc/io/deephaven/plot/Figure.html) that contains the XY series.
 
 ## Examples
 
-The following example plots data from a Deephaven table.
+The following example plots distance over time from a [table](../../how-to-guides/new-and-empty-table.md).
 
-```groovy order=source,plot_single default=plot_single
+```groovy order=source,plotSingle default=plotSingle
 import static io.deephaven.csv.CsvTools.readCsv
 
-//source the data
 source = readCsv("https://media.githubusercontent.com/media/deephaven/examples/main/MetricCentury/csv/metriccentury.csv")
 
-//plot the data
-plot_single = plot("Distance",  source.where("SpeedKPH > 0"), "Time", "DistanceMeters").show()
+plotSingle = plot("Distance", source.where("SpeedKPH > 0"), "Time", "DistanceMeters").show()
 ```
+
+To plot one series for each value in a grouping column, use [`plotBy`](./plotBy.md).
+
+To add error bars, use [`errorBarX`, `errorBarY`, or `errorBarXY`](/core/javadoc/io/deephaven/plot/PlottingConvenience.html).
 
 ## Related documentation
 
 - [How to use the Chart Builder](../../how-to-guides/user-interface/chart-builder.md)
-- [How to create plots with the built-in API](../../how-to-guides/plotting/api-plotting.md)
-- [Arrays](../query-language/types/arrays.md)
+- [How to create XY series plots with the built-in API](../../how-to-guides/plotting/api-plotting.md#xy-series)
+- [Create new and empty tables](../../how-to-guides/new-and-empty-table.md)
+- [Groovy closures in queries](../../how-to-guides/groovy-closures.md)
+- [`newTable`](../table-operations/create/newTable.md)
+- [`oneClick`](./oneClick.md)
+- [`plotBy`](./plotBy.md)
 - [`plotStyle`](./plotStyle.md)
-- [Javadoc](https://docs.deephaven.io/core/javadoc/io/deephaven/plot/Figure.html#plot(java.lang.Comparable,io.deephaven.engine.table.Table,java.lang.String,java.lang.String))
+- [Strings](../query-language/types/strings.md)
+- [`IndexableNumericData` Javadoc](/core/javadoc/io/deephaven/plot/datasets/data/IndexableNumericData.html)
+- [`PlottingConvenience` Javadoc](/core/javadoc/io/deephaven/plot/PlottingConvenience.html)
+- [`SelectableDataSet` Javadoc](/core/javadoc/io/deephaven/plot/filters/SelectableDataSet.html)
+- [Javadoc](/core/javadoc/io/deephaven/plot/Figure.html#plot(java.lang.Comparable,io.deephaven.engine.table.Table,java.lang.String,java.lang.String))

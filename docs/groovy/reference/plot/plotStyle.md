@@ -2,18 +2,20 @@
 title: plotStyle
 ---
 
-`plotStyle` alters the style of a XY series and category charts.
+The `plotStyle` method sets how a plot draws its data, for example as lines, bars, or points. It is most useful for [XY series plots](./plot.md) and [category plots](./catPlot.md), which can be drawn in several styles.
 
 ## Syntax
 
-`plotStyle(plotStyle)`
+```groovy syntax
+figure.plotStyle(plotStyle)
+```
 
 ## Parameters
 
 <ParamTable>
-<Param name="plotStyle" type="String">
+<Param name="plotStyle" type="String | PlotStyle">
 
-The plot style to apply. The following options are available:
+The style to apply, as a [`PlotStyle`](/core/javadoc/io/deephaven/plot/PlotStyle.html) value or as its name in a [string](../query-language/types/strings.md). Strings are not case-sensitive.
 
 - `AREA`
 - `BAR`
@@ -28,29 +30,34 @@ The plot style to apply. The following options are available:
 - `STEP`
 - `TREEMAP`
 
-These arguments are case insensitive.
+Without `plotStyle`, [XY series plots](./plot.md) use `LINE` and [category plots](./catPlot.md) use `BAR`. [`catHistPlot`](./catHistPlot.md), [`histPlot`](./histPlot.md), [`ohlcPlot`](./ohlcPlot.md), [`piePlot`](./piePlot.md), and [`treemapPlot`](/core/javadoc/io/deephaven/plot/Figure.html#treemapPlot(java.lang.Comparable,io.deephaven.engine.table.Table,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String)) use the matching style automatically.
 
 </Param>
 </ParamTable>
 
+## Returns
+
+A new [`Figure`](/core/javadoc/io/deephaven/plot/Figure.html) whose axes use the style.
+
 ## Examples
 
-The following example creates a single series plot using the `STACKED_AREA` style.
+The following example creates a single series plot using the `STACKED_AREA` style. It passes the style as a [string](../query-language/types/strings.md).
 
-```groovy order=source,plot_single_stacked_area default=plot_single_stacked_area
+```groovy order=source,plotSingleStackedArea default=plotSingleStackedArea
 import static io.deephaven.csv.CsvTools.readCsv
 
-//source the data
 source = readCsv("https://media.githubusercontent.com/media/deephaven/examples/main/MetricCentury/csv/metriccentury.csv")
 
-//apply a plot style
-plot_single_stacked_area= plot("Heart_rate", source, "Time", "HeartRate").plotStyle("stacked_area")\
+plotSingleStackedArea = plot("Heart_rate", source, "Time", "HeartRate")
+    .plotStyle("stacked_area")
     .show()
 ```
 
-The following example creates a category plot with the `STACKED_BAR` style.
+The following example creates a category plot with two series and stacks their bars. It passes the style as a [`PlotStyle`](/core/javadoc/io/deephaven/plot/PlotStyle.html) value.
 
 ```groovy order=sourceOne,sourceTwo,result default=result
+import io.deephaven.plot.PlotStyle
+
 sourceOne = newTable(
     stringCol("Categories", "A", "B", "C"),
     intCol("Values", 1, 3, 5)
@@ -62,8 +69,8 @@ sourceTwo = newTable(
 
 result = catPlot("Categories Plot One", sourceOne, "Categories", "Values")
     .catPlot("Categories Plot Two", sourceTwo, "Categories", "Values")
-    .plotStyle("stacked_bar")
-    .chartTitle("Categories And Values")
+    .plotStyle(PlotStyle.STACKED_BAR)
+    .chartTitle("Categories and Values")
     .show()
 ```
 
@@ -71,6 +78,13 @@ result = catPlot("Categories Plot One", sourceOne, "Categories", "Values")
 
 - [How to use the Chart Builder](../../how-to-guides/user-interface/chart-builder.md)
 - [How to create plots with the built-in API](../../how-to-guides/plotting/api-plotting.md)
-- [`plot`](./plot.md)
+- [`catHistPlot`](./catHistPlot.md)
 - [`catPlot`](./catPlot.md)
-- [Javadoc](https://docs.deephaven.io/core/javadoc/io/deephaven/plot/Figure.html#plotStyle(java.lang.String))
+- [`histPlot`](./histPlot.md)
+- [`ohlcPlot`](./ohlcPlot.md)
+- [`piePlot`](./piePlot.md)
+- [`plot`](./plot.md)
+- [Strings](../query-language/types/strings.md)
+- [`PlotStyle` Javadoc](/core/javadoc/io/deephaven/plot/PlotStyle.html)
+- [`treemapPlot` Javadoc](/core/javadoc/io/deephaven/plot/Figure.html#treemapPlot(java.lang.Comparable,io.deephaven.engine.table.Table,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String))
+- [Javadoc](/core/javadoc/io/deephaven/plot/Figure.html#plotStyle(java.lang.String))
