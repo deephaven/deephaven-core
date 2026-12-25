@@ -2,15 +2,15 @@
 title: to_date
 ---
 
-`to_date` converts a Java date-time to a `datetime.date`.
+`to_date` converts a Java `LocalDate` or [`ZonedDateTime`](../../query-language/types/date-time.md#zoneddatetime) to a Python [`datetime.date`](https://docs.python.org/3/library/datetime.html#datetime.date).
 
 > [!WARNING]
-> `to_date` should never be used in query strings.
+> Avoid `to_date` in [query strings](../../../how-to-guides/query-string-overview.md). It converts a Java value to a Python value, so every call crosses the [Python-Java boundary](../../../conceptual/python-java-boundary.md), which slows the query. For more information, see [Time in Deephaven](../../../conceptual/time-in-deephaven.md).
 
 ## Syntax
 
 ```python syntax
-to_date(dt: LocalDate | ZonedDateTime | None) -> datetime.date
+to_date(dt: LocalDate | ZonedDateTime | None) -> datetime.date | None
 ```
 
 ## Parameters
@@ -18,36 +18,37 @@ to_date(dt: LocalDate | ZonedDateTime | None) -> datetime.date
 <ParamTable>
 <Param name="dt" type="LocalDate | ZonedDateTime | None">
 
-A Java date-time to convert to a `datetime.date`. If `None` is provided, `None` is returned.
+The Java value to convert. If `None` is provided, `None` is returned. Any other type raises a `TypeError`.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-Returns a `datetime.date`.
+A [`datetime.date`](https://docs.python.org/3/library/datetime.html#datetime.date), or `None` if the input is `None`. For a [`ZonedDateTime`](../../query-language/types/date-time.md#zoneddatetime), the result is the date in its own time zone.
 
 ## Examples
 
-```python order=null
-from deephaven.time import dh_today, to_j_local_date, to_date, to_j_zdt
+The following example converts a `LocalDate` and a [`ZonedDateTime`](../../query-language/types/date-time.md#zoneddatetime).
 
-# create a LocalDate
-date_str = dh_today()
-local_date = to_j_local_date(date_str)
+```python order=:log
+from deephaven.time import to_date, to_j_local_date, to_j_zdt
 
-# create a ZonedDateTime
-date_str_tz = date_str + " ET"
-zdt = to_j_zdt(date_str_tz)
+local_date = to_j_local_date("2024-08-01")
+zdt = to_j_zdt("2024-08-02T12:00:00 ET")
 
-# convert LocalDate and ZonedDateTime to `datetime.date`
-date_local = to_date(local_date)
-date_zoned = to_date(zdt)
-
-print(date_local)
-print(date_zoned)
+print(to_date(local_date))
+print(to_date(zdt))
 ```
 
-## Related Documentation
+## Related documentation
 
+- [Time in Deephaven](../../../conceptual/time-in-deephaven.md)
+- [The Python-Java boundary and how it affects query efficiency](../../../conceptual/python-java-boundary.md)
+- [An overview of query strings](../../../how-to-guides/query-string-overview.md)
+- [Date-time type](../../query-language/types/date-time.md)
+- [`to_datetime`](./to_datetime.md)
+- [`to_j_local_date`](./to_j_local_date.md)
+- [`to_j_zdt`](./to_j_zdt.md)
+- [`to_time`](./to_time.md)
 - [Pydoc](/core/pydoc/code/deephaven.time.html#deephaven.time.to_date)

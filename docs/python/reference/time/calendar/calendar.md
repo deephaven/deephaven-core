@@ -2,7 +2,7 @@
 title: calendar
 ---
 
-The `calendar` method returns the calendar with the given name. If no name is given, the default calendar is returned. To set the default calendar, use [`set_calendar`](./set-calendar.md).
+`calendar` returns the [business calendar](../../../how-to-guides/business-calendar.md) with the given name. If no name is given, it returns the default calendar, which is `UTC` unless it is changed with [`set_calendar`](./set-calendar.md) or the `Calendar.default` [configuration property](../../../how-to-guides/configuration/configuration-properties.md).
 
 ## Syntax
 
@@ -13,54 +13,66 @@ calendar(name: str | None = None) -> BusinessCalendar
 ## Parameters
 
 <ParamTable>
-<Param name="name" type="str | None" Optional>
+<Param name="name" type="str | None" optional>
 
-The name of the calendar. If not specified, the default calendar is returned.
+The name of the calendar, which is not case-sensitive. The default is `None`, which returns the default calendar. To list the available names, use [`calendar_names`](./calendar-names.md). If no calendar has the name, a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError) is raised.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-A `BusinessCalendar`. Note that the returned type is an [`io.deephaven.time.calendar.BusinessCalendar`](/core/javadoc/io/deephaven/time/calendar/BusinessCalendar.html) Java object that can be used in Python.
+A [`BusinessCalendar`](/core/javadoc/io/deephaven/time/calendar/BusinessCalendar.html), which is a Java object that can be used in Python and in query strings.
+
+In Python, the methods of a `BusinessCalendar` take strings or Java date-time objects, not Python date-time objects. To convert a Python date-time object, use a function such as [`to_j_instant`](../datetime/to_j_instant.md) or [`to_j_local_date`](../datetime/to_j_local_date.md).
 
 ## Examples
 
-The following example gets the default calendar.
+The following example gets the default calendar and prints its name.
 
-```python order=null
+```python order=:log
 from deephaven.calendar import calendar
 
 cal = calendar()
+
+print(cal.name())
 ```
 
-The following example gets the `USBANK_EXAMPLE` calendar.
+The following example gets the `USBANK_EXAMPLE` calendar, and then checks whether a Python date is a business day.
 
 ```python order=:log
-from deephaven.calendar import calendar_names, calendar
-
-print(calendar_names())
+from deephaven.calendar import calendar
+from deephaven.time import to_j_local_date
+from datetime import date
 
 usbank_cal = calendar("USBANK_EXAMPLE")
+
+print(usbank_cal.isBusinessDay(to_j_local_date(date(2024, 7, 4))))
 ```
 
-The following example uses the `USNYSE_EXAMPLE` calendar in a table operation to see if given dates are business days or not.
+The following example uses the `USNYSE_EXAMPLE` calendar in a query string to show whether each date is a business day.
 
-```python order=source,result
+```python order=result,source
 from deephaven.calendar import calendar
 from deephaven import empty_table
 
 nyse_cal = calendar("USNYSE_EXAMPLE")
 
-source = empty_table(10).update("Timestamp = '2024-01-05T00:08:00 ET' + i * 24 * HOUR")
+source = empty_table(10).update(["Timestamp = '2024-01-05T00:00:00 ET' + i * DAY"])
 result = source.update(["IsBizDay = nyse_cal.isBusinessDay(Timestamp)"])
 ```
 
 ## Related documentation
 
+- [Work with calendars](../../../how-to-guides/business-calendar.md)
+- [Configuration properties](../../../how-to-guides/configuration/configuration-properties.md)
 - [`add_calendar`](./add-calendar.md)
 - [`calendar_name`](./calendar-name.md)
 - [`calendar_names`](./calendar-names.md)
 - [`remove_calendar`](./remove-calendar.md)
 - [`set_calendar`](./set-calendar.md)
+- [`empty_table`](../../table-operations/create/emptyTable.md)
+- [`to_j_instant`](../datetime/to_j_instant.md)
+- [`to_j_local_date`](../datetime/to_j_local_date.md)
+- [`update`](../../table-operations/select/update.md)
 - [Pydoc](/core/pydoc/code/deephaven.calendar.html#deephaven.calendar.calendar)
