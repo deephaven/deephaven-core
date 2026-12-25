@@ -2,50 +2,67 @@
 title: medianBy
 ---
 
-`medianBy` returns the median value for each group. Null values are ignored.
+`medianBy` groups a table by the key columns (sometimes called grouping columns or group-by columns), which are the columns named in `groupByColumns`, and returns the median of each non-key column for each group. It ignores null values.
 
 ## Syntax
 
-```
+```groovy syntax
 table.medianBy()
-table.medianBy(groupByColumns...)
+table.medianBy(String... groupByColumns)
+table.medianBy(ColumnName... groupByColumns)
+table.medianBy(Collection<String> groupByColumns)
 ```
 
 ## Parameters
+
+Calling `medianBy` with no arguments returns the median value of every column in the table.
 
 <ParamTable>
 <Param name="groupByColumns" type="String...">
 
 The column(s) by which to group data.
 
-- `NULL` returns the median value for each column in the table.
-- `"X"` will output the median value of each group in column `X`.
-- `"X", "Y"` will output the median value of each group designated from the `X` and `Y` columns.
+- `"X"` returns the median of each non-key column for each unique value in column `X`.
+- `"X", "Y"` returns the median of each non-key column for each unique combination of values in columns `X` and `Y`.
 
 </Param>
 <Param name="groupByColumns" type="ColumnName...">
 
-The column(s) by which to group data.
-
-- `NULL` returns the median value for each column in the table.
-- `"X"` will output the median value of each group in column `X`.
-- `"X", "Y"` will output the median value of each group designated from the `X` and `Y` columns.
+The column(s) by which to group data, as [`ColumnName`](/core/javadoc/io/deephaven/api/ColumnName.html) objects, for example [`ColumnName.of("X")`](/core/javadoc/io/deephaven/api/ColumnName.html#of(java.lang.String)).
 
 </Param>
 <Param name="groupByColumns" type="Collection<String>">
 
-The column(s) by which to group data.
-
-- `NULL` returns the median value for each column in the table.
-- `"X"` will output the median value of each group in column `X`.
-- `"X", "Y"` will output the median value of each group designated from the `X` and `Y` columns.
+The column(s) by which to group data, as a single collection of column names, such as `["X"]` or `["X", "Y"]`.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-A new table containing the median value for each group.
+A new table with one row per group. It holds the key columns and the median of each non-key column. With no key columns, the result has a single row, or no rows if the source table is empty.
+
+When a group has an even number of values, the median depends on the column type:
+
+- For `int`, `long`, `float`, and `double` columns, the median is the average of the two middle values.
+- For all other types, including `byte`, `short`, `char`, and `String`, the median is the higher of the two middle values.
+
+The result column type depends on the input column type:
+
+- `int`, `long`, and `double` columns produce `double` results.
+- `float` columns produce `float` results.
+- Columns of every other type keep their type.
+
+When the source table is refreshing, the result updates as rows are added, removed, or modified. On a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables), the result covers every row received since the operation started.
+
+## When to use `medianBy`
+
+Use `medianBy` to compute the median of every non-key column in one call. Use [`AggMed`](./AggMed.md) in [`aggBy`](./aggBy.md) instead to:
+
+- Aggregate only some columns.
+- Rename the result columns.
+- Combine the median with [other aggregations](../../../how-to-guides/combined-aggregations.md).
+- Use the higher of the two middle values instead of their average for `int`, `long`, `float`, and `double` columns. Pass `false` as the first argument, for example `AggMed(false, "Number")`, and the result column keeps the input column's type.
 
 ## Examples
 
@@ -61,7 +78,9 @@ source = newTable(
 result = source.medianBy()
 ```
 
-In this example, `medianBy` returns the median value, as grouped by `X`.
+The result has one row. Each column holds its middle value in sort order: `X` is `B`, `Y` is `N`, and `Number` is 76.0, as a `double`.
+
+In this example, `medianBy` returns the median of each non-key column for each unique value in `X`.
 
 ```groovy order=source,result
 source = newTable(
@@ -73,7 +92,9 @@ source = newTable(
 result = source.medianBy("X")
 ```
 
-In this example, `medianBy` returns the median value, as grouped by `X` and `Y`.
+The `B` group has four values. Its `Number` median is the average of the two middle values, 76 and 137, which is 106.5. Its `Y` median is the higher of the two middle values, `O` and `P`, which is `P`.
+
+In this example, `medianBy` returns the median of each non-key column for each unique combination of values in `X` and `Y`.
 
 ```groovy order=source,result
 source = newTable(
@@ -85,10 +106,19 @@ source = newTable(
 result = source.medianBy("X", "Y")
 ```
 
+The `A`/`M` group contains two values, 55 and 50, so its median is their average, 52.5.
+
 ## Related documentation
 
+- [Aggregations in Deephaven](../../../conceptual/aggregations.md)
+- [Deephaven's table types](../../../conceptual/table-types.md)
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
-- [How to perform dedicated aggregations](../../../how-to-guides/dedicated-aggregations.md)
+- [How to perform multi-aggregations](../../../how-to-guides/combined-aggregations.md)
+- [How to perform single aggregations](../../../how-to-guides/dedicated-aggregations.md)
 - [`aggBy`](./aggBy.md)
 - [`AggMed`](./AggMed.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/TableOperations.html#medianBy(java.lang.String...))
+- [`intCol`](../create/intCol.md)
+- [`newTable`](../create/newTable.md)
+- [`stringCol`](../create/stringCol.md)
+- [`ColumnName` Javadoc](/core/javadoc/io/deephaven/api/ColumnName.html)
+- [`medianBy` Javadoc](/core/javadoc/io/deephaven/api/TableOperations.html#medianBy(java.lang.String...))

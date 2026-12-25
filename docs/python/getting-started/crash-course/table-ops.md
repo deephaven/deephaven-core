@@ -222,7 +222,7 @@ t = empty_table(100).update(
 
 ### Group and ungroup data
 
-[`group_by`](../../reference/table-operations/group-and-aggregate/groupBy.md) groups table data into [array columns](../../how-to-guides/work-with-arrays.md). You can group an entire table.
+[`group_by`](../../reference/table-operations/group-and-aggregate/groupBy.md) groups table data into [vector](../../conceptual/arrays-vs-vectors.md) columns. You can group an entire table.
 
 ```python test-set=2
 t_grouped = t.group_by()
@@ -235,7 +235,7 @@ t_grouped_by_group = t.group_by("Group")
 t_grouped_by_multiple = t.group_by(["Group", "Letter"])
 ```
 
-[`ungroup`](../../reference/table-operations/group-and-aggregate/ungroup.md) expands array columns back into separate rows. It reverses [`group_by`](../../reference/table-operations/group-and-aggregate/groupBy.md), except that rows come back in group order and any key columns come first.
+[`ungroup`](../../reference/table-operations/group-and-aggregate/ungroup.md) expands [vector](../../conceptual/arrays-vs-vectors.md) columns back into separate rows. It reverses [`group_by`](../../reference/table-operations/group-and-aggregate/groupBy.md), except that rows come back in group order and any key columns come first.
 
 ```python test-set=2 order=t_ungrouped,t_ungrouped_2,t_ungrouped_3
 t_ungrouped = t_grouped.ungroup()

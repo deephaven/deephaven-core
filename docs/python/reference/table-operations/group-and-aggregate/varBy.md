@@ -2,48 +2,68 @@
 title: var_by
 ---
 
-`var_by` returns the sample variance for each group. Null values are ignored.
+`var_by` groups a table by the key columns (sometimes called grouping columns or group-by columns), which are the columns named in `by`, and returns the [sample variance](#sample-variance-formula) of each non-key column for each group. It ignores null values.
 
-Sample variance is calculated using the [Bessel correction](https://en.wikipedia.org/wiki/Bessel%27s_correction), which ensures it is an [unbiased estimator](https://en.wikipedia.org/wiki/Bias_of_an_estimator) of population variance under some conditions.
+The sample variance needs at least two non-null values. A group with fewer than two has no defined sample variance:
+
+- A group with exactly one non-null value produces `NaN`.
+- A group with no non-null values produces null.
+- In a `BigInteger` or `BigDecimal` column, both of these groups produce null instead.
+
+In a `float` or `double` column, a group that contains a `NaN` or infinite value produces `NaN`.
 
 > [!CAUTION]
-> Applying this aggregation to a column where the sample variance cannot be computed will result in an error. For example, the sample variance is not defined for a column of string values.
+> `var_by` accepts non-key columns of type `byte`, `short`, `int`, `long`, `float`, `double`, `char`, `BigInteger`, and `BigDecimal`. A non-key column of any other type, such as a string, Boolean, or `Instant` column, raises an error. Key columns can be of any type.
 
 ## Syntax
 
-```
-table.var_by(by: str | list[str] | None = None) -> Table
+```python syntax
+table.var_by(by: str | Sequence[str] | None = None) -> Table
 ```
 
 ## Parameters
 
 <ParamTable>
-<Param name="by" type="str | list[str] | None" optional>
+<Param name="by" type="str | Sequence[str] | None" optional>
 
 The column(s) by which to group data.
 
-- `[]` returns the sample variance for all non-key columns (default).
-- `"X"` will output the sample variance of each group in column `X`.
-- `"X", "Y"` will output the sample variance of each group designated from the `X` and `Y` columns.
+- `None` (default) or `[]` returns the sample variance of every column in the table as a single row, or no rows if the source table is empty.
+- `"X"` or `["X"]` returns the sample variance of each non-key column for each unique value in column `X`.
+- `["X", "Y"]` returns the sample variance of each non-key column for each unique combination of values in columns `X` and `Y`.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-A new table containing the sample variance for each group.
+A new table with one row per group, containing the key columns and the sample variance of each non-key column. Each result column is a `double`, except that a `BigInteger` or `BigDecimal` column produces a `BigDecimal` column. When the source table is refreshing, the result updates as rows are added, removed, or modified. On a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables), the result covers every row received since the operation started.
 
-## How to calculate sample variance
+## When to use `var_by`
 
-Sample variance is a measure of the average dispersion of data values from the mean. Unlike sample standard deviation, it is not on the same scale as the data, meaning that sample variance cannot be readily interpreted in the same units as the data. The formula for sample variance is as follows:
+Use `var_by` when you need the sample variance of every non-key column. To compute the sample variance of only some columns, or to combine it with [other aggregations](../../../how-to-guides/combined-aggregations.md) in a single operation, use [`agg_by`](./aggBy.md) with [`agg.var`](./AggVar.md).
+
+## Sample variance formula
+
+Sample variance measures how widely data values spread around their mean. It is the sum of the squared deviations from the mean, divided by one less than the number of non-null values. Unlike the [sample standard deviation](./stdBy.md), sample variance is in squared units of the data, so it is not directly comparable to the data values.
+
+The formula for sample variance is:
 
 $$
-s = \frac{\sum_{i=1}^{n}{(x_i - \bar{x})^2}}{n-1}
+s^2 = \frac{\sum_{i=1}^{n}{(x_i - \bar{x})^2}}{n-1}
 $$
+
+where:
+
+- $x_i$ is the $i$-th non-null value in the group.
+- $\bar{x}$ is the mean of the non-null values in the group.
+- $n$ is the number of non-null values in the group.
+
+Dividing by $n-1$ instead of $n$ is called [Bessel's correction](https://en.wikipedia.org/wiki/Bessel%27s_correction). When the values are independent samples from the same distribution, it makes the sample variance an [unbiased estimator](https://en.wikipedia.org/wiki/Bias_of_an_estimator) of the population variance.
 
 ## Examples
 
-In this example, `var_by` returns the sample variance of the whole table. Because the sample variance cannot be computed for the string columns `X` and `Y`, these columns are dropped before applying `var_by`.
+In this example, `var_by` returns the sample variance of the whole table. `var_by` raises an error on string non-key columns, so the example drops `X` and `Y` with [`drop_columns`](../select/drop-columns.md) first.
 
 ```python order=source,result
 from deephaven import new_table
@@ -60,7 +80,7 @@ source = new_table(
 result = source.drop_columns(cols=["X", "Y"]).var_by()
 ```
 
-In this example, `var_by` returns the sample variance, as grouped by `X`. Because the sample variance cannot be computed for the string column `Y`, this column is dropped before applying `var_by`.
+In this example, `var_by` returns the sample variance of `Number` for each unique value in `X`. `var_by` raises an error on string non-key columns, so the example drops `Y` with [`drop_columns`](../select/drop-columns.md) first. `X` can stay because it is the key column.
 
 ```python order=source,result
 from deephaven import new_table
@@ -77,7 +97,7 @@ source = new_table(
 result = source.drop_columns(cols=["Y"]).var_by(by=["X"])
 ```
 
-In this example, `var_by` returns the sample variance, as grouped by `X` and `Y`.
+In this example, `var_by` returns the sample variance of `Number` for each unique combination of values in `X` and `Y`. This example does not call [`drop_columns`](../select/drop-columns.md), because `X` and `Y` are key columns and `var_by` aggregates only non-key columns.
 
 ```python order=source,result
 from deephaven import new_table
@@ -94,12 +114,20 @@ source = new_table(
 result = source.var_by(by=["X", "Y"])
 ```
 
+Only two groups contain more than one row: the group where `X` is `A` and `Y` is `M`, and the group where `X` is `B` and `Y` is `P`. The other five groups contain one row each, so their sample variance is `NaN`.
+
 ## Related documentation
 
+- [Aggregations in Deephaven](../../../conceptual/aggregations.md)
+- [Deephaven's table types](../../../conceptual/table-types.md)
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
-- [How to perform dedicated aggregations](../../../how-to-guides/dedicated-aggregations.md)
+- [How to perform multi-aggregations](../../../how-to-guides/combined-aggregations.md)
+- [How to perform single aggregations](../../../how-to-guides/dedicated-aggregations.md)
 - [`agg_by`](./aggBy.md)
-- [`var`](./AggVar.md)
+- [`agg.var`](./AggVar.md)
 - [`drop_columns`](../select/drop-columns.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/TableOperations.html#varBy(java.lang.String...))
+- [`int_col`](../create/intCol.md)
+- [`new_table`](../create/newTable.md)
+- [`std_by`](./stdBy.md)
+- [`string_col`](../create/stringCol.md)
 - [Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.Table.var_by)

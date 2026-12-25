@@ -1,0 +1,1 @@
+{"file":"reference/table-operations/group-and-aggregate/AggCountDistinct.md","objects":{"result":{"type":"Table","data":{"columns":[{"name":"X","type":"java.lang.String"},{"name":"Z","type":"long"}],"rows":[[{"value":"A"},{"value":"2"}],[{"value":"B"},{"value":"3"}],[{"value":"C"},{"value":"1"}]]}}}}
