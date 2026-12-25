@@ -249,6 +249,7 @@ tSumNoBlink = tNoBlink.view("X", "Group").sumBy("Group")
 Attempting to use the following operations on a blink table throws an error:
 
 - [`groupBy`](../reference/table-operations/group-and-aggregate/groupBy.md)
+- [`headBy`](../reference/table-operations/group-and-aggregate/headBy.md) and [`tailBy`](../reference/table-operations/group-and-aggregate/tailBy.md)
 - [`partitionBy`](../reference/table-operations/group-and-aggregate/partitionBy.md) (see [Partition a blink table](#partition-a-blink-table) for a workaround)
 - [`partitionedAggBy`](../reference/table-operations/group-and-aggregate/partitionedAggBy.md)
 - [`headPct`](../reference/table-operations/filter/head-pct.md)
@@ -401,3 +402,5 @@ tRingWithoutInitial = RingTableTools.of(t, 10, false)
 - [Create a time table](../how-to-guides/time-table.md)
 - [Create a ring table](../how-to-guides/ring-table.md)
 - [Kafka basic terminology](./kafka-basic-terms.md)
+- [`headBy`](../reference/table-operations/group-and-aggregate/headBy.md)
+- [`tailBy`](../reference/table-operations/group-and-aggregate/tailBy.md)

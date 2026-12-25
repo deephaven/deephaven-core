@@ -25,9 +25,7 @@ agg_by(
 
 A list of aggregations to compute. The following aggregations are available:
 
-- [`agg.abs_sum_by`](./AbsSumBy.md)
 - [`agg.abs_sum`](./AggAbsSum.md)
-- [`agg.agg_all_by`](./AggAllBy.md)
 - [`agg.avg`](./AggAvg.md)
 - [`agg.count_`](./AggCount.md)
 - [`agg.count_distinct`](./AggCountDistinct.md)

@@ -44,14 +44,14 @@ Each dedicated aggregator performs one calculation at a time:
 - [`count_by`](../reference/table-operations/group-and-aggregate/countBy.md) - Number of rows in each group.
 - [`first_by`](../reference/table-operations/group-and-aggregate/firstBy.md) - First row of each group.
 - [`group_by`](../reference/table-operations/group-and-aggregate/groupBy.md) - Group column content into [vectors](../conceptual/arrays-vs-vectors.md), one row per group.
-- [`head_by`](../reference/table-operations/group-and-aggregate/headBy.md) - First `n` rows of each group.
+- [`head_by`](../reference/table-operations/group-and-aggregate/headBy.md) - First N rows of each group.
 - [`last_by`](../reference/table-operations/group-and-aggregate/lastBy.md) - Last row of each group.
 - [`max_by`](../reference/table-operations/group-and-aggregate/maxBy.md) - Maximum value of each group.
 - [`median_by`](../reference/table-operations/group-and-aggregate/medianBy.md) - Median of each group.
 - [`min_by`](../reference/table-operations/group-and-aggregate/minBy.md) - Minimum value of each group.
 - [`std_by`](../reference/table-operations/group-and-aggregate/stdBy.md) - Sample standard deviation of each group.
 - [`sum_by`](../reference/table-operations/group-and-aggregate/sumBy.md) - Sum of each group.
-- [`tail_by`](../reference/table-operations/group-and-aggregate/tailBy.md) - Last `n` rows of each group.
+- [`tail_by`](../reference/table-operations/group-and-aggregate/tailBy.md) - Last N rows of each group.
 - [`var_by`](../reference/table-operations/group-and-aggregate/varBy.md) - Sample variance of each group.
 - [`weighted_avg_by`](../reference/table-operations/group-and-aggregate/weighted-avg-by.md) - Weighted average of each group.
 - [`weighted_sum_by`](../reference/table-operations/group-and-aggregate/weighted-sum-by.md) - Weighted sum of each group.
