@@ -2,30 +2,42 @@
 title: rolling_group_tick
 ---
 
-`rolling_group_tick` creates a rolling group in an [`update_by`](./updateBy.md) table operation using table ticks as the windowing unit. Ticks are row counts. The rolling group can be calculated using forward and/or backward windows.
+`rolling_group_tick` creates a rolling group for an [`update_by`](./updateBy.md) table operation. For each row, it collects the values in a window of rows into an [array](../../query-language/types/arrays.md). The window is measured in ticks, which are rows. For a time-based window, use [`rolling_group_time`](./rolling-group-time.md).
+
+To calculate a value from each window without storing the array, use [`rolling_formula_tick`](./rolling-formula-tick.md).
 
 ## Syntax
 
-```
-rolling_group_tick(cols: list[str], rev_ticks: int, fwd_ticks: int) -> UpdateByOperation
+```python syntax
+rolling_group_tick(
+    cols: str | Sequence[str],
+    rev_ticks: int,
+    fwd_ticks: int = 0,
+) -> UpdateByOperation
 ```
 
 ## Parameters
 
 <ParamTable>
-<Param name="cols" type="list[str]">
+<Param name="cols" type="str | Sequence[str]">
 
-The column(s) to be operated on. These can include expressions to rename the output (e.g., `NewCol = Col`). When left empty, the rolling group operation is performed on all columns.
+The columns to calculate the rolling group for, as a string or a sequence of strings:
+
+- `"GroupX = X"` writes the rolling group of `X` to a new column, `GroupX`.
+- `"X"` replaces `X` with its rolling group.
+- An empty sequence calculates the rolling group for every column in the table except the grouping columns.
+
+Each output cell is an [array](../../query-language/types/arrays.md) of the input column's values, in row order.
 
 </Param>
 <Param name="rev_ticks" type="int">
 
-The look-behind window size in rows. If positive, it defines the maximum number of rows _before_ the current row that will be used. If negative, it defines the minimum number of rows _after_ the current row that will be used. Includes the current row.
+The look-behind window size, in ticks (rows). The current row is included, so `3` covers the current row and the two rows before it. A negative value starts the window after the current row. See [Window bounds](#window-bounds).
 
 </Param>
-<Param name="fwd_ticks" type="int">
+<Param name="fwd_ticks" optional type="int">
 
-The look-forward window size in rows. If positive, it defines the maximum number of rows _after_ the current row that will be used. If negative, it defines the minimum number of rows _before_ the current row that will be used.
+The look-ahead window size, in ticks (rows). The current row is not included, so `3` covers the three rows after it. A negative value ends the window before the current row. The default value is `0`, which ends the window at the current row. See [Window bounds](#window-bounds).
 
 </Param>
 </ParamTable>
@@ -34,31 +46,113 @@ The look-forward window size in rows. If positive, it defines the maximum number
 
 An [`UpdateByOperation`](./updateBy.md#parameters) to be used in an [`update_by`](./updateBy.md) table operation.
 
+## Window bounds
+
+The current row counts toward `rev_ticks` and not toward `fwd_ticks`. A negative value moves that end of the window to the other side of the current row. The following table shows the rows that some windows cover:
+
+| `rev_ticks` | `fwd_ticks` | Rows in the window                                                           |
+| ----------- | ----------- | ---------------------------------------------------------------------------- |
+| `1`         | `0`         | The current row only                                                         |
+| `10`        | `0`         | The 9 rows before the current row, and the current row                       |
+| `0`         | `10`        | The 10 rows after the current row                                            |
+| `10`        | `10`        | The 9 rows before the current row, the current row, and the 10 rows after it |
+| `10`        | `-5`        | 5 rows: from 9 rows before the current row through 5 rows before it          |
+| `11`        | `-1`        | 10 rows: from 10 rows before the current row through 1 row before it         |
+| `-5`        | `10`        | 5 rows: from 6 rows after the current row through 10 rows after it           |
+
+The sum of `rev_ticks` and `fwd_ticks` is the window size in rows. It must be at least 1.
+
+When the `by` argument of [`update_by`](./updateBy.md#parameters) names grouping columns, a window holds only rows from the current row's group, and ticks count rows within that group. Near the start or end of the table or group, a window holds only the rows that exist.
+
+## Null and NaN handling
+
+Values and windows are handled as follows:
+
+- **Null and NaN values**: [Null](../../query-language/types/nulls.md) and [NaN](../../query-language/types/NaNs.md) values are kept in the array.
+- **Windows with no rows**: The result is an empty array.
+
 ## Examples
 
-The following example performs an [`update_by`](./updateBy.md) on the `source` table using three `rolling_group_tick` operations. Each operation uses different `rev_ticks` and `fwd_ticks` values to show how they affect the output.
+### Look-behind window
 
-```python order=source,result
+The following example calculates the rolling group of `X` with a window of three rows: the current row and the two rows before it. `fwd_ticks` is not given, so the window ends at the current row.
+
+```python order=result,source
 from deephaven.updateby import rolling_group_tick
 from deephaven import empty_table
 
-source = empty_table(10).update(
-    ["Letter = (i % 2 == 0) ? `A` : `B`", "X = randomInt(0, 100)"]
-)
+source = empty_table(10).update(["Letter = (i % 2 == 0) ? `A` : `B`", "X = i"])
 
-op_before = rolling_group_tick(cols=["OpBefore = X"], rev_ticks=3, fwd_ticks=-1)
-op_after = rolling_group_tick(cols=["OpAfter = X"], rev_ticks=-1, fwd_ticks=3)
-op_middle = rolling_group_tick(cols=["OpMiddle = X"], rev_ticks=1, fwd_ticks=1)
+result = source.update_by(ops=rolling_group_tick(cols="GroupX = X", rev_ticks=3))
+```
+
+The first two rows have fewer than two rows before them, so their arrays are shorter.
+
+### Windows before, after, and around the current row
+
+The following example uses the same source table as [Look-behind window](#look-behind-window) and calculates the rolling group of `X` over three windows:
+
+- `op_before`: the two rows before the current row.
+- `op_after`: the three rows after the current row.
+- `op_middle`: the previous row, the current row, and the next row.
+
+```python order=result,source
+from deephaven.updateby import rolling_group_tick
+from deephaven import empty_table
+
+source = empty_table(10).update(["Letter = (i % 2 == 0) ? `A` : `B`", "X = i"])
+
+op_before = rolling_group_tick(cols="GroupBefore = X", rev_ticks=3, fwd_ticks=-1)
+op_after = rolling_group_tick(cols="GroupAfter = X", rev_ticks=0, fwd_ticks=3)
+op_middle = rolling_group_tick(cols="GroupMiddle = X", rev_ticks=2, fwd_ticks=1)
+
+result = source.update_by(ops=[op_before, op_after, op_middle])
+```
+
+In the fifth row of `result`, where `X` is 4:
+
+- `GroupBefore` is `[2, 3]`.
+- `GroupAfter` is `[5, 6, 7]`.
+- `GroupMiddle` is `[3, 4, 5]`.
+
+The first row has no rows before it, so `GroupBefore` is an empty array there. The last row has no rows after it, so `GroupAfter` is an empty array there.
+
+### Windows within groups
+
+The following example extends [Windows before, after, and around the current row](#windows-before-after-and-around-the-current-row). It passes `Letter` as the grouping column in the `by` argument, so each window holds only rows with the same letter as the current row. Ticks count rows within each group. For example, the previous row in the same group is two rows earlier in the table.
+
+```python order=result,source
+from deephaven.updateby import rolling_group_tick
+from deephaven import empty_table
+
+source = empty_table(10).update(["Letter = (i % 2 == 0) ? `A` : `B`", "X = i"])
+
+op_before = rolling_group_tick(cols="GroupBefore = X", rev_ticks=3, fwd_ticks=-1)
+op_after = rolling_group_tick(cols="GroupAfter = X", rev_ticks=0, fwd_ticks=3)
+op_middle = rolling_group_tick(cols="GroupMiddle = X", rev_ticks=2, fwd_ticks=1)
 
 result = source.update_by(ops=[op_before, op_after, op_middle], by="Letter")
 ```
 
+In the fifth row of `result`, where `X` is 4:
+
+- `GroupBefore` is `[0, 2]`.
+- `GroupAfter` is `[6, 8]`.
+- `GroupMiddle` is `[2, 4, 6]`.
+
 ## Related documentation
 
 - [How to use `update_by`](../../../how-to-guides/rolling-aggregations.md)
-- [Create an empty table](../../../how-to-guides/new-and-empty-table.md#empty_table)
+- [How to create an empty table](../../../how-to-guides/new-and-empty-table.md#empty_table)
+- [How to handle null, NaN, and infinity values](../../../how-to-guides/null-inf-nan.md)
+- [How to work with arrays](../../../how-to-guides/work-with-arrays.md)
 - [Ternary conditional operator](../../../how-to-guides/ternary-if-how-to.md)
+- [`empty_table`](../create/emptyTable.md)
 - [`update`](../select/update.md)
 - [`update_by`](./updateBy.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/updateby/UpdateByOperation.html#RollingGroup(long,long,java.lang.String...))
+- [`rolling_group_time`](./rolling-group-time.md)
+- [`rolling_formula_tick`](./rolling-formula-tick.md)
+- [Arrays](../../query-language/types/arrays.md)
+- [NaN values](../../query-language/types/NaNs.md)
+- [Null values](../../query-language/types/nulls.md)
 - [Pydoc](/core/pydoc/code/deephaven.updateby.html#deephaven.updateby.rolling_group_tick)
