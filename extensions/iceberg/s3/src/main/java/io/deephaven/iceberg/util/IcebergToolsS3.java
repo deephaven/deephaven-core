@@ -178,7 +178,7 @@ public final class IcebergToolsS3 {
      *
      * <p>
      * Note: this method does not explicitly set, nor impose, that {@link org.apache.iceberg.aws.s3.S3FileIO} be used.
-     * It's possible that a {@link org.apache.iceberg.catalog.Catalog} implementations depends on an AWS client for
+     * It's possible that a {@link org.apache.iceberg.catalog.Catalog} implementation depends on an AWS client for
      * purposes unrelated to storing the warehouse data via S3.
      *
      * @param options the options to build the catalog
