@@ -7,6 +7,7 @@ import io.deephaven.UncheckedDeephavenException;
 import io.deephaven.parquet.base.PageMaterializer;
 import io.deephaven.parquet.base.PageMaterializerFactory;
 import org.apache.parquet.column.values.ValuesReader;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Materializes an unsigned 64-bit parquet int as a primitive {@code long}, rejecting values that exceed
@@ -38,6 +39,9 @@ public class LongFromUnsignedLongMaterializer extends LongMaterializerBase imple
     }
 
     private final ValuesReader dataReader;
+    /** {@link #dataReader} when the page is PLAIN-encoded. */
+    @Nullable
+    private final PlainLongValuesReader plainReader;
 
     private LongFromUnsignedLongMaterializer(ValuesReader dataReader, int numValues) {
         this(dataReader, 0, numValues);
@@ -46,10 +50,23 @@ public class LongFromUnsignedLongMaterializer extends LongMaterializerBase imple
     private LongFromUnsignedLongMaterializer(ValuesReader dataReader, long nullValue, int numValues) {
         super(nullValue, numValues);
         this.dataReader = dataReader;
+        this.plainReader = dataReader instanceof PlainLongValuesReader plain ? plain : null;
     }
 
     @Override
     public void fillValues(int startIndex, int endIndex) {
+        if (plainReader != null) {
+            final long[] scratch = plainReader.scratch();
+            for (int ii = startIndex; ii < endIndex;) {
+                final int length = Math.min(endIndex - ii, scratch.length);
+                plainReader.readLongs(scratch, 0, length);
+                for (int jj = 0; jj < length; jj++) {
+                    data[ii + jj] = convertValue(scratch[jj]);
+                }
+                ii += length;
+            }
+            return;
+        }
         for (int ii = startIndex; ii < endIndex; ii++) {
             data[ii] = convertValue(dataReader.readLong());
         }
