@@ -4,6 +4,7 @@
 package io.deephaven.engine.table.impl.lang.pass;
 
 import com.github.javaparser.ast.Node;
+import com.github.javaparser.ast.expr.ArrayAccessExpr;
 import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.FieldAccessExpr;
 import com.github.javaparser.ast.expr.MethodCallExpr;
@@ -29,9 +30,9 @@ import java.util.Set;
  * Listed: each call and constructor the formula names. A call through a query-scope function lists the method that
  * dispatches it ({@code PyCallableWrapper.call}, {@code Closure.call}), and is flagged as implicit when written without
  * {@code call}: {@code f(x)}, or {@code obj.m(x)} on a Python object, which also reads {@code obj}'s attribute
- * {@code m}. A Python attribute read lists its {@code getAttribute}, which can run Python code. Not listed: what the
- * language calls in the formula's place, the functions of its operators, casts and indexing, and the conversions of
- * arguments.
+ * {@code m}. A Python attribute read lists its {@code getAttribute}, which can run Python code. Indexing anything but
+ * an array ({@code m[k]}) lists the {@code get} it calls, a method of the indexed object. Not listed: what the language
+ * calls in the formula's place, the functions of its operators and casts, and the conversions of arguments.
  */
 public final class MethodInvocationCollector {
 
@@ -93,7 +94,10 @@ public final class MethodInvocationCollector {
     }
 
     private void call(final MethodCallExpr n, final Used used) {
-        if (!n.containsData(TypeAttributor.MEMBER) || n.containsData(OperatorLowering.INSERTED)) {
+        // indexing's get is the indexed object's own method, so it is listed as if written
+        if (!n.containsData(TypeAttributor.MEMBER) || n.containsData(OperatorLowering.INSERTED)
+                && !(n.containsData(OperatorLowering.LOWERED_FROM)
+                        && n.getData(OperatorLowering.LOWERED_FROM) instanceof ArrayAccessExpr)) {
             return;
         }
         final Method method = (Method) n.getData(TypeAttributor.MEMBER);

@@ -2121,6 +2121,25 @@ public class TestQueryLanguageParser {
         assertTrue("getAttribute not recorded:\n" + String.join("\n", missing), missing.isEmpty());
     }
 
+    // Indexing anything but an array calls its get, recorded as if written: it is the object's own method.
+    @Test
+    public void testIndexingRecordsGet() throws Exception {
+        final List<String> missing = new ArrayList<>();
+        for (final String[] c : new String[][] {
+                {"myHashMap[`a`]", "java.util.HashMap"},
+                {"myArrayList[0]", "java.util.ArrayList"},
+                {"myCharVector[0]", "io.deephaven.vector.CharVector"}}) {
+            final Collection<Method> methods = new QueryLanguageParser(c[0], packageImports, classImports,
+                    staticImports, variables, variableParameterizedTypes).getResult().formulaMethodInvocations()
+                    .getUsedMethods();
+            if (methods.stream().noneMatch(m -> m.getName().equals("get")
+                    && m.getDeclaringClass().getName().equals(c[1]))) {
+                missing.add(c[0] + ": " + methods);
+            }
+        }
+        assertEquals(List.of(), missing);
+    }
+
     // variablesUsed iterates as a HashSet grown one add at a time, as the kernel formula's column map does; a copied
     // HashSet sizes differently on JDK 17 at 12 names.
     @Test
@@ -2206,7 +2225,8 @@ public class TestQueryLanguageParser {
 
     // Operators, casts and indexing over operands of each kind: today's output, which lowering them before the visit
     // (DH-24517) must keep, and the methods recorded, which are only those the formula names, never the functions the
-    // language puts in their place. Functions of QueryLanguageFunctionUtils unqualified.
+    // language puts in their place; indexing's get counts as named. Functions of QueryLanguageFunctionUtils
+    // unqualified.
     @Test
     public void testOperatorOutputAndMethodOrder() throws Exception {
         final Map<String, Class<?>> declared = Map.of("myPyBoolObj", Boolean.class, "myPyInt", int.class);
@@ -2249,17 +2269,17 @@ public class TestQueryLanguageParser {
                     {"-(myInt + 1)", "negate((plus(myInt, 1)))", ""},
                     {"(int) -myDouble", "intCast(negate(myDouble))", ""},
                     {"!(myInt > 1)", "!(greater(myInt, 1))", ""},
-                    {"(long) myIntVector[0]", "longCast(myIntVector.get(longCast(0)))", ""},
-                    {"-myIntVector[0]", "negate(myIntVector.get(longCast(0)))", ""},
+                    {"(long) myIntVector[0]", "longCast(myIntVector.get(longCast(0)))", "IntVector.get"},
+                    {"-myIntVector[0]", "negate(myIntVector.get(longCast(0)))", "IntVector.get"},
                     // binary operators, and a function named like the one an operator becomes
                     {"myString.length() + myString.length()", "plus(myString.length(), myString.length())",
                             "String.length"},
                     {"myIntVector + 1", "plusArray(VectorConversions.nullSafeVectorToArray(myIntVector), 1)", ""},
                     {"myIntVector[0] + myIntVector[1]",
-                            "plus(myIntVector.get(longCast(0)), myIntVector.get(longCast(1)))", ""},
+                            "plus(myIntVector.get(longCast(0)), myIntVector.get(longCast(1)))", "IntVector.get"},
                     {"myIntObj + myIntObj", "plus(myIntObj.intValue(), myIntObj.intValue())", ""},
                     {"myIntObj != null", "!isNull((java.lang.Object) myIntObj)", ""},
-                    {"myIntVector[0] == null", "isNull(myIntVector.get(longCast(0)))", ""},
+                    {"myIntVector[0] == null", "isNull(myIntVector.get(longCast(0)))", "IntVector.get"},
                     {"plus(myInt, 1) + 1", "plus(plus(myInt, 1), 1)", "plus"},
                     {"longCast(myInt) + (long) myInt", "plus(longCast(myInt), longCast(myInt))", "longCast"},
                     // Python calls as operands: the call itself is recorded, the cast of its result is not
