@@ -2,16 +2,22 @@
 title: IcebergReadInstructions
 ---
 
-The `IcebergReadInstructions` class specifies the instructions for reading Iceberg tables into Deephaven. These include special instructions for loading files from cloud storage, the update mode, and the snapshot to read.
+The `IcebergReadInstructions` class holds instructions for reading Iceberg tables into Deephaven: special instructions for loading files from cloud storage, the update mode, the snapshot to read, and whether to ignore resolving errors.
 
-> [!NOTE]
-> The `table_definition` and `column_renames` parameters are deprecated and have no effect. Passing either one only raises a `DeprecationWarning`. To choose columns, set their types, or map Deephaven column names to Iceberg fields, pass an [`UnboundResolver`](./unbound-resolver.md) to [`IcebergCatalogAdapter.load_table`](./iceberg-catalog-adapter.md) instead.
+> [!IMPORTANT]
+> The following parameters are deprecated. The methods themselves are not.
+>
+> - **The `instructions` parameter of [`IcebergTableAdapter.table`](./iceberg-table-adapter.md):** Pass `snapshot_id`, `update_mode`, `data_instructions`, and `ignore_resolving_errors` to `table` directly. If any of them has a non-default value, `table` ignores the `instructions` argument.
+> - **The `instructions` parameter of [`IcebergTableAdapter.definition`](./iceberg-table-adapter.md):** This parameter has no effect.
+> - **The `table_definition` and `column_renames` parameters:** These have no effect. A non-empty value only emits a `DeprecationWarning`. To choose columns, set their types, or map Deephaven column names to Iceberg fields, pass an [`UnboundResolver`](./unbound-resolver.md) to [`IcebergCatalogAdapter.load_table`](./iceberg-catalog-adapter.md).
+>
+> No other Python API accepts an `IcebergReadInstructions` object.
 
 ## Syntax
 
 ```python syntax
 IcebergReadInstructions(
-    table_definition: dict[str, DType] | list[Column] | None = None,
+    table_definition: TableDefinitionLike | None = None,
     data_instructions: S3Instructions | None = None,
     column_renames: dict[str, str] | None = None,
     update_mode: IcebergUpdateMode | None = None,
@@ -23,38 +29,34 @@ IcebergReadInstructions(
 ## Parameters
 
 <ParamTable>
-<Param name="table_definition" type="dict[str, DType] | list[Column] | None" Optional>
+<Param name="table_definition" type="TableDefinitionLike | None" optional>
 
-Deprecated. This parameter has no effect.
-
-</Param>
-<Param name="data_instructions" type="S3Instructions | None" Optional>
-
-Special instructions for reading data files from a non-local file system, such as S3. If not given, the data instructions are derived from the catalog.
+Deprecated. This parameter has no effect. To choose columns or set their types, pass an [`UnboundResolver`](./unbound-resolver.md) to [`IcebergCatalogAdapter.load_table`](./iceberg-catalog-adapter.md) instead.
 
 </Param>
-<Param name="column_renames" type="dict[str, str] | None" Optional>
+<Param name="data_instructions" type="S3Instructions | None" optional>
 
-Deprecated. This parameter has no effect.
-
-</Param>
-<Param name="update_mode" type="IcebergUpdateMode | None" Optional>
-
-The update mode for the table. Options include:
-
-- `IcebergUpdateMode.static()`: Specifies that the Iceberg table should be loaded once and not refreshed.
-- `IcebergUpdateMode.manual_refresh()`: Specifies that the Iceberg table should be loaded once and refreshed manually.
-- `IcebergUpdateMode.auto_refresh()`: Specifies that the Iceberg table should be loaded once and refreshed automatically. The default refresh interval is 60 seconds, but can be changed with the `auto_refresh_ms` input parameter.
+Special instructions for reading data files from a non-local file system, as an [`S3Instructions`](/core/pydoc/code/deephaven.experimental.s3.html#deephaven.experimental.s3.S3Instructions) object. These apply to S3, S3-compatible storage, and Google Cloud Storage. If not given, Deephaven derives the data instructions from the catalog's properties.
 
 </Param>
-<Param name="snapshot_id" type="int | None" Optional>
+<Param name="column_renames" type="dict[str, str] | None" optional>
 
-The snapshot ID to read. If not given, the most recent snapshot ID is used.
+Deprecated. This parameter has no effect. To map Deephaven column names to Iceberg fields, pass an [`UnboundResolver`](./unbound-resolver.md) to [`IcebergCatalogAdapter.load_table`](./iceberg-catalog-adapter.md) instead.
 
 </Param>
-<Param name="ignore_resolving_errors" type="bool" Optional>
+<Param name="update_mode" type="IcebergUpdateMode | None" optional>
 
-Whether to ignore unexpected errors when resolving columns. If `True`, Deephaven reads null values for a column in any data file where the column should be present but can't be resolved. These errors can be a sign of an incorrect resolver or name mapping, or of an Iceberg metadata or data problem. The default is `False`.
+The [`IcebergUpdateMode`](./iceberg-update-mode.md) for the table. The default is the static mode that [`IcebergUpdateMode.static`](./iceberg-update-mode.md) returns.
+
+</Param>
+<Param name="snapshot_id" type="int | None" optional>
+
+The snapshot ID to read. If not given, Deephaven reads the most recent snapshot.
+
+</Param>
+<Param name="ignore_resolving_errors" type="bool" optional>
+
+Whether to ignore unexpected errors when resolving columns. When `True`, Deephaven reads null values for a column in any data file where the column should be present but cannot be resolved. Such errors can mean an incorrect resolver or name mapping, or a problem with the Iceberg metadata or data files. The default is `False`.
 
 </Param>
 </ParamTable>
@@ -65,33 +67,22 @@ None.
 
 ## Constructors
 
-An `IcebergReadInstructions` is constructed directly from the class.
+Construct an `IcebergReadInstructions` object by calling the class directly, as shown in [Syntax](#syntax).
 
 ## Examples
 
-The following example creates four `IcebergReadInstructions` objects. The first is for static Iceberg tables, the second is for Iceberg tables that can be manually refreshed, and the third and fourth are for Iceberg tables that will be refreshed automatically. The third uses the default value of 60 seconds, whereas the fourth sets the interval to 30 seconds.
+The first two examples show the recommended way to read a table: pass the parameters to [`IcebergTableAdapter.table`](./iceberg-table-adapter.md) directly. The last two examples construct an `IcebergReadInstructions` object.
 
-```python order=null
-from deephaven.experimental import iceberg
+Where `table_adapter` is an [`IcebergTableAdapter`](./iceberg-table-adapter.md), the following call reads snapshot `1234567890` in manual-refresh mode, so the table stays on that snapshot until [`IcebergTable.update`](./iceberg-table.md) is called:
 
-static_mode = iceberg.IcebergUpdateMode.static()
-manual_refresh_mode = iceberg.IcebergUpdateMode.manual_refresh()
-auto_refresh_mode_60s = iceberg.IcebergUpdateMode.auto_refresh()
-auto_refresh_mode_30s = iceberg.IcebergUpdateMode.auto_refresh(auto_refresh_ms=30000)
-
-static_instructions = iceberg.IcebergReadInstructions(update_mode=static_mode)
-manual_refresh_instructions = iceberg.IcebergReadInstructions(
-    update_mode=manual_refresh_mode
-)
-auto_refresh_instructions_60s = iceberg.IcebergReadInstructions(
-    update_mode=auto_refresh_mode_60s
-)
-auto_refresh_instructions_30s = iceberg.IcebergReadInstructions(
-    update_mode=auto_refresh_mode_30s
+```python syntax
+iceberg_table = table_adapter.table(
+    update_mode=iceberg.IcebergUpdateMode.manual_refresh(),
+    snapshot_id=1234567890,
 )
 ```
 
-The following example creates an `IcebergReadInstructions` object that tells a catalog adapter about the region, access information, and endpoint for reading Iceberg tables from S3 cloud storage:
+The following example reads the `nyc.taxis` table with data instructions that specify the region, credentials, and endpoint for reading Iceberg data files from S3 cloud storage. It assumes the variables `catalog_uri`, `aws_region`, `aws_access_key_id`, `aws_secret_access_key`, and `s3_endpoint` are already defined, as described in [Deephaven and Iceberg](../../how-to-guides/data-import-export/iceberg.md):
 
 ```python docker-config=iceberg order=null
 from deephaven.experimental import iceberg
@@ -99,18 +90,50 @@ from deephaven.experimental import s3
 
 s3_instructions = s3.S3Instructions(
     region_name=aws_region,
-    access_key_id=aws_access_key_id,
-    secret_access_key=aws_secret_access_key,
+    credentials=s3.Credentials.basic(aws_access_key_id, aws_secret_access_key),
     endpoint_override=s3_endpoint,
 )
 
-iceberg_instructions = iceberg.IcebergReadInstructions(
-    data_instructions=s3_instructions
+catalog_adapter = iceberg.adapter(
+    name="generic-adapter",
+    properties={
+        "type": "rest",
+        "uri": catalog_uri,
+        "client.region": aws_region,
+        "s3.access-key-id": aws_access_key_id,
+        "s3.secret-access-key": aws_secret_access_key,
+        "s3.endpoint": s3_endpoint,
+        "io-impl": "org.apache.iceberg.aws.s3.S3FileIO",
+    },
+)
+table_adapter = catalog_adapter.load_table(table_identifier="nyc.taxis")
+
+taxis = table_adapter.table(data_instructions=s3_instructions)
+```
+
+The following example creates an `IcebergReadInstructions` object for an Iceberg table that refreshes automatically every 30 seconds. See [`IcebergUpdateMode`](./iceberg-update-mode.md) for all update modes.
+
+```python order=null
+from deephaven.experimental import iceberg
+
+auto_refresh_instructions = iceberg.IcebergReadInstructions(
+    update_mode=iceberg.IcebergUpdateMode.auto_refresh(auto_refresh_ms=30000)
+)
+```
+
+The following example creates an `IcebergReadInstructions` object that reads a specific snapshot and ignores resolving errors:
+
+```python order=null
+from deephaven.experimental import iceberg
+
+snapshot_instructions = iceberg.IcebergReadInstructions(
+    snapshot_id=1234567890, ignore_resolving_errors=True
 )
 ```
 
 ## Related documentation
 
+- [Deephaven and Iceberg](../../how-to-guides/data-import-export/iceberg.md)
 - [`adapter`](./adapter.md)
 - [`adapter_aws_glue`](./adapter-aws-glue.md)
 - [`adapter_s3_rest`](./adapter-s3-rest.md)
@@ -120,7 +143,9 @@ iceberg_instructions = iceberg.IcebergReadInstructions(
 - [`IcebergTableWriter`](./iceberg-table-writer.md)
 - [`IcebergUpdateMode`](./iceberg-update-mode.md)
 - [`IcebergWriteInstructions`](./iceberg-write-instructions.md)
-- [`UnboundResolver`](./unbound-resolver.md)
+- [`InferenceResolver`](./inference-resolver.md)
 - [`SortOrderProvider`](./sort-order-provider.md)
 - [`TableParquetWriterOptions`](./table-parquet-writer-options.md)
-- [Pydoc](https://docs.deephaven.io/core/pydoc/code/deephaven.experimental.iceberg.html#deephaven.experimental.iceberg.IcebergReadInstructions)
+- [`UnboundResolver`](./unbound-resolver.md)
+- [`IcebergReadInstructions` Pydoc](/core/pydoc/code/deephaven.experimental.iceberg.html#deephaven.experimental.iceberg.IcebergReadInstructions)
+- [`S3Instructions` Pydoc](/core/pydoc/code/deephaven.experimental.s3.html#deephaven.experimental.s3.S3Instructions)
