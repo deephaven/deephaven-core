@@ -146,6 +146,10 @@
               {
                 "label": "Aggregations",
                 "path": "conceptual/aggregations.md"
+              },
+              {
+                "label": "Scripted UIs and applications",
+                "path": "conceptual/scripting-ui-applications.md"
               }
             ]
           },
