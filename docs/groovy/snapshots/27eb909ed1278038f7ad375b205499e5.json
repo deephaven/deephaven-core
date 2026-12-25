@@ -1,0 +1,1 @@
+{"file":"reference/query-language/types/arrays.md","objects":{"result":{"type":"Table","data":{"columns":[{"name":"Values","type":"int"},{"name":"ValuesSize","type":"long"}],"rows":[[{"value":"1"},{"value":"3"}],[{"value":"3"},{"value":"3"}],[{"value":"7"},{"value":"3"}]]}}}}

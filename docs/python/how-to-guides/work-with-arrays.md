@@ -173,7 +173,7 @@ Each row of `A` holds the entire `X` column as a vector.
 > By default, the engine rejects formulas that use column array variables such as `X_` on [refreshing tables](../conceptual/table-update-model.md), because it can't safely update their results as the table changes. The engine allows two kinds of these formulas anyway:
 >
 > - Formulas on [blink tables](../conceptual/table-types.md#specialization-3-blink).
-> - Formulas on any table that read a constant offset from the current row, such as `X_[ii - 1]`. Here, [`ii`](../reference/query-language/variables/special-variables.md) is the current row index.
+> - Formulas on any table that read a constant offset from the current row, such as `X_[ii - 1]`. Here, [`ii`](../reference/query-language/variables/special-variables.md) is the current row index. The offset can't be inside a function call, a cast, or a unary operator, such as `sqrt(X_[ii - 1])`. Read the value into its own column first, and then use that column.
 >
 > See [Refreshing table restrictions](../reference/query-language/variables/special-variables.md#refreshing-table-restrictions) for the full rules and [Alternatives for refreshing tables](./built-in-variables.md#alternatives-for-refreshing-tables) for other approaches.
 

@@ -2,52 +2,64 @@
 title: Casting
 ---
 
-Casting is performed in [formulas](../../../how-to-guides/formulas.md) to convert one data type to another. It is used in the Deephaven Query Language (DQL) to ensure the correctness of column data types.
+Casting converts a value from one data type to another. In the Deephaven Query Language (DQL), a cast in a [formula](../../../how-to-guides/formulas.md) sets the data type of the resulting column, so that later operations receive the type they need. This page lists the cast syntax and conversion rules. For common scenarios, see the [Casting how-to guide](../../../how-to-guides/casting.md).
+
+## Syntax
+
+```syntax
+(type)value
+```
+
+- `type` - the type to convert to: a primitive type, an array type such as `double[]`, or an object type such as `String`.
+- `value` - the literal, column, variable, or expression to convert.
 
 ## Usage
 
-### Scalars
+### Numeric types
 
-For scalar values, `(type)` casting casts from one type handled by Java to another.
+A cast converts a value of any of the following types to any other:
 
-- byte
-- short
-- int
-- long
-- float
-- double
+| Type     | Bytes | Description                                                    | Range of non-null values                                |
+| -------- | ----- | -------------------------------------------------------------- | ------------------------------------------------------- |
+| `byte`   | 1     | signed whole numbers                                           | -127 to 127                                             |
+| `short`  | 2     | signed whole numbers                                           | -32,767 to 32,767                                       |
+| `int`    | 4     | signed whole numbers                                           | -2,147,483,647 to 2,147,483,647                         |
+| `long`   | 8     | signed whole numbers                                           | -9,223,372,036,854,775,807 to 9,223,372,036,854,775,807 |
+| `float`  | 4     | signed floating-point numbers with about 7 significant digits  | about -3.4E38 to 3.4E38                                 |
+| `double` | 8     | signed floating-point numbers with about 15 significant digits | about -1.8E308 to 1.8E308                               |
+| `char`   | 2     | single characters, as UTF-16 code units                        | 0 to 65,534                                             |
 
-> [!NOTE]
-> Deephaven [column expressions](../../../how-to-guides/use-select-view-update.md) are [Java](https://docs.oracle.com/javase/specs/jls/se7/html/jls-5.html#jls-5.5) expressions with some extra features. The rules of casting and numbers are consistent with Java.
+Each type reserves one value outside its range as its [null](../types/nulls.md) value.
 
-Each number type has an allotted number of bytes used to store information. Depending on your data needs, consider the data type used in your application.
+Formulas are [Java](https://docs.oracle.com/javase/specs/jls/se17/html/jls-5.html#jls-5.5) expressions with some extra features. Numeric casts follow the Java rules, with one difference: a cast from a null value gives the null value of the target type.
 
-| Type   | Bytes | Description                   | Example                                    | Example                                   |
-| ------ | ----- | ----------------------------- | ------------------------------------------ | ----------------------------------------- |
-| byte   | 1     | signed whole numbers          | -123                                       | 123                                       |
-| short  | 2     | signed whole numbers          | -30,000                                    | 30,000                                    |
-| int    | 4     | signed whole numbers          | -2,634,123                                 | 2,634,123                                 |
-| long   | 8     | signed whole numbers          | -8,293,193,496                             | 8,293,193,496                             |
-| float  | 4     | signed floating point numbers | -8,293,193,496.2948293                     | 8,293,193,496.2948293                     |
-| double | 8     | signed floating point numbers | -64,123,542,927,328,293,193,496.2948293231 | 64,123,542,927,328,293,193,496.2948293231 |
+- A cast from a whole number to a narrower whole-number type keeps only the lowest bytes, so an out-of-range value wraps around. For example, `(byte)300` is `44`.
+- A cast from a floating-point number to a whole-number type drops the fraction. For example, `(int)3.9` is `3`. A [NaN](../types/NaNs.md) becomes `0`.
+- A cast from a floating-point number to `int` or `long` turns an out-of-range value into the closest limit of that type. A cast to `short`, `byte`, or `char` converts to `int` first and then wraps around.
+- A cast from a `double` outside the range of `float` gives positive or negative infinity.
+
+> [!CAUTION]
+> A cast can produce [null](../types/nulls.md) from a non-null value. This happens when the result equals the null value of the target type, as in `(byte)128`. If the data is near the limits of a type, use a type with a larger range.
 
 ### Strings
 
-Any columns that contain scalar values or string values can be converted to a [String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html). The prefix, `java.lang`, is not necessary.
+`(String)` sets the type of a value that is already a string, such as a string from a Python variable, function, or method. Without a cast, such a value can produce a [`PyObject`](../../../how-to-guides/pyobjects.md) or `java.lang.Object` column. The full name, `java.lang.String`, is not necessary.
 
-### Lists and Arrays
+`(String)` does not convert a primitive value to a string. Use `String.valueOf` instead, as in `String.valueOf(X)`. To convert a string to a number, use a [parse function](../query-library/auto-imported/parse.md), such as `parseInt`.
 
-Python and Java arrays share similarities, but are not equal. The query language has a much easier time dealing with Java arrays than it does with Python arrays (lists, NumPy arrays, etc.). Thus, when a Python method would return one of these types, it's typically worthwhile to cast the output to an array type better handled by Deephaven's query engine.
+### Lists and arrays
 
-Deephaven's [dtypes](../../python/deephaven-python-types.md) module contains many utilities for converting Python arrays to Java arrays.
+Python lists and NumPy arrays are not Java arrays, and the query language works best with Java arrays. When a Python function returns a list or an array, a return [type hint](../../../how-to-guides/python-functions.md#array-return-values) such as `-> list[float]` makes Deephaven convert the result to a Java array, with no cast.
+
+When the function has no type hint, it can return a Java array instead. Deephaven's [`deephaven.dtypes`](../../python/deephaven-python-types.md) module has an [`array`](/core/pydoc/code/deephaven.dtypes.html#deephaven.dtypes.array) function that converts a Python sequence to a Java array. A cast such as `(double[])` then sets the column type. An array cast does not convert a Python list by itself.
 
 ## Examples
 
 ### Widening conversion
 
-When operations are applied on a type of number that widen the type, the casting will automatically change.
+A widening conversion changes a number to a type with a larger range, such as `int` to `long`. Operations on numbers can also widen the result without a cast.
 
-In the following example, column `A` is assigned an integer row element in the `source` table. When operations are applied to that number that require more precision than integer, type allows the new columns to be casted to doubles.
+In the following example, the cast widens the `int` variable [`i`](../variables/special-variables.md) to a `long`. `B` is a `double` column because [`sqrt`](../query-library/auto-imported/math.md) returns a `double`. `C` is a `double` column because dividing two whole numbers in a query string gives a `double`, unlike in Java. The [`meta_table`](../../table-operations/metadata/meta_table.md) table shows the column types:
 
 ```python order=result,source
 from deephaven import empty_table
@@ -59,36 +71,45 @@ source = empty_table(10).update(
 result = source.meta_table
 ```
 
-### Manually casting
+### Narrowing conversion
 
-When writing queries, one might need to narrow the casting of the number type. The following example takes a number and reduces the bytes used to store that information. Since the bytes are truncated when narrowing the casting, spurious numbers will result if the number requires more bytes to hold the data.
+A narrowing conversion changes a number to a type with a smaller range, which can lose information. The following example casts the largest and smallest values of each numeric type to every type:
 
-The table below shows the minimum and maximum values for each data type.
-
-> [!CAUTION]
-> The boundary point of each number type might be assigned unexpected values, such as [null](../types/nulls.md) or infinity. If the data is near these boundaries, use a type that allows for more storage.
-
-```python order=numbers_max,numbers_min,numbers_min_meta,numbers_max_meta
+```python order=numbers_max,numbers_min
 from deephaven import new_table
 from deephaven.column import double_col
+from deephaven.constants import (
+    MAX_BYTE,
+    MAX_FINITE_DOUBLE,
+    MAX_FINITE_FLOAT,
+    MAX_INT,
+    MAX_LONG,
+    MAX_SHORT,
+    MIN_BYTE,
+    MIN_FINITE_DOUBLE,
+    MIN_FINITE_FLOAT,
+    MIN_INT,
+    MIN_LONG,
+    MIN_SHORT,
+)
 
 numbers_max = new_table(
     [
         double_col(
             "MaxNumbers",
             [
-                (2 - 1 / (2**52)) * (2**1023),
-                (2 - 1 / (2**23)) * (2**127),
-                (2**63) - 1,
-                (2**31) - 1,
-                (2**15) - 1,
-                (2**7) - 1,
+                MAX_FINITE_DOUBLE,
+                MAX_FINITE_FLOAT,
+                MAX_LONG,
+                MAX_INT,
+                MAX_SHORT,
+                MAX_BYTE,
             ],
         )
     ]
 ).view(
     formulas=[
-        "DoubleMax = (double)MaxNumbers",
+        "DoubleMax = MaxNumbers",
         "FloatMax = (float)MaxNumbers",
         "LongMax = (long)MaxNumbers",
         "IntMax = (int)MaxNumbers",
@@ -102,64 +123,56 @@ numbers_min = new_table(
         double_col(
             "MinNumbers",
             [
-                1 / (2**1074),
-                1 / (2**149),
-                -(2**63) + 513,
-                -(2**31) + 2,
-                -1 * (2**15) + 1,
-                -(2**7) + 1,
+                MIN_FINITE_DOUBLE,
+                MIN_FINITE_FLOAT,
+                MIN_LONG,
+                MIN_INT,
+                MIN_SHORT,
+                MIN_BYTE,
             ],
         )
     ]
 ).view(
     formulas=[
-        "DoubleMin = (double)MinNumbers",
+        "DoubleMin = MinNumbers",
         "FloatMin = (float)MinNumbers",
         "LongMin = (long)MinNumbers",
         "IntMin = (int)MinNumbers",
-        "ShortMin = (short)MinNumbers ",
-        "ByteMin = (byte)MinNumbers ",
+        "ShortMin = (short)MinNumbers",
+        "ByteMin = (byte)MinNumbers",
     ]
 )
-
-numbers_min_meta = numbers_min.meta_table.view(formulas=["Name", "DataType"])
-numbers_max_meta = numbers_max.meta_table.view(formulas=["Name", "DataType"])
 ```
 
-### Casting strings
+The results show the conversion rules:
 
-Sometimes, you must cast objects explicitly to a string type for `update` operations to read the query correctly.
+- In `numbers_max`, the largest `double` becomes infinity as a `float`. Values too large for `long` and `int` become the maximum of those types, while the `short` and `byte` results wrap around to unrelated numbers.
+- In `numbers_min`, values too small for `long` and `int` become the lowest value of those types, which is their null value. The `MIN_LONG` row is also null as a `long`, because a `double` cannot store `MIN_LONG` exactly and rounds it to the null value.
+- In both tables, the `int` limits are rounded in the `float` column, because a `float` has only about 7 significant digits.
 
-```python order=source,result
+### Cast to a string
+
+In the following example, `colors` is a Python list of strings. Without a cast, the `NoCast` column has the type [`org.jpy.PyObject`](../../../how-to-guides/pyobjects.md). The cast makes `Color` a `java.lang.String` column. `Position` converts a number to a string with `String.valueOf`:
+
+```python order=source,source_meta
 from deephaven import empty_table
-from deephaven import agg
 
 colors = ["Red", "Blue", "Green"]
 
-formulas = [
-    "X = 0.1 * i",
-    "Y1 = Math.pow(X, 2)",
-    "Y2 = Math.sin(X)",
-    "Y3 = Math.cos(X)",
-]
-grouping_cols = ["Letter = (i % 2 == 0) ? `A` : `B`", "Color = (String)colors[i % 3]"]
+source = empty_table(6).update(
+    formulas=[
+        "NoCast = colors[i % 3]",
+        "Color = (String)colors[i % 3]",
+        "Position = String.valueOf(i)",
+    ]
+)
 
-source = empty_table(40).update(formulas + grouping_cols)
-
-myagg = [
-    agg.formula(
-        formula="avg(k)",
-        formula_param="k",
-        cols=[f"AvgY{idx} = Y{idx}" for idx in range(1, 4)],
-    )
-]
-
-result = source.agg_by(aggs=myagg, by=["Letter", "Color"])
+source_meta = source.meta_table
 ```
 
-### Casting arrays
+### Cast arrays
 
-The code below uses a Python function to create a table with 5 rows and 1 column named `X`. `X` contains arrays with randomly generated double precision numbers between 0 and 1. Without any casting, the data type of the `X` column is `org.jpy.PyObject`. This data type is a result of the Deephaven engine being told nothing about the Python values returned. It's a safe choice for the engine. However, this data type is not usable for many table operations, including [ungrouping](../../table-operations/group-and-aggregate/ungroup.md).
+In the following example, `create_list` has no return type hint, so the engine has no information about the Python values that the function returns. The `X` column has the type [`org.jpy.PyObject`](../../../how-to-guides/pyobjects.md), which many table operations do not support, including [`ungroup`](../../table-operations/group-and-aggregate/ungroup.md):
 
 ```python order=source,source_meta
 from deephaven import empty_table
@@ -167,17 +180,31 @@ import random
 
 
 def create_list(length):
-    return_arr = [None] * length
-    for idx in range(length):
-        return_arr[idx] = random.random()
-    return return_arr
+    return [random.random() for _ in range(length)]
 
 
 source = empty_table(5).update(["X = create_list(3)"])
 source_meta = source.meta_table
 ```
 
-Trying to cast the output of `create_list` to a Java double array directly will fail.
+A return [type hint](../../../how-to-guides/python-functions.md#array-return-values) is the simplest solution. Deephaven converts the list to a Java `double[]` array, and the table can be ungrouped with [`ungroup`](../../table-operations/group-and-aggregate/ungroup.md):
+
+```python order=source,source_meta,result
+from deephaven import empty_table
+import random
+
+
+def create_list(length) -> list[float]:
+    return [random.random() for _ in range(length)]
+
+
+source = empty_table(5).update(["X = create_list(3)"])
+source_meta = source.meta_table
+
+result = source.ungroup("X")
+```
+
+A cast alone does not convert a Python list. The following example fails with a `ClassCastException`:
 
 ```python should-fail
 from deephaven import empty_table
@@ -185,16 +212,13 @@ import random
 
 
 def create_list(length):
-    return_arr = [None] * length
-    for idx in range(length):
-        return_arr[idx] = random.random()
-    return return_arr
+    return [random.random() for _ in range(length)]
 
 
 source = empty_table(5).update(["X = (double[])create_list(3)"])
 ```
 
-`deephaven.dtypes` can be used to cast the output of the function to a Java double array. This enables the double array cast `(double[])` in the query string.
+When the function has no type hint, use [`dtypes.array`](/core/pydoc/code/deephaven.dtypes.html#deephaven.dtypes.array) to return a Java array. The `(double[])` cast then sets the column type:
 
 ```python order=source,source_meta
 from deephaven import dtypes as dht
@@ -203,29 +227,44 @@ import random
 
 
 def create_list(length):
-    return_arr = [None] * length
-    for idx in range(length):
-        return_arr[idx] = random.random()
-    return dht.array(dtype=dht.double, seq=return_arr)
+    return dht.array(dtype=dht.double, seq=[random.random() for _ in range(length)])
 
 
 source = empty_table(5).update(["X = (double[])create_list(3)"])
 source_meta = source.meta_table
 ```
 
-The `source` table can now be ungrouped.
-
 ## Related documentation
 
-- [Access metadata](../../../how-to-guides/metadata.md)
+- [The Python-Java boundary](../../../conceptual/python-java-boundary.md)
+- [Access table metadata](../../../how-to-guides/metadata.md)
 - [Built-in query language constants](../../../how-to-guides/built-in-constants.md)
-- [Built-in query language variables](../../../how-to-guides/built-in-variables.md)
 - [Built-in query language functions](../../../how-to-guides/built-in-functions.md)
+- [Built-in query language variables](../../../how-to-guides/built-in-variables.md)
+- [Casting how-to guide](../../../how-to-guides/casting.md)
 - [Create an empty table](../../../how-to-guides/new-and-empty-table.md#empty_table)
-- [Filters in query strings](../../../how-to-guides/filters.md)
-- [Formulas in query strings](../../../how-to-guides/formulas.md)
-- [How to use filters](../../../how-to-guides/use-filters.md)
-- [How to use select, view, and update](../../../how-to-guides/use-select-view-update.md)
-- [Operators in query strings](../../../how-to-guides/operators.md)
-- [Query language functions](../query-library/auto-imported/index.md)
+- [Filter table data](../../../how-to-guides/use-filters.md)
+- [Filters](../../../how-to-guides/filters.md)
+- [Formulas](../../../how-to-guides/formulas.md)
+- [Handle PyObjects in tables](../../../how-to-guides/pyobjects.md)
+- [Operators](../../../how-to-guides/operators.md)
+- [Python functions in query strings](../../../how-to-guides/python-functions.md)
+- [Select and create columns](../../../how-to-guides/use-select-view-update.md)
+- [Auto-imported functions](../query-library/auto-imported/index.md)
+- [Math functions](../query-library/auto-imported/math.md)
+- [Parse functions](../query-library/auto-imported/parse.md)
+- [NaNs](../types/NaNs.md)
+- [Nulls](../types/nulls.md)
+- [Special variables and constants](../variables/special-variables.md)
+- [Strings](../types/strings.md)
+- [Python data types](../../python/deephaven-python-types.md)
+- [`double_col`](../../table-operations/create/doubleCol.md)
+- [`empty_table`](../../table-operations/create/emptyTable.md)
+- [`meta_table`](../../table-operations/metadata/meta_table.md)
+- [`new_table`](../../table-operations/create/newTable.md)
+- [`ungroup`](../../table-operations/group-and-aggregate/ungroup.md)
 - [`update`](../../table-operations/select/update.md)
+- [`view`](../../table-operations/select/view.md)
+- [`deephaven.dtypes` Pydoc](/core/pydoc/code/deephaven.dtypes.html)
+- [`dtypes.array` Pydoc](/core/pydoc/code/deephaven.dtypes.html#deephaven.dtypes.array)
+- [`deephaven.constants` Pydoc](/core/pydoc/code/deephaven.constants.html)
