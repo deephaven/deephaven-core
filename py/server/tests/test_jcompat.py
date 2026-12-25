@@ -6,10 +6,12 @@ import json
 import unittest
 
 import jpy
+import numpy as np
 
-from deephaven import dtypes
+from deephaven import DHError, dtypes
 from deephaven.jcompat import (
     AutoCloseable,
+    dh_null_to_nan,
     j_array_list,
     j_collection_to_list,
     j_function,
@@ -45,6 +47,16 @@ class JCompatTestCase(BaseTestCase):
 
         r = j_func.apply(10)
         self.assertEqual(r, "10")
+
+    def test_dh_null_to_nan_bool(self) -> None:
+        # A Boolean array can hold the byte null when it is a view of a byte array.
+        bools = np.array([1, 0, dtypes.NULL_BYTE], dtype=np.int8).view(np.bool_)
+        r = dh_null_to_nan(bools, type_promotion=True)
+        self.assertEqual(np.float64, r.dtype)
+        np.testing.assert_array_equal([1.0, 0.0, np.nan], r)
+
+        with self.assertRaises(DHError):
+            dh_null_to_nan(bools, type_promotion=False)
 
     def test_auto_closeable(self):
         auto_closeable = AutoCloseable(_JSharedContext.makeSharedContext())
