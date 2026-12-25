@@ -2,20 +2,35 @@
 title: cum_min
 ---
 
-`cum_min` calculates a cumulative minimum in an [`update_by`](./updateBy.md) table operation.
+`cum_min` calculates a cumulative minimum in an [`update_by`](./updateBy.md) table operation. Each row's result is the smallest value in the column from the first row of its group through that row. `cum_min` skips [null values](../../query-language/types/nulls.md), so a row whose group has no non-null value yet gets a null result.
+
+The grouping columns are the columns named in the `by` argument of [`update_by`](./updateBy.md). Rows that share the same values in those columns form a group. With no grouping columns, the whole table is one group.
+
+In `float` and `double` columns, `cum_min` ignores a [NaN value](../../query-language/types/NaNs.md) that appears after the first non-null value in a group. If the first non-null value in a group is [NaN](../../query-language/types/NaNs.md), the result stays [NaN](../../query-language/types/NaNs.md) for the rest of that group.
 
 ## Syntax
 
-```
-cum_min(cols: list[str]) -> UpdateByOperation
+```python syntax
+cum_min(cols: str | Sequence[str]) -> UpdateByOperation
 ```
 
 ## Parameters
 
 <ParamTable>
-<Param name="cols" type="list[str]">
+<Param name="cols" type="str | Sequence[str]">
 
-The column(s) to be operated on. These can include expressions to rename the output columns (e.g., `NewCol = Col`). If `None`, the cumulative minimum is calculated for all applicable columns in the table.
+The columns to calculate the cumulative minimum of. Each entry is one of the following:
+
+- A column name, such as `X`. The result replaces that column.
+- A rename expression, such as `NewCol = Col`. The result goes in a new column.
+
+If `cols` is `None` or an empty list, `cum_min` calculates the cumulative minimum of every applicable column except the grouping columns. Each result replaces its input column.
+
+Applicable columns are:
+
+- Numeric columns.
+- `char` columns.
+- Columns of other comparable types, such as `String` and `Instant`, except Boolean columns.
 
 </Param>
 </ParamTable>
@@ -26,9 +41,9 @@ An [`UpdateByOperation`](./updateBy.md#parameters) to be used in an [`update_by`
 
 ## Examples
 
-The following example performs an [`update_by`](./updateBy.md) on the `source` table using the `cum_min` operation. No grouping columns are given, so the cumulative minimum is calculated across all rows of the table.
+The following example performs an [`update_by`](./updateBy.md) on the `source` table using the `cum_min` operation. Here `by` is an empty list, so there are no grouping columns and `cum_min` calculates the cumulative minimum across all rows of the table.
 
-```python order=result,source
+```python order=source,result
 from deephaven.updateby import cum_min
 from deephaven import empty_table
 
@@ -39,9 +54,11 @@ source = empty_table(25).update(
 result = source.update_by(ops=cum_min(cols=["MinX = X"]), by=[])
 ```
 
-The following example builds on the previous by specifying `Letter` as the grouping column. Thus, the cumulative minimum is calculated for each unique letter.
+In `result`, `MinX` never increases from one row to the next.
 
-```python order=result,source
+The following example builds on the previous example by specifying `Letter` as the grouping column. Thus, `cum_min` calculates a separate cumulative minimum for each unique letter.
+
+```python order=source,result
 from deephaven.updateby import cum_min
 from deephaven import empty_table
 
@@ -52,9 +69,11 @@ source = empty_table(25).update(
 result = source.update_by(ops=cum_min(cols=["MinX = X"]), by=["Letter"])
 ```
 
-The following example builds on the previous by calculating the cumulative minimum of two different columns using the same [`UpdateByOperation`](./updateBy.md#parameters).
+Within each letter, `MinX` never increases, but the `A` and `B` rows each track their own minimum.
 
-```python order=result,source
+The following example builds on the previous example by calculating the cumulative minimum of two different columns using the same [`UpdateByOperation`](./updateBy.md#parameters).
+
+```python order=source,result
 from deephaven.updateby import cum_min
 from deephaven import empty_table
 
@@ -69,9 +88,9 @@ source = empty_table(25).update(
 result = source.update_by(ops=cum_min(cols=["MinX = X", "MinY = Y"]), by=["Letter"])
 ```
 
-The following example builds on the previous by grouping on two columns instead of one. Each group is defined by a unique combination of letter and boolean in the `Letter` and `Truth` columns, respectively.
+The following example builds on the previous example by grouping on two columns instead of one. Each unique combination of values in the `Letter` and `Truth` columns forms a group.
 
-```python order=result,source
+```python order=source,result
 from deephaven.updateby import cum_min
 from deephaven import empty_table
 
@@ -89,12 +108,42 @@ result = source.update_by(
 )
 ```
 
+The following example uses [`new_table`](../create/newTable.md) to create a table that contains [null](../../query-language/types/nulls.md) and [NaN](../../query-language/types/NaNs.md) values, and then shows how `cum_min` handles them. In group `A`, the first value is [null](../../query-language/types/nulls.md), so the first result is [null](../../query-language/types/nulls.md), and `cum_min` ignores the [NaN](../../query-language/types/NaNs.md) in the third row. In group `B`, the first value is [NaN](../../query-language/types/NaNs.md), so every result in that group is [NaN](../../query-language/types/NaNs.md).
+
+```python order=source,result
+from deephaven import new_table
+from deephaven.column import string_col, double_col
+from deephaven.constants import NULL_DOUBLE
+from deephaven.updateby import cum_min
+
+source = new_table(
+    [
+        string_col("Letter", ["A", "A", "A", "A", "B", "B", "B"]),
+        double_col("X", [NULL_DOUBLE, 5.0, float("nan"), 3.0, float("nan"), 2.0, 1.0]),
+    ]
+)
+
+result = source.update_by(ops=cum_min(cols=["MinX = X"]), by=["Letter"])
+```
+
 ## Related documentation
 
 - [How to use `update_by`](../../../how-to-guides/rolling-aggregations.md)
 - [Create an empty table](../../../how-to-guides/new-and-empty-table.md#empty_table)
 - [Ternary conditional operator](../../../how-to-guides/ternary-if-how-to.md)
+- [`cum_max`](./cum-max.md)
+- [`double_col`](../create/doubleCol.md)
+- [`emmin_tick`](./emmin-tick.md)
+- [`emmin_time`](./emmin-time.md)
+- [`empty_table`](../create/emptyTable.md)
+- [Math functions](../../query-language/query-library/auto-imported/math.md)
+- [NaNs](../../query-language/types/NaNs.md)
+- [`new_table`](../create/newTable.md)
+- [Nulls](../../query-language/types/nulls.md)
+- [`rolling_min_tick`](./rolling-min-tick.md)
+- [`rolling_min_time`](./rolling-min-time.md)
+- [`string_col`](../create/stringCol.md)
 - [`update`](../select/update.md)
 - [`update_by`](./updateBy.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/updateby/UpdateByOperation.html#CumMin(java.lang.String...))
+- [Javadoc](/core/javadoc/io/deephaven/api/updateby/UpdateByOperation.html#CumMin(java.lang.String...))
 - [Pydoc](/core/pydoc/code/deephaven.updateby.html#deephaven.updateby.cum_min)
