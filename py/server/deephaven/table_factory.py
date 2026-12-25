@@ -159,11 +159,12 @@ def new_table(cols: Sequence[InputColumn] | Mapping[str, Sequence]) -> Table:
 
 
 def merge(tables: Sequence[Table]) -> Table:
-    """Combines two or more tables into one aggregate table. This essentially appends the tables one on top of the
-    other.
+    """Combines one or more tables into one table by stacking them vertically. Rows from each table stay together,
+    in the order the tables are passed. Every table must have the same column names and types.
 
     Args:
-        tables (Sequence[Table]): the source tables
+        tables (Sequence[Table]): the source tables. At least one table is required, and every element must be a
+            Table: a None element raises a DHError.
 
     Returns:
         a Table

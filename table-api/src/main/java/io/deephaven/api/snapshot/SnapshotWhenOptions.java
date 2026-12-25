@@ -29,7 +29,7 @@ public abstract class SnapshotWhenOptions {
     public enum Flag {
         /**
          * Whether to take an initial snapshot upon construction. When not specified, the resulting table will remain
-         * empty until {@code trigger} first updates.
+         * empty until {@code trigger} first updates, unless {@link #HISTORY} is set.
          */
         INITIAL,
         /**

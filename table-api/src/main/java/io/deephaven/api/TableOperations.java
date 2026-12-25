@@ -25,14 +25,36 @@ public interface TableOperations<TOPS extends TableOperations<TOPS, TABLE>, TABL
 
     // -------------------------------------------------------------------------------------------
 
+    /**
+     * Returns a table containing the first {@code size} rows of this table, or all rows if it has fewer. On a blink
+     * table, the result keeps the first {@code size} rows added since the operation started, so it can contain rows
+     * that are no longer in this table.
+     *
+     * @param size the number of rows; must be non-negative
+     * @return a new table containing the first {@code size} rows
+     */
     @ConcurrentMethod
     TOPS head(long size);
 
+    /**
+     * Returns a table containing the last {@code size} rows of this table, or all rows if it has fewer. On a blink
+     * table, the result keeps the last {@code size} rows added across update cycles, so it can contain rows that are no
+     * longer in this table.
+     *
+     * @param size the number of rows; must be non-negative
+     * @return a new table containing the last {@code size} rows
+     */
     @ConcurrentMethod
     TOPS tail(long size);
 
     // -------------------------------------------------------------------------------------------
 
+    /**
+     * Creates a new table with the same rows in reverse order: the first row becomes the last, and the last row becomes
+     * the first.
+     *
+     * @return the reversed table
+     */
     @ConcurrentMethod
     TOPS reverse();
 
@@ -89,12 +111,33 @@ public interface TableOperations<TOPS extends TableOperations<TOPS, TABLE>, TABL
 
     // -------------------------------------------------------------------------------------------
 
+    /**
+     * Sorts the rows of {@code this} table in ascending order by the given columns.
+     *
+     * @param columnsToSortBy the columns to sort by. The first column sets the primary order, and each later column
+     *        orders only the rows whose values are equal in all earlier columns.
+     * @return the sorted table
+     */
     @ConcurrentMethod
     TOPS sort(String... columnsToSortBy);
 
+    /**
+     * Sorts the rows of {@code this} table in descending order by the given columns.
+     *
+     * @param columnsToSortBy the columns to sort by. The first column sets the primary order, and each later column
+     *        orders only the rows whose values are equal in all earlier columns.
+     * @return the sorted table
+     */
     @ConcurrentMethod
     TOPS sortDescending(String... columnsToSortBy);
 
+    /**
+     * Sorts the rows of {@code this} table by the given sort columns, each in its own direction.
+     *
+     * @param columnsToSortBy the columns to sort by, each with its direction. The first column sets the primary order,
+     *        and each later column orders only the rows whose values are equal in all earlier columns.
+     * @return the sorted table
+     */
     @ConcurrentMethod
     TOPS sort(Collection<SortColumn> columnsToSortBy);
 
@@ -124,8 +167,11 @@ public interface TableOperations<TOPS extends TableOperations<TOPS, TABLE>, TABL
      * Filters {@code this} table based on the set of values in the {@code rightTable}.
      *
      * <p>
-     * Note that when the {@code rightTable} ticks, all of the rows in {@code this} table are going to be re-evaluated,
-     * thus the intention is that the {@code rightTable} is fairly slow moving compared with {@code this} table.
+     * Note that when the set of values in the {@code rightTable} changes, rows of {@code this} table are re-evaluated:
+     * adding values re-evaluates the rows not currently in the result, and removing values re-evaluates the rows
+     * currently in the result. A {@code rightTable} update that leaves its set of values unchanged re-evaluates no
+     * rows. The intention is that the set of values in the {@code rightTable} changes infrequently compared with
+     * {@code this} table.
      *
      * @param rightTable the filtering table.
      * @param columnsToMatch the columns to match between the two tables
@@ -151,8 +197,11 @@ public interface TableOperations<TOPS extends TableOperations<TOPS, TABLE>, TABL
      * Filters {@code this} table based on the set of values <b>not</b> in the {@code rightTable}.
      *
      * <p>
-     * Note that when the {@code rightTable} ticks, all of the rows in {@code this} table are going to be re-evaluated,
-     * thus the intention is that the {@code rightTable} is fairly slow moving compared with {@code this} table.
+     * Note that when the set of values in the {@code rightTable} changes, rows of {@code this} table are re-evaluated:
+     * adding values re-evaluates the rows currently in the result, and removing values re-evaluates the rows not
+     * currently in the result. A {@code rightTable} update that leaves its set of values unchanged re-evaluates no
+     * rows. The intention is that the set of values in the {@code rightTable} changes infrequently compared with
+     * {@code this} table.
      *
      * @param rightTable the filtering table.
      * @param columnsToMatch the columns to match between the two tables
@@ -183,7 +232,7 @@ public interface TableOperations<TOPS extends TableOperations<TOPS, TABLE>, TABL
      * rows between these positions, the function will return an empty table.
      *
      * @param firstPositionInclusive the first position to include in the result
-     * @param lastPositionExclusive the last position to include in the result
+     * @param lastPositionExclusive the position at which the slice ends (exclusive)
      * @return a new Table, which is the request subset of rows from the original table
      */
     @ConcurrentMethod
@@ -629,16 +678,17 @@ public interface TableOperations<TOPS extends TableOperations<TOPS, TABLE>, TABL
      * join match.</dd>
      * <dt>single-value ranges</dt>
      * <dd>A <em>single-value</em> range is a range where the left row’s values for the left start column and left end
-     * column are equal and both relative matches are inclusive ({@code <=} and {@code >=}, respectively). For a
-     * single-value range, only rows within the bucket where the right range column matches the single value are
-     * included in the output aggregations.</dd>
+     * column are equal and both comparison operators are inclusive ({@code <=}). For a single-value range, only right
+     * rows that share the left row's exact match values and whose right range column equals the single value are
+     * included in the output aggregations. With {@code <-} or {@code ->}, if no right row equals the value, the
+     * immediately preceding or following matching row is also included.</dd>
      * <dt>invalid ranges</dt>
      * <dd>An <em>invalid</em> range occurs in two scenarios: First, when the range is inverted, i.e. when the value of
-     * the left start column is greater than the value of the left end column. Second, when either relative-match is
-     * exclusive ({@code <} or {@code >}) and the value in the left start column is equal to the value in the left end
-     * column (because {@code value < value == false}). Specifying "allow preceding" or "allow following" for either
-     * rule will not constitute an exception to either of these defined scenarios. For invalid ranges, the result row
-     * will be {@code null} for all aggregation output columns.</dd>
+     * the left start column is greater than the value of the left end column. Second, when either comparison operator
+     * is exclusive ({@code <}) and the value in the left start column is equal to the value in the left end column
+     * (because {@code value < value == false}). Specifying "allow preceding" or "allow following" for either rule will
+     * not constitute an exception to either of these defined scenarios. For invalid ranges, the result row will be
+     * {@code null} for all aggregation output columns.</dd>
      * <dt>undefined ranges</dt>
      * <dd>An <em>undefined</em> range occurs when either the left start column or the left end column is {@code NaN}.
      * For rows with an undefined range, the corresponding output values will be {@code null} (as with invalid
@@ -684,8 +734,8 @@ public interface TableOperations<TOPS extends TableOperations<TOPS, TABLE>, TABL
      * The {@code columnsToMatch} argument is parsed as zero-or-more exact match expressions followed by a single range
      * match expression.
      * <p>
-     * The exact match expressions are parsed as in other join operations. That is, the pattern expects an
-     * equals-separated pairing of a left column name with a right column name.
+     * The exact match expressions are parsed as in other join operations. That is, each is either a column name that
+     * both tables share or an equals-separated pairing of a left column name with a right column name.
      * <p>
      * For example:
      *

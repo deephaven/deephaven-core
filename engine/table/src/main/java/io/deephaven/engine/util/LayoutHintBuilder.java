@@ -288,7 +288,8 @@ public class LayoutHintBuilder {
     }
 
     /**
-     * Indicate the specified columns should appear as the first N columns of the table when displayed.
+     * Indicate the specified columns should appear at the front of the table, in the order given, after any frozen
+     * columns, when displayed.
      *
      * @param cols the columns to show at front
      * @return this LayoutHintBuilder
@@ -322,7 +323,8 @@ public class LayoutHintBuilder {
     }
 
     /**
-     * Indicate the specified columns should appear as the last N columns of the table when displayed.
+     * Indicate the specified columns should appear at the back of the table when displayed. The UI fills back columns
+     * from the end of the table, so the first column listed appears last, and the second appears just before it.
      *
      * @param cols the columns to show at the back
      * @return this LayoutHintBuilder
