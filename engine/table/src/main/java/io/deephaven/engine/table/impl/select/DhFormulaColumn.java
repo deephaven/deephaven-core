@@ -35,15 +35,12 @@ import io.deephaven.engine.util.caching.C14nUtil;
 import io.deephaven.internal.log.LoggerFactory;
 import io.deephaven.io.logger.Logger;
 import io.deephaven.util.CompletionStageFuture;
+import io.deephaven.util.type.ClassUtils;
 import io.deephaven.util.type.TypeUtils;
 import io.deephaven.vector.VectorFactory;
 import org.jetbrains.annotations.NotNull;
 import org.jpy.PyObject;
 
-import java.math.BigDecimal;
-import java.math.BigInteger;
-import java.time.Instant;
-import java.time.ZonedDateTime;
 import java.util.*;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
@@ -860,25 +857,19 @@ public class DhFormulaColumn extends AbstractFormulaColumn {
     }
 
     /**
-     * Is this parameter immutable, and thus would contribute no state to the formula?
+     * Whether a query-scope value contributes no state to a formula or filter that reads it: null, a {@link Table}, or
+     * a {@link ClassUtils#isJvmImmutableType JVM immutable type}. Any other value may be mutable, so a formula reading
+     * it must be evaluated in order, and a filter reading it must not filter previous values off the lock.
      * <p>
-     * If any query scope parameter is not a primitive, String, or known immutable class; then it may be a mutable
-     * object that results in undefined results when the column is not evaluated strictly in order.
+     * A Table is the same data set even as it ticks. Off the update graph, an operation reading it either needs no lock
+     * or takes one; on it, a table holding Table values must list them as dependencies, so they are current when an
+     * operation is instantiated. Stateless formulas run in parallel, which partitioned-table transforms need.
      *
-     * @return true if this query scope parameter is immutable
+     * @param value the query-scope value
+     * @return true if the value is immutable
      */
-    private static boolean isImmutableType(QueryScopeParam<?> param) {
-        final Object value = param.getValue();
-        if (value == null) {
-            return true;
-        }
-        final Class<?> type = value.getClass();
-        if (type == String.class || type == BigInteger.class || type == BigDecimal.class
-                || type == Instant.class || type == ZonedDateTime.class || Table.class.isAssignableFrom(type)) {
-            return true;
-        }
-        // if it is a boxed type, then it is immutable; otherwise we don't know what to do with it
-        return TypeUtils.isBoxedType(type);
+    static boolean isImmutableValue(final Object value) {
+        return value == null || value instanceof Table || ClassUtils.isJvmImmutableType(value.getClass());
     }
 
     private boolean isUsedColumnStateless(String columnName) {
@@ -890,7 +881,7 @@ public class DhFormulaColumn extends AbstractFormulaColumn {
         if (QueryTable.STATELESS_SELECT_BY_DEFAULT) {
             return true;
         }
-        return Arrays.stream(params).allMatch(DhFormulaColumn::isImmutableType)
+        return Arrays.stream(params).allMatch(p -> isImmutableValue(p.getValue()))
                 && usedColumns.stream().allMatch(this::isUsedColumnStateless)
                 && usedColumnArrays.stream().allMatch(this::isUsedColumnStateless);
     }
