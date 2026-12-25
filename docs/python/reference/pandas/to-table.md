@@ -4,6 +4,8 @@ title: to_table
 
 The `to_table` method creates a new table from a `pandas.DataFrame`.
 
+A missing value in a pandas nullable column, one where `isna` is `True`, becomes a Deephaven [null](../query-language/types/nulls.md). In a `Float32` or `Float64` column, that includes `None`, and `np.nan` unless pandas' `future.distinguish_nan_and_na` option is on. Any other `NaN` stays [`NaN`](../query-language/types/NaNs.md).
+
 ## Syntax
 
 ```python syntax

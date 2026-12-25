@@ -367,6 +367,11 @@ def array(
 
         if isinstance(seq, np.ndarray):
             if dtype == bool_:
+                if seq.dtype == np.object_:
+                    # astype(np.int8) fails on None, so map None to NULL_BYTE.
+                    seq = np.array(
+                        [NULL_BYTE if v is None else v for v in seq], dtype=np.int8
+                    )
                 bytes_ = seq.astype(dtype=np.int8)
                 j_bytes = array(byte, bytes_)
                 seq = _JPrimitiveArrayConversionUtility.translateArrayByteToBoolean(
