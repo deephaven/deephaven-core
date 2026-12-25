@@ -4,9 +4,6 @@ title: "count_"
 
 `agg.count_` returns an aggregator that computes the number of elements within an aggregation group.
 
-> [!NOTE]
-> `count` is a reserved Python keyword, so an underscore is used to maintain Python conventions.
-
 ## Syntax
 
 ```
@@ -29,7 +26,7 @@ An aggregator that computes the number of elements within an aggregation group, 
 
 ## Examples
 
-In this example, `agg.count` adds a count column, `Number`, while `agg.avg`returns the average `Number`, as grouped by `X`.
+In this example, `agg.count_` stores the number of rows in each `X` group in a column named `Number`, and [`agg.avg`](./AggAvg.md) stores the average of the source `Number` column in `AvgNum`.
 
 ```python order=source,result
 from deephaven import new_table
@@ -52,6 +49,7 @@ result = source.agg_by(
 ## Related documentation
 
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
-- [How to create multiple summary statistics for groups](../../../how-to-guides/combined-aggregations.md)
+- [How to perform multi-aggregations](../../../how-to-guides/combined-aggregations.md)
 - [`agg_by`](./aggBy.md)
+- [`agg.avg`](./AggAvg.md)
 - [Pydoc](/core/pydoc/code/deephaven.agg.html#deephaven.agg.count_)
