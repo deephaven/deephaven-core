@@ -71,7 +71,7 @@ Open a **new terminal window** (Cmd+T or Cmd+N) and run:
 
 From the `deephaven-core` repository root:
 
-> **Important:** Don't overwrite `index.md` - it has language-specific content. If prompted, skip it or restore it from git.
+> **Important:** Don't overwrite `index.md` - it has language-specific content. Also don't overwrite any page that has hand-written sections beyond the generated header, table, and footer, such as `data-types.md`. For those pages, copy only the regenerated table rows into the existing page. If prompted, skip these files or restore them from git.
 
 **For Python docs:**
 
