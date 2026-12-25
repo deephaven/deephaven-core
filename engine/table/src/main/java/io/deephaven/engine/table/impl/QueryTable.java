@@ -1256,6 +1256,10 @@ public class QueryTable extends BaseTable<QueryTable> {
                 upstream.shifted().apply(getRowSet().writableCast());
             }
 
+            // the modified rows that may change status, which are refiltered with the rows the filters asked for
+            final RowSet modifiedToFilter =
+                    upstream == null || !listener.mustFilterModifiedRows(upstream) ? null : upstream.modified();
+
             if (refilterMatchedRequested && refilterUnmatchedRequested) {
                 final WhereListener.ListenerFilterExecution filterExecution =
                         listener.makeRefilterExecution(source.getRowSet().copy());
@@ -1271,8 +1275,8 @@ public class QueryTable extends BaseTable<QueryTable> {
                 // things that are added or removed are already reflected in source.getRowSet
                 final WritableRowSet unmatchedRows = source.getRowSet().minus(getRowSet());
                 // we must check rows that have been modified instead of just preserving them
-                if (upstream != null) {
-                    unmatchedRows.insert(upstream.modified());
+                if (modifiedToFilter != null) {
+                    unmatchedRows.insert(modifiedToFilter);
                 }
                 if (refilterRequestedRowset != null) {
                     unmatchedRows.insert(refilterRequestedRowset);
@@ -1283,12 +1287,8 @@ public class QueryTable extends BaseTable<QueryTable> {
                         listener.makeRefilterExecution(unmatchedRows);
                 filterExecution.scheduleCompletion((adds, unusedMods) -> {
                     final WritableRowSet newMapping = adds.writableCast();
-                    // add back what we previously matched, but for modifications and removals
-                    try (final WritableRowSet previouslyMatched = getRowSet().copy()) {
-                        if (upstream != null) {
-                            previouslyMatched.remove(upstream.added());
-                            previouslyMatched.remove(upstream.modified());
-                        }
+                    // add back what we previously matched, but for the rows refiltered here
+                    try (final WritableRowSet previouslyMatched = getRowSet().minus(unmatchedRows)) {
                         newMapping.subsume(previouslyMatched);
                     }
                     completeRefilterUpdate(listener, upstream, update, adds);
@@ -1300,7 +1300,9 @@ public class QueryTable extends BaseTable<QueryTable> {
                 final WritableRowSet matchedRows = getRowSet().copy();
                 if (upstream != null) {
                     matchedRows.insert(upstream.added());
-                    matchedRows.insert(upstream.modified());
+                }
+                if (modifiedToFilter != null) {
+                    matchedRows.insert(modifiedToFilter);
                 }
                 if (refilterRequestedRowset != null) {
                     matchedRows.insert(refilterRequestedRowset);
@@ -1318,21 +1320,18 @@ public class QueryTable extends BaseTable<QueryTable> {
                 final WritableRowSet rowsToFilter = refilterRequestedRowset;
                 if (upstream != null) {
                     rowsToFilter.insert(upstream.added());
-                    rowsToFilter.insert(upstream.modified());
+                }
+                if (modifiedToFilter != null) {
+                    rowsToFilter.insert(modifiedToFilter);
                 }
 
                 final WhereListener.ListenerFilterExecution filterExecution =
                         listener.makeRefilterExecution(rowsToFilter);
 
-                filterExecution.scheduleCompletion((adds, unusedMods) -> {
-                    final WritableRowSet newMapping = adds.writableCast();
-                    // add back what we previously matched, except for modifications and removals
-                    try (final WritableRowSet previouslyMatched = getRowSet().copy()) {
-                        previouslyMatched.remove(rowsToFilter);
-                        newMapping.subsume(previouslyMatched);
-                    }
-                    completeRefilterUpdate(listener, upstream, update, adds);
-                }, exception -> errorRefilterUpdate(listener, exception, upstream));
+                filterExecution.scheduleCompletion(
+                        (matched, unusedMods) -> completeRowSetRefilterUpdate(
+                                listener, upstream, update, rowsToFilter, matched.writableCast()),
+                        exception -> errorRefilterUpdate(listener, exception, upstream));
 
 
                 refilterRequestedRowset = null;
@@ -1351,13 +1350,47 @@ public class QueryTable extends BaseTable<QueryTable> {
 
             try (final WritableRowSet postShiftRemovals = getRowSet().minus(newMapping)) {
                 getRowSet().writableCast().resetTo(newMapping);
-
-                // Note that removed must be propagated to listeners in pre-shift keyspace.
-                if (upstream != null) {
-                    upstream.shifted().unapply(postShiftRemovals);
-                }
-                update.removed.writableCast().subsume(postShiftRemovals);
+                finishRefilterUpdate(listener, upstream, update, postShiftRemovals);
             }
+        }
+
+        /**
+         * Complete a refilter of {@code refiltered}, of which the filters matched {@code matched}. The rows of the
+         * result outside {@code refiltered} keep their status, so the update is computed from {@code refiltered} alone.
+         */
+        private void completeRowSetRefilterUpdate(
+                final WhereListener listener,
+                final TableUpdate upstream,
+                final TableUpdateImpl update,
+                final WritableRowSet refiltered,
+                final WritableRowSet matched) {
+            final WritableRowSet resultRows = getRowSet().writableCast();
+            try (final SafeCloseable ignored = refiltered;
+                    final SafeCloseable ignored2 = matched;
+                    final WritableRowSet postShiftRemovals = resultRows.intersect(refiltered)) {
+                // Compute added/removed in post-shift keyspace.
+                update.added = matched.minus(resultRows);
+                postShiftRemovals.remove(matched);
+                resultRows.remove(postShiftRemovals);
+                resultRows.insert(update.added);
+                finishRefilterUpdate(listener, upstream, update, postShiftRemovals);
+            }
+        }
+
+        /**
+         * Finish a refilter whose result rows are already updated: report {@code postShiftRemovals} as removed, the
+         * modified rows the result still holds as modified, and notify.
+         */
+        private void finishRefilterUpdate(
+                final WhereListener listener,
+                final TableUpdate upstream,
+                final TableUpdateImpl update,
+                final WritableRowSet postShiftRemovals) {
+            // Note that removed must be propagated to listeners in pre-shift keyspace.
+            if (upstream != null) {
+                upstream.shifted().unapply(postShiftRemovals);
+            }
+            update.removed.writableCast().subsume(postShiftRemovals);
 
             if (upstream == null || upstream.modified().isEmpty()) {
                 update.modified = RowSetFactory.empty();
@@ -1383,21 +1416,21 @@ public class QueryTable extends BaseTable<QueryTable> {
                 delayedErrorReference = new DelayedErrorNotifier(e, listener == null ? null : listener.entry, this);
             } else {
                 notifyListenersOnError(e, listener == null ? null : listener.entry);
-                forceReferenceCountToZero();
+                if (listener != null) {
+                    listener.forceReferenceCountToZero();
+                }
             }
             // Release the upstream update and set the final notification step.
             listener.finalizeUpdate(upstream);
         }
 
         /**
-         * Notify the {@link WhereListener} that a refilter has been requested, if there is one yet.
+         * Notify the {@link WhereListener} that a refilter has been requested, if there is one.
          * <p>
-         * The where listener is installed only after the initial filter completes, so a filter that requests before
-         * then is dropped. A {@link NotificationAwareDependency} cannot request before then, because it does not begin
-         * following its inputs until this operation's snapshot attempt commits, which is after the listener is
-         * installed. A filter that follows something else, such as a clock, can, and dropping such a request is the
-         * behavior it has always had. Callers hold this table's monitor, which is what makes the listener written by
-         * {@link #setWhereListener} visible here.
+         * The where listener is installed before the filters receive this table as their recompute listener, so every
+         * request a filter makes reaches it. A where over a static source without refreshing filters has no where
+         * listener, and its filters make no requests. Callers hold this table's monitor, which is what makes the
+         * listener written by {@link #setWhereListener} visible here.
          */
         private void notifyWhereListener() {
             if (whereListener != null) {
@@ -1506,12 +1539,21 @@ public class QueryTable extends BaseTable<QueryTable> {
                                 throw new IllegalStateException(
                                         "Expected at most one reindexing filter per component filter: " + filter);
                             }
+                            if (ExtractAllFilters.stream(filter).anyMatch(ConjunctiveFilter.class::isInstance)) {
+                                // a wrapped conjunction is one filter of this where, so the filters it combines with
+                                // the reindexing filter cannot run in wheres of their own
+                                throw new UnsupportedOperationException(
+                                        "A reindexing filter cannot be combined with other filters inside a wrapper: "
+                                                + filter);
+                            }
                             final ReindexingFilter reindexingFilter = reindexingFilters.iterator().next();
                             final boolean first = fi == 0;
                             final boolean last = fi == extractedFilters.length - 1;
-                            if (last && !reindexingFilter.requiresSorting()) {
-                                // If this is the last (or only) filter, we can just run it as normal unless it requires
-                                // sorting.
+                            if (last && !reindexingFilter.requiresSorting() && Arrays.stream(extractedFilters, 0, fi)
+                                    .noneMatch(WhereFilter::isRefreshing)) {
+                                // A last (or only) filter that does not require sorting runs with the filters before
+                                // it, which select the rows it releases from. It releases rows into the result
+                                // directly, so the earlier filters must not change their selection.
                                 break;
                             }
                             QueryTable result = this;
@@ -1666,9 +1708,6 @@ public class QueryTable extends BaseTable<QueryTable> {
 
                                         final FilteredTable filteredTable = new FilteredTable(currentMapping, this);
 
-                                        for (final WhereFilter filter : extractedFilters) {
-                                            filter.setRecomputeListener(filteredTable);
-                                        }
                                         final boolean refreshingFilters =
                                                 Arrays.stream(extractedFilters).anyMatch(WhereFilter::isRefreshing);
                                         copyAttributes(filteredTable, CopyAttributeOperation.Filter);
@@ -1709,6 +1748,11 @@ public class QueryTable extends BaseTable<QueryTable> {
                                                     log, this, null, filteredTable, extractedFilters);
                                             filteredTable.setWhereListener(whereListener);
                                             filteredTable.addParentReference(whereListener);
+                                        }
+                                        // the where listener, if there is one, is installed, so every recompute a
+                                        // filter requests from here on reaches it
+                                        for (final WhereFilter filter : extractedFilters) {
+                                            filter.setRecomputeListener(filteredTable);
                                         }
                                         result.setValue(filteredTable);
                                         return true;

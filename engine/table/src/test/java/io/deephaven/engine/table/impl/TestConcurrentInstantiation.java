@@ -821,6 +821,37 @@ public class TestConcurrentInstantiation extends TestConcurrentInstantiationBase
         TstUtils.assertTableEquals(table.slice(0, 1), filter3);
     }
 
+    /**
+     * A where on an add-only table, created during a cycle before the table notifies, releases from the previous rows
+     * of the table, and goes on releasing a row each cycle.
+     */
+    @Test
+    public void testIncrementalReleaseFilterAddOnlyCreatedDuringCycle() throws Exception {
+        final QueryTable source = TstUtils.testRefreshingTable(i(0, 1, 2, 3, 4, 10, 11, 12).toTracking(),
+                intCol("Sentinel", 1, 2, 3, 4, 5, 11, 12, 13));
+        final IncrementalReleaseFilter incrementalReleaseFilter = new IncrementalReleaseFilter(2, 1);
+
+        final Table filtered;
+        updateGraph.startCycleForUnitTests(false);
+        try {
+            TstUtils.addToTable(source, i(5), intCol("Sentinel", 6));
+            filtered = pool.submit(() -> source.where(incrementalReleaseFilter)).get(TIMEOUT_LENGTH, TIMEOUT_UNIT);
+            source.notifyListeners(i(5), i(), i());
+        } finally {
+            updateGraph.markSourcesRefreshedForUnitTests();
+            updateGraph.completeCycleForUnitTests();
+        }
+        assertEquals(2, filtered.size());
+
+        final Table copied = filtered.select();
+        for (int step = 0; step < 10; ++step) {
+            updateGraph.runWithinUnitTestCycle(incrementalReleaseFilter::run);
+            assertEquals(Math.min(3 + step, source.size()), filtered.size());
+            assertTableEquals(filtered, copied);
+        }
+        assertTableEquals(source, filtered);
+    }
+
     @Test
     public void testSort() throws ExecutionException, InterruptedException, TimeoutException {
         testSortInternal(false);
@@ -1564,5 +1595,67 @@ public class TestConcurrentInstantiation extends TestConcurrentInstantiationBase
         assertEquals(11, filtered3.size());
         assertArrayEquals(new int[] {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11},
                 ColumnVectors.ofInt(filtered3, "Sentinel").toArray());
+    }
+
+    /**
+     * A where on {@code i} over a blink table, created during a cycle before the table notifies, filters the previous
+     * rows by their positions among the previous rows, without waiting for the cycle to complete.
+     */
+    @Test
+    public void testWhereVirtualRowVariableOnBlinkTableDuringCycle() throws Exception {
+        final QueryTable source =
+                TstUtils.testRefreshingTable(i(0, 1, 2, 3, 4).toTracking(), intCol("X", 0, 1, 2, 3, 4));
+        source.setAttribute(Table.BLINK_TABLE_ATTRIBUTE, true);
+
+        final Table result;
+        final RowSet asCreated;
+        updateGraph.startCycleForUnitTests(false);
+        try {
+            TstUtils.removeRows(source, i(0, 1, 2, 3, 4));
+            TstUtils.addToTable(source, i(10, 11, 12, 13), intCol("X", 10, 11, 12, 13));
+            result = pool.submit(() -> source.where("i < 3")).get(TIMEOUT_LENGTH, TIMEOUT_UNIT);
+            asCreated = result.getRowSet().prev().copy();
+        } finally {
+            source.notifyListeners(i(10, 11, 12, 13), i(0, 1, 2, 3, 4), i());
+            updateGraph.markSourcesRefreshedForUnitTests();
+            updateGraph.completeCycleForUnitTests();
+        }
+        assertEquals(i(0, 1, 2), asCreated);
+        assertEquals(i(10, 11, 12), result.getRowSet());
+    }
+
+    /**
+     * A where on a column array over a blink table, created during a cycle before the table notifies, evaluates the
+     * column array over the rows it filters: the previous rows if it filters them during the cycle, or the current rows
+     * once the cycle completes. The table reuses its row keys, as a blink table may.
+     */
+    @Test
+    public void testWhereColumnArrayOnBlinkTableDuringCycle() throws Exception {
+        final QueryTable source = TstUtils.testRefreshingTable(i(0, 1, 2).toTracking(), intCol("X", 1, 2, 3));
+        source.setAttribute(Table.BLINK_TABLE_ATTRIBUTE, true);
+
+        final Future<Table> future;
+        Table createdDuringCycle = null;
+        RowSet asCreated = null;
+        updateGraph.startCycleForUnitTests(false);
+        try {
+            TstUtils.removeRows(source, i(0, 1, 2));
+            TstUtils.addToTable(source, i(0, 1), intCol("X", 4, 5));
+            future = pool.submit(() -> source.where("X_.size() == 3 && X_.get(0) == 1"));
+            try {
+                createdDuringCycle = future.get(TIMEOUT_LENGTH, TIMEOUT_UNIT);
+                asCreated = createdDuringCycle.getRowSet().prev().copy();
+            } catch (final TimeoutException waitingForTheCycle) {
+                // the where may wait for the cycle to complete, and then filter the current rows
+            }
+        } finally {
+            source.notifyListeners(i(0, 1), i(0, 1, 2), i());
+            updateGraph.markSourcesRefreshedForUnitTests();
+            updateGraph.completeCycleForUnitTests();
+        }
+        if (createdDuringCycle != null) {
+            assertEquals(i(0, 1, 2), asCreated);
+        }
+        assertEquals(i(), future.get(TIMEOUT_LENGTH, TIMEOUT_UNIT).getRowSet());
     }
 }

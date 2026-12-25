@@ -11,7 +11,9 @@ import io.deephaven.api.literal.Literal;
 
 import io.deephaven.base.Factory;
 import io.deephaven.engine.context.ExecutionContext;
+import io.deephaven.engine.liveness.LivenessScopeStack;
 import io.deephaven.engine.table.Table;
+import io.deephaven.engine.table.impl.CapturingUpdateGraph;
 import io.deephaven.engine.table.impl.NoSuchColumnException;
 import io.deephaven.engine.table.impl.QueryTable;
 import io.deephaven.engine.table.impl.indexer.DataIndexer;
@@ -28,6 +30,8 @@ import static org.junit.Assert.*;
 import io.deephaven.engine.testutil.StepClock;
 import io.deephaven.engine.util.TableTools;
 import io.deephaven.time.DateTimeUtils;
+import org.apache.commons.lang3.exception.ExceptionUtils;
+import io.deephaven.util.SafeCloseable;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -919,6 +923,134 @@ public class TestClockFilters {
             expected = expected.sort("Timestamp");
         }
         assertTableEquals(expected, result);
+    }
+
+    /**
+     * A clock filter that follows a refreshing filter cannot release rows into a result that the earlier filter keeps
+     * changing, so the where refuses it wherever it is written, last included, and whether or not the earlier filter
+     * initially passes any rows.
+     */
+    @Test
+    public void testRefreshingPriorFilterRefused() {
+        clock.reset();
+        for (final boolean last : new boolean[] {false, true}) {
+            for (final boolean priorPassesRows : new boolean[] {false, true}) {
+                final WhereFilter prior = priorPassesRows
+                        ? TimeSeriesFilter.newBuilder().columnName("Timestamp").period(500L).clock(clock).build()
+                        : new IncrementalReleaseFilter(0, 1);
+                final UnsortedClockFilter released = new UnsortedClockFilter("Timestamp", clock, true);
+                final Filter filter = last
+                        ? Filter.and(prior, released)
+                        : Filter.and(prior, released, FilterComparison.gt(ColumnName.of("Int"), Literal.of(0)));
+                final RuntimeException refused =
+                        assertThrows(RuntimeException.class, () -> testInput1.where(filter));
+                assertTrue(refused.toString(),
+                        ExceptionUtils.getRootCause(refused).getMessage().contains("notDynamicOrNotRefreshing"));
+            }
+        }
+    }
+
+    /**
+     * An inversion or a disjunction cannot hold a clock filter, whether it holds the clock filter directly or through
+     * serial and barrier wrappers.
+     */
+    @Test
+    public void testInversionAndDisjunctionRefuseWrappedClockFilters() {
+        final Object barrier = new Object();
+        final UnsortedClockFilter filter = new UnsortedClockFilter("Timestamp", clock, true);
+        final WhereFilter other = WhereFilterFactory.getExpression("Int == 2");
+        for (final WhereFilter held : new WhereFilter[] {
+                filter,
+                filter.withSerial(),
+                filter.withDeclaredBarriers(barrier),
+                filter.withSerial().withRespectedBarriers(barrier),
+                ConjunctiveFilter.of(filter.withSerial(), other)}) {
+            assertThrows(held.toString(), UnsupportedOperationException.class,
+                    () -> WhereFilterInvertedImpl.of(held));
+            assertThrows(held.toString(), UnsupportedOperationException.class,
+                    () -> DisjunctiveFilter.of(held, other));
+        }
+    }
+
+    /**
+     * A where cannot run a clock filter apart from the filters a wrapped conjunction combines it with, so it refuses
+     * the conjunction, whether the other filters come before or after the clock filter and whether or not they refresh.
+     * An unwrapped conjunction is filtered as its filters are.
+     */
+    @Test
+    public void testWrappedConjunctionWithClockFilterRefused() {
+        clock.reset();
+        final Object barrier = new Object();
+        final WhereFilter other = WhereFilterFactory.getExpression("Int == 2");
+        final List<UnaryOperator<WhereFilter>> wrappers =
+                List.of(WhereFilter::withSerial, conjunction -> conjunction.withDeclaredBarriers(barrier));
+        for (final UnaryOperator<WhereFilter> wrapper : wrappers) {
+            final WhereFilter refreshingBefore = ConjunctiveFilter.of(
+                    TimeSeriesFilter.newBuilder().columnName("Timestamp").period(500L).clock(clock).build(),
+                    new UnsortedClockFilter("Timestamp", clock, true).withSerial());
+            final WhereFilter staticAfter =
+                    ConjunctiveFilter.of(new UnsortedClockFilter("Timestamp", clock, true).withSerial(), other);
+            for (final WhereFilter conjunction : List.of(refreshingBefore, staticAfter)) {
+                final WhereFilter wrapped = wrapper.apply(conjunction);
+                final UnsupportedOperationException refused = assertThrows(wrapped.toString(),
+                        UnsupportedOperationException.class, () -> testInput1.where(wrapped));
+                assertTrue(refused.getMessage(), refused.getMessage().startsWith(
+                        "A reindexing filter cannot be combined with other filters inside a wrapper"));
+            }
+        }
+
+        assertTableEquals(
+                testInput1.where(Filter.and(other, new UnsortedClockFilter("Timestamp", clock, true).withSerial())),
+                testInput1.where(
+                        ConjunctiveFilter.of(other, new UnsortedClockFilter("Timestamp", clock, true).withSerial())));
+    }
+
+    /**
+     * A clock filter holds the ranges and result of the where that uses it, so a second where refuses it, and the first
+     * result keeps releasing rows.
+     */
+    @Test
+    public void testReuseRefused() {
+        clock.reset();
+        final UnsortedClockFilter filter = new UnsortedClockFilter("Timestamp", clock, true);
+        final Table result = testInput1.where(filter);
+        assertEquals(6, result.size());
+
+        final IllegalStateException failure =
+                assertThrows(IllegalStateException.class, () -> testInput2.where(filter));
+        assertTrue(failure.getMessage(), failure.getMessage().contains("copy()"));
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            clock.run();
+            filter.run();
+        });
+        assertEquals(12, result.size());
+        assertEquals(12, testInput2.where(filter.copy()).size());
+    }
+
+    /**
+     * A clock filter that outlives its result stops releasing rows into the result once the result is released.
+     */
+    @Test
+    public void testFilterStopsAfterResultReleased() {
+        final CapturingUpdateGraph updateGraph =
+                new CapturingUpdateGraph(ExecutionContext.getContext().getUpdateGraph().cast());
+        try (final SafeCloseable ignored = updateGraph.getContext().open()) {
+            clock.reset();
+            final UnsortedClockFilter filter = new UnsortedClockFilter("Timestamp", clock, true);
+            final Table result;
+            try (final SafeCloseable ignored2 = LivenessScopeStack.open()) {
+                result = testInput1.where(filter);
+                assertEquals(6, result.size());
+            }
+
+            updateGraph.runWithinUnitTestCycle(() -> {
+                clock.run();
+                updateGraph.refreshSources();
+            }, true);
+            assertEquals(6, result.size());
+        }
     }
 
     @Test

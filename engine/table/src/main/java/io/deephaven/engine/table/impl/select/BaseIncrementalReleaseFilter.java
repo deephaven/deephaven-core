@@ -12,12 +12,15 @@ import io.deephaven.engine.table.impl.BaseTable;
 import io.deephaven.engine.updategraph.NotificationQueue;
 import io.deephaven.engine.updategraph.UpdateGraph;
 import io.deephaven.util.QueryConstants;
+import io.deephaven.util.SafeCloseable;
 import io.deephaven.util.annotations.ScriptApi;
 import org.jetbrains.annotations.NotNull;
 
 import javax.annotation.OverridingMethodsMustInvokeSuper;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.Condition;
 
 /**
  * Base class for filters that will release more rows of a table on each UGP cycle.
@@ -35,11 +38,24 @@ public abstract class BaseIncrementalReleaseFilter
 
     private RecomputeListener listener;
     private boolean releaseMoreRows = false;
+    /**
+     * Whether no rows have reached {@link #filter} since this filter was created or last asked its result to recompute.
+     * While no rows reach it, the filter has nothing to release.
+     */
+    private boolean awaitingRows = true;
+    /**
+     * Whether an operation has begun with this filter. The filter releases the rows of that operation alone.
+     */
+    private boolean operationBegun;
 
     transient private boolean addedToUpdateGraph = false;
 
     private transient volatile long firstReleaseNanos = QueryConstants.NULL_LONG;
     private transient volatile long releaseAllNanos = QueryConstants.NULL_LONG;
+    /**
+     * Signalled, under the update graph's exclusive lock, each time every row that reaches this filter is released.
+     */
+    private final transient Condition releasedAllCondition;
 
     /**
      * Should we release entries during the PeriodicUpdateGraph cycle?
@@ -56,6 +72,7 @@ public abstract class BaseIncrementalReleaseFilter
     BaseIncrementalReleaseFilter(long initialSize, boolean started) {
         releasedSize = this.initialSize = initialSize;
         this.started = started;
+        releasedAllCondition = updateGraph.exclusiveLock().newCondition();
     }
 
     @Override
@@ -120,6 +137,8 @@ public abstract class BaseIncrementalReleaseFilter
             // that have been released (which must be a prefix of the table), we only track the count
             Assert.assertion(((BaseTable<?>) table).isAppendOnly(), "table.isAppendOnly()");
         }
+        onRowsReached();
+        setExpectedSize(fullSet.size());
         if (usePrev) {
             // the selection could be an older version of fullset, which means it must be a prefix for things to work
             // out correctly in the end
@@ -144,8 +163,6 @@ public abstract class BaseIncrementalReleaseFilter
             return selection.subSetByPositionRange(0, releasedSize);
         }
 
-        setExpectedSize(fullSet.size());
-
         if (getReleaseMoreRows()) {
             incrementReleasedSize(getSizeIncrement());
         }
@@ -163,6 +180,13 @@ public abstract class BaseIncrementalReleaseFilter
     }
 
     /**
+     * Records that rows reached {@link #filter}, so this filter may have rows to release.
+     */
+    void onRowsReached() {
+        awaitingRows = false;
+    }
+
+    /**
      * Callback that is executed when all of our expected rows have been released.
      *
      * <p>
@@ -174,6 +198,10 @@ public abstract class BaseIncrementalReleaseFilter
         if (firstReleaseNanos == QueryConstants.NULL_LONG) {
             // there was no processing to do
             firstReleaseNanos = releaseAllNanos;
+        }
+        if (listener != null) {
+            // a thread may wait for completion once the filter's operation has a result
+            updateGraph.requestSignal(releasedAllCondition);
         }
     }
 
@@ -204,16 +232,14 @@ public abstract class BaseIncrementalReleaseFilter
         final long end = System.currentTimeMillis() + timeoutMillis;
         updateGraph.exclusiveLock().doLocked(() -> {
             while (releaseAllNanos == QueryConstants.NULL_LONG) {
-                // This only works because we will never actually filter out a row from the result; in the general
-                // WhereFilter case, the result table may not update if not all rows are passed through
                 if (hasTimeout) {
                     final long remainingTimeout = Math.max(0, end - System.currentTimeMillis());
                     if (remainingTimeout == 0) {
                         return;
                     }
-                    listener.getTable().awaitUpdate(remainingTimeout);
+                    releasedAllCondition.await(remainingTimeout, TimeUnit.MILLISECONDS);
                 } else {
-                    listener.getTable().awaitUpdate();
+                    releasedAllCondition.await();
                 }
             }
         });
@@ -314,10 +340,31 @@ public abstract class BaseIncrementalReleaseFilter
     }
 
     @Override
+    public synchronized SafeCloseable beginOperation(@NotNull final Table sourceTable) {
+        if (operationBegun) {
+            throw new IllegalStateException(getClass().getName() + " is already in use by another operation; "
+                    + "create a new filter instead of re-using it");
+        }
+        operationBegun = true;
+        return () -> {
+        };
+    }
+
+    @Override
     public void setRecomputeListener(RecomputeListener listener) {
         this.listener = listener;
         listener.setIsRefreshing(true);
-        if (started && releaseAllNanos == QueryConstants.NULL_LONG) {
+        if (!started) {
+            return;
+        }
+        if (awaitingRows) {
+            if (releaseAllNanos == QueryConstants.NULL_LONG) {
+                // no rows reached the initial filter, so there is nothing to release until some do
+                onReleaseAll();
+            }
+        } else if (getReleasedSize() < getExpectedSize() || releaseAllNanos == QueryConstants.NULL_LONG) {
+            // rows that reached this operation's initial filter remain to be released, whatever an abandoned attempt
+            // at the operation recorded, or the release is not yet recorded as complete; the next run records it
             addToUpdateGraph();
         }
     }
@@ -344,9 +391,17 @@ public abstract class BaseIncrementalReleaseFilter
         if (!started) {
             throw new IllegalStateException();
         }
+        if (awaitingRows) {
+            // the last recompute reached no rows, so every row that reaches the filter is released
+            updateGraph.removeSource(this);
+            addedToUpdateGraph = false;
+            onReleaseAll();
+            return;
+        }
         if (firstReleaseNanos == QueryConstants.NULL_LONG) {
             firstReleaseNanos = System.nanoTime();
         }
+        awaitingRows = true;
         releaseMoreRows = true;
         listener.requestRecompute();
     }

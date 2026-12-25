@@ -537,8 +537,10 @@ public class ParquetTableLocation extends AbstractTableLocation {
         // The index table's own columns -- the row set column, and a grouping table's key and position columns -- are
         // not columns of the parent table, so no instruction the parent's instructions carry for a column with the same
         // Deephaven name applies to them; they decode with what the index file's footer records.
+        // The index file is a single file that is read whole, whether or not its parent location refreshes.
         final ParquetInstructions.Builder builder = new ParquetInstructions.Builder(readInstructions)
-                .setFileLayout(ParquetInstructions.ParquetFileLayout.SINGLE_FILE);
+                .setFileLayout(ParquetInstructions.ParquetFileLayout.SINGLE_FILE)
+                .setIsRefreshing(false);
         if (isDataIndex) {
             builder.removeColumnInstructions(INDEX_ROW_SET_COLUMN_NAME);
         } else {

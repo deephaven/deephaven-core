@@ -17,6 +17,7 @@ import org.jetbrains.annotations.NotNull;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Utilities for downsampling non-ticking time series data within a query. The input table must be sorted by the
@@ -118,17 +119,19 @@ public class DownsampledWhereFilter extends WhereFilterImpl {
             Instant timestamp = timestampColumn.get(next);
             Instant bin = (order == SampleOrder.UPPERLAST) ? DateTimeUtils.upperBin(timestamp, binSize)
                     : DateTimeUtils.lowerBin(timestamp, binSize);
+            // a null timestamp has a null bin, and all of them form one bin
+            final boolean newBin = lastKey == -1 || !Objects.equals(bin, lastBin);
             if (!hasNext) {
                 if (order == SampleOrder.UPPERLAST) {
-                    if (lastKey != -1 && (lastBin != null && !lastBin.equals(bin))) {
+                    if (newBin && lastKey != -1) {
                         builder.appendKey(lastKey);
                     }
                     builder.appendKey(next);
-                } else if (lastBin == null || !lastBin.equals(bin)) {
+                } else if (newBin) {
                     builder.appendKey(next);
                 }
             } else {
-                if (lastBin == null || !bin.equals(lastBin)) {
+                if (newBin) {
                     if (order == SampleOrder.UPPERLAST && lastKey != -1) {
                         builder.appendKey(lastKey);
                     } else if (order == SampleOrder.LOWERFIRST) {

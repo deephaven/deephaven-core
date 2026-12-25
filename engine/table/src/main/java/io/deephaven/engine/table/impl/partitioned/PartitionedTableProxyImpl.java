@@ -17,6 +17,7 @@ import io.deephaven.chunk.ObjectChunk;
 import io.deephaven.chunk.attributes.Values;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.liveness.LivenessArtifact;
+import io.deephaven.engine.liveness.LivenessReferent;
 import io.deephaven.engine.liveness.LivenessScopeStack;
 import io.deephaven.engine.rowset.RowSequence;
 import io.deephaven.engine.rowset.RowSet;
@@ -47,6 +48,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BinaryOperator;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
@@ -800,7 +802,10 @@ class PartitionedTableProxyImpl extends LivenessArtifact implements PartitionedT
 
         final WhereFilter[] remainingFilters = whereFilters.toArray(WhereFilter[]::new);
         if (keyColumnFilters.isEmpty()) {
-            return basicColumnPreservingTransform(ct -> ct.where(Filter.and(WhereFilter.copyFrom(remainingFilters))));
+            final PartitionedTable.Proxy result = basicColumnPreservingTransform(
+                    ct -> ct.where(Filter.and(WhereFilter.copyFrom(remainingFilters))));
+            retainFilters(result.target(), remainingFilters);
+            return result;
         }
 
         return LivenessScopeStack.computeEnclosed(() -> {
@@ -834,11 +839,26 @@ class PartitionedTableProxyImpl extends LivenessArtifact implements PartitionedT
                         ct -> ct.where(Filter.and(WhereFilter.copyFrom(nonKeyFilters))),
                         target.table().isRefreshing());
             }
+            retainFilters(transformed, nonKeyFilters);
             return new PartitionedTableProxyImpl(
                     transformed,
                     requireMatchingKeys,
                     sanityCheckJoins);
         }, target.table().isRefreshing(), ptp -> ptp.target.table().isRefreshing());
+    }
+
+    /**
+     * A refreshing {@code result} copies {@code filters} for each constituent that appears, so it keeps them live.
+     */
+    private static void retainFilters(final PartitionedTable result, final WhereFilter[] filters) {
+        if (!result.table().isRefreshing()) {
+            return;
+        }
+        for (final WhereFilter filter : filters) {
+            if (filter instanceof LivenessReferent) {
+                result.table().manage((LivenessReferent) filter);
+            }
+        }
     }
 
     private boolean isValidAgainstKeyColumns(WhereFilter filter) {
@@ -859,41 +879,77 @@ class PartitionedTableProxyImpl extends LivenessArtifact implements PartitionedT
     @Override
     public PartitionedTable.Proxy whereIn(TableOperations<?, ?> rightTable,
             Collection<? extends JoinMatch> columnsToMatch) {
+        return whereInOrNotIn(rightTable, columnsToMatch, true);
+    }
+
+    @Override
+    public PartitionedTable.Proxy whereNotIn(TableOperations<?, ?> rightTable,
+            Collection<? extends JoinMatch> columnsToMatch) {
+        return whereInOrNotIn(rightTable, columnsToMatch, false);
+    }
+
+    /**
+     * Implements {@link #whereIn} and {@link #whereNotIn}.
+     *
+     * @param rightTable The table or proxy whose keys to match
+     * @param columnsToMatch The columns to match
+     * @param inclusion Whether to keep the rows whose keys are in {@code rightTable}, rather than those whose keys are
+     *        not
+     * @return The filtered proxy
+     */
+    private PartitionedTable.Proxy whereInOrNotIn(
+            final TableOperations<?, ?> rightTable,
+            final Collection<? extends JoinMatch> columnsToMatch,
+            final boolean inclusion) {
         if (isValidAgainstKeyColumns(columnsToMatch)) {
-            final Set<String> resultConsistentKeyColumns = getResultConsistentKeyColumns();
             if (rightTable instanceof Table) {
                 final Table rightAsTable = (Table) rightTable;
-                final boolean shouldEnclose = target.table().isRefreshing() || rightAsTable.isRefreshing();
-                return LivenessScopeStack.computeEnclosed(() -> {
-                    Table table = target.table().whereIn(rightAsTable, columnsToMatch);
-                    final PartitionedTable filteredPartitionedTable = new PartitionedTableImpl(table,
-                            target.keyColumnNames(), resultConsistentKeyColumns, target.uniqueKeys(),
-                            target.constituentColumnName(),
-                            target.constituentDefinition(), target.constituentChangesPermitted(), false);
-                    return new PartitionedTableProxyImpl(filteredPartitionedTable, requireMatchingKeys,
-                            sanityCheckJoins);
-                }, shouldEnclose, ptp -> ptp.target.table().isRefreshing());
-            } else if (rightTable instanceof PartitionedTable.Proxy
+                return whereKeysInOrNotIn(() -> rightAsTable, rightAsTable.isRefreshing(), columnsToMatch, inclusion);
+            }
+            if (rightTable instanceof PartitionedTable.Proxy
                     && isValidAgainstRightKeyColumns((PartitionedTable.Proxy) rightTable, columnsToMatch)) {
-                final PartitionedTable.Proxy rightAsProxy = (PartitionedTable.Proxy) rightTable;
-
-                final boolean shouldEnclose =
-                        target.table().isRefreshing() || rightAsProxy.target().table().isRefreshing();
-                return LivenessScopeStack.computeEnclosed(() -> {
-                    Table table = target.table().whereIn(rightAsProxy.target().table(), columnsToMatch);
-                    final PartitionedTable filteredPartitionedTable = new PartitionedTableImpl(table,
-                            target.keyColumnNames(), resultConsistentKeyColumns, target.uniqueKeys(),
-                            target.constituentColumnName(),
-                            target.constituentDefinition(), target.constituentChangesPermitted(), false);
-                    return new PartitionedTableProxyImpl(filteredPartitionedTable, requireMatchingKeys,
-                            sanityCheckJoins);
-                }, shouldEnclose, ptp -> ptp.target.table().isRefreshing());
+                final PartitionedTable rightTarget = ((PartitionedTable.Proxy) rightTable).target();
+                // a key matches only while its constituent on the right holds rows
+                return whereKeysInOrNotIn(() -> partitionsHoldingRows(rightTarget), !isStatic(rightTarget),
+                        columnsToMatch, inclusion);
             }
         }
 
         // TODO (https://github.com/deephaven/deephaven-core/issues/5261): Share set tables when possible
-        return complexLhsColumnPreservingTransform(rightTable, (ct, ot) -> ct.whereIn(ot, columnsToMatch),
+        return complexLhsColumnPreservingTransform(rightTable,
+                (ct, ot) -> inclusion ? ct.whereIn(ot, columnsToMatch) : ct.whereNotIn(ot, columnsToMatch),
                 columnsToMatch);
+    }
+
+    /**
+     * Filters the underlying table of {@link #target}, whose matched columns are all key columns, so that each
+     * constituent is kept or dropped whole.
+     *
+     * @param setTable Supplies the table whose keys to match, within the liveness scope of the result
+     * @param setRefreshing Whether the keys of the set table may change
+     * @param columnsToMatch The columns to match, all of them key columns
+     * @param inclusion Whether to keep the constituents whose keys are in the set table, rather than those whose keys
+     *        are not
+     * @return The filtered proxy
+     */
+    private PartitionedTable.Proxy whereKeysInOrNotIn(
+            final Supplier<Table> setTable,
+            final boolean setRefreshing,
+            final Collection<? extends JoinMatch> columnsToMatch,
+            final boolean inclusion) {
+        final Set<String> resultConsistentKeyColumns = getResultConsistentKeyColumns();
+        final boolean shouldEnclose = target.table().isRefreshing() || setRefreshing;
+        return LivenessScopeStack.computeEnclosed(() -> {
+            final Table table = inclusion
+                    ? target.table().whereIn(setTable.get(), columnsToMatch)
+                    : target.table().whereNotIn(setTable.get(), columnsToMatch);
+            // the constituents that match change as keys enter or leave a refreshing set table
+            final PartitionedTable filteredPartitionedTable = new PartitionedTableImpl(table,
+                    target.keyColumnNames(), resultConsistentKeyColumns, target.uniqueKeys(),
+                    target.constituentColumnName(), target.constituentDefinition(),
+                    target.constituentChangesPermitted() || setRefreshing, false);
+            return new PartitionedTableProxyImpl(filteredPartitionedTable, requireMatchingKeys, sanityCheckJoins);
+        }, shouldEnclose, ptp -> ptp.target.table().isRefreshing());
     }
 
     private boolean isValidAgainstKeyColumns(Collection<? extends JoinMatch> columnsToMatch) {
@@ -905,6 +961,30 @@ class PartitionedTableProxyImpl extends LivenessArtifact implements PartitionedT
         return columnsToMatch.stream().allMatch(jm -> consistentKeyColumnNames.contains(jm.left().name()));
     }
 
+    /**
+     * Whether {@code partitionedTable} and all of its constituents are static, so that which constituents hold rows
+     * never changes.
+     */
+    private static boolean isStatic(final PartitionedTable partitionedTable) {
+        return !partitionedTable.table().isRefreshing()
+                && Arrays.stream(partitionedTable.constituents()).noneMatch(Table::isRefreshing);
+    }
+
+    /**
+     * A table whose key columns hold exactly the keys of {@code partitionedTable} whose constituents hold rows. A
+     * whereIn against another proxy filters each constituent against the other's constituent for the same key, so only
+     * these keys match. For a {@link #isStatic static} {@code partitionedTable}, this is the rows of its underlying
+     * table whose constituents hold rows; otherwise, which constituents hold rows may change, so it is the merge of the
+     * first row of each constituent. Every row of a constituent holds the constituent's key, so the merge holds each
+     * key whose constituent holds rows exactly once.
+     */
+    private static Table partitionsHoldingRows(final PartitionedTable partitionedTable) {
+        if (!isStatic(partitionedTable)) {
+            return partitionedTable.transform(constituent -> constituent.head(1)).merge();
+        }
+        return partitionedTable.table().where("!" + partitionedTable.constituentColumnName() + ".isEmpty()");
+    }
+
     private boolean isValidAgainstRightKeyColumns(final PartitionedTable.Proxy right,
             Collection<? extends JoinMatch> columnsToMatch) {
         final PartitionedTable rightTarget = right.target();
@@ -914,46 +994,6 @@ class PartitionedTableProxyImpl extends LivenessArtifact implements PartitionedT
         final PartitionedTableImpl rightAsImpl = (PartitionedTableImpl) rightTarget;
         final Set<String> consistentKeyColumnNames = rightAsImpl.getConsistentKeyColumnNames();
         return columnsToMatch.stream().allMatch(jm -> consistentKeyColumnNames.contains(jm.right().name()));
-    }
-
-    @Override
-    public PartitionedTable.Proxy whereNotIn(TableOperations<?, ?> rightTable,
-            Collection<? extends JoinMatch> columnsToMatch) {
-        if (isValidAgainstKeyColumns(columnsToMatch)) {
-            final Set<String> resultConsistentKeyColumns = getResultConsistentKeyColumns();
-            if (rightTable instanceof Table) {
-                final Table rightAsTable = (Table) rightTable;
-                final boolean shouldEnclose = target.table().isRefreshing() || rightAsTable.isRefreshing();
-                return LivenessScopeStack.computeEnclosed(() -> {
-                    Table table = target.table().whereNotIn(rightAsTable, columnsToMatch);
-                    final PartitionedTable filteredPartitionedTable = new PartitionedTableImpl(table,
-                            target.keyColumnNames(), resultConsistentKeyColumns, target.uniqueKeys(),
-                            target.constituentColumnName(),
-                            target.constituentDefinition(), target.constituentChangesPermitted(), false);
-                    return new PartitionedTableProxyImpl(filteredPartitionedTable, requireMatchingKeys,
-                            sanityCheckJoins);
-                }, shouldEnclose, ptp -> ptp.target.table().isRefreshing());
-            } else if (rightTable instanceof PartitionedTable.Proxy
-                    && isValidAgainstRightKeyColumns((PartitionedTable.Proxy) rightTable, columnsToMatch)) {
-                final PartitionedTable.Proxy rightAsProxy = (PartitionedTable.Proxy) rightTable;
-
-                final boolean shouldEnclose =
-                        target.table().isRefreshing() || rightAsProxy.target().table().isRefreshing();
-                return LivenessScopeStack.computeEnclosed(() -> {
-                    Table table = target.table().whereNotIn(rightAsProxy.target().table(), columnsToMatch);
-                    final PartitionedTable filteredPartitionedTable = new PartitionedTableImpl(table,
-                            target.keyColumnNames(), resultConsistentKeyColumns, target.uniqueKeys(),
-                            target.constituentColumnName(),
-                            target.constituentDefinition(), target.constituentChangesPermitted(), false);
-                    return new PartitionedTableProxyImpl(filteredPartitionedTable, requireMatchingKeys,
-                            sanityCheckJoins);
-                }, shouldEnclose, ptp -> ptp.target.table().isRefreshing());
-            }
-        }
-
-        // TODO (https://github.com/deephaven/deephaven-core/issues/5261): Share set tables when possible
-        return complexLhsColumnPreservingTransform(rightTable, (ct, ot) -> ct.whereNotIn(ot, columnsToMatch),
-                columnsToMatch);
     }
 
     @NotNull

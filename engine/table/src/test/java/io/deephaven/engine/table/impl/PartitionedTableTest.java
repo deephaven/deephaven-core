@@ -23,6 +23,7 @@ import io.deephaven.engine.rowset.RowSetShiftData;
 import io.deephaven.engine.table.*;
 import io.deephaven.engine.table.PartitionedTable.Proxy;
 import io.deephaven.engine.table.impl.perf.QueryPerformanceRecorder;
+import io.deephaven.engine.table.impl.select.DynamicWhereFilter;
 import io.deephaven.engine.table.impl.select.WhereFilterFactory;
 import io.deephaven.engine.table.impl.util.AsyncClientErrorNotifier;
 import io.deephaven.engine.testutil.*;
@@ -1901,6 +1902,115 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
         final Proxy filteredComboB = withoutMatchingKeys.whereIn(apart2PtProxy, "b");
         assertTableEquals(toFilter.whereIn(someOfADoubled, "a", "b").sort("a"),
                 filteredComboB.target().merge().sort("a"));
+    }
+
+    /**
+     * A whereIn or whereNotIn of a proxy against another proxy, on key columns, filters each constituent against the
+     * other's constituent for the same key, so a key whose other constituent is empty matches nothing, whether the
+     * other proxy is static or refreshing.
+     */
+    @Test
+    public void testWhereInAgainstProxyWithEmptyConstituent() {
+        final Table left = newTable(intCol("A", 1, 2, 3), intCol("B", 10, 20, 30));
+        final Proxy leftProxy = left.partitionBy("A").proxy(false, false);
+        final Table staticRight = newTable(intCol("A", 1, 2, 3), intCol("B", 100, 200, 300));
+        final Table refreshingRight = testRefreshingTable(intCol("A", 1, 2, 3), intCol("B", 100, 200, 300));
+        for (final Table right : new Table[] {staticRight, refreshingRight}) {
+            // the right constituent for A=1 is empty
+            final Proxy rightProxy = right.partitionBy("A").proxy(false, false).where("B > 150");
+            final Table rightMerged = rightProxy.target().merge();
+
+            assertProxyWhereInOnA(left, rightMerged, leftProxy.whereIn(rightProxy, "A").target().merge(),
+                    leftProxy.whereNotIn(rightProxy, "A").target().merge());
+        }
+    }
+
+    /**
+     * Asserts that the merged results of a proxy whereIn and whereNotIn on {@code A} match a whereIn and whereNotIn of
+     * the unpartitioned {@code left} table against {@code right}.
+     */
+    private static void assertProxyWhereInOnA(final Table left, final Table right, final Table whereIn,
+            final Table whereNotIn) {
+        assertTableEquals(left.whereIn(right, "A").sort("A"), whereIn.sort("A"));
+        assertTableEquals(left.whereNotIn(right, "A").sort("A"), whereNotIn.sort("A"));
+    }
+
+    /**
+     * A proxy where copies its filters for each constituent that appears later, so the result keeps the filters it was
+     * given live after the scope that built it releases them, with or without a filter on the key columns.
+     */
+    @Test
+    public void testWhereFiltersLaterConstituentAfterFilterReleased() {
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        for (final boolean withKeyFilter : new boolean[] {false, true}) {
+            final QueryTable source = testRefreshingTable(i().toTracking(), intCol("P"), intCol("K"));
+            final QueryTable setTable = testRefreshingTable(i(10).toTracking(), intCol("K", 1));
+
+            final PartitionedTable result = updateGraph.sharedLock().computeLocked(
+                    () -> LivenessScopeStack.computeEnclosed(() -> {
+                        final Filter inSet = new DynamicWhereFilter(setTable, true, new MatchPair("K", "K"));
+                        return source.partitionBy("P").proxy()
+                                .where(withKeyFilter ? Filter.and(WhereFilterFactory.getExpression("P > 0"), inSet)
+                                        : inSet)
+                                .target();
+                    }, true, ignored -> true));
+            final Table merged = updateGraph.sharedLock().computeLocked(result::merge);
+
+            updateGraph.runWithinUnitTestCycle(() -> {
+                addToTable(source, i(1, 2), intCol("P", 5, 5), intCol("K", 1, 2));
+                source.notifyListeners(i(1, 2), i(), i());
+            });
+            assertFalse(result.table().isFailed());
+            assertTableEquals(source.where("K in 1"), merged);
+        }
+    }
+
+    /**
+     * A whereIn or whereNotIn of a proxy against a refreshing proxy, on key columns, follows the keys whose other
+     * constituents hold rows as they change, and a whereNotIn keeps the rows of keys the other proxy lacks.
+     */
+    @Test
+    public void testWhereInAgainstRefreshingProxyFollowsKeys() {
+        final Table left = newTable(intCol("A", 1, 2, 3), intCol("B", 10, 20, 30));
+        final Proxy leftProxy = left.partitionBy("A").proxy(false, false);
+        final QueryTable right = testRefreshingTable(i(0).toTracking(), intCol("A", 1), intCol("B", 100));
+        final Proxy rightProxy = right.partitionBy("A").proxy(false, false);
+        final Table rightMerged = rightProxy.target().merge();
+        final Table whereIn = leftProxy.whereIn(rightProxy, "A").target().merge();
+        final Table whereNotIn = leftProxy.whereNotIn(rightProxy, "A").target().merge();
+
+        assertProxyWhereInOnA(left, rightMerged, whereIn, whereNotIn);
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            removeRows(right, i(0));
+            addToTable(right, i(1), intCol("A", 2), intCol("B", 200));
+            right.notifyListeners(i(1), i(0), i());
+        });
+        assertProxyWhereInOnA(left, rightMerged, whereIn, whereNotIn);
+    }
+
+    /**
+     * A whereIn or whereNotIn of a static proxy against a refreshing table, on key columns, gains and loses
+     * constituents as keys enter and leave the table.
+     */
+    @Test
+    public void testWhereInAgainstRefreshingTableChangesConstituents() {
+        final Table left = newTable(intCol("A", 1, 2, 3), intCol("B", 10, 20, 30));
+        final Proxy leftProxy = left.partitionBy("A").proxy(false, false);
+        final QueryTable right = testRefreshingTable(i(0).toTracking(), intCol("A", 1));
+        final Table whereIn = leftProxy.whereIn(right, "A").target().merge();
+        final Table whereNotIn = leftProxy.whereNotIn(right, "A").target().merge();
+
+        assertProxyWhereInOnA(left, right, whereIn, whereNotIn);
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            removeRows(right, i(0));
+            addToTable(right, i(1), intCol("A", 2));
+            right.notifyListeners(i(1), i(0), i());
+        });
+        assertProxyWhereInOnA(left, right, whereIn, whereNotIn);
     }
 
     @Test
