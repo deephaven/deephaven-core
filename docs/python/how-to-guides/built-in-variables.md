@@ -2,7 +2,7 @@
 title: Built-in query language variables
 ---
 
-Deephaven provides three built-in query language variables that refer to rows in a table:
+Deephaven provides three built-in query language variables (also called virtual row variables) that refer to rows in a table:
 
 - `i` is a 32-bit `int` row position.
 - `ii` is a 64-bit `long` row position.

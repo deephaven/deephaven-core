@@ -2,18 +2,18 @@
 title: col
 ---
 
-The `col` method creates a column containing Java objects.
+The `col` method creates a column from the values passed. The column's type comes from the type of the array that holds the values. An array of a boxed numeric or character type, such as `Integer[]`, produces a column of the matching primitive type, such as `int`. Any other array, including a `Boolean[]`, produces a column of its element type, such as `String` for a `String[]`.
 
 > [!NOTE]
 > This method is commonly used with [`newTable`](./newTable.md) to create tables.
 
 > [!CAUTION]
-> `col` is significantly slower than other methods that create columns. When creating a column with data of one type, use the corresponding specialized method (e.g. for ints, use [`intCol`](./intCol.md)).
+> When a Groovy script lists the values directly, as in `col("Values", 1, 2, 3)`, Groovy passes them as an `Object[]`, so the column's type is `Object`, even when every value has the same type. To create a column with data of one type, use the corresponding specialized method (for example, [`intCol`](./intCol.md) for ints).
 
 ## Syntax
 
-```
-col(name, data...)
+```groovy syntax
+col(String name, T... data)
 ```
 
 ## Parameters
@@ -24,7 +24,7 @@ col(name, data...)
 The name of the new column.
 
 </Param>
-<Param name="data" type="Java.lang.Object...">
+<Param name="data" type="T...">
 
 The column values.
 
@@ -37,7 +37,7 @@ A [`ColumnHolder`](/core/javadoc/io/deephaven/engine/table/impl/util/ColumnHolde
 
 ## Example
 
-The following examples use [`newTable`](./newTable.md) to create a table with a single column of objects named `Values`.
+The following example uses [`newTable`](./newTable.md) to create a table with a single `Object` column named `Values`, because the values have different types.
 
 ```groovy
 result = newTable(
@@ -47,6 +47,8 @@ result = newTable(
 
 ## Related documentation
 
-- [Create a new table](../../../how-to-guides/new-and-empty-table.md#newtable)
+- [Create static tables](../../../how-to-guides/new-and-empty-table.md#newtable)
+- [`intCol`](./intCol.md)
 - [`newTable`](./newTable.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/engine/util/TableTools.html#col(java.lang.String,T...))
+- [`ColumnHolder` Javadoc](/core/javadoc/io/deephaven/engine/table/impl/util/ColumnHolder.html)
+- [`TableTools.col` Javadoc](/core/javadoc/io/deephaven/engine/util/TableTools.html#col(java.lang.String,T...))
