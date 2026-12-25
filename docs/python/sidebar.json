@@ -1666,6 +1666,10 @@
                     "path": "reference/table-operations/metadata/is_blink.md"
                   },
                   {
+                    "label": "is_failed",
+                    "path": "reference/table-operations/metadata/is_failed.md"
+                  },
+                  {
                     "label": "is_flat",
                     "path": "reference/table-operations/metadata/is_flat.md"
                   },

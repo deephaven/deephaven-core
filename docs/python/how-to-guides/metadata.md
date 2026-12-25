@@ -120,7 +120,7 @@ print(miami.is_blink, live_blink.is_blink)
 
 ### `is_failed`
 
-To see whether a table is in a failure state and no longer usable, use [`is_failed`](/core/pydoc/code/deephaven.table.html#deephaven.table.Table.is_failed):
+To see whether a table is in a failure state and no longer usable, use [`is_failed`](../reference/table-operations/metadata/is_failed.md):
 
 ```python test-set=1 order=:log
 print(miami.is_failed)
@@ -256,6 +256,7 @@ The two tables have the same schema, so the only differences are in the data. [`
 - [`columns`](../reference/table-operations/metadata/columns.md)
 - [`has_columns`](../reference/table-operations/metadata/has_columns.md)
 - [`is_blink`](../reference/table-operations/metadata/is_blink.md)
+- [`is_failed`](../reference/table-operations/metadata/is_failed.md)
 - [`is_flat`](../reference/table-operations/metadata/is_flat.md)
 - [`is_refreshing`](../reference/table-operations/metadata/is_refreshing.md)
 - [`size`](../reference/table-operations/metadata/size.md)

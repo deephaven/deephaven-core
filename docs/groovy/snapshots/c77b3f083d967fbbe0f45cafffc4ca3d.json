@@ -1,0 +1,1 @@
+{"file":"reference/data-import-export/Iceberg/build-catalog-options.md","objects":{"namespaces":{"type":"Table","data":{"columns":[{"name":"Namespace","type":"java.lang.String"},{"name":"NamespaceObject","type":"org.apache.iceberg.catalog.Namespace"}],"rows":[[{"value":"nyc"},{"value":"nyc"}]]}}}}
