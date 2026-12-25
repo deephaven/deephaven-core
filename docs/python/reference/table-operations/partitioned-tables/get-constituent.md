@@ -2,12 +2,12 @@
 title: get_constituent
 ---
 
-The `get_constituent` method returns a single constituent table according to the specified key column value(s). If there are no matching rows, the result is `None`. If there are multiple matching rows, a DHError is thrown.
+`get_constituent` returns the constituent table of a [partitioned table](../../../how-to-guides/partitioned-tables.md) that has the given key values. A constituent table is one of the tables that a partitioned table holds.
 
 ## Syntax
 
 ```python syntax
-get_constituent(key_values: Any | Sequence[Any]) -> Table
+get_constituent(key_values: Any | Sequence[Any]) -> Table | None
 ```
 
 ## Parameters
@@ -15,18 +15,26 @@ get_constituent(key_values: Any | Sequence[Any]) -> Table
 <ParamTable>
 <Param name="key_values" type="Any | Sequence[Any]">
 
-The values for key column(s) to match.
+The key values of the constituent table to return. Give one value for each key column, in the order of the partitioned table's [`key_columns`](./metadata-methods.md#key_columns). When there is only one key column, the value does not need to be in a sequence.
+
+To match a null key, use a sequence that contains `None`, such as `[None]`.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-The specified constituent table, or `None`.
+The matching constituent table, or `None` if no constituent has the given key values. A value whose type does not match its key column can also return `None`, such as an integer for a string column. When [`constituent_changes_permitted`](./metadata-methods.md#constituent_changes_permitted) is `True`, the result can differ each time the method is called.
+
+A [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError) is raised in the following cases:
+
+- The number of values is not the same as the number of key columns.
+- A numeric key column cannot represent the value, such as a string or `1.5` for an integer column.
+- More than one constituent has the given key values. This does not happen for a partitioned table created with [`partition_by`](../group-and-aggregate/partitionBy.md), because its keys are always unique. [`unique_keys`](./metadata-methods.md#unique_keys) shows whether a partitioned table guarantees unique keys.
 
 ## Examples
 
-The following example creates a `source` table and then partitions it by the `Key` column. The partitioned table's unique keys are `1`, `2`, and `3`. The constituent table with the key `2` is then grabbed via `get_constituent`.
+The following example partitions `source` by the `Key` column, whose values are `0`, `1`, and `2`. `get_constituent` then returns the constituent whose key is `2`.
 
 ```python order=result,source
 from deephaven import empty_table
@@ -37,7 +45,7 @@ partitioned_table = source.partition_by(["Key"])
 result = partitioned_table.get_constituent(2)
 ```
 
-The following example creates a `source` table and then partitions it by the `Key1` and `Key2` columns. The `result` table is then created via `get_constituent`, where `Key1` is `0` and `Key2` is `2`.
+The following example partitions `source` by two key columns. `get_constituent` then returns the constituent where `Key1` is `0` and `Key2` is `2`.
 
 ```python order=result,source
 from deephaven import empty_table
@@ -50,4 +58,11 @@ result = partitioned_table.get_constituent([0, 2])
 
 ## Related documentation
 
+- [Create and use partitioned tables](../../../how-to-guides/partitioned-tables.md)
+- [`empty_table`](../create/emptyTable.md)
+- [`keys`](./keys.md)
+- [`partition_by`](../group-and-aggregate/partitionBy.md)
+- [`PartitionedTable` metadata properties](./metadata-methods.md)
+- [`update`](../select/update.md)
+- [`DHError` Pydoc](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError)
 - [Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.PartitionedTable.get_constituent)

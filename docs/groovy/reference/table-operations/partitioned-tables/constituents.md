@@ -2,25 +2,28 @@
 title: constituents
 ---
 
-The `constituents` method returns all the constituent tables of a partitioned table.
+`constituents` returns the current constituent tables of a [partitioned table](../../../how-to-guides/partitioned-tables.md). Constituent tables are the tables that a partitioned table holds.
 
-The results will be managed by the enclosing liveness scope.
+> [!NOTE]
+> If [`constituentChangesPermitted`](./constituentChangesPermitted.md) returns `true`, this method can return a different result each time it is called.
 
 ## Syntax
 
-```
+```groovy syntax
 constituents()
 ```
 
 ## Parameters
 
-This function does not take any parameters.
+This method takes no parameters.
 
 ## Returns
 
-An array of tables, each of which contains a unique key from the key column(s).
+An array of [`Table`](/core/javadoc/io/deephaven/engine/table/Table.html) objects, in the order of the rows in the underlying [`table`](./table.md). The enclosing [liveness scope](../../../conceptual/liveness-scope-concept.md) manages any constituents that are [refreshing](../../../conceptual/table-types.md#standard-streaming-tables).
 
 ## Examples
+
+The following example partitions `source` by the `Key` column, which has three unique values, and gets the three constituent tables.
 
 ```groovy order=source,result0,result1,result2
 source = emptyTable(10).update('Key = i % 3', 'Value = i')
@@ -36,4 +39,14 @@ result2 = result[2]
 
 ## Related documentation
 
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/engine/table/PartitionedTable.html#constituents())
+- [Liveness scopes](../../../conceptual/liveness-scope-concept.md)
+- [Table types](../../../conceptual/table-types.md)
+- [Create and use partitioned tables](../../../how-to-guides/partitioned-tables.md)
+- [`constituentChangesPermitted`](./constituentChangesPermitted.md)
+- [`constituentFor`](./constituentFor.md)
+- [`emptyTable`](../create/emptyTable.md)
+- [`partitionBy`](../group-and-aggregate/partitionBy.md)
+- [`table`](./table.md)
+- [`update`](../select/update.md)
+- [`Table` Javadoc](/core/javadoc/io/deephaven/engine/table/Table.html)
+- [Javadoc](/core/javadoc/io/deephaven/engine/table/PartitionedTable.html#constituents())

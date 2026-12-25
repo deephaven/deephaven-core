@@ -254,7 +254,7 @@ trades_updated = pt_trades_updated.merge()
 
 A [`transform`](#transform) and a [`proxy`](#proxy) produce the same results for the operations a proxy supports. Choose based on what matters more for your query:
 
-- Use [`transform`](../reference/table-operations/partitioned-tables/transform.md) for greater control and, for some queries, better performance. A transform can apply any operation, including ones a proxy doesn't provide, such as [`rename_columns`](../reference/table-operations/select/rename-columns.md) and [`drop_columns`](../reference/table-operations/select/drop-columns.md).
+- Use [`transform`](../reference/table-operations/partitioned-tables/transform.md) for greater control and, for some queries, better performance. A transform can apply any operation, including ones a proxy doesn't provide, such as [`rename_columns`](../reference/table-operations/select/rename-columns.md).
 - Use [`proxy`](../reference/table-operations/partitioned-tables/proxy.md) to call standard table operations directly on a partitioned table.
 
 ### Combine two partitioned tables with `partitioned_transform`
@@ -296,14 +296,14 @@ result_via_proxy = pt_joined.merge()
 ```
 
 > [!CAUTION]
-> When both inputs are partitioned, the engine joins or filters each pair of matching constituents separately. This happens with [`partitioned_transform`](../reference/table-operations/partitioned-tables/partitioned-transform.md) and with a proxied operation whose right-hand table is also a proxy. If rows with the same join or filter key fall in more than one partition of either input, the result can differ from running the same operation on unpartitioned tables. This applies to joins such as [`join`](../reference/table-operations/join/join.md), [`natural_join`](../reference/table-operations/join/natural-join.md), and [`aj`](../reference/table-operations/join/aj.md), and to the [`where_in`](../reference/table-operations/filter/where-in.md) and [`where_not_in`](../reference/table-operations/filter/where-not-in.md) filters.
+> When both inputs are partitioned, the engine joins or filters each pair of matching constituents separately. This happens with [`partitioned_transform`](../reference/table-operations/partitioned-tables/partitioned-transform.md) and with a proxied operation whose right-hand table is also a proxy. If rows with the same join or filter key fall in more than one partition of either input, the result can differ from running the same operation on unpartitioned tables. This applies to joins such as [`join`](../reference/table-operations/join/join.md), [`natural_join`](../reference/table-operations/join/natural-join.md), and [`aj`](../reference/table-operations/join/aj.md), and to the [`where_in`](../reference/table-operations/filter/where-in.md) and [`where_not_in`](../reference/table-operations/filter/where-not-in.md) filters. However, when [`where_in`](../reference/table-operations/filter/where-in.md) and [`where_not_in`](../reference/table-operations/filter/where-not-in.md) match only on key columns that [`partition_by`](../reference/table-operations/group-and-aggregate/partitionBy.md) created in both inputs, a proxy compares the keys of all partitions instead of working on pairs.
 >
 > To get correct results, partition both tables so that all rows with a given join or filter key fall in constituents with the same partition key.
 >
 > The `sanity_check_joins` argument to [`proxy`](../reference/table-operations/partitioned-tables/proxy.md) controls an extra check on proxied joins and filters:
 >
 > - It defaults to `False`, which skips the check.
-> - When it is `True` and the right-hand table is also a proxy, the engine checks that each join, [`where_in`](../reference/table-operations/filter/where-in.md), or [`where_not_in`](../reference/table-operations/filter/where-not-in.md) key exists in only one partition of each input.
+> - When it is `True` and the right-hand table is also a proxy, the engine checks that each join, [`where_in`](../reference/table-operations/filter/where-in.md), or [`where_not_in`](../reference/table-operations/filter/where-not-in.md) key exists in only one partition of each input. This check is skipped for [`where_in`](../reference/table-operations/filter/where-in.md) and [`where_not_in`](../reference/table-operations/filter/where-not-in.md) calls that match only on key columns, as described above. So is the check that both inputs have the same key values, which `require_matching_keys` controls and which is on by default.
 > - The check does not verify that a key is in the same partition of the left and right tables.
 > - The check adds work and reduces parallelism. Set `sanity_check_joins=True` to run it.
 
