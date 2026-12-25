@@ -175,6 +175,7 @@ public abstract class AbstractTableSubscription extends HasEventHandling impleme
             Object options) {
         DataOptions.SnapshotOptions snapshotOptions = DataOptions.SnapshotOptions.of(options);
         RangeSet rows = snapshotOptions.rows.asRangeSet().getRange();
+        boolean isReverseViewport = Boolean.TRUE.equals(snapshotOptions.isReverseViewport);
 
         // TODO #1039 slice rows and drop columns
         int previewListLengthLimit = getPreviewListLengthLimit(snapshotOptions);
@@ -223,14 +224,17 @@ public abstract class AbstractTableSubscription extends HasEventHandling impleme
                     throw new RuntimeException(e);
                 }
                 if (message != null) {
-                    // Replace rowsets with flat versions
+                    // Replace rowsets with flat versions; the result holds no viewport, only the rows received
                     long resultSize = message.rowsIncluded.size();
+                    message.snapshotRowSet = null;
                     if (resultSize != 0) {
                         message.rowsAdded = RangeSet.ofRange(rowsReceived.get(), rowsReceived.get() + resultSize - 1);
-                        message.rowsIncluded = message.rowsAdded;
-                        message.snapshotRowSet = null;
                         rowsReceived.add(resultSize);
+                    } else {
+                        // the server's added rows may still name the whole table, none of which was sent
+                        message.rowsAdded = RangeSet.empty();
                     }
+                    message.rowsIncluded = message.rowsAdded;
 
                     // Update our table data with the complete message
                     snapshot.applyUpdates(message);
@@ -252,7 +256,7 @@ public abstract class AbstractTableSubscription extends HasEventHandling impleme
             BarrageSnapshotRequest.addViewport(metadata, vpOffset);
             BarrageSnapshotRequest.addSnapshotOptions(metadata, optOffset);
             BarrageSnapshotRequest.addTicket(metadata, ticOffset);
-            BarrageSnapshotRequest.addReverseViewport(metadata, false);
+            BarrageSnapshotRequest.addReverseViewport(metadata, isReverseViewport);
             metadata.finish(BarrageSnapshotRequest.endBarrageSnapshotRequest(metadata));
 
             payload.setAppMetadata(ByteStringAccess
