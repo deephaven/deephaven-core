@@ -13,9 +13,12 @@ import java.time.LocalTime;
 import java.time.Period;
 import java.time.ZoneId;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 /**
  * Rewrites formula text into Java that JavaParser accepts, in one pass: a time literal ({@code 'PT1s'}) becomes a
@@ -28,16 +31,29 @@ public final class PreparseScanner {
     private PreparseScanner() {}
 
     /**
-     * Preparses {@code formula}: the text JavaParser reads, and the time-literal variables it uses.
+     * Preparses {@code formula}: the text JavaParser reads, and the time-literal variables it uses. A variable's name
+     * is not one the formula's text uses.
      *
      * @throws IllegalArgumentException if a single-quoted literal is neither a char nor a time literal
      */
     public static TimeLiteralReplacedExpression preparse(final String formula) {
+        return preparse(formula, name -> false);
+    }
+
+    /**
+     * Preparses {@code formula}: the text JavaParser reads, and the time-literal variables it uses. A variable's name
+     * is neither one the formula's text uses nor one {@code taken} accepts, such as the name of a column or query-scope
+     * variable.
+     *
+     * @throws IllegalArgumentException if a single-quoted literal is neither a char nor a time literal
+     */
+    public static TimeLiteralReplacedExpression preparse(final String formula, final Predicate<String> taken) {
         final StringBuilder converted = new StringBuilder(formula.length() + 16);
         final HashMap<String, Class<?>> newVariables = new HashMap<>();
         final Map<String, Object> values = new LinkedHashMap<>();
         final Map<String, String> literals = new LinkedHashMap<>();
         final int[] indices = new int[TimeKind.values().length];
+        final Set<String> used = identifiers(formula);
 
         final int len = formula.length();
         int pos = 0;
@@ -78,7 +94,10 @@ public final class PreparseScanner {
                                 "Cannot parse literal as a datetime, date, time, duration, period, or timezone: "
                                         + content);
                     }
-                    final String name = kind.prefix + indices[kind.ordinal()]++;
+                    String name;
+                    do {
+                        name = kind.prefix + indices[kind.ordinal()]++;
+                    } while (used.contains(name) || taken.test(name));
                     converted.append(name);
                     newVariables.put(name, kind.type);
                     values.put(name, value);
@@ -98,6 +117,34 @@ public final class PreparseScanner {
             }
         }
         return new TimeLiteralReplacedExpression(converted.toString(), newVariables, values, literals);
+    }
+
+    // The identifiers outside comments and literals, member names included. A number's letters (1e5, 0x1F) are not one.
+    private static Set<String> identifiers(final String formula) {
+        final Set<String> identifiers = new HashSet<>();
+        final int len = formula.length();
+        int pos = 0;
+        while (pos < len) {
+            final char c = formula.charAt(pos);
+            if (c == '/' && pos + 1 < len && (formula.charAt(pos + 1) == '*' || formula.charAt(pos + 1) == '/')) {
+                pos = endOfComment(formula, pos);
+            } else if (c == '`' || c == '"' || c == '\'') {
+                final int end = endOfLiteral(formula, pos);
+                pos = end < 0 ? len : end;
+            } else if (Character.isJavaIdentifierStart(c) || Character.isDigit(c)) {
+                int end = pos + 1;
+                while (end < len && Character.isJavaIdentifierPart(formula.charAt(end))) {
+                    end++;
+                }
+                if (!Character.isDigit(c)) {
+                    identifiers.add(formula.substring(pos, end));
+                }
+                pos = end;
+            } else {
+                pos++;
+            }
+        }
+        return identifiers;
     }
 
     // Appends the backtick string at start as a double-quoted one, escaping its double quotes, and returns the index

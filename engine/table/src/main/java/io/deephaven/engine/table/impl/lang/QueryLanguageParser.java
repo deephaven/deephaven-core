@@ -202,9 +202,13 @@ public final class QueryLanguageParser {
         this.packageImports = Set.copyOf(Require.neqNull(packageImports, "packageImports"));
         this.classImports = Set.copyOf(Require.neqNull(classImports, "classImports"));
         this.staticImports = Set.copyOf(Require.neqNull(staticImports, "staticImports"));
-        // time literals, backticks and single equals, before JavaParser
-        final TimeLiteralReplacedExpression preparsed = PreparseScanner.preparse(expression);
+        // time literals, backticks and single equals, before JavaParser; a time literal's name is not a column's or
+        // variable's
         Require.neqNull(variables, "variables");
+        final TimeLiteralReplacedExpression preparsed = PreparseScanner.preparse(expression,
+                name -> variables.containsKey(name)
+                        || queryScopeVariables != null && queryScopeVariables.containsKey(name)
+                        || columnVariables != null && columnVariables.contains(name));
         final Map<String, Object> scope = queryScopeVariables == null ? new HashMap<>() : queryScopeVariables;
         if (preparsed.getNewVariables().isEmpty()) {
             this.variables = variables;

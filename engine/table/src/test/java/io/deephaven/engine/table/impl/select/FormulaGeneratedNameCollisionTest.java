@@ -7,13 +7,16 @@ import io.deephaven.UncheckedDeephavenException;
 import io.deephaven.engine.context.QueryScope;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.util.TableTools;
+import io.deephaven.time.DateTimeUtils;
 import org.junit.Test;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
 
+import static io.deephaven.engine.util.TableTools.instantCol;
 import static io.deephaven.engine.util.TableTools.intCol;
 import static org.junit.Assert.assertEquals;
 
@@ -135,5 +138,38 @@ public class FormulaGeneratedNameCollisionTest extends FormulaBackendTestBase {
     public void filterParams() {
         assertEquals(List.of(), check(collidingInFilters(FILTER_PARAM), false, n -> n + " + X > 16",
                 t -> e -> filterPositions(t, e), List.of(1L)));
+    }
+
+    // A time literal's variable (_instant0, ...) is named apart from the formula's own names, columns and params.
+    @Test
+    public void timeLiteralNamesDoNotCollide() {
+        final Instant y2019 = DateTimeUtils.parseInstant("2019-01-01T00:00:00 UTC");
+        final Instant y2021 = DateTimeUtils.parseInstant("2021-01-01T00:00:00 UTC");
+        final String after2020 = " > '2020-01-01T00:00:00 UTC'";
+        final List<String> mismatches = new ArrayList<>();
+        final Table column = TableTools.newTable(instantCol("_instant0", y2019, y2021));
+        expect(mismatches, "column", column, "_instant0" + after2020, List.of(false, true), List.of(1L));
+        final Table unnamed = TableTools.newTable(instantCol("_instant0", y2021, y2021), instantCol("T", y2019, y2021));
+        expect(mismatches, "unnamed column", unnamed, "T" + after2020, List.of(false, true), List.of(1L));
+        QueryScope.addParam("_instant0", y2021);
+        expect(mismatches, "param", TableTools.newTable(intCol("X", 1, 2)), "_instant0" + after2020,
+                List.of(true, true), List.of(0L, 1L));
+        assertEquals(List.of(), mismatches);
+    }
+
+    private static void expect(final List<String> mismatches, final String what, final Table source,
+            final String expr, final List<Object> values, final List<Long> positions) {
+        try {
+            final List<Object> got = formulaValues(source, expr);
+            if (!values.equals(got)) {
+                mismatches.add(what + " formula " + expr + ": got " + got);
+            }
+            final List<Long> kept = filterPositions(source, expr);
+            if (!positions.equals(kept)) {
+                mismatches.add(what + " filter " + expr + ": kept " + kept);
+            }
+        } catch (final RuntimeException failure) {
+            mismatches.add(what + " " + expr + ": threw " + failure);
+        }
     }
 }

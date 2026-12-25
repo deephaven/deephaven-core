@@ -325,6 +325,28 @@ public class TestPreparseScanner {
         assertEquals(message, Collections.emptyList(), wrong);
     }
 
+    // A time literal's name skips names the text uses outside literals and comments, and names the caller has taken.
+    @Test
+    public void testTimeLiteralNamesSkipTakenNames() {
+        final String t = "'2020-01-01T00:00:00 UTC'";
+        final List<String> mismatches = new ArrayList<>();
+        for (final String[] c : new String[][] {
+                {"_instant0 > " + t, "", "_instant0 > _instant1"},
+                {t + " < _instant0 + _instant1.x", "", "_instant2 < _instant0 + _instant1.x"},
+                {"T > " + t, "_instant0", "T > _instant1"},
+                {"T > " + t + " && D > 'PT1s'", "_duration0,_instant0,_instant1", "T > _instant2 && D > _duration1"},
+                {"S == `_instant0` && T > " + t + " /* _instant0 */", "",
+                        "S == \"_instant0\" && T > _instant0 /* _instant0 */"},
+                {"X > 1e5 && T > " + t, "", "X > 1e5 && T > _instant0"}}) {
+            final List<String> taken = c[1].isEmpty() ? List.of() : List.of(c[1].split(","));
+            final String got = PreparseScanner.preparse(c[0], taken::contains).getConvertedFormula();
+            if (!c[2].equals(got)) {
+                mismatches.add(c[0] + " (taken " + taken + "): " + got);
+            }
+        }
+        assertEquals(List.of(), mismatches);
+    }
+
     private static String visible(final String s) {
         return s.replace("\r", "\\r").replace("\n", "\\n");
     }
