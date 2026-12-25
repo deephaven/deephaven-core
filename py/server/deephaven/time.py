@@ -5,6 +5,7 @@
 """This module defines functions for handling Deephaven date/time data."""
 
 import datetime
+import sys
 import zoneinfo
 from typing import Literal, TypeAlias
 
@@ -756,6 +757,26 @@ def to_time(dt: None | LocalTime | ZonedDateTime) -> datetime.time | None:
         raise DHError(e) from e
 
 
+# Before Python 3.15, datetime.fromtimestamp() on Windows can't convert times before 1970, or just after it west of UTC
+_WINDOWS_FROMTIMESTAMP_LIMITED = sys.platform == "win32" and sys.version_info < (3, 15)
+
+
+def _fromtimestamp(ts: float) -> datetime.datetime:
+    """datetime.datetime.fromtimestamp(ts), with a clear error where Windows can't convert it."""
+    try:
+        return datetime.datetime.fromtimestamp(ts)
+    except OSError as e:
+        if _WINDOWS_FROMTIMESTAMP_LIMITED:
+            raise DHError(
+                e,
+                "to_datetime can't convert times before 1970 on Windows with Python older than 3.15, because "
+                "Python's datetime.fromtimestamp() doesn't support them there. Use Python 3.15 or later, or "
+                "to_pd_timestamp() or to_np_datetime64(), which return the time in UTC on every platform, for "
+                "times between 1677-09-21 and 2262-04-11 (the range of nanoseconds since 1970).",
+            ) from e
+        raise
+
+
 def to_datetime(dt: None | Instant | ZonedDateTime) -> datetime.datetime | None:
     """
     Converts a Java date time to a datetime.datetime.
@@ -768,7 +789,8 @@ def to_datetime(dt: None | Instant | ZonedDateTime) -> datetime.datetime | None:
         datetime.datetime
 
     Raises:
-        DHError, TypeError
+        DHError, TypeError: On Windows with Python older than 3.15, a time before 1970 raises a DHError, because
+            Python's datetime.fromtimestamp() doesn't support it there.
     """
     try:
         if dt is None:
@@ -776,17 +798,17 @@ def to_datetime(dt: None | Instant | ZonedDateTime) -> datetime.datetime | None:
         elif isinstance(dt, Instant.j_type):
             epoch_second, nano = _JPythonTimeComponents.getInstantComponents(dt)
             ts = epoch_second + (nano / _NANOS_PER_SECOND)
-            return datetime.datetime.fromtimestamp(ts)
+            return _fromtimestamp(ts)
         elif isinstance(dt, ZonedDateTime.j_type):
             epoch_second, nano = _JPythonTimeComponents.getInstantComponents(dt)
             ts = epoch_second + (nano / _NANOS_PER_SECOND)
-            return datetime.datetime.fromtimestamp(ts)
+            return _fromtimestamp(ts)
         else:
             raise TypeError(
                 "Unsupported conversion: " + str(type(dt)) + " -> datetime.datetime"
             )
-    except TypeError as e:
-        raise e
+    except (TypeError, DHError):
+        raise
     except Exception as e:
         raise DHError(e) from e
 
