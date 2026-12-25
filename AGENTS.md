@@ -160,12 +160,12 @@ they register **`TableUpdateListener`s** on upstream tables and receive `TableUp
 
 - A **`LogicalClock`** sequences cycle phases (Idle → Updating) so all listener callbacks within a
   cycle observe a consistent snapshot.
-- **`NotificationQueue`** serializes listener execution; **`MergedListener`** coordinates nodes
-  with multiple parents.
-- **Liveness / reference counting** (`engine/liveness`: `LivenessNode`, `LivenessReferent`,
-  `ReferenceCounted`) keeps upstream dependencies alive through the weak-reference listener chain
-  and ensures timely cleanup. New `Table`-producing or `Listener` code typically must participate
-  in liveness scoping.
+- **`NotificationQueue`** runs a listener once its dependencies are satisfied, possibly in parallel
+  with other listeners; **`MergedListener`** coordinates nodes with multiple parents.
+- **Liveness / reference counting** (`LivenessNode` and `LivenessReferent` in
+  `io.deephaven.engine.liveness`, under `engine/updategraph`; `ReferenceCounted` in `Util`) keeps
+  upstream dependencies alive through the weak-reference listener chain and ensures timely cleanup.
+  New `Table`-producing or `Listener` code typically must participate in liveness scoping.
 - **Locking**: operations annotated `@ConcurrentMethod` bypass the update lock; others run under
   the graph's shared/exclusive lock within a cycle. `UpdateGraph.serialTableOperationsSafe()`
   gates thread-safety assumptions.
@@ -176,9 +176,9 @@ they register **`TableUpdateListener`s** on upstream tables and receive `TableUp
 
 - **`table-api`** (`io.deephaven.api`): provider-agnostic fluent `TableOperations` interface
   (filter, join, update, aggregations, sort, …) plus declarative types like `Filter` and `Selectable`.
-- **`qst`** (`io.deephaven.qst`, "query snapshot table"): an **immutable query syntax tree**.
+- **`qst`** (`io.deephaven.qst`): an **immutable query syntax tree**.
   `TableSpec` represents a query graph; `TableCreator` replays a spec against a fluent backend.
-  This makes queries serializable — the basis for remote/gRPC execution.
+  A spec can be sent to a server: the Java client converts it to a gRPC batch request.
 - **`engine/table/impl`**: concrete execution. Logical operations become graph nodes
   (`SelectOrUpdateListener`, `SortListener`, the `By` aggregation suite, join helpers like
   `CrossJoinHelper`/`AsOfJoinHelper`, filter execution).
