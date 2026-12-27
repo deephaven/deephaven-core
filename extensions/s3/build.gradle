@@ -39,8 +39,6 @@ dependencies {
     testRuntimeOnly libs.junit.platform.launcher
 
     testImplementation libs.awssdk.s3.transfer.manager
-    // Keep netty at the repo's version. Arrow's flight-core brings in netty 4.2 and the AWS SDK netty 4.1, whose artifacts
-    // are split differently, so without the BOM both versions of the codec classes are on the classpath.
     testImplementation platform(libs.netty.bom)
     testImplementation libs.testcontainers
     testImplementation libs.testcontainers.junit.jupiter
