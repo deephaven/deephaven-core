@@ -9,7 +9,10 @@ import com.github.javaparser.ast.expr.AssignExpr;
 import com.github.javaparser.ast.expr.ConditionalExpr;
 import com.github.javaparser.ast.expr.Expression;
 import com.google.common.collect.Sets;
+import io.deephaven.base.Pair;
+import io.deephaven.engine.table.impl.lang.pass.PreparseScanner;
 import io.deephaven.engine.table.impl.lang.pass.ShiftedColumnRewriter;
+import io.deephaven.time.TimeLiteralReplacedExpression;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.context.QueryScope;
 import io.deephaven.engine.rowset.RowSet;
@@ -1087,7 +1090,7 @@ public class TestFormulaArrayEvaluation {
 
         final List<String> mismatches = new ArrayList<>();
         for (String[] formulaPair : formulas) {
-            final String shiftedFilterFormula = ShiftedColumnsFactory.convertToShiftedFormula(formulaPair[0]);
+            final String shiftedFilterFormula = shiftedFormula(formulaPair[0]);
             if (!formulaPair[1].equals(shiftedFilterFormula)) {
                 mismatches.add(formulaPair[0] + "\n    expected " + formulaPair[1] + "\n    actual   "
                         + shiftedFilterFormula);
@@ -1114,12 +1117,21 @@ public class TestFormulaArrayEvaluation {
         };
         final List<String> mismatches = new ArrayList<>();
         for (final String[] formulaPair : formulas) {
-            final String actual = ShiftedColumnsFactory.convertToShiftedFormula(formulaPair[0]);
+            final String actual = shiftedFormula(formulaPair[0]);
             if (!formulaPair[1].equals(actual)) {
                 mismatches.add(formulaPair[0] + "\n    expected " + formulaPair[1] + "\n    actual   " + actual);
             }
         }
         Assert.assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
+    }
+
+    // The formula as the shifted path compiles it a second time: preparsed, each shift replaced by its column's name.
+    private static String shiftedFormula(final String formula) {
+        final TimeLiteralReplacedExpression preparsed = PreparseScanner.preparse(formula);
+        final String converted = preparsed.getConvertedFormula();
+        final Pair<String, Set<ShiftedColumnDefinition>> shifted = ShiftedColumnRewriter.rewrite(converted,
+                JavaExpressionParser.parseExpression(converted), preparsed.getLiterals());
+        return shifted == null ? converted : shifted.getFirst();
     }
 
     @Test

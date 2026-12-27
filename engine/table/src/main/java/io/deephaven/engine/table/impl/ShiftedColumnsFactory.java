@@ -3,22 +3,16 @@
 //
 package io.deephaven.engine.table.impl;
 
-import com.github.javaparser.ast.expr.Expression;
 import io.deephaven.api.filter.Filter;
-import io.deephaven.base.Pair;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.impl.filter.ExtractShiftedColumnDefinitions;
 import io.deephaven.engine.table.impl.filter.TransformToFinalFormula;
-import io.deephaven.engine.table.impl.lang.JavaExpressionParser;
-import io.deephaven.engine.table.impl.lang.pass.PreparseScanner;
-import io.deephaven.engine.table.impl.lang.pass.ShiftedColumnRewriter;
 import io.deephaven.engine.table.impl.perf.QueryPerformanceRecorder;
 import io.deephaven.engine.table.impl.select.ConjunctiveFilter;
 import io.deephaven.engine.table.impl.select.FormulaColumn;
 import io.deephaven.engine.table.impl.select.ShiftedColumnDefinition;
 import io.deephaven.engine.table.impl.select.WhereFilter;
 import io.deephaven.engine.table.impl.select.analyzers.SelectAndViewAnalyzer;
-import io.deephaven.time.TimeLiteralReplacedExpression;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
@@ -28,22 +22,6 @@ import java.util.stream.Collectors;
 public class ShiftedColumnsFactory {
 
     public static final String SHIFTED_COL_PREFIX = "_Shifted";
-
-    /**
-     * Returns the formula with each shifted column read replaced by the shifted column's name; see
-     * {@link ShiftedColumnRewriter}.
-     *
-     * @param formula to convert
-     * @return the formula, after converting backticks and single equals, with the shifted column names
-     */
-    public static String convertToShiftedFormula(@NotNull final String formula) {
-        final TimeLiteralReplacedExpression preparsed = PreparseScanner.preparse(formula);
-        final String converted = preparsed.getConvertedFormula();
-        final Expression expression = JavaExpressionParser.parseExpression(converted);
-        final Pair<String, Set<ShiftedColumnDefinition>> shifted =
-                ShiftedColumnRewriter.rewrite(converted, expression, preparsed.getLiterals());
-        return shifted == null ? converted : shifted.getFirst();
-    }
 
     /**
      * Performs {@link Table#where(Filter)} operation on interim table built using shifted columns. Returns result table
