@@ -229,8 +229,8 @@ public class TestTypeAttributor {
         assertNone(mismatches);
     }
 
-    // Unary minus becomes negate, unboxing a boxed operand first; ! becomes not, except on a boolean; a boolean
-    // operand of either operator stays as the operand's type. Other unary operators are rejected.
+    // Unary minus becomes negate, unboxing a boxed operand first; ! becomes not, except on a boolean, which keeps the
+    // operand's type. Minus on a boolean and other unary operators are rejected.
     @Test
     public void unaryOperators() {
         final List<String> mismatches = new ArrayList<>();
@@ -239,7 +239,7 @@ public class TestTypeAttributor {
         check(mismatches, "-B", "-B:int B:Integer");
         check(mismatches, "!true", "!true:boolean true:boolean");
         check(mismatches, "!Z", "!Z:Boolean Z:Boolean");
-        check(mismatches, "-true", "-true:boolean true:boolean");
+        check(mismatches, "-true", "-true:FAIL true:boolean");
         check(mismatches, "+X", "+X:FAIL X:int");
         check(mismatches, "~X", "~X:FAIL X:int");
         assertNone(mismatches);

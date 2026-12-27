@@ -381,9 +381,9 @@ public final class TypeAttributor {
     }
 
     /**
-     * As the parser: only {@code !} and unary minus are supported. On a boolean either keeps the operand's type, and so
-     * does minus on a number literal, which stays a constant as in Java; otherwise {@code !} becomes not, and minus
-     * becomes negate, unboxing a boxed operand first.
+     * As the parser: only {@code !} and unary minus are supported. {@code !} on a boolean keeps the operand's type, and
+     * so does minus on a number literal, which stays a constant as in Java; otherwise {@code !} becomes not, and minus
+     * becomes negate, unboxing a boxed operand first. No negate takes a boolean, so minus on one fails.
      */
     private void typeUnary(final UnaryExpr n) {
         final UnaryExpr.Operator op = n.getOperator();
@@ -396,7 +396,8 @@ public final class TypeAttributor {
             return;
         }
         final Class<?> operandType = operand.getData(TYPE);
-        if (boolean.class.equals(operandType) || isNegatedNumberLiteral(n)) {
+        if (boolean.class.equals(operandType) && op == UnaryExpr.Operator.LOGICAL_COMPLEMENT
+                || isNegatedNumberLiteral(n)) {
             n.setData(TYPE, operandType);
             return;
         }

@@ -163,4 +163,19 @@ public class FormulaOperatorSemanticsTest extends FormulaBackendTestBase {
         }
         assertEquals(List.of(), failures);
     }
+
+    // Java has no unary minus on a boolean; a primitive one is rejected as a boxed one is.
+    @Test
+    public void unaryMinusOnBooleanRejected() {
+        final Table source = TableTools.emptyTable(1).update("B = true");
+        final List<String> failures = new ArrayList<>();
+        for (final String expr : List.of("-(1 > 0)", "-true", "-B")) {
+            try {
+                assertFormulaAndFilterThrow(source, expr, Exception.class, "Cannot find method negate(boolean)");
+            } catch (final AssertionError e) {
+                failures.add(e.getMessage());
+            }
+        }
+        assertEquals(List.of(), failures);
+    }
 }
