@@ -35,7 +35,7 @@ google-findbugs = "3.0.2"
 google-java-allocation-instrumenter = "3.3.6"
 google-rpc-protos="2.85.0"
 graalvm = "25.6.5.1"
-groovy = "6.0.1"
+groovy = "6.0.2"
 
 # Only bump this in concert with netty (which will update boringssl). See the dependency matrix
 # for particular gRPC versions at https://github.com/grpc/grpc-java/blob/master/SECURITY.md#netty
@@ -86,8 +86,8 @@ rdblue = "0.1.1"
 # When bumping selenium, also bump the docker image in docker/registry/selenium/gradle.properties to the same version
 selenium = "4.55.0"
 slf4j = "2.0.20"
-snappy = "1.1.10.12"
-zstd-jni = "1.6.0-2"
+snappy = "1.1.10.13"
+zstd-jni = "1.6.0-3"
 javapoet = "0.24.0"
 ayza = "10.1.2"
 tdunning = "3.3"
