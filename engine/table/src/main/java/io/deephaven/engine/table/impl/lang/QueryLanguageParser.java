@@ -202,41 +202,43 @@ public final class QueryLanguageParser {
         this.packageImports = Set.copyOf(Require.neqNull(packageImports, "packageImports"));
         this.classImports = Set.copyOf(Require.neqNull(classImports, "classImports"));
         this.staticImports = Set.copyOf(Require.neqNull(staticImports, "staticImports"));
-        // time literals, backticks and single equals, before JavaParser; a time literal's name is not a column's or
-        // variable's
         Require.neqNull(variables, "variables");
-        final TimeLiteralReplacedExpression preparsed = PreparseScanner.preparse(expression,
-                name -> variables.containsKey(name)
-                        || queryScopeVariables != null && queryScopeVariables.containsKey(name)
-                        || columnVariables != null && columnVariables.contains(name));
-        final Map<String, Object> scope = queryScopeVariables == null ? new HashMap<>() : queryScopeVariables;
-        if (preparsed.getNewVariables().isEmpty()) {
-            this.variables = variables;
-            this.queryScopeVariables = scope;
-        } else {
-            // the time literals are query-scope variables of their own, after the caller's
-            this.variables = new HashMap<>(variables);
-            this.variables.putAll(preparsed.getNewVariables());
-            this.queryScopeVariables = new HashMap<>(scope);
-            this.queryScopeVariables.putAll(preparsed.getValues());
-        }
-        this.variableTypeArguments = Require.neqNull(variableTypeArguments, "variableTypeArguments");
-        this.columnVariables = columnVariables == null ? Collections.emptySet() : columnVariables;
-        // binds names, both those the user wrote and those the parser creates
-        final NameResolver nameResolver =
-                new NameResolver(this.packageImports, this.classImports, this.staticImports, this.variables);
-        final ClassLookup classLookup = new ClassLookup(this.packageImports, this.classImports, this.staticImports);
-        final OverloadResolver overloadResolver =
-                new OverloadResolver(this.staticImports, this.variables, this.variableTypeArguments);
-
+        Require.neqNull(variableTypeArguments, "variableTypeArguments");
         Assert.nonempty(pyCallableWrapperImplName, "pyCallableWrapperImplName");
 
         final String inputExpression = expression;
         boolean manifestRecorded = false;
 
-        expression = preparsed.getConvertedFormula();
-
         try {
+            // time literals, backticks and single equals, before JavaParser; a time literal's name is not a column's
+            // or variable's
+            final TimeLiteralReplacedExpression preparsed = PreparseScanner.preparse(expression,
+                    name -> variables.containsKey(name)
+                            || queryScopeVariables != null && queryScopeVariables.containsKey(name)
+                            || columnVariables != null && columnVariables.contains(name));
+            final Map<String, Object> scope = queryScopeVariables == null ? new HashMap<>() : queryScopeVariables;
+            if (preparsed.getNewVariables().isEmpty()) {
+                this.variables = variables;
+                this.queryScopeVariables = scope;
+            } else {
+                // the time literals are query-scope variables of their own, after the caller's
+                this.variables = new HashMap<>(variables);
+                this.variables.putAll(preparsed.getNewVariables());
+                this.queryScopeVariables = new HashMap<>(scope);
+                this.queryScopeVariables.putAll(preparsed.getValues());
+            }
+            this.variableTypeArguments = variableTypeArguments;
+            this.columnVariables = columnVariables == null ? Collections.emptySet() : columnVariables;
+            // binds names, both those the user wrote and those the parser creates
+            final NameResolver nameResolver =
+                    new NameResolver(this.packageImports, this.classImports, this.staticImports, this.variables);
+            final ClassLookup classLookup =
+                    new ClassLookup(this.packageImports, this.classImports, this.staticImports);
+            final OverloadResolver overloadResolver =
+                    new OverloadResolver(this.staticImports, this.variables, this.variableTypeArguments);
+
+            expression = preparsed.getConvertedFormula();
+
             final Expression expr = JavaExpressionParser.parseExpression(expression);
             final boolean isConstantValueExpression = JavaExpressionParser.isConstantValueExpression(expr);
             final Pair<String, Set<ShiftedColumnDefinition>> shiftedColumnDefinitions =

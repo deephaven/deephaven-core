@@ -2121,6 +2121,15 @@ public class TestQueryLanguageParser {
         assertTrue("getAttribute not recorded:\n" + String.join("\n", missing), missing.isEmpty());
     }
 
+    // A quoted literal that is neither a char nor a time literal fails like any other parse error.
+    @Test
+    public void testBadQuotedLiteralIsAParseException() {
+        final QueryLanguageParseException e = assertThrows(QueryLanguageParseException.class,
+                () -> new QueryLanguageParser("X + 'ab'", packageImports, classImports, staticImports, variables,
+                        variableParameterizedTypes));
+        assertTrue(e.getMessage(), e.getMessage().contains("Cannot parse literal as a datetime"));
+    }
+
     // Indexing anything but an array calls its get, recorded as if written: it is the object's own method.
     @Test
     public void testIndexingRecordsGet() throws Exception {
