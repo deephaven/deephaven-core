@@ -107,7 +107,7 @@ The period to subtract from `period1`.
 
 The return type depends on the inputs:
 
-- For two instants or two zoned date-times, the difference in nanoseconds as a `long`, as in [`diffNanos`](./diffNanos.md) with the inputs reversed, or [`NULL_LONG`](../../query-language/types/nulls.md) if either input is `null`. The result is negative if the first value is earlier than the second.
+- For two instants or two zoned date-times, the difference in nanoseconds as a `long`, as in [`diffNanos`](./diffNanos.md) with the inputs reversed, or [`NULL_LONG`](../../query-language/types/nulls.md) if either input is `null`. The result is negative if the first value is earlier than the second. A difference of more than about 292 years does not fit in a `long`, so the result is not reliable if the first value is that much earlier than the second.
 - For all other inputs, the first value minus the second value, with the same type as the first value. The result is `null` if either input is `null` or `nanos` is [`NULL_LONG`](../../query-language/types/nulls.md).
 
 Throws a `DateTimeOverflowException` if the result is too large to represent, or if subtracting a length of time gives a result that is too small to represent. Subtracting a period that contains months or years from an [`Instant`](../../query-language/types/date-time.md#instant) throws the same exception.
