@@ -12,7 +12,7 @@ $\max_i(X) = \max(a*\max_{i-1}(X), \; x_i)$
 
 Where:
 
-- $i$ numbers the usable rows in the table. A usable row has a valid value, which is a value that is not [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md). When the `by` argument of [`update_by`](./updateBy.md#parameters) names grouping columns, $i$ numbers the usable rows in each group separately.
+- $i$ numbers the usable rows in the table. A usable row has a valid value: one that is not [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md). When the `by` argument of [`update_by`](./updateBy.md#parameters) names grouping columns, $i$ numbers the usable rows in each group separately.
 - $a$ is the decay factor.
 - $\tau$ is `decay_ticks`, an [input parameter](#parameters) to the method.
 - $\max_i(X)$ is the EM Max of $X$ at row $i$.

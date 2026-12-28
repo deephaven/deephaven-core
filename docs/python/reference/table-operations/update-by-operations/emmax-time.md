@@ -12,7 +12,7 @@ $\max_i(X) = \max(a_i*\max_{i-1}(X), \; x_i)$
 
 Where:
 
-- $i$ numbers the usable rows in the table. A usable row has a non-null timestamp and a valid value, which is a value that is not [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md). When the `by` argument of [`update_by`](./updateBy.md#parameters) names grouping columns, $i$ numbers the usable rows in each group separately.
+- $i$ numbers the usable rows in the table. A usable row has a non-null timestamp and a valid value: one that is not [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md). When the `by` argument of [`update_by`](./updateBy.md#parameters) names grouping columns, $i$ numbers the usable rows in each group separately.
 - $a_i$ is the decay factor at row $i$.
 - $dt_i$ is the difference between time $t_i$ and $t_{i-1}$ in nanoseconds, where $t_i$ is the timestamp at row $i$.
 - $\tau$ is `decay_time` in nanoseconds, an [input parameter](#parameters) to the method.
@@ -88,7 +88,7 @@ Timestamps affect the EM Max as follows:
   - `byte`, `short`, `int`, `long`, `char`, and `BigInteger`: A higher value becomes the new EM Max.
   - `float`, `double`, and `BigDecimal`: The value has no effect, and the row repeats the previous EM Max value.
 - **First usable row after a [`RESET`](./OperationControl.md#parameters)**: `RESET` clears the EM Max at a [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md) value. The next usable row starts a new EM Max at its own value, even if its timestamp repeats an earlier one.
-- **Earlier timestamp than a preceding row in the same group**: The operation can fail, even when the value in either row is [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md), or when a [`RESET`](./OperationControl.md#parameters) comes between the rows.
+- **Earlier timestamp than a preceding row in the same group**: In a static table, this always causes an exception, even when the value in either row is [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md), or when a [`RESET`](./OperationControl.md#parameters) comes between the rows. In a refreshing table, those cases might not cause an exception if the rows arrive in different updates.
 
 `emmax_time` can fail when `on_nan` is `POISON` and a [NaN](../../query-language/types/NaNs.md) value comes before the first usable row in a group, or before the first usable row after a [`RESET`](./OperationControl.md#parameters). Tick-based operations do not have this restriction.
 

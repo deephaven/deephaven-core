@@ -12,7 +12,7 @@ $\bar{x}_i = a_i*\bar{x}_{i-1} + (1-a_i)*x_i$
 
 Where:
 
-- $i$ numbers the usable rows in the table. A usable row has a non-null timestamp and a valid value, which is a value that is not [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md). When the `by` argument of [`update_by`](./updateBy.md#parameters) names grouping columns, $i$ numbers the usable rows in each group separately.
+- $i$ numbers the usable rows in the table. A usable row has a non-null timestamp and a valid value: one that is not [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md). When the `by` argument of [`update_by`](./updateBy.md#parameters) names grouping columns, $i$ numbers the usable rows in each group separately.
 - $a_i$ is the decay factor at row $i$.
 - $dt_i$ is the difference between time $t_i$ and $t_{i-1}$ in nanoseconds, where $t_i$ is the timestamp at row $i$.
 - $\tau$ is `decay_time` in nanoseconds, an [input parameter](#parameters) to the method.
@@ -82,7 +82,7 @@ To change how [null](../../query-language/types/nulls.md) and [NaN](../../query-
 - `SKIP`, the default, skips the row.
 - `RESET` clears the EMA. The result for that row is null, and the next usable row starts a new EMA.
 - `THROW` makes the operation fail.
-- `POISON`, which applies only to [NaN](../../query-language/types/NaNs.md) values, makes the EMA [NaN](../../query-language/types/NaNs.md) from that row on, unless `on_null` is `RESET` and a later [null](../../query-language/types/nulls.md) value clears it.
+- `POISON` applies only to [NaN](../../query-language/types/NaNs.md) values. It makes the EMA [NaN](../../query-language/types/NaNs.md) from that row on. If `on_null` is `RESET`, a later [null](../../query-language/types/nulls.md) value clears it.
 
 The [`OperationControl` examples](./OperationControl.md#examples) show these settings with [`ema_tick`](./ema-tick.md).
 
@@ -91,7 +91,7 @@ Timestamps affect the EMA as follows:
 - **Null timestamp**: A row with a valid value is skipped, whatever the [`OperationControl`](./OperationControl.md) settings are.
 - **Same timestamp as the previous usable row**: No time has passed, so the row repeats the previous EMA value.
 - **First usable row after a [`RESET`](./OperationControl.md#parameters)**: The row starts a new EMA at its own value, even if its timestamp repeats an earlier one.
-- **Earlier timestamp than a preceding row in the same group**: The operation can fail, even when the value in either row is [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md), or when a [`RESET`](./OperationControl.md#parameters) comes between the rows.
+- **Earlier timestamp than a preceding row in the same group**: In a static table, this always causes an exception, even when the value in either row is [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md), or when a [`RESET`](./OperationControl.md#parameters) comes between the rows. In a refreshing table, those cases might not cause an exception if the rows arrive in different updates.
 
 `ema_time` can fail when `on_nan` is `POISON` and a [NaN](../../query-language/types/NaNs.md) value comes before the first usable row in a group, or before the first usable row after a [`RESET`](./OperationControl.md#parameters). Tick-based operations do not have this restriction.
 

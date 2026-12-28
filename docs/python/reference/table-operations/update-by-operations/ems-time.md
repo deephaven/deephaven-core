@@ -16,7 +16,7 @@ $\mathcal{S}_i = a_i*\mathcal{S}_{i-1} + x_i$
 
 Where:
 
-- $i$ numbers the usable rows in the table. A usable row has a non-null timestamp and a valid value, which is a value that is not [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md). When the `by` argument of [`update_by`](./updateBy.md#parameters) names grouping columns, $i$ numbers the usable rows in each group separately.
+- $i$ numbers the usable rows in the table. A usable row has a non-null timestamp and a valid value: one that is not [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md). When the `by` argument of [`update_by`](./updateBy.md#parameters) names grouping columns, $i$ numbers the usable rows in each group separately.
 - $a_i$ is the decay factor at row $i$.
 - $dt_i$ is the difference between time $t_i$ and $t_{i-1}$ in nanoseconds, where $t_i$ is the timestamp at row $i$.
 - $\tau$ is `decay_time` in nanoseconds, an [input parameter](#parameters) to the method.
@@ -90,7 +90,7 @@ Timestamps affect the EMS as follows:
   - `byte`, `short`, `int`, `long`, `char`, and `BigInteger`: The value is added to the EMS.
   - `float`, `double`, and `BigDecimal`: The value is not added, and the row repeats the previous EMS value.
 - **First usable row after a [`RESET`](./OperationControl.md#parameters)**: `RESET` clears the EMS at a [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md) value. The next usable row starts a new EMS at its own value, even if its timestamp repeats an earlier one.
-- **Earlier timestamp than a preceding row in the same group**: The operation can fail, even when the value in either row is [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md), or when a [`RESET`](./OperationControl.md#parameters) comes between the rows.
+- **Earlier timestamp than a preceding row in the same group**: In a static table, this always causes an exception, even when the value in either row is [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md), or when a [`RESET`](./OperationControl.md#parameters) comes between the rows. In a refreshing table, those cases might not cause an exception if the rows arrive in different updates.
 
 `ems_time` can fail when `on_nan` is `POISON` and a [NaN](../../query-language/types/NaNs.md) value comes before the first usable row in a group, or before the first usable row after a [`RESET`](./OperationControl.md#parameters). Tick-based operations do not have this restriction.
 
@@ -173,7 +173,7 @@ result = source.update_by(
 
 ### Multiple EMS operations, multiple grouping columns
 
-The following example uses the same table and groups as [Multiple EMS columns, multiple grouping columns](#multiple-ems-columns-multiple-grouping-columns), but gives `X` and `Y` each a separate [`UpdateByOperation`](./updateBy.md#parameters) with its own `decay_time`: 1 minute for `X` and 5 seconds for `Y`. Each output column name includes its `decay_time`.
+The following example uses the same columns and groups as [Multiple EMS columns, multiple grouping columns](#multiple-ems-columns-multiple-grouping-columns). It creates a separate [`UpdateByOperation`](./updateBy.md#parameters) for each of `X` and `Y`, with a `decay_time` of 1 minute for `X` and 5 seconds for `Y`. Each output column name includes its `decay_time`.
 
 ```python order=result,source
 from deephaven.updateby import ems_time

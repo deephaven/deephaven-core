@@ -22,7 +22,7 @@ $s_i = \sqrt{s^2_i}$
 
 Where:
 
-- $i$ numbers the usable rows in the table. A usable row has a valid value, which is a value that is not [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md). When the `by` argument of [`update_by`](./updateBy.md#parameters) names grouping columns, $i$ numbers the usable rows in each group separately.
+- $i$ numbers the usable rows in the table. A usable row has a valid value: one that is not [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md). When the `by` argument of [`update_by`](./updateBy.md#parameters) names grouping columns, $i$ numbers the usable rows in each group separately.
 - $a$ is the decay factor.
 - $\tau$ is `decay_ticks`, an [input parameter](#parameters) to the method.
 - $\bar{x}_i$ is the [exponential moving average](./ema-tick.md) of $X$ at row $i$.
@@ -78,7 +78,7 @@ An [`UpdateByOperation`](./updateBy.md#parameters) to be used in an [`update_by`
 
 By default, a row that is not usable is skipped and does not count as a tick. A skipped row repeats the previous EMSTD value. When no usable row precedes it, the result is `NaN`, or null when the output column is `BigDecimal`.
 
-To change how [null](../../query-language/types/nulls.md) and [NaN](../../query-language/types/NaNs.md) values are handled, pass an [`OperationControl`](./OperationControl.md). Its [parameters](./OperationControl.md#parameters) list the available settings, and its [examples](./OperationControl.md#examples) show them with [`ema_tick`](./ema-tick.md). With `RESET`, the result for the [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md) row is `NaN`, or null when the output column is `BigDecimal`.
+To change how [null](../../query-language/types/nulls.md) and [NaN](../../query-language/types/NaNs.md) values are handled, pass an [`OperationControl`](./OperationControl.md). Its [parameters](./OperationControl.md#parameters) list the available settings, and its [examples](./OperationControl.md#examples) show them with [`ema_tick`](./ema-tick.md). With `RESET`, the result is `NaN` for the [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md) row and for the next usable row, which starts a new EMSTD. Both results are null when the output column is `BigDecimal`.
 
 ## Examples
 

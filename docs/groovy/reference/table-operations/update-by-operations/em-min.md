@@ -15,7 +15,7 @@ The decay factor $a_i$ depends on the decay unit:
 
 Where:
 
-- $i$ numbers the usable rows in the table. A usable row has a valid value, which is a value that is not [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md). With time-based decay, a usable row also has a non-null timestamp. When the `byColumns` argument of [`updateBy`](./updateBy.md#parameters) names grouping columns, $i$ numbers the usable rows in each group separately.
+- $i$ numbers the usable rows in the table. A usable row has a valid value: one that is not [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md). With time-based decay, a usable row also has a non-null timestamp. When the `byColumns` argument of [`updateBy`](./updateBy.md#parameters) names grouping columns, $i$ numbers the usable rows in each group separately.
 - $\tau$ is an [input parameter](#parameters) to the method. For tick-based decay, it is the decay rate in rows, set by `tickDecay`. For time-based decay, it is the time constant in nanoseconds, set by `timeDecay` or `durationDecay`.
 - $dt_i$ (time-based decay only) is the time in nanoseconds between row $i - 1$ and row $i$.
 - $\min_i(X)$ is the EM Min of $X$ at row $i$.
@@ -95,7 +95,7 @@ With time-based decay, timestamps affect the EM Min as follows:
   - `byte`, `short`, `int`, `long`, `char`, and `BigInteger`: A lower value becomes the new EM Min.
   - `float`, `double`, and `BigDecimal`: The value has no effect, and the row repeats the previous EM Min value.
 - **First usable row after a [`RESET`](./OperationControl.md#construction)**: `RESET` clears the EM Min at a [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md) value. The next usable row starts a new EM Min at its own value, even if its timestamp repeats an earlier one.
-- **Earlier timestamp than a preceding row in the same group**: The operation can fail, even when the value in either row is [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md), or when a [`RESET`](./OperationControl.md#construction) comes between the rows.
+- **Earlier timestamp than a preceding row in the same group**: In a static table, this always causes an exception, even when the value in either row is [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md), or when a [`RESET`](./OperationControl.md#construction) comes between the rows. In a refreshing table, those cases might not cause an exception if the rows arrive in different updates.
 
 Time-based decay can fail when `onNanValue` is `POISON` and a [NaN](../../query-language/types/NaNs.md) value comes before the first usable row in a group, or before the first usable row after a [`RESET`](./OperationControl.md#construction). Tick-based decay does not have this restriction.
 

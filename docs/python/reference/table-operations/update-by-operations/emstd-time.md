@@ -22,7 +22,7 @@ $s_i = \sqrt{s^2_i}$
 
 Where:
 
-- $i$ numbers the usable rows in the table. A usable row has a non-null timestamp and a valid value, which is a value that is not [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md). When the `by` argument of [`update_by`](./updateBy.md#parameters) names grouping columns, $i$ numbers the usable rows in each group separately.
+- $i$ numbers the usable rows in the table. A usable row has a non-null timestamp and a valid value: one that is not [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md). When the `by` argument of [`update_by`](./updateBy.md#parameters) names grouping columns, $i$ numbers the usable rows in each group separately.
 - $a_i$ is the decay factor at row $i$.
 - $dt_i$ is the difference between time $t_i$ and $t_{i-1}$ in nanoseconds, where $t_i$ is the timestamp at row $i$.
 - $\tau$ is `decay_time` in nanoseconds, an [input parameter](#parameters) to the method.
@@ -92,14 +92,14 @@ An [`UpdateByOperation`](./updateBy.md#parameters) to be used in an [`update_by`
 
 By default, a row that is not usable is skipped. A skipped row repeats the previous EMSTD value. When no usable row precedes it, the result is `NaN`, or null when the output column is `BigDecimal`.
 
-To change how [null](../../query-language/types/nulls.md) and [NaN](../../query-language/types/NaNs.md) values are handled, pass an [`OperationControl`](./OperationControl.md). Its [parameters](./OperationControl.md#parameters) list the available settings, and its [examples](./OperationControl.md#examples) show them with [`ema_tick`](./ema-tick.md). With `RESET`, the result for the [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md) row is `NaN`, or null when the output column is `BigDecimal`.
+To change how [null](../../query-language/types/nulls.md) and [NaN](../../query-language/types/NaNs.md) values are handled, pass an [`OperationControl`](./OperationControl.md). Its [parameters](./OperationControl.md#parameters) list the available settings, and its [examples](./OperationControl.md#examples) show them with [`ema_tick`](./ema-tick.md). With `RESET`, the result is `NaN` for the [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md) row and for the next usable row, which starts a new EMSTD. Both results are null when the output column is `BigDecimal`.
 
 Timestamps affect the EMSTD as follows:
 
 - **Null timestamp**: A row with a valid value is skipped, whatever the [`OperationControl`](./OperationControl.md) settings are.
-- **Same timestamp as the previous usable row**: No time has passed, so the row repeats the previous EMSTD value and has no effect on later rows. The exception is a row that directly follows the usable row that started the EMSTD. Its result is 0 when the output column is `double`, or null when it is `BigDecimal`.
+- **Same timestamp as the previous usable row**: No time has passed, so the row repeats the previous EMSTD value and has no effect on later rows. The exception is the second usable row of an EMSTD when the output column is `double`. Its result is 0 instead of a repeated `NaN`.
 - **First usable row after a [`RESET`](./OperationControl.md#parameters)**: `RESET` clears the EMSTD at a [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md) value. The next usable row starts a new EMSTD, even if its timestamp repeats an earlier one. The result for that row is `NaN`, or null when the output column is `BigDecimal`.
-- **Earlier timestamp than a preceding row in the same group**: The operation can fail, even when the value in either row is [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md), or when a [`RESET`](./OperationControl.md#parameters) comes between the rows.
+- **Earlier timestamp than a preceding row in the same group**: In a static table, this always causes an exception, even when the value in either row is [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md), or when a [`RESET`](./OperationControl.md#parameters) comes between the rows. In a refreshing table, those cases might not cause an exception if the rows arrive in different updates.
 
 `emstd_time` can fail when `on_nan` is `POISON` and a [NaN](../../query-language/types/NaNs.md) value comes before the first usable row in a group, or before the first usable row after a [`RESET`](./OperationControl.md#parameters). Tick-based operations do not have this restriction.
 

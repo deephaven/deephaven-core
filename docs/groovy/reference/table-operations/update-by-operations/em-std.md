@@ -25,7 +25,7 @@ The decay factor $a_i$ depends on the decay unit:
 
 Where:
 
-- $i$ numbers the usable rows in the table. A usable row has a valid value, which is a value that is not [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md). With time-based decay, a usable row also has a non-null timestamp. When the `byColumns` argument of [`updateBy`](./updateBy.md#parameters) names grouping columns, $i$ numbers the usable rows in each group separately.
+- $i$ numbers the usable rows in the table. A usable row has a valid value: one that is not [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md). With time-based decay, a usable row also has a non-null timestamp. When the `byColumns` argument of [`updateBy`](./updateBy.md#parameters) names grouping columns, $i$ numbers the usable rows in each group separately.
 - $\tau$ is an [input parameter](#parameters) to the method. For tick-based decay, it is the decay rate in rows, set by `tickDecay`. For time-based decay, it is the time constant in nanoseconds, set by `timeDecay` or `durationDecay`.
 - $dt_i$ (time-based decay only) is the time in nanoseconds between row $i - 1$ and row $i$.
 - $\bar{x}_i$ is the [exponential moving average](./ema.md) of $X$ at row $i$.
@@ -99,14 +99,14 @@ An [`UpdateByOperation`](./updateBy.md#parameters) to be used in an [`updateBy`]
 
 By default, a row that is not usable is skipped. A skipped row repeats the previous EMSTD value. When no usable row precedes it, the result is `NaN`, or null when the output column is `BigDecimal`. With tick-based decay, skipped rows do not count as ticks.
 
-To change how [null](../../query-language/types/nulls.md) and [NaN](../../query-language/types/NaNs.md) values are handled, pass an [`OperationControl`](./OperationControl.md). Its [Construction section](./OperationControl.md#construction) lists the available settings, and its [examples](./OperationControl.md#examples) show them with tick-based [`Ema`](./ema.md). With `RESET`, the result for the [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md) row is `NaN`, or null when the output column is `BigDecimal`.
+To change how [null](../../query-language/types/nulls.md) and [NaN](../../query-language/types/NaNs.md) values are handled, pass an [`OperationControl`](./OperationControl.md). Its [Construction section](./OperationControl.md#construction) lists the available settings, and its [examples](./OperationControl.md#examples) show them with tick-based [`Ema`](./ema.md). With `RESET`, the result is `NaN` for the [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md) row and for the next usable row, which starts a new EMSTD. Both results are null when the output column is `BigDecimal`.
 
 With time-based decay, timestamps affect the EMSTD as follows:
 
 - **Null timestamp**: A row with a valid value is skipped, whatever the [`OperationControl`](./OperationControl.md) settings are.
-- **Same timestamp as the previous usable row**: No time has passed, so the row repeats the previous EMSTD value and has no effect on later rows. The exception is a row that directly follows the usable row that started the EMSTD. Its result is 0 when the output column is `double`, or null when it is `BigDecimal`.
+- **Same timestamp as the previous usable row**: No time has passed, so the row repeats the previous EMSTD value and has no effect on later rows. The exception is the second usable row of an EMSTD when the output column is `double`. Its result is 0 instead of a repeated `NaN`.
 - **First usable row after a [`RESET`](./OperationControl.md#construction)**: `RESET` clears the EMSTD at a [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md) value. The next usable row starts a new EMSTD, even if its timestamp repeats an earlier one. The result for that row is `NaN`, or null when the output column is `BigDecimal`.
-- **Earlier timestamp than a preceding row in the same group**: The operation can fail, even when the value in either row is [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md), or when a [`RESET`](./OperationControl.md#construction) comes between the rows.
+- **Earlier timestamp than a preceding row in the same group**: In a static table, this always causes an exception, even when the value in either row is [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md), or when a [`RESET`](./OperationControl.md#construction) comes between the rows. In a refreshing table, those cases might not cause an exception if the rows arrive in different updates.
 
 Time-based decay can fail when `onNanValue` is `POISON` and a [NaN](../../query-language/types/NaNs.md) value comes before the first usable row in a group, or before the first usable row after a [`RESET`](./OperationControl.md#construction). Tick-based decay does not have this restriction.
 

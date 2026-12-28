@@ -16,7 +16,7 @@ $\mathcal{S}_i = a*\mathcal{S}_{i-1} + x_i$
 
 Where:
 
-- $i$ numbers the usable rows in the table. A usable row has a valid value, which is a value that is not [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md). When the `by` argument of [`update_by`](./updateBy.md#parameters) names grouping columns, $i$ numbers the usable rows in each group separately.
+- $i$ numbers the usable rows in the table. A usable row has a valid value: one that is not [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md). When the `by` argument of [`update_by`](./updateBy.md#parameters) names grouping columns, $i$ numbers the usable rows in each group separately.
 - $a$ is the decay factor.
 - $\tau$ is `decay_ticks`, an [input parameter](#parameters) to the method.
 - $\mathcal{S}_i$ is the EMS of $X$ at row $i$.
@@ -125,7 +125,7 @@ result = source.update_by(
 
 ### Multiple EMS operations, multiple grouping columns
 
-The following example uses the same table and groups as [Multiple EMS columns, multiple grouping columns](#multiple-ems-columns-multiple-grouping-columns), but gives `X` and `Y` each a separate [`UpdateByOperation`](./updateBy.md#parameters) with its own decay rate: 2 rows for `X` and 4 rows for `Y`. Each output column name includes its decay rate.
+The following example uses the same columns and groups as [Multiple EMS columns, multiple grouping columns](#multiple-ems-columns-multiple-grouping-columns), but gives `X` and `Y` each a separate [`UpdateByOperation`](./updateBy.md#parameters) with its own decay rate: 2 rows for `X` and 4 rows for `Y`. Each output column name includes its decay rate.
 
 ```python order=result,source
 from deephaven.updateby import ems_tick
