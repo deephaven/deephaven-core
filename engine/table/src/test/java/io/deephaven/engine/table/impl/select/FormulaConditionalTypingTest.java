@@ -86,8 +86,13 @@ public class FormulaConditionalTypingTest extends FormulaBackendTestBase {
                 failures.add(e.getMessage());
             }
         }
+        // the controls keep narrowing; what the messages recommend gives the narrower type with a null
         for (final Object[] c : new Object[][] {{"X > 1 ? -127 : B", byte.class, (byte) 1, (byte) -127},
-                {"X > 1 ? 65534 : C", char.class, 'b', (char) 65534}}) {
+                {"X > 1 ? 65534 : C", char.class, 'b', (char) 65534},
+                {"X > 1 ? NULL_BYTE : B", byte.class, (byte) 1, null}, {"X > 1 ? null : B", byte.class, (byte) 1, null},
+                {"X > 1 ? NULL_SHORT : S", short.class, (short) 1, null},
+                {"X > 1 ? null : S", short.class, (short) 1, null},
+                {"X > 1 ? NULL_CHAR : C", char.class, 'b', null}, {"X > 1 ? null : C", char.class, 'b', null}}) {
             try {
                 assertEquals("type of " + c[0], c[1], formulaType(t, (String) c[0]));
                 assertFormulaAndFilter(t, (String) c[0], c[2], c[3]);

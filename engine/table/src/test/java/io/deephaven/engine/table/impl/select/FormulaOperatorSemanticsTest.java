@@ -161,6 +161,8 @@ public class FormulaOperatorSemanticsTest extends FormulaBackendTestBase {
                 failures.add(e.getMessage());
             }
         }
+        // what the message recommends
+        checkReadsNull(source, failures, new Object[][] {{"NULL_LONG", long.class}, {"(long) null", long.class}});
         assertEquals(List.of(), failures);
     }
 
@@ -196,6 +198,9 @@ public class FormulaOperatorSemanticsTest extends FormulaBackendTestBase {
                 failures.add(c[0] + ": " + e);
             }
         }
+        // what the messages recommend
+        checkReadsNull(source, failures, new Object[][] {{"NULL_FLOAT", float.class}, {"(float) null", float.class},
+                {"NULL_DOUBLE", double.class}, {"(double) null", double.class}});
         assertEquals(List.of(), failures);
     }
 
@@ -218,7 +223,64 @@ public class FormulaOperatorSemanticsTest extends FormulaBackendTestBase {
                 failures.add(c[0] + ": " + e);
             }
         }
+        // what the message recommends; on a null row, comparing to NULL_CHAR agrees with isNull
+        checkReadsNull(source, failures, new Object[][] {{"NULL_CHAR", char.class}, {"(char) null", char.class}});
+        final Table withNull = TableTools.emptyTable(2).update("C = i == 0 ? 'c' : NULL_CHAR");
+        for (final String expr : List.of("C == NULL_CHAR", "isNull(C)")) {
+            try {
+                assertFormulaAndFilter(withNull, expr, false, true);
+            } catch (final AssertionError | RuntimeException e) {
+                failures.add(expr + ": " + e);
+            }
+        }
         assertEquals(List.of(), failures);
+    }
+
+    // A primitive cast of a constant (a literal under minus, casts and parentheses) is how a byte or short constant is
+    // written; one that lands on the cast type's null value is rejected as a null literal is. A cast of a column is
+    // computed per row and wraps onto null as before.
+    @Test
+    public void constantCastOntoNullRejected() {
+        final Table source = TableTools.emptyTable(1).update("X = 128");
+        final List<String> failures = new ArrayList<>();
+        for (final String[] c : new String[][] {{"(byte) -128", "NULL_BYTE"}, {"(byte) 384", "NULL_BYTE"},
+                {"(byte) (-128)", "NULL_BYTE"}, {"(byte) (short) -128", "NULL_BYTE"},
+                {"(short) -32768", "NULL_SHORT"}, {"(char) 65535", "NULL_CHAR"}, {"(char) -1", "NULL_CHAR"},
+                {"(int) 2147483648L", "NULL_INT"}, {"(int) -2147483648", "NULL_INT"},
+                {"(int) -2.147483648E9", "NULL_INT"}, {"(long) -9.223372036854775808E18", "NULL_LONG"},
+                {"(float) -3.4028235e38", "NULL_FLOAT"}}) {
+            try {
+                assertFormulaAndFilterThrow(source, c[0], Exception.class, "use " + c[1] + " or null");
+            } catch (final AssertionError e) {
+                failures.add(e.getMessage());
+            }
+        }
+        for (final Object[] c : new Object[][] {{"(byte) -127", (byte) -127}, {"(char) 65534", (char) 65534},
+                {"(float) 1.5", 1.5f}, {"(byte) X", null}}) {
+            try {
+                assertFormulaAndFilter(source, (String) c[0], c[1]);
+            } catch (final AssertionError | RuntimeException e) {
+                failures.add(c[0] + ": " + e);
+            }
+        }
+        // what the messages recommend
+        checkReadsNull(source, failures, new Object[][] {{"(byte) null", byte.class}, {"(short) null", short.class},
+                {"(int) null", int.class}, {"(byte) NULL_BYTE", byte.class}, {"NULL_BYTE", byte.class},
+                {"NULL_SHORT", short.class}, {"NULL_INT", int.class}});
+        assertEquals(List.of(), failures);
+    }
+
+    // Records in failures each {expression, type} that does not give a column of that type reading null, as a formula
+    // and in a filter.
+    private static void checkReadsNull(final Table source, final List<String> failures, final Object[][] cases) {
+        for (final Object[] c : cases) {
+            try {
+                assertEquals("type of " + c[0], c[1], formulaType(source, (String) c[0]));
+                assertFormulaAndFilter(source, (String) c[0], (Object) null);
+            } catch (final AssertionError | RuntimeException e) {
+                failures.add(c[0] + ": " + e);
+            }
+        }
     }
 
     // Java has no unary minus on a boolean; a primitive one is rejected as a boxed one is.

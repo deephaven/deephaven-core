@@ -39,6 +39,7 @@ import java.lang.reflect.Method;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -244,7 +245,10 @@ public final class TypeAttributor {
             return;
         }
         final Class<?> ret = targetType.getData(TYPE);
-        final RuntimeException failure = castFailure(n, ret, operand.getData(TYPE));
+        RuntimeException failure = castFailure(n, ret, operand.getData(TYPE));
+        if (failure == null && ret.isPrimitive()) {
+            failure = constantCastOntoNull(n, ret);
+        }
         if (failure != null) {
             n.setData(FAILURE, failure);
         } else {
@@ -1035,6 +1039,111 @@ public final class TypeAttributor {
                 : new IllegalArgumentException("Double literal -" + value
                         + ": -Double.MAX_VALUE is NULL_DOUBLE, which reads as null; use NULL_DOUBLE or null");
     }
+
+    // The failure for a primitive cast of a constant that gives ret's null value ((byte) -128), which would read as
+    // null; null when the operand is not a constant or the value is not null. A cast of anything else is computed per
+    // row.
+    private static RuntimeException constantCastOntoNull(final CastExpr n, final Class<?> ret) {
+        final Object value = castConstant(ret, constantValue(n.getExpression()));
+        if (value == null || !value.equals(NULL_VALUES.get(ret))) {
+            return null;
+        }
+        final String name = "NULL_" + ret.getSimpleName().toUpperCase();
+        final Object shown = value instanceof Character ? (int) (Character) value : value;
+        return new IllegalArgumentException("Cast " + n + ": " + shown + " is " + name
+                + ", which reads as null; use " + name + " or null");
+    }
+
+    /**
+     * The value of a constant as Java computes it: a number or char literal under any unary minus, primitive casts and
+     * parentheses, boxed as its type (an int literal too large for an int is a long, as the parser types it); null for
+     * anything else.
+     */
+    private static Object constantValue(final Expression e) {
+        if (e.isEnclosedExpr()) {
+            return constantValue(e.asEnclosedExpr().getInner());
+        }
+        if (e.isUnaryExpr() && e.asUnaryExpr().getOperator() == UnaryExpr.Operator.MINUS) {
+            final Object inner = constantValue(e.asUnaryExpr().getExpression());
+            if (inner instanceof Long) {
+                return -(Long) inner;
+            } else if (inner instanceof Float) {
+                return -(Float) inner;
+            } else if (inner instanceof Double) {
+                return -(Double) inner;
+            } else if (inner instanceof Character) {
+                return -(int) (Character) inner;
+            } else if (inner instanceof Number) {
+                // byte, short and int promote to int
+                return -((Number) inner).intValue();
+            }
+            return null;
+        }
+        if (e.isCastExpr() && e.asCastExpr().getType().containsData(TYPE)) {
+            final Class<?> target = e.asCastExpr().getType().getData(TYPE);
+            return target.isPrimitive() ? castConstant(target, constantValue(e.asCastExpr().getExpression())) : null;
+        }
+        try {
+            if (e.isIntegerLiteralExpr()) {
+                final long value = QueryLanguageParser.parseIntegerLiteral(e.asIntegerLiteralExpr().getValue());
+                return value < Integer.MIN_VALUE || value > Integer.MAX_VALUE ? (Object) value : (Object) (int) value;
+            }
+            if (e.isLongLiteralExpr()) {
+                final String value = e.asLongLiteralExpr().getValue();
+                final String literal = value.substring(0, value.length() - 1);
+                final int radix = QueryLanguageParser.integerLiteralRadix(literal);
+                final String digits = (radix == 10 ? literal : literal.substring(2)).replace("_", "");
+                return new BigInteger(digits, radix).longValue();
+            }
+            if (e.isDoubleLiteralExpr()) {
+                final String value = e.asDoubleLiteralExpr().getValue();
+                final String digits = value.replace("_", "");
+                return Character.toLowerCase(value.charAt(value.length() - 1)) == 'f'
+                        ? (Object) Float.parseFloat(digits)
+                        : (Object) Double.parseDouble(digits);
+            }
+        } catch (RuntimeException ex) {
+            // a malformed literal fails where it is typed
+            return null;
+        }
+        if (e.isCharLiteralExpr()) {
+            return e.asCharLiteralExpr().asChar();
+        }
+        return null;
+    }
+
+    // value converted to the primitive type as a Java cast converts it, boxed; null when value is null or the type is
+    // boolean.
+    private static Object castConstant(final Class<?> type, final Object value) {
+        if (value == null || type == null || type == boolean.class) {
+            return null;
+        }
+        final boolean floating = value instanceof Float || value instanceof Double;
+        final long l = value instanceof Character ? (Character) value
+                : floating ? 0 : ((Number) value).longValue();
+        final double d = value instanceof Character ? (Character) value : ((Number) value).doubleValue();
+        if (type == byte.class) {
+            return floating ? (byte) (int) d : (byte) l;
+        } else if (type == short.class) {
+            return floating ? (short) (int) d : (short) l;
+        } else if (type == char.class) {
+            return floating ? (char) (int) d : (char) l;
+        } else if (type == int.class) {
+            return floating ? (int) d : (int) l;
+        } else if (type == long.class) {
+            return floating ? (long) d : l;
+        } else if (type == float.class) {
+            return floating ? (float) d : (float) l;
+        } else if (type == double.class) {
+            return floating ? d : (double) l;
+        }
+        return null;
+    }
+
+    private static final Map<Class<?>, Object> NULL_VALUES = Map.of(byte.class, QueryConstants.NULL_BYTE,
+            short.class, QueryConstants.NULL_SHORT, char.class, QueryConstants.NULL_CHAR, int.class,
+            QueryConstants.NULL_INT, long.class, QueryConstants.NULL_LONG, float.class, QueryConstants.NULL_FLOAT,
+            double.class, QueryConstants.NULL_DOUBLE);
 
     // An int literal too large for an int is a long.
     private static void typeIntegerLiteral(final IntegerLiteralExpr n) {
