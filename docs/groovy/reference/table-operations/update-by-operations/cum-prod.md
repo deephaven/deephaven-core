@@ -2,7 +2,11 @@
 title: CumProd
 ---
 
-`CumProd` calculates a cumulative product in an [`updateBy`](./updateBy.md) table operation. Each output row holds the product of the input column's values from the first row of its group up to and including the current row. A group is the set of rows that share the same values in the grouping columns passed to [`updateBy`](./updateBy.md#parameters), or the whole table when none are given. `CumProd` skips [null](../../query-language/types/nulls.md) input values. A row with a null input holds the previous product, or null if no earlier row in its group has a non-null value. In `float` and `double` columns, a [NaN](../../query-language/types/NaNs.md) input makes the product NaN for that row and every later row in its group.
+`CumProd` calculates a cumulative product in an [`updateBy`](./updateBy.md) table operation. Each output row holds the product of the input column's values from the first row of its group up to and including the current row.
+
+A group is the set of rows that share the same values in the grouping columns passed to [`updateBy`](./updateBy.md#parameters), or the whole table when none are given.
+
+`CumProd` skips [null](../../query-language/types/nulls.md) input values. A row with a null input holds the previous product, or null if no earlier row in its group has a non-null value. In `float` and `double` columns, a [NaN](../../query-language/types/NaNs.md) input makes the product NaN for that row and every later row in its group.
 
 ## Syntax
 
@@ -23,10 +27,14 @@ Applicable columns are `byte`, `short`, `int`, `long`, `float`, `double`, `BigIn
 - `float` and `double` columns produce `double` products.
 - `BigInteger` and `BigDecimal` columns keep the input type.
 
-`BigInteger` products are exact. After each multiplication, `CumProd` rounds a `BigDecimal` running product to the math context of the [`UpdateByControl`](./updateBy.md#parameters) passed to [`updateBy`](./updateBy.md), which is `DECIMAL64` (16 significant digits) by default. The first non-null value in a group is not rounded. `CumProd` does not take an [`OperationControl`](./OperationControl.md), so the [`bigValueContext`](/core/javadoc/io/deephaven/api/updateby/OperationControl.Builder.html#bigValueContext(java.math.MathContext)) setting does not apply. The [`CumSum` reference](./cum-sum.md#bigdecimal-precision) describes how to change the precision.
-
 </Param>
 </ParamTable>
+
+## `BigDecimal` precision
+
+`BigInteger` products are exact. By default, after each multiplication, `CumProd` rounds a `BigDecimal` running product to 16 significant digits (`MathContext.DECIMAL64`). The first non-null value in a group is not rounded.
+
+`CumProd` does not take an [`OperationControl`](./OperationControl.md), so the [`bigValueContext`](/core/javadoc/io/deephaven/api/updateby/OperationControl.Builder.html#bigValueContext(java.math.MathContext)) setting does not apply. `CumProd` uses the math context of the [`UpdateByControl`](./updateBy.md#parameters) passed to [`updateBy`](./updateBy.md). The [`CumSum` reference](./cum-sum.md#bigdecimal-precision) describes how to change the precision.
 
 ## Returns
 

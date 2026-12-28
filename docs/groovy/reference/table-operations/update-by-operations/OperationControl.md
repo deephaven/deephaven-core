@@ -37,7 +37,7 @@ Create an `OperationControl` by calling [`OperationControl.builder`](/core/javad
 - `DECIMAL32`: IEEE 754R Decimal32 precision, with 7 digits and `HALF_EVEN` rounding.
 - `DECIMAL64`: IEEE 754R Decimal64 precision, with 16 digits and `HALF_EVEN` rounding.
 - `DECIMAL128`: IEEE 754R Decimal128 precision, with 34 digits and `HALF_EVEN` rounding.
-- `UNLIMITED`: Unlimited precision, with `HALF_UP` rounding.
+- `UNLIMITED`: Unlimited precision, with `HALF_UP` rounding. [`EmStd`](./em-std.md) throws an exception with this setting when a square root has no exact decimal value.
 
 ## Bad data behaviors
 
@@ -48,7 +48,7 @@ Bad data means a [null value](../../query-language/types/nulls.md) for [`onNullV
 - `SKIP`: Ignore the bad value and leave the state unchanged. The output for that row repeats the bucket's previous result.
 - `THROW`: Throw an exception and abort processing when the operation encounters bad data.
 
-`OperationControl` applies only to the values in the input columns. For time-based operations, a row with a valid value and a null timestamp is always skipped, and timestamps that decrease within a bucket always cause an exception.
+`OperationControl` applies only to the values in the input columns. For time-based operations, a row with a valid value and a null timestamp is always skipped. In a static table, timestamps that decrease within a bucket always cause an exception. In a refreshing table, a [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md) value, or a `RESET`, can prevent the exception if the rows arrive in different updates.
 
 ## Returns
 

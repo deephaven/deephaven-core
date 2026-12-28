@@ -25,7 +25,7 @@ The column(s) to be operated on.
 
 - `NewCol = Col` writes the cumulative sum of `Col` to a new column, `NewCol`.
 - A column name given alone, such as `X`, replaces that column with its cumulative sum.
-- An empty list replaces every applicable column, other than the grouping columns named in `by`, with its cumulative sum.
+- `None` or an empty list replaces every applicable column, other than the grouping columns named in `by`, with its cumulative sum.
 
 Applicable columns are `byte`, `short`, `int`, `long`, `float`, `double`, `char`, and `boolean` columns, plus `BigInteger` and `BigDecimal` columns. The output column type depends on the input column type:
 

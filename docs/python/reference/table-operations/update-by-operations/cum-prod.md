@@ -2,7 +2,11 @@
 title: cum_prod
 ---
 
-`cum_prod` calculates a cumulative product in an [`update_by`](./updateBy.md) table operation. Each output row holds the product of the input column's values from the first row of its group up to and including the current row. A group is the set of rows that share the same values in the [`by`](./updateBy.md#parameters) columns of [`update_by`](./updateBy.md), or the whole table when `by` is omitted or empty. `cum_prod` skips [null](../../query-language/types/nulls.md) input values. A row with a null input holds the previous product, or null if no earlier row in its group has a non-null value. In `float` and `double` columns, a [NaN](../../query-language/types/NaNs.md) input makes the product NaN for that row and every later row in its group.
+`cum_prod` calculates a cumulative product in an [`update_by`](./updateBy.md) table operation. Each output row holds the product of the input column's values from the first row of its group up to and including the current row.
+
+A group is the set of rows that share the same values in the [`by`](./updateBy.md#parameters) columns of [`update_by`](./updateBy.md), or the whole table when `by` is omitted or empty.
+
+`cum_prod` skips [null](../../query-language/types/nulls.md) input values. A row with a null input holds the previous product, or null if no earlier row in its group has a non-null value. In `float` and `double` columns, a [NaN](../../query-language/types/NaNs.md) input makes the product NaN for that row and every later row in its group.
 
 ## Syntax
 
@@ -15,7 +19,7 @@ cum_prod(cols: str | Sequence[str]) -> UpdateByOperation
 <ParamTable>
 <Param name="cols" type="str | Sequence[str]">
 
-The column(s) to be operated on. These can include expressions to rename the output columns (e.g., `NewCol = Col`). A column given without a new name, such as `X`, is replaced by its cumulative product. If `cols` is an empty list, `cum_prod` calculates the cumulative product of every numeric column in the table except the grouping columns named in `by`.
+The column(s) to be operated on. These can include expressions to rename the output columns (e.g., `NewCol = Col`). A column given without a new name, such as `X`, is replaced by its cumulative product. If `cols` is `None` or an empty list, `cum_prod` calculates the cumulative product of every numeric column in the table except the grouping columns named in `by`, and each result replaces its input column.
 
 Applicable columns are `byte`, `short`, `int`, `long`, `float`, `double`, `BigInteger`, and `BigDecimal` columns. The output column type depends on the input column type:
 
@@ -23,10 +27,14 @@ Applicable columns are `byte`, `short`, `int`, `long`, `float`, `double`, `BigIn
 - `float` and `double` columns produce `double` products.
 - `BigInteger` and `BigDecimal` columns keep the input type.
 
-`BigInteger` products are exact. By default, after each multiplication, `cum_prod` rounds a `BigDecimal` running product to 16 significant digits (`MathContext.DECIMAL64`). The first non-null value in a group is not rounded. `cum_prod` does not take an [`OperationControl`](./OperationControl.md), so the [`big_value_context`](./OperationControl.md#parameters) setting does not apply. To change the precision, set the `UpdateByControl.mathContext` JVM system property, as the [`cum_sum` reference](./cum-sum.md#bigdecimal-precision) describes.
-
 </Param>
 </ParamTable>
+
+## `BigDecimal` precision
+
+`BigInteger` products are exact. By default, after each multiplication, `cum_prod` rounds a `BigDecimal` running product to 16 significant digits (`MathContext.DECIMAL64`). The first non-null value in a group is not rounded.
+
+`cum_prod` does not take an [`OperationControl`](./OperationControl.md), so the [`big_value_context`](./OperationControl.md#parameters) setting does not apply. To change the precision, set the `UpdateByControl.mathContext` JVM system property, as the [`cum_sum` reference](./cum-sum.md#bigdecimal-precision) describes.
 
 ## Returns
 

@@ -15,11 +15,11 @@ Where:
 - $a$ is the decay factor.
 - $\tau$ is `decay_ticks`, an [input parameter](#parameters) to the method.
 - $\bar{x}_i$ is the exponential moving average of $X$ at row $i$.
-- $\bar{x}_0$, the first EMA value, is the first value in the column, or in the group when grouping columns are given, that is not [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md) ($x_0$). This and the skip rule below describe the default [`OperationControl`](./OperationControl.md) settings.
+- $\bar{x}_0$ is the first EMA value. It equals $x_0$, the first value in the group that is not [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md). With no grouping columns, the whole table is one group. This rule describes the default [`OperationControl`](./OperationControl.md) settings.
 - $x_i$ is the current value.
 - $i$ denotes the row. $i - 1$ is the previous row in the same group that has a valid value.
 
-By default, rows with [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md) values are skipped and do not count as a tick. A skipped row repeats the previous EMA value, or is null when no earlier row in the group has a valid value. To change this, pass an [`OperationControl`](./OperationControl.md). The [`OperationControl` examples](./OperationControl.md#examples) use `ema_tick`.
+By default, rows with [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md) values are skipped, as [Null and NaN handling](#null-and-nan-handling) describes.
 
 ## Syntax
 
@@ -44,7 +44,7 @@ The decay rate in ticks (rows). Larger values give earlier rows more weight, so 
 The columns to calculate the EMA for, as `"Output = Input"` expressions such as `"EmaX = X"`. A bare column name, such as `"X"`, replaces that column with its EMA. `cols` also accepts a single column as a string. If empty, `ema_tick` calculates the EMA for every numeric and `char` column in the table except the grouping columns. Output columns are `double`, or `BigDecimal` when the input is `BigDecimal` or `BigInteger`.
 
 </Param>
-<Param name="op_control" optional type="OperationControl">
+<Param name="op_control" optional type="OperationControl | None">
 
 Defines how special cases should behave. The default value is `None`, which uses default [`OperationControl`](./OperationControl.md) settings.
 
@@ -55,11 +55,17 @@ Defines how special cases should behave. The default value is `None`, which uses
 
 An [`UpdateByOperation`](./updateBy.md#parameters) to be used in an [`update_by`](./updateBy.md) table operation.
 
+## Null and NaN handling
+
+By default, a row with a [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md) value is skipped and does not count as a tick. A skipped row repeats the previous EMA value, or is null when no earlier row in the group has a valid value.
+
+To change how [null](../../query-language/types/nulls.md) and [NaN](../../query-language/types/NaNs.md) values are handled, pass an [`OperationControl`](./OperationControl.md). [Bad data behaviors](./OperationControl.md#bad-data-behaviors) describes the available settings, and the [`OperationControl` examples](./OperationControl.md#examples) show them with `ema_tick`.
+
 ## Examples
 
 ### One EMA column, no groups
 
-The following example calculates the tick-based EMA of the `X` column and writes the result to the `EmaX` column. The example sets `decay_ticks` to 2. The example specifies no grouping columns, so `ema_tick` calculates the EMA over all rows.
+The following example calculates the tick-based EMA of the `X` column and writes the result to the `EmaX` column. It sets `decay_ticks` to 2 and specifies no grouping columns, so `ema_tick` calculates the EMA over all rows.
 
 ```python order=result,source
 from deephaven.updateby import ema_tick
@@ -142,5 +148,4 @@ result = source.update_by(ops=[ema_x, ema_y], by=["Letter", "Truth"])
 - [`OperationControl`](./OperationControl.md)
 - [NaN values](../../query-language/types/NaNs.md)
 - [Null values](../../query-language/types/nulls.md)
-- [Javadoc](/core/javadoc/io/deephaven/api/updateby/UpdateByOperation.html#Ema(double,java.lang.String...))
 - [Pydoc](/core/pydoc/code/deephaven.updateby.html#deephaven.updateby.ema_tick)

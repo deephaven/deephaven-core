@@ -18,11 +18,11 @@ Where:
 - $\tau$ is the decay rate, set by the `tickDecay`, `timeDecay`, or `durationDecay` [input parameter](#parameters).
 - $dt$ (time-based decay only) is the time in nanoseconds since the previous row in the same group that has a valid value and a non-null timestamp.
 - $\bar{x}_i$ is the EMA of $X$ at row $i$.
-- $\bar{x}_0$, the first EMA value, is the first value in the column, or in the group when grouping columns are given, that is not [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md) ($x_0$). With time-based decay, that row must also have a non-null timestamp. This and the skip rule below describe the default [`OperationControl`](./OperationControl.md) settings.
+- $\bar{x}_0$ is the first EMA value. It equals $x_0$, the first value in the group that is not [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md). With time-based decay, that row must also have a non-null timestamp. With no grouping columns, the whole table is one group. This rule describes the default [`OperationControl`](./OperationControl.md) settings.
 - $x_i$ is the current value.
 - $i$ denotes the row. $i - 1$ is the previous row in the same group that has a valid value (and, with time-based decay, a non-null timestamp).
 
-By default, rows with [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md) values are skipped and do not count as a tick. A skipped row repeats the previous EMA value, or is null when no earlier row in the group has a valid value. To change this, pass an [`OperationControl`](./OperationControl.md). With time-based decay, a row with a valid value and a null timestamp is always skipped in the same way, regardless of [`OperationControl`](./OperationControl.md). The [`OperationControl` examples](./OperationControl.md#examples) use `Ema`.
+By default, rows with [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md) values are skipped, as [Null, NaN, and timestamp handling](#null-nan-and-timestamp-handling) describes.
 
 ## Syntax
 
@@ -45,7 +45,7 @@ Defines how special cases should behave. If omitted, `Ema` uses default [`Operat
 </Param>
 <Param name="timestampColumn" type="String">
 
-The column in the source table to use for timestamps. Used only for time-based decay. The column must be an `Instant` or `long` column. Within each group, a timestamp that is earlier than the previous valid row's timestamp causes the operation to fail.
+The column in the source table to use for timestamps. Used only for time-based decay. The column must be an [`Instant`](../../query-language/types/date-time.md#instant) column or a `long` column of nanosecond values. To use a `ZonedDateTime` column, first convert it to an [`Instant`](../../query-language/types/date-time.md#instant) column with [`toInstant`](../../time/datetime/toInstant.md) in an [`update`](../select/update.md) call. Within each group, timestamps must not decrease, even on rows with a [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md) value. A decrease can cause the operation to fail.
 
 </Param>
 <Param name="tickDecay" type="double">
@@ -60,12 +60,12 @@ The time-based decay rate in nanoseconds. Larger values give earlier rows more w
 </Param>
 <Param name="durationDecay" type="Duration">
 
-The time-based decay rate as a `Duration` object. Larger values give earlier rows more weight, so the EMA changes more slowly.
+The time-based decay rate as a [`Duration`](../../query-language/types/durations.md) object. Larger values give earlier rows more weight, so the EMA changes more slowly.
 
 </Param>
 <Param name="pairs" type="String...">
 
-The input/output column name pairs, each in the form `"Output = Input"`, such as `"EmaX = X"`. A bare column name, such as `"X"`, replaces that column with its EMA. If no pairs are given, `Ema` calculates the EMA for every numeric and `char` column in the table except the grouping columns and, with time-based decay, the timestamp column. Output columns are `double`, or `BigDecimal` when the input is `BigDecimal` or `BigInteger`.
+The input/output column name pairs, each in the form `"Output = Input"`, such as `"EmaX = X"`. A bare column name, such as `"X"`, replaces that column with its EMA. If no pairs are given, `Ema` calculates the EMA for every numeric and `char` column in the table except the grouping columns. With time-based decay and a `long` timestamp column, list the pairs explicitly. Omitting them causes the operation to fail. Output columns are `double`, or `BigDecimal` when the input is `BigDecimal` or `BigInteger`.
 
 </Param>
 </ParamTable>
@@ -73,6 +73,21 @@ The input/output column name pairs, each in the form `"Output = Input"`, such as
 ## Returns
 
 An [`UpdateByOperation`](./updateBy.md#parameters) to be used in an [`updateBy`](./updateBy.md) table operation.
+
+## Null, NaN, and timestamp handling
+
+By default, a row is skipped when its value is [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md). A skipped row repeats the previous EMA value, or is null when no earlier row in the group has a valid value. With tick-based decay, skipped rows do not count as ticks.
+
+To change how [null](../../query-language/types/nulls.md) and [NaN](../../query-language/types/NaNs.md) values are handled, pass an [`OperationControl`](./OperationControl.md). [Bad data behaviors](./OperationControl.md#bad-data-behaviors) describes the available settings, and the [`OperationControl` examples](./OperationControl.md#examples) show them with tick-based `Ema`.
+
+With time-based decay, timestamps affect the EMA as follows:
+
+- **Null timestamp**: A row with a valid value is skipped, whatever the [`OperationControl`](./OperationControl.md) settings are.
+- **Same timestamp as the previous row with a valid value**: No time has passed, so the row repeats the previous EMA value.
+- **First row with a valid value after a [`RESET`](./OperationControl.md#bad-data-behaviors)**: The row starts a new EMA at its own value, even if its timestamp repeats an earlier one.
+- **Earlier timestamp than a preceding row in the same group**: In a static table, this always causes an exception, even when the value in either row is [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md), or when a [`RESET`](./OperationControl.md#bad-data-behaviors) comes between the rows. In a refreshing table, those cases might not cause an exception if the rows arrive in different updates.
+
+Time-based decay can fail when `onNanValue` is `POISON` and a [NaN](../../query-language/types/NaNs.md) value comes before the first valid value in a group, or before the first valid value after a [`RESET`](./OperationControl.md#bad-data-behaviors). Tick-based decay does not have this restriction.
 
 ## Examples
 
@@ -140,7 +155,10 @@ result = source.updateBy([emaTickX, emaTickY, emaTimeX, emaTimeY], "Letter", "Tr
 - [`emptyTable`](../create/emptyTable.md)
 - [Math functions](../../query-language/query-library/auto-imported/math.md)
 - [Time functions](../../query-language/query-library/auto-imported/time.md)
+- [Date-times](../../query-language/types/date-time.md)
+- [Durations](../../query-language/types/durations.md)
 - [`parseInstant`](../../time/datetime/parseInstant.md)
+- [`toInstant`](../../time/datetime/toInstant.md)
 - [`update`](../select/update.md)
 - [`updateBy`](./updateBy.md)
 - [`OperationControl`](./OperationControl.md)
