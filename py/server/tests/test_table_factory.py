@@ -57,12 +57,7 @@ from deephaven.stream import (
     stream_to_append_only,
 )
 from deephaven.table import Table
-from deephaven.table_factory import (
-    DynamicTableWriter,
-    InputTable,
-    _arrow_table_from_mapping,
-    ring_table,
-)
+from deephaven.table_factory import DynamicTableWriter, InputTable, ring_table
 from tests.testbase import BaseTestCase
 
 JArrayList = jpy.get_type("java.util.ArrayList")
@@ -307,138 +302,6 @@ class TableFactoryTestCase(BaseTestCase):
         self.assertTrue(math.isnan(nan_none[1]))
         self.assertEqual(NULL_DOUBLE, nan_none[2])
 
-    def test_new_table_dict_unsigned_and_half_float(self) -> None:
-        # These values have the same bits as a Deephaven null constant of a narrower signed type. They must stay
-        # values, not become nulls.
-        t = new_table(
-            {
-                "U8": np.array([0, 127, 128, 255], dtype=np.uint8),
-                "U16": np.array([0, 2**15, 2**16 - 2, 2**16 - 1], dtype=np.uint16),
-                "U32": np.array([0, 2**31 - 1, 2**31, 2**32 - 1], dtype=np.uint32),
-                "F16": np.array([-0.0, 0.0, 1.5, np.nan], dtype=np.float16),
-            }
-        )
-        self.assertEqual(
-            [dtypes.short, dtypes.int32, dtypes.long, dtypes.float32],
-            [col.data_type for col in t.columns],
-        )
-        rows = list(t.update(["F16Null = isNull(F16)"]).iter_dict())
-        self.assertEqual([0, 127, 128, 255], [r["U8"] for r in rows])
-        self.assertEqual([0, 2**15, 2**16 - 2, 2**16 - 1], [r["U16"] for r in rows])
-        self.assertEqual([0, 2**31 - 1, 2**31, 2**32 - 1], [r["U32"] for r in rows])
-        self.assertEqual([False] * 4, [r["F16Null"] for r in rows])
-        self.assertEqual(-1.0, math.copysign(1.0, rows[0]["F16"]))
-        self.assertEqual(1.5, rows[2]["F16"])
-        self.assertTrue(math.isnan(rows[3]["F16"]))
-
-    def test_new_table_dict_unsigned_and_half_float_lists(self) -> None:
-        # The same values inside list cells must also stay values.
-        t = new_table(
-            {
-                "U8": [np.array([0, 128, 255], dtype=np.uint8)],
-                "U16": [np.array([0, 2**16 - 1], dtype=np.uint16)],
-                "U32": [np.array([0, 2**31], dtype=np.uint32)],
-                "F16": [np.array([-0.0, 1.5], dtype=np.float16)],
-            }
-        )
-        self.assertEqual(
-            [
-                dtypes.short_array,
-                dtypes.int32_array,
-                dtypes.long_array,
-                dtypes.float32_array,
-            ],
-            [col.data_type for col in t.columns],
-        )
-        row = list(t.iter_dict())[0]
-        self.assertEqual([0, 128, 255], list(row["U8"]))
-        self.assertEqual([0, 2**16 - 1], list(row["U16"]))
-        self.assertEqual([0, 2**31], list(row["U32"]))
-        self.assertEqual([-0.0, 1.5], list(row["F16"]))
-        self.assertEqual(-1.0, math.copysign(1.0, row["F16"][0]))
-
-    def test_new_table_dict_uint64(self) -> None:
-        import pyarrow as pa
-        import pyarrow.compute as pc
-
-        # 2**63 has the same bits as Deephaven's null long. It must stay a value, not become a null.
-        values = [0, 2**63 - 1, 2**63, 2**64 - 1, None]
-        u64 = pa.array(values, pa.uint64())
-        for name, arr in [
-            ("plain", u64),
-            ("dictionary", u64.dictionary_encode()),
-            ("run_end", pc.run_end_encode(u64)),
-        ]:
-            with self.subTest(name):
-                t = new_table({"U64": arr})
-                self.assertEqual(dtypes.BigInteger, t.columns[0].data_type)
-                actual = [r[0] for r in t.iter_tuple()]
-                self.assertEqual(
-                    [None if v is None else str(v) for v in values],
-                    [None if v is None else str(v) for v in actual],
-                )
-
-        t = new_table({"U64": np.array([2**63], dtype=np.uint64)})
-        self.assertEqual(["9223372036854775808"], [str(r[0]) for r in t.iter_tuple()])
-
-        cell = [1, 2**63, None]
-        for arrow_type in (
-            pa.list_(pa.uint64()),
-            pa.list_(pa.uint64(), 3),
-            pa.list_view(pa.uint64()),
-        ):
-            with self.subTest(str(arrow_type)):
-                t = new_table({"U64": pa.array([cell, None], arrow_type)})
-                self.assertEqual(
-                    "[Ljava.math.BigInteger;", t.columns[0].data_type.j_name
-                )
-                rows = [r[0] for r in t.iter_tuple()]
-                self.assertEqual(
-                    ["1", "9223372036854775808", None],
-                    [None if v is None else str(v) for v in rows[0]],
-                )
-                self.assertIsNone(rows[1])
-
-        nested = pa.array([[cell]], pa.list_(pa.list_(pa.uint64())))
-        t = new_table({"U64": nested})
-        self.assertEqual("[[Ljava.math.BigInteger;", t.columns[0].data_type.j_name)
-        inner = list(t.iter_tuple())[0][0][0]
-        self.assertEqual("9223372036854775808", str(inner[1]))
-
-    def test_new_table_dict_unsigned_list_view(self) -> None:
-        import pyarrow as pa
-
-        for arrow_type, value in [
-            (pa.uint8(), 128),
-            (pa.uint16(), 2**16 - 1),
-            (pa.uint32(), 2**31),
-            (pa.uint64(), 2**63),
-            (pa.float16(), 1.5),
-        ]:
-            with self.subTest(str(arrow_type)):
-                arr = pa.array([[value], None], pa.list_view(arrow_type))
-                cells = [r[0] for r in new_table({"X": arr}).iter_tuple()]
-                self.assertEqual([str(value)], [str(v) for v in cells[0]])
-                self.assertIsNone(cells[1])
-
-    def test_new_table_dict_unsigned_encoded(self) -> None:
-        import pyarrow as pa
-        import pyarrow.compute as pc
-
-        for arrow_type, values, dtype in [
-            (pa.uint8(), [0, 128, 255], dtypes.short),
-            (pa.uint16(), [0, 2**15, 2**16 - 1], dtypes.int32),
-        ]:
-            plain = pa.array(values, arrow_type)
-            for name, arr in [
-                ("dictionary", plain.dictionary_encode()),
-                ("run_end", pc.run_end_encode(plain)),
-            ]:
-                with self.subTest(f"{name} {arrow_type}"):
-                    t = new_table({"X": arr})
-                    self.assertEqual(dtype, t.columns[0].data_type)
-                    self.assertEqual(values, [r[0] for r in t.iter_tuple()])
-
     def test_new_table_dict_mapping_not_dict(self) -> None:
         t = new_table(MappingProxyType({"X": [1.5, None]}))
         self.assertEqual(["X"], [c.name for c in t.columns])
@@ -474,100 +337,24 @@ class TableFactoryTestCase(BaseTestCase):
         t = new_table({"A": {"x": 1, "y": 2}})
         self.assertEqual([1, 2], [r[0] for r in t.iter_tuple()])
 
-    def test_new_table_dict_mixed_types_keep_values(self) -> None:
-        # pyarrow would convert each of these to the type of its first value and lose data.
-        day = datetime.date(2024, 1, 1)
-        moment = datetime.datetime(2024, 1, 1, 5)
-        utc = datetime.timezone.utc
-        for values in (
-            [day, moment],
-            [day, 5],
-            [1.5, True],
-            ["a", b"b"],
-            [moment, moment.replace(tzinfo=utc)],
-            [datetime.time(1, 2, tzinfo=utc)],
-            [[day], [moment]],
-        ):
-            with self.subTest(str(values)):
-                t = new_table({"X": values})
-                self.assertEqual(dtypes.PyObject, t.columns[0].data_type)
-                self.assertEqual(values, [r[0] for r in t.iter_tuple()])
-
-        for values in ([day, moment], [datetime.time(1, 2, tzinfo=utc)]):
-            for column in (
-                pd.Categorical(values, categories=pd.Index(values, dtype=object)),
-                pd.array(values, dtype=object),
-            ):
-                with self.subTest(repr(column)):
-                    t = new_table({"X": column})
-                    self.assertEqual(dtypes.PyObject, t.columns[0].data_type)
-                    self.assertEqual(values, [r[0] for r in t.iter_tuple()])
-
-        t = new_table({"X": [day, pd.NaT]})
-        self.assertEqual(dtypes.PyObject, t.columns[0].data_type)
-        self.assertIs(pd.NaT, list(t.iter_tuple())[1][0])
-
-    def test_new_table_dict_instants(self) -> None:
+    def test_new_table_dict_datetimes(self) -> None:
         ny = ZoneInfo("America/New_York")
-        for name, values, expected in [
+        moment = datetime.datetime(2024, 1, 1, 5)
+        for name, values, dtype, expected in [
+            ("no_zone", [moment, None], dtypes.Instant, "2024-01-01T05:00:00Z"),
             (
-                "nanoseconds",
-                [pd.Timestamp("2024-01-01 00:00:00.123456789"), pd.NaT],
-                ["2024-01-01T00:00:00.123456789Z", None],
-            ),
-            (
-                "time_zone",
-                [datetime.datetime(2024, 1, 1, tzinfo=ny), None],
-                ["2024-01-01T05:00:00Z", None],
-            ),
-            (
-                "time_zone_index",
-                pd.date_range("2024-01-01", periods=1, tz=ny),
-                ["2024-01-01T05:00:00Z"],
+                "zone",
+                [moment.replace(tzinfo=ny), None],
+                dtypes.ZonedDateTime,
+                "2024-01-01T05:00-05:00[America/New_York]",
             ),
         ]:
             with self.subTest(name):
                 t = new_table({"X": values})
-                self.assertEqual(dtypes.Instant, t.columns[0].data_type)
+                self.assertEqual(dtype, t.columns[0].data_type)
                 actual = [r[0] for r in t.iter_tuple()]
-                self.assertEqual(
-                    expected, [None if v is None else str(v) for v in actual]
-                )
-
-    def test_new_table_dict_times_out_of_range(self) -> None:
-        # These don't fit in 64-bit nanoseconds. They must not wrap around to another time. pandas 3 raises on them, and
-        # pandas 2 keeps them as Python objects.
-        for value in (datetime.datetime(3000, 1, 1), datetime.datetime(1, 1, 1)):
-            with self.subTest(str(value)):
-                try:
-                    t = new_table({"X": [value]})
-                except DHError:
-                    continue
-                self.assertEqual([value], [r[0] for r in t.iter_tuple()])
-
-        # pyarrow would wrap the day around to another date, so the Arrow path must refuse it.
-        far = np.array(["9999999-01-01"], dtype="datetime64[D]")
-        self.assertIsNone(_arrow_table_from_mapping({"X": far}))
-        self.assertIsNone(_arrow_table_from_mapping({"X": [far]}))
-        t = new_table({"X": np.array(["9999-01-01", "NaT"], dtype="datetime64[D]")})
-        self.assertEqual(dtypes.LocalDate, t.columns[0].data_type)
-        self.assertEqual(["9999-01-01", "None"], [str(r[0]) for r in t.iter_tuple()])
-
-        t = new_table({"X": [datetime.timedelta(days=200000)]})
-        self.assertEqual(dtypes.PyObject, t.columns[0].data_type)
-        self.assertEqual(np.timedelta64(200000, "D"), [r[0] for r in t.iter_tuple()][0])
-
-    def test_new_table_dict_unsafe_arrow_types(self) -> None:
-        import pyarrow as pa
-        import pyarrow.compute as pc
-
-        # The Arrow import would make 128 a null in both.
-        t = new_table({"X": pa.array([[(1, 128)]], pa.map_(pa.int64(), pa.uint8()))})
-        self.assertEqual([[(1, 128)]], [r[0] for r in t.iter_tuple()])
-
-        run_end = pc.run_end_encode(pa.array([128], pa.uint8()))
-        with self.assertRaises(DHError):
-            new_table({"X": pa.ListArray.from_arrays([0, 1], run_end)})
+                self.assertEqual(expected, str(actual[0]))
+                self.assertIsNone(actual[1])
 
     def test_new_table_dict_pandas_fallback(self) -> None:
         t = new_table(
@@ -580,6 +367,10 @@ class TableFactoryTestCase(BaseTestCase):
             self.assertEqual(dtypes.PyObject, c.data_type)
 
         self.assertEqual(dtypes.int64, new_table({"Empty": []}).columns[0].data_type)
+
+        # arrow.to_table doesn't support a struct.
+        t = new_table({"Dict": [{"a": 1}]})
+        self.assertEqual(dtypes.PyObject, t.columns[0].data_type)
 
         aligned = new_table(
             {

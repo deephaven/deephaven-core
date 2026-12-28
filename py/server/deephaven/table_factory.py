@@ -3,11 +3,9 @@
 #
 """This module provides various ways to make a Deephaven table."""
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from datetime import date, datetime, time, timedelta
-from decimal import Decimal
+from collections.abc import Callable, Mapping, Sequence
 from functools import wraps
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import jpy
 import numpy as np
@@ -22,9 +20,6 @@ from deephaven.jcompat import j_lambda, j_list_to_list, to_sequence
 from deephaven.table import Table, TableDefinition, TableDefinitionLike
 from deephaven.time import DurationLike, InstantLike, to_j_duration, to_j_instant
 from deephaven.update_graph import auto_locking_ctx
-
-if TYPE_CHECKING:
-    import pyarrow as pa
 
 _JTableFactory = jpy.get_type("io.deephaven.engine.table.TableFactory")
 _JNameValidator = jpy.get_type("io.deephaven.api.util.NameValidator")
@@ -137,10 +132,10 @@ def new_table(cols: Sequence[InputColumn] | Mapping[str, Sequence]) -> Table:
     """Creates an in-memory table from a list of input columns or a Dict (mapping) of column names and column data.
     Each column must have an equal number of elements.
 
-    When the input is a mapping, each column's type is inferred from its data. In a float column, a None becomes a null
-    and a NaN stays NaN. The whole mapping goes through a pandas DataFrame instead when a column isn't a plain one, such
-    as a pandas Series, a column that mixes types, or one that is empty or all None, or when a name has non-ASCII
-    letters. Then pandas infers the types, and a float column can't tell NaN from None.
+    When the input is a mapping, pyarrow infers each column's type from its data. In a float column, a None becomes a
+    null and a NaN stays NaN. The whole mapping goes through a pandas DataFrame instead when pyarrow can't build a
+    column, a column is a pandas object, is empty or is all None, or a name has non-ASCII letters. Then pandas infers the
+    types, and a float column can't tell NaN from None.
 
     Args:
         cols (Sequence[InputColumn] | Mapping[str, Sequence]): a list of InputColumns or a mapping of columns
@@ -163,226 +158,40 @@ def new_table(cols: Sequence[InputColumn] | Mapping[str, Sequence]) -> Table:
         raise DHError(e, "failed to create a new table.") from e
 
 
-def _arrow_import_type(arrow_type: "pa.DataType") -> "pa.DataType | None":
-    """Returns the type to cast arrow_type to before the Arrow import, or None if the import can't be trusted with it.
-
-    The Arrow import reads the bits of uint8, uint32, uint64 and float16 as a signed or half-float value, and uint16 as a
-    char, and takes Deephaven's null constant for a null. Without a wider type, 128 in a uint8 column, 65535 in a uint16
-    column, 2**31 in a uint32 column, 2**63 in a uint64 column and -0.0 in a float16 column become nulls, or wrong values
-    inside a list cell. The import also overflows on times that don't fit in nanoseconds, while a cast to nanoseconds
-    raises. It turns a timestamp with a time zone other than UTC into a ZonedDateTime, so the zone becomes UTC to get an
-    Instant.
-
-    The replacement reaches into lists and dictionary-encoded types. A dictionary-encoded type that needs it becomes its
-    plain value type, because the import doesn't keep the encoding anyway. It doesn't reach into maps, unions, or
-    run-end encoded values inside another type, so those give None.
-    """
-    import pyarrow as pa
-
-    from deephaven import arrow
-
-    widened = {
-        pa.uint8(): pa.int16(),
-        pa.uint16(): pa.int32(),
-        pa.uint32(): pa.int64(),
-        # No integer type is wider than uint64. 20 digits hold its largest value, 2**64 - 1.
-        pa.uint64(): pa.decimal128(20, 0),
-        pa.float16(): pa.float32(),
-    }
-    if arrow_type in widened:
-        return widened[arrow_type]
-    if isinstance(arrow_type, pa.TimestampType):
-        return pa.timestamp("ns", tz=arrow_type.tz and "UTC")
-    if isinstance(arrow_type, pa.DurationType):
-        return pa.duration("ns")
-    if isinstance(arrow_type, (pa.ListType, pa.ListViewType, pa.FixedSizeListType)):
-        value_type = _arrow_import_type(arrow_type.value_type)
-        if value_type is None:
-            return None
-        if value_type == arrow_type.value_type:
-            return arrow_type
-        value_field = arrow_type.value_field.with_type(value_type)
-        if isinstance(arrow_type, pa.FixedSizeListType):
-            return pa.list_(value_field, arrow_type.list_size)
-        if isinstance(arrow_type, pa.ListViewType):
-            return pa.list_view(value_field)
-        return pa.list_(value_field)
-    if isinstance(arrow_type, pa.DictionaryType):
-        value_type = _arrow_import_type(arrow_type.value_type)
-        return arrow_type if value_type == arrow_type.value_type else value_type
-    # An all-None column has the Arrow null type, which would become a java.lang.Object column.
-    if arrow_type == pa.null() or isinstance(
-        arrow_type, (pa.MapType, pa.UnionType, pa.RunEndEncodedType)
-    ):
-        return None
-    return arrow_type if arrow.is_deephaven_compatible(arrow_type) else None
-
-
-def _uint64_metadata(arrow_type: "pa.DataType") -> dict[str, str]:
-    """Returns the Deephaven field metadata that makes a uint64 column, or a list column of uint64 values, import as
-    BigInteger after _arrow_import_type made it decimal128. Without it the import makes it BigDecimal. Returns an
-    empty dict for any other type.
-    """
-    import pyarrow as pa
-
-    dims = 0
-    while True:
-        if isinstance(arrow_type, (pa.ListType, pa.ListViewType, pa.FixedSizeListType)):
-            dims += 1
-        elif not isinstance(arrow_type, pa.DictionaryType):
-            break
-        arrow_type = arrow_type.value_type
-    if arrow_type != pa.uint64():
-        return {}
-    metadata = {"deephaven:type": "java.math.BigInteger" + "[]" * dims}
-    if dims:
-        metadata["deephaven:componentType"] = "java.math.BigInteger" + "[]" * (dims - 1)
-    return metadata
-
-
-def _value_kinds(values: Iterable[Any]) -> set[Any]:
-    """Returns the kinds of the Python values in a column, leaving out None. pyarrow reads a column right only when all
-    its values are of one kind. In a mixed column it goes by the first value and, for example, drops the time of a
-    datetime that follows a date.
-
-    Raises:
-        TypeError: if pyarrow can't be trusted with one of the values
-    """
-    kinds: set[Any] = set()
-    for value_type in set(map(type, values)) - {type(None)}:
-        if value_type in (int, float, np.float64):
-            kinds.add("number")
-        elif value_type in (bool, str, bytes, Decimal, date, timedelta) or issubclass(
-            value_type,
-            (
-                np.bool_,
-                np.integer,
-                np.floating,
-                np.str_,
-                np.bytes_,
-                np.datetime64,
-                np.timedelta64,
-            ),
-        ):
-            kinds.add(value_type)
-        elif value_type is datetime:
-            # pyarrow takes a datetime without a time zone for UTC when another one has a zone.
-            kinds.update(
-                ("datetime", v.tzinfo is None) for v in values if type(v) is datetime
-            )
-        elif value_type is time and all(
-            v.tzinfo is None for v in values if type(v) is time
-        ):
-            kinds.add(time)
-        elif value_type in (list, tuple, np.ndarray):
-            for v in values:
-                if type(v) is value_type:
-                    kinds.update(("list", kind) for kind in _column_kinds(v))
-        else:
-            # This includes pd.Timestamp and pd.Timedelta, because pyarrow drops their nanoseconds, and pd.NaT, because
-            # pyarrow reads it as the date 0001-01-01.
-            raise TypeError(f"pyarrow may misread {value_type.__name__} values")
-    return kinds
-
-
-def _column_kinds(values: Any) -> set[Any]:
-    """Returns the kinds of the values in a column or a list cell. A typed array has one kind, its type.
-
-    Raises:
-        TypeError: if pyarrow can't be trusted with the column
-    """
-    import pyarrow as pa
-
-    if isinstance(values, (pa.Array, pa.ChunkedArray)):
-        return {values.type}
-    if isinstance(values, (np.ndarray, pd.Index, pd.api.extensions.ExtensionArray)):
-        if isinstance(values.dtype, pd.CategoricalDtype):
-            return _column_kinds(values.dtype.categories)
-        # The object dtype of a pd.array doesn't equal object, but has the same name.
-        if values.dtype.name == "object":
-            return _value_kinds(values)
-        if values.dtype == np.dtype("datetime64[D]"):
-            # pyarrow keeps the days in 32 bits and drops the higher bits of a day that doesn't fit.
-            days = np.asarray(values)
-            days = days[~np.isnat(days)].astype(np.int64)
-            if not np.array_equal(days, days.astype(np.int32)):
-                raise TypeError("pyarrow may misread datetime64[D] values")
-        return {values.dtype}
-    # pandas repeats a str or bytes value on every row, and lines up the rows of a Series or a dict by their keys.
-    # pyarrow splits the first two into characters, ignores the index, and reads the keys of a dict as the values.
-    if isinstance(values, Sequence) and not isinstance(values, (str, bytes, bytearray)):
-        return _value_kinds(values)
-    raise TypeError(f"pyarrow may misread a {type(values).__name__} column")
-
-
-def _arrow_table_from_mapping(
-    cols: Mapping[str, Sequence],
-) -> "tuple[pa.Table, dict[str, dict[str, str]]] | None":
-    """Creates a pyarrow table that is safe to import from a mapping of column names to column data.
-
-    Returns:
-        the pyarrow table and the Deephaven field metadata by column name, or None if pyarrow or the Arrow import would
-        fail on a column or change its values
-    """
-    import pyarrow as pa
-    import pyarrow.compute as pc
-
-    # The Arrow import removes non-ASCII letters from column names and renames the ones that aren't valid. The pandas
-    # path keeps the former and raises on the latter.
-    if not all(
-        name.isascii() and _JNameValidator.isValidColumnName(name) for name in cols
-    ):
-        return None
-
-    dh_metadata = {}
-    try:
-        # A column with no values but None has no kinds. pandas picks its type.
-        if any(len(_column_kinds(values)) != 1 for values in cols.values()):
-            return None
-        # pa.table reads a Mapping that isn't a dict as a list of columns.
-        pa_table = pa.table(dict(cols))
-        for i, field in enumerate(pa_table.schema):
-            column = pa_table.column(i)
-            column_type = field.type
-            if isinstance(column_type, pa.RunEndEncodedType):
-                column_type = column_type.value_type
-            import_type = _arrow_import_type(column_type)
-            if import_type is None:
-                return None
-            if import_type == column_type:
-                continue
-            # pyarrow can't cast a run-end encoded column to another type, so decode it first.
-            if isinstance(field.type, pa.RunEndEncodedType):
-                column = pc.run_end_decode(column)
-            try:
-                column = column.cast(import_type)
-            except pa.ArrowNotImplementedError:
-                # pyarrow can't cast the values of a list view, so rebuild the column from its Python values.
-                column = pa.chunked_array([pa.array(column.to_pylist(), import_type)])
-            pa_table = pa_table.set_column(i, field.with_type(import_type), column)
-            if metadata := _uint64_metadata(column_type):
-                dh_metadata[field.name] = metadata
-    except (pa.ArrowException, OverflowError, TypeError, ValueError):
-        return None
-    return pa_table, dh_metadata
-
-
 def _new_table_from_mapping(cols: Mapping[str, Sequence]) -> Table:
     """Creates an in-memory table from a mapping of column names to column data."""
+    import pyarrow as pa
+
     from deephaven import arrow
     from deephaven.numpy import _to_column_name
     from deephaven.pandas import to_table
 
-    # The Arrow import and the pandas path rename keys in different ways. Renaming them here keeps a column's name the
-    # same whichever path its data takes.
+    # arrow.to_table and pandas.to_table rename columns in different ways. Renaming them here keeps a column's name the
+    # same whichever one its data goes through.
     renamed = {_to_column_name(name): values for name, values in cols.items()}
     if len(renamed) != len(cols):
         raise ValueError(f"some of the keys {list(cols)} become the same column name")
 
-    # Arrow goes first because it keeps None apart from NaN and keeps whole-number floats as floats. pandas loses
-    # both, but reads the odd columns that pyarrow gets wrong.
-    if arrow_table := _arrow_table_from_mapping(renamed):
-        return arrow._to_table(*arrow_table)
+    # pyarrow keeps None apart from NaN and has more column types than pandas. The other values, such as a pandas
+    # Series or a str to repeat on every row, mean something else to pyarrow, so they need pandas. So do names that
+    # arrow.to_table would change.
+    if all(
+        isinstance(values, (list, tuple, np.ndarray, pa.Array, pa.ChunkedArray))
+        for values in renamed.values()
+    ) and all(
+        name.isascii() and _JNameValidator.isValidColumnName(name) for name in renamed
+    ):
+        try:
+            pa_table = pa.table(renamed)
+        except (pa.ArrowException, OverflowError, TypeError, ValueError):
+            pass  # such as a column of ints and strings
+        else:
+            # An empty or all-None column has the Arrow null type. pandas picks a type for it.
+            if all(
+                t != pa.null() and arrow.is_deephaven_compatible(t)
+                for t in pa_table.schema.types
+            ):
+                return arrow.to_table(pa_table)
     return to_table(pd.DataFrame(renamed).convert_dtypes())
 
 

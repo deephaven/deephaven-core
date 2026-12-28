@@ -34,14 +34,16 @@ Each of the following functions returns an [`InputColumn`](./inputColumn.md):
 
 To create a column of a type that no helper function creates, such as an array type, construct an [`InputColumn`](./inputColumn.md) directly.
 
-When `cols` is a dictionary, `new_table` infers each column's type from its data. In a float column, `None` becomes a [null](../../query-language/types/nulls.md) and `NaN` stays `NaN`. Unsigned 64-bit integers become `BigInteger` values.
+When `cols` is a dictionary, pyarrow infers each column's type from its data, and the column types are the same as in [`arrow.to_table`](../../arrow/to-table.md). In a float column, `None` becomes a [null](../../query-language/types/nulls.md) and `NaN` stays `NaN`. Datetimes become `Instant` values, except that those with a time zone other than UTC become `ZonedDateTime` values.
+
+Give each column values of a single type. pyarrow can change the values of a column that mixes types. For example, a datetime that follows a date loses its time of day. It also drops the nanoseconds of a `pd.Timestamp` in a list.
 
 `new_table` also rewrites each dictionary key. Each run of characters other than letters, digits, and underscores becomes a single underscore, and such characters at the start or end of a key are removed. For example, the key `"Shades.1"` becomes the column `Shades_1`, and `"Price ($)"` becomes `Price`. Keys that are still not valid column names after this rewrite, such as `"123"` or `"in"`, raise an error. So do two keys that become the same column name.
 
 In these cases, `new_table` converts the whole dictionary to a pandas `DataFrame` first:
 
-- A value is a pandas `Series`, a dictionary, or a single value to repeat on every row.
-- A column mixes types, such as integers and strings, or holds pandas values, such as `pd.Timestamp`.
+- A value is a pandas object, such as a `Series`, a dictionary, or a single value to repeat on every row.
+- pyarrow can't build a column, such as one of integers and strings, or [`arrow.to_table`](../../arrow/to-table.md) doesn't support its type.
 - A column is empty or has only `None` values.
 - A key has non-ASCII letters.
 
