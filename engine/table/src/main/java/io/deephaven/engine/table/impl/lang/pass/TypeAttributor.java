@@ -929,7 +929,12 @@ public final class TypeAttributor {
             n.setData(TYPE,
                     Character.toLowerCase(value.charAt(value.length() - 1)) == 'f' ? float.class : double.class);
         } else if (n.isCharLiteralExpr()) {
-            n.setData(TYPE, char.class);
+            if (n.asCharLiteralExpr().asChar() == Character.MAX_VALUE) {
+                n.setData(FAILURE, new IllegalArgumentException("Char literal '" + n.asCharLiteralExpr().getValue()
+                        + "': Character.MAX_VALUE is NULL_CHAR, which reads as null; use NULL_CHAR or null"));
+            } else {
+                n.setData(TYPE, char.class);
+            }
         } else if (n.isStringLiteralExpr()) {
             n.setData(TYPE, String.class);
         } else if (n.isBooleanLiteralExpr()) {

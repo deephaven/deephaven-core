@@ -199,6 +199,28 @@ public class FormulaOperatorSemanticsTest extends FormulaBackendTestBase {
         assertEquals(List.of(), failures);
     }
 
+    // A char literal equal to Character.MAX_VALUE is NULL_CHAR, whatever its spelling, so the parser rejects it.
+    @Test
+    public void charNullLiteralRejectedNamingNullChar() {
+        final Table source = TableTools.emptyTable(1).update("C = 'c'");
+        final List<String> failures = new ArrayList<>();
+        for (final String expr : List.of("'\\uffff'", "'\\uFFFF'", "'\\uuuuffff'", "'￿'", "C == '\\uffff'")) {
+            try {
+                assertFormulaAndFilterThrow(source, expr, Exception.class, "use NULL_CHAR or null");
+            } catch (final AssertionError e) {
+                failures.add(e.getMessage());
+            }
+        }
+        for (final Object[] c : new Object[][] {{"'\\ufffe'", '￾'}, {"'a'", 'a'}}) {
+            try {
+                assertFormulaAndFilter(source, (String) c[0], c[1]);
+            } catch (final AssertionError | RuntimeException e) {
+                failures.add(c[0] + ": " + e);
+            }
+        }
+        assertEquals(List.of(), failures);
+    }
+
     // Java has no unary minus on a boolean; a primitive one is rejected as a boxed one is.
     @Test
     public void unaryMinusOnBooleanRejected() {
