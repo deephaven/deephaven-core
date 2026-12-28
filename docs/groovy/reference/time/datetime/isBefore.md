@@ -2,11 +2,11 @@
 title: isBefore
 ---
 
-`isBefore` compares two [date-time](../../query-language/types/date-time.md)s and returns `true` if the first parameter comes before the second parameter.
+`isBefore` compares two [date-time](../../query-language/types/date-time.md) values and returns `true` if the first comes before the second.
 
 ## Syntax
 
-```
+```groovy syntax
 isBefore(instant1, instant2)
 isBefore(dateTime1, dateTime2)
 ```
@@ -16,47 +16,73 @@ isBefore(dateTime1, dateTime2)
 <ParamTable>
 <Param name="instant1" type="Instant">
 
-The first [date-time](../../query-language/types/date-time.md) for the comparison.
+The first instant to compare.
 
 </Param>
 <Param name="instant2" type="Instant">
 
-The second [date-time](../../query-language/types/date-time.md) for the comparison.
+The second instant to compare.
 
 </Param>
 <Param name="dateTime1" type="ZonedDateTime">
 
-The first [date-time](../../query-language/types/date-time.md) for the comparison.
+The first zoned date-time to compare.
 
 </Param>
-<Param name="dateTime2" type="dateTime2">
+<Param name="dateTime2" type="ZonedDateTime">
 
-The second [date-time](../../query-language/types/date-time.md) for the comparison.
+The second zoned date-time to compare.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-Returns a boolean value:
+A `boolean` value:
 
-- `true` if the first [date-time](../../query-language/types/date-time.md) comes before the second date-time.
-- `false` otherwise.
+- `true` if the first date-time comes before the second.
+- `false` if the first date-time comes after the second, if the two are equal, or if either input is `null`.
 
-## Example
+The `<` operator in a [query string](../../../how-to-guides/query-string-overview.md) handles [`null`](../../query-language/types/nulls.md) differently. It treats `null` as less than any other value.
 
-The following example shows how to use `isBefore` to compare two Instants.
+## Examples
+
+The following example compares two [`Instant`](../../query-language/types/date-time.md#instant) values, and then compares two [`ZonedDateTime`](../../query-language/types/date-time.md#zoneddatetime) values.
 
 ```groovy order=:log
-d1 = parseInstant("2022-01-01T00:00:00 ET")
-d2 = parseInstant("2022-01-02T00:00:00 ET")
+instant1 = parseInstant("2022-01-01T00:00:00 ET")
+instant2 = parseInstant("2022-01-02T00:00:00 ET")
 
-println isBefore(d1, d2)
-println isBefore(d2, d1)
+println isBefore(instant1, instant2)
+println isBefore(instant2, instant1)
+
+dateTime1 = parseZonedDateTime("2022-01-01T00:00:00 ET")
+dateTime2 = parseZonedDateTime("2022-01-02T00:00:00 ET")
+
+println isBefore(dateTime1, dateTime2)
 ```
 
-## Related Documentation
+The following example uses `isBefore` in a [query string](../../../how-to-guides/query-string-overview.md) to compare each timestamp in a table to noon. The second row is exactly noon, so its result is `false`.
+
+```groovy order=source
+source = emptyTable(3).update(
+    "Timestamp = '2024-02-28T11:00:00 ET' + ii * HOUR",
+    "BeforeNoon = isBefore(Timestamp, '2024-02-28T12:00:00 ET')"
+)
+```
+
+## Related documentation
 
 - [Time in Deephaven](../../../conceptual/time-in-deephaven.md)
+- [Query language built-in constants](../../../how-to-guides/built-in-constants.md)
+- [An overview of query strings](../../../how-to-guides/query-string-overview.md)
+- [Date-time type](../../query-language/types/date-time.md)
+- [Nulls](../../query-language/types/nulls.md)
+- [`isBeforeOrEqual`](./isBeforeOrEqual.md)
+- [`isAfter`](./isAfter.md)
+- [`isAfterOrEqual`](./isAfterOrEqual.md)
 - [`parseInstant`](./parseInstant.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/time/DateTimeUtils.html#isBefore(java.time.ZonedDateTime,java.time.ZonedDateTime))
+- [`parseZonedDateTime`](./parseZonedDateTime.md)
+- [`emptyTable`](../../table-operations/create/emptyTable.md)
+- [`update`](../../table-operations/select/update.md)
+- [Javadoc](/core/javadoc/io/deephaven/time/DateTimeUtils.html#isBefore(java.time.Instant,java.time.Instant))
