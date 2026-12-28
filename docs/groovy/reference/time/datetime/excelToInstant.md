@@ -31,9 +31,9 @@ The time zone in which to read the Excel date-time. To create a `ZoneId`, use [`
 
 The [`Instant`](../../query-language/types/date-time.md#instant) for the given Excel date-time, or `null` if `timeZone` is `null`. The result is truncated to a whole number of milliseconds, so it can differ from the exact time by one millisecond.
 
-The method does not check for a null `excel` value. If `excel` is [`NULL_DOUBLE`](../../query-language/types/nulls.md), the result is an incorrect date.
+The method does not check for a null `excel` value. If `excel` is [`NULL_DOUBLE`](../../query-language/types/nulls.md), the result depends on the time zone: it is `null` in `UTC` and an incorrect date in time zones such as `ET`. Check for null before converting, as shown in the query string example below.
 
-For Excel date-times from `1` up to `61` (March 1, 1900), the result is one day earlier than the date that Excel shows. Excel counts February 29, 1900, which did not exist.
+For Excel date-times of at least `1` and less than `61` (March 1, 1900), the result is one day earlier than the date that Excel shows. Excel counts February 29, 1900, which did not exist.
 
 When daylight saving time starts or ends, some local times do not exist and others occur twice. For those times, the result can be one hour earlier or later than the result of [`toInstant`](./toInstant.md), depending on the time zone.
 
