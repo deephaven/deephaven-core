@@ -2,9 +2,9 @@
 title: lowerBin
 ---
 
-`lowerBin` returns the start (lower bound) of the time window that contains a [date-time](../../query-language/types/date-time.md). The interval sets the size of the window. With an interval of 15 minutes, for example, the windows start at 0, 15, 30, and 45 minutes past each hour in UTC. If the input is exactly on a window boundary, it is returned unchanged.
+`lowerBin` returns the start (lower bound) of the time window that contains a [date-time](../../query-language/types/date-time.md). The interval sets the size of the window. With an interval of 15 minutes, for example, the windows start at 0, 15, 30, and 45 minutes past each hour in UTC. If the input is exactly on a window boundary, `lowerBin` returns it unchanged.
 
-Windows are counted from the Unix epoch, `1970-01-01T00:00:00Z`. As a result, a one-day window starts at midnight UTC, not at midnight in a local time zone. Use `offset` to shift the windows. To get the start of a day in a local time zone, use [`atMidnight`](./atMidnight.md).
+`lowerBin` counts windows from the Unix epoch, `1970-01-01T00:00:00Z`. As a result, a one-day window starts at midnight UTC, not at midnight in a local time zone. Use `offset` to shift the windows. To get the start of a day in a local time zone, use [`atMidnight`](./atMidnight.md).
 
 To get the end of the window instead, use [`upperBin`](./upperBin.md).
 
@@ -99,6 +99,7 @@ source = emptyTable(5).update(
 - [Downsampling](../../../how-to-guides/downsampling.md)
 - [Query language built-in constants](../../../how-to-guides/built-in-constants.md)
 - [An overview of query strings](../../../how-to-guides/query-string-overview.md)
+- [Date-time literals in query strings](../../../how-to-guides/date-time-literals.md)
 - [Date-time type](../../query-language/types/date-time.md)
 - [Durations](../../query-language/types/durations.md)
 - [Nulls](../../query-language/types/nulls.md)

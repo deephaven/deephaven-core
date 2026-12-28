@@ -2,7 +2,7 @@
 title: atMidnight
 ---
 
-`atMidnight` returns the start of the day (midnight) for a [date-time](../../query-language/types/date-time.md). If the input is already at midnight, the result is the same time. If a clock change makes midnight occur twice, the result is the first midnight.
+`atMidnight` returns the start of the day (midnight) for a [date-time](../../query-language/types/date-time.md). If the input is already at midnight, the result is the same time. If a clock change makes midnight occur twice, the result is the first midnight, even if the input is the second.
 
 An [`Instant`](../../query-language/types/date-time.md#instant) has no time zone, so its day is found in the time zone passed as `timeZone`. A [`ZonedDateTime`](../../query-language/types/date-time.md#zoneddatetime) uses its own time zone. For a `LocalDateTime` or `LocalDate`, `timeZone` is the time zone of the result.
 
@@ -90,6 +90,7 @@ source = emptyTable(4).update(
 - [Time in Deephaven](../../../conceptual/time-in-deephaven.md)
 - [Query language built-in constants](../../../how-to-guides/built-in-constants.md)
 - [An overview of query strings](../../../how-to-guides/query-string-overview.md)
+- [Date-time literals in query strings](../../../how-to-guides/date-time-literals.md)
 - [Date-time type](../../query-language/types/date-time.md)
 - [Nulls](../../query-language/types/nulls.md)
 - [`lowerBin`](./lowerBin.md)

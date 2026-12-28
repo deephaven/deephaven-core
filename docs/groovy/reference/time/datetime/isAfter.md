@@ -76,6 +76,7 @@ source = emptyTable(3).update(
 - [Time in Deephaven](../../../conceptual/time-in-deephaven.md)
 - [Query language built-in constants](../../../how-to-guides/built-in-constants.md)
 - [An overview of query strings](../../../how-to-guides/query-string-overview.md)
+- [Date-time literals in query strings](../../../how-to-guides/date-time-literals.md)
 - [Date-time type](../../query-language/types/date-time.md)
 - [Nulls](../../query-language/types/nulls.md)
 - [`isBefore`](./isBefore.md)
