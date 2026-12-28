@@ -43,12 +43,10 @@ The family of data types that the columns of the resulting DataFrame use. The de
 
 For how nulls appear and when columns become `category` columns, see [Column data types and nulls](#column-data-types-and-nulls).
 
-With `None` and `conv_null=True`, or with `"numpy_nullable"` on pandas 3.0.0 or later, a [`NaN`](../query-language/types/NaNs.md) in a `float` or `double` column also becomes `pandas.NA`, unless pandas' `future.distinguish_nan_and_na` option is on. To keep `NaN` and null apart, use `"pyarrow"`.
-
 </Param>
 <Param name="conv_null" type="bool" optional>
 
-Whether to give primitive numeric, `char`, Boolean, and string columns pandas nullable data types and replace [Deephaven nulls](../query-language/types/nulls.md) with `pd.NA`. This parameter applies only when `dtype_backend` is `None`. The default is `True`. When `conv_null` is `True`, a `NaN` value in a `float` or `double` column also becomes `pd.NA`, so it cannot be told apart from a null.
+Whether to give primitive numeric, `char`, Boolean, and string columns pandas nullable data types and replace [Deephaven nulls](../query-language/types/nulls.md) with `pd.NA`. This parameter applies only when `dtype_backend` is `None`. The default is `True`. When `conv_null` is `True`, a `NaN` value in a `float` or `double` column also becomes `pd.NA`, so it cannot be told apart from a null, unless the pandas option `future.distinguish_nan_and_na` is on.
 
 Setting `conv_null` to `False` with a `dtype_backend` of `"numpy_nullable"` or `"pyarrow"` raises a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError). When `dtype_backend` is `None` and `conv_null` is `False`:
 
@@ -69,7 +67,7 @@ The data types of the DataFrame's columns, and the markers for missing values, d
 With `"numpy_nullable"` or `"pyarrow"`, `to_pandas` converts the table through [PyArrow](../../how-to-guides/pyarrow.md):
 
 - Columns that get one of the data types listed under `dtype_backend` show each [Deephaven null](../query-language/types/nulls.md) as `pd.NA`.
-- With `"numpy_nullable"` and pandas 3.0.0 or later, a `NaN` value in a `float` or `double` column also becomes `pd.NA`, so it cannot be told apart from a null. Earlier versions of pandas keep it as `NaN`.
+- With `"numpy_nullable"` and pandas 3.0.0 or later, a [`NaN`](../query-language/types/NaNs.md) value in a `float` or `double` column also becomes `pd.NA`, so it cannot be told apart from a null, unless the pandas option `future.distinguish_nan_and_na` is on. Earlier versions of pandas keep it as `NaN`. To keep `NaN` and null apart, use `"pyarrow"`.
 - Other columns use PyArrow's own conversion and its missing-value marker. For example, with `"numpy_nullable"`, an `Instant` column becomes `datetime64[ns, UTC]` and its nulls become `NaT`.
 - A `ZonedDateTime` column becomes a UTC timestamp column. Its original time zone is not kept.
 

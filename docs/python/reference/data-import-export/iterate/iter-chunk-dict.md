@@ -36,7 +36,12 @@ A generator that yields one dictionary per chunk of rows. Each dictionary maps c
 
 ## Null values
 
-In a primitive column, such as `int` or `double`, the generator reads a [null](../../query-language/types/nulls.md) as that type's Deephaven null value, for example `-2147483648` for `int`. A null in an [`Instant`](../../query-language/types/date-time.md) column reads as `NaT`, and a null in any other object column except a `Boolean` or [`String`](../../query-language/types/strings.md) column reads as `None`.
+How the generator reads a [null](../../query-language/types/nulls.md) depends on the column type:
+
+- In a primitive column, a null reads as that type's Deephaven null value, such as `-2147483648` for `int`.
+- In an [`Instant`](../../query-language/types/date-time.md) column, a null reads as `NaT`.
+- In a `Boolean` or [`String`](../../query-language/types/strings.md) column, a null raises an error.
+- In any other object column, a null reads as `None`.
 
 A null in a `Boolean` or [`String`](../../query-language/types/strings.md) column raises a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError), because NumPy `bool` and `str` arrays have no null value. The generator checks each chunk as it reads it, so the error comes from the chunk that holds the null, after the generator has yielded the chunks before it. To avoid the error, filter out the nulls with [`where`](../../table-operations/filter/where.md) first. To keep those rows, use [`iter_dict`](./iter-dict.md), which returns `None` for a null.
 
@@ -50,7 +55,7 @@ To turn the Deephaven null values in a primitive column into `NaN`, use [`dh_nul
 When the table is [refreshing](../../../conceptual/table-types.md), the generator acquires the [update graph](../../../conceptual/dag.md#update-graph-cycles)'s [shared lock](../../../conceptual/query-engine/engine-locking.md#shared-lock) when the first chunk is requested. It holds the lock until it is exhausted, closed, or garbage collected, including while the loop body runs between chunks. While the generator holds the lock:
 
 - Every chunk comes from the same [update cycle](../../../conceptual/dag.md#update-graph-cycles), so the chunks give one consistent view of the table.
-- The [update graph](../../../conceptual/dag.md#update-graph-cycles) cannot start a new update cycle, so no refreshing table on it refreshes, including the table the generator reads.
+- The [update graph](../../../conceptual/dag.md#update-graph-cycles) cannot start a new update cycle, so none of its tables refresh, including the one the generator reads.
 
 The generator does not acquire the lock when:
 

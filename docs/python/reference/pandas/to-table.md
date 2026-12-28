@@ -61,6 +61,9 @@ The non-PyArrow path adds no prefix, so a DataFrame with a column named `123` or
 
 On the non-PyArrow path, a name can keep non-ASCII letters, such as `café`. Such a name is valid in the table, but it does not follow the [rules for column names in formulas](../../how-to-guides/formulas.md#the-left-hand-side-lhs), so [rename](../table-operations/select/rename-columns.md) such columns before using them in a formula.
 
+> [!WARNING]
+> If two column names become the same under the non-PyArrow rules, `to_table` keeps only the last of those columns and does not raise an error. For example, a DataFrame with columns named `a.b` and `a b` gives a table with one `a_b` column. Give such columns distinct names in the DataFrame first.
+
 ## Index
 
 `to_table` does not convert the DataFrame's index, except on the PyArrow path described in [Column names](#column-names). On that path:
@@ -69,7 +72,7 @@ On the non-PyArrow path, a name can keep non-ASCII letters, such as `café`. Suc
 - Any other index adds one column per index level, after the data columns.
 - Each index column takes its level's name, renamed with the PyArrow rules if needed.
 - A level with no name, or whose name matches one of the columns being converted, is named `__index_level_N__`, where `N` is the level's position in the index, starting at 0.
-- An index of a type that the PyArrow conversion cannot read into a table, such as an index stored as the PyArrow type `large_string`, makes the PyArrow conversion fail. With pandas 3.0.0 or later, an index of Python strings uses `large_string` by default. `to_table` then uses the non-PyArrow path, so the table has no index columns and the non-PyArrow renaming rules apply.
+- The PyArrow conversion fails if it cannot read the index's type into a table — for example, the PyArrow type `large_string`, which an index of Python strings uses by default in pandas 3.0.0 or later. `to_table` then uses the non-PyArrow path, so the table has no index columns and the non-PyArrow renaming rules apply.
 
 To keep the index out of the table, call `df.reset_index(drop=True)` before `to_table`.
 
@@ -116,13 +119,14 @@ no_infer_meta = result_no_infer.meta_table
 
 In `infer_meta`, column `C` is a `long` column, and its missing value becomes a Deephaven [null](../query-language/types/nulls.md). In `no_infer_meta`, column `C` is a [`PyObject`](../python/deephaven-python-types.md) column, which holds generic Python objects, and its missing value stays a `pandas.NA` object rather than a Deephaven null.
 
-The following example converts a DataFrame whose column names contain characters other than letters, digits, and underscores. The DataFrame has no `pandas.ArrowDtype` columns, so `to_table` renames its columns with the non-PyArrow rules described in [Column names](#column-names). In `result`, the columns are named `Shades_1` and `Price`.
+The following example converts a DataFrame whose column names contain characters other than letters, digits, and underscores. The example prints the original column names. The DataFrame has no `pandas.ArrowDtype` columns, so `to_table` renames its columns with the non-PyArrow rules described in [Column names](#column-names). In `result`, the columns are named `Shades_1` and `Price`.
 
-```python order=result,df
+```python order=:log,result
 from deephaven.pandas import to_table
 import pandas as pd
 
 df = pd.DataFrame({"Shades.1": [1, 2], "Price ($)": [3.5, 4.0]})
+print(list(df.columns))
 
 result = to_table(df)
 ```
