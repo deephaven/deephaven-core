@@ -107,8 +107,10 @@ The period to subtract from `period1`.
 
 The return type depends on the inputs:
 
-- For two instants or two zoned date-times, the difference in nanoseconds as a `long`, as in [`diffNanos`](./diffNanos.md) with the inputs reversed, or [`NULL_LONG`](../../query-language/types/nulls.md) if either input is `null`. The result is negative if the first value is earlier than the second. Both inputs must be between the years 1678 and 2261, and the difference must be less than about 292 years. Outside these limits, the method can throw a [`DateTimeOverflowException`](/core/javadoc/io/deephaven/time/DateTimeUtils.DateTimeOverflowException.html) or return an incorrect value.
+- For two instants or two zoned date-times, the difference in nanoseconds as a `long`, or [`NULL_LONG`](../../query-language/types/nulls.md) if either input is `null`. The result is negative if the first value is earlier than the second. [`diffNanos`](./diffNanos.md) returns the same value with the inputs in the opposite order.
 - For all other inputs, the first value minus the second value, with the same type as the first value. The result is `null` if either input is `null` or `nanos` is [`NULL_LONG`](../../query-language/types/nulls.md).
+
+To subtract one instant or zoned date-time from another, both inputs must be between the years 1678 and 2261, and the difference must be less than about 292 years. Outside these limits, the method can throw a [`DateTimeOverflowException`](/core/javadoc/io/deephaven/time/DateTimeUtils.DateTimeOverflowException.html) or return an incorrect value.
 
 Throws a [`DateTimeOverflowException`](/core/javadoc/io/deephaven/time/DateTimeUtils.DateTimeOverflowException.html) if the result is too large to represent, or if subtracting a length of time gives a result that is too small to represent. Subtracting a period that contains months or years from an [`Instant`](../../query-language/types/date-time.md#instant) throws the same exception.
 
@@ -156,6 +158,7 @@ source = emptyTable(4).update(
 - [Time in Deephaven](../../../conceptual/time-in-deephaven.md)
 - [Query language built-in constants](../../../how-to-guides/built-in-constants.md)
 - [An overview of query strings](../../../how-to-guides/query-string-overview.md)
+- [Date-time literals in query strings](../../../how-to-guides/date-time-literals.md)
 - [Date-time type](../../query-language/types/date-time.md)
 - [Durations](../../query-language/types/durations.md)
 - [Nulls](../../query-language/types/nulls.md)
