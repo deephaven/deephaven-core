@@ -37,9 +37,9 @@ The end of the time range. Used with a [`ZonedDateTime`](../../query-language/ty
 
 ## Returns
 
-The value of `end` minus `start` in microseconds, as a `long`, or [`NULL_LONG`](../../query-language/types/nulls.md) if either input is `null`. The result is negative if `end` is before `start`. A partial microsecond is dropped, not rounded.
+The value of `end` minus `start` in microseconds, as a `long`, or [`NULL_LONG`](../../query-language/types/nulls.md) if either input is `null`. The result is negative if `end` is before `start` by at least one microsecond. A partial microsecond is dropped, not rounded, so a smaller difference returns `0`.
 
-Both inputs must be between the years 1678 and 2261, and the difference must be less than about 292 years. Outside these limits, the method can throw a `DateTimeOverflowException` or return an incorrect value.
+Both inputs must be between the years 1678 and 2261, and the difference must be less than about 292 years. Outside these limits, the method can throw a [`DateTimeOverflowException`](/core/javadoc/io/deephaven/time/DateTimeUtils.DateTimeOverflowException.html) or return an incorrect value.
 
 ## Examples
 

@@ -65,6 +65,8 @@ The start of the window that contains the input, with the same type as `instant`
 
 Throws an `IllegalArgumentException` if the interval is zero or negative.
 
+The input must be between the years 1678 and 2261. Outside these limits, the method can throw a [`DateTimeOverflowException`](/core/javadoc/io/deephaven/time/DateTimeUtils.DateTimeOverflowException.html) or return an incorrect value.
+
 ## Examples
 
 The following example finds the start of the 15-minute window that contains an [`Instant`](../../query-language/types/date-time.md#instant). It first uses no offset, and then uses an offset of two minutes. The last call repeats the second with [`Duration`](../../query-language/types/durations.md) values. An [`Instant`](../../query-language/types/date-time.md#instant) prints in UTC, which is five hours ahead of ET on this date.

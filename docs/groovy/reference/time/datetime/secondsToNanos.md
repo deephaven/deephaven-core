@@ -24,7 +24,7 @@ The number of seconds to convert to nanoseconds.
 
 The number of nanoseconds as a `long`, or [`NULL_LONG`](../../query-language/types/nulls.md) if the input is [`NULL_LONG`](../../query-language/types/nulls.md).
 
-Throws a `DateTimeOverflowException` if the input is more than about 292 years in either direction, because the result does not fit in a `long`.
+Throws a [`DateTimeOverflowException`](/core/javadoc/io/deephaven/time/DateTimeUtils.DateTimeOverflowException.html) if the input is more than about 292 years in either direction, because the result does not fit in a `long`.
 
 ## Examples
 

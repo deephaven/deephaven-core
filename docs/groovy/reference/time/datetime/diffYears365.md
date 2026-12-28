@@ -41,7 +41,7 @@ The end of the time range. Used with a [`ZonedDateTime`](../../query-language/ty
 
 The value of `end` minus `start` in 365-day years, as a `double`, or [`NULL_DOUBLE`](../../query-language/types/nulls.md) if either input is `null`. The result is negative if `end` is before `start`.
 
-Both inputs must be between the years 1678 and 2261, and the difference must be less than about 292 years. Outside these limits, the method can throw a `DateTimeOverflowException` or return an incorrect value.
+Both inputs must be between the years 1678 and 2261, and the difference must be less than about 292 years. Outside these limits, the method can throw a [`DateTimeOverflowException`](/core/javadoc/io/deephaven/time/DateTimeUtils.DateTimeOverflowException.html) or return an incorrect value.
 
 ## Examples
 

@@ -2,7 +2,7 @@
 title: atMidnight
 ---
 
-`atMidnight` returns the start of the day (midnight) for a [date-time](../../query-language/types/date-time.md). If the input is already at midnight, the result is the same time.
+`atMidnight` returns the start of the day (midnight) for a [date-time](../../query-language/types/date-time.md). If the input is already at midnight, the result is the same time. If a clock change makes midnight occur twice, the result is the first midnight.
 
 An [`Instant`](../../query-language/types/date-time.md#instant) has no time zone, so its day is found in the time zone passed as `timeZone`. A [`ZonedDateTime`](../../query-language/types/date-time.md#zoneddatetime) uses its own time zone. For a `LocalDateTime` or `LocalDate`, `timeZone` is the time zone of the result.
 
