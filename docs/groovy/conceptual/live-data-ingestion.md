@@ -41,12 +41,12 @@ See [Connect to a Kafka stream](../how-to-guides/data-import-export/kafka-stream
 
 ### Another Deephaven server
 
-If another Deephaven server already has the table you need, you don't have to connect to the original source a second time. Subscribe to the table instead. Deephaven servers exchange live tables over [Barrage](./what-is-barrage.md), which sends the current rows first and then only the changes. The result is a local table that updates along with the remote one, and you can [filter](../how-to-guides/use-filters.md), [join](../how-to-guides/joins-exact-relational.md), or [aggregate](./aggregations.md) it like any other.
+If another Deephaven server already has the table you need, you don't have to connect to the original source a second time. Subscribe to the table instead. Deephaven servers exchange live tables over [Barrage](./what-is-barrage.md), which sends the current rows first and then only the changes. The exception is a [blink table](./table-types.md#specialization-3-blink): a subscription starts empty and receives only the rows that arrive after it begins. The result is a local table that updates along with the remote one, and you can [filter](../how-to-guides/use-filters.md), [join](../how-to-guides/joins-exact-relational.md), or [aggregate](./aggregations.md) it like any other.
 
 There are two ways to subscribe:
 
 - [`resolve`](../reference/data-import-export/uri.md) takes a URI that names the remote table. It's the simplest option, but the remote server must allow [anonymous authentication](../how-to-guides/authentication/auth-anon.md). See [Use URIs to share tables](../how-to-guides/use-uris.md).
-- A [`BarrageSession`](/core/javadoc/io/deephaven/client/impl/BarrageSession.html) connects with credentials. Its `subscribe` method returns a subscription, and calling `entireTable().get()` on that subscription gives you the live table. See [Capture remote tables with Barrage](../how-to-guides/capture-tables.md).
+- A [`BarrageSession`](/core/javadoc/io/deephaven/client/impl/BarrageSession.html) connects with credentials. Its [`subscribe`](/core/javadoc/io/deephaven/client/impl/BarrageSession.html) method returns a [`BarrageSubscription`](/core/javadoc/io/deephaven/client/impl/BarrageSubscription.html). Call `entireTable` on the subscription, then `get` on the result, for the live table. See [Capture remote tables with Barrage](../how-to-guides/capture-tables.md).
 
 This route also lets you split up the work: one server ingests and cleans the data, and others subscribe to the result.
 
@@ -128,7 +128,7 @@ prices = FunctionGeneratedTableFactory.create(fetchPrices, 5000)
 
 The function opens the script's [execution context](./execution-context.md) because it runs later, outside the script, and [`update`](../reference/table-operations/select/update.md) needs a context to compile its formulas.
 
-Each refresh replaces the whole table, even if only one row is different. The function also runs as part of an update cycle, so a slow function delays every other live table. This route suits small results that are quick to fetch. If the function is slow, run the request on your own thread and push the results with a [table publisher](#table-publisher) instead.
+Each refresh replaces the whole table, even if only one row is different. The function also runs as part of an update cycle, so a slow function delays every other live table. This route suits small results that are quick to fetch. If the request is slow, run it on your own thread and save each result, so that the function only returns the latest result it has saved. Don't push repeated copies of the same data through a [table publisher](#table-publisher): aggregations would count unchanged rows again, and deleted rows would never go away. A publisher suits sources that report each new event once.
 
 ## What kind of table you get
 
@@ -241,5 +241,6 @@ Some operations also depend on the table type: [a few aren't supported on blink 
 - [`update`](../reference/table-operations/select/update.md)
 - [URI](../reference/data-import-export/uri.md)
 - [`BarrageSession` Javadoc](/core/javadoc/io/deephaven/client/impl/BarrageSession.html)
+- [`BarrageSubscription` Javadoc](/core/javadoc/io/deephaven/client/impl/BarrageSubscription.html)
 - [`FunctionGeneratedTableFactory` Javadoc](/core/javadoc/io/deephaven/engine/table/impl/util/FunctionGeneratedTableFactory.html)
 - [`ParquetInstructions` Javadoc](/core/javadoc/io/deephaven/parquet/table/ParquetInstructions.html)

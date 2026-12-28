@@ -41,7 +41,7 @@ See [Connect to a Kafka stream](../how-to-guides/data-import-export/kafka-stream
 
 ### Another Deephaven server
 
-If another Deephaven server already has the table you need, you don't have to connect to the original source a second time. Subscribe to the table instead. Deephaven servers exchange live tables over [Barrage](./what-is-barrage.md), which sends the current rows first and then only the changes. The result is a local table that updates along with the remote one, and you can [filter](../how-to-guides/use-filters.md), [join](../how-to-guides/joins-exact-relational.md), or [aggregate](./aggregations.md) it like any other.
+If another Deephaven server already has the table you need, you don't have to connect to the original source a second time. Subscribe to the table instead. Deephaven servers exchange live tables over [Barrage](./what-is-barrage.md), which sends the current rows first and then only the changes. The exception is a [blink table](./table-types.md#specialization-3-blink): a subscription starts empty and receives only the rows that arrive after it begins. The result is a local table that updates along with the remote one, and you can [filter](../how-to-guides/use-filters.md), [join](../how-to-guides/joins-exact-relational.md), or [aggregate](./aggregations.md) it like any other.
 
 There are two ways to subscribe:
 
@@ -127,7 +127,7 @@ prices = function_generated_table(
 )
 ```
 
-Each refresh replaces the whole table, even if only one row is different. The function also runs as part of an update cycle, so a slow function delays every other live table. This route suits small results that are quick to fetch. If the function is slow, run the request on your own thread and push the results with a [table publisher](#table-publisher) instead.
+Each refresh replaces the whole table, even if only one row is different. The function also runs as part of an update cycle, so a slow function delays every other live table. This route suits small results that are quick to fetch. If the request is slow, run it on your own thread and save each result, so that the function only returns the latest result it has saved. Don't push repeated copies of the same data through a [table publisher](#table-publisher): aggregations would count unchanged rows again, and deleted rows would never go away. A publisher suits sources that report each new event once.
 
 ## What kind of table you get
 
