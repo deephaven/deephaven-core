@@ -2,18 +2,21 @@
 title: plus
 ---
 
-`plus` adds one time period to another.
+`plus` adds a length of time to a [date-time](../../query-language/types/date-time.md). It can also add two [`Duration`](../../query-language/types/durations.md) values or two [`Period`](../../query-language/types/periods.md) values.
 
 ## Syntax
 
-```
+```groovy syntax
 plus(instant, nanos)
 plus(instant, duration)
-plus(instant1, instant2)
 plus(instant, period)
 plus(dateTime, nanos)
 plus(dateTime, duration)
-plus(dateTime1, dateTime2)
+plus(dateTime, period)
+plus(localDateTime, period)
+plus(localDate, period)
+plus(duration1, duration2)
+plus(period1, period2)
 ```
 
 ## Parameters
@@ -21,67 +24,113 @@ plus(dateTime1, dateTime2)
 <ParamTable>
 <Param name="instant" type="Instant">
 
-Starting instant value.
-
-</Param>
-<Param name="instant1" type="Instant">
-
-Starting instant value.
-
-</Param>
-<Param name="dateTime" type="ZonedDateTime">
-
-Starting [date-time](../../query-language/types/date-time.md) value.
-
-</Param>
-<Param name="dateTime1" type="ZonedDateTime">
-
-Starting [date-time](../../query-language/types/date-time.md) value.
+The starting instant.
 
 </Param>
 <Param name="nanos" type="long">
 
-Number of nanoseconds to subtract.
+The number of nanoseconds to add.
 
 </Param>
 <Param name="duration" type="Duration">
 
-The time period to subtract.
+The [`Duration`](../../query-language/types/durations.md) to add. A duration is an exact length of time, such as `PT5H30M`.
 
 </Param>
 <Param name="period" type="Period">
 
-The time period to subtract.
+The [`Period`](../../query-language/types/periods.md) to add. A period is a length of calendar time, such as `P1M`.
+
+With an `instant`, the period can contain only days and weeks, and each day is exactly 24 hours. To add months or years, or days that follow daylight saving time changes, use a [`ZonedDateTime`](../../query-language/types/date-time.md#zoneddatetime).
 
 </Param>
-<Param name="instant2" type="Instant">
+<Param name="dateTime" type="ZonedDateTime">
 
-The time period to subtract.
+The starting zoned date-time.
 
 </Param>
-<Param name="dateTime2" type="ZonedDateTime">
+<Param name="localDateTime" type="LocalDateTime">
 
-The time period to subtract.
+The starting local date-time.
+
+</Param>
+<Param name="localDate" type="LocalDate">
+
+The starting local date.
+
+</Param>
+<Param name="duration1" type="Duration">
+
+The first duration.
+
+</Param>
+<Param name="duration2" type="Duration">
+
+The duration to add to `duration1`.
+
+</Param>
+<Param name="period1" type="Period">
+
+The first period.
+
+</Param>
+<Param name="period2" type="Period">
+
+The period to add to `period1`.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-The starting time plus the specified time period.
+The sum of the two inputs, with the same type as the first input. The result is `null` if either input is `null` or `nanos` is [`NULL_LONG`](../../query-language/types/nulls.md).
+
+Throws a `DateTimeOverflowException` if the result is too large or too small to represent. Adding a period that contains months or years to an [`Instant`](../../query-language/types/date-time.md#instant) throws the same exception.
 
 ## Examples
 
-```groovy order=:log
-dateTime = parseInstant("2020-01-02T00:00:00 ET")
-duration = parseDuration("PT5H3M35S")
+The following example adds a [`Duration`](../../query-language/types/durations.md), a [`Period`](../../query-language/types/periods.md), and a number of nanoseconds to an [`Instant`](../../query-language/types/date-time.md#instant). An [`Instant`](../../query-language/types/date-time.md#instant) prints in UTC, which is five hours ahead of ET on this date.
 
-println plus(dateTime, duration)
+```groovy order=:log
+instant = parseInstant("2020-01-02T00:00:00 ET")
+
+println plus(instant, parseDuration("PT5H3M35S"))
+println plus(instant, parsePeriod("P1D"))
+println plus(instant, 5 * SECOND)
+```
+
+The following example adds one day to a [`ZonedDateTime`](../../query-language/types/date-time.md#zoneddatetime) across the start of daylight saving time on March 10, 2024. The [`Period`](../../query-language/types/periods.md) keeps the local clock time at noon. The [`Duration`](../../query-language/types/durations.md) moves by exactly 24 hours, so the local clock time changes to 1 PM.
+
+```groovy order=:log
+dateTime = parseZonedDateTime("2024-03-09T12:00:00 ET")
+
+println plus(dateTime, parsePeriod("P1D"))
+println plus(dateTime, parseDuration("PT24H"))
+```
+
+The following example uses `plus` in a [query string](../../../how-to-guides/query-string-overview.md) to add one hour to each timestamp in a table.
+
+```groovy order=source
+source = emptyTable(4).update(
+    "Timestamp = '2024-02-28T12:00:00 ET' + ii * MINUTE",
+    "OneHourLater = plus(Timestamp, 'PT1H')"
+)
 ```
 
 ## Related documentation
 
 - [Time in Deephaven](../../../conceptual/time-in-deephaven.md)
+- [Query language built-in constants](../../../how-to-guides/built-in-constants.md)
+- [An overview of query strings](../../../how-to-guides/query-string-overview.md)
+- [Date-time type](../../query-language/types/date-time.md)
 - [Durations](../../query-language/types/durations.md)
+- [Nulls](../../query-language/types/nulls.md)
+- [Periods](../../query-language/types/periods.md)
+- [`minus`](./minus.md)
+- [`parseDuration`](./parseDuration.md)
 - [`parseInstant`](./parseInstant.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/time/DateTimeUtils.html#plus(java.time.Instant,long))
+- [`parsePeriod`](./parsePeriod.md)
+- [`parseZonedDateTime`](./parseZonedDateTime.md)
+- [`emptyTable`](../../table-operations/create/emptyTable.md)
+- [`update`](../../table-operations/select/update.md)
+- [Javadoc](/core/javadoc/io/deephaven/time/DateTimeUtils.html#plus(java.time.Instant,java.time.Duration))
