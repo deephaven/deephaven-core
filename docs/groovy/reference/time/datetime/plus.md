@@ -85,7 +85,7 @@ The period to add to `period1`.
 
 The sum of the two inputs, with the same type as the first input. The result is `null` if either input is `null` or `nanos` is [`NULL_LONG`](../../query-language/types/nulls.md).
 
-Throws a `DateTimeOverflowException` if the result is too large or too small to represent. Adding a period that contains months or years to an [`Instant`](../../query-language/types/date-time.md#instant) throws the same exception.
+Throws a [`DateTimeOverflowException`](/core/javadoc/io/deephaven/time/DateTimeUtils.DateTimeOverflowException.html) if the result is too large or too small to represent. Adding a period that contains months or years to an [`Instant`](../../query-language/types/date-time.md#instant) throws the same exception.
 
 ## Examples
 
