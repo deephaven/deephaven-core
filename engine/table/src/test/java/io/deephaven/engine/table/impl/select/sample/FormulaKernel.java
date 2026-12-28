@@ -76,12 +76,12 @@ public class FormulaKernel implements io.deephaven.engine.table.impl.select.form
     public static final io.deephaven.engine.table.impl.select.formula.FormulaKernelFactory __FORMULA_KERNEL_FACTORY = FormulaKernel::new;
 
     private final io.deephaven.vector.LongVector II_;
-    private final java.lang.Integer q;
+    private final int q;
 
     public FormulaKernel(io.deephaven.vector.Vector[] __vectors,
             io.deephaven.engine.context.QueryScopeParam[] __params) {
         II_ = (io.deephaven.vector.LongVector)__vectors[0];
-        q = (java.lang.Integer)__params[0].getValue();
+        q = (int)__params[0].getValue();
     }
 
     @Override
@@ -106,7 +106,7 @@ public class FormulaKernel implements io.deephaven.engine.table.impl.select.form
 
     private long applyFormulaPerItem(long II, long ii, int I, int i) {
         try {
-            return plus(plus(multiply(I, II), multiply(q.intValue(), ii)), II_.get(longCast(minus(i, 1))));
+            return plus(plus(multiply(I, II), multiply(q, ii)), II_.get(longCast(minus(i, 1))));
         } catch (java.lang.Exception __e) {
             throw new io.deephaven.engine.table.impl.select.FormulaEvaluationException("In formula: " + "I * II + q * ii + II_[i - 1]", __e);
         }

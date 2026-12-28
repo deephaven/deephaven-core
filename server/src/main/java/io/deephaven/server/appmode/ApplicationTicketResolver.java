@@ -94,6 +94,10 @@ public class ApplicationTicketResolver extends TicketResolverBase implements App
     @Override
     public SessionState.ExportObject<Flight.FlightInfo> flightInfoFor(
             @Nullable final SessionState session, final Flight.FlightDescriptor descriptor, final String logId) {
+        if (session == null) {
+            throw Exceptions.statusRuntimeException(Code.UNAUTHENTICATED,
+                    "Could not resolve '" + logId + "': no session to resolve application fields for");
+        }
         final AppFieldId id = appFieldIdFor(descriptor, logId);
         if (id.app == null) {
             throw Exceptions.statusRuntimeException(Code.FAILED_PRECONDITION,
@@ -153,6 +157,9 @@ public class ApplicationTicketResolver extends TicketResolverBase implements App
 
     @Override
     public void forAllFlightInfo(@Nullable SessionState session, Consumer<Flight.FlightInfo> visitor) {
+        if (session == null) {
+            return;
+        }
         applicationMap.values().forEach(app -> {
             app.listFields().forEach(field -> {
                 Object value = field.value();

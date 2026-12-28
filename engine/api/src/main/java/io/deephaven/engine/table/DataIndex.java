@@ -162,6 +162,8 @@ public interface DataIndex extends BasicDataIndex {
         }
         Assert.neq(indexToCallerOffsetMap.length, "indexToCallerOffsetMap.length", 1);
 
+        // Obtained once, as for the same order, so that this lookup stays usable for as long as the index's own does.
+        final RowKeyLookup indexLookup = rowKeyLookup();
         return new RowKeyLookup() {
             // This is the complex key we need to provide to our lookup function.
             final Object[] indexKey = new Object[indexToCallerOffsetMap.length];
@@ -176,15 +178,12 @@ public interface DataIndex extends BasicDataIndex {
                     indexKey[ii] = callerKeys[indexToCallerOffsetMap[ii]];
                 }
 
-                return rowKeyLookup().apply(indexKey, usePrev);
+                return indexLookup.apply(indexKey, usePrev);
             }
 
             // The caller's key chunks in the index's order, reused across chunked lookups.
             // noinspection unchecked
             final Chunk<? extends Values>[] indexKeyChunks = new Chunk[indexToCallerOffsetMap.length];
-
-            // The index's own lookup, obtained by the first chunked lookup.
-            RowKeyLookup indexLookup;
 
             @Override
             public void apply(
@@ -195,15 +194,12 @@ public interface DataIndex extends BasicDataIndex {
                 for (int ii = 0; ii < indexKeyChunks.length; ++ii) {
                     indexKeyChunks[ii] = callerKeyChunks[indexToCallerOffsetMap[ii]];
                 }
-                if (indexLookup == null) {
-                    indexLookup = rowKeyLookup();
-                }
                 indexLookup.apply(indexKeyChunks, rowKeys, usePrev);
             }
 
             @Override
             public long lastStateChangeStep() {
-                return rowKeyLookup().lastStateChangeStep();
+                return indexLookup.lastStateChangeStep();
             }
         };
     }

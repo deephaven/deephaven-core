@@ -36,6 +36,8 @@ The number of rows to read at a time. The default is 2048.
 
 A generator that yields a named tuple for each row in the table.
 
+The generator raises an error when it reads a [null](../../query-language/types/nulls.md) in a `Boolean` or `String` column, because NumPy `bool` and `str` arrays have no null value. Filter out the nulls with [`where`](../../table-operations/filter/where.md) first, or use [`iter_tuple`](./iter-tuple.md), which returns `None` for a null.
+
 ## Examples
 
 The following example iterates over a table in chunks of two rows of a time. No columns are given, so all columns are read.

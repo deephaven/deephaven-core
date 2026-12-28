@@ -38,6 +38,7 @@ import io.deephaven.engine.util.TableTools;
 import io.deephaven.test.types.OutOfBandTest;
 import io.deephaven.time.DateTimeUtils;
 import io.deephaven.util.QueryConstants;
+import io.deephaven.util.SafeCloseable;
 import io.deephaven.vector.IntVector;
 import io.deephaven.vector.IntVectorDirect;
 import io.deephaven.vector.LongVector;
@@ -668,6 +669,68 @@ public class TestRollupTable extends RefreshingTableTestCase {
         freeSnapshotTableChunks(snapshot2);
 
         assertEquals("Kammerhunde", rebased.getAttribute("Haustier"));
+    }
+
+    @Test
+    public void testRollupKeepsLockAfterEscalation() {
+        final LockEscalationProbe probe = makeLockEscalationProbe();
+        final QueryTable source = makeLockEscalationSource();
+        probe.arm(2);
+        makeLockEscalationRollup(source);
+        probe.assertLockKept(0, 1);
+    }
+
+    @Test
+    public void testRollupKeyFilterKeepsLockAfterEscalation() {
+        final LockEscalationProbe probe = makeLockEscalationProbe();
+        final RollupTable rollup = makeLockEscalationRollup(makeLockEscalationSource());
+        probe.arm(-1);
+        // filters the base level, then reaggregates it
+        try (final SafeCloseable ignored = QueryTable.disableParallelWhereForThread()) {
+            rollup.withFilter(WhereFilterFactory.getExpression("lockProbe.filter(-1, Key1)"));
+        }
+        probe.assertLockKept(0, 1);
+    }
+
+    @Test
+    public void testRollupSourceFilterKeepsLockAfterEscalation() {
+        final LockEscalationProbe probe = makeLockEscalationProbe();
+        final RollupTable rollup = makeLockEscalationRollup(makeLockEscalationSource());
+        probe.arm(-1);
+        // filters the source, then rebases onto it
+        try (final SafeCloseable ignored = QueryTable.disableParallelWhereForThread()) {
+            rollup.withFilter(WhereFilterFactory.getExpression("lockProbe.filter(-1, Sentinel)"));
+        }
+        probe.assertLockKept(0, 1, 2);
+    }
+
+    @Test
+    public void testRollupRebaseKeepsLockAfterEscalation() {
+        final LockEscalationProbe probe = makeLockEscalationProbe();
+        final RollupTable rollup = makeLockEscalationRollup(makeLockEscalationSource());
+        final QueryTable newSource = makeLockEscalationSource();
+        probe.arm(2);
+        rollup.rebase(newSource);
+        probe.assertLockKept(0, 1);
+    }
+
+    private static LockEscalationProbe makeLockEscalationProbe() {
+        final LockEscalationProbe probe = new LockEscalationProbe();
+        QueryScope.addParam("lockProbe", probe);
+        return probe;
+    }
+
+    private static QueryTable makeLockEscalationSource() {
+        return testRefreshingTable(
+                stringCol("Key1", "Alpha", "Bravo", "Alpha", "Charlie"),
+                stringCol("Key2", "Delta", "Delta", "Echo", "Echo"),
+                intCol("Sentinel", 1, 2, 3, 4));
+    }
+
+    private static RollupTable makeLockEscalationRollup(final Table source) {
+        // The base level (depth 2) is built first, and each level above reaggregates the one below.
+        return source.rollup(List.of(AggFormula("Probe", "lockProbe.call(__FORMULA_DEPTH__, sum(Sentinel))")),
+                "Key1", "Key2");
     }
 
     @Test

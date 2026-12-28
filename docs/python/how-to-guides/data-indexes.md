@@ -377,7 +377,7 @@ A table you [subscribe to from another worker](./use-uris.md) does not inherit t
 
 ## Persist data indexes with Parquet
 
-Deephaven can save data indexes along with your data when you [write a table to Parquet files](./data-import-export/parquet-export.md). By default, [`write`](../reference/data-import-export/Parquet/writeTable.md) saves every index on the table. [Export to Parquet](./data-import-export/parquet-export.md) lists the defaults of the other write functions. To save only some indexes, pass their key columns in the `index_columns` argument. If you name an index that doesn't exist yet, Deephaven creates a temporary one just for the write.
+Deephaven can save data indexes along with your data when you [write a table to Parquet files](./data-import-export/parquet-export.md). By default, [`write`](../reference/data-import-export/Parquet/writeTable.md) saves every index on the table. [Export to Parquet](./data-import-export/parquet-export.md) lists the defaults of the other write functions. To save only some indexes, pass their key columns in the `index_columns` argument. To save none, pass an empty list. If you name an index that doesn't exist yet, Deephaven creates a temporary one just for the write.
 
 When you [load static data from a Parquet file](./data-import-export/parquet-import.md), Deephaven also finds any saved indexes and registers them on the table. It reads an index from disk only when an operation uses it.
 

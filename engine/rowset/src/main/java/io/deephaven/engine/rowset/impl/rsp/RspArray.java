@@ -25,7 +25,6 @@ import java.util.PrimitiveIterator;
 import java.util.function.IntToLongFunction;
 import java.util.function.LongConsumer;
 
-import io.deephaven.engine.rowset.impl.RowSetUtils;
 
 import static io.deephaven.engine.rowset.impl.RowSetUtils.Comparator;
 
@@ -1569,20 +1568,6 @@ public abstract class RspArray<T extends RspArray> extends RefCountedCow<T> {
     }
 
     public int searchSpanIndex(final int startPos, final Comparator comp) {
-        if (RowSetUtils.GALLOP_SEARCH) {
-            return gallopSpanIndex(startPos, comp);
-        }
-        int i = binarySearchKeys(startPos, size, comp);
-        if (i < 0) {
-            i = -i - 2;
-            if (i < startPos) {
-                return startPos;
-            }
-        }
-        return i;
-    }
-
-    private int gallopSpanIndex(final int startPos, final Comparator comp) {
         Assert.lt(startPos, "startPos", size, "size");
         int low = startPos;
         int c = comp.directionToTargetFrom(firstValueAtIndex(low));
@@ -2395,24 +2380,6 @@ public abstract class RspArray<T extends RspArray> extends RefCountedCow<T> {
             }
         }
         return -(x + 1);
-    }
-
-    public int binarySearchKeys(final int fromIndex, final int toIndex, final Comparator comp) {
-        int low = fromIndex;
-        int high = toIndex - 1;
-        while (low <= high) {
-            final int middleIndex = (low + high) / 2;
-            final long middleValue = firstValueAtIndex(middleIndex);
-            final int c = comp.directionToTargetFrom(middleValue);
-            if (c < 0) {
-                high = middleIndex - 1;
-            } else if (c > 0) {
-                low = middleIndex + 1;
-            } else {
-                return middleIndex;
-            }
-        }
-        return -(low + 1);
     }
 
     public static long unsignedShortToLong(final short x) {
@@ -4569,17 +4536,24 @@ public abstract class RspArray<T extends RspArray> extends RefCountedCow<T> {
             final long flen = view.getFullBlockSpanLen();
             final long key = view.getKey();
             if (flen > 0) {
-                // Bounded by the span's last key rather than by one past it: a span reaching the top of the key
-                // space would overflow there, and the loop would read that as having nothing to visit.
+                // The last key itself, not one past it: a span can end at Long.MAX_VALUE, where one past overflows.
                 final long lastKey = getKeyForLastBlockInFullSpan(key, flen) + BLOCK_LAST;
-                for (long v = key + offset; v <= lastKey; ++v) {
-                    final boolean wantMore = lc.accept(v);
-                    if (!wantMore) {
-                        return false;
+                // See RowSetUtils.forEachRowKeyInRange for why this counts with an int. The loop is written out here
+                // because this code runs once per span, and C2 does not inline a call from code that runs so rarely.
+                // The bound is the loop's condition, although the break always ends the loop first, because C2 compiles
+                // this form to faster code than while (true).
+                long blockStart = key + offset;
+                while (blockStart <= lastKey) {
+                    final int count = (int) Math.min(lastKey - blockStart, BLOCK_LAST) + 1;
+                    for (int ii = 0; ii < count; ++ii) {
+                        if (!lc.accept(blockStart + ii)) {
+                            return false;
+                        }
                     }
-                    if (v == lastKey) {
+                    if (lastKey - blockStart < count) {
                         break;
                     }
+                    blockStart += count;
                 }
                 return true;
             }
@@ -4611,17 +4585,21 @@ public abstract class RspArray<T extends RspArray> extends RefCountedCow<T> {
             final long flen = view.getFullBlockSpanLen();
             final long key = view.getKey();
             if (flen > 0) {
-                // Bounded by the span's last key rather than by one past it: a span reaching the top of the key
-                // space would overflow there, and the loop would read that as having nothing to visit.
+                // The last key itself, not one past it: a span can end at Long.MAX_VALUE, where one past overflows.
                 final long lastKey = getKeyForLastBlockInFullSpan(key, flen) + BLOCK_LAST;
-                for (long v = key; v <= lastKey; ++v) {
-                    final boolean wantMore = lc.accept(v);
-                    if (!wantMore) {
-                        return false;
+                // See forEachLongInSpanWithOffset for why this loop counts with an int and is written out here.
+                long blockStart = key;
+                while (blockStart <= lastKey) {
+                    final int count = (int) Math.min(lastKey - blockStart, BLOCK_LAST) + 1;
+                    for (int ii = 0; ii < count; ++ii) {
+                        if (!lc.accept(blockStart + ii)) {
+                            return false;
+                        }
                     }
-                    if (v == lastKey) {
+                    if (lastKey - blockStart < count) {
                         break;
                     }
+                    blockStart += count;
                 }
                 return true;
             }
