@@ -184,7 +184,7 @@ public class DhFormulaColumn extends AbstractFormulaColumn {
 
         try {
             final QueryLanguageParser.Result result = FormulaAnalyzer.parseFormula(
-                    formulaString, columnDefinitionMap, Collections.emptyMap(),
+                    formulaString, columnDefinitionMap,
                     compilationRequestProcessor.getFormulaImports());
             analyzedFormula = FormulaAnalyzer.analyze(formulaString, columnDefinitionMap, result);
             hasConstantValue = result.isConstantValueExpression();

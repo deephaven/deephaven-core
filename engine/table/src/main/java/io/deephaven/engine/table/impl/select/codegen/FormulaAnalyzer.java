@@ -132,8 +132,7 @@ public class FormulaAnalyzer {
      * Get the compiled formula for a given formula string.
      *
      * @param formulaString The raw formula string
-     * @param availableColumns The columns available for use in the formula
-     * @param columnRenames Outer to inner column name mapping
+     * @param availableColumns The columns available for use in the formula, each under the name the formula reads it by
      * @param imports The query scope variables, package, class, and static imports
      * @return The parsed formula {@link QueryLanguageParser.Result result}
      * @throws Exception If the formula cannot be parsed
@@ -141,9 +140,8 @@ public class FormulaAnalyzer {
     public static QueryLanguageParser.Result parseFormula(
             @NotNull final String formulaString,
             @NotNull final Map<String, ColumnDefinition<?>> availableColumns,
-            @NotNull final Map<String, String> columnRenames,
             @NotNull final Imports imports) throws Exception {
-        final FormulaEnvironment env = environment(availableColumns, columnRenames, imports);
+        final FormulaEnvironment env = environment(availableColumns, imports);
         // the parser adds the time literals' variables
         return new QueryLanguageParser(formulaString, env.packageImports(), env.classImports(), env.staticImports(),
                 env.variables(), env.variableTypeArguments(), env.queryScopeVariables(), env.columnVariables(),
@@ -154,9 +152,8 @@ public class FormulaAnalyzer {
     /** The names a formula over {@code availableColumns} may read, for any backend; see {@link FormulaEnvironment}. */
     public static FormulaEnvironment environment(
             @NotNull final Map<String, ColumnDefinition<?>> availableColumns,
-            @NotNull final Map<String, String> columnRenames,
             @NotNull final Imports imports) {
-        return FormulaEnvironment.of(availableColumns, columnRenames, imports.getPackageImports(),
+        return FormulaEnvironment.of(availableColumns, imports.getPackageImports(),
                 imports.getClassImports(), imports.getStaticImports(), imports.getQueryScopeVariables());
     }
 

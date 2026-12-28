@@ -17,14 +17,12 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.BiConsumer;
 
 import static io.deephaven.engine.table.impl.select.AbstractFormulaColumn.COLUMN_SUFFIX;
 
 /**
  * The names a formula over a table may read, with their types: the row variables {@code i}, {@code ii} and {@code k},
- * the columns (renamed ones first), the column arrays ({@code X_}), then the query-scope variables; an earlier name
- * hides a later one.
+ * the columns, the column arrays ({@code X_}), then the query-scope variables; an earlier name hides a later one.
  *
  * @param packageImports wildcard package imports
  * @param classImports individual class imports
@@ -47,13 +45,10 @@ public record FormulaEnvironment(
         Set<String> columnArrays) {
 
     /**
-     * The environment of a formula over {@code availableColumns}.
-     *
-     * @param columnRenames outer to inner column names; an outer name is a column too, ahead of the others
+     * The environment of a formula over {@code availableColumns}, each under the name the formula reads it by.
      */
     public static FormulaEnvironment of(
             @NotNull final Map<String, ColumnDefinition<?>> availableColumns,
-            @NotNull final Map<String, String> columnRenames,
             @NotNull final Collection<Package> packageImports,
             @NotNull final Collection<Class<?>> classImports,
             @NotNull final Collection<Class<?>> staticImports,
@@ -70,11 +65,11 @@ public record FormulaEnvironment(
 
         final Map<String, Class<?>[]> possibleVariableParameterizedTypes = new HashMap<>();
 
-        // Column names get the highest priority.
-        final BiConsumer<String, ColumnDefinition<?>> processColumn = (columnName, column) -> {
+        // Column names get the highest priority after i, ii and k, which hide a column of their name.
+        for (final ColumnDefinition<?> column : availableColumns.values()) {
+            final String columnName = column.getName();
             if (!columnVariables.add(columnName)) {
-                // this column was renamed
-                return;
+                continue;
             }
 
             possibleVariables.put(columnName, column.getDataType());
@@ -83,28 +78,16 @@ public record FormulaEnvironment(
             if (compType != null && !compType.isPrimitive()) {
                 possibleVariableParameterizedTypes.put(columnName, new Class[] {compType});
             }
-        };
-
-        // Renames trump the original columns; so they go first.
-        for (Map.Entry<String, String> columnRename : columnRenames.entrySet()) {
-            final String columnName = columnRename.getKey();
-            final ColumnDefinition<?> column = availableColumns.get(columnRename.getValue());
-            processColumn.accept(columnName, column);
-        }
-
-        // Now process the original columns.
-        for (ColumnDefinition<?> columnDefinition : availableColumns.values()) {
-            processColumn.accept(columnDefinition.getName(), columnDefinition);
         }
 
         // Column arrays come between columns and parameters.
         final Set<String> columnArrays = new HashSet<>();
-        final BiConsumer<String, ColumnDefinition<?>> processColumnArray = (columnName, column) -> {
-            final String columnArrayName = columnName + COLUMN_SUFFIX;
+        for (final ColumnDefinition<?> column : availableColumns.values()) {
+            final String columnArrayName = column.getName() + COLUMN_SUFFIX;
 
             if (!columnVariables.add(columnArrayName)) {
-                // Either this is a rename or overloads an existing column name.
-                return;
+                // a column of this name hides the array
+                continue;
             }
             columnArrays.add(columnArrayName);
 
@@ -114,18 +97,6 @@ public record FormulaEnvironment(
             if (vectorType == ObjectVector.class) {
                 possibleVariableParameterizedTypes.put(columnArrayName, new Class[] {column.getDataType()});
             }
-        };
-
-        // Renames still trump the original columns; so they go first.
-        for (Map.Entry<String, String> columnRename : columnRenames.entrySet()) {
-            final String columnName = columnRename.getKey();
-            final ColumnDefinition<?> column = availableColumns.get(columnRename.getValue());
-            processColumnArray.accept(columnName, column);
-        }
-
-        // Now process the original columns.
-        for (ColumnDefinition<?> columnDefinition : availableColumns.values()) {
-            processColumnArray.accept(columnDefinition.getName(), columnDefinition);
         }
 
         // Parameters come last.

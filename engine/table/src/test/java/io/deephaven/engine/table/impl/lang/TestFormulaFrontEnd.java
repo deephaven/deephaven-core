@@ -42,7 +42,7 @@ public class TestFormulaFrontEnd {
     @Test
     public void fromATablesEnvironment() throws Exception {
         final FormulaEnvironment environment = FormulaEnvironment.of(
-                Map.of("X", ColumnDefinition.ofInt("X"), "S", ColumnDefinition.ofString("S")), Map.of(),
+                Map.of("X", ColumnDefinition.ofInt("X"), "S", ColumnDefinition.ofString("S")),
                 List.of(String.class.getPackage()), List.of(), List.of(QueryLanguageFunctionUtils.class),
                 Map.of("X", "hidden", "factor", 3));
         final TypedFormula typed = FormulaFrontEnd.builder("X * factor + X_.size() + i").environment(environment)
