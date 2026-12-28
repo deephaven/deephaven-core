@@ -4,7 +4,7 @@ title: columnsToRows
 
 The `columnsToRows` method converts a table's columns into rows, reshaping a wide table into a long one (an operation also called unpivoting or melting). It is a static method of the [`ColumnsToRowsTransform`](/core/javadoc/io/deephaven/engine/table/impl/util/ColumnsToRowsTransform.html) class. Groovy scripts do not import that class by default, so import it with `import io.deephaven.engine.table.impl.util.ColumnsToRowsTransform`.
 
-The input columns that become rows are the transposed columns. The result has:
+The input columns that become rows are the transposed columns. The result replaces them with two kinds of columns:
 
 - A label column identifies the transposed column that each value came from. By default it holds the column's name. The `labels` parameter supplies other labels.
 - One or more value columns hold the values from the transposed columns.
@@ -13,9 +13,9 @@ Each row of the source table becomes one output row for each label.
 
 ## When to use
 
-Use `columnsToRows` to turn several columns that hold the same kind of value, such as bid, ask, and last prices, into rows with a label column and one or more value columns. To reshape in the other direction, turning the distinct values of a column into new columns, use [`keyedTranspose`](./keyedTranspose.md), which aggregates the values for each combination of row and column keys.
+Use `columnsToRows` to turn several columns that hold the same kind of value — such as bid, ask, and last prices — into rows with a label column and one or more value columns. To reshape in the other direction, turning the distinct values of a column into new columns, use [`keyedTranspose`](./keyedTranspose.md), which aggregates the values for each combination of row and column keys.
 
-[`update`](../select/update.md) followed by [`ungroup`](../group-and-aggregate/ungroup.md) can produce the same labels and values, but that approach has two costs. It builds a label array and a value array for every source row, which adds overhead. It also keeps the original columns, which must then be removed with [`dropColumns`](../select/drop-columns.md). `columnsToRows` creates no arrays and drops the transposed columns.
+[`update`](../select/update.md) followed by [`ungroup`](../group-and-aggregate/ungroup.md) can produce the same labels and values, but that approach has two costs. It builds a label array and a value array for every source row, which adds overhead. It also keeps the original columns, so a separate [`dropColumns`](../select/drop-columns.md) call must remove them. `columnsToRows` creates no arrays and drops the transposed columns.
 
 `columnsToRows` has three overloads, shown in this order under [Syntax](#syntax):
 

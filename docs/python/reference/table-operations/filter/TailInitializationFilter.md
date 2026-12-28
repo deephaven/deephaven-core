@@ -47,7 +47,7 @@ The [add-only](../../../conceptual/table-types.md#specialization-2-add-only) sou
 </Param>
 <Param name="ts_col" type="str">
 
-The name of the timestamp column used to determine recency. The column must be an `Instant` column. Passing a column of another type, such as epoch nanoseconds stored as a `long`, raises a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError).
+The name of the timestamp column used to determine recency. The column must be an [`Instant`](../../query-language/types/date-time.md#instant) column. Passing a column of another type, such as epoch nanoseconds stored as a `long`, raises a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError).
 
 </Param>
 <Param name="period" type="DurationLike">
@@ -88,16 +88,13 @@ Both methods raise a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephav
 
 `most_recent_rows` also raises a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError) when `row_count` is negative.
 
-`most_recent` also raises a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError) when `ts_col` is not an `Instant` column.
+`most_recent` also raises a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError) when:
 
-`most_recent` also raises a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError) when `ts_col` names a column the table does not have, or when `period` is `None` or cannot be converted to a duration.
+- `ts_col` names a column that the table does not have or that is not an [`Instant`](../../query-language/types/date-time.md#instant) column.
+- `period` is `None` or cannot be converted to a duration.
+- A timestamp that it checks is null or out of order.
 
-`most_recent` does not check every row. It checks only the first and last timestamps of each partition and the timestamp at each midpoint the binary search visits. It raises a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError) when:
-
-- One of those timestamps is null.
-- Those timestamps are out of order.
-
-A null or out-of-order timestamp elsewhere in the partition may go undetected, and the result is then undefined. These checks do not apply to `most_recent_rows`.
+`most_recent` does not check every row. It checks only the first and last timestamps of each partition and the timestamp at each midpoint the binary search visits. A null or out-of-order timestamp elsewhere in the partition may go undetected, and the result is then undefined. These checks do not apply to `most_recent_rows`.
 
 ## Examples
 

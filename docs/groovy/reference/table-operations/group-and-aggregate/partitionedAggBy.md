@@ -101,7 +101,7 @@ resultTable = result.table()
 testDrive = result.constituentFor("Test Drive")
 ```
 
-The following example passes an `initialGroups` table that lists `Deephaven Road`, `Test Drive`, and `Main Street`. `source` has no rows for `Main Street`. The example calls `partitionedAggBy` twice, once with `preserveEmpty` set to `true` and once with it set to `false`, and assigns each result's underlying [`table`](../partitioned-tables/table.md) to `preservedTable` and `droppedTable`:
+The following example passes an `initialGroups` table that lists `Deephaven Road`, `Test Drive`, and `Main Street`. `source` has no rows for `Main Street`. The example calls `partitionedAggBy` twice — once with `preserveEmpty` set to `true` and once with it set to `false`. It assigns the underlying [`table`](../partitioned-tables/table.md) of the first result to `preservedTable` and of the second to `droppedTable`:
 
 - In `preservedTable`, all three initial groups appear first, in the order `initialGroups` lists them, followed by `Community Circle`. `Main Street` has a null `Size` and an empty constituent table.
 - In `droppedTable`, `Main Street` does not appear. `Deephaven Road` and `Test Drive` still come first, ahead of `Community Circle`.

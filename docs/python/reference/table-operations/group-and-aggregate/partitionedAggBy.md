@@ -117,7 +117,7 @@ result_table = result.table
 test_drive = result.get_constituent("Test Drive")
 ```
 
-The following example passes an `initial_groups` table that lists `Deephaven Road`, `Test Drive`, and `Main Street`. `source` has no rows for `Main Street`. The example calls `partitioned_agg_by` twice, once with `preserve_empty=True` and once with `preserve_empty=False`, and assigns each result's underlying [`table`](../partitioned-tables/metadata-methods.md#table) to `preserved_table` and `dropped_table`:
+The following example passes an `initial_groups` table that lists `Deephaven Road`, `Test Drive`, and `Main Street`. `source` has no rows for `Main Street`. The example calls `partitioned_agg_by` twice — once with `preserve_empty=True` and once with `preserve_empty=False`. It assigns the underlying [`table`](../partitioned-tables/metadata-methods.md#table) of the first result to `preserved_table` and of the second to `dropped_table`:
 
 - In `preserved_table`, all three initial groups appear first, in the order `initial_groups` lists them, followed by `Community Circle`. `Main Street` has a null `Size` and an empty constituent table.
 - In `dropped_table`, `Main Street` does not appear. `Deephaven Road` and `Test Drive` still come first, ahead of `Community Circle`.

@@ -48,7 +48,7 @@ The [add-only](../../../conceptual/table-types.md#specialization-2-add-only) sou
 </Param>
 <Param name="timestampName" type="String">
 
-The name of the timestamp column used to determine recency. The column must be an `Instant` column. Passing a column of another type, such as epoch nanoseconds stored as a `long`, throws a `ClassCastException`.
+The name of the timestamp column used to determine recency. The column must be an [`Instant`](../../query-language/types/date-time.md#instant) column. Passing a column of another type, such as epoch nanoseconds stored as a `long`, throws a `ClassCastException`.
 
 </Param>
 <Param name="period" type="String">
@@ -70,12 +70,12 @@ The [add-only](../../../conceptual/table-types.md#specialization-2-add-only) sou
 </Param>
 <Param name="timestampName" type="String">
 
-The name of the timestamp column used to determine recency. The column must be an `Instant` column. Passing a column of another type, such as epoch nanoseconds stored as a `long`, throws a `ClassCastException`.
+The name of the timestamp column used to determine recency. The column must be an [`Instant`](../../query-language/types/date-time.md#instant) column. Passing a column of another type, such as epoch nanoseconds stored as a `long`, throws a `ClassCastException`.
 
 </Param>
 <Param name="nanos" type="long">
 
-The look-behind window in nanoseconds, measured from the newest timestamp in each partition. A value of `0` keeps only the rows that share the newest timestamp in each partition. A negative period keeps no rows.
+The look-behind window in nanoseconds, measured from the newest timestamp in each partition. A value of `0` keeps only the rows that share the newest timestamp in each partition. A negative value keeps no rows.
 
 </Param>
 </ParamTable>
@@ -113,7 +113,7 @@ Both methods throw an `IllegalArgumentException` when the source table is not [a
 
 `mostRecent` also throws a `ClassCastException` when `timestampName` is not an `Instant` column.
 
-`mostRecent` also throws an `IllegalArgumentException` when `timestampName` names a column the table does not have. The `String` overload throws a `DateTimeParseException` when `period` cannot be parsed as a duration.
+`mostRecent` also throws an `IllegalArgumentException` when `timestampName` names a column the table does not have. The `String` overload throws a `DateTimeUtils.DateTimeParseException` when `period` cannot be parsed as a duration.
 
 `mostRecent` does not check every row. It checks only the first and last timestamps of each partition and the timestamp at each midpoint the binary search visits. It throws an `IllegalArgumentException` when:
 
