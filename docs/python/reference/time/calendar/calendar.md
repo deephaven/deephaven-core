@@ -2,7 +2,7 @@
 title: calendar
 ---
 
-`calendar` returns the [business calendar](../../../how-to-guides/business-calendar.md) with the given name. If no name is given, it returns the default calendar, which is `UTC` unless it is changed with [`set_calendar`](./set-calendar.md) or the `Calendar.default` [configuration property](../../../how-to-guides/configuration/configuration-properties.md).
+`calendar` returns the [business calendar](../../../how-to-guides/business-calendar.md) with the given name. If no name is given, it returns the default calendar, which is `UTC` unless [`set_calendar`](./set-calendar.md) or the `Calendar.default` [configuration property](../../../how-to-guides/configuration/configuration-properties.md) changes it.
 
 ## Syntax
 
@@ -66,6 +66,8 @@ result = source.update(["IsBizDay = nyse_cal.isBusinessDay(Timestamp)"])
 
 - [Work with calendars](../../../how-to-guides/business-calendar.md)
 - [Configuration properties](../../../how-to-guides/configuration/configuration-properties.md)
+- [An overview of query strings](../../../how-to-guides/query-string-overview.md)
+- [Date-time literals in query strings](../../../how-to-guides/date-time-literals.md)
 - [`add_calendar`](./add-calendar.md)
 - [`calendar_name`](./calendar-name.md)
 - [`calendar_names`](./calendar-names.md)

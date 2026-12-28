@@ -2,7 +2,7 @@
 title: add_calendar
 ---
 
-`add_calendar` adds a [business calendar](../../../how-to-guides/business-calendar.md) to the set of available calendars. A business calendar defines the business hours, weekends, and holidays for a time zone. After a calendar is added, get it by name with [`calendar`](./calendar.md).
+`add_calendar` adds a [business calendar](../../../how-to-guides/business-calendar.md) to the set of available calendars. A business calendar defines the business hours, weekends, and holidays for a time zone. After adding a calendar, get it by name with [`calendar`](./calendar.md).
 
 ## Syntax
 

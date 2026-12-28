@@ -25,7 +25,7 @@ The Java value to convert. If `None` is provided, `None` is returned. Any other 
 
 ## Returns
 
-A [`datetime.datetime`](https://docs.python.org/3/library/datetime.html#datetime.datetime), or `None` if the input is `None`. The result has no time zone. It holds the time in the local time zone of the Python process, even if a [`ZonedDateTime`](../../query-language/types/date-time.md#zoneddatetime) has a different time zone. The result is rounded to microseconds.
+A [`datetime.datetime`](https://docs.python.org/3/library/datetime.html#datetime.datetime), or `None` if the input is `None`. The result has no time zone. It holds the time in the local time zone of the Python process, even if a [`ZonedDateTime`](../../query-language/types/date-time.md#zoneddatetime) has a different time zone. The result is rounded to microseconds. On Windows with Python older than 3.15, a time before 1970 raises a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError).
 
 ## Examples
 

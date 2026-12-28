@@ -69,7 +69,7 @@ result = time_window(source, "Timestamp", 5_000_000_000, "WithinLastFiveSeconds"
 ## Related documentation
 
 - [Deephaven's live directed acyclic graph (DAG)](../../conceptual/dag.md)
-- [How to use filters](../../how-to-guides/use-filters.md)
+- [Filter table data](../../how-to-guides/use-filters.md)
 - [Date-time type](../query-language/types/date-time.md)
 - [`time_table`](../table-operations/create/timeTable.md)
 - [Pydoc](/core/pydoc/code/deephaven.experimental.html#deephaven.experimental.time_window)

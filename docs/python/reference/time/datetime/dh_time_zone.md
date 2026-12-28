@@ -2,7 +2,7 @@
 title: dh_time_zone
 ---
 
-`dh_time_zone` returns the default time zone of the Deephaven server. To change the default, see [How to set the timezone](../../community-questions/set-timezone.md).
+`dh_time_zone` returns the default time zone of the Deephaven server. To change the default, see [How do I set the default time zone in Deephaven Community Core?](../../community-questions/set-timezone.md).
 
 > [!IMPORTANT]
 > In [query strings](../../../how-to-guides/query-string-overview.md), use the built-in function [`timeZone`](/core/javadoc/io/deephaven/time/DateTimeUtils.html#timeZone()) instead of `dh_time_zone`. For more information, see:
@@ -41,7 +41,7 @@ print(dh_time_zone())
 - [The Python-Java boundary and how it affects query efficiency](../../../conceptual/python-java-boundary.md)
 - [An overview of query strings](../../../how-to-guides/query-string-overview.md)
 - [Auto-imported functions](../../query-language/query-library/auto-imported/index.md)
-- [How to set the timezone](../../community-questions/set-timezone.md)
+- [How do I set the default time zone in Deephaven Community Core?](../../community-questions/set-timezone.md)
 - [`dh_now`](./dh_now.md)
 - [`dh_today`](./dh_today.md)
 - [`time_zone_alias_add`](./time_zone_alias_add.md)

@@ -2,7 +2,7 @@
 title: calendar_name
 ---
 
-`calendar_name` returns the name of the default [business calendar](../../../how-to-guides/business-calendar.md). The default calendar is `UTC` unless it is changed with [`set_calendar`](./set-calendar.md) or the `Calendar.default` [configuration property](../../../how-to-guides/configuration/configuration-properties.md).
+`calendar_name` returns the name of the default [business calendar](../../../how-to-guides/business-calendar.md). The default calendar is `UTC` unless [`set_calendar`](./set-calendar.md) or the `Calendar.default` [configuration property](../../../how-to-guides/configuration/configuration-properties.md) changes it.
 
 ## Syntax
 
