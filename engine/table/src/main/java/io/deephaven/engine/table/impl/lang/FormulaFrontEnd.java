@@ -72,6 +72,14 @@ final class FormulaFrontEnd {
             return this;
         }
 
+        /** The imports, variables, query-scope values and columns of {@code environment}. */
+        Builder environment(final FormulaEnvironment environment) {
+            return imports(environment.packageImports(), environment.classImports(), environment.staticImports())
+                    .variables(environment.variables(), environment.variableTypeArguments())
+                    .queryScopeVariables(environment.queryScopeVariables())
+                    .columns(environment.columnVariables());
+        }
+
         /** The names the formula may read, columns included, with their types and type arguments. */
         Builder variables(final Map<String, Class<?>> variables,
                 final Map<String, Class<?>[]> variableTypeArguments) {

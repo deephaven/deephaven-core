@@ -7,21 +7,15 @@ import io.deephaven.api.util.NameValidator;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.context.QueryLibrary;
 import io.deephaven.engine.table.ColumnDefinition;
+import io.deephaven.engine.table.impl.lang.FormulaEnvironment;
 import io.deephaven.engine.table.impl.lang.QueryLanguageParser;
-import io.deephaven.engine.table.impl.select.QueryScopeParamTypeUtil;
-import io.deephaven.vector.ObjectVector;
 import io.deephaven.engine.table.impl.select.DhFormulaColumn;
 import io.deephaven.engine.table.impl.select.formula.FormulaSourceDescriptor;
 import io.deephaven.internal.log.LoggerFactory;
 import io.deephaven.io.logger.Logger;
 import org.jetbrains.annotations.NotNull;
 
-import java.lang.reflect.ParameterizedType;
-import java.lang.reflect.Type;
 import java.util.*;
-import java.util.function.BiConsumer;
-
-import static io.deephaven.engine.table.impl.select.AbstractFormulaColumn.COLUMN_SUFFIX;
 
 public class FormulaAnalyzer {
     private static final Logger log = LoggerFactory.getLogger(FormulaAnalyzer.class);
@@ -92,10 +86,24 @@ public class FormulaAnalyzer {
                 .append(" isConstantValueExpression=").append(queryLanguageResult.isConstantValueExpression())
                 .endl();
 
+        final FormulaSourceDescriptor descriptor = describe(columnDefinitionMap,
+                queryLanguageResult.getVariablesUsed(), queryLanguageResult.getPossibleParams(),
+                queryLanguageResult.getType());
+        return new Result(descriptor, rawFormulaString, queryLanguageResult.getConvertedExpression(),
+                queryLanguageResult.isConstantValueExpression());
+    }
+
+    /**
+     * What a formula reads, for any backend: of {@code variablesUsed}, the row variables and columns, the column arrays
+     * (by column name), and the query-scope variables; and its result type, a {@code boolean} boxed.
+     */
+    public static FormulaSourceDescriptor describe(final Map<String, ColumnDefinition<?>> columnDefinitionMap,
+            final Collection<String> variablesUsed, final Map<String, Object> possibleParams,
+            final Class<?> type) {
         final List<String> usedColumns = new ArrayList<>();
         final List<String> userParams = new ArrayList<>();
         final List<String> usedColumnArrays = new ArrayList<>();
-        for (String variable : queryLanguageResult.getVariablesUsed()) {
+        for (String variable : variablesUsed) {
             final String colSuffix = DhFormulaColumn.COLUMN_SUFFIX;
             final String bareName;
             if (variable.equals("i") || variable.equals("ii") || variable.equals("k")) {
@@ -106,21 +114,18 @@ public class FormulaAnalyzer {
                     null != columnDefinitionMap
                             .get(bareName = variable.substring(0, variable.length() - colSuffix.length()))) {
                 usedColumnArrays.add(bareName);
-            } else if (queryLanguageResult.getPossibleParams().containsKey(variable)) {
+            } else if (possibleParams.containsKey(variable)) {
                 userParams.add(variable);
             }
         }
-        Class<?> returnedType = queryLanguageResult.getType();
+        Class<?> returnedType = type;
         if (returnedType == boolean.class) {
             returnedType = Boolean.class;
         }
-        final String cookedFormulaString = queryLanguageResult.getConvertedExpression();
-        return new Result(returnedType,
+        return new FormulaSourceDescriptor(returnedType,
                 usedColumns.toArray(String[]::new),
                 usedColumnArrays.toArray(String[]::new),
-                userParams.toArray(String[]::new),
-                rawFormulaString, cookedFormulaString,
-                queryLanguageResult.isConstantValueExpression());
+                userParams.toArray(String[]::new));
     }
 
     /**
@@ -138,97 +143,20 @@ public class FormulaAnalyzer {
             @NotNull final Map<String, ColumnDefinition<?>> availableColumns,
             @NotNull final Map<String, String> columnRenames,
             @NotNull final Imports imports) throws Exception {
-        final Map<String, Class<?>> possibleVariables = new HashMap<>();
-        possibleVariables.put("i", int.class);
-        possibleVariables.put("ii", long.class);
-        possibleVariables.put("k", long.class);
-
-        final Set<String> columnVariables = new HashSet<>();
-        columnVariables.add("i");
-        columnVariables.add("ii");
-        columnVariables.add("k");
-
-        final Map<String, Class<?>[]> possibleVariableParameterizedTypes = new HashMap<>();
-
-        // Column names get the highest priority.
-        final BiConsumer<String, ColumnDefinition<?>> processColumn = (columnName, column) -> {
-            if (!columnVariables.add(columnName)) {
-                // this column was renamed
-                return;
-            }
-
-            possibleVariables.put(columnName, column.getDataType());
-
-            final Class<?> compType = column.getComponentType();
-            if (compType != null && !compType.isPrimitive()) {
-                possibleVariableParameterizedTypes.put(columnName, new Class[] {compType});
-            }
-        };
-
-        // Renames trump the original columns; so they go first.
-        for (Map.Entry<String, String> columnRename : columnRenames.entrySet()) {
-            final String columnName = columnRename.getKey();
-            final ColumnDefinition<?> column = availableColumns.get(columnRename.getValue());
-            processColumn.accept(columnName, column);
-        }
-
-        // Now process the original columns.
-        for (ColumnDefinition<?> columnDefinition : availableColumns.values()) {
-            processColumn.accept(columnDefinition.getName(), columnDefinition);
-        }
-
-        // Column arrays come between columns and parameters.
-        final BiConsumer<String, ColumnDefinition<?>> processColumnArray = (columnName, column) -> {
-            final String columnArrayName = columnName + COLUMN_SUFFIX;
-
-            if (!columnVariables.add(columnArrayName)) {
-                // Either this is a rename or overloads an existing column name.
-                return;
-            }
-
-            final Class<?> vectorType = DhFormulaColumn.getVectorType(column.getDataType());
-            possibleVariables.put(columnArrayName, vectorType);
-
-            if (vectorType == ObjectVector.class) {
-                possibleVariableParameterizedTypes.put(columnArrayName, new Class[] {column.getDataType()});
-            }
-        };
-
-        // Renames still trump the original columns; so they go first.
-        for (Map.Entry<String, String> columnRename : columnRenames.entrySet()) {
-            final String columnName = columnRename.getKey();
-            final ColumnDefinition<?> column = availableColumns.get(columnRename.getValue());
-            processColumnArray.accept(columnName, column);
-        }
-
-        // Now process the original columns.
-        for (ColumnDefinition<?> columnDefinition : availableColumns.values()) {
-            processColumnArray.accept(columnDefinition.getName(), columnDefinition);
-        }
-
-        // Parameters come last.
-        for (Map.Entry<String, Object> param : imports.queryScopeVariables.entrySet()) {
-            if (possibleVariables.containsKey(param.getKey())) {
-                // Columns and column arrays take precedence over parameters.
-                continue;
-            }
-
-            possibleVariables.put(param.getKey(), QueryScopeParamTypeUtil.getDeclaredClass(param.getValue()));
-
-            Type declaredType = QueryScopeParamTypeUtil.getDeclaredType(param.getValue());
-            if (declaredType instanceof ParameterizedType) {
-                ParameterizedType pt = (ParameterizedType) declaredType;
-                Class<?>[] paramTypes = Arrays.stream(pt.getActualTypeArguments())
-                        .map(QueryScopeParamTypeUtil::classFromType)
-                        .toArray(Class<?>[]::new);
-                possibleVariableParameterizedTypes.put(param.getKey(), paramTypes);
-            }
-        }
-
+        final FormulaEnvironment env = environment(availableColumns, columnRenames, imports);
         // the parser adds the time literals' variables
-        return new QueryLanguageParser(formulaString, imports.getPackageImports(),
-                imports.getClassImports(), imports.getStaticImports(), possibleVariables,
-                possibleVariableParameterizedTypes, imports.getQueryScopeVariables(), columnVariables).getResult();
+        return new QueryLanguageParser(formulaString, env.packageImports(), env.classImports(), env.staticImports(),
+                env.variables(), env.variableTypeArguments(), env.queryScopeVariables(), env.columnVariables())
+                .getResult();
+    }
+
+    /** The names a formula over {@code availableColumns} may read, for any backend; see {@link FormulaEnvironment}. */
+    public static FormulaEnvironment environment(
+            @NotNull final Map<String, ColumnDefinition<?>> availableColumns,
+            @NotNull final Map<String, String> columnRenames,
+            @NotNull final Imports imports) {
+        return FormulaEnvironment.of(availableColumns, columnRenames, imports.getPackageImports(),
+                imports.getClassImports(), imports.getStaticImports(), imports.getQueryScopeVariables());
     }
 
     public static class Result {
@@ -239,7 +167,14 @@ public class FormulaAnalyzer {
 
         public Result(Class<?> returnedType, String[] usedColumns, String[] usedArrays, String[] usedParams,
                 String rawFormulaString, String cookedFormulaString, boolean isConstantValueFormula) {
-            this.sourceDescriptor = new FormulaSourceDescriptor(returnedType, usedColumns, usedArrays, usedParams);
+            this(new FormulaSourceDescriptor(returnedType, usedColumns, usedArrays, usedParams), rawFormulaString,
+                    cookedFormulaString, isConstantValueFormula);
+        }
+
+        /** {@code cookedFormulaString} is the javac source; the rest serves any backend. */
+        public Result(FormulaSourceDescriptor sourceDescriptor, String rawFormulaString, String cookedFormulaString,
+                boolean isConstantValueFormula) {
+            this.sourceDescriptor = sourceDescriptor;
             this.rawFormulaString = rawFormulaString;
             this.cookedFormulaString = cookedFormulaString;
             this.isConstantValueFormula = isConstantValueFormula;
