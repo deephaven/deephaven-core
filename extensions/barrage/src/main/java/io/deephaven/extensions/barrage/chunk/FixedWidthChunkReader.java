@@ -89,6 +89,12 @@ public class FixedWidthChunkReader<T> extends BaseChunkReader<WritableObjectChun
             if (overhangPayload > 0) {
                 is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, overhangPayload));
             }
+        } catch (final Throwable t) {
+            // a rejected column returns no chunk, so release the chunk if this reader allocated it
+            if (outChunk == null) {
+                chunk.close();
+            }
+            throw t;
         }
 
         return chunk;

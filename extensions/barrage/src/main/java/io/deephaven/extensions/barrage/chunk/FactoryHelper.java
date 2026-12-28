@@ -32,28 +32,21 @@ abstract class FactoryHelper {
     }
 
     /**
-     * Applies a mask to handle overflow for unsigned values by constraining the value to the range that can be
-     * represented with the specified number of bytes.
-     * <p>
-     * This method ensures that negative values (in the case of unsigned inputs) are masked to fit within the valid
-     * range for the given number of bytes, effectively wrapping them around to their equivalent unsigned
-     * representation.
-     * <p>
-     * Special handling is included to preserve the value of null-equivalent constants and to skip masking for signed
-     * values.
-     * <p>
-     * Note that short can only be sign extended from byte so we don't need to consider other numByte configurations.
+     * Converts a time value to nanoseconds.
      *
-     * @param unsigned Whether the value should be treated as unsigned.
-     * @param value The input value to potentially mask.
-     * @return The masked value if unsigned and overflow occurs; otherwise, the original value.
+     * @param kind what the value is, for the error message
+     * @param value the value, in a unit of {@code factor} nanoseconds
+     * @param factor the factor from {@link #factorForTimeUnit}
+     * @return the value in nanoseconds
+     * @throws InvalidWireDataException if the result does not fit in a {@code long}
      */
-    @SuppressWarnings("SameParameterValue")
-    static short maskIfOverflow(final boolean unsigned, short value) {
-        if (unsigned && value != QueryConstants.NULL_SHORT) {
-            value &= (short) ((1L << 8) - 1);
+    static long toNanos(final String kind, final long value, final long factor) {
+        try {
+            return Math.multiplyExact(value, factor);
+        } catch (final ArithmeticException e) {
+            throw new InvalidWireDataException("a " + kind + " of " + value + " x " + factor
+                    + " ns does not fit in 64-bit nanoseconds");
         }
-        return value;
     }
 
     /**

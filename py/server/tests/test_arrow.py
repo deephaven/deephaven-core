@@ -509,6 +509,86 @@ class ArrowTestCase(BaseTestCase):
         self.assertIn("dictionary<values=large_string", str(cm.exception))
         self.assertIn("deephaven.arrow.is_deephaven_compatible", str(cm.exception))
 
+    def _values(self, table: Table) -> list[Any]:
+        """Returns the values of the table's column X, with None for a null."""
+        rows = table.view(["X", "Null = isNull(X)"]).iter_tuple()
+        return [None if row.Null else row.X for row in rows]
+
+    def _to_table_values(self, pa_array: pa.Array) -> list[Any]:
+        """Converts a one-column pyarrow table, and returns the column's values, with None for a null."""
+        return self._values(dharrow.to_table(pa.table({"X": pa_array})))
+
+    def test_to_table_values_with_the_bits_of_a_null(self) -> None:
+        # Each middle value has the bits of the null value of the Deephaven type that is as wide as the Arrow type.
+        with self.subTest("uint8"):
+            values = self._to_table_values(pa.array([127, 128, 129, None], pa.uint8()))
+            self.assertEqual(values, [127, 128, 129, None])
+        with self.subTest("uint32"):
+            values = self._to_table_values(
+                pa.array([2**31 - 1, 2**31, 2**31 + 1, None], pa.uint32())
+            )
+            self.assertEqual(values, [2**31 - 1, 2**31, 2**31 + 1, None])
+        with self.subTest("uint64"):
+            values = self._to_table_values(
+                pa.array([2**63 - 1, 2**63, 2**63 + 1, None], pa.uint64())
+            )
+            self.assertEqual(
+                [str(v) for v in values],
+                [str(2**63 - 1), str(2**63), str(2**63 + 1), "None"],
+            )
+        with self.subTest("float16"):
+            values = self._to_table_values(
+                pa.array([np.float16(1.5), np.float16(-0.0), None], pa.float16())
+            )
+            self.assertEqual([str(v) for v in values], ["1.5", "-0.0", "None"])
+        with self.subTest("date32"):
+            values = self._to_table_values(
+                pa.array([0, -(2**31), None], pa.int32()).cast(pa.date32())
+            )
+            self.assertEqual(
+                [str(v) for v in values], ["1970-01-01", "-5877641-06-23", "None"]
+            )
+
+    def test_to_table_nested_and_encoded_uint8(self) -> None:
+        with self.subTest("list"):
+            dh_table = dharrow.to_table(
+                pa.table({"X": pa.array([[128, 129, None]], pa.list_(pa.uint8()))})
+            ).ungroup("X")
+            self.assertEqual(self._values(dh_table), [128, 129, None])
+        with self.subTest("dictionary values"):
+            array = pa.array([128, 129, 128, None], pa.uint8()).dictionary_encode()
+            self.assertEqual(self._to_table_values(array), [128, 129, 128, None])
+        with self.subTest("dictionary indices"):
+            array = pa.DictionaryArray.from_arrays(
+                pa.array([127, 128, 129, None], pa.uint8()), pa.array(range(200))
+            )
+            self.assertEqual(self._to_table_values(array), [127, 128, 129, None])
+        with self.subTest("run-end encoded"):
+            array = pa.RunEndEncodedArray.from_arrays(
+                pa.array([2, 3], pa.int32()), pa.array([128, 129], pa.uint8())
+            )
+            self.assertEqual(self._to_table_values(array), [128, 128, 129])
+
+    def test_to_table_uint16_max_is_null(self) -> None:
+        # uint16 maps to char, whose null value is 65535.
+        values = self._to_table_values(pa.array([65534, 65535], pa.uint16()))
+        self.assertEqual(values, [65534, None])
+
+    def test_to_table_times_out_of_range(self) -> None:
+        year_3000_s = 32503680000
+        for data_type, value in [
+            (pa.timestamp("s"), year_3000_s),
+            (pa.timestamp("s", tz="UTC"), year_3000_s),
+            (pa.timestamp("s", tz="America/New_York"), year_3000_s),
+            (pa.timestamp("ms"), year_3000_s * 10**3),
+            (pa.timestamp("us"), -year_3000_s * 10**6),
+            (pa.duration("s"), 10**10),
+        ]:
+            with self.subTest(data_type):
+                with self.assertRaises(DHError) as cm:
+                    self._to_table_values(pa.array([0, value], data_type))
+                self.assertIn("does not fit in 64-bit nanoseconds", str(cm.exception))
+
     def test_is_deephaven_compatible(self) -> None:
         # Exact, parameterized, and encoded types pass when their values and elements are supported.
         string_dict = pa.dictionary(pa.int32(), pa.string())

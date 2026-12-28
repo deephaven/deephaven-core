@@ -59,7 +59,15 @@ public class TransformingChunkReader<INPUT_CHUNK_TYPE extends WritableChunk<Valu
                 // if we're not given an output chunk then we better be writing at the front of the new one
                 Assert.eqZero(outOffset, "outOffset");
             }
-            transformer.transform(wireValues, chunk, outOffset);
+            try {
+                transformer.transform(wireValues, chunk, outOffset);
+            } catch (final Throwable t) {
+                // a rejected column returns no chunk, so release the chunk if this reader allocated it
+                if (outChunk == null) {
+                    chunk.close();
+                }
+                throw t;
+            }
             return chunk;
         }
     }

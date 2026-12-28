@@ -686,7 +686,7 @@ public class BarrageChunkFactoryTest {
         }
 
         new Test(byte.class, Number::byteValue, QueryConstants.NULL_BYTE).runTest();
-        new Test(char.class, n -> (byte) (char) n.intValue(), (byte) QueryConstants.NULL_CHAR).runTest();
+        new Test(char.class).runTest();
         new Test(short.class, Number::shortValue, QueryConstants.NULL_SHORT).isDefaultUpload().runTest();
         new Test(int.class).runTest();
         new Test(long.class).runTest();
@@ -860,7 +860,9 @@ public class BarrageChunkFactoryTest {
         new Test(short.class, n -> 0xFFFF & n.shortValue(), 0xFFFF & QueryConstants.NULL_SHORT).runTest();
         new Test(int.class).runTest();
         new Test(long.class).isDefaultUpload().runTest();
-        new Test(float.class, n -> (int) n.floatValue(), (int) QueryConstants.NULL_FLOAT).runTest();
+        // a float rounds the unsigned value, and the largest values round up to 2^32, which is sent as 2^32 - 1
+        new Test(float.class, n -> (int) Math.min((long) (float) (0xFFFFFFFFL & n.intValue()), 0xFFFFFFFFL),
+                QueryConstants.NULL_INT).runTest();
         new Test(double.class).runTest();
         new Test(BigInteger.class).runTest();
         new Test(BigDecimal.class).runTest();
@@ -945,8 +947,13 @@ public class BarrageChunkFactoryTest {
         new Test(short.class, n -> 0xFFFF & n.shortValue(), 0xFFFF & QueryConstants.NULL_SHORT).runTest();
         new Test(int.class, n -> 0xFFFFFFFFL & n.intValue(), 0xFFFFFFFFL & QueryConstants.NULL_INT).runTest();
         new Test(long.class).runTest();
-        new Test(float.class, n -> (long) n.floatValue(), (long) QueryConstants.NULL_FLOAT).runTest();
-        new Test(double.class, n -> (long) n.doubleValue(), (long) QueryConstants.NULL_DOUBLE).runTest();
+        // a float or double rounds the unsigned value
+        // the largest values round up to 2^64, which is sent as 2^64 - 1
+        final BigInteger maxUint64 = BigInteger.ONE.shiftLeft(64).subtract(BigInteger.ONE);
+        new Test(float.class, n -> new BigDecimal(new BigInteger(Long.toUnsignedString(n.longValue())).floatValue())
+                .toBigInteger().min(maxUint64).longValue(), QueryConstants.NULL_LONG).runTest();
+        new Test(double.class, n -> new BigDecimal(new BigInteger(Long.toUnsignedString(n.longValue())).doubleValue())
+                .toBigInteger().min(maxUint64).longValue(), QueryConstants.NULL_LONG).runTest();
         // Note that BigInteger is the default for upload, but default download is our custom encoding of BigInteger
         new Test(BigInteger.class, Number::longValue, QueryConstants.NULL_LONG).runTest();
         new Test(BigDecimal.class, Number::longValue, QueryConstants.NULL_LONG).runTest();
