@@ -6,7 +6,12 @@ title: delta
 
 A [null value](../../query-language/types/nulls.md) in the current cell always produces null output. When the current cell is valid and the previous cell is null, [`DeltaControl`](./DeltaControl.md) sets the output, which is null by default. The first row of the table has no previous cell, so `delta` treats it as following a null value. With `by` columns, this applies to the first row of each group.
 
-Supported column types are numeric primitives and their boxed types, `BigInteger`, `BigDecimal`, `char`, and `Instant`. The output column has the same type as the input column, except that the delta of an `Instant` column is a `long` number of nanoseconds. Integer and `char` deltas are computed in the column's own type, so a difference outside that type's range wraps around, and a `char` value that drops by 1 produces [`NULL_CHAR`](../../query-language/types/nulls.md), which reads as null.
+Supported column types are numeric primitives and their boxed types, `BigInteger`, `BigDecimal`, `char`, and `Instant`. The output column has the same type as the input column, except that the delta of an `Instant` column is a `long` number of nanoseconds.
+
+Integer and `char` deltas are computed in the column's own type:
+
+- A difference outside that type's range wraps around.
+- A difference equal to that type's [null value](../../query-language/types/nulls.md) reads as null. For example, a `char` value that drops by 1 produces `NULL_CHAR`, and a `byte` value that drops by 128 produces `NULL_BYTE`.
 
 ## Syntax
 

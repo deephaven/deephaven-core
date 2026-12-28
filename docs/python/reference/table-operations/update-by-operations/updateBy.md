@@ -14,7 +14,10 @@ Most operations fall into three families, and two stand alone:
 - **Delta**: [`delta`](./delta.md) computes the difference between each row's value and the previous row's value.
 - **Forward fill**: [`forward_fill`](./forward-fill.md) replaces null values with the most recent non-null value.
 
-When rows in a [ticking](../../../conceptual/table-types.md#standard-streaming-tables) source table are added, modified, or removed, `update_by` updates its output incrementally. It recomputes only the rows whose results can change: for a cumulative operation, the changed row and every later row in its group, and for a rolling operation, the rows whose windows include the change.
+When rows in a [ticking](../../../conceptual/table-types.md#standard-streaming-tables) source table are added, modified, or removed, `update_by` updates its output incrementally. Which rows it recomputes depends on the operation:
+
+- Rolling operations recompute the rows whose windows include the change.
+- All other operations recompute the changed row and every later row in the table or group.
 
 On a [blink table](../../../conceptual/table-types.md#specialization-3-blink), `update_by` with key columns raises an error. Without key columns, it sees only the rows in the current update cycle, so a cumulative operation such as [`cum_sum`](./cum-sum.md) starts over each cycle.
 
@@ -101,7 +104,7 @@ source = empty_table(10).update(["X = i"])
 result = source.update_by(ops=cum_sum(cols=["SumX = X"]))
 ```
 
-The following example creates a `source` table with two columns, `Letter` and `X`. `Letter` is `A` when `X` is even, and `B` when odd. The query applies `update_by` to `source` with [`cum_sum`](./cum-sum.md) and passes `Letter` as the `by` argument, so the cumulative sum restarts for each letter. The `result` table has a new column, `SumX`, that holds the cumulative sum of `X` within each `Letter` group.
+The following example creates a `source` table with two columns, `Letter` and `X`. `Letter` is `A` when `X` is even, and `B` when odd. The query applies `update_by` to `source` with [`cum_sum`](./cum-sum.md) and passes `Letter` as the `by` argument, so each letter has its own cumulative sum. The `result` table has a new column, `SumX`, that holds the cumulative sum of `X` within each `Letter` group.
 
 ```python order=source,result
 from deephaven.updateby import cum_sum

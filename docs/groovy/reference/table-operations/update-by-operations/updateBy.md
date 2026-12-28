@@ -14,7 +14,10 @@ Most operations fall into three families, and two stand alone:
 - **Delta**: [`Delta`](./delta.md) computes the difference between each row's value and the previous row's value.
 - **Fill**: [`Fill`](./fill.md) replaces null values with the most recent non-null value.
 
-When rows in a [ticking](../../../conceptual/table-types.md#standard-streaming-tables) source table are added, modified, or removed, `updateBy` updates its output incrementally. It recomputes only the rows whose results can change: for a cumulative operation, the changed row and every later row in its group, and for a rolling operation, the rows whose windows include the change.
+When rows in a [ticking](../../../conceptual/table-types.md#standard-streaming-tables) source table are added, modified, or removed, `updateBy` updates its output incrementally. Which rows it recomputes depends on the operation:
+
+- Rolling operations recompute the rows whose windows include the change.
+- All other operations recompute the changed row and every later row in the table or group.
 
 On a [blink table](../../../conceptual/table-types.md#specialization-3-blink), `updateBy` with key columns throws an error. Without key columns, it sees only the rows in the current update cycle, so a cumulative operation such as [`CumSum`](./cum-sum.md) starts over each cycle.
 
@@ -73,7 +76,7 @@ A collection, such as a Groovy list, of one or more [`UpdateByOperations`](/core
 
 An [`UpdateByControl`](/core/javadoc/io/deephaven/api/updateby/UpdateByControl.html) that applies to the whole `updateBy` call. It sets:
 
-- Memory and sizing options: row redirection, chunk capacity, and hash-table size and load factors.
+- Memory and sizing options: row redirection, chunk capacity, and the sparse memory overhead limit for static tables.
 - The `MathContext` for cumulative and rolling operations that produce `BigDecimal` results, such as a cumulative sum of a `BigDecimal` column or a rolling average of a `BigInteger` column. Exponential moving operations take their `MathContext` from their [`OperationControl`](./OperationControl.md) instead.
 
 The [`UpdateByControl` Javadoc](/core/javadoc/io/deephaven/api/updateby/UpdateByControl.html) describes each setting.
@@ -109,7 +112,7 @@ source = emptyTable(10).update("X = i")
 result = source.updateBy(CumSum("SumX = X"))
 ```
 
-The following example creates a `source` table with two columns, `Letter` and `X`. `Letter` is `A` when `X` is even, and `B` when odd. The query applies `updateBy` to `source` with [`CumSum`](./cum-sum.md) and passes `Letter` as the `byColumns` argument, so the cumulative sum restarts for each letter. The `result` table has a new column, `SumX`, that holds the cumulative sum of `X` within each `Letter` group.
+The following example creates a `source` table with two columns, `Letter` and `X`. `Letter` is `A` when `X` is even, and `B` when odd. The query applies `updateBy` to `source` with [`CumSum`](./cum-sum.md) and passes `Letter` as the `byColumns` argument, so each letter has its own cumulative sum. The `result` table has a new column, `SumX`, that holds the cumulative sum of `X` within each `Letter` group.
 
 ```groovy order=source,result
 source = emptyTable(10).update("Letter = (i % 2 == 0) ? `A` : `B`", "X = i")

@@ -55,7 +55,7 @@ In each column, the first row has no previous value, so it is treated as followi
 - The `_value` columns equal the input value. The first row of `Y` is 0, so `Y_value` is 0 there.
 - The `_zero` columns are 0.
 
-Rows where the input is null are null in all three output columns. In every other row, all three output columns hold the difference from the previous row. For example, the last row of `X` is 9 - 8 = 1.
+Rows where the input is null are null in all three output columns. In all remaining rows, all three output columns hold the difference from the previous row. For example, the last row of `X` is 9 - 8 = 1.
 
 ## Related documentation
 

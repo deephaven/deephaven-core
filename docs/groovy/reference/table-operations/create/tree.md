@@ -22,7 +22,7 @@ resultWithOrphans = TreeTable.promoteOrphans(source, idColumn, parentColumn).tre
 <ParamTable>
 <Param name="idColumn" type="String">
 
-The name of the ID column. Each ID must be unique. If the source table has a duplicate ID, `tree` throws an error. If a [ticking](../../../conceptual/table-update-model.md) source table gains a duplicate ID later, the [tree table](../../../how-to-guides/tree-table.md) fails on that update.
+The name of the ID column. Each ID must be unique. If the source table has a duplicate ID, `tree` throws an error. If a [ticking](../../../conceptual/table-update-model.md) source table gains a duplicate ID later, the server logs an error and the [tree table](../../../how-to-guides/tree-table.md) can no longer update correctly.
 
 </Param>
 <Param name="parentColumn" type="String">
@@ -53,7 +53,7 @@ A [`TreeTable`](/core/javadoc/io/deephaven/engine/table/hierarchical/TreeTable.h
 - [`getIdentifierColumn`](/core/javadoc/io/deephaven/engine/table/hierarchical/TreeTable.html#getIdentifierColumn()) - Get the identifier column used to create the [tree table](../../../how-to-guides/tree-table.md), as a [`ColumnName`](/core/javadoc/io/deephaven/api/ColumnName.html).
 - [`getNodeDefinition`](/core/javadoc/io/deephaven/engine/table/hierarchical/TreeTable.html#getNodeDefinition()) - Get the [`TableDefinition`](/core/javadoc/io/deephaven/engine/table/TableDefinition.html) of the node tables that clients read in snapshots. It leaves out the internal columns that organize the tree and the row-depth and row-expanded columns, and it includes any formatting columns that recorded node operations add.
 - [`getParentIdentifierColumn`](/core/javadoc/io/deephaven/engine/table/hierarchical/TreeTable.html#getParentIdentifierColumn()) - Get the parent identifier column used to create the [tree table](../../../how-to-guides/tree-table.md), as a [`ColumnName`](/core/javadoc/io/deephaven/api/ColumnName.html).
-- [`makeNodeOperationsRecorder`](/core/javadoc/io/deephaven/engine/table/hierarchical/TreeTable.html#makeNodeOperationsRecorder()) - Create a [`TreeTable.NodeOperationsRecorder`](/core/javadoc/io/deephaven/engine/table/hierarchical/TreeTable.NodeOperationsRecorder.html), which records node-level operations to apply when a client requests a snapshot.
+- [`makeNodeOperationsRecorder`](/core/javadoc/io/deephaven/engine/table/hierarchical/TreeTable.html#makeNodeOperationsRecorder()) - Create a [`TreeTable.NodeOperationsRecorder`](/core/javadoc/io/deephaven/engine/table/hierarchical/TreeTable.NodeOperationsRecorder.html), which records formatting, [sorts](../sort/sort.md), and [filters](../filter/where.md) to apply to each node when a client requests a snapshot. A recorded [filter](../filter/where.md) runs on each node separately and does not keep the ancestors of matching rows.
 - [`rebase(newSource)`](/core/javadoc/io/deephaven/engine/table/hierarchical/TreeTable.html#rebase(io.deephaven.engine.table.Table)) - Create a new [`TreeTable`](/core/javadoc/io/deephaven/engine/table/hierarchical/TreeTable.html) based on `newSource`. The new [tree table](../../../how-to-guides/tree-table.md) keeps this [tree table](../../../how-to-guides/tree-table.md)'s identifier column, parent column, node filter columns, and node operations. Node filter columns come from [`withNodeFilterColumns`](/core/javadoc/io/deephaven/engine/table/hierarchical/TreeTable.html#withNodeFilterColumns(java.util.Collection)), and node operations come from [`withNodeOperations`](/core/javadoc/io/deephaven/engine/table/hierarchical/TreeTable.html#withNodeOperations(io.deephaven.engine.table.hierarchical.TreeTable.NodeOperationsRecorder)). `newSource` must have the same table definition as the source of this [tree table](../../../how-to-guides/tree-table.md).
 - [`withFilter`](/core/javadoc/io/deephaven/engine/table/hierarchical/TreeTable.html#withFilter(io.deephaven.api.filter.Filter)) - Create a new [`TreeTable`](/core/javadoc/io/deephaven/engine/table/hierarchical/TreeTable.html) with the specified [`Filter`](/core/javadoc/io/deephaven/api/filter/Filter.html) applied to its columns. Each condition of the filter runs in one of two ways:
   - A condition that uses only columns designated with [`withNodeFilterColumns`](/core/javadoc/io/deephaven/engine/table/hierarchical/TreeTable.html#withNodeFilterColumns(java.util.Collection)) runs on each node. It does not keep the ancestors of matching rows.
@@ -65,7 +65,7 @@ A [`TreeTable`](/core/javadoc/io/deephaven/engine/table/hierarchical/TreeTable.h
 
 ## Transport compression
 
-To let the server compress a [tree table](../../../how-to-guides/tree-table.md)'s [Barrage](../../../conceptual/what-is-barrage.md) snapshots and subscriptions, pass the [tree table](../../../how-to-guides/tree-table.md) and the names of the compression types to allow, most preferred first, to [`TransportCompressionAttribute.withCompression`](/core/javadoc/io/deephaven/extensions/barrage/TransportCompressionAttribute.html). `TransportCompressionAttribute` is in the `io.deephaven.extensions.barrage` package. The server ignores the source table's compression setting.
+To let the server compress a [tree table](../../../how-to-guides/tree-table.md)'s [Barrage](../../../conceptual/what-is-barrage.md) snapshots and subscriptions, call [`TransportCompressionAttribute.withCompression`](/core/javadoc/io/deephaven/extensions/barrage/TransportCompressionAttribute.html). Pass the [tree table](../../../how-to-guides/tree-table.md), followed by the names of the compression types to allow, most preferred first. `TransportCompressionAttribute` is in the `io.deephaven.extensions.barrage` package. The server ignores the source table's compression setting.
 
 To return to the server's default compression types, pass the [tree table](../../../how-to-guides/tree-table.md) to [`TransportCompressionAttribute.resetCompression`](/core/javadoc/io/deephaven/extensions/barrage/TransportCompressionAttribute.html). If the server has no default compression types, it does not compress the [tree table](../../../how-to-guides/tree-table.md). See [Compress Barrage data](../../../how-to-guides/performance/barrage-performance.md#compress-barrage-data).
 
@@ -122,6 +122,7 @@ No row in `source` has an `ID` of 0 or 1, so the rows whose parent is 0 or 1 are
 - [`join`](../join/join.md)
 - [`lastBy`](../group-and-aggregate/lastBy.md)
 - [`rollup`](./rollup.md)
+- [`sort`](../sort/sort.md)
 - [`timeTable`](./timeTable.md)
 - [`updateView`](../select/update-view.md)
 - [`where`](../filter/where.md)
