@@ -384,7 +384,8 @@ public final class TypeAttributor {
     /**
      * As the parser: only {@code !} and unary minus are supported. {@code !} on a boolean keeps the operand's type, and
      * so does minus on a number literal, which stays a constant as in Java; otherwise {@code !} becomes not, and minus
-     * becomes negate, unboxing a boxed operand first. No negate takes a boolean, so minus on one fails.
+     * becomes negate, unboxing a boxed operand first. No negate takes a boolean, so minus on one fails, as does minus
+     * on a float or double literal equal to MAX_VALUE, which is the type's null value.
      */
     private void typeUnary(final UnaryExpr n) {
         final UnaryExpr.Operator op = n.getOperator();
@@ -397,6 +398,13 @@ public final class TypeAttributor {
             return;
         }
         final Class<?> operandType = operand.getData(TYPE);
+        if (op == UnaryExpr.Operator.MINUS) {
+            final RuntimeException nullLiteral = negatedNullFloatingLiteral(operand);
+            if (nullLiteral != null) {
+                n.setData(FAILURE, nullLiteral);
+                return;
+            }
+        }
         if (boolean.class.equals(operandType) && op == UnaryExpr.Operator.LOGICAL_COMPLEMENT
                 || isNegatedNumberLiteral(n)) {
             n.setData(TYPE, operandType);
@@ -975,6 +983,29 @@ public final class TypeAttributor {
     private static boolean isLongMinValue(final String literal, final int radix) {
         final String digits = (radix == 10 ? literal : literal.substring(2)).replace("_", "");
         return new BigInteger(digits, radix).equals(BigInteger.ONE.shiftLeft(63));
+    }
+
+    // The failure for minus on a float or double literal equal to MAX_VALUE, which makes NULL_FLOAT or NULL_DOUBLE;
+    // null
+    // for any other operand.
+    private static RuntimeException negatedNullFloatingLiteral(final Expression operand) {
+        Expression literal = operand;
+        while (literal.isEnclosedExpr()) {
+            literal = literal.asEnclosedExpr().getInner();
+        }
+        if (!literal.isDoubleLiteralExpr()) {
+            return null;
+        }
+        final String value = literal.asDoubleLiteralExpr().getValue();
+        final String digits = value.replace("_", "");
+        if (Character.toLowerCase(value.charAt(value.length() - 1)) == 'f') {
+            return Float.parseFloat(digits) != Float.MAX_VALUE ? null
+                    : new IllegalArgumentException("Float literal -" + value
+                            + ": -Float.MAX_VALUE is NULL_FLOAT, which reads as null; use NULL_FLOAT or null");
+        }
+        return Double.parseDouble(digits) != Double.MAX_VALUE ? null
+                : new IllegalArgumentException("Double literal -" + value
+                        + ": -Double.MAX_VALUE is NULL_DOUBLE, which reads as null; use NULL_DOUBLE or null");
     }
 
     // An int literal too large for an int is a long.
