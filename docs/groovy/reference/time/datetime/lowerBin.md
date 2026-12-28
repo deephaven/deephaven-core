@@ -65,7 +65,7 @@ The start of the window that contains the input, with the same type as `instant`
 
 Throws an `IllegalArgumentException` if the interval is zero or negative.
 
-The input must be between the years 1678 and 2261. Outside these limits, the method can throw a [`DateTimeOverflowException`](/core/javadoc/io/deephaven/time/DateTimeUtils.DateTimeOverflowException.html) or return an incorrect value.
+The input and the result must be between the years 1678 and 2261. Outside these limits, the method can throw a [`DateTimeOverflowException`](/core/javadoc/io/deephaven/time/DateTimeUtils.DateTimeOverflowException.html) or return an incorrect value.
 
 ## Examples
 
