@@ -12,8 +12,8 @@ Array columns come from operations such as [`group_by`](../../../table-operation
 
 The following rules apply to null values, [`NaN`](../../types/NaNs.md) values, and comparators:
 
-- Null is the smallest value, so ascending functions put nulls first and descending functions put them last. `NaN` is the largest value.
-- `sort` and `sortDescending` raise an error when a boxed array, such as an `Integer[]`, contains a null.
+- Null is the smallest value, so ascending functions put nulls first and descending functions put them last. The exception is a boxed array, such as an `Integer[]`: `sort` and `sortDescending` raise an error when it contains a null.
+- `NaN` is the largest value.
 - A `Comparator` argument replaces the default order, so the comparator must handle nulls. The descending functions sort in the reverse of the comparator's order.
 
 The following example sorts and ranks the values in each group:

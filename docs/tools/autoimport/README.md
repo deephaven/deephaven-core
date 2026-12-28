@@ -71,7 +71,11 @@ Open a **new terminal window** (Cmd+T or Cmd+N) and run:
 
 From the `deephaven-core` repository root:
 
-> **Important:** Don't overwrite `index.md` - it has language-specific content. If prompted, skip it or restore it from git.
+Delete `uncategorized.md` first. It lists imports that have no page, so it does not belong in the docs:
+
+```bash
+rm -f ~/deephaven-data/autoimport_output/*/uncategorized.md
+```
 
 **For Python docs:**
 
@@ -85,7 +89,7 @@ cp ~/deephaven-data/autoimport_output/python/*.md docs/python/reference/query-la
 cp ~/deephaven-data/autoimport_output/groovy/*.md docs/groovy/reference/query-language/query-library/auto-imported/
 ```
 
-The script writes every page, so restore any page that is not meant to change. Do not copy `uncategorized.md`, which lists imports that have no page.
+The script writes every page, so use git to restore any page that is not meant to change. It does not write `index.md`, which is maintained by hand.
 
 ### Step 6: Stop the server
 
