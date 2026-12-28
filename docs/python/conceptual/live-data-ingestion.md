@@ -20,7 +20,7 @@ Start with where your data is now:
 | I have historical data and want it to behave like a live feed.     | [Replay it](#replayed-data)                           | A live table that gains rows over time                                                                                                                                         |
 | My data is in a database, a REST API, an Iceberg table, or files.  | [Check it on a schedule](#sources-that-do-not-stream) | A live table that changes at each refresh                                                                                                                                      |
 
-The following flow chart asks the same questions in order. Follow it down until you answer yes.
+The following flow chart turns the table into a series of questions. Follow it down until you answer yes.
 
 <Svg src='../assets/conceptual/live-ingest-routes.svg' style={{height: 'auto', maxWidth: '100%'}} />
 
@@ -31,7 +31,7 @@ The routes fall into two groups, depending on who starts the transfer.
 - **Deephaven connects to the source.** You say where the data is, and Deephaven fetches it or subscribes to it. Kafka, remote Deephaven tables, replayed data, and scheduled checks work this way. You don't push rows yourself, although for some scheduled checks you supply the function that fetches the data.
 - **Your code pushes rows in.** You create an empty live table and add rows whenever you have them. Table publishers and input tables work this way. You control what is added and when, so this group covers any source that has no built-in connection.
 
-Deephaven connects directly to Kafka topics, other Deephaven servers, Iceberg tables, and directories of Parquet files, and it can replay historical tables. If your data is in one of these, start there. Otherwise, push rows yourself. Pushing also makes sense when your code has work to do on the data before it becomes a table.
+Deephaven connects directly to Kafka topics, other Deephaven servers, Iceberg tables, and directories of Parquet files, and it can replay historical tables. If your data is in one of these, start there. If it's in a database or behind a web API, Deephaven can [check it on a schedule](#sources-that-do-not-stream). Otherwise, push rows yourself. Pushing also makes sense when your code has work to do on the data before it becomes a table.
 
 ### Kafka
 
@@ -106,7 +106,8 @@ Databases, files, and web APIs don't announce their changes. Reading one gives y
 
 - **Iceberg** has this built in. Choose a refreshing [`IcebergUpdateMode`](../reference/iceberg/iceberg-update-mode.md), and Deephaven checks for new snapshots on a schedule or when you ask. See [Iceberg and Deephaven](../how-to-guides/data-import-export/iceberg.md).
 - **A directory of Parquet files** can do this too. Read it with `is_refreshing=True`, and Deephaven checks for new files and adds their rows. See [Read Parquet files into Deephaven tables](../how-to-guides/data-import-export/parquet-import.md).
-- **Anything else that a function can read**, such as a [SQL query](../how-to-guides/data-import-export/execute-sql-queries.md) or a REST API, can use a [function-generated table](../how-to-guides/function-generated-tables.md). You write a function that returns a table, and Deephaven runs it again at the interval you set.
+- **Anything else that a function can read** — such as a [SQL query](../how-to-guides/data-import-export/execute-sql-queries.md) or a REST API — can use a [function-generated table](../how-to-guides/function-generated-tables.md). You write a function that returns a table, and Deephaven runs it again at the interval you set.
+- **Partitioned data in an external service or database** can use a [table data service](../how-to-guides/data-import-export/table-data-service.md), which is experimental. You write a backend that supplies the partitions and their values, and Deephaven loads the values only when a query needs them. When your backend reports new partitions or rows, a refreshing table picks them up.
 
 In this example, the function returns random prices in place of a real request. Deephaven calls it every five seconds:
 
@@ -218,6 +219,7 @@ Some operations also depend on the table type: [a few aren't supported on blink 
 - [Read Parquet files into Deephaven tables](../how-to-guides/data-import-export/parquet-import.md)
 - [Replay data from static tables](../how-to-guides/replay-data.md)
 - [Send data to Deephaven from a Python client](../how-to-guides/client-input-tables.md)
+- [Table data service](../how-to-guides/data-import-export/table-data-service.md)
 - [Use URIs to share tables](../how-to-guides/use-uris.md)
 - [Write data to an in-memory, real-time table](../how-to-guides/table-publisher.md)
 - [`agg_by`](../reference/table-operations/group-and-aggregate/aggBy.md)
@@ -225,12 +227,16 @@ Some operations also depend on the table type: [a few aren't supported on blink 
 - [`blink_to_append_only`](../reference/table-operations/create/blink-to-append-only.md)
 - [`consume`](../reference/data-import-export/Kafka/consume.md)
 - [`DynamicTableWriter`](../reference/table-operations/create/DynamicTableWriter.md)
+- [`empty_table`](../reference/table-operations/create/emptyTable.md)
+- [`function_generated_table`](../reference/table-operations/create/function_generated_table.md)
 - [`IcebergUpdateMode`](../reference/iceberg/iceberg-update-mode.md)
 - [`input_table`](../reference/table-operations/create/input-table.md)
 - [`last_by`](../reference/table-operations/group-and-aggregate/lastBy.md)
+- [`new_table`](../reference/table-operations/create/newTable.md)
 - [`ring_table`](../reference/table-operations/create/ringTable.md)
 - [`subscribe`](../reference/data-import-export/barrage/subscribe.md)
 - [`TablePublisher`](../reference/table-operations/create/TablePublisher.md)
 - [`TableReplayer`](../reference/table-operations/create/Replayer.md)
+- [`update`](../reference/table-operations/select/update.md)
 - [URI](../reference/data-import-export/uri.md)
 - [Python client (`pydeephaven`)](/core/client-api/python/)
