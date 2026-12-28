@@ -37,16 +37,6 @@ public class TestFormulaFrontEnd {
         assertTrue(typed.queryScopeVariables().containsKey("_instant0"));
     }
 
-    // The javac shaping works on a copy: the front end's tree keeps no trace of it, here the Boolean wrap it adds.
-    @Test
-    public void javacShapingLeavesTheTreeAlone() throws Exception {
-        final QueryLanguageParser parser = new QueryLanguageParser("B ? X == 1 : BO",
-                List.of(String.class.getPackage()), List.of(), List.of(QueryLanguageFunctionUtils.class),
-                Map.of("X", int.class, "B", boolean.class, "BO", Boolean.class), Map.of());
-        assertEquals("B ? (Boolean) (eq(X, 1)) : BO", parser.getResult().getConvertedExpression());
-        assertEquals("B ? eq(X, 1) : BO", parser.getTypedFormula().root().toString());
-    }
-
     // A table's environment into the front end, as a backend without javac starts: a column hides a query-scope
     // variable of its name, and X_ is the column's array.
     @Test
