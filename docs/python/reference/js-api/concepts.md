@@ -16,15 +16,15 @@ The JS API provides [`Table`](/core/client-api/javascript/classes/dh.Table.html)
 
 If one of these changes fails on the server, the table reverts to its previous working configuration and emits a `"requestfailed"` event.
 
-## Reading table data
+## Read table data
 
 A viewport is a chosen set of rows and a chosen set of columns in a table, such as the rows a UI grid currently displays. A client can read data from a table in three ways: a [viewport subscription](#viewport-subscriptions), a [full-table subscription](#full-table-subscriptions), or a one-time [snapshot](#snapshots). Each mode takes an options object whose `columns` property picks the columns. The viewport subscription and the snapshot also take a `rows` property that picks the row positions to include. For the optional properties, such as `updateIntervalMs`, see [`ViewportSubscriptionOptions`](/core/client-api/javascript/interfaces/dh.ViewportSubscriptionOptions.html), [`SubscriptionOptions`](/core/client-api/javascript/interfaces/dh.SubscriptionOptions.html), and [`SnapshotOptions`](/core/client-api/javascript/interfaces/dh.SnapshotOptions.html).
 
-| Mode                                                 | Method                                                                                                             | Returns                                                                                                                                                                                             | Selects rows | Receives updates | Use it to                                        |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ | ---------------- | ------------------------------------------------ |
-| [Viewport subscription](#viewport-subscriptions)     | [`Table.createViewportSubscription`](/core/client-api/javascript/classes/dh.Table.html#createviewportsubscription) | [`TableViewportSubscription`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html); event data is [`ViewportData`](/core/client-api/javascript/interfaces/dh.ViewportData.html)   | Yes          | Yes              | Display the part of a table a user is looking at |
-| [Full-table subscription](#full-table-subscriptions) | [`Table.createSubscription`](/core/client-api/javascript/classes/dh.Table.html#createsubscription)                 | [`TableSubscription`](/core/client-api/javascript/classes/dh.TableSubscription.html); event data is [`SubscriptionTableData`](/core/client-api/javascript/interfaces/dh.SubscriptionTableData.html) | No           | Yes              | Work with every row, for example in a chart      |
-| [Snapshot](#snapshots)                               | [`Table.createSnapshot`](/core/client-api/javascript/classes/dh.Table.html#createsnapshot)                         | Promise of [`TableData`](/core/client-api/javascript/interfaces/dh.TableData.html)                                                                                                                  | Yes          | No               | Read data once without receiving updates         |
+| Mode                                                 | Method                                                                                                       | Selects rows | Receives updates | Use it to                                        |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ------------ | ---------------- | ------------------------------------------------ |
+| [Viewport subscription](#viewport-subscriptions)     | [`createViewportSubscription`](/core/client-api/javascript/classes/dh.Table.html#createviewportsubscription) | Yes          | Yes              | Display the part of a table a user is looking at |
+| [Full-table subscription](#full-table-subscriptions) | [`createSubscription`](/core/client-api/javascript/classes/dh.Table.html#createsubscription)                 | No           | Yes              | Work with every row, for example in a chart      |
+| [Snapshot](#snapshots)                               | [`createSnapshot`](/core/client-api/javascript/classes/dh.Table.html#createsnapshot)                         | Yes          | No               | Read data once without receiving updates         |
 
 Both kinds of subscription fire an `"updated"` event each time their data changes. The event data:
 
@@ -33,7 +33,7 @@ Both kinds of subscription fire an `"updated"` event each time their data change
 
 Both kinds of subscription also fire these events:
 
-- `"requestfailed"`: a request failed. Usually the server has ended the subscription with an error: the subscription is closed and receives no more data, so create a new one. The exception is a [viewport subscription](#viewport-subscriptions) whose request names a column the table does not have. That subscription stays open, and a later [`update`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html#update) with columns that exist resumes it.
+- `"requestfailed"`: a request failed. Usually the server has ended the subscription with an error: the subscription is closed and receives no more data, so create a new one. The exception is a new [viewport subscription](#viewport-subscriptions) whose options name a column the table does not have. That subscription stays open, and a later [`update`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html#update) with columns that exist starts it.
 - `"disconnect"`: the connection to the server was lost. No `"updated"` events fire until the connection is back, and the subscription is re-sent automatically.
 - `"reconnect"`: the connection is back and the subscription has been re-sent. Data follows in `"updated"` events.
 - `"reconnectfailed"`: the subscription could not be re-established after a reconnect. The subscription is closed, so create a new one from a live table.
@@ -129,7 +129,7 @@ const data = await table.createSnapshot({
 console.log(`${data.rows.length} rows`);
 ```
 
-### Reading values from table data
+### Read values from table data
 
 Like the server, the client stores data by column, so iterating over one column at a time is more efficient than reading row by row. A UI that renders rows can still read by row. A [`TableData`](/core/client-api/javascript/interfaces/dh.TableData.html) instance offers several ways to read values:
 
@@ -162,4 +162,5 @@ These methods are deprecated. Use the alternative listed for each:
 - [Table types](../../conceptual/table-types.md)
 - [What is Barrage?](../../conceptual/what-is-barrage.md)
 - [Use the JS API](../../how-to-guides/use-jsapi.md)
+- [Create a JavaScript plugin](../../how-to-guides/create-js-plugins.md)
 - [JS API reference (TypeDoc)](/core/client-api/javascript/modules/dh.html)

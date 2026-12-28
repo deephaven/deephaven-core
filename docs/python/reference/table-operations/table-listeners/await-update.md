@@ -35,8 +35,8 @@ A `bool`:
 
 - `True` if the table updates or enters a [failure state](../../../how-to-guides/metadata.md#is_failed) before the timeout elapses.
 - `False` if the timeout elapses first.
-- Without a timeout, always `True`.
-- `True` without an update after a spurious wakeup, when the waiting thread resumes without being notified of an update.
+- `True` whenever no timeout is given.
+- `True` after a spurious wakeup, even though the table did not update. In a spurious wakeup, the waiting thread resumes without being notified of an update.
 
 ## Examples
 
