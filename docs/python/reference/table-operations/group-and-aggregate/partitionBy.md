@@ -2,7 +2,7 @@
 title: partition_by
 ---
 
-`partition_by` partitions a table into constituent tables (also called subtables) by the values in its key columns. The result is a [partitioned table](../../../how-to-guides/partitioned-tables.md), a table whose rows each hold one constituent table and the key values that identify it. All constituent tables have the same columns. They have the source table's columns, without the key columns when `drop_keys` is `True`.
+`partition_by` partitions a table into constituent tables (also called subtables) by the values in its key columns. The result is a [partitioned table](../../../how-to-guides/partitioned-tables.md) — a table whose rows each hold one constituent table and the key values that identify it. All constituent tables have the source table's columns, except for the key columns when `drop_keys` is `True`.
 
 When the source table is refreshing, the partitioned table is too: a new key value adds a constituent table, and a constituent table is removed when all of its key's rows are removed.
 
@@ -118,6 +118,7 @@ result_a = partitioned_table.get_constituent(key_values="A")
 - [`keys`](../partitioned-tables/keys.md)
 - [`constituent_tables`](../partitioned-tables/metadata-methods.md#constituent_tables)
 - [`agg_by`](./aggBy.md)
+- [`group_by`](./groupBy.md)
 - [`partitioned_agg_by`](./partitionedAggBy.md)
 - [`ungroup`](./ungroup.md)
 - [Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.Table.partition_by)

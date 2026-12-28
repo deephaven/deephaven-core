@@ -2,7 +2,7 @@
 title: range_join
 ---
 
-The `range_join` method creates a new table containing _all_ the rows of the left table and its columns, plus one column for each aggregation output, containing aggregated data from the right table.
+The `range_join` method creates a new table containing _all_ the rows and columns of the left table, plus one column of aggregated data from the right table for each aggregation output.
 
 `range_join` is a [join](../../../how-to-guides/joins-timeseries-range.md#range-joins) plus [aggregation](../../../conceptual/aggregations.md). For each left-table row, it finds the right-table rows that match the row, then aggregates them into the appended columns. A right-table row matches when:
 
@@ -72,7 +72,7 @@ The range match expression is a three-part comparison of three columns, written 
 
 In `"LStartValue < RValue < LEndValue"`, `LStartValue` is the left start column, `RValue` is the right range column, and `LEndValue` is the left end column.
 
-The left start column and the left end column must be different columns. All three columns must have compatible data types, and that type must be a primitive type or implement `Comparable`.
+The left start column and the left end column must be different columns. All three columns must have the same data type, which must be a primitive type or implement `Comparable`.
 
 A `<` or `<=` comparison operator separates each pair of adjacent column names.
 
@@ -105,7 +105,7 @@ The [range match expression](#range-match-expression) defines a range for each l
 
 ### Empty ranges
 
-An empty range occurs for any left row whose responsive range contains no right rows. That is, none of the right rows that share the left row's exact-match values falls within the range. Right rows with a `null` or `NaN` right range column value never count. For an empty range, the aggregation output is an empty [vector](../../../conceptual/arrays-vs-vectors.md).
+An empty range occurs for any left row whose responsive range contains no right rows. That is, none of the right rows that share the left row's exact-match values falls within the range, and neither arrow (`<-` or `->`) adds one. Right rows with a `null` or `NaN` right range column value never count. For an empty range, the aggregation output is an empty [vector](../../../conceptual/arrays-vs-vectors.md).
 
 ### Single-value ranges
 
@@ -163,10 +163,6 @@ The following breakdown explains why `X` values are grouped as they are.
 
 The following example uses an inclusive range with both arrows. The right table's `RValue` column holds the multiples of 3 from `0` to `33`.
 
-- The first left row covers `2` to `8`. The `RValue` values `3` and `6` fall in it. No `RValue` equals `2` or `8`, so the arrows also add the rows where `RValue` is `0` and `9`, and `GroupedX` is `[0, 1, 2, 3]`.
-- The second left row covers `12` to `18`. The `RValue` values `12`, `15`, and `18` fall in it. Both bounds have an equal `RValue`, so the arrows add nothing, and `GroupedX` is `[4, 5, 6]`.
-- The third left row covers `22` to `28`. The `RValue` values `24` and `27` fall in it. No `RValue` equals `22` or `28`, so the arrows also add the rows where `RValue` is `21` and `30`, and `GroupedX` is `[7, 8, 9, 10]`.
-
 ```python order=result,lt,rt
 from deephaven import empty_table
 from deephaven.agg import group
@@ -182,6 +178,10 @@ result = lt.range_join(
     aggs=group("GroupedX = X"),
 )
 ```
+
+- The first left row covers `2` to `8`. The `RValue` values `3` and `6` fall in it. No `RValue` equals `2` or `8`, so the arrows also add the rows where `RValue` is `0` and `9`, and `GroupedX` is `[0, 1, 2, 3]`.
+- The second left row covers `12` to `18`. The `RValue` values `12`, `15`, and `18` fall in it. Both bounds have an equal `RValue`, so the arrows add nothing, and `GroupedX` is `[4, 5, 6]`.
+- The third left row covers `22` to `28`. The `RValue` values `24` and `27` fall in it. No `RValue` equals `22` or `28`, so the arrows also add the rows where `RValue` is `21` and `30`, and `GroupedX` is `[7, 8, 9, 10]`.
 
 ## Related documentation
 

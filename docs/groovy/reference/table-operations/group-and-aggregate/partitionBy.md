@@ -2,7 +2,7 @@
 title: partitionBy
 ---
 
-`partitionBy` partitions a table into constituent tables (also called subtables) by the values in its key columns. The result is a [partitioned table](../../../how-to-guides/partitioned-tables.md), a table whose rows each hold one constituent table and the key values that identify it. All constituent tables have the same columns. They have the source table's columns, without the key columns when `dropKeys` is `true`.
+`partitionBy` partitions a table into constituent tables (also called subtables) by the values in its key columns. The result is a [partitioned table](../../../how-to-guides/partitioned-tables.md) — a table whose rows each hold one constituent table and the key values that identify it. All constituent tables have the source table's columns, except for the key columns when `dropKeys` is `true`.
 
 When the source table is refreshing, the partitioned table is too: a new key value adds a constituent table, and a constituent table is removed when all of its key's rows are removed.
 
@@ -99,6 +99,7 @@ resultA = partitionedTable.constituentFor("A")
 - [`constituentFor`](../partitioned-tables/constituentFor.md)
 - [`constituents`](../partitioned-tables/constituents.md)
 - [`aggBy`](./aggBy.md)
+- [`groupBy`](./groupBy.md)
 - [`partitionedAggBy`](./partitionedAggBy.md)
 - [`ungroup`](./ungroup.md)
 - [Javadoc](/core/javadoc/io/deephaven/engine/table/Table.html#partitionBy(boolean,java.lang.String...))
