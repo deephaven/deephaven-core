@@ -71,6 +71,33 @@ public class FormulaConditionalTypingTest extends FormulaBackendTestBase {
         assertEquals(List.of(), mismatches);
     }
 
+    // A constant that narrows onto the narrower type's null value would read as null, so the parser rejects it.
+    @Test
+    public void constantNarrowedOntoNullRejected() {
+        final Table t = source().update("B = (byte) X", "S = (short) X", "C = (char) ('a' + X)");
+        final List<String> failures = new ArrayList<>();
+        for (final String[] c : new String[][] {
+                {"X > 1 ? -128 : B", "NULL_BYTE"}, {"X > 1 ? B : -128", "NULL_BYTE"},
+                {"X > 1 ? -(128) : B", "NULL_BYTE"}, {"X > 1 ? -128 : Byte.valueOf(B)", "NULL_BYTE"},
+                {"X > 1 ? -32768 : S", "NULL_SHORT"}, {"X > 1 ? 65535 : C", "NULL_CHAR"}}) {
+            try {
+                assertFormulaAndFilterThrow(t, c[0], Exception.class, "use " + c[1] + " or null");
+            } catch (final AssertionError e) {
+                failures.add(e.getMessage());
+            }
+        }
+        for (final Object[] c : new Object[][] {{"X > 1 ? -127 : B", byte.class, (byte) 1, (byte) -127},
+                {"X > 1 ? 65534 : C", char.class, 'b', (char) 65534}}) {
+            try {
+                assertEquals("type of " + c[0], c[1], formulaType(t, (String) c[0]));
+                assertFormulaAndFilter(t, (String) c[0], c[2], c[3]);
+            } catch (final AssertionError | RuntimeException e) {
+                failures.add(c[0] + ": " + e);
+            }
+        }
+        assertEquals(List.of(), failures);
+    }
+
     private static void checkColumn(final List<String> mismatches, final String expr, final Class<?> type,
             final Object... values) {
         try {

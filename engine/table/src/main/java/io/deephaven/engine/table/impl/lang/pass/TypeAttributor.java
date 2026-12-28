@@ -26,6 +26,7 @@ import com.github.javaparser.ast.type.Type;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.engine.table.impl.lang.QueryLanguageParser;
 import io.deephaven.engine.util.PyCallableWrapper;
+import io.deephaven.util.QueryConstants;
 import io.deephaven.util.type.TypeUtils;
 import io.deephaven.vector.ObjectVector;
 import org.jpy.PyObject;
@@ -452,7 +453,12 @@ public final class TypeAttributor {
         }
         final Class<?> narrowed = narrowedConditionalType(thenExpr, classA, elseExpr, classB);
         if (narrowed != null) {
-            n.setData(TYPE, narrowed);
+            final RuntimeException ontoNull = constantNarrowedOntoNull(thenExpr, elseExpr, narrowed);
+            if (ontoNull != null) {
+                n.setData(FAILURE, ontoNull);
+            } else {
+                n.setData(TYPE, narrowed);
+            }
             return;
         }
         final boolean isAssignableFromA = QueryLanguageParser.dhqlIsAssignableFrom(classA, classB);
@@ -513,6 +519,23 @@ public final class TypeAttributor {
                 : primitive == short.class ? value >= Short.MIN_VALUE && value <= Short.MAX_VALUE
                         : value >= Character.MIN_VALUE && value <= Character.MAX_VALUE;
         return fits ? primitive : null;
+    }
+
+    // The failure for an int constant branch that narrowed onto narrowed's null value (-128 beside a byte), which would
+    // read as null; null when neither branch is one.
+    private static RuntimeException constantNarrowedOntoNull(final Expression thenExpr, final Expression elseExpr,
+            final Class<?> narrowed) {
+        final long nullValue = narrowed == byte.class ? QueryConstants.NULL_BYTE
+                : narrowed == short.class ? QueryConstants.NULL_SHORT : QueryConstants.NULL_CHAR;
+        for (final Expression branch : List.of(thenExpr, elseExpr)) {
+            final Long value = intConstant(branch);
+            if (value != null && value == nullValue) {
+                final String name = "NULL_" + narrowed.getSimpleName().toUpperCase();
+                return new IllegalArgumentException("Int constant " + value + " beside a " + narrowed.getSimpleName()
+                        + " is " + name + ", which reads as null; use " + name + " or null");
+            }
+        }
+        return null;
     }
 
     // The value of an integer literal, possibly negated or in parentheses, as written or after lowering; null for
