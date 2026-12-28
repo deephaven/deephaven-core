@@ -43,6 +43,8 @@ The family of data types that the columns of the resulting DataFrame use. The de
 
 For how nulls appear and when columns become `category` columns, see [Column data types and nulls](#column-data-types-and-nulls).
 
+With `None` and `conv_null=True`, or with `"numpy_nullable"` on pandas 3.0.0 or later, a [`NaN`](../query-language/types/NaNs.md) in a `float` or `double` column also becomes `pandas.NA`, unless pandas' `future.distinguish_nan_and_na` option is on. To keep `NaN` and null apart, use `"pyarrow"`.
+
 </Param>
 <Param name="conv_null" type="bool" optional>
 

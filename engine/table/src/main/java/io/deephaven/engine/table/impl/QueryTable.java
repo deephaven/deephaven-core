@@ -866,7 +866,7 @@ public class QueryTable extends BaseTable<QueryTable> {
         if (isBlink()) {
             throw unsupportedForBlinkTables("headPct");
         }
-        if (percent < 0 || percent > 1) {
+        if (!(percent >= 0 && percent <= 1)) {
             throw new IllegalArgumentException(
                     "percentage of rows must be between [0,1]: percent=" + percent);
         }
@@ -881,7 +881,7 @@ public class QueryTable extends BaseTable<QueryTable> {
         if (isBlink()) {
             throw unsupportedForBlinkTables("tailPct");
         }
-        if (percent < 0 || percent > 1) {
+        if (!(percent >= 0 && percent <= 1)) {
             throw new IllegalArgumentException(
                     "percentage of rows must be between [0,1]: percent=" + percent);
         }

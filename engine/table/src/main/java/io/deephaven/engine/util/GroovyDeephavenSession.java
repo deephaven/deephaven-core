@@ -307,37 +307,64 @@ public class GroovyDeephavenSession extends AbstractScriptSession<GroovySnapshot
     }
 
     /**
-     * Applies the console imports with a new {@link ImportCustomizer} for each compilation. Groovy 6 rejects a script
-     * that imports a nested class when a reused {@link ImportCustomizer} already holds that class.
+     * Applies the console imports: the defaults that no added import has replaced, then the added imports.
+     * <p>
+     * The defaults share one {@link ImportCustomizer}, so Groovy resolves their types once and every later compilation
+     * reuses the resolved types. The defaults are all top-level classes, which Groovy 6 accepts from a reused
+     * {@link ImportCustomizer}. When an added import replaces a default, the shared customizer is rebuilt from the
+     * remaining defaults.
+     * <p>
+     * Added imports get a new {@link ImportCustomizer} for each compilation. Groovy 6 rejects a script that imports a
+     * nested class when a reused {@link ImportCustomizer} already holds that class.
      */
     private static final class ConsoleImports extends CompilationCustomizer {
-        private final Map<String, GroovyImport> imports = new LinkedHashMap<>();
+        private final Map<String, GroovyImport> defaultImports = new LinkedHashMap<>();
+        private final Map<String, GroovyImport> addedImports = new LinkedHashMap<>();
+        private ImportCustomizer defaultCustomizer;
 
         private ConsoleImports() {
             super(CompilePhase.CONVERSION);
             for (final String className : DEFAULT_CLASS_IMPORTS) {
-                add(new ImportEntry(simpleName(className), customizer -> customizer.addImports(className)));
+                addDefault(new ImportEntry(simpleName(className), customizer -> customizer.addImports(className)));
             }
             for (final String packageName : DEFAULT_STAR_IMPORTS) {
-                add(new ImportEntry(packageName + ".*", customizer -> customizer.addStarImports(packageName)));
+                addDefault(new ImportEntry(packageName + ".*", customizer -> customizer.addStarImports(packageName)));
             }
             for (final String className : DEFAULT_STATIC_STAR_IMPORTS) {
-                add(new ImportEntry("static " + className + ".*", customizer -> customizer.addStaticStars(className)));
+                addDefault(new ImportEntry("static " + className + ".*",
+                        customizer -> customizer.addStaticStars(className)));
             }
+            defaultCustomizer = buildCustomizer(defaultImports);
+        }
+
+        private void addDefault(final GroovyImport groovyImport) {
+            defaultImports.put(groovyImport.name(), groovyImport);
         }
 
         private synchronized void add(final GroovyImport groovyImport) {
-            imports.remove(groovyImport.name());
-            imports.put(groovyImport.name(), groovyImport);
+            if (defaultImports.remove(groovyImport.name()) != null) {
+                defaultCustomizer = buildCustomizer(defaultImports);
+            }
+            addedImports.remove(groovyImport.name());
+            addedImports.put(groovyImport.name(), groovyImport);
+        }
+
+        private static ImportCustomizer buildCustomizer(final Map<String, GroovyImport> imports) {
+            final ImportCustomizer customizer = new ImportCustomizer();
+            imports.values().forEach(groovyImport -> groovyImport.appendTo(customizer));
+            return customizer;
         }
 
         @Override
         public void call(final SourceUnit source, final GeneratorContext context, final ClassNode classNode) {
-            final ImportCustomizer customizer = new ImportCustomizer();
+            final ImportCustomizer defaults;
+            final ImportCustomizer added;
             synchronized (this) {
-                imports.values().forEach(groovyImport -> groovyImport.appendTo(customizer));
+                defaults = defaultCustomizer;
+                added = buildCustomizer(addedImports);
             }
-            customizer.call(source, context, classNode);
+            defaults.call(source, context, classNode);
+            added.call(source, context, classNode);
         }
     }
 

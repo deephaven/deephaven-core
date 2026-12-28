@@ -4,6 +4,8 @@ title: to_table
 
 The `to_table` method creates a new table from a `pandas.DataFrame`. `to_table` copies the DataFrame's data into the new table, so assigning new values in the DataFrame later does not affect the table. The exception is a column of Python objects that Deephaven stores as `org.jpy.PyObject`. That column holds references to the same objects, so changing one of those objects in place also changes the value in the table. For type and null mappings in both directions, see [Convert between Deephaven tables and pandas DataFrames](../../how-to-guides/use-pandas.md).
 
+A missing value in a pandas nullable column, one where `isna` is `True`, becomes a Deephaven [null](../query-language/types/nulls.md). In a `Float32` or `Float64` column, that includes `None`, and `np.nan` unless pandas' `future.distinguish_nan_and_na` option is on. Any other `NaN` stays [`NaN`](../query-language/types/NaNs.md).
+
 ## Syntax
 
 ```python syntax

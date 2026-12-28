@@ -13,7 +13,9 @@ import io.deephaven.csv.util.MutableObject;
 import io.deephaven.engine.context.ExecutionContext;
 import io.deephaven.engine.rowset.RowSequence;
 import io.deephaven.engine.rowset.RowSet;
+import io.deephaven.engine.rowset.RowSetBuilderRandom;
 import io.deephaven.engine.rowset.RowSetFactory;
+import io.deephaven.engine.rowset.RowSetShiftData;
 import io.deephaven.engine.rowset.TrackingWritableRowSet;
 import io.deephaven.chunk.WritableChunk;
 import io.deephaven.chunk.attributes.Values;
@@ -22,6 +24,7 @@ import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.table.SharedContext;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.TableDefinition;
+import io.deephaven.engine.table.TableUpdate;
 import io.deephaven.engine.table.impl.indexer.DataIndexer;
 import io.deephaven.engine.table.impl.sources.ConvertibleTimeSource;
 import io.deephaven.engine.table.impl.sources.LongArraySource;
@@ -605,6 +608,300 @@ public class QueryTableSortTest extends QueryTableTestBase {
         }
     }
 
+    /**
+     * A refreshing sort laid out with the largest run size holds every row, and stays sorted as rows are added past
+     * both ends.
+     */
+    @Test
+    public void testInitialLayoutLargestRunSize() {
+        final int savedRunSize = SortOperation.INITIAL_LAYOUT_RUN_SIZE;
+        try {
+            SortOperation.INITIAL_LAYOUT_RUN_SIZE = Integer.MAX_VALUE;
+            checkSortAddingAtBothEnds(100);
+        } finally {
+            SortOperation.INITIAL_LAYOUT_RUN_SIZE = savedRunSize;
+        }
+    }
+
+    /**
+     * A refreshing sort whose initial layout spans more keys than lie below the rebalance midpoint starts one stride
+     * above key 0, and accepts rows that sort before all of its rows.
+     */
+    @Test
+    public void testInitialLayoutWiderThanMidpoint() {
+        final int savedRunSize = SortOperation.INITIAL_LAYOUT_RUN_SIZE;
+        final int savedStride = SortOperation.INITIAL_LAYOUT_STRIDE;
+        try {
+            SortOperation.INITIAL_LAYOUT_RUN_SIZE = 1;
+            SortOperation.INITIAL_LAYOUT_STRIDE = 1 << 30;
+            final int initial = 1000;
+            // 1000 runs every 2^30 keys span about 2^40 keys, more than twice the midpoint.
+            assertTrue(999L * SortOperation.INITIAL_LAYOUT_STRIDE > 2 * SortListener.REBALANCE_MIDPOINT);
+            final QueryTable sorted = checkSortAddingAtBothEnds(initial);
+            assertTrue(sorted.getRowSet().firstRowKey() > 0);
+        } finally {
+            SortOperation.INITIAL_LAYOUT_RUN_SIZE = savedRunSize;
+            SortOperation.INITIAL_LAYOUT_STRIDE = savedStride;
+        }
+    }
+
+    /**
+     * Sort a refreshing table of {@code initial} rows, then add rows that sort before and after all of them, checking
+     * the sorted result and its reverse lookup after each step.
+     */
+    private static QueryTable checkSortAddingAtBothEnds(final int initial) {
+        final QueryTable table = testRefreshingTable(RowSetFactory.flat(initial).toTracking(),
+                intCol("A", IntStream.range(0, initial).map(ii -> ii * 10).toArray()));
+        final QueryTable sorted = (QueryTable) table.sort("A");
+        final LongUnaryOperator reverse = SortOperation.getReverseLookup(table, sorted);
+        final RowRedirection forward = SortOperation.getRowRedirection(sorted);
+        assertNotNull(forward);
+        checkReverseLookup(table, sorted, forward, reverse);
+        assertTableEquals(table.snapshot().sort("A"), sorted);
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        for (int cycle = 0; cycle < 3; ++cycle) {
+            final long firstKey = initial + 2L * cycle;
+            final int low = -10 * (cycle + 1);
+            final int high = initial * 10 + cycle;
+            updateGraph.runWithinUnitTestCycle(() -> {
+                final RowSet added = RowSetFactory.fromRange(firstKey, firstKey + 1);
+                addToTable(table, added, intCol("A", low, high));
+                table.notifyListeners(added, i(), i());
+            });
+            checkReverseLookup(table, sorted, forward, reverse);
+            assertTableEquals(table.snapshot().sort("A"), sorted);
+        }
+        return sorted;
+    }
+
+    /**
+     * The initial layout with sub-runs of 112 rows every 128 keys ({@link SortOperation#INITIAL_LAYOUT_SUB_RUN_SIZE}
+     * and {@link SortOperation#INITIAL_LAYOUT_SUB_RUN_STRIDE}): a 1024-key run is 8 sub-runs of 112 rows followed by 16
+     * free keys, so a run holds 896 rows. The test checks three things:
+     * <ul>
+     * <li>every row is at the key that layout puts it at</li>
+     * <li>the sort stays correct when rows are added before the first row and after the last</li>
+     * <li>a sort that starts from this layout and goes through cycles of adds, removes and modifies still equals a
+     * fresh sort</li>
+     * </ul>
+     */
+    @Test
+    public void testInitialLayoutSubRuns() {
+        final int savedRunSize = SortOperation.INITIAL_LAYOUT_RUN_SIZE;
+        final int savedSubRunSize = SortOperation.INITIAL_LAYOUT_SUB_RUN_SIZE;
+        final int savedSubRunStride = SortOperation.INITIAL_LAYOUT_SUB_RUN_STRIDE;
+        try {
+            SortOperation.INITIAL_LAYOUT_RUN_SIZE = 1024;
+            SortOperation.INITIAL_LAYOUT_SUB_RUN_SIZE = 112;
+            SortOperation.INITIAL_LAYOUT_SUB_RUN_STRIDE = 128;
+            final int initial = 5_000;
+            final QueryTable sorted = checkSortAddingAtBothEnds(initial);
+            // checkSortAddingAtBothEnds added three rows before the first row and three after the last; the rows in
+            // between are still where the initial layout put them.
+            final RowSet layout = sorted.getRowSet();
+            final long firstInitialKey = layout.get(3);
+            assertEquals(0, firstInitialKey % SortOperation.INITIAL_LAYOUT_STRIDE);
+            for (int nn = 0; nn < initial; ++nn) {
+                // Row n is in run n / 896, in sub-run (n % 896) / 112 of that run, at offset (n % 896) % 112 of the
+                // sub-run.
+                final long inRun = nn % 896;
+                assertEquals("row " + nn, firstInitialKey + nn / 896 * (long) SortOperation.INITIAL_LAYOUT_STRIDE
+                        + inRun / 112 * 128 + inRun % 112, layout.get(3 + nn));
+            }
+            for (final boolean descending : new boolean[] {false, true}) {
+                sortChurn(20_000, 800, 2_000, 40, descending);
+            }
+        } finally {
+            SortOperation.INITIAL_LAYOUT_RUN_SIZE = savedRunSize;
+            SortOperation.INITIAL_LAYOUT_SUB_RUN_SIZE = savedSubRunSize;
+            SortOperation.INITIAL_LAYOUT_SUB_RUN_STRIDE = savedSubRunStride;
+        }
+    }
+
+    /**
+     * Sub-runs are on only when {@code 0 < sub-run size < sub-run stride <= run size}; see
+     * {@link SortOperation#INITIAL_LAYOUT_SUB_RUN_SIZE}. This test checks the settings that break that rule, and one
+     * that keeps it but does not divide evenly:
+     * <ul>
+     * <li>only one of the two settings set: the layout is the same as with sub-runs off</li>
+     * <li>a size equal to or larger than the stride: the same as off</li>
+     * <li>a stride larger than the run size: the same as off</li>
+     * <li>no runs at all (run size 0): the same as a dense layout with sub-runs off</li>
+     * <li>a stride that does not divide the run size: the last sub-run of each run is cut short. With a run size of
+     * 1000, a run is 7 sub-runs of 112 rows and 16 free keys, then 104 keys that all hold rows, so it holds 888
+     * rows</li>
+     * </ul>
+     * In the last case the test also checks that a sort starting from that layout stays correct through cycles of adds,
+     * removes and modifies.
+     */
+    @Test
+    public void testInitialLayoutSubRunsOddValues() {
+        final int savedRunSize = SortOperation.INITIAL_LAYOUT_RUN_SIZE;
+        final int savedSubRunSize = SortOperation.INITIAL_LAYOUT_SUB_RUN_SIZE;
+        final int savedSubRunStride = SortOperation.INITIAL_LAYOUT_SUB_RUN_STRIDE;
+        try {
+            final int initial = 5_000;
+            // {sub-run size, sub-run stride} pairs that leave sub-runs off in a 1024-key run.
+            final int[][] off = {{112, 0}, {0, 128}, {-1, 128}, {128, 128}, {500, 128}, {112, 2048}};
+            try (final RowSet full = initialLayout(initial, 1024, 0, 0)) {
+                for (final int[] pair : off) {
+                    try (final RowSet layout = initialLayout(initial, 1024, pair[0], pair[1])) {
+                        assertEquals("sub-run size " + pair[0] + ", stride " + pair[1], full, layout);
+                    }
+                }
+            }
+            try (final RowSet dense = initialLayout(initial, 0, 0, 0);
+                    final RowSet layout = initialLayout(initial, 0, 112, 128)) {
+                assertEquals("no runs", dense, layout);
+            }
+            try (final RowSet layout = initialLayout(initial, 1000, 112, 128)) {
+                final long firstKey = layout.firstRowKey();
+                assertEquals(0, firstKey % SortOperation.INITIAL_LAYOUT_STRIDE);
+                for (int nn = 0; nn < initial; ++nn) {
+                    // A run holds 7 * 112 + 104 = 888 rows. Rows 784 to 887 of a run are in its short last sub-run.
+                    final long inRun = nn % 888;
+                    assertEquals("row " + nn, firstKey + nn / 888 * (long) SortOperation.INITIAL_LAYOUT_STRIDE
+                            + inRun / 112 * 128 + inRun % 112, layout.get(nn));
+                }
+            }
+            SortOperation.INITIAL_LAYOUT_RUN_SIZE = 1000;
+            SortOperation.INITIAL_LAYOUT_SUB_RUN_SIZE = 112;
+            SortOperation.INITIAL_LAYOUT_SUB_RUN_STRIDE = 128;
+            for (final boolean descending : new boolean[] {false, true}) {
+                sortChurn(20_000, 800, 2_000, 40, descending);
+            }
+        } finally {
+            SortOperation.INITIAL_LAYOUT_RUN_SIZE = savedRunSize;
+            SortOperation.INITIAL_LAYOUT_SUB_RUN_SIZE = savedSubRunSize;
+            SortOperation.INITIAL_LAYOUT_SUB_RUN_STRIDE = savedSubRunStride;
+        }
+    }
+
+    /** The row set that a refreshing sort of {@code size} rows starts with, under the given layout settings. */
+    private static RowSet initialLayout(final int size, final int runSize, final int subRunSize,
+            final int subRunStride) {
+        SortOperation.INITIAL_LAYOUT_RUN_SIZE = runSize;
+        SortOperation.INITIAL_LAYOUT_SUB_RUN_SIZE = subRunSize;
+        SortOperation.INITIAL_LAYOUT_SUB_RUN_STRIDE = subRunStride;
+        final QueryTable table = testRefreshingTable(RowSetFactory.flat(size).toTracking(),
+                intCol("A", IntStream.range(0, size).toArray()));
+        return table.sort("A").getRowSet().copy();
+    }
+
+    /** One cycle of a refreshing sort: what it sent downstream and the row set it was left with. */
+    private record SortCycle(TableUpdate update, RowSet result) {
+    }
+
+    /**
+     * {@link SortListener#PLACE_RUNS_BEFORE_NEXT_ROW} is meant to change only how fast new rows are placed, never where
+     * they go. This test runs the same sequence of adds, removes and modifies twice, once with the setting off and once
+     * with it on, and requires the sorted table to send the same update downstream and hold the same rows after every
+     * cycle.
+     * <p>
+     * The values come from a small range, so many rows tie and the tie-breaking is exercised. Some new values sort
+     * before every existing row and some after.
+     */
+    @Test
+    public void testPlaceRunsBeforeNextRowMatchesSearch() {
+        final boolean savedRuns = SortListener.PLACE_RUNS_BEFORE_NEXT_ROW;
+        try {
+            // {initial rows, rows added per cycle, value range, cycles}
+            final int[][] shapes = {{20, 6, 5, 200}, {2_000, 40, 50, 200}, {50_000, 500, 1_000, 40}};
+            for (final int[] shape : shapes) {
+                for (final boolean descending : new boolean[] {false, true}) {
+                    SortListener.PLACE_RUNS_BEFORE_NEXT_ROW = false;
+                    final List<SortCycle> searched = sortChurn(shape[0], shape[1], shape[2], shape[3], descending);
+                    SortListener.PLACE_RUNS_BEFORE_NEXT_ROW = true;
+                    final List<SortCycle> placedInRuns = sortChurn(shape[0], shape[1], shape[2], shape[3], descending);
+                    for (int cycle = 0; cycle < searched.size(); ++cycle) {
+                        final String where = shape[0] + " rows, " + (descending ? "descending" : "ascending")
+                                + ", cycle " + cycle;
+                        final SortCycle expected = searched.get(cycle);
+                        final SortCycle actual = placedInRuns.get(cycle);
+                        assertEquals("added, " + where, expected.update().added(), actual.update().added());
+                        assertEquals("removed, " + where, expected.update().removed(), actual.update().removed());
+                        assertEquals("modified, " + where, expected.update().modified(), actual.update().modified());
+                        assertEquals("shifted, " + where, expected.update().shifted(), actual.update().shifted());
+                        assertEquals("result row set, " + where, expected.result(), actual.result());
+                    }
+                }
+            }
+        } finally {
+            SortListener.PLACE_RUNS_BEFORE_NEXT_ROW = savedRuns;
+        }
+    }
+
+    /**
+     * Sort a refreshing table of {@code initial} rows and drive it through {@code cycles} cycles, each adding
+     * {@code perCycle} rows and removing and modifying others. The updates depend only on the arguments.
+     */
+    private static List<SortCycle> sortChurn(final int initial, final int perCycle, final int valueRange,
+            final int cycles, final boolean descending) {
+        final Random random = new Random(initial);
+        final int[] initialValues = new int[initial];
+        for (int ii = 0; ii < initial; ++ii) {
+            initialValues[ii] = random.nextInt(valueRange);
+        }
+        final QueryTable table =
+                testRefreshingTable(RowSetFactory.flat(initial).toTracking(), intCol("A", initialValues));
+        final QueryTable sorted = (QueryTable) (descending ? table.sortDescending("A") : table.sort("A"));
+        final SimpleListener listener = new SimpleListener(sorted);
+        sorted.addUpdateListener(listener);
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        final List<SortCycle> result = new ArrayList<>();
+        long nextKey = initial;
+        for (int cycle = 0; cycle < cycles; ++cycle) {
+            final RowSet live = table.getRowSet();
+            final int liveSize = live.intSize();
+            final Set<Long> picked = new HashSet<>();
+            final RowSetBuilderRandom removedBuilder = RowSetFactory.builderRandom();
+            final RowSetBuilderRandom modifiedBuilder = RowSetFactory.builderRandom();
+            final int removes = Math.min(perCycle / 2, liveSize / 4);
+            final int modifies = Math.min(perCycle, liveSize / 4);
+            while (picked.size() < removes) {
+                final long key = live.get(random.nextInt(liveSize));
+                if (picked.add(key)) {
+                    removedBuilder.addKey(key);
+                }
+            }
+            while (picked.size() < removes + modifies) {
+                final long key = live.get(random.nextInt(liveSize));
+                if (picked.add(key)) {
+                    modifiedBuilder.addKey(key);
+                }
+            }
+            final RowSet removedKeys = removedBuilder.build();
+            final RowSet modifiedKeys = modifiedBuilder.build();
+            final RowSet addedKeys = RowSetFactory.fromRange(nextKey, nextKey + perCycle - 1);
+            nextKey += perCycle;
+            final int[] modifiedValues = churnValues(random, modifiedKeys.intSize(), valueRange);
+            final int[] addedValues = churnValues(random, perCycle, valueRange);
+            updateGraph.runWithinUnitTestCycle(() -> {
+                removeRows(table, removedKeys);
+                addToTable(table, modifiedKeys, intCol("A", modifiedValues));
+                addToTable(table, addedKeys, intCol("A", addedValues));
+                table.notifyListeners(addedKeys, removedKeys, modifiedKeys);
+            });
+            result.add(new SortCycle(TableUpdateImpl.copy(listener.getUpdate()), sorted.getRowSet().copy()));
+        }
+        assertTableEquals(descending ? table.snapshot().sortDescending("A") : table.snapshot().sort("A"), sorted);
+        sorted.removeUpdateListener(listener);
+        listener.close();
+        return result;
+    }
+
+    /** Values from {@code [0, valueRange)}, with an occasional value below or above that range. */
+    private static int[] churnValues(final Random random, final int count, final int valueRange) {
+        final int[] values = new int[count];
+        for (int ii = 0; ii < count; ++ii) {
+            final int roll = random.nextInt(50);
+            values[ii] = roll == 0 ? -1 - random.nextInt(3)
+                    : roll == 1 ? valueRange + random.nextInt(3) : random.nextInt(valueRange);
+        }
+        return values;
+    }
+
     private static void checkReverseLookup(final QueryTable source, final QueryTable sorted,
             final RowRedirection forward, final LongUnaryOperator reverse) {
         assertEquals(RowSequence.NULL_ROW_KEY, reverse.applyAsLong(RowSequence.NULL_ROW_KEY));
@@ -614,6 +911,79 @@ public class QueryTableSortTest extends QueryTableTestBase {
             assertTrue(source.getRowSet().containsRange(inner, inner));
             assertEquals(outer, reverse.applyAsLong(inner));
         });
+    }
+
+    /**
+     * Guards one detail of bounded spread mode. When it asks "do the rows I am carrying fit in the free space ahead?",
+     * it must count every row still to be added in that space, not only the ones close by.
+     * <p>
+     * The table starts as one long dense run. Each cycle:
+     * <ul>
+     * <li>adds 64 rows at one spot, which starts spread mode</li>
+     * <li>adds 100 more rows a little further on</li>
+     * <li>frees 150 keys beyond those</li>
+     * </ul>
+     * At the first check, spread mode is carrying 128 rows. Counting only those, they fit in the 150 free keys, so it
+     * would stop leaving gaps and shift the whole dense run, every cycle. Counting the 100 rows further on as well,
+     * they do not fit, so it keeps leaving gaps and opens up the dense run. The test requires the total number of rows
+     * shifted over all cycles to stay under a limit.
+     */
+    @Test
+    public void testBoundedSpreadBeforeDenseRun() {
+        final int savedRunSize = SortOperation.INITIAL_LAYOUT_RUN_SIZE;
+        try {
+            // A single dense run of rows.
+            SortOperation.INITIAL_LAYOUT_RUN_SIZE = 0;
+            final int initial = 40_000;
+            final QueryTable table = testRefreshingTable(RowSetFactory.flat(initial).toTracking(),
+                    intCol("A", IntStream.range(0, initial).map(ii -> ii * 10).toArray()));
+            final QueryTable sorted = (QueryTable) table.sort("A");
+            final SimpleListener listener = new SimpleListener(sorted);
+            sorted.addUpdateListener(listener);
+
+            final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+            final int cycles = 10;
+            final long[] shiftedRows = new long[cycles];
+            long nextKey = initial;
+            for (int cycle = 0; cycle < cycles; ++cycle) {
+                // Source row key ii holds 10 * ii; these rows sort above the median, so they are placed forward.
+                final int first = initial / 2 + 2000 + 1000 * cycle;
+                final RowSet removed = RowSetFactory.fromRange(first + 550, first + 699);
+                final int[] values = new int[164];
+                // A cluster right after row first, then rows past the first check's window.
+                Arrays.fill(values, 0, 64, 10 * first + 5);
+                Arrays.fill(values, 64, values.length, 10 * (first + 400) + 5);
+                final RowSet added = RowSetFactory.fromRange(nextKey, nextKey + values.length - 1);
+                nextKey += values.length;
+                try (final RowSet before = sorted.getRowSet().copy()) {
+                    updateGraph.runWithinUnitTestCycle(() -> {
+                        removeRows(table, removed);
+                        addToTable(table, added, intCol("A", values));
+                        table.notifyListeners(added, removed, i());
+                    });
+                    final TableUpdate update = listener.getUpdate();
+                    try (final RowSet kept = before.minus(update.removed())) {
+                        final RowSetShiftData shifted = update.shifted();
+                        for (int ii = 0; ii < shifted.size(); ++ii) {
+                            try (final RowSet moved =
+                                    kept.subSetByKeyRange(shifted.getBeginRange(ii), shifted.getEndRange(ii))) {
+                                shiftedRows[cycle] += moved.size();
+                            }
+                        }
+                    }
+                }
+                assertTableEquals(table.snapshot().sort("A"), sorted);
+            }
+            // A respread ends once its backlog fits ahead in keys at most three quarters full. With a backlog of b
+            // rows that is at most 3b rows ahead, and the respread has left about b rows behind it, so of the 5b rows
+            // at most 4b are still dense: four fifths. The run's respreads therefore shift at most five times its
+            // rows in all. Each cycle's own placement shifts fewer than a thousand rows.
+            final long denseRun = initial - (initial / 2 + 2000);
+            assertTrue("shifted rows per cycle " + Arrays.toString(shiftedRows),
+                    Arrays.stream(shiftedRows).sum() < 5 * denseRun + 1000L * cycles);
+        } finally {
+            SortOperation.INITIAL_LAYOUT_RUN_SIZE = savedRunSize;
+        }
     }
 
     @Test
