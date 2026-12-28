@@ -66,6 +66,9 @@ public final class QueryLanguageParser {
      */
     private final Result result;
 
+    /** What the front end returned, with its tree as analyzed, before the javac shaping. */
+    private final TypedFormula typedFormula;
+
     /**
      * Create a QueryLanguageParser and parse the given {@code expression}. After construction, the
      * {@link QueryLanguageParser.Result result} of parsing the {@code expression} is available with the
@@ -205,6 +208,8 @@ public final class QueryLanguageParser {
             frontEnd.idempotentReparse();
         }
         final TypedFormula typed = frontEnd.analyze();
+        // the javac shaping below rewrites typed's tree in place; a copy taken first keeps the tree as analyzed
+        this.typedFormula = typed.copy();
         this.variables = typed.variables();
         this.variableTypeArguments = typed.variableTypeArguments();
         this.queryScopeVariables = typed.queryScopeVariables();
@@ -363,6 +368,11 @@ public final class QueryLanguageParser {
      */
     public Result getResult() {
         return result;
+    }
+
+    @VisibleForTesting
+    TypedFormula getTypedFormula() {
+        return typedFormula;
     }
 
     @InternalUseOnly

@@ -4,6 +4,7 @@
 package io.deephaven.engine.table.impl.lang;
 
 import com.github.javaparser.ast.Node;
+import com.github.javaparser.ast.expr.Expression;
 import io.deephaven.base.Pair;
 import io.deephaven.engine.table.impl.lang.pass.ClassLookup;
 import io.deephaven.engine.table.impl.lang.pass.MethodInvocationCollector;
@@ -61,5 +62,20 @@ record TypedFormula(
     /** The root, after lowering. */
     Node root() {
         return rootHolder.getChildNodes().get(0);
+    }
+
+    /**
+     * This formula with a copy of its tree, for a reader that must not see another's rewrites. The copy shares the
+     * nodes' data, including {@link io.deephaven.engine.table.impl.lang.pass.OperatorLowering#LOWERED_FROM}'s
+     * pre-lowering nodes, which neither tree holds; it has no user nodes, since only the javac shaping's check reads
+     * them.
+     */
+    TypedFormula copy() {
+        final Expression rootCopy = ((Expression) root()).clone();
+        final Node holderCopy = new QueryLanguageParser.WrapperNode(rootCopy);
+        rootCopy.setParentNode(holderCopy);
+        return new TypedFormula(inputExpression, convertedExpression, preparsed, variables, variableTypeArguments,
+                queryScopeVariables, columnVariables, nameResolver, classLookup, overloadResolver, holderCopy, type,
+                isConstantValueExpression, shiftedColumnDefinitions, used, null);
     }
 }
