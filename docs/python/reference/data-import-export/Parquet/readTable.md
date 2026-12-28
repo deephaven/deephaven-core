@@ -48,7 +48,7 @@ The layout of the Parquet data, as a [`ParquetFileLayout`](/core/pydoc/code/deep
 </Param>
 <Param name="table_definition" type="TableDefinitionLike | None" optional>
 
-The table definition, as a [`TableDefinitionLike`](../../table-operations/create/TableDefinitionLike.md). The default is `None`, which infers the table definition from the Parquet file(s). Pass a definition to read only a subset of the columns, or to read a directory that has no Parquet files yet with `is_refreshing=True`, since Deephaven cannot infer a definition without at least one file. For a key-value partitioned directory, the definition must still include every partition key column, created with `column_type=ColumnType.PARTITIONING`. Data columns can be left out.
+The table definition, as a [`TableDefinitionLike`](../../table-operations/create/TableDefinitionLike.md). The default is `None`, which infers the table definition from the Parquet file(s). Pass a definition to read only a subset of the columns, or to read a directory that has no Parquet files yet with `is_refreshing=True`, since Deephaven cannot infer a definition without at least one file. For a key-value partitioned directory, the definition must still include every partition key column, created with `column_type=ColumnType.PARTITIONING`. The definition can leave out data columns.
 
 </Param>
 <Param name="special_instructions" type="s3.S3Instructions | None" optional>
@@ -117,9 +117,9 @@ The `pems` directory contains `_metadata` and `_common_metadata` files, so `read
 > When `file_layout` is not set, `read` chooses how to read a directory as follows:
 >
 > - **With a `_metadata` file:** Deephaven reads the Parquet files that `_metadata` lists and does not search the directory.
-> - **Without a `_metadata` file:** Deephaven searches the directory and its subdirectories and reads every file whose name ends in `.parquet`. Each subdirectory must be named `key=value`, and every Parquet file must be at the same depth. Otherwise, `read` raises an error. On the local filesystem, `read` skips files and subdirectories whose names start with `.`.
+> - **Without a `_metadata` file:** Deephaven searches the directory and its subdirectories and reads every file whose name ends in `.parquet`. Each subdirectory that contains Parquet files must be named `key=value`, and every Parquet file must be at the same depth. Otherwise, `read` raises an error or, for some mixed-depth layouts, loads rows with a null partition value. On the local filesystem, `read` skips files and subdirectories whose names start with `.`.
 >
-> Unless `table_definition` is passed, Deephaven infers the table definition from one of the Parquet files, so all of the files should have the same schema.
+> Unless `table_definition` is passed, Deephaven infers the table definition from the metadata files or, without them, from one of the Parquet files, so all of the files should have the same schema.
 
 ### Refreshing tables
 
@@ -168,14 +168,14 @@ static_result = read(path="/data/grades/", is_refreshing=False)
 
 ![The four above tables, displayed in a 2x2 grid in the Deephaven UI](../../../assets/reference/data-import-export/parquet-isrefreshing-1.png)
 
-Finally, copying `part1.parquet` to `part3.parquet` adds a third partition. Only `refreshing_result` picks up the new file's rows.
+Finally, copying `part1.parquet` to `part3.parquet` adds a third partition. Only `refreshing_result` picks up the new file's rows. By default, this can take up to a minute.
 
 ```python test-set=1 order=null
 # Make a third partition by copying the first
 shutil.copyfile("/data/grades/part1.parquet", "/data/grades/part3.parquet")
 ```
 
-![`refreshing_result` displayed above `static_result`](../../../assets/reference/data-import-export/parquet-isrefreshing-3.png)
+![`refreshing_result` displayed beside `static_result`](../../../assets/reference/data-import-export/parquet-isrefreshing-3.png)
 
 ### S3 and Google Cloud Storage
 
@@ -220,4 +220,3 @@ grades = parquet.read(
 - [`ParquetFileLayout` Pydoc](/core/pydoc/code/deephaven.parquet.html#deephaven.parquet.ParquetFileLayout)
 - [`S3Instructions` Pydoc](/core/pydoc/code/deephaven.experimental.s3.html#deephaven.experimental.s3.S3Instructions)
 - [`read` Pydoc](/core/pydoc/code/deephaven.parquet.html#deephaven.parquet.read)
-- [`ParquetTools.readTable` Javadoc](/core/javadoc/io/deephaven/parquet/table/ParquetTools.html#readTable(java.lang.String))

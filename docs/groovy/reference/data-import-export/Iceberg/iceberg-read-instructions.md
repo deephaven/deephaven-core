@@ -36,10 +36,10 @@ instructions = IcebergReadInstructions.builder()
 
 Set the following parameters with the builder:
 
-- `dataInstructions`: Cloud-provider-specific instructions for reading data files, usually an [`S3Instructions`](/core/javadoc/io/deephaven/extensions/s3/S3Instructions.html) object. The object must be a type that the storage provider for the table's location accepts, and for S3 and GCS locations that type is `S3Instructions`. If not specified, Deephaven derives the data instructions from the catalog's properties.
+- `dataInstructions`: Cloud-provider-specific instructions for reading data files, usually an [`S3Instructions`](/core/javadoc/io/deephaven/extensions/s3/S3Instructions.html) object. The object must be a type that the storage provider for the table's location accepts, and for S3 and GCS locations that type is `S3Instructions`. If not specified, Deephaven derives the data instructions from the catalog's properties. By default, Deephaven reads the files with the catalog's S3 client, so the region, credentials, and endpoint set here have no effect. Set those when creating the catalog adapter.
 - `ignoreResolvingErrors`: Controls what happens when a column cannot be resolved in a data file where it should be present. When `true`, Deephaven silently returns `null` data for that column instead of failing. Such errors can mean an incorrect resolver or name mapping, or a problem with the Iceberg metadata or data files. Defaults to `false`.
 - `snapshot`: The [`org.apache.iceberg.Snapshot`](https://iceberg.apache.org/javadoc/latest/org/apache/iceberg/Snapshot.html) to read. Get a `Snapshot` from [`IcebergTableAdapter`](./iceberg-table-adapter.md) methods such as [`currentSnapshot`](/core/javadoc/io/deephaven/iceberg/util/IcebergTableAdapter.html#currentSnapshot()) or [`listSnapshots`](/core/javadoc/io/deephaven/iceberg/util/IcebergTableAdapter.html#listSnapshots()). If neither this nor `snapshotId` is set, Deephaven reads the latest snapshot.
-- `snapshotId`: The ID of the snapshot to read. If both this and `snapshot` are set, the ID of `snapshot` must equal `snapshotId`, or `build` throws an `IllegalArgumentException`. [`withSnapshot`](/core/javadoc/io/deephaven/iceberg/util/IcebergReadInstructions.html#withSnapshot(org.apache.iceberg.Snapshot)) and [`withSnapshotId`](/core/javadoc/io/deephaven/iceberg/util/IcebergReadInstructions.html#withSnapshotId(long)) apply the same check to the copy they return.
+- `snapshotId`: The ID of the snapshot to read. If both this and `snapshot` are set, the ID of `snapshot` must equal `snapshotId`, or `build` throws an `IllegalArgumentException`. In auto-refresh mode, the table moves to the most recent snapshot regardless of this value. [`withSnapshot`](/core/javadoc/io/deephaven/iceberg/util/IcebergReadInstructions.html#withSnapshot(org.apache.iceberg.Snapshot)) and [`withSnapshotId`](/core/javadoc/io/deephaven/iceberg/util/IcebergReadInstructions.html#withSnapshotId(long)) apply the same check to the copy they return.
 - `updateMode`: The [`IcebergUpdateMode`](./iceberg-update-mode.md) to use when reading the table. Defaults to the static mode that [`IcebergUpdateMode.staticMode`](/core/javadoc/io/deephaven/iceberg/util/IcebergUpdateMode.html#staticMode()) returns.
 
 The builder methods `tableDefinition`, `putColumnRenames`, and `putAllColumnRenames` are deprecated; see the note at the top of this page.
@@ -71,16 +71,15 @@ instructions = IcebergReadInstructions.builder()
 
 To read a table with these instructions, pass the object to [`IcebergTableAdapter.table`](./iceberg-table-adapter.md), for example `icebergTable = tableAdapter.table(instructions)`.
 
-The following example constructs an `IcebergReadInstructions` object that specifies the region, credentials, and endpoint for reading Iceberg data files from S3 cloud storage. It assumes the variables `awsRegion`, `awsAccessKeyId`, `awsSecretAccessKey`, and `s3Endpoint` are already defined, as described in [Deephaven and Iceberg](../../../how-to-guides/data-import-export/iceberg.md):
+The following example constructs an `IcebergReadInstructions` object with data instructions that tune how Deephaven reads the data files from S3. The region, credentials, and endpoint come from the catalog's properties:
 
-```groovy docker-config=iceberg order=null
+```groovy order=null
 import io.deephaven.iceberg.util.*
 import io.deephaven.extensions.s3.*
 
 s3Instructions = S3Instructions.builder()
-    .regionName(awsRegion)
-    .credentials(Credentials.basic(awsAccessKeyId, awsSecretAccessKey))
-    .endpointOverride(s3Endpoint)
+    .readAheadCount(64)
+    .readTimeout(parseDuration("PT10S"))
     .build()
 
 instructions = IcebergReadInstructions.builder()

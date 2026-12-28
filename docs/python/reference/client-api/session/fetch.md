@@ -12,13 +12,13 @@ Use this method with [`publish`](./publish.md) to share server objects between s
 ## Syntax
 
 ```python syntax
-fetch(ticket: Ticket) -> ExportTicket
+fetch(ticket: Ticket | ServerObject) -> ExportTicket
 ```
 
 ## Parameters
 
 <ParamTable>
-<Param name="ticket" type="Ticket">
+<Param name="ticket" type="Ticket | ServerObject">
 
 The ticket for the server object to fetch. This can be any [`Ticket`](/core/client-api/python/code/pydeephaven.ticket.html#pydeephaven.ticket.Ticket) subclass, such as a [`SharedTicket`](/core/client-api/python/code/pydeephaven.ticket.html#pydeephaven.ticket.SharedTicket) published by another session, a [`ScopeTicket`](/core/client-api/python/code/pydeephaven.ticket.html#pydeephaven.ticket.ScopeTicket) for a variable in the server's global scope, an [`ApplicationTicket`](/core/client-api/python/code/pydeephaven.ticket.html#pydeephaven.ticket.ApplicationTicket) for a field that an [Application Mode](../../../how-to-guides/application-mode.md) application exports, or an [`ExportTicket`](/core/client-api/python/code/pydeephaven.ticket.html#pydeephaven.ticket.ExportTicket) that this session already holds. It can also be a [`ServerObject`](/core/client-api/python/code/pydeephaven.ticket.html#pydeephaven.ticket.ServerObject), such as a [`Table`](/core/client-api/python/code/pydeephaven.table.html#pydeephaven.table.Table), [`PluginClient`](/core/client-api/python/code/pydeephaven.experimental.plugin_client.html#pydeephaven.experimental.plugin_client.PluginClient), or [`Fetchable`](/core/client-api/python/code/pydeephaven.experimental.plugin_client.html#pydeephaven.experimental.plugin_client.Fetchable).
 

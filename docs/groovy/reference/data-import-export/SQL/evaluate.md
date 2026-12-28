@@ -10,7 +10,7 @@ The `evaluate` method executes a SQL query and returns the result as a Deephaven
 > SQL support for Deephaven tables is experimental. The [`Sql`](/core/javadoc/io/deephaven/engine/sql/Sql.html) class and the set of supported SQL features are subject to change.
 
 > [!WARNING]
-> Deephaven does not support every SQL feature. A query that uses an unsupported feature, such as an outer join (`LEFT`, `RIGHT`, or `FULL`), throws an `UnsupportedOperationException`. Only [inner joins](../../../how-to-guides/joins-exact-relational.md) are supported. For the other unsupported features, see [Execute SQL queries in Deephaven](../../../how-to-guides/data-import-export/execute-sql-queries.md).
+> Deephaven does not support every SQL feature. A query that uses an outer join (`LEFT`, `RIGHT`, or `FULL`) throws an `UnsupportedOperationException`. Other unsupported features can throw other exceptions. [Inner joins](../../../how-to-guides/joins-exact-relational.md) and cross joins are supported. For the other unsupported features, see [Execute SQL queries in Deephaven](../../../how-to-guides/data-import-export/execute-sql-queries.md).
 
 ## Syntax
 
@@ -32,7 +32,7 @@ The SQL query to evaluate.
 
 A new [`Table`](/core/javadoc/io/deephaven/engine/table/Table.html) produced by applying the query's operations to the referenced tables. If any referenced table is ticking, the result is a ticking table that updates as the source tables change.
 
-If the query cannot be parsed or planned, for example because it refers to a table that is not in the query scope, `evaluate` throws an exception instead of returning a table.
+If the query cannot be parsed or planned — for example, because it refers to a table that is not in the query scope — `evaluate` throws an exception instead of returning a table.
 
 ## Examples
 

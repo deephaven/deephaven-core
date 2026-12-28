@@ -4,7 +4,7 @@ title: publish
 
 The `publish` method publishes a source ticket to a result ticket. A [ticket](/core/client-api/python/code/pydeephaven.ticket.html#pydeephaven.ticket.Ticket) is a client-side reference to an object on the server. This low-level method publishes the server object that the source ticket refers to, usually to a [shared ticket](../../../conceptual/what-is-barrage.md#shared-tickets). The object does not have to be a table.
 
-Other sessions can then fetch the result ticket to access the object. [Parameters](#parameters) lists which source tickets the server accepts, and the following note describes when the shared ticket stops working.
+Other sessions can then fetch the result ticket to access the object. [Parameters](#parameters) lists which source tickets the server accepts.
 
 > [!NOTE]
 > For tables specifically, use the higher-level [`publish_table`](./publish-table.md) method instead.

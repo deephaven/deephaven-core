@@ -2,7 +2,7 @@
 title: fetch_table
 ---
 
-The `fetch_table` method fetches a table by [`SharedTicket`](/core/client-api/python/code/pydeephaven.ticket.html#pydeephaven.ticket.SharedTicket). Before `fetch_table` can fetch a table, a session (typically a different one) must publish the table to the ticket with [`publish_table`](./publish-table.md) or [`publish`](./publish.md).
+The `fetch_table` method fetches a table by [`Ticket`](/core/client-api/python/code/pydeephaven.ticket.html#pydeephaven.ticket.Ticket), typically a [`SharedTicket`](/core/client-api/python/code/pydeephaven.ticket.html#pydeephaven.ticket.SharedTicket). Before `fetch_table` can fetch a table from a shared ticket, a session (typically a different one) must publish the table to the ticket with [`publish_table`](./publish-table.md) or [`publish`](./publish.md).
 
 This is a convenience method for tables. To fetch another type of server object, such as a figure or another plugin object, use the generic [`fetch`](./fetch.md) method. To subscribe to the published table from a server-side Python session instead of from [`pydeephaven`](/core/client-api/python/), pass the ticket's [`bytes`](/core/client-api/python/code/pydeephaven.ticket.html#pydeephaven.ticket.Ticket.bytes) to the Barrage [`subscribe`](../../data-import-export/barrage/subscribe.md) method.
 
@@ -18,15 +18,15 @@ This is a convenience method for tables. To fetch another type of server object,
 ## Syntax
 
 ```python syntax
-fetch_table(ticket: SharedTicket) -> Table
+fetch_table(ticket: Ticket) -> Table
 ```
 
 ## Parameters
 
 <ParamTable>
-<Param name="ticket" type="SharedTicket">
+<Param name="ticket" type="Ticket">
 
-A [`SharedTicket`](/core/client-api/python/code/pydeephaven.ticket.html#pydeephaven.ticket.SharedTicket) object.
+A [`Ticket`](/core/client-api/python/code/pydeephaven.ticket.html#pydeephaven.ticket.Ticket) that refers to a table, typically a [`SharedTicket`](/core/client-api/python/code/pydeephaven.ticket.html#pydeephaven.ticket.SharedTicket) that another session published.
 
 </Param>
 </ParamTable>

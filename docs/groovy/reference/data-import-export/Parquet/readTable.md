@@ -26,7 +26,7 @@ A [`ParquetInstructions`](/core/javadoc/io/deephaven/parquet/table/ParquetInstru
 
 - [`setIsRefreshing`](/core/javadoc/io/deephaven/parquet/table/ParquetInstructions.Builder.html#setIsRefreshing(boolean)): whether to check a partitioned directory for new Parquet files, which makes the result a refreshing table
 - [`setFileLayout`](/core/javadoc/io/deephaven/parquet/table/ParquetInstructions.Builder.html#setFileLayout(io.deephaven.parquet.table.ParquetInstructions.ParquetFileLayout)): which file layout to use
-- [`setTableDefinition`](/core/javadoc/io/deephaven/parquet/table/ParquetInstructions.Builder.html#setTableDefinition(io.deephaven.engine.table.TableDefinition)): which table definition to use, for example to read only a subset of the columns or to read an empty directory as a refreshing table, since Deephaven cannot infer a definition without at least one file. For a key-value partitioned directory, the definition must still include every partition key column as a partitioning column, for example `ColumnDefinition.ofInt("Year").withPartitioning()`. Data columns can be left out.
+- [`setTableDefinition`](/core/javadoc/io/deephaven/parquet/table/ParquetInstructions.Builder.html#setTableDefinition(io.deephaven.engine.table.TableDefinition)): which table definition to use, for example to read only a subset of the columns or to read an empty directory as a refreshing table, since Deephaven cannot infer a definition without at least one file. For a key-value partitioned directory, the definition must still include every partition key column as a partitioning column, for example `ColumnDefinition.ofInt("Year").withPartitioning()`. The definition can leave out data columns.
 - [`setSpecialInstructions`](/core/javadoc/io/deephaven/parquet/table/ParquetInstructions.Builder.html#setSpecialInstructions(java.lang.Object)): how to access S3 or Google Cloud Storage
 - [`addColumnNameMapping`](/core/javadoc/io/deephaven/parquet/table/ParquetInstructions.Builder.html#addColumnNameMapping(java.lang.String,java.lang.String)): which Deephaven column name to give a Parquet column
 - [`setUnsignedLongTarget`](/core/javadoc/io/deephaven/parquet/table/ParquetInstructions.Builder.html#setUnsignedLongTarget(java.lang.String,io.deephaven.parquet.table.ParquetInstructions.UnsignedLongTarget)): which type to read an unsigned 64-bit integer (`UINT_64`) column as. See [Reading `UINT_64` as a `long`](../../../how-to-guides/data-import-export/parquet-formats.md#reading-uint_64-as-a-long).
@@ -100,9 +100,9 @@ The `pems` directory contains `_metadata` and `_common_metadata` files, so `read
 > When the read instructions do not set a file layout, `readTable` chooses how to read a directory as follows:
 >
 > - **With a `_metadata` file:** Deephaven reads the Parquet files that `_metadata` lists and does not search the directory.
-> - **Without a `_metadata` file:** Deephaven searches the directory and its subdirectories and reads every file whose name ends in `.parquet`. Each subdirectory must be named `key=value`, and every Parquet file must be at the same depth. Otherwise, `readTable` throws an exception. On the local filesystem, `readTable` skips files and subdirectories whose names start with `.`.
+> - **Without a `_metadata` file:** Deephaven searches the directory and its subdirectories and reads every file whose name ends in `.parquet`. Each subdirectory that contains Parquet files must be named `key=value`, and every Parquet file must be at the same depth. Otherwise, `readTable` throws an exception or, for some mixed-depth layouts, loads rows with a null partition value. On the local filesystem, `readTable` skips files and subdirectories whose names start with `.`.
 >
-> Unless the read instructions set a table definition, Deephaven infers the table definition from one of the Parquet files, so all of the files should have the same schema.
+> Unless the read instructions set a table definition, Deephaven infers the table definition from the metadata files or, without them, from one of the Parquet files, so all of the files should have the same schema.
 
 ### Refreshing tables
 
@@ -144,7 +144,7 @@ refreshingResult = ParquetTools.readTable("/data/grades/", refreshingInstruction
 staticResult = ParquetTools.readTable("/data/grades/")
 ```
 
-Finally, copying `part1.parquet` to `part3.parquet` adds a third partition. Only `refreshingResult` picks up the new file's rows.
+Finally, copying `part1.parquet` to `part3.parquet` adds a third partition. Only `refreshingResult` picks up the new file's rows. By default, this can take up to a minute.
 
 ```groovy test-set=1 order=null
 import java.nio.file.Files

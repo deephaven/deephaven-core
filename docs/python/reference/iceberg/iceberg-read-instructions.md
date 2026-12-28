@@ -36,7 +36,7 @@ Deprecated. This parameter has no effect. To choose columns or set their types, 
 </Param>
 <Param name="data_instructions" type="S3Instructions | None" optional>
 
-Special instructions for reading data files from a non-local file system, as an [`S3Instructions`](/core/pydoc/code/deephaven.experimental.s3.html#deephaven.experimental.s3.S3Instructions) object. These apply to S3, S3-compatible storage, and Google Cloud Storage. If not given, Deephaven derives the data instructions from the catalog's properties.
+Special instructions for reading data files from a non-local file system, as an [`S3Instructions`](/core/pydoc/code/deephaven.experimental.s3.html#deephaven.experimental.s3.S3Instructions) object. These apply to S3, S3-compatible storage, and Google Cloud Storage. If not given, Deephaven derives the data instructions from the catalog's properties. By default, Deephaven reads the files with the catalog's S3 client, so the region, credentials, and endpoint set here have no effect. Set those when creating the catalog adapter.
 
 </Param>
 <Param name="column_renames" type="dict[str, str] | None" optional>
@@ -51,7 +51,7 @@ The [`IcebergUpdateMode`](./iceberg-update-mode.md) for the table. The default i
 </Param>
 <Param name="snapshot_id" type="int | None" optional>
 
-The snapshot ID to read. If not given, Deephaven reads the most recent snapshot.
+The snapshot ID to read. If not given, Deephaven reads the most recent snapshot. In auto-refresh mode, the table moves to the most recent snapshot regardless of this value.
 
 </Param>
 <Param name="ignore_resolving_errors" type="bool" optional>
@@ -82,16 +82,16 @@ iceberg_table = table_adapter.table(
 )
 ```
 
-The following example reads the `nyc.taxis` table with data instructions that specify the region, credentials, and endpoint for reading Iceberg data files from S3 cloud storage. It assumes the variables `catalog_uri`, `aws_region`, `aws_access_key_id`, `aws_secret_access_key`, and `s3_endpoint` are already defined, as described in [Deephaven and Iceberg](../../how-to-guides/data-import-export/iceberg.md):
+The following example reads the `nyc.taxis` table with data instructions that tune how Deephaven reads the data files from S3. The region, credentials, and endpoint come from the catalog's properties. The example assumes the variables `catalog_uri`, `aws_region`, `aws_access_key_id`, `aws_secret_access_key`, and `s3_endpoint` are already defined, as described in [Deephaven and Iceberg](../../how-to-guides/data-import-export/iceberg.md):
 
 ```python docker-config=iceberg order=null
+from datetime import timedelta
 from deephaven.experimental import iceberg
 from deephaven.experimental import s3
 
 s3_instructions = s3.S3Instructions(
-    region_name=aws_region,
-    credentials=s3.Credentials.basic(aws_access_key_id, aws_secret_access_key),
-    endpoint_override=s3_endpoint,
+    read_ahead_count=64,
+    read_timeout=timedelta(seconds=10),
 )
 
 catalog_adapter = iceberg.adapter(
