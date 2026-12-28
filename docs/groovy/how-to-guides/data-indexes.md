@@ -349,7 +349,7 @@ resultAggregated = source.aggBy(aggregations, "Key1", "Key2")
 
 ## Data index inheritance
 
-A table derived from an indexed table inherits the parent's data indexes when it shares the parent's [row set](../conceptual/table-update-model.md#describing-table-updates) and keeps the indexed key columns unchanged. The results of [`update`](../reference/table-operations/select/update.md), [`view`](../reference/table-operations/select/view.md), and [`updateView`](../reference/table-operations/select/update-view.md) inherit them.
+A table derived from an indexed table inherits the parent's data indexes when it shares the parent's [row set](../conceptual/table-update-model.md#describing-table-updates) and keeps the indexed key columns unchanged. The results of [`update`](../reference/table-operations/select/update.md), [`view`](../reference/table-operations/select/view.md), and [`updateView`](../reference/table-operations/select/update-view.md) inherit them. On a [static](../conceptual/table-types.md) table, the inherited index lasts only while a table that keeps it is in use. If you stop using the parent table, call [`getOrCreateDataIndex`](../reference/engine/getOrCreateDataIndex.md) on the result first to keep the index.
 
 A result doesn't inherit the parent's indexes in these cases:
 

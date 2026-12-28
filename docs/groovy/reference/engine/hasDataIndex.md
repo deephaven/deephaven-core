@@ -42,6 +42,7 @@ The result describes the table at the time of the call. A later call for the sam
 - [`removeDataIndex`](./removeDataIndex.md) removed the index.
 - On a [refreshing](../../conceptual/table-types.md) table, the index's backing table failed during an update.
 - On a refreshing table, every [liveness scope](../../conceptual/liveness-scope-concept.md) and table operation that manages the index released it.
+- On a [static](../../conceptual/table-types.md) table, the index was kept only for other tables that share this table's [row set](../../conceptual/table-update-model.md#describing-table-updates), and none of those tables is still in use.
 
 ## Examples
 
