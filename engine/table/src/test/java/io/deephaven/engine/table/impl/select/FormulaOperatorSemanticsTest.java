@@ -209,14 +209,15 @@ public class FormulaOperatorSemanticsTest extends FormulaBackendTestBase {
     public void charNullLiteralRejectedNamingNullChar() {
         final Table source = TableTools.emptyTable(1).update("C = 'c'");
         final List<String> failures = new ArrayList<>();
-        for (final String expr : List.of("'\\uffff'", "'\\uFFFF'", "'\\uuuuffff'", "'￿'", "C == '\\uffff'")) {
+        for (final String expr : List.of("'\\uffff'", "'\\uFFFF'", "'\\uuuuffff'", "'" + (char) 0xFFFF + "'",
+                "C == '\\uffff'")) {
             try {
                 assertFormulaAndFilterThrow(source, expr, Exception.class, "use NULL_CHAR or null");
             } catch (final AssertionError e) {
                 failures.add(e.getMessage());
             }
         }
-        for (final Object[] c : new Object[][] {{"'\\ufffe'", '￾'}, {"'a'", 'a'}}) {
+        for (final Object[] c : new Object[][] {{"'\\ufffe'", (char) 0xFFFE}, {"'a'", 'a'}}) {
             try {
                 assertFormulaAndFilter(source, (String) c[0], c[1]);
             } catch (final AssertionError | RuntimeException e) {
