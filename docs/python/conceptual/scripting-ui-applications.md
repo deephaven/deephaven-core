@@ -4,7 +4,15 @@ title: How scripted UIs and applications work
 
 With Deephaven, you can build a live dashboard the same way you build a query: by writing a Python script. There is no separate front-end project, no JavaScript, and no API for you to design between your data and your screen. Tables and plots in the dashboard update as their data changes, and controls such as pickers and sliders change what the dashboard shows.
 
-This guide explains the ideas that make that work. It covers how [`deephaven.ui`](/core/ui/docs/) describes a user interface, where your component code runs, how a component stays current with live data, how [Application Mode](../how-to-guides/application-mode.md) turns a script you ran into an application that is ready whenever the server is, and when to choose [`deephaven.ui`](/core/ui/docs/) over the [JS API](../how-to-guides/use-jsapi.md). For step-by-step instructions, see the [`deephaven.ui` guide](../how-to-guides/deephaven-ui.md) and the [`deephaven.ui` chapter of the Crash Course](../getting-started/crash-course/deephaven-ui.md).
+This guide explains the ideas that make that work:
+
+- How [`deephaven.ui`](/core/ui/docs/) describes a user interface
+- Where your component code runs
+- How a component stays current with live data
+- How [Application Mode](../how-to-guides/application-mode.md) turns a script you ran into an application that is ready whenever the server is
+- When to choose [`deephaven.ui`](/core/ui/docs/) over the [JS API](../how-to-guides/use-jsapi.md)
+
+For step-by-step instructions, see the [`deephaven.ui` guide](../how-to-guides/deephaven-ui.md) and the [`deephaven.ui` chapter of the Crash Course](../getting-started/crash-course/deephaven-ui.md).
 
 > [!NOTE]
 > [`deephaven.ui`](/core/ui/docs/), the library that builds these dashboards, is a plugin. The `ghcr.io/deephaven/server` Docker image includes it. For other installations, see [Install and use plugins](../how-to-guides/install-use-plugins.md).
@@ -88,7 +96,7 @@ When you run code in the console, the tables and components it creates live in t
 
 [Application Mode](../how-to-guides/application-mode.md) closes that gap. You list your scripts in an application file, and the server runs them each time it starts, before it accepts any connections. Whatever the scripts publish is ready the moment anyone opens the IDE. This is the difference between a script you ran and an application you shipped.
 
-An application file, such as `prices.app`, names the scripts to run. A relative path in a `file_` entry is resolved against the directory that holds the application file, so in this example `prices.py` sits next to `prices.app`:
+An application file, such as `prices.app`, names the scripts to run. The server resolves a relative path in a `file_` entry against the directory that holds the application file, so in this example `prices.py` sits next to `prices.app`:
 
 ```properties
 type=script
@@ -142,7 +150,7 @@ To set up an application, including where the server looks for application files
 | If you want to…                                                                      | Use                                                                                                                                         |
 | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | Build a dashboard or tool quickly, in Python, next to your queries                   | [`deephaven.ui`](/core/ui/docs/)                                                                                                            |
-| Share it with people who use the Deephaven IDE                                       | [`deephaven.ui`](/core/ui/docs/), published with [Application Mode](../how-to-guides/application-mode.md)                                   |
+| Share a dashboard with people who use the Deephaven IDE                              | [`deephaven.ui`](/core/ui/docs/), published with [Application Mode](../how-to-guides/application-mode.md)                                   |
 | Build your own web application, with your own branding and layout                    | The [JS API](../how-to-guides/use-jsapi.md), with [`web-client-ui`](https://github.com/deephaven/web-client-ui) components if you want them |
 | Show a [`deephaven.ui`](/core/ui/docs/) component inside a web page you already have | [`deephaven.ui`](/core/ui/docs/), displayed in an [IFrame](../how-to-guides/use-iframes.md)                                                 |
 | Work with Deephaven data inside a web application you already have                   | The [JS API](../how-to-guides/use-jsapi.md)                                                                                                 |
@@ -164,7 +172,11 @@ In short, choose [`deephaven.ui`](/core/ui/docs/) when you want to write the int
 - [Install and use plugins](../how-to-guides/install-use-plugins.md)
 - [Use Application Mode scripts](../how-to-guides/application-mode-script.md)
 - [Use the JS API](../how-to-guides/use-jsapi.md)
+- [`tail`](../reference/table-operations/filter/tail.md)
 - [`time_table`](../reference/table-operations/create/timeTable.md)
+- [`update`](../reference/table-operations/select/update.md)
+- [`view`](../reference/table-operations/select/view.md)
+- [`where`](../reference/table-operations/filter/where.md)
 - [`deephaven.ui` documentation](/core/ui/docs/)
 - [`deephaven.ui` architecture](/core/ui/docs/architecture/)
 - [`ui.component`](/core/ui/docs/describing/your_first_component/)
@@ -173,7 +185,6 @@ In short, choose [`deephaven.ui`](/core/ui/docs/) when you want to write the int
 - [`ui.panel`](/core/ui/docs/components/panel/)
 - [`ui.picker`](/core/ui/docs/components/picker/)
 - [`ui.row`](/core/ui/docs/components/dashboard/)
-- [`ui.table`](/core/ui/docs/components/table/)
 - [`ui.table`](/core/ui/docs/components/table/)
 - [`ui.text`](/core/ui/docs/components/text/)
 - [`use_cell_data`](/core/ui/docs/hooks/use_cell_data/)
