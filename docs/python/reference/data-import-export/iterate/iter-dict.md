@@ -22,7 +22,7 @@ The columns to read. The default is `None`, which reads all columns. An empty li
 </Param>
 <Param name="chunk_size" type="int" Optional>
 
-The number of rows Deephaven reads internally at a time. The default is 2048. This parameter is keyword-only. Use a positive value. A negative value raises a `ValueError` when iteration starts. A value of `0` makes iteration over a non-empty table run forever without returning a row. If the loop runs while an update graph lock is held, either the shared lock the generator acquired or the exclusive lock held by the console command or script that called it (see [Refreshing tables](#refreshing-tables)), no refreshing table on that update graph can update until the loop is stopped.
+The number of rows Deephaven reads internally at a time. The default is 2048. This parameter is keyword-only. Use a positive value. A negative value raises a `ValueError` when iteration starts. A value of `0` makes iteration over a non-empty table run forever without returning a row. While that loop runs, no refreshing table on the same update graph can update if the generator or the calling code holds an update graph lock. See [Refreshing tables](#refreshing-tables).
 
 </Param>
 </ParamTable>
@@ -42,13 +42,15 @@ The generator decides whether to acquire the lock when code first requests a row
 - The calling thread is not [marked safe for serial table operations](../../../conceptual/query-engine/engine-locking.md#locking-from-python).
 - [`auto_locking`](/core/pydoc/code/deephaven.update_graph.html#deephaven.update_graph.auto_locking) is enabled, which is the default.
 
-Code in a console command or an [Application Mode](../../app-mode/application-mode-config.md) startup script runs while holding the [update graph](../../../conceptual/dag.md#update-graph-cycles)'s [exclusive lock](../../../conceptual/query-engine/engine-locking.md#exclusive-lock), so the generator does not acquire the [shared lock](../../../conceptual/query-engine/engine-locking.md#shared-lock) there. No [refreshing table](../../../conceptual/table-types.md) can update until the command or script finishes, so the rows it reads come from one consistent view. The exception is a call that waits for an update, such as [`await_update`](../../table-operations/table-listeners/await-update.md), which releases the lock while it waits. If you keep the generator and read more rows in a later console command, the table can update between the two commands, so those rows are not guaranteed to be consistent with the rows read earlier. Read the rows you need in one command, or close the generator.
+Code in a console command or an [Application Mode](../../app-mode/application-mode-config.md) startup script runs while holding the [update graph](../../../conceptual/dag.md#update-graph-cycles)'s [exclusive lock](../../../conceptual/query-engine/engine-locking.md#exclusive-lock), so the generator does not acquire the [shared lock](../../../conceptual/query-engine/engine-locking.md#shared-lock) there. No [refreshing table](../../../conceptual/table-types.md) can update until the command or script finishes, so the rows the generator reads come from one consistent view. The exception is a call that waits for an update, such as [`await_update`](../../table-operations/table-listeners/await-update.md), which releases the lock while it waits.
+
+If you keep the generator and read more rows in a later console command, the table can update between the two commands, so those rows are not guaranteed to be consistent with the rows read earlier. To get consistent rows, read them all in one command. Close the generator if you do not need the remaining rows.
 
 For how iteration behaves on a [refreshing table](../../../conceptual/table-types.md) in console code, on threads you start, and in table listeners, see [Iterate over refreshing tables](../../../how-to-guides/iterate-table-data.md#iterate-over-refreshing-tables).
 
 ## Close the generator
 
-The generator releases its internal resources, including the [shared lock](../../../conceptual/query-engine/engine-locking.md#shared-lock) described in [Refreshing tables](#refreshing-tables), when it is exhausted, closed, or destroyed. A `for` loop that runs to completion exhausts the generator, so you do not need to close it. Close the generator yourself in these cases:
+The generator releases its internal resources when it is exhausted, closed, or destroyed. This includes the [shared lock](../../../conceptual/query-engine/engine-locking.md#shared-lock) described in [Refreshing tables](#refreshing-tables), if the generator acquired it. A `for` loop that runs to completion exhausts the generator, so you do not need to close it. Close the generator yourself in these cases:
 
 - A variable holds the generator, and a loop over it exits early with `break`.
 - Code reads only some rows without a `for` loop, for example with `next`.
@@ -57,7 +59,7 @@ To close it, call its `close` method, or release the last reference to it with `
 
 ## When to use `iter_dict`
 
-- Use `iter_dict` when code reads values by column name, or when a column name cannot be a Python identifier.
+- Use `iter_dict` when code reads values by column name, or when a column name cannot be a named tuple field name, such as `_Price`. [`iter_tuple`](./iter-tuple.md#parameters) lists the names it rejects.
 - Use [`iter_tuple`](./iter-tuple.md) for slightly faster row access by attribute or position.
 - Use [`iter_chunk_dict`](./iter-chunk-dict.md) or [`iter_chunk_tuple`](./iter-chunk-tuple.md) to work with NumPy arrays and avoid per-row Python work.
 

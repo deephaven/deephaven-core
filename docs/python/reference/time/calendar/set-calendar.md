@@ -2,7 +2,7 @@
 title: set_calendar
 ---
 
-The `set_calendar` method sets the default [business calendar](../../../how-to-guides/business-calendar.md), the calendar that Deephaven uses when code does not name one. The following use the default calendar:
+The `set_calendar` method sets the default [business calendar](../../../how-to-guides/business-calendar.md) — the calendar that Deephaven uses when code does not name one. The following use the default calendar:
 
 - [`calendar`](./calendar.md), when called with no name.
 - The [calendar functions built into the query language](../../query-language/query-library/auto-imported/time.md), such as [`businessDates`](../../query-language/query-library/auto-imported/time.md).
@@ -36,7 +36,7 @@ None.
 
 ## Examples
 
-The following example sets the default calendar to `USNYSE_EXAMPLE`, an example New York Stock Exchange calendar that ships with Deephaven, and prints the name of the new default calendar with [`calendar_name`](./calendar-name.md).
+The following example sets the default calendar to `USNYSE_EXAMPLE` — an example New York Stock Exchange calendar that ships with Deephaven — and prints the name of the new default calendar with [`calendar_name`](./calendar-name.md).
 
 ```python order=:log reset
 from deephaven.calendar import set_calendar, calendar_name
