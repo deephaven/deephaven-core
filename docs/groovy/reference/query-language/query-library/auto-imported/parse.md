@@ -5,7 +5,7 @@ title: Parse functions
 The parse functions convert strings to numeric and Boolean values inside [query strings](../../../../how-to-guides/query-string-overview.md). They are auto-imported, so a query string can call them by name, without a class or package prefix.
 
 - A null string, or a null radix, returns the [null value](../../types/nulls.md) for the return type.
-- A string that is not a valid number throws an exception, and so does an integer that is out of range for the return type. A radix outside the range 2 to 36 also throws an exception.
+- A string that is not a valid number throws an exception, and so does an integer that is out of range for the function. The unsigned functions accept values from 0 to the largest unsigned 32-bit or 64-bit integer. A radix outside the range 2 to 36 also throws an exception.
 - `parseDouble` and `parseFloat` accept a number that is out of range. A number that is too large becomes positive or negative infinity, and a number that is too close to zero becomes zero.
 - `parseBoolean` returns `true` for `"true"` in any combination of uppercase and lowercase, and `false` for every other non-null string.
 
