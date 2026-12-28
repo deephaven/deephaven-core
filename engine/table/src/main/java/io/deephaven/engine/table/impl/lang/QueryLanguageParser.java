@@ -83,6 +83,8 @@ public final class QueryLanguageParser {
      * @param variableTypeArguments A map of the names of scope variables to their type arguments
      * @param queryScopeVariables A map of the names of query scope variables to their values
      * @param columnVariables A set of column variable names
+     * @param columnArrays The names among {@code columnVariables} that are column arrays ({@code X_} for a column
+     *        {@code X}); only these are read as shifted columns ({@code X_[i-1]})
      * @throws QueryLanguageParseException If any exception or error is encountered
      */
     public QueryLanguageParser(
@@ -93,17 +95,10 @@ public final class QueryLanguageParser {
             @NotNull Map<String, Class<?>> variables,
             @NotNull Map<String, Class<?>[]> variableTypeArguments,
             @Nullable Map<String, Object> queryScopeVariables,
-            @Nullable Set<String> columnVariables) throws QueryLanguageParseException {
-        this(
-                expression,
-                packageImports,
-                classImports,
-                staticImports,
-                variables,
-                variableTypeArguments,
-                queryScopeVariables,
-                columnVariables,
-                false,
+            @Nullable Set<String> columnVariables,
+            @Nullable Set<String> columnArrays) throws QueryLanguageParseException {
+        this(expression, packageImports, classImports, staticImports, variables, variableTypeArguments,
+                queryScopeVariables, columnVariables, columnArrays, false, false,
                 PyCallableWrapperJpyImpl.class.getName());
     }
 
@@ -132,7 +127,7 @@ public final class QueryLanguageParser {
             Map<String, Class<?>> variables,
             Map<String, Class<?>[]> variableTypeArguments) throws QueryLanguageParseException {
         this(expression, packageImports, classImports, staticImports, variables,
-                variableTypeArguments, null, null);
+                variableTypeArguments, null, null, null);
     }
 
     /**
@@ -155,6 +150,7 @@ public final class QueryLanguageParser {
      * @param pyCallableWrapperImplName The name of the PyCallableWrapper implementation to use
      * @throws QueryLanguageParseException If any exception or error is encountered
      */
+    // no column arrays, so no shifted reads
     @VisibleForTesting
     QueryLanguageParser(
             String expression,
@@ -168,7 +164,7 @@ public final class QueryLanguageParser {
             final boolean verifyIdempotence,
             @NotNull final String pyCallableWrapperImplName) throws QueryLanguageParseException {
         this(expression, packageImports, classImports, staticImports, variables, variableTypeArguments,
-                queryScopeVariables, columnVariables, verifyIdempotence, false, pyCallableWrapperImplName);
+                queryScopeVariables, columnVariables, null, verifyIdempotence, false, pyCallableWrapperImplName);
     }
 
     /**
@@ -186,6 +182,7 @@ public final class QueryLanguageParser {
             final Map<String, Class<?>[]> variableTypeArguments,
             @Nullable final Map<String, Object> queryScopeVariables,
             @Nullable final Set<String> columnVariables,
+            @Nullable final Set<String> columnArrays,
             final boolean verifyIdempotence,
             final boolean idempotentReparse,
             @NotNull final String pyCallableWrapperImplName) throws QueryLanguageParseException {
@@ -200,6 +197,7 @@ public final class QueryLanguageParser {
                 .variables(variables, variableTypeArguments)
                 .queryScopeVariables(queryScopeVariables)
                 .columns(columnVariables)
+                .columnArrays(columnArrays)
                 .verboseErrors(verifyIdempotence);
         if (idempotentReparse) {
             frontEnd.idempotentReparse();
@@ -278,8 +276,8 @@ public final class QueryLanguageParser {
                     // make sure the parser has no problem reparsing its own output and makes no changes to it.
                     final QueryLanguageParser validationQueryLanguageParser = new QueryLanguageParser(
                             printedSource, packageImports, classImports, staticImports, this.variables,
-                            variableTypeArguments, this.queryScopeVariables, columnVariables, false, true,
-                            pyCallableWrapperImplName);
+                            variableTypeArguments, this.queryScopeVariables, columnVariables, columnArrays, false,
+                            true, pyCallableWrapperImplName);
 
                     final String reparsedSource = validationQueryLanguageParser.result.source;
                     Assert.equals(

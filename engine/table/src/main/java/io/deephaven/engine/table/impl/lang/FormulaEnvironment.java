@@ -33,6 +33,8 @@ import static io.deephaven.engine.table.impl.select.AbstractFormulaColumn.COLUMN
  * @param variableTypeArguments the type arguments of names whose type is generic
  * @param queryScopeVariables the query-scope variables' values
  * @param columnVariables the names that are row variables, columns or column arrays
+ * @param columnArrays the names among {@code columnVariables} that are column arrays: {@code X_} for a column
+ *        {@code X}, unless a column is named {@code X_}; only these are read as shifts ({@code X_[i-1]})
  */
 public record FormulaEnvironment(
         Collection<Package> packageImports,
@@ -41,7 +43,8 @@ public record FormulaEnvironment(
         Map<String, Class<?>> variables,
         Map<String, Class<?>[]> variableTypeArguments,
         Map<String, Object> queryScopeVariables,
-        Set<String> columnVariables) {
+        Set<String> columnVariables,
+        Set<String> columnArrays) {
 
     /**
      * The environment of a formula over {@code availableColumns}.
@@ -95,6 +98,7 @@ public record FormulaEnvironment(
         }
 
         // Column arrays come between columns and parameters.
+        final Set<String> columnArrays = new HashSet<>();
         final BiConsumer<String, ColumnDefinition<?>> processColumnArray = (columnName, column) -> {
             final String columnArrayName = columnName + COLUMN_SUFFIX;
 
@@ -102,6 +106,7 @@ public record FormulaEnvironment(
                 // Either this is a rename or overloads an existing column name.
                 return;
             }
+            columnArrays.add(columnArrayName);
 
             final Class<?> vectorType = DhFormulaColumn.getVectorType(column.getDataType());
             possibleVariables.put(columnArrayName, vectorType);
@@ -143,6 +148,6 @@ public record FormulaEnvironment(
         }
 
         return new FormulaEnvironment(packageImports, classImports, staticImports, possibleVariables,
-                possibleVariableParameterizedTypes, queryScopeVariables, columnVariables);
+                possibleVariableParameterizedTypes, queryScopeVariables, columnVariables, columnArrays);
     }
 }

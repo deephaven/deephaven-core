@@ -51,6 +51,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import static io.deephaven.engine.table.impl.MemoizedOperationKey.SelectUpdateViewOrUpdateView.*;
@@ -61,6 +62,9 @@ import static io.deephaven.engine.util.TableTools.*;
 
 @Category(OutOfBandTest.class)
 public class TestFormulaArrayEvaluation {
+    // the rewriter alone, without a table: every bare name ending in _ is taken as a column array
+    private static final Predicate<String> ANY_COLUMN_ARRAY = name -> true;
+
     @Rule
     public EngineCleanup cleanup = new EngineCleanup();
 
@@ -803,7 +807,7 @@ public class TestFormulaArrayEvaluation {
         try {
             for (String expression : singleResultColumn) {
                 final Expression expr = JavaExpressionParser.parseExpression(expression);
-                final Set<ShiftedColumnDefinition> shifted = ShiftedColumnRewriter.shifts(expr);
+                final Set<ShiftedColumnDefinition> shifted = ShiftedColumnRewriter.shifts(expr, ANY_COLUMN_ARRAY);
                 Assert.assertNotNull(shifted);
 
                 final Set<ShiftedColumnDefinition> definitions = shifted;
@@ -826,7 +830,7 @@ public class TestFormulaArrayEvaluation {
             final Set<String> sourceSet = Arrays.stream(sourceCol).collect(Collectors.toSet());
             for (String expression : expressions) {
                 final Expression expr = JavaExpressionParser.parseExpression(expression);
-                final Set<ShiftedColumnDefinition> shifted = ShiftedColumnRewriter.shifts(expr);
+                final Set<ShiftedColumnDefinition> shifted = ShiftedColumnRewriter.shifts(expr, ANY_COLUMN_ARRAY);
                 Assert.assertNotNull(shifted);
                 Assert.assertEquals(sourceCol.length, shifted.size());
                 Assert.assertTrue(
@@ -845,7 +849,7 @@ public class TestFormulaArrayEvaluation {
             final Set<Long> shiftSet = Arrays.stream(shift).boxed().collect(Collectors.toSet());
             for (String expression : expressions) {
                 final Expression expr = JavaExpressionParser.parseExpression(expression);
-                final Set<ShiftedColumnDefinition> shifted = ShiftedColumnRewriter.shifts(expr);
+                final Set<ShiftedColumnDefinition> shifted = ShiftedColumnRewriter.shifts(expr, ANY_COLUMN_ARRAY);
                 Assert.assertNotNull(shifted);
                 Assert.assertEquals(shift.length, shifted.size());
                 Assert.assertTrue(
@@ -868,7 +872,7 @@ public class TestFormulaArrayEvaluation {
             }
             for (String expression : expressions) {
                 final Expression expr = JavaExpressionParser.parseExpression(expression);
-                final Set<ShiftedColumnDefinition> shifted = ShiftedColumnRewriter.shifts(expr);
+                final Set<ShiftedColumnDefinition> shifted = ShiftedColumnRewriter.shifts(expr, ANY_COLUMN_ARRAY);
                 assertShiftedColumnDefinitionsMatch(shifted, expectedDefinitions);
             }
         } catch (Exception exception) {
@@ -907,7 +911,8 @@ public class TestFormulaArrayEvaluation {
         }
         ArrayInitializerExpr arrayInitializerExpr = new ArrayInitializerExpr(expressionList);
 
-        final Set<ShiftedColumnDefinition> shifted = ShiftedColumnRewriter.shifts(arrayInitializerExpr);
+        final Set<ShiftedColumnDefinition> shifted =
+                ShiftedColumnRewriter.shifts(arrayInitializerExpr, ANY_COLUMN_ARRAY);
         Assert.assertEquals(shifted.size(), expectedDefinitions.length);
         if (expectedDefinitions.length > 0) {
             assertShiftedColumnDefinitionsMatch(shifted, expectedDefinitions);
@@ -963,7 +968,7 @@ public class TestFormulaArrayEvaluation {
         Expression then = JavaExpressionParser.parseExpression(conditionalTriple.getMiddle());
         Expression elseExpr = JavaExpressionParser.parseExpression(conditionalTriple.getRight());
         ConditionalExpr conditionalExpr = new ConditionalExpr(condition, then, elseExpr);
-        final Set<ShiftedColumnDefinition> shifted = ShiftedColumnRewriter.shifts(conditionalExpr);
+        final Set<ShiftedColumnDefinition> shifted = ShiftedColumnRewriter.shifts(conditionalExpr, ANY_COLUMN_ARRAY);
         if (!expectedShifts.isEmpty()) {
             Assert.assertNotNull(shifted);
             Assert.assertEquals("compare map sizes", expectedShifts.size(), shifted.size());
@@ -1047,7 +1052,7 @@ public class TestFormulaArrayEvaluation {
     private void constantArrayAccessTest(String[] expressions, boolean assertTrue) {
         for (String expression : expressions) {
             final Expression expr = JavaExpressionParser.parseExpression(expression);
-            final boolean hasConstantArrayAccess = !ShiftedColumnRewriter.shifts(expr).isEmpty();
+            final boolean hasConstantArrayAccess = !ShiftedColumnRewriter.shifts(expr, ANY_COLUMN_ARRAY).isEmpty();
 
             if (assertTrue) {
                 Assert.assertTrue("\"" + expression + "\" has Constant ArrayAccess Expression",
@@ -1130,7 +1135,7 @@ public class TestFormulaArrayEvaluation {
         final TimeLiteralReplacedExpression preparsed = PreparseScanner.preparse(formula);
         final String converted = preparsed.getConvertedFormula();
         final Pair<String, Set<ShiftedColumnDefinition>> shifted = ShiftedColumnRewriter.rewrite(converted,
-                JavaExpressionParser.parseExpression(converted), preparsed.getLiterals());
+                JavaExpressionParser.parseExpression(converted), preparsed.getLiterals(), ANY_COLUMN_ARRAY);
         return shifted == null ? converted : shifted.getFirst();
     }
 

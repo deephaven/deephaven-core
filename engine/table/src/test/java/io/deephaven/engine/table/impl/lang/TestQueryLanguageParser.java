@@ -2097,8 +2097,8 @@ public class TestQueryLanguageParser {
     public void testTimeLiteralsAreQueryScopeValues() throws Exception {
         final Map<String, Object> scope = new HashMap<>(Map.of("myScopeValue", 5));
         final QueryLanguageParser.Result result = new QueryLanguageParser("isNull('PT1s') || isNull('P2D')",
-                packageImports, classImports, staticImports, variables, variableParameterizedTypes, scope, null)
-                .getResult();
+                packageImports, classImports, staticImports, variables, variableParameterizedTypes, scope, null,
+                null).getResult();
         final Map<String, Object> expected = new HashMap<>(scope);
         expected.put("_duration0", java.time.Duration.ofSeconds(1));
         expected.put("_period0", java.time.Period.ofDays(2));

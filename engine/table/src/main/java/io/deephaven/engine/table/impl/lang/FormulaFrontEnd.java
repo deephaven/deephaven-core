@@ -57,6 +57,7 @@ final class FormulaFrontEnd {
         private Map<String, Class<?>[]> variableTypeArguments;
         private Map<String, Object> queryScopeVariables;
         private Set<String> columnVariables;
+        private Set<String> columnArrays;
         private boolean idempotentReparse;
         private boolean verboseErrors;
 
@@ -77,7 +78,8 @@ final class FormulaFrontEnd {
             return imports(environment.packageImports(), environment.classImports(), environment.staticImports())
                     .variables(environment.variables(), environment.variableTypeArguments())
                     .queryScopeVariables(environment.queryScopeVariables())
-                    .columns(environment.columnVariables());
+                    .columns(environment.columnVariables())
+                    .columnArrays(environment.columnArrays());
         }
 
         /** The names the formula may read, columns included, with their types and type arguments. */
@@ -97,6 +99,12 @@ final class FormulaFrontEnd {
         /** The names among the variables that are columns; may be null. */
         Builder columns(@Nullable final Set<String> columnVariables) {
             this.columnVariables = columnVariables;
+            return this;
+        }
+
+        /** The names among the columns that are column arrays, the only names read as shifts; may be null. */
+        Builder columnArrays(@Nullable final Set<String> columnArrays) {
+            this.columnArrays = columnArrays;
             return this;
         }
 
@@ -155,7 +163,8 @@ final class FormulaFrontEnd {
             final Expression expr = JavaExpressionParser.parseExpression(shown);
             final boolean isConstantValueExpression = JavaExpressionParser.isConstantValueExpression(expr);
             final Pair<String, Set<ShiftedColumnDefinition>> shiftedColumnDefinitions =
-                    ShiftedColumnRewriter.rewrite(shown, expr, preparsed.getLiterals());
+                    ShiftedColumnRewriter.rewrite(shown, expr, preparsed.getLiterals(),
+                            in.columnArrays == null ? name -> false : in.columnArrays::contains);
 
             final Node rootHolder = new QueryLanguageParser.WrapperNode(expr);
             expr.setParentNode(rootHolder);

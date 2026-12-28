@@ -17,11 +17,13 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * Finds each shifted column read ({@code X_[i-1]}, {@code X_[ii+2]}, {@code X_[i]}) anywhere in a parsed formula, and
- * writes the formula with each one replaced by the shifted column's name. A shifted read is a bare name ending in
- * {@code _}, indexed by {@code i} or {@code ii}, alone or plus or minus an integer literal; {@code foo.bar_[i-1]} is an
+ * writes the formula with each one replaced by the shifted column's name. A shifted read is a bare name that resolves
+ * to a column array ({@code X_} for a column {@code X}), indexed by {@code i} or {@code ii}, alone or plus or minus an
+ * integer literal. Any other name ending in {@code _} (a column, a query-scope variable, {@code foo.bar_}) is an
  * ordinary array read. Everything other than the shifted reads keeps the text it was parsed from.
  * <p>
  * Select, update and where compile the rewritten formula a second time, against a table to which they add the shifted
@@ -31,11 +33,16 @@ public final class ShiftedColumnRewriter {
 
     private ShiftedColumnRewriter() {}
 
-    /** The shifts {@code expression} reads, in order of first appearance; empty when it has none. */
-    public static Set<ShiftedColumnDefinition> shifts(final Expression expression) {
+    /**
+     * The shifts {@code expression} reads, in order of first appearance; empty when it has none.
+     *
+     * @param isColumnArray whether a name is a column array
+     */
+    public static Set<ShiftedColumnDefinition> shifts(final Expression expression,
+            final Predicate<String> isColumnArray) {
         final Set<ShiftedColumnDefinition> shifts = new LinkedHashSet<>();
         for (final ArrayAccessExpr access : expression.findAll(ArrayAccessExpr.class)) {
-            final ShiftedColumnDefinition shift = shiftOf(access);
+            final ShiftedColumnDefinition shift = shiftOf(access, isColumnArray);
             if (shift != null) {
                 shifts.add(shift);
             }
@@ -50,15 +57,16 @@ public final class ShiftedColumnRewriter {
      *
      * @param literals the time-literal variables' literals, by name
      *        ({@link io.deephaven.time.TimeLiteralReplacedExpression#getLiterals()})
+     * @param isColumnArray whether a name is a column array
      */
     // TODO: the literals go back as text only because select and where compile the rewritten formula from a string; a
     // single parse against the shifted columns would need neither (DH-24517).
     public static Pair<String, Set<ShiftedColumnDefinition>> rewrite(final String text, final Expression parsed,
-            final Map<String, String> literals) {
+            final Map<String, String> literals, final Predicate<String> isColumnArray) {
         final Set<ShiftedColumnDefinition> shifts = new LinkedHashSet<>();
         final Map<JavaToken, Replacement> byFirstToken = new IdentityHashMap<>();
         for (final ArrayAccessExpr access : parsed.findAll(ArrayAccessExpr.class)) {
-            final ShiftedColumnDefinition shift = shiftOf(access);
+            final ShiftedColumnDefinition shift = shiftOf(access, isColumnArray);
             if (shift != null) {
                 shifts.add(shift);
                 final TokenRange tokens = access.getTokenRange().orElseThrow();
@@ -109,12 +117,12 @@ public final class ShiftedColumnRewriter {
     }
 
     /** The shift {@code n} reads, or null when it is not a shifted read. */
-    private static ShiftedColumnDefinition shiftOf(final ArrayAccessExpr n) {
+    private static ShiftedColumnDefinition shiftOf(final ArrayAccessExpr n, final Predicate<String> isColumnArray) {
         if (!n.getName().isNameExpr()) {
             return null;
         }
         final String arrayName = n.getName().asNameExpr().getNameAsString();
-        if (!arrayName.endsWith("_")) {
+        if (!arrayName.endsWith("_") || !isColumnArray.test(arrayName)) {
             return null;
         }
         final String column = arrayName.substring(0, arrayName.length() - 1);

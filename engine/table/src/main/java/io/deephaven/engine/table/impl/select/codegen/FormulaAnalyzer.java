@@ -146,7 +146,8 @@ public class FormulaAnalyzer {
         final FormulaEnvironment env = environment(availableColumns, columnRenames, imports);
         // the parser adds the time literals' variables
         return new QueryLanguageParser(formulaString, env.packageImports(), env.classImports(), env.staticImports(),
-                env.variables(), env.variableTypeArguments(), env.queryScopeVariables(), env.columnVariables())
+                env.variables(), env.variableTypeArguments(), env.queryScopeVariables(), env.columnVariables(),
+                env.columnArrays())
                 .getResult();
     }
 
