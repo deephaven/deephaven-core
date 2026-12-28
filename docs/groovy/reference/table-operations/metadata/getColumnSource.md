@@ -47,12 +47,12 @@ A [`ColumnDefinition`](/core/javadoc/io/deephaven/engine/table/ColumnDefinition.
 A [`ColumnSource`](/core/javadoc/io/deephaven/engine/table/ColumnSource.html) for the requested column. The overloads that take `clazz` or a `columnDefinition` return a [`ColumnSource`](/core/javadoc/io/deephaven/engine/table/ColumnSource.html) typed to the target type. The single-argument overload returns an unchecked [`ColumnSource`](/core/javadoc/io/deephaven/engine/table/ColumnSource.html).
 
 > [!IMPORTANT]
-> [`ColumnSource`](/core/javadoc/io/deephaven/engine/table/ColumnSource.html) methods such as `get(rowKey)` take **row keys**, not positional indices. Row keys differ from positions in filtered tables and in tables whose rows are added, removed, or shifted, so a row key of `2` is not necessarily the third row.
+> [`ColumnSource`](/core/javadoc/io/deephaven/engine/table/ColumnSource.html) methods such as `get(rowKey)` take **row keys**, not positional indices. Row keys can differ from positions, for example in filtered tables and in tables whose rows are added, removed, or shifted, so a row key of `2` is not necessarily the third row.
 >
 > Do not construct row keys. Get them from a [`TableUpdate`](/core/javadoc/io/deephaven/engine/table/TableUpdate.html) or from the table's [`RowSet`](/core/javadoc/io/deephaven/engine/rowset/RowSet.html) via [`getRowSet`](/core/javadoc/io/deephaven/engine/table/Table.html#getRowSet()). For how row keys and positions change as a table updates, see the [row keys and positional indices FAQ](../../community-questions/shifts.md).
 
 > [!NOTE]
-> For a refreshing table, `get` returns the current value. Inside a listener, use `getPrev(rowKey)` to read a row's value from before the current update cycle, for example for removed rows.
+> For a refreshing table, `get` returns the current value. Inside a listener, use `getPrev(rowKey)` to read a row's value from before the current update cycle — for example, to read the values of removed rows.
 
 ## Examples
 
@@ -108,6 +108,10 @@ t1.addUpdateListener(h1)
 - [Table listeners](../../../how-to-guides/table-listeners-groovy.md)
 - [Row keys and positional indices FAQ](../../community-questions/shifts.md)
 - [`getDefinition`](./getDefinition.md)
+- [`newTable`](../create/newTable.md)
+- [`tail`](../filter/tail.md)
+- [`timeTable`](../create/timeTable.md)
+- [`update`](../select/update.md)
 - [Javadoc](/core/javadoc/io/deephaven/engine/table/Table.html#getColumnSource(java.lang.String))
 - [`getColumnSource(ColumnDefinition)` Javadoc](/core/javadoc/io/deephaven/engine/table/Table.html#getColumnSource(io.deephaven.engine.table.ColumnDefinition))
 - [`ColumnDefinition` Javadoc](/core/javadoc/io/deephaven/engine/table/ColumnDefinition.html)

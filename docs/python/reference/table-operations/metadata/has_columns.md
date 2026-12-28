@@ -50,5 +50,6 @@ print(source.has_columns(["Title", "NotAName"]))
 
 - [Access table metadata](../../../how-to-guides/metadata.md)
 - [Create a new table](../../../how-to-guides/new-and-empty-table.md#new_table)
+- [`new_table`](../create/newTable.md)
 - [Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.Table.has_columns)
 - [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/engine/table/Table.html#hasColumns(java.lang.String...))

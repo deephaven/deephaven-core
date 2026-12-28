@@ -52,5 +52,6 @@ println source.hasColumns(["Title", "ColumnName"])
 
 - [Access table metadata](../../../how-to-guides/metadata.md)
 - [Create a new table](../../../how-to-guides/new-and-empty-table.md#newtable)
+- [`newTable`](../create/newTable.md)
 - [`hasColumns(String...)` Javadoc](/core/javadoc/io/deephaven/engine/table/Table.html#hasColumns(java.lang.String...))
 - [`hasColumns(Collection<String>)` Javadoc](/core/javadoc/io/deephaven/engine/table/Table.html#hasColumns(java.util.Collection))

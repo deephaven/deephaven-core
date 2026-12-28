@@ -66,4 +66,5 @@ print(source.to_string(num_rows=4, cols="Letter"))
 
 - [Create a new table](../../../how-to-guides/new-and-empty-table.md#new_table)
 - [Access table metadata](../../../how-to-guides/metadata.md#to_string)
+- [`new_table`](../create/newTable.md)
 - [Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.Table.to_string)

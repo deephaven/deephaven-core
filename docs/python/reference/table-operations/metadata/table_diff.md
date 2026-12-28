@@ -4,7 +4,7 @@ title: table_diff
 
 The `table_diff` function from the `deephaven.table` module returns the differences between two provided tables as a string. If the two tables are the same, the function returns an empty string.
 
-This function first compares the sizes of the two tables, then their schemas, such as the number of columns, column names, column types, and column order. It then compares the data of every column that exists in both tables with the same type, column by column (not row by row), and records only the first difference in each column.
+This function first compares the sizes of the two tables, then their schemas: the number of columns, column names, column types, and column order. It then compares the data of every column that exists in both tables with the same type, column by column (not row by row), and records only the first difference in each column.
 
 Every difference the function records counts toward `max_diffs`, whether the difference is in size, schema, or data. The function stops once it reaches `max_diffs` differences, so with the default of `1`, the result usually contains only the first difference found.
 
@@ -124,5 +124,6 @@ print("t3, relative: " + table_diff(t1, t3, floating_comparison="relative"))
 
 - [Create an empty table](../../../how-to-guides/new-and-empty-table.md#empty_table)
 - [Access table metadata](../../../how-to-guides/metadata.md#table_diff)
+- [`empty_table`](../create/emptyTable.md)
 - [Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.table_diff)
 - [`DHError` Pydoc](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError)

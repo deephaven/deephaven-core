@@ -4,7 +4,7 @@ title: getAttribute
 
 The `getAttribute` method returns the value of the specified attribute from the source table's [`AttributeMap`](/core/javadoc/io/deephaven/engine/table/AttributeMap.html).
 
-Attributes are immutable key-value metadata on a table. The engine sets many of them automatically. For example, an append-only [input table](../../../how-to-guides/input-tables.md) carries the `InputTable`, `AddOnly`, and `AppendOnly` attributes. Users can attach their own attributes with [`withAttributes`](../select/withAttributes.md), which returns a new table that carries them.
+Attributes are immutable key-value metadata on a table. The engine sets many of them automatically. For example, an append-only [input table](../../../how-to-guides/input-tables.md) carries the [`InputTable`](/core/javadoc/io/deephaven/engine/table/Table.html#INPUT_TABLE_ATTRIBUTE), [`AddOnly`](/core/javadoc/io/deephaven/engine/table/Table.html#ADD_ONLY_TABLE_ATTRIBUTE), and [`AppendOnly`](/core/javadoc/io/deephaven/engine/table/Table.html#APPEND_ONLY_TABLE_ATTRIBUTE) attributes. Users can attach their own attributes with [`withAttributes`](../select/withAttributes.md), which returns a new table that carries them.
 
 ## Syntax
 
@@ -28,7 +28,7 @@ The attribute's value as an `Object`, or `null` if the table has no attribute wi
 
 ## Examples
 
-The following example creates an [input table](../../../how-to-guides/input-tables.md) from a source table and then calls `getAttribute` on both. The source table has no `AddOnly` attribute, so the first call returns `null`. The input table has `AddOnly` set to `true`, so the second call returns `true`.
+The following example creates an [input table](../../../how-to-guides/input-tables.md) from a source table and then calls `getAttribute` on both. The source table has no [`AddOnly`](/core/javadoc/io/deephaven/engine/table/Table.html#ADD_ONLY_TABLE_ATTRIBUTE) attribute, so the first call returns `null`. The input table has [`AddOnly`](/core/javadoc/io/deephaven/engine/table/Table.html#ADD_ONLY_TABLE_ATTRIBUTE) set to `true`, so the second call returns `true`.
 
 ```groovy order=:log
 import io.deephaven.engine.table.impl.util.AppendOnlyArrayBackedInputTable

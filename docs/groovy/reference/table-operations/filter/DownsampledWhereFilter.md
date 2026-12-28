@@ -7,7 +7,7 @@ title: DownsampledWhereFilter
 > [!CAUTION]
 > Before applying the filter, [sort](../sort/sort.md) the table by the timestamp column named in `column`. The filter compares each row only with the row before it. On unsorted data, it can keep more than one row from the same bin without raising an error.
 >
-> The filter works only on static tables. Applying it to a refreshing table fails with an error whose cause is an `UnsupportedOperationException`. Call [`snapshot`](../snapshot/snapshot.md) on a refreshing table first, as the example does.
+> The filter works only on static tables. If a refreshing table already has rows, [`where`](./where.md) fails with an error whose cause is an `UnsupportedOperationException`. If the table is empty, [`where`](./where.md) succeeds, but the result fails when the first rows arrive. Call [`snapshot`](../snapshot/snapshot.md) on a refreshing table first, as the example does.
 
 ## Syntax
 

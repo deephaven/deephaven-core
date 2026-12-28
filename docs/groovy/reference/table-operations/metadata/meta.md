@@ -20,7 +20,7 @@ A table with one row per column of the source table, and the following columns:
 
 - `Name`: The column's name.
 - `DataType`: The column's data type, as a Java type name such as `int`, `double`, or `java.lang.String`.
-- `ColumnType`: `Normal` for a normal column, or `Partitioning` for a partitioning column. A partitioning column takes its values from the storage layout, such as the `key=value` directory names in a [key-value partitioned Parquet directory](../../../how-to-guides/data-import-export/parquet-formats.md#key-value-partitioned-directories), not from the data files.
+- `ColumnType`: `Normal` for a normal column, or `Partitioning` for a partitioning column. A partitioning column takes its values from the storage layout, such as the `key=value` directory names in a [key-value partitioned Parquet directory](../../../how-to-guides/data-import-export/parquet-formats.md#key-value-partitioned-directories) — not from the data files.
 - `IsPartitioning`: `true` if the column is a partitioning column, `false` otherwise.
 
 ## Example

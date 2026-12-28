@@ -99,7 +99,7 @@ The output is the parsed query plan in [Graphviz DOT](https://graphviz.org/doc/i
 - [`emptyTable`](../../table-operations/create/emptyTable.md)
 - [`evaluate`](./evaluate.md)
 - [`update`](../../table-operations/select/update.md)
-- [Javadoc](/core/javadoc/io/deephaven/sql/SqlAdapter.html#parseSql(java.lang.String,io.deephaven.sql.Scope))
+- [`SqlAdapter.parseSql` Javadoc](/core/javadoc/io/deephaven/sql/SqlAdapter.html#parseSql(java.lang.String,io.deephaven.sql.Scope))
 - [`Graphviz` Javadoc](/core/javadoc/io/deephaven/qst/table/Graphviz.html)
 - [`Scope` Javadoc](/core/javadoc/io/deephaven/sql/Scope.html)
 - [`ScopeStaticImpl` Javadoc](/core/javadoc/io/deephaven/sql/ScopeStaticImpl.html)

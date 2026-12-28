@@ -4,7 +4,7 @@ title: diff
 
 The static [`TableTools`](/core/javadoc/io/deephaven/engine/util/TableTools.html) method `diff`, which Groovy sessions import by default, returns the differences between two provided tables as a string. If the two tables are the same, the method returns an empty string.
 
-This method first compares the sizes of the two tables, then their schemas, such as the number of columns, column names, column types, and column order. It then compares the data of every column that exists in both tables with the same type, column by column (not row by row), and records only the first difference in each column.
+This method first compares the sizes of the two tables, then their schemas: the number of columns, column names, column types, and column order. It then compares the data of every column that exists in both tables with the same type, column by column (not row by row), and records only the first difference in each column.
 
 Every difference the method records counts toward `maxDiffLines`, whether the difference is in size, schema, or data. The method stops once it reaches `maxDiffLines` differences.
 
@@ -103,6 +103,7 @@ println "t3, relative: " + diff(t1, t3, 1, relativeItems)
 
 - [Create an empty table](../../../how-to-guides/new-and-empty-table.md#emptytable)
 - [Access table metadata](../../../how-to-guides/metadata.md#diff)
+- [`emptyTable`](../create/emptyTable.md)
 - [`diff(Table, Table, long)` Javadoc](/core/javadoc/io/deephaven/engine/util/TableTools.html#diff(io.deephaven.engine.table.Table,io.deephaven.engine.table.Table,long))
 - [`diff(Table, Table, long, EnumSet)` Javadoc](/core/javadoc/io/deephaven/engine/util/TableTools.html#diff(io.deephaven.engine.table.Table,io.deephaven.engine.table.Table,long,java.util.EnumSet))
 - [`diffPair` Javadoc](/core/javadoc/io/deephaven/engine/util/TableTools.html#diffPair(io.deephaven.engine.table.Table,io.deephaven.engine.table.Table,long,java.util.EnumSet))

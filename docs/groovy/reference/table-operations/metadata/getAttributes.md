@@ -4,7 +4,7 @@ title: getAttributes
 
 The `getAttributes` method returns the source table's attributes as a map of attribute names to values, optionally filtered by key.
 
-Attributes are immutable key-value metadata on a table. The engine sets many attributes automatically. For example, an append-only [input table](../../../how-to-guides/input-tables.md) has the `InputTable`, `AddOnly`, and `AppendOnly` attributes, and a [time table](../create/timeTable.md) has `AddOnly` and `AppendOnly`. Users can attach their own attributes with [`withAttributes`](../select/withAttributes.md), which returns a new table that carries them.
+Attributes are immutable key-value metadata on a table. The engine sets many attributes automatically. For example, an append-only [input table](../../../how-to-guides/input-tables.md) has the [`InputTable`](/core/javadoc/io/deephaven/engine/table/Table.html#INPUT_TABLE_ATTRIBUTE), [`AddOnly`](/core/javadoc/io/deephaven/engine/table/Table.html#ADD_ONLY_TABLE_ATTRIBUTE), and [`AppendOnly`](/core/javadoc/io/deephaven/engine/table/Table.html#APPEND_ONLY_TABLE_ATTRIBUTE) attributes. A [time table](../create/timeTable.md) that is not a [blink table](../../../conceptual/table-types.md#specialization-3-blink) has [`AddOnly`](/core/javadoc/io/deephaven/engine/table/Table.html#ADD_ONLY_TABLE_ATTRIBUTE) and [`AppendOnly`](/core/javadoc/io/deephaven/engine/table/Table.html#APPEND_ONLY_TABLE_ATTRIBUTE). Users can attach their own attributes with [`withAttributes`](../select/withAttributes.md), which returns a new table that carries them.
 
 ## Syntax
 
