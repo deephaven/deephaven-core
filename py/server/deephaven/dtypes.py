@@ -217,7 +217,6 @@ zdt_array = DType(j_name="[Ljava.time.ZonedDateTime;")
 """Zoned date time array type"""
 
 _PRIMITIVE_DTYPE_NULL_MAP = {
-    bool_: NULL_BYTE,
     byte: NULL_BYTE,
     char: NULL_CHAR,
     int16: NULL_SHORT,
@@ -444,12 +443,12 @@ def _scalar(x: Any, dtype: DType) -> Any:
     their Python equivalents so that JPY can handle them. For datetime values, it converts them to Java Instant.
     Otherwise, it returns the value as is."""
 
-    # NULL_BOOL will appear in Java as a byte value which causes a cast error. We just let JPY converts it to Java null
-    # and the engine has casting logic to handle it.
+    # A Boolean is not a primitive, so it is not in the map. JPY converts its None to Java null and the engine has
+    # casting logic to handle it.
     if (
         (dt := _PRIMITIVE_DTYPE_NULL_MAP.get(dtype))
         and _is_py_null(x)
-        and dtype not in (bool_, char)
+        and dtype != char
     ):
         return dt
 

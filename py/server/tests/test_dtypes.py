@@ -335,6 +335,11 @@ class DTypesTestCase(BaseTestCase):
         self.assertTrue(all(x == y for x, y in zip(j_array, values)))
         self.assertTrue(isinstance(dt1, dtypes.ZonedDateTime.j_type))
 
+    def test_null_remap_bool(self) -> None:
+        # A Boolean null is a Java null. The byte null would turn into True in a Boolean array.
+        with self.assertRaises(TypeError):
+            dtypes.null_remap(dtypes.bool_)
+
     def test_bool_array(self):
         np_array = np.array([True, False], np.bool_)
         j_array = dtypes.array(dtypes.bool_, np_array)
