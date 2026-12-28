@@ -2,7 +2,7 @@
 title: Java classes
 ---
 
-Every public class and interface in the `java.lang` and `java.util` packages is auto-imported, along with `java.lang.reflect.Array` and `java.util.concurrent.ConcurrentHashMap`. A [query string](../../../../how-to-guides/query-string-overview.md) can refer to these types, such as `String`, `Integer`, `List`, and `Map`, without a package prefix. The auto-imported `java.time` classes are on the [Time functions](./time.md) page.
+Every public class and interface in the `java.lang` and `java.util` packages is auto-imported, along with `java.lang.reflect.Array` and `java.util.concurrent.ConcurrentHashMap`. A [query string](../../../../how-to-guides/query-string-overview.md) can refer to these types — such as `String`, `Integer`, `List`, and `Map` — without a package prefix. The auto-imported `java.time` classes are on the [Time functions](./time.md) page.
 
 The available classes depend on the version of Java that runs the server. The table on this page lists the top-level types in Java 25, without preview APIs. Nested types, such as `Map.Entry`, are also available.
 

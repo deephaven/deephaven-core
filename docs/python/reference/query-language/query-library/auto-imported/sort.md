@@ -33,12 +33,12 @@ result = source.group_by("Group").update(
     [
         "Sorted = sort(Value)",
         "Descending = sortDescending(Value)",
-        "Ranks = rank(Value)",
+        "SortIndices = rank(Value)",
     ]
 )
 ```
 
-In group `A`, the smallest value is `10`, which is at index `1`, so the first element of `Ranks` is `1`.
+In group `A`, the smallest value is `10`, which is at index `1`, so the first element of `SortIndices` is `1`.
 
 ## Functions
 

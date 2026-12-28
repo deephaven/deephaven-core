@@ -89,7 +89,7 @@ cp ~/deephaven-data/autoimport_output/python/*.md docs/python/reference/query-la
 cp ~/deephaven-data/autoimport_output/groovy/*.md docs/groovy/reference/query-language/query-library/auto-imported/
 ```
 
-The script writes every page, so use git to restore any page that is not meant to change. It does not write `index.md`, which is maintained by hand.
+The script writes every page, including `data-types.md`, which has hand-written sections that the script does not produce. After you copy the files, restore `data-types.md` from git, and add or remove only the rows that changed. Also restore any other page that is not meant to change. The script does not write `index.md`, which is maintained by hand.
 
 ### Step 6: Stop the server
 
@@ -118,7 +118,7 @@ Edit the `CATEGORY_FILTERS` dictionary in `generate_autoimport_docs.py` to add n
 
 ### Modifying page templates
 
-The generated pages are overwritten on every run, so change their text in `generate_autoimport_docs.py`, not in the markdown files:
+The generated pages are overwritten on every run, so change their text in `generate_autoimport_docs.py`, not in the markdown files. The exception is `data-types.md`, whose hand-written sections and descriptions are edited in the page itself:
 
 - `CATEGORY_METADATA` holds the title, introduction, and Python and Groovy examples for each page.
 - `LANGUAGE_TERMS` holds the words that differ between the Python and Groovy pages.

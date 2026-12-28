@@ -228,7 +228,7 @@ result = source.group_by("Group").update(
     [
         "Sorted = sort(Value)",
         "Descending = sortDescending(Value)",
-        "Ranks = rank(Value)",
+        "SortIndices = rank(Value)",
     ]
 )
 ```""",
@@ -241,11 +241,11 @@ source = newTable(
 result = source.groupBy("Group").update(
     "Sorted = sort(Value)",
     "Descending = sortDescending(Value)",
-    "Ranks = rank(Value)"
+    "SortIndices = rank(Value)"
 )
 ```""",
         },
-        "outro": """In group `A`, the smallest value is `10`, which is at index `1`, so the first element of `Ranks` is `1`.""",
+        "outro": """In group `A`, the smallest value is `10`, which is at index `1`, so the first element of `SortIndices` is `1`.""",
         "source_class": "io.deephaven.function.Sort",
     },
     "search": {
@@ -263,7 +263,7 @@ The search has the following requirements:
 
 - The values must be in ascending order. Unsorted values give meaningless results.
 - The values must not contain null. A null in the values can {raise_error}.
-- In primitive arrays and vectors, such as a `double[]` or a `double` array column, neither the values nor the key can be [`NaN`](../../types/NaNs.md). A `NaN` can return a false match or make the query run forever. Boxed arrays, such as a `Double[]`, accept `NaN` as the largest value.
+- In primitive arrays and vectors — such as a `double[]` or a `double` array column — neither the values nor the key can be [`NaN`](../../types/NaNs.md). A `NaN` can return a false match or make the query run forever. Boxed arrays, such as a `Double[]`, accept `NaN` as the largest value.
 
 A null array or a null key returns [`NULL_INT`](./constants.md).
 
@@ -364,7 +364,7 @@ result = source.update("Valid = Reading > 100 ? NULL_INT : Reading")
     },
     "java": {
         "title": "Java classes",
-        "intro": """Every public class and interface in the `java.lang` and `java.util` packages is auto-imported, along with `java.lang.reflect.Array` and `java.util.concurrent.ConcurrentHashMap`. A [query string](../../../../how-to-guides/query-string-overview.md) can refer to these types, such as `String`, `Integer`, `List`, and `Map`, without a package prefix. The auto-imported `java.time` classes are on the [Time functions](./time.md) page.
+        "intro": """Every public class and interface in the `java.lang` and `java.util` packages is auto-imported, along with `java.lang.reflect.Array` and `java.util.concurrent.ConcurrentHashMap`. A [query string](../../../../how-to-guides/query-string-overview.md) can refer to these types — such as `String`, `Integer`, `List`, and `Map` — without a package prefix. The auto-imported `java.time` classes are on the [Time functions](./time.md) page.
 
 The available classes depend on the version of Java that runs the server. The table on this page lists the top-level types in Java {java_version}, without preview APIs. Nested types, such as `Map.Entry`, are also available.
 
@@ -986,7 +986,8 @@ def member_table(category: str, df) -> str:
     ]
     for row in df.itertuples():
         signature = str(row.Signature)
-        link = f"[{escape_link_text(signature)}](<{row.Docs}>)"
+        link_text = "Javadoc" if row.Type == "CLASS" else escape_link_text(signature)
+        link = f"[{link_text}](<{row.Docs}>)"
         description = describe(category, row.Type, row.Name, signature, row.Description)
         lines.append(f"| {row.Type} | {row.Name} | {link} | {description} |")
     return "\n".join(lines) + "\n"
