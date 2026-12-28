@@ -23,7 +23,7 @@ This function takes no arguments.
 
 ## When to use
 
-The JVM runs its garbage collector on its own when it needs space, so `garbage_collect` is not required for Deephaven to free memory. Call `garbage_collect` to request that unused memory be reclaimed now instead of when the JVM next needs space, for example before measuring how much memory the remaining objects use. It can also help when table columns that hold Python objects are not being freed, as described in [The Python-Java boundary](../conceptual/python-java-boundary.md#memory-considerations). [When to run garbage collection](../how-to-guides/performance/garbage-collection.md#when-to-run-garbage-collection) describes more cases.
+The JVM runs its garbage collector on its own when it needs space, so `garbage_collect` is not required for Deephaven to free memory. Call `garbage_collect` to request that unused memory be reclaimed now instead of when the JVM next needs space — for example, before measuring how much memory the remaining objects use. It can also help when table columns that hold Python objects are not being freed, as described in [The Python-Java boundary](../conceptual/python-java-boundary.md#memory-considerations). [When to run garbage collection](../how-to-guides/performance/garbage-collection.md#when-to-run-garbage-collection) also explains when a [liveness scope](../conceptual/liveness-scope-concept.md) is a better choice.
 
 Running garbage collection has overhead. It uses CPU time, and a full JVM collection can pause other processing while it runs.
 

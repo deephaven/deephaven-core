@@ -142,7 +142,7 @@ A [query string](../../../../how-to-guides/query-string-overview.md) calls the s
 
 ## Compressed strings
 
-A `CompressedString` stores a string as an immutable ISO-8859-1 (Latin-1) `byte[]`, one byte per character. A query string converts a `String` to a `CompressedString` with `compress(X)`, which replaces characters outside ISO-8859-1 with `?`.
+A `CompressedString` stores a string as an immutable ISO-8859-1 (Latin-1) `byte[]`, one byte per character. A query string converts a `String` to a `CompressedString` with `compress(X)`, which replaces characters outside ISO-8859-1 with `?`. A null `String` causes a `NullPointerException`.
 
 | Type     | Name             | Signature                                                                                                                                       | Description                                                         |
 | -------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
