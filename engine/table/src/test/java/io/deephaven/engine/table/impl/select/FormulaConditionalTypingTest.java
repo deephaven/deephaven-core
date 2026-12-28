@@ -253,6 +253,38 @@ public class FormulaConditionalTypingTest extends FormulaBackendTestBase {
         assertFormulaAndFilter(source(), "(X > 1 ? Boxes.box(X) : null) == null", true, false);
     }
 
+    // A null branch is QueryConstants' null value even when a column or query-scope variable has its name.
+    @Test
+    public void nullBranchIgnoresUserNamedLikeNullConstant() {
+        final Table column = source().update("NULL_INT = 42L");
+        QueryScope.addParam("NULL_INT", 42L);
+        final Table scope = source();
+        final List<String> mismatches = new ArrayList<>();
+        for (final Table t : List.of(column, scope)) {
+            final String where = t == column ? "column: " : "scope: ";
+            for (final String expr : List.of("X > 1 ? null : 1", "X > 1 ? 1 : null")) {
+                final Class<?> type = formulaType(t, expr);
+                if (type != int.class) {
+                    mismatches.add(where + expr + " typed " + type);
+                }
+            }
+            final List<Object> values = formulaValues(t, "X > 1 ? null : 1");
+            if (!Arrays.asList(1, null).equals(values)) {
+                mismatches.add(where + "X > 1 ? null : 1 gave " + values);
+            }
+            final List<Long> nulls = filterPositions(t, "(X > 1 ? null : 1) == null");
+            if (!List.of(1L).equals(nulls)) {
+                mismatches.add(where + "filter (X > 1 ? null : 1) == null kept " + nulls);
+            }
+        }
+        // the column is also read, so the formula declares it
+        final List<Object> sum = formulaValues(column, "NULL_INT + (X > 1 ? null : 1)");
+        if (!Arrays.asList(43L, null).equals(sum)) {
+            mismatches.add("column: NULL_INT + (X > 1 ? null : 1) gave " + sum);
+        }
+        assertEquals("", String.join("\n", mismatches));
+    }
+
     // A Boolean column or null beside a boolean keeps the nullable Boolean, and `!` passes its null through where
     // Java would unbox and throw. As a filter predicate a null result throws, as a plain Boolean column does.
     @Test

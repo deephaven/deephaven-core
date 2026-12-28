@@ -349,12 +349,14 @@ public final class JavacShaping extends GenericVisitorAdapter<Class<?>, JavacSha
     private final Set<Node> receiversRendered = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Set<Node> branchesRendered = Collections.newSetFromMap(new IdentityHashMap<>());
 
-    // A conditional branch with its recorded conversions: a null value's QueryConstants name, a box as a cast.
+    // A conditional branch with its recorded conversions: a null value's qualified QueryConstants field, so a column or
+    // variable of its name cannot capture it, and a box as a cast.
     private Expression renderBranch(final Expression branch, final List<Member> chain) {
         Expression out = branch;
         for (final Member member : chain) {
             if (member instanceof java.lang.reflect.Field) {
-                out = bindCreatedNames(new NameExpr(member.getName()));
+                out = new FieldAccessExpr(bindCreatedNames(new NameExpr("io.deephaven.util.QueryConstants")),
+                        member.getName());
             } else {
                 final Expression uncast = out;
                 final CastExpr cast = new CastExpr(

@@ -1132,23 +1132,24 @@ public class TestQueryLanguageParser {
         check(expression, resultExpression, String.class, new String[] {"myString"});
 
         expression = "1==1 ? 10 : null";
-        resultExpression = "eq(1, 1) ? 10 : NULL_INT";
+        resultExpression = "eq(1, 1) ? 10 : io.deephaven.util.QueryConstants.NULL_INT";
         check(expression, resultExpression, int.class, new String[0]);
 
         expression = "1==1 ? null : 10.0";
-        resultExpression = "eq(1, 1) ? NULL_DOUBLE : 10.0";
+        resultExpression = "eq(1, 1) ? io.deephaven.util.QueryConstants.NULL_DOUBLE : 10.0";
         check(expression, resultExpression, double.class, new String[0]);
 
         expression = "1==1 ? true : null";
-        resultExpression = "eq(1, 1) ? (Boolean) true : NULL_BOOLEAN";
+        resultExpression = "eq(1, 1) ? (Boolean) true : io.deephaven.util.QueryConstants.NULL_BOOLEAN";
         check(expression, resultExpression, Boolean.class, new String[0]);
 
         expression = "1==1 ? true && true : null";
-        resultExpression = "eq(1, 1) ? (Boolean) (true && true) : NULL_BOOLEAN";
+        resultExpression = "eq(1, 1) ? (Boolean) (true && true) : io.deephaven.util.QueryConstants.NULL_BOOLEAN";
         check(expression, resultExpression, Boolean.class, new String[0]);
 
         expression = "1==1 ? true && true && true : null";
-        resultExpression = "eq(1, 1) ? (Boolean) (true && true && true) : NULL_BOOLEAN";
+        resultExpression =
+                "eq(1, 1) ? (Boolean) (true && true && true) : io.deephaven.util.QueryConstants.NULL_BOOLEAN";
         check(expression, resultExpression, Boolean.class, new String[0]);
     }
 
@@ -1176,7 +1177,7 @@ public class TestQueryLanguageParser {
         check(expression, resultExpression, boolean.class, new String[] {"myCharObj"});
 
         expression = "myBoolean == null ? myBoolean : null";
-        resultExpression = "isNull(myBoolean) ? (Boolean) myBoolean : NULL_BOOLEAN";
+        resultExpression = "isNull(myBoolean) ? (Boolean) myBoolean : io.deephaven.util.QueryConstants.NULL_BOOLEAN";
         check(expression, resultExpression, Boolean.class, new String[] {"myBoolean"});
 
         expression = "myBoolean == null ? myBoolean : false";
@@ -1184,7 +1185,7 @@ public class TestQueryLanguageParser {
         check(expression, resultExpression, boolean.class, new String[] {"myBoolean"});
 
         expression = "myBooleanObj == null ? myBooleanObj : null";
-        resultExpression = "isNull(myBooleanObj) ? myBooleanObj : NULL_BOOLEAN";
+        resultExpression = "isNull(myBooleanObj) ? myBooleanObj : io.deephaven.util.QueryConstants.NULL_BOOLEAN";
         check(expression, resultExpression, Boolean.class, new String[] {"myBooleanObj"});
 
         expression = "myBooleanObj == null ? myBooleanObj : false";
@@ -1192,7 +1193,7 @@ public class TestQueryLanguageParser {
         check(expression, resultExpression, Boolean.class, new String[] {"myBooleanObj"});
 
         expression = "myByte == null ? myByte : null";
-        resultExpression = "isNull(myByte) ? myByte : NULL_BYTE";
+        resultExpression = "isNull(myByte) ? myByte : io.deephaven.util.QueryConstants.NULL_BYTE";
         check(expression, resultExpression, byte.class, new String[] {"myByte"});
 
         expression = "myByte == null ? myByte : (byte) 1";
@@ -1200,7 +1201,7 @@ public class TestQueryLanguageParser {
         check(expression, resultExpression, byte.class, new String[] {"myByte"});
 
         expression = "myShort == null ? myShort : null";
-        resultExpression = "isNull(myShort) ? myShort : NULL_SHORT";
+        resultExpression = "isNull(myShort) ? myShort : io.deephaven.util.QueryConstants.NULL_SHORT";
         check(expression, resultExpression, short.class, new String[] {"myShort"});
 
         expression = "myShort == null ? myShort : (short) 12345";
@@ -1208,7 +1209,7 @@ public class TestQueryLanguageParser {
         check(expression, resultExpression, short.class, new String[] {"myShort"});
 
         expression = "myInt == null ? myInt : null";
-        resultExpression = "isNull(myInt) ? myInt : NULL_INT";
+        resultExpression = "isNull(myInt) ? myInt : io.deephaven.util.QueryConstants.NULL_INT";
         check(expression, resultExpression, int.class, new String[] {"myInt"});
 
         expression = "myInt == null ? myInt : 12345";
@@ -1216,7 +1217,7 @@ public class TestQueryLanguageParser {
         check(expression, resultExpression, int.class, new String[] {"myInt"});
 
         expression = "myFloat == null ? myFloat : null";
-        resultExpression = "isNull(myFloat) ? myFloat : NULL_FLOAT";
+        resultExpression = "isNull(myFloat) ? myFloat : io.deephaven.util.QueryConstants.NULL_FLOAT";
         check(expression, resultExpression, float.class, new String[] {"myFloat"});
 
         expression = "myFloat == null ? myFloat : 123.45f";
@@ -1224,7 +1225,7 @@ public class TestQueryLanguageParser {
         check(expression, resultExpression, float.class, new String[] {"myFloat"});
 
         expression = "myLong == null ? myLong : null";
-        resultExpression = "isNull(myLong) ? myLong : NULL_LONG";
+        resultExpression = "isNull(myLong) ? myLong : io.deephaven.util.QueryConstants.NULL_LONG";
         check(expression, resultExpression, long.class, new String[] {"myLong"});
 
         expression = "myLong == null ? myLong : 12345L";
@@ -1232,7 +1233,7 @@ public class TestQueryLanguageParser {
         check(expression, resultExpression, long.class, new String[] {"myLong"});
 
         expression = "myDouble == null ? myDouble : null";
-        resultExpression = "isNull(myDouble) ? myDouble : NULL_DOUBLE";
+        resultExpression = "isNull(myDouble) ? myDouble : io.deephaven.util.QueryConstants.NULL_DOUBLE";
         check(expression, resultExpression, double.class, new String[] {"myDouble"});
 
         expression = "myDouble == null ? myDouble : 123.45d";
@@ -1255,7 +1256,7 @@ public class TestQueryLanguageParser {
         check(expression, resultExpression, String.class, new String[] {"myString"});
 
         expression = "myBoolean != null ? myBoolean : null";
-        resultExpression = "!isNull(myBoolean) ? (Boolean) myBoolean : NULL_BOOLEAN";
+        resultExpression = "!isNull(myBoolean) ? (Boolean) myBoolean : io.deephaven.util.QueryConstants.NULL_BOOLEAN";
         check(expression, resultExpression, Boolean.class, new String[] {"myBoolean"});
 
         expression = "myBoolean != null ? myBoolean : false";
@@ -1263,7 +1264,7 @@ public class TestQueryLanguageParser {
         check(expression, resultExpression, boolean.class, new String[] {"myBoolean"});
 
         expression = "myBooleanObj != null ? myBooleanObj : null";
-        resultExpression = "!isNull(myBooleanObj) ? myBooleanObj : NULL_BOOLEAN";
+        resultExpression = "!isNull(myBooleanObj) ? myBooleanObj : io.deephaven.util.QueryConstants.NULL_BOOLEAN";
         check(expression, resultExpression, Boolean.class, new String[] {"myBooleanObj"});
 
         expression = "myBooleanObj != null ? myBooleanObj : false";
@@ -1271,7 +1272,7 @@ public class TestQueryLanguageParser {
         check(expression, resultExpression, Boolean.class, new String[] {"myBooleanObj"});
 
         expression = "myByte != null ? myByte : null";
-        resultExpression = "!isNull(myByte) ? myByte : NULL_BYTE";
+        resultExpression = "!isNull(myByte) ? myByte : io.deephaven.util.QueryConstants.NULL_BYTE";
         check(expression, resultExpression, byte.class, new String[] {"myByte"});
 
         expression = "myByte != null ? myByte : (byte) 1";
@@ -1279,7 +1280,7 @@ public class TestQueryLanguageParser {
         check(expression, resultExpression, byte.class, new String[] {"myByte"});
 
         expression = "myShort != null ? myShort : null";
-        resultExpression = "!isNull(myShort) ? myShort : NULL_SHORT";
+        resultExpression = "!isNull(myShort) ? myShort : io.deephaven.util.QueryConstants.NULL_SHORT";
         check(expression, resultExpression, short.class, new String[] {"myShort"});
 
         expression = "myShort != null ? myShort : (short) 12345";
@@ -1287,7 +1288,7 @@ public class TestQueryLanguageParser {
         check(expression, resultExpression, short.class, new String[] {"myShort"});
 
         expression = "myInt != null ? myInt : null";
-        resultExpression = "!isNull(myInt) ? myInt : NULL_INT";
+        resultExpression = "!isNull(myInt) ? myInt : io.deephaven.util.QueryConstants.NULL_INT";
         check(expression, resultExpression, int.class, new String[] {"myInt"});
 
         expression = "myInt != null ? myInt : 12345";
@@ -1295,7 +1296,7 @@ public class TestQueryLanguageParser {
         check(expression, resultExpression, int.class, new String[] {"myInt"});
 
         expression = "myFloat != null ? myFloat : null";
-        resultExpression = "!isNull(myFloat) ? myFloat : NULL_FLOAT";
+        resultExpression = "!isNull(myFloat) ? myFloat : io.deephaven.util.QueryConstants.NULL_FLOAT";
         check(expression, resultExpression, float.class, new String[] {"myFloat"});
 
         expression = "myFloat != null ? myFloat : 123.45f";
@@ -1303,7 +1304,7 @@ public class TestQueryLanguageParser {
         check(expression, resultExpression, float.class, new String[] {"myFloat"});
 
         expression = "myLong != null ? myLong : null";
-        resultExpression = "!isNull(myLong) ? myLong : NULL_LONG";
+        resultExpression = "!isNull(myLong) ? myLong : io.deephaven.util.QueryConstants.NULL_LONG";
         check(expression, resultExpression, long.class, new String[] {"myLong"});
 
         expression = "myLong != null ? myLong : 12345L";
@@ -1311,7 +1312,7 @@ public class TestQueryLanguageParser {
         check(expression, resultExpression, long.class, new String[] {"myLong"});
 
         expression = "myDouble != null ? myDouble : null";
-        resultExpression = "!isNull(myDouble) ? myDouble : NULL_DOUBLE";
+        resultExpression = "!isNull(myDouble) ? myDouble : io.deephaven.util.QueryConstants.NULL_DOUBLE";
         check(expression, resultExpression, double.class, new String[] {"myDouble"});
 
         expression = "myDouble != null ? myDouble : 123.45d";
@@ -2394,8 +2395,9 @@ public class TestQueryLanguageParser {
                     {"isNull(myCharObj)", "isNull((java.lang.Object) myCharObj)", "Basic.isNull(Object)"},
                     {"isNull(myBooleanObj)", "isNull(myBooleanObj)", "Basic.isNull(Object)"},
                     // conditional branches: null beside a number is its null value, boolean beside Boolean is boxed
-                    {"myBoolean ? null : myInt", "myBoolean ? NULL_INT : myInt", ""},
-                    {"myBoolean ? myIntObj : null", "myBoolean ? myIntObj : NULL_INT", ""},
+                    {"myBoolean ? null : myInt", "myBoolean ? io.deephaven.util.QueryConstants.NULL_INT : myInt", ""},
+                    {"myBoolean ? myIntObj : null", "myBoolean ? myIntObj : io.deephaven.util.QueryConstants.NULL_INT",
+                            ""},
                     {"myBoolean ? myBoolean : myBooleanObj", "myBoolean ? (Boolean) myBoolean : myBooleanObj", ""},
                     {"myBoolean ? myBooleanObj : myBoolean", "myBoolean ? myBooleanObj : (Boolean) myBoolean", ""}}) {
                 try {
@@ -3610,7 +3612,7 @@ public class TestQueryLanguageParser {
         expression =
                 "(float)(myInt%14==0 ? null : myInt%10==0 ? 1.0F/0.0F: myInt%5==0 ? -1.0F/0.0F : (float) myIntObj*(Math.random()*2-1))";
         resultExpression =
-                "floatCast((eq(remainder(myInt, 14), 0) ? NULL_DOUBLE : eq(remainder(myInt, 10), 0) ? divide(1.0F, 0.0F) : eq(remainder(myInt, 5), 0) ? divide(-1.0F, 0.0F) : multiply(floatCast(intCast(myIntObj)), (minus(multiply(Math.random(), 2), 1)))))";
+                "floatCast((eq(remainder(myInt, 14), 0) ? io.deephaven.util.QueryConstants.NULL_DOUBLE : eq(remainder(myInt, 10), 0) ? divide(1.0F, 0.0F) : eq(remainder(myInt, 5), 0) ? divide(-1.0F, 0.0F) : multiply(floatCast(intCast(myIntObj)), (minus(multiply(Math.random(), 2), 1)))))";
         check(expression, resultExpression, float.class, new String[] {"myInt", "myIntObj"});
     }
 

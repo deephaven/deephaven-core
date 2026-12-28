@@ -33,6 +33,7 @@ import org.jpy.PyObject;
 import java.lang.reflect.Array;
 import java.math.BigInteger;
 import java.lang.reflect.Executable;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -530,16 +531,10 @@ public final class TypeAttributor {
         return null;
     }
 
-    // The type of the NULL_ constant for other's primitive form, bound as the parser binds the name it creates.
-    private Class<?> nullConstantType(final Class<?> other) {
-        final String name = "NULL_" + TypeUtils.getUnboxedType(other).getSimpleName().toUpperCase();
-        final NameExpr constant = new NameExpr(name);
-        nameResolver.resolve(constant);
-        final NameResolver.Binding binding = constant.getData(NameResolver.BINDING);
-        if (binding.kind() == NameResolver.Kind.UNRESOLVED) {
-            throw new QueryLanguageParser.ParserResolutionFailure("Cannot find variable or class " + name);
-        }
-        return binding.type();
+    // The type of QueryConstants' null value for other's primitive form; a column or variable of its name does not
+    // shadow it.
+    private static Class<?> nullConstantType(final Class<?> other) {
+        return ((Field) ArgumentConversion.nullConstant(TypeUtils.getUnboxedType(other))).getType();
     }
 
     /**
