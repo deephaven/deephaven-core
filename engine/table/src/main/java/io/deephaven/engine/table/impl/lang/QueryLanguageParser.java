@@ -11,17 +11,7 @@ import com.github.javaparser.ast.visitor.VoidVisitor;
 import com.github.javaparser.printer.lexicalpreservation.LexicalPreservingPrinter;
 import io.deephaven.engine.table.impl.lang.javac.JavaSourcePrinter;
 import io.deephaven.engine.table.impl.lang.javac.JavacShaping;
-import io.deephaven.engine.table.impl.lang.pass.ArgumentConversion;
-import io.deephaven.engine.table.impl.lang.pass.ClassLookup;
-import io.deephaven.engine.table.impl.lang.pass.NameResolver;
 import io.deephaven.engine.table.impl.lang.pass.MethodInvocationCollector;
-import io.deephaven.engine.table.impl.lang.pass.OperatorLowering;
-import io.deephaven.engine.table.impl.lang.pass.PreparseScanner;
-import io.deephaven.engine.table.impl.lang.pass.ShiftedColumnRewriter;
-import io.deephaven.engine.table.impl.lang.pass.OverloadResolver;
-import io.deephaven.engine.table.impl.lang.pass.PythonCallPass;
-import io.deephaven.engine.table.impl.lang.pass.ScopeFunctions;
-import io.deephaven.engine.table.impl.lang.pass.TypeAttributor;
 import io.deephaven.base.Pair;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.base.verify.Require;
@@ -30,7 +20,6 @@ import io.deephaven.engine.table.impl.select.ShiftedColumnDefinition;
 import io.deephaven.engine.util.PyCallableWrapperJpyImpl;
 import io.deephaven.internal.log.LoggerFactory;
 import io.deephaven.io.logger.Logger;
-import io.deephaven.time.TimeLiteralReplacedExpression;
 import io.deephaven.util.annotations.InternalUseOnly;
 import io.deephaven.util.annotations.TestUseOnly;
 import io.deephaven.vector.Vector;
@@ -55,7 +44,7 @@ public final class QueryLanguageParser {
      * with the length of long argument lists and deeply nested expressions, so it is disabled unless the
      * {@code QueryLanguageParser.verifyAstChanges} property is set to {@code true}.
      */
-    private static final boolean VERIFY_AST_CHANGES =
+    static final boolean VERIFY_AST_CHANGES =
             Configuration.getInstance().getBooleanWithDefault("QueryLanguageParser.verifyAstChanges", false);
 
     private static final Logger log = LoggerFactory.getLogger(QueryLanguageParser.class);
@@ -179,13 +168,14 @@ public final class QueryLanguageParser {
             final boolean verifyIdempotence,
             @NotNull final String pyCallableWrapperImplName) throws QueryLanguageParseException {
         this(expression, packageImports, classImports, staticImports, variables, variableTypeArguments,
-                queryScopeVariables, columnVariables, verifyIdempotence, true, pyCallableWrapperImplName);
+                queryScopeVariables, columnVariables, verifyIdempotence, false, pyCallableWrapperImplName);
     }
 
     /**
-     * As above. {@code unboxArguments} is false only for the idempotence reparse: a cast prints as, for example,
-     * {@code byteCast(myByteObj)} so that javac binds the null-safe {@code byteCast(Object)}, and unboxing that
-     * argument on reparse would change it.
+     * As above. {@code idempotentReparse} marks the parse of printed source that the idempotence check runs; see
+     * {@link FormulaFrontEnd.Builder#idempotentReparse()}. A cast prints as, for example, {@code byteCast(myByteObj)}
+     * so that javac binds the null-safe {@code byteCast(Object)}, and unboxing that argument on reparse would change
+     * it.
      */
     private QueryLanguageParser(
             String expression,
@@ -197,86 +187,35 @@ public final class QueryLanguageParser {
             @Nullable final Map<String, Object> queryScopeVariables,
             @Nullable final Set<String> columnVariables,
             final boolean verifyIdempotence,
-            final boolean unboxArguments,
+            final boolean idempotentReparse,
             @NotNull final String pyCallableWrapperImplName) throws QueryLanguageParseException {
         this.packageImports = Set.copyOf(Require.neqNull(packageImports, "packageImports"));
         this.classImports = Set.copyOf(Require.neqNull(classImports, "classImports"));
         this.staticImports = Set.copyOf(Require.neqNull(staticImports, "staticImports"));
-        Require.neqNull(variables, "variables");
-        Require.neqNull(variableTypeArguments, "variableTypeArguments");
         Assert.nonempty(pyCallableWrapperImplName, "pyCallableWrapperImplName");
+
+        // the backend-neutral passes; their failures are already QueryLanguageParseExceptions
+        final FormulaFrontEnd.Builder frontEnd = FormulaFrontEnd.builder(expression)
+                .imports(this.packageImports, this.classImports, this.staticImports)
+                .variables(variables, variableTypeArguments)
+                .queryScopeVariables(queryScopeVariables)
+                .columns(columnVariables)
+                .verboseErrors(verifyIdempotence);
+        if (idempotentReparse) {
+            frontEnd.idempotentReparse();
+        }
+        final TypedFormula typed = frontEnd.analyze();
+        this.variables = typed.variables();
+        this.variableTypeArguments = typed.variableTypeArguments();
+        this.queryScopeVariables = typed.queryScopeVariables();
+        this.columnVariables = typed.columnVariables();
 
         final String inputExpression = expression;
         boolean manifestRecorded = false;
+        expression = typed.convertedExpression();
 
         try {
-            // time literals, backticks and single equals, before JavaParser; a time literal's name is not a column's
-            // or variable's
-            final TimeLiteralReplacedExpression preparsed = PreparseScanner.preparse(expression,
-                    name -> variables.containsKey(name)
-                            || queryScopeVariables != null && queryScopeVariables.containsKey(name)
-                            || columnVariables != null && columnVariables.contains(name));
-            final Map<String, Object> scope = queryScopeVariables == null ? new HashMap<>() : queryScopeVariables;
-            if (preparsed.getNewVariables().isEmpty()) {
-                this.variables = variables;
-                this.queryScopeVariables = scope;
-            } else {
-                // the time literals are query-scope variables of their own, after the caller's
-                this.variables = new HashMap<>(variables);
-                this.variables.putAll(preparsed.getNewVariables());
-                this.queryScopeVariables = new HashMap<>(scope);
-                this.queryScopeVariables.putAll(preparsed.getValues());
-            }
-            this.variableTypeArguments = variableTypeArguments;
-            this.columnVariables = columnVariables == null ? Collections.emptySet() : columnVariables;
-            // binds names, both those the user wrote and those the parser creates
-            final NameResolver nameResolver =
-                    new NameResolver(this.packageImports, this.classImports, this.staticImports, this.variables);
-            final ClassLookup classLookup =
-                    new ClassLookup(this.packageImports, this.classImports, this.staticImports);
-            final OverloadResolver overloadResolver =
-                    new OverloadResolver(this.staticImports, this.variables, this.variableTypeArguments);
-
-            expression = preparsed.getConvertedFormula();
-
-            final Expression expr = JavaExpressionParser.parseExpression(expression);
-            final boolean isConstantValueExpression = JavaExpressionParser.isConstantValueExpression(expr);
-            final Pair<String, Set<ShiftedColumnDefinition>> shiftedColumnDefinitions =
-                    ShiftedColumnRewriter.rewrite(expression, expr, preparsed.getLiterals());
-
-            WrapperNode wrapperNode = new WrapperNode(expr);
-            expr.setParentNode(wrapperNode);
-
-            nameResolver.resolve(expr);
-
-            // TypeAttributor types the expression as written; the visit reads those types instead of type-only visits
-            final Set<String> primitiveScopeVariables = new HashSet<>();
-            for (final String name : this.queryScopeVariables.keySet()) {
-                final Class<?> declared = this.variables.get(name);
-                if (declared != null && declared.isPrimitive() && !this.columnVariables.contains(name)) {
-                    primitiveScopeVariables.add(name);
-                }
-            }
-            new TypeAttributor(nameResolver, classLookup, overloadResolver, primitiveScopeVariables,
-                    new ScopeFunctions(this.queryScopeVariables)).attribute(expr);
-            final List<Node> userNodes = VERIFY_AST_CHANGES ? expr.findAll(Node.class) : null;
-
-            // an expression the type pass rejects reports every error it found
-            final List<Node> failures = TypeAttributor.reportedFailures(expr);
-            if (!failures.isEmpty()) {
-                throw failures.size() == 1
-                        ? failures.get(0).getData(TypeAttributor.FAILURE)
-                        : new ParseFailures(failures.stream().map(n -> n.getData(TypeAttributor.FAILURE))
-                                .collect(Collectors.toList()));
-            }
-
-            new PythonCallPass(this.queryScopeVariables).apply(expr);
-            new OperatorLowering().apply(expr);
-            new ArgumentConversion(overloadResolver, primitiveScopeVariables, unboxArguments)
-                    .apply((Expression) wrapperNode.getChildNodes().get(0));
-            // before JavacShaping, which rewrites the tree into javac's source
-            final MethodInvocationCollector.Used used = new MethodInvocationCollector(overloadResolver)
-                    .collect((Expression) wrapperNode.getChildNodes().get(0));
+            final MethodInvocationCollector.Used used = typed.used();
             // PARITY(DH-24517): hash order, as before; the kernel formula orders its column parameters by a HashMap of
             // the same names and its adapter passes chunks in this set's order. Grown by add, as that map is:
             // HashSet(Collection) sizes differently on JDK 17.
@@ -287,26 +226,25 @@ public final class QueryLanguageParser {
             final FormulaMethodInvocations formulaMethodInvocations = used.invocations();
 
             final JavacShaping javacShaping = new JavacShaping(this.queryScopeVariables, this.columnVariables,
-                    nameResolver, overloadResolver, classLookup, pyCallableWrapperImplName);
-            // lowering may have replaced the root
-            Class<?> type = javacShaping.apply(wrapperNode.getChildNodes().get(0));
+                    typed.nameResolver(), typed.overloadResolver(), typed.classLookup(), pyCallableWrapperImplName);
+            Class<?> type = javacShaping.apply(typed.root());
 
             if (type == null) {
                 throw new IllegalStateException("Parser returned null type!");
             }
 
             if (VERIFY_AST_CHANGES) {
-                javacShaping.checkTypes(userNodes);
+                javacShaping.checkTypes(typed.userNodes());
             }
 
             if (type == NULL_CLASS) {
                 type = Object.class;
             }
 
-            final Node parsedNode = wrapperNode.getChildNodes().get(0);
+            final Node parsedNode = typed.root();
             final String printedSource = JavaSourcePrinter.print(parsedNode);
 
-            if (unboxArguments && ParserOutputManifest.enabled()) {
+            if (!idempotentReparse && ParserOutputManifest.enabled()) {
                 recordManifest(inputExpression, "type=" + type.getName() + "\nsource=" + printedSource
                         + "\nvariablesUsed=" + new TreeSet<>(variablesUsed)
                         + "\nmethods=" + formulaMethodInvocations.getUsedMethods()
@@ -314,7 +252,8 @@ public final class QueryLanguageParser {
                         + "\nimplicitCalls=" + formulaMethodInvocations.hasImplicitCalls());
                 manifestRecorded = true;
             }
-            if (unboxArguments && ParserJavacBindings.enabled()) { // TODO BEFORE MERGE: remove with ParserJavacBindings
+            if (!idempotentReparse && ParserJavacBindings.enabled()) { // TODO BEFORE MERGE: remove with
+                                                                       // ParserJavacBindings
                 ParserJavacBindings.record(inputExpression, expression, printedSource, this.packageImports,
                         this.classImports,
                         this.staticImports, this.variables, this.variableTypeArguments, variablesUsed,
@@ -339,7 +278,7 @@ public final class QueryLanguageParser {
                     // make sure the parser has no problem reparsing its own output and makes no changes to it.
                     final QueryLanguageParser validationQueryLanguageParser = new QueryLanguageParser(
                             printedSource, packageImports, classImports, staticImports, this.variables,
-                            variableTypeArguments, this.queryScopeVariables, columnVariables, false, false,
+                            variableTypeArguments, this.queryScopeVariables, columnVariables, false, true,
                             pyCallableWrapperImplName);
 
                     final String reparsedSource = validationQueryLanguageParser.result.source;
@@ -358,45 +297,52 @@ public final class QueryLanguageParser {
             }
 
             result = new Result(type, printedSource, variablesUsed, this.queryScopeVariables,
-                    isConstantValueExpression, shiftedColumnDefinitions, preparsed,
-                    formulaMethodInvocations);
+                    typed.isConstantValueExpression(), typed.shiftedColumnDefinitions(), formulaMethodInvocations);
         } catch (Throwable e) {
-            if (unboxArguments && !manifestRecorded && ParserOutputManifest.enabled()) {
+            if (!idempotentReparse && !manifestRecorded && ParserOutputManifest.enabled()) {
                 recordManifest(inputExpression, "throws=" + e.getClass().getName() + "\nmessage="
                         + ParserOutputManifest.withoutStackFrames(String.valueOf(e.getMessage())));
             }
-            // need to catch it and make a new one because it contains unserializable variables...
-            final StringBuilder exceptionMessageBuilder = new StringBuilder(1024)
-                    .append("\n\nHaving trouble with the following expression:\n")
-                    .append("Full expression           : ")
-                    .append(expression)
-                    .append('\n');
-
-            final boolean VERBOSE_EXCEPTION_MESSAGES = verifyIdempotence || Configuration
-                    .getInstance()
-                    .getBooleanWithDefault("QueryLanguageParser.verboseExceptionMessages", false);
-
-            if (VERBOSE_EXCEPTION_MESSAGES) { // include stack trace
-                exceptionMessageBuilder
-                        .append("Exception full stack trace: ")
-                        .append(ExceptionUtils.getStackTrace(e))
-                        .append('\n');
-            } else {
-                exceptionMessageBuilder
-                        .append("Exception type            : ")
-                        .append(e.getClass().getName())
-                        .append('\n')
-                        .append("Exception message         : ")
-                        .append(e.getMessage())
-                        .append('\n');
-            }
-
-            QueryLanguageParseException newException =
-                    new QueryLanguageParseException(exceptionMessageBuilder.toString());
-            newException.setStackTrace(e.getStackTrace());
-
-            throw newException;
+            throw parseException(expression, e, verifyIdempotence);
         }
+    }
+
+    /**
+     * The exception a failure to parse {@code expression} is reported as. It is made anew because the failure may hold
+     * unserializable values; {@code verbose}, or the {@code QueryLanguageParser.verboseExceptionMessages} property,
+     * puts the failure's stack trace in the message.
+     */
+    static QueryLanguageParseException parseException(final String expression, final Throwable e,
+            final boolean verbose) {
+        final StringBuilder exceptionMessageBuilder = new StringBuilder(1024)
+                .append("\n\nHaving trouble with the following expression:\n")
+                .append("Full expression           : ")
+                .append(expression)
+                .append('\n');
+
+        final boolean VERBOSE_EXCEPTION_MESSAGES = verbose || Configuration
+                .getInstance()
+                .getBooleanWithDefault("QueryLanguageParser.verboseExceptionMessages", false);
+
+        if (VERBOSE_EXCEPTION_MESSAGES) { // include stack trace
+            exceptionMessageBuilder
+                    .append("Exception full stack trace: ")
+                    .append(ExceptionUtils.getStackTrace(e))
+                    .append('\n');
+        } else {
+            exceptionMessageBuilder
+                    .append("Exception type            : ")
+                    .append(e.getClass().getName())
+                    .append('\n')
+                    .append("Exception message         : ")
+                    .append(e.getMessage())
+                    .append('\n');
+        }
+
+        final QueryLanguageParseException newException =
+                new QueryLanguageParseException(exceptionMessageBuilder.toString());
+        newException.setStackTrace(e.getStackTrace());
+        return newException;
     }
 
     // TODO BEFORE MERGE: remove with ParserOutputManifest.
@@ -685,7 +631,6 @@ public final class QueryLanguageParser {
         private final Map<String, Object> possibleParams;
         private final boolean isConstantValueExpression;
         private final Pair<String, Set<ShiftedColumnDefinition>> shiftedColumnDefinitions;
-        private final TimeLiteralReplacedExpression timeConversionResult;
         private final FormulaMethodInvocations formulaMethodInvocations;
 
         Result(
@@ -695,7 +640,6 @@ public final class QueryLanguageParser {
                 final Map<String, Object> possibleParams,
                 final boolean isConstantValueExpression,
                 final Pair<String, Set<ShiftedColumnDefinition>> shiftedColumnDefinitions,
-                final TimeLiteralReplacedExpression timeConversionResult,
                 final FormulaMethodInvocations formulaMethodInvocations) {
             this.type = Objects.requireNonNull(type, "type");
             this.source = source;
@@ -703,7 +647,6 @@ public final class QueryLanguageParser {
             this.possibleParams = possibleParams;
             this.isConstantValueExpression = isConstantValueExpression;
             this.shiftedColumnDefinitions = shiftedColumnDefinitions;
-            this.timeConversionResult = timeConversionResult;
             this.formulaMethodInvocations = formulaMethodInvocations;
         }
 
@@ -731,17 +674,12 @@ public final class QueryLanguageParser {
             return shiftedColumnDefinitions;
         }
 
-        /** The formula's preparse: its time-literal variables and their declarations. */
-        public TimeLiteralReplacedExpression getTimeConversionResult() {
-            return timeConversionResult;
-        }
-
         public FormulaMethodInvocations formulaMethodInvocations() {
             return formulaMethodInvocations;
         }
     }
 
-    private static class WrapperNode extends Node {
+    static class WrapperNode extends Node {
 
         Node wrappedNode;
 
