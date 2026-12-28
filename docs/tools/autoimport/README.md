@@ -76,14 +76,16 @@ From the `deephaven-core` repository root:
 **For Python docs:**
 
 ```bash
-cp ~/deephaven-data/autoimport_output/*.md docs/python/reference/query-language/query-library/auto-imported/
+cp ~/deephaven-data/autoimport_output/python/*.md docs/python/reference/query-language/query-library/auto-imported/
 ```
 
 **For Groovy docs:**
 
 ```bash
-cp ~/deephaven-data/autoimport_output/*.md docs/groovy/reference/query-language/query-library/auto-imported/
+cp ~/deephaven-data/autoimport_output/groovy/*.md docs/groovy/reference/query-language/query-library/auto-imported/
 ```
+
+The script writes every page, so restore any page that is not meant to change. Do not copy `uncategorized.md`, which lists imports that have no page.
 
 ### Step 6: Stop the server
 
@@ -112,7 +114,16 @@ Edit the `CATEGORY_FILTERS` dictionary in `generate_autoimport_docs.py` to add n
 
 ### Modifying page templates
 
-Edit the `generate_page_header` and `generate_page_footer` functions to customize the markdown output.
+The generated pages are overwritten on every run, so change their text in `generate_autoimport_docs.py`, not in the markdown files:
+
+- `CATEGORY_METADATA` holds the title, introduction, and Python and Groovy examples for each page.
+- `LANGUAGE_TERMS` holds the words that differ between the Python and Groovy pages.
+- `RELATED_LINKS` holds the links in the "Related documentation" section.
+- `DESCRIPTION_OVERRIDES`, `GUI_DESCRIPTIONS`, `GUI_ARGUMENT_NOTES`, and `describe_constant` replace Javadoc descriptions in the tables.
+- `generate_page_body` holds the introductions of the sections on the GUI page.
+- `JAVA_VERSION` sets the version of the Java API documentation that the pages link to. Update it when the published server images move to a new Java version.
+
+The sync check reads the first three columns of the function and constant tables, so keep `Type`, `Name`, and `Signature` first and in that order.
 
 ## Dependencies
 
