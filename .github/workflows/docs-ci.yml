@@ -24,7 +24,7 @@ jobs:
           
       - name: Deploy Directories
         if: ${{ github.event_name == 'push' }}
-        uses: burnett01/rsync-deployments@b8733f9f81fe2d9c29b756e57cd373429be7bae2 # 9.0.4
+        uses: burnett01/rsync-deployments@eea155aea7bed53cd41c724362db5d4bb0020653 # 10
         with:
           switches: -rlptDvz
           path: tmp-deephaven-core-v2/
@@ -48,7 +48,7 @@ jobs:
           ln -s ../main latest
           
       - name: Deploy Symlinks
-        uses: burnett01/rsync-deployments@b8733f9f81fe2d9c29b756e57cd373429be7bae2 # 9.0.4
+        uses: burnett01/rsync-deployments@eea155aea7bed53cd41c724362db5d4bb0020653 # 10
         with:
           switches: -rlptDvz
           path: tmp-deephaven-core-v2/
@@ -162,7 +162,7 @@ jobs:
 
       - name: Deploy Javadoc
         if: ${{ github.event_name == 'push' }}
-        uses: burnett01/rsync-deployments@b8733f9f81fe2d9c29b756e57cd373429be7bae2 # 9.0.4
+        uses: burnett01/rsync-deployments@eea155aea7bed53cd41c724362db5d4bb0020653 # 10
         with:
           switches: -rlptDvz --delete
           path: combined-javadoc/build/docs/javadoc/
@@ -214,7 +214,7 @@ jobs:
 
       - name: Deploy JavaScript/TypeScript docs
         if: ${{ github.event_name == 'push' }}
-        uses: burnett01/rsync-deployments@b8733f9f81fe2d9c29b756e57cd373429be7bae2 # 9.0.4
+        uses: burnett01/rsync-deployments@eea155aea7bed53cd41c724362db5d4bb0020653 # 10
         with:
           switches: -rlptDvz --delete
           path: web/client-api/types/build/typedoc/documentation/
@@ -273,7 +273,7 @@ jobs:
 
       - name: Deploy Python Docs
         if: ${{ github.event_name == 'push' }}
-        uses: burnett01/rsync-deployments@b8733f9f81fe2d9c29b756e57cd373429be7bae2 # 9.0.4
+        uses: burnett01/rsync-deployments@eea155aea7bed53cd41c724362db5d4bb0020653 # 10
         with:
           switches: -rlptDvz --delete
           path: sphinx/build/docs/
@@ -285,7 +285,7 @@ jobs:
 
       - name: Deploy Client Python Docs
         if: ${{ github.event_name == 'push' }}
-        uses: burnett01/rsync-deployments@b8733f9f81fe2d9c29b756e57cd373429be7bae2 # 9.0.4
+        uses: burnett01/rsync-deployments@eea155aea7bed53cd41c724362db5d4bb0020653 # 10
         with:
           switches: -rlptDvz --delete
           path: sphinx/build/pyclient-docs/
@@ -352,7 +352,7 @@ jobs:
 
       - name: Deploy Client C++ Docs
         if: ${{ github.event_name == 'push' }}
-        uses: burnett01/rsync-deployments@b8733f9f81fe2d9c29b756e57cd373429be7bae2 # 9.0.4
+        uses: burnett01/rsync-deployments@eea155aea7bed53cd41c724362db5d4bb0020653 # 10
         with:
           switches: -rlptDvz --delete
           path: sphinx/build/cppClientDocs/
@@ -364,7 +364,7 @@ jobs:
 
       - name: Deploy Client C++ Example Docs
         if: ${{ github.event_name == 'push' }}
-        uses: burnett01/rsync-deployments@b8733f9f81fe2d9c29b756e57cd373429be7bae2 # 9.0.4
+        uses: burnett01/rsync-deployments@eea155aea7bed53cd41c724362db5d4bb0020653 # 10
         with:
           switches: -rlptDvz --delete
           path: sphinx/build/cppExamplesDocs/
@@ -416,7 +416,7 @@ jobs:
 
       - name: Deploy R Docs
         if: ${{ github.event_name == 'push' }}
-        uses: burnett01/rsync-deployments@b8733f9f81fe2d9c29b756e57cd373429be7bae2 # 9.0.4
+        uses: burnett01/rsync-deployments@eea155aea7bed53cd41c724362db5d4bb0020653 # 10
         with:
           switches: -rlptDvz --delete
           path: R/rdeephaven/docs/
@@ -475,7 +475,7 @@ jobs:
 
       - name: Deploy Protobuf Docs
         if: ${{ github.event_name == 'push' }}
-        uses: burnett01/rsync-deployments@b8733f9f81fe2d9c29b756e57cd373429be7bae2 # 9.0.4
+        uses: burnett01/rsync-deployments@eea155aea7bed53cd41c724362db5d4bb0020653 # 10
         with:
           switches: -rlptDvz --delete
           path: proto/proto-backplane-grpc/build/protoc-output/proto-doc/single-html/index.html
