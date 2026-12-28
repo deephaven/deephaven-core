@@ -166,11 +166,12 @@ def new_table(cols: Sequence[InputColumn] | Mapping[str, Sequence]) -> Table:
 def _arrow_import_type(arrow_type: "pa.DataType") -> "pa.DataType | None":
     """Returns the type to cast arrow_type to before the Arrow import, or None if the import can't be trusted with it.
 
-    The Arrow import reads the bits of uint8, uint32, uint64 and float16 as a signed or half-float value and takes
-    Deephaven's null constant for a null. Without a wider type, 128 in a uint8 column, 2**31 in a uint32 column, 2**63 in
-    a uint64 column and -0.0 in a float16 column become nulls, or wrong values inside a list cell. The import also
-    overflows on times that don't fit in nanoseconds, while a cast to nanoseconds raises. It turns a timestamp with a
-    time zone other than UTC into a ZonedDateTime, so the zone becomes UTC to get an Instant.
+    The Arrow import reads the bits of uint8, uint32, uint64 and float16 as a signed or half-float value, and uint16 as a
+    char, and takes Deephaven's null constant for a null. Without a wider type, 128 in a uint8 column, 65535 in a uint16
+    column, 2**31 in a uint32 column, 2**63 in a uint64 column and -0.0 in a float16 column become nulls, or wrong values
+    inside a list cell. The import also overflows on times that don't fit in nanoseconds, while a cast to nanoseconds
+    raises. It turns a timestamp with a time zone other than UTC into a ZonedDateTime, so the zone becomes UTC to get an
+    Instant.
 
     The replacement reaches into lists and dictionary-encoded types. A dictionary-encoded type that needs it becomes its
     plain value type, because the import doesn't keep the encoding anyway. It doesn't reach into maps, unions, or
@@ -182,6 +183,7 @@ def _arrow_import_type(arrow_type: "pa.DataType") -> "pa.DataType | None":
 
     widened = {
         pa.uint8(): pa.int16(),
+        pa.uint16(): pa.int32(),
         pa.uint32(): pa.int64(),
         # No integer type is wider than uint64. 20 digits hold its largest value, 2**64 - 1.
         pa.uint64(): pa.decimal128(20, 0),

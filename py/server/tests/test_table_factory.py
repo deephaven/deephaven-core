@@ -313,16 +313,18 @@ class TableFactoryTestCase(BaseTestCase):
         t = new_table(
             {
                 "U8": np.array([0, 127, 128, 255], dtype=np.uint8),
+                "U16": np.array([0, 2**15, 2**16 - 2, 2**16 - 1], dtype=np.uint16),
                 "U32": np.array([0, 2**31 - 1, 2**31, 2**32 - 1], dtype=np.uint32),
                 "F16": np.array([-0.0, 0.0, 1.5, np.nan], dtype=np.float16),
             }
         )
         self.assertEqual(
-            [dtypes.short, dtypes.long, dtypes.float32],
+            [dtypes.short, dtypes.int32, dtypes.long, dtypes.float32],
             [col.data_type for col in t.columns],
         )
         rows = list(t.update(["F16Null = isNull(F16)"]).iter_dict())
         self.assertEqual([0, 127, 128, 255], [r["U8"] for r in rows])
+        self.assertEqual([0, 2**15, 2**16 - 2, 2**16 - 1], [r["U16"] for r in rows])
         self.assertEqual([0, 2**31 - 1, 2**31, 2**32 - 1], [r["U32"] for r in rows])
         self.assertEqual([False] * 4, [r["F16Null"] for r in rows])
         self.assertEqual(-1.0, math.copysign(1.0, rows[0]["F16"]))
@@ -334,16 +336,23 @@ class TableFactoryTestCase(BaseTestCase):
         t = new_table(
             {
                 "U8": [np.array([0, 128, 255], dtype=np.uint8)],
+                "U16": [np.array([0, 2**16 - 1], dtype=np.uint16)],
                 "U32": [np.array([0, 2**31], dtype=np.uint32)],
                 "F16": [np.array([-0.0, 1.5], dtype=np.float16)],
             }
         )
         self.assertEqual(
-            [dtypes.short_array, dtypes.long_array, dtypes.float32_array],
+            [
+                dtypes.short_array,
+                dtypes.int32_array,
+                dtypes.long_array,
+                dtypes.float32_array,
+            ],
             [col.data_type for col in t.columns],
         )
         row = list(t.iter_dict())[0]
         self.assertEqual([0, 128, 255], list(row["U8"]))
+        self.assertEqual([0, 2**16 - 1], list(row["U16"]))
         self.assertEqual([0, 2**31], list(row["U32"]))
         self.assertEqual([-0.0, 1.5], list(row["F16"]))
         self.assertEqual(-1.0, math.copysign(1.0, row["F16"][0]))
@@ -401,6 +410,7 @@ class TableFactoryTestCase(BaseTestCase):
 
         for arrow_type, value in [
             (pa.uint8(), 128),
+            (pa.uint16(), 2**16 - 1),
             (pa.uint32(), 2**31),
             (pa.uint64(), 2**63),
             (pa.float16(), 1.5),
@@ -415,15 +425,19 @@ class TableFactoryTestCase(BaseTestCase):
         import pyarrow as pa
         import pyarrow.compute as pc
 
-        u8 = pa.array([0, 128, 255], pa.uint8())
-        for name, arr in [
-            ("dictionary", u8.dictionary_encode()),
-            ("run_end", pc.run_end_encode(u8)),
+        for arrow_type, values, dtype in [
+            (pa.uint8(), [0, 128, 255], dtypes.short),
+            (pa.uint16(), [0, 2**15, 2**16 - 1], dtypes.int32),
         ]:
-            with self.subTest(name):
-                t = new_table({"U8": arr})
-                self.assertEqual(dtypes.short, t.columns[0].data_type)
-                self.assertEqual([0, 128, 255], [r[0] for r in t.iter_tuple()])
+            plain = pa.array(values, arrow_type)
+            for name, arr in [
+                ("dictionary", plain.dictionary_encode()),
+                ("run_end", pc.run_end_encode(plain)),
+            ]:
+                with self.subTest(f"{name} {arrow_type}"):
+                    t = new_table({"X": arr})
+                    self.assertEqual(dtype, t.columns[0].data_type)
+                    self.assertEqual(values, [r[0] for r in t.iter_tuple()])
 
     def test_new_table_dict_mapping_not_dict(self) -> None:
         t = new_table(MappingProxyType({"X": [1.5, None]}))
