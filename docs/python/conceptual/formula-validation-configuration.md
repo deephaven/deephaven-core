@@ -7,7 +7,7 @@ When you work with Deephaven tables, you often create custom columns or filter d
 - `my_table.update("MyColumn = X + Y * 2")`
 - `my_table.where("Double.isFinite(Price)")`
 
-Client APIs, such as the [Python client (`pydeephaven`)](/core/client-api/python/), the [Java client](../how-to-guides/java-client.md), and the [JS API](../how-to-guides/use-jsapi.md), send these expressions to the server over gRPC. The server compiles them into executable code. For security reasons, the server validates that these expressions call only approved methods and constructors.
+Client APIs — such as the [Python client (`pydeephaven`)](/core/client-api/python/), the [Java client](../how-to-guides/java-client.md), and the [JS API](../how-to-guides/use-jsapi.md) — send these expressions to the server over gRPC. The server compiles them into executable code. For security reasons, the server validates that these expressions call only approved methods and constructors.
 
 This guide explains how to configure formula validation using two main approaches:
 
@@ -145,6 +145,8 @@ public class StringHelper {
 }
 ```
 
+An annotation on a class does not cover its constructors. A formula can call `format` only on a `StringHelper` that already exists, such as one in the query scope. To let formulas create a `StringHelper`, annotate one of its constructors too. The same applies to `cleanText` in the `MixedUtilities` class [above](#annotate-individual-methods).
+
 ### Enable annotation values
 
 After adding annotations to your code, you must tell Deephaven to recognize them by setting configuration properties.
@@ -159,7 +161,7 @@ Formulas may call any method or constructor covered by an annotation that names 
 The built-in `dh-defaults.prop` file enables three annotation values:
 
 - `function_library` covers Deephaven's [built-in functions](../how-to-guides/built-in-functions.md).
-- `vector` covers the methods of Deephaven's [vector types](../how-to-guides/work-with-arrays.md), and `base` covers the size methods they share.
+- `vector` covers most methods of Deephaven's [vector types](../how-to-guides/work-with-arrays.md), such as `get`, `subVector`, and `copyToArray`, but not `toArray`. `base` covers the size methods they share.
 
 The default property is:
 
@@ -192,11 +194,11 @@ Use this approach to permit methods from libraries you don't control, such as th
 
 Since you can't add annotations to external code, you use pointcut expressions instead: patterns that match method signatures. The pattern syntax is adapted from [AspectJ](https://eclipse.dev/aspectj/) method patterns. One pattern can match one Java method or many.
 
-### Understanding pointcut patterns
+### Pointcut pattern syntax
 
 A pointcut expression has three parts. Separate the class name from the method name with a space or `#` (`java.lang.String length()` and `java.lang.String#length()` are the same).
 
-1. **Class name**: The fully qualified class name — for example, `java.util.Collections`. A class in `java.lang` may omit its package (`String` is the same as `java.lang.String`). Write a nested class as `java.util.Map.Entry` or `java.util.Map$Entry`, and use `*..*` for every class. Only a name without dots or wildcards is taken to be in `java.lang`, so a nested `java.lang` class without its package must use `$`: `Thread$State` works, but `Thread.State` is taken as a fully qualified name and does not match `java.lang.Thread.State` (write that instead).
+1. **Class name**: The fully qualified class name — for example, `java.util.Collections`. A class in `java.lang` may omit its package (`String` is the same as `java.lang.String`). Write a nested class as `java.util.Map.Entry` or `java.util.Map$Entry`, and use `*..*` for every class. Deephaven assumes `java.lang` only for a name without dots or wildcards. For a nested `java.lang` class, write `Thread$State` or `java.lang.Thread.State`. `Thread.State` doesn't match, because Deephaven reads it as a fully qualified name.
 2. **Method name**: The specific method, a name with `*` wildcards such as `to*Case`, `<constructor>` for a constructor, or `*` for any method or constructor.
 3. **Parameters**: The parameter types or `(..)` for any parameters. Write primitive types by their keyword (`int`, `double`). Other types must be fully qualified, except for types in `java.lang` such as `String`. Write an array parameter as `T[]` in any position, such as `java.util.Arrays fill(int[], int)`. The last parameter may instead be written `T...`, which is the same as `T[]`; `...` is rejected anywhere else.
 
@@ -215,7 +217,9 @@ Two symbols match more than one name or type, in more places than the examples a
   - In a class or parameter type name, it matches any run of characters except a `.`. For example, `java.util.*` matches every class in `java.util`, including nested classes such as `java.util.Map.Entry`. To match every class, use `*..*`. A class name of only `*` is rejected.
   - As a whole parameter, `*` matches any one parameter type, including primitive and array types, while `*..*` matches any one type that is not an array.
   - Within a parameter type name, it does not match arrays. Add `[]` for each array dimension: `java.lang.*[]` matches a one-dimensional array of any class in `java.lang`, and `*..*[]` matches any one-dimensional array.
-- `..`: In a parameter list, match any number of parameters of any type; a parameter list may contain at most one `..`. In a class name, match any number of package or enclosing class names — `java.util..*` matches every class in `java.util` and its sub-packages, and `java.util..Entry` matches `java.util.Map.Entry`, while `java.util.*` does not include sub-packages.
+- `..`: Matches any number of items. What it matches depends on where you use it:
+  - In a parameter list, it matches any number of parameters of any type. A parameter list may contain at most one `..`.
+  - In a class name, it matches any number of package or enclosing class names. For example, `java.util..*` matches every class in `java.util` and its sub-packages, while `java.util.*` does not include sub-packages. `java.util..Entry` matches `java.util.Map.Entry`.
 
 ### Inherited methods
 
@@ -289,7 +293,7 @@ When writing pointcut patterns, follow these recommendations:
 
 ## Test your configuration from a client
 
-Once a method is permitted, by an enabled annotation value or by a pointcut pattern, and its class is on the server's classpath, a client can call it by its fully qualified name. Send a formula that calls the method to confirm your configuration works. This [Python client](/core/client-api/python/) example calls `MathUtils.square` from [Annotate entire classes](#annotate-entire-classes), then sends a formula that nothing permits:
+Once a method is permitted — by an enabled annotation value or by a pointcut pattern — and its class is on the server's classpath, a client can call it by its fully qualified name. Send a formula that calls the method to confirm your configuration works. This [Python client](/core/client-api/python/) example calls `MathUtils.square` from [Annotate entire classes](#annotate-entire-classes), then sends a formula that nothing permits:
 
 ```python syntax
 from pydeephaven import Session
