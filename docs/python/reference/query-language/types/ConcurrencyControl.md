@@ -2,28 +2,22 @@
 title: ConcurrencyControl
 ---
 
-[`ConcurrencyControl`](https://docs.deephaven.io/core/pydoc/code/deephaven.concurrency_control.html#deephaven.concurrency_control.ConcurrencyControl) is the interface that controls how Deephaven runs a column calculation or a filter. [`Selectable`](./Selectable.md) (used by [`select`](../../table-operations/select/select.md) and [`update`](../../table-operations/select/update.md)) and [`Filter`](./Filter.md) (used by [`where`](../../table-operations/filter/where.md)) both implement it. Both therefore have the same three methods: [`with_serial`](#with_serial), [`with_declared_barriers`](#with_declared_barriers), and [`with_respected_barriers`](#with_respected_barriers).
+Deephaven runs column formulas and filters in [parallel](../../../conceptual/query-engine/parallelization.md) when there is enough work. [`ConcurrencyControl`](/core/pydoc/code/deephaven.concurrency_control.html#deephaven.concurrency_control.ConcurrencyControl) lets you restrict that. [`Selectable`](./Selectable.md) and [`Filter`](./Filter.md) both implement it, so both have [`with_serial`](#with_serial), [`with_declared_barriers`](#with_declared_barriers), and [`with_respected_barriers`](#with_respected_barriers).
 
-This page defines what each method guarantees and where the guarantees differ between a [`Selectable`](./Selectable.md) and a [`Filter`](./Filter.md). The [`Selectable`](./Selectable.md) and [`Filter`](./Filter.md) pages describe how to use each type, and [`with_serial` versus Barriers](#with_serial-versus-barriers) compares the two controls.
-
-This page uses these terms:
-
-- **Expression**: a [`Selectable`](./Selectable.md) or a [`Filter`](./Filter.md).
-- **Row set order**: ascending row key.
-- **[Barrier](./Barrier.md)**: an object that orders one expression after another.
-- **Default parallelization**: Deephaven splits the rows of an expression across threads when enough rows and threads are available, unless the expression is marked [serial](#with_serial). See [Parallelization](../../../conceptual/query-engine/parallelization.md).
-- **[Free-threaded Python](../../../conceptual/query-engine/parallelization.md#python-formulas-and-free-threading)**: a Python build without the global interpreter lock (GIL). Deephaven splits a column or [filter](./Filter.md) that calls a Python function or uses Python objects across cores only on such a build.
+This page uses _expression_ to mean either one.
 
 ## Methods
 
 ### `with_serial`
 
-[`with_serial`](#with_serial) marks an expression as serial. A serial expression has two guarantees:
+A serial expression has two guarantees:
 
 - It never runs concurrently with itself.
-- It evaluates its rows one at a time, in row set order.
+- It evaluates its rows one at a time, in row set order (ascending row key).
 
-The following example assigns IDs from a shared counter. Serial evaluation gives each row the next counter value, in row order.
+Without it, a column or filter that calls Python is split across cores only on a [free-threaded Python build](../../../conceptual/query-engine/parallelization.md#python-formulas-and-free-threading).
+
+This formula takes the next value from a shared counter for each row, so the IDs follow row order:
 
 ```python order=result
 from deephaven.table import Selectable
@@ -44,26 +38,24 @@ col = Selectable.parse("ID = get_and_increment_counter()").with_serial()
 result = empty_table(10).update(col)
 ```
 
-[`with_serial`](#with_serial) protects:
+Serial evaluation protects:
 
 - State used only by this expression.
-- State shared with other [filters](./Filter.md) in the same [`where`](../../table-operations/filter/where.md) call, because a serial filter orders itself against every other filter in that call.
+- State shared with other [filters](./Filter.md) in the same [`where`](../../table-operations/filter/where.md) call, because no other filter in that call is reordered across it, except a filter on [partitioning columns](../../table-operations/filter/where.md#filter-on-partitioning-columns).
 
-[`with_serial`](#with_serial) does not protect:
+It does not protect:
 
 - State shared with other [selectables](./Selectable.md) in the same [`select`](../../table-operations/select/select.md) or [`update`](../../table-operations/select/update.md) call. [Barriers](./Barrier.md) order those expressions.
 - State shared with another table's [formulas](../../../how-to-guides/formulas.md). [Barriers](./Barrier.md) cannot order across tables, so that shared code must be thread-safe, meaning concurrent calls cannot corrupt it.
 
-A serial [filter](./Filter.md) evaluates only the rows that earlier filters keep. Because no later filter can reduce that set first, it can examine more rows than a non-serial filter would, and it gives up some engine optimizations.
+A serial [filter](./Filter.md) checks only the rows that earlier filters keep. Later filters cannot run ahead of it to remove rows, so it can check more rows than a non-serial filter would. It also gives up some engine optimizations.
 
 > [!NOTE]
 > Not running concurrently is not the same as running in row set order. The engine can evaluate a non-serial expression out of row set order even when it does not run that expression concurrently.
 
 ### `with_declared_barriers`
 
-[`with_declared_barriers`](#with_declared_barriers) marks an expression as declaring the given [Barrier](./Barrier.md) objects. A declaring expression evaluates all of its rows before any expression that respects the same [Barrier](./Barrier.md) begins.
-
-The following snippet declares a [Barrier](./Barrier.md) on a [`Selectable`](./Selectable.md).
+The expression that declares a [Barrier](./Barrier.md) goes first. It finishes all of its rows before any expression that respects the same [Barrier](./Barrier.md) starts.
 
 ```python syntax
 from deephaven.concurrency_control import Barrier
@@ -83,9 +75,7 @@ See [Barrier](./Barrier.md) for the full constraints and a complete worked examp
 
 ### `with_respected_barriers`
 
-[`with_respected_barriers`](#with_respected_barriers) marks an expression as respecting the given [Barrier](./Barrier.md) objects. A respecting expression does not start until the expression that declares that [Barrier](./Barrier.md) has finished.
-
-The following snippet respects a [Barrier](./Barrier.md) on a [`Selectable`](./Selectable.md).
+The expression that respects a [Barrier](./Barrier.md) waits for the expression that declares it.
 
 ```python syntax
 from deephaven.concurrency_control import Barrier
@@ -104,26 +94,23 @@ See [Barrier](./Barrier.md) for the full constraints and a complete worked examp
 
 ## `with_serial` versus Barriers
 
-The two controls order different things:
-
-- **[`with_serial`](#with_serial)**: orders the rows _within one_ expression. Those rows are evaluated one at a time, from the lowest row key to the highest.
-- **[Barriers](./Barrier.md)**: order expressions _relative to each other_. One expression finishes all of its rows before another starts, and the rows within each expression can still be parallelized.
+[`with_serial`](#with_serial) orders the rows within one expression. A [Barrier](./Barrier.md) orders one expression against another, and each expression can still run in parallel.
 
 A column that references another column's result needs no [Barrier](./Barrier.md) for that ordering. The engine evaluates the referenced column first as an ordinary data dependency.
 
-Expressions that share state usually need both controls. [`with_serial`](#with_serial) evaluates the rows of each expression one at a time. For [selectables](./Selectable.md), a [Barrier](./Barrier.md) also orders the expressions. [Filters](./Filter.md) need only `with_serial`, because a serial filter orders itself against the other filters.
+[Selectables](./Selectable.md) that share state usually need both. [Filters](./Filter.md) need only [`with_serial`](#with_serial), because a serial filter also keeps its place among the other filters.
 
 ## Selectable versus Filter
 
-The two types share these methods but differ in the following ways.
+The methods behave differently on the two types:
 
-|                                                                              | [`Selectable`](./Selectable.md)                                                                                                               | [`Filter`](./Filter.md)                                                                                                                          |
-| ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Table operations                                                             | [`select`](../../table-operations/select/select.md) and [`update`](../../table-operations/select/update.md)                                   | [`where`](../../table-operations/filter/where.md)                                                                                                |
-| Effect of [`with_serial`](#with_serial) on other expressions                 | By default, none. Two independent [selectables](./Selectable.md) can still run at the same time unless a [Barrier](./Barrier.md) orders them. | A serial filter keeps its position: the engine moves no other filter in the same [`where`](../../table-operations/filter/where.md) call past it. |
-| Constant-valued expression declaring or respecting a [Barrier](./Barrier.md) | Not allowed.                                                                                                                                  | Allowed.                                                                                                                                         |
+|                                                                              | [`Selectable`](./Selectable.md)                                                                                                               | [`Filter`](./Filter.md)                                                                                                                                                                                                                                          |
+| ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Table operations                                                             | [`select`](../../table-operations/select/select.md) and [`update`](../../table-operations/select/update.md)                                   | [`where`](../../table-operations/filter/where.md)                                                                                                                                                                                                                |
+| Effect of [`with_serial`](#with_serial) on other expressions                 | By default, none. Two independent [selectables](./Selectable.md) can still run at the same time unless a [Barrier](./Barrier.md) orders them. | A serial filter keeps its position: no other filter in the same [`where`](../../table-operations/filter/where.md) call is reordered across it, except a filter on [partitioning columns](../../table-operations/filter/where.md#filter-on-partitioning-columns). |
+| Constant-valued expression declaring or respecting a [Barrier](./Barrier.md) | Not allowed.                                                                                                                                  | Allowed.                                                                                                                                                                                                                                                         |
 
-By default, Deephaven adds no implicit ordering between [selectables](./Selectable.md). The [`QueryTable.serialSelectImplicitBarriers`](../../../conceptual/query-table-configuration.md#stateless-by-default) property changes that, and [Implicit Barriers](../../../conceptual/query-engine/parallelization.md#implicit-barriers) describes the alternative.
+By default, Deephaven adds no ordering between [selectables](./Selectable.md). Setting [`QueryTable.serialSelectImplicitBarriers`](../../../conceptual/query-table-configuration.md#stateless-by-default) to `true` makes each serial column wait for the earlier ones. See [Implicit Barriers](../../../conceptual/query-engine/parallelization.md#implicit-barriers).
 
 ## Related documentation
 
@@ -135,4 +122,4 @@ By default, Deephaven adds no implicit ordering between [selectables](./Selectab
 - [`select`](../../table-operations/select/select.md)
 - [`update`](../../table-operations/select/update.md)
 - [`where`](../../table-operations/filter/where.md)
-- [ConcurrencyControl Pydoc](https://docs.deephaven.io/core/pydoc/code/deephaven.concurrency_control.html#deephaven.concurrency_control.ConcurrencyControl)
+- [ConcurrencyControl Pydoc](/core/pydoc/code/deephaven.concurrency_control.html#deephaven.concurrency_control.ConcurrencyControl)

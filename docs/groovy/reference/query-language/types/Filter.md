@@ -2,27 +2,25 @@
 title: Filter
 ---
 
-A [`Filter`](https://deephaven.io/core/javadoc/io/deephaven/api/filter/Filter.html) is an object that represents a filter condition. [`where`](../../table-operations/filter/where.md) accepts `Filter` objects as well as strings.
+A [`Filter`](/core/javadoc/io/deephaven/api/filter/Filter.html) is an object that represents a filter condition. You can pass a `Filter` to [`where`](../../table-operations/filter/where.md) anywhere you would pass a condition string.
 
-## Why use a Filter?
+## When a string is enough
 
-Most conditions need no `Filter` object. Use [`where`](../../table-operations/filter/where.md) with a string condition, or [`whereIn`](../../table-operations/filter/where-in.md), [`whereNotIn`](../../table-operations/filter/where-not-in.md), and the other filter methods. A string condition is enough when it reads only values in the current row and has no side effects, such as `"Price > 100"`.
+Most filters are plain strings, such as `where("Price > 100")`, and need no `Filter` object. Filtering by the values in another table needs none either: use [`whereIn`](../../table-operations/filter/where-in.md) or [`whereNotIn`](../../table-operations/filter/where-not-in.md).
 
-[`where`](../../table-operations/filter/where.md) turns a string condition into a `Filter` and evaluates it in [parallel](../../../conceptual/query-engine/parallelization.md) across cores when enough rows reach it. A condition has no side effects if it does not modify global variables, write to files, or depend on evaluation order.
+Deephaven can check rows in [parallel](../../../conceptual/query-engine/parallelization.md). A condition that changes variables, writes to files, or depends on row order can then give wrong results, so [make it serial](#withserial).
 
-Use a `Filter` object in these three situations:
+Create a `Filter` object when you need to do one of these:
 
-- **Filters with shared state**: a filter that modifies shared state, such as counting how many rows pass, can corrupt that state when threads evaluate rows at the same time. Mark it serial with [`withSerial`](./ConcurrencyControl.md#withserial) so that the engine evaluates its rows one at a time.
-- **Boolean logic built in code**: a string condition can already combine tests with `&&` and `||`. Use [`Filter.and`](https://deephaven.io/core/javadoc/io/deephaven/api/filter/Filter.html), [`Filter.or`](https://deephaven.io/core/javadoc/io/deephaven/api/filter/Filter.html), and [`Filter.not`](https://deephaven.io/core/javadoc/io/deephaven/api/filter/Filter.html) when code builds the conditions, such as from a list assembled at run time, or when the parts are `Filter` objects.
-- **Ordering between filters**: a [Barrier](./Barrier.md) makes one filter finish before another starts. This is rare because most filters do not share state. See [Barrier](./Barrier.md) for the full reference.
+- [Build a condition in code](#create-a-filter), such as from a list assembled at run time.
+- [Evaluate rows one at a time](#withserial), because the condition changes shared state or depends on row order.
+- [Run one filter before another](#withdeclaredbarriers-and-withrespectedbarriers).
 
 ## Create a Filter
 
-A `Filter` object comes from a condition string or from combining other filters with boolean logic. The [Filter functions](#filter-functions) table lists the remaining factories.
-
 ### From a condition string
 
-[`Filter.from`](https://deephaven.io/core/javadoc/io/deephaven/api/filter/Filter.html) takes condition strings, the same kind of string that [`where`](../../table-operations/filter/where.md) accepts, such as `"X > 5"`. `Filter.from` returns a collection, so `[0]` selects a single filter.
+[`Filter.from`](/core/javadoc/io/deephaven/api/filter/Filter.html) takes condition strings, the same kind that [`where`](../../table-operations/filter/where.md) accepts, such as `"X > 5"`. It returns a collection, so `[0]` selects a single filter.
 
 ```groovy order=source,result
 import io.deephaven.api.filter.Filter
@@ -34,11 +32,11 @@ myFilter = Filter.from("X > 5")[0]
 result = source.where(myFilter)
 ```
 
-This example only shows how to create a `Filter`. It is equivalent to `source.where("X > 5")`, because the `Filter` has no control method and is not combined with other filters.
+On its own, this filter does the same thing as `source.where("X > 5")`. A `Filter` object matters once you combine it with others or add a control method.
 
 ### Combine filters with boolean logic
 
-[`Filter.or`](https://deephaven.io/core/javadoc/io/deephaven/api/filter/Filter.html) and [`Filter.and`](https://deephaven.io/core/javadoc/io/deephaven/api/filter/Filter.html) combine multiple filters. They accept any `Filter` instances, as varargs or as a collection, such as the filters that [`Filter.from`](https://deephaven.io/core/javadoc/io/deephaven/api/filter/Filter.html) creates.
+A string can already combine tests with `&&` and `||`. When your code builds the conditions, combine `Filter` objects instead. [`Filter.and`](/core/javadoc/io/deephaven/api/filter/Filter.html), [`Filter.or`](/core/javadoc/io/deephaven/api/filter/Filter.html), and [`Filter.not`](/core/javadoc/io/deephaven/api/filter/Filter.html) each return a new `Filter`.
 
 ```groovy order=source,result
 import io.deephaven.api.filter.Filter
@@ -54,39 +52,15 @@ andFilter = Filter.and(Filter.from("X > 5", "Y < 10"))
 result = source.where(orFilter)
 ```
 
-## Filter functions
-
-The [`Filter`](https://deephaven.io/core/javadoc/io/deephaven/api/filter/Filter.html) interface provides static factory methods for common conditions. The comparison, `in`, and pattern filters are the separate classes [`FilterComparison`](https://deephaven.io/core/javadoc/io/deephaven/api/filter/FilterComparison.html), [`FilterIn`](https://deephaven.io/core/javadoc/io/deephaven/api/filter/FilterIn.html), and [`FilterPattern`](https://deephaven.io/core/javadoc/io/deephaven/api/filter/FilterPattern.html). Each factory returns a `Filter` object that [`where`](../../table-operations/filter/where.md) accepts, that [`Filter.and`](https://deephaven.io/core/javadoc/io/deephaven/api/filter/Filter.html) and [`Filter.or`](https://deephaven.io/core/javadoc/io/deephaven/api/filter/Filter.html) can combine, and that the [concurrency methods](#methods) can modify.
-
-| Function                                                                                                                                                               | Description                                                                   |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| [`Filter.from(condition)`](https://deephaven.io/core/javadoc/io/deephaven/api/filter/Filter.html)                                                                      | Creates filters from condition strings                                        |
-| [`Filter.and(filters)`](https://deephaven.io/core/javadoc/io/deephaven/api/filter/Filter.html)                                                                         | Logical AND of multiple filters                                               |
-| [`Filter.or(filters)`](https://deephaven.io/core/javadoc/io/deephaven/api/filter/Filter.html)                                                                          | Logical OR of multiple filters                                                |
-| [`Filter.isNull(expression)`](https://deephaven.io/core/javadoc/io/deephaven/api/filter/Filter.html#isNull(io.deephaven.api.expression.Expression))                    | True if the expression is null                                                |
-| [`Filter.isNotNull(expression)`](https://deephaven.io/core/javadoc/io/deephaven/api/filter/Filter.html#isNotNull(io.deephaven.api.expression.Expression))              | True if the expression is not null                                            |
-| [`Filter.not(filter)`](https://deephaven.io/core/javadoc/io/deephaven/api/filter/Filter.html#not(F))                                                                   | Logical NOT                                                                   |
-| [`Filter.isNaN(expression)`](https://deephaven.io/core/javadoc/io/deephaven/api/filter/Filter.html#isNaN(io.deephaven.api.expression.Expression))                      | True if the expression is NaN                                                 |
-| [`Filter.isNotNaN(expression)`](https://deephaven.io/core/javadoc/io/deephaven/api/filter/Filter.html#isNotNaN(io.deephaven.api.expression.Expression))                | True if the expression is not NaN                                             |
-| [`Filter.isTrue(expression)`](https://deephaven.io/core/javadoc/io/deephaven/api/filter/Filter.html#isTrue(io.deephaven.api.expression.Expression))                    | True if the boolean expression is true                                        |
-| [`Filter.isFalse(expression)`](https://deephaven.io/core/javadoc/io/deephaven/api/filter/Filter.html#isFalse(io.deephaven.api.expression.Expression))                  | True if the boolean expression is false                                       |
-| [`Filter.ofTrue()`](https://deephaven.io/core/javadoc/io/deephaven/api/filter/Filter.html#ofTrue())                                                                    | Always true (matches every row)                                               |
-| [`Filter.ofFalse()`](https://deephaven.io/core/javadoc/io/deephaven/api/filter/Filter.html#ofFalse())                                                                  | Always false (matches no rows)                                                |
-| [`FilterComparison.eq(lhs, rhs)`](https://deephaven.io/core/javadoc/io/deephaven/api/filter/FilterComparison.html) and the `neq`, `lt`, `leq`, `gt`, and `geq` methods | Comparison filters                                                            |
-| [`FilterIn.of(expression, values)`](https://deephaven.io/core/javadoc/io/deephaven/api/filter/FilterIn.html)                                                           | True if the expression equals one of the values                               |
-| [`FilterPattern.of(expression, pattern, mode, invertPattern)`](https://deephaven.io/core/javadoc/io/deephaven/api/filter/FilterPattern.html)                           | Regular-expression match that never matches null, in `MATCHES` or `FIND` mode |
-
 ## Methods
 
-`Filter` implements [`ConcurrencyControl`](./ConcurrencyControl.md), which provides three methods that control how Deephaven evaluates the filter. [Parallelization](../../../conceptual/query-engine/parallelization.md) describes the defaults.
+`Filter` implements [`ConcurrencyControl`](./ConcurrencyControl.md), so it has the three methods that control how Deephaven evaluates it.
 
 ### `withSerial`
 
-[`withSerial`](./ConcurrencyControl.md#withserial) marks the filter serial. Deephaven never runs a serial filter concurrently with itself, and it evaluates the rows of the filter one at a time in row set order.
+[`withSerial`](./ConcurrencyControl.md#withserial) returns a serial filter. Deephaven evaluates its rows one at a time, in row set order. It also keeps its place in a [`where`](../../table-operations/filter/where.md) call: no other filter is reordered across it, except a filter on [partitioning columns](../../table-operations/filter/where.md#filter-on-partitioning-columns). See [Filter evaluation order](../../table-operations/filter/where.md#control-filter-evaluation-order).
 
-A serial filter also keeps its position among the other filters in a [`where`](../../table-operations/filter/where.md), so no later filter runs ahead of it. [Filter evaluation order](../../table-operations/filter/where.md#control-filter-evaluation-order) describes the rules.
-
-The following example marks a filter serial because it modifies external state.
+This condition counts the rows it checks, so it must be serial:
 
 ```groovy order=source,result
 import io.deephaven.api.filter.Filter
@@ -105,16 +79,33 @@ myFilter = Filter.from("(boolean)checkValue(X)")[0].withSerial()
 result = source.where(myFilter)
 ```
 
-The serial filter evaluates each of the 100 rows exactly once, one at a time, so `rowsChecked[0]` is 100 after the [`where`](../../table-operations/filter/where.md) call.
+Each of the 100 rows is checked exactly once, so `rowsChecked[0]` is 100.
 
 ### `withDeclaredBarriers` and `withRespectedBarriers`
 
-A [Barrier](./Barrier.md) is an object that is created once and shared between filters. These two methods give filters their roles, and together they enforce execution order between filters:
+A [Barrier](./Barrier.md) makes one filter finish all of its rows before another starts. Declare it on the filter that goes first with [`withDeclaredBarriers`](./ConcurrencyControl.md#withdeclaredbarriers), and add it to the filter that waits with [`withRespectedBarriers`](./ConcurrencyControl.md#withrespectedbarriers). [Barrier](./Barrier.md) has a worked example.
 
-- [`withDeclaredBarriers(barrier)`](./ConcurrencyControl.md#withdeclaredbarriers): this filter goes first. It evaluates all of its rows before any respecting filter evaluates its own.
-- [`withRespectedBarriers(barrier)`](./ConcurrencyControl.md#withrespectedbarriers): this filter waits. It does not evaluate its rows until the filter that declares the [Barrier](./Barrier.md) finishes.
+## Filter functions
 
-For the full reference, constraints, and worked examples, see [Barrier](./Barrier.md) and [ConcurrencyControl](./ConcurrencyControl.md). For broader context, see [Barriers](../../../conceptual/query-engine/parallelization.md#barriers) in the parallelization guide.
+The [`Filter`](/core/javadoc/io/deephaven/api/filter/Filter.html) interface has factory methods for common conditions. Comparison, `in`, and pattern filters come from [`FilterComparison`](/core/javadoc/io/deephaven/api/filter/FilterComparison.html), [`FilterIn`](/core/javadoc/io/deephaven/api/filter/FilterIn.html), and [`FilterPattern`](/core/javadoc/io/deephaven/api/filter/FilterPattern.html).
+
+| Function                                                                                                                                           | Description                                                                   |
+| -------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| [`Filter.from(condition)`](/core/javadoc/io/deephaven/api/filter/Filter.html)                                                                      | Creates filters from condition strings                                        |
+| [`Filter.and(filters)`](/core/javadoc/io/deephaven/api/filter/Filter.html)                                                                         | Logical AND of multiple filters                                               |
+| [`Filter.or(filters)`](/core/javadoc/io/deephaven/api/filter/Filter.html)                                                                          | Logical OR of multiple filters                                                |
+| [`Filter.isNull(expression)`](/core/javadoc/io/deephaven/api/filter/Filter.html#isNull(io.deephaven.api.expression.Expression))                    | True if the expression is null                                                |
+| [`Filter.isNotNull(expression)`](/core/javadoc/io/deephaven/api/filter/Filter.html#isNotNull(io.deephaven.api.expression.Expression))              | True if the expression is not null                                            |
+| [`Filter.not(filter)`](/core/javadoc/io/deephaven/api/filter/Filter.html#not(F))                                                                   | Logical NOT                                                                   |
+| [`Filter.isNaN(expression)`](/core/javadoc/io/deephaven/api/filter/Filter.html#isNaN(io.deephaven.api.expression.Expression))                      | True if the expression is NaN                                                 |
+| [`Filter.isNotNaN(expression)`](/core/javadoc/io/deephaven/api/filter/Filter.html#isNotNaN(io.deephaven.api.expression.Expression))                | True if the expression is not NaN                                             |
+| [`Filter.isTrue(expression)`](/core/javadoc/io/deephaven/api/filter/Filter.html#isTrue(io.deephaven.api.expression.Expression))                    | True if the boolean expression is true                                        |
+| [`Filter.isFalse(expression)`](/core/javadoc/io/deephaven/api/filter/Filter.html#isFalse(io.deephaven.api.expression.Expression))                  | True if the boolean expression is false                                       |
+| [`Filter.ofTrue()`](/core/javadoc/io/deephaven/api/filter/Filter.html#ofTrue())                                                                    | Always true (matches every row)                                               |
+| [`Filter.ofFalse()`](/core/javadoc/io/deephaven/api/filter/Filter.html#ofFalse())                                                                  | Always false (matches no rows)                                                |
+| [`FilterComparison.eq(lhs, rhs)`](/core/javadoc/io/deephaven/api/filter/FilterComparison.html) and the `neq`, `lt`, `leq`, `gt`, and `geq` methods | Comparison filters                                                            |
+| [`FilterIn.of(expression, values)`](/core/javadoc/io/deephaven/api/filter/FilterIn.html)                                                           | True if the expression equals one of the values                               |
+| [`FilterPattern.of(expression, pattern, mode, invertPattern)`](/core/javadoc/io/deephaven/api/filter/FilterPattern.html)                           | Regular-expression match that never matches null, in `MATCHES` or `FIND` mode |
 
 ## Related documentation
 
@@ -124,4 +115,6 @@ For the full reference, constraints, and worked examples, see [Barrier](./Barrie
 - [Barrier](./Barrier.md)
 - [ConcurrencyControl](./ConcurrencyControl.md)
 - [`where`](../../table-operations/filter/where.md)
-- [Filter Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/filter/Filter.html)
+- [`whereIn`](../../table-operations/filter/where-in.md)
+- [`whereNotIn`](../../table-operations/filter/where-not-in.md)
+- [Filter Javadoc](/core/javadoc/io/deephaven/api/filter/Filter.html)

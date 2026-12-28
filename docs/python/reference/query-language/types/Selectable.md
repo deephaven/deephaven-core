@@ -2,36 +2,27 @@
 title: Selectable
 ---
 
-A [`Selectable`](https://docs.deephaven.io/core/pydoc/code/deephaven.table.html#deephaven.table.Selectable) is a column definition: a formula such as `NewColumn = ExistingColumn * 2`, optionally with concurrency controls attached. [`select`](../../table-operations/select/select.md) and [`update`](../../table-operations/select/update.md) accept it in place of a [formula string](../../../how-to-guides/formulas.md). [`view`](../../table-operations/select/view.md), [`update_view`](../../table-operations/select/update-view.md), and [`lazy_update`](../../table-operations/select/lazy-update.md) accept formula strings only.
+A [`Selectable`](/core/pydoc/code/deephaven.table.html#deephaven.table.Selectable) is a column definition: a formula such as `NewColumn = ExistingColumn * 2`, optionally with concurrency controls attached. [`select`](../../table-operations/select/select.md) and [`update`](../../table-operations/select/update.md) accept it in place of a [formula string](../../../how-to-guides/formulas.md). [`view`](../../table-operations/select/view.md), [`update_view`](../../table-operations/select/update-view.md), and [`lazy_update`](../../table-operations/select/lazy-update.md) accept formula strings only.
 
 ## Why use a Selectable?
 
-Most formulas need no `Selectable` object. A `Selectable` adds concurrency controls to a column formula, so it matters only when a formula needs those controls.
-
-### Do you need a Selectable at all?
-
-A [formula string](../../../how-to-guides/formulas.md) passed to [`select`](../../table-operations/select/select.md) or [`update`](../../table-operations/select/update.md) becomes a `Selectable` internally, and Deephaven [parallelizes](../../../conceptual/query-engine/parallelization.md) it by default. A string is enough for a formula that meets both of these conditions:
-
-- It uses only values from the current row, such as `"Total = Price * Quantity"`.
-- It has no side effects. It does not modify global variables, write to files, or depend on processing order.
-
-Such a formula gains nothing from an explicit `Selectable` object. A formula that calls a Python function runs in parallel only on a free-threaded Python build, as described under [`with_serial`](#with_serial).
+Most formulas need no `Selectable` object. A [formula string](../../../how-to-guides/formulas.md) passed to [`select`](../../table-operations/select/select.md) or [`update`](../../table-operations/select/update.md) is enough when it uses only values from the current row, such as `"Total = Price * Quantity"`, and has no side effects. Deephaven can run such a formula in [parallel](../../../conceptual/query-engine/parallelization.md). A formula that calls Python runs in parallel only on a [free-threaded Python build](../../../conceptual/query-engine/parallelization.md#python-formulas-and-free-threading).
 
 ### When you need explicit control
 
-A formula that modifies shared state can give wrong results when threads process rows in parallel, even if its result does not depend on row order, because overlapping calls can interfere with each other. A formula whose result depends on row order has the same problem. Such a formula needs a `Selectable` with one of these controls:
+A formula that modifies shared state can give wrong results when threads process rows in parallel, even if its result does not depend on row order, because overlapping calls can interfere with each other. A formula whose result depends on row order can also be wrong, because rows may be processed out of order. Such a formula needs a `Selectable` with one of these controls:
 
 - [`with_serial`](./ConcurrencyControl.md#with_serial): the formula evaluates its rows in row set order, never in parallel. Typical cases are:
   - A counter or accumulator that increments for each row.
   - Logging or file writes that must happen sequentially.
   - A formula whose result for row N depends on what happened in row N-1.
-- [Barriers](./Barrier.md): one column finishes all of its rows before another column starts. A [Barrier](./Barrier.md) does not make a column serial, so a column that writes state that is not thread-safe also needs [`with_serial`](./ConcurrencyControl.md#with_serial). A column that only reads state that a Barrier has already finalized does not.
+- [Barriers](./Barrier.md): one column finishes all of its rows before another column starts. A [Barrier](./Barrier.md) does not make a column serial, so a column that writes state that is not thread-safe also needs [`with_serial`](./ConcurrencyControl.md#with_serial). A column that only reads the state after the declaring column has finished does not need [`with_serial`](./ConcurrencyControl.md#with_serial).
 
 See [Barriers](../../../conceptual/query-engine/parallelization.md#barriers) in the parallelization guide for broader context.
 
 ## Create a Selectable
 
-[`Selectable.parse`](https://docs.deephaven.io/core/pydoc/code/deephaven.table.html#deephaven.table.Selectable.parse) creates a `Selectable` from a [formula string](../../../how-to-guides/formulas.md). The string follows the same `"ColumnName = expression"` syntax as a [formula string](../../../how-to-guides/formulas.md) passed to [`select`](../../table-operations/select/select.md) or [`update`](../../table-operations/select/update.md).
+[`Selectable.parse`](/core/pydoc/code/deephaven.table.html#deephaven.table.Selectable.parse) creates a `Selectable` from a [formula string](../../../how-to-guides/formulas.md). The string follows the same `"ColumnName = expression"` syntax as a [formula string](../../../how-to-guides/formulas.md) passed to [`select`](../../table-operations/select/select.md) or [`update`](../../table-operations/select/update.md).
 
 ```python order=source,result
 from deephaven.table import Selectable
@@ -51,7 +42,7 @@ A `Selectable` has the three methods defined in [`ConcurrencyControl`](./Concurr
 
 ### `with_serial`
 
-[`with_serial`](./ConcurrencyControl.md#with_serial) returns a `Selectable` that is serial, as [`ConcurrencyControl`](./ConcurrencyControl.md) defines the term: the column calculation never runs concurrently with itself, and it evaluates its rows one at a time in row set order.
+[`with_serial`](./ConcurrencyControl.md#with_serial) returns a serial `Selectable`: it never runs concurrently with itself, and it evaluates its rows one at a time in row set order.
 
 Without [`with_serial`](./ConcurrencyControl.md#with_serial), Deephaven can evaluate a column calculation in parallel under these conditions:
 
@@ -60,7 +51,7 @@ Without [`with_serial`](./ConcurrencyControl.md#with_serial), Deephaven can eval
 - Deephaven also needs more than one worker thread.
 - A formula backed by a Python callback is eligible only on a free-threaded Python build. On a build that is not free-threaded, Deephaven never splits that column's rows across cores. That alone does not guarantee row set order, which only [`with_serial`](./ConcurrencyControl.md#with_serial) guarantees. See [Python formulas and free-threading](../../../conceptual/query-engine/parallelization.md#python-formulas-and-free-threading).
 
-The following example evaluates 10 rows, far below the parallelization threshold. It shows the ordering guarantee rather than a speedup.
+The following example uses only 10 rows, far below the parallelization threshold, to show the ordering guarantee.
 
 ```python order=result
 from deephaven.table import Selectable
@@ -109,4 +100,4 @@ The table operations differ in what they accept:
 - [`view`](../../table-operations/select/view.md)
 - [`update_view`](../../table-operations/select/update-view.md)
 - [`lazy_update`](../../table-operations/select/lazy-update.md)
-- [Selectable Pydoc](https://docs.deephaven.io/core/pydoc/code/deephaven.table.html#deephaven.table.Selectable)
+- [Selectable Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.Selectable)

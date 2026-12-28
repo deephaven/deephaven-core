@@ -2,40 +2,31 @@
 title: Selectable
 ---
 
-A [`Selectable`](https://deephaven.io/core/javadoc/io/deephaven/api/Selectable.html) is a column definition: a formula such as `NewColumn = ExistingColumn * 2`, optionally with concurrency controls attached. [`select`](../../table-operations/select/select.md) and [`update`](../../table-operations/select/update.md) accept it in place of a [formula string](../../../how-to-guides/formulas.md), and so do [`view`](../../table-operations/select/view.md), [`updateView`](../../table-operations/select/update-view.md), and [`lazyUpdate`](../../table-operations/select/lazy-update.md), with the [restrictions](#table-operations-that-accept-a-selectable) below.
+A [`Selectable`](/core/javadoc/io/deephaven/api/Selectable.html) is a column definition: a formula such as `NewColumn = ExistingColumn * 2`, optionally with concurrency controls attached. [`select`](../../table-operations/select/select.md) and [`update`](../../table-operations/select/update.md) accept it in place of a [formula string](../../../how-to-guides/formulas.md), and so do [`view`](../../table-operations/select/view.md), [`updateView`](../../table-operations/select/update-view.md), and [`lazyUpdate`](../../table-operations/select/lazy-update.md), with the [restrictions](#table-operations-that-accept-a-selectable) below.
 
 ## Why use a Selectable?
 
-Most formulas need no `Selectable` object. A `Selectable` adds concurrency controls to a column formula, so it matters only when a formula needs those controls.
-
-### Do you need a Selectable at all?
-
-A [formula string](../../../how-to-guides/formulas.md) passed to [`select`](../../table-operations/select/select.md) or [`update`](../../table-operations/select/update.md) becomes a `Selectable` internally, and Deephaven [parallelizes](../../../conceptual/query-engine/parallelization.md) it by default. A string is enough for a formula that meets both of these conditions:
-
-- It uses only values from the current row, such as `"Total = Price * Quantity"`.
-- It has no side effects. It does not modify global variables, write to files, or depend on processing order.
-
-Such a formula gains nothing from an explicit `Selectable` object.
+Most formulas need no `Selectable` object. A [formula string](../../../how-to-guides/formulas.md) passed to [`select`](../../table-operations/select/select.md) or [`update`](../../table-operations/select/update.md) is enough when it uses only values from the current row, such as `"Total = Price * Quantity"`, and has no side effects. Deephaven can run such a formula in [parallel](../../../conceptual/query-engine/parallelization.md).
 
 ### When you need explicit control
 
-A formula that modifies shared state can give wrong results when threads process rows in parallel, even if its result does not depend on row order, because overlapping calls can interfere with each other. A formula whose result depends on row order has the same problem. Such a formula needs a `Selectable` with one of these controls:
+A formula that modifies shared state can give wrong results when threads process rows in parallel, even if its result does not depend on row order, because overlapping calls can interfere with each other. A formula whose result depends on row order can also be wrong, because rows may be processed out of order. Such a formula needs a `Selectable` with one of these controls:
 
 - [`withSerial`](./ConcurrencyControl.md#withserial): the formula evaluates its rows in row set order, never in parallel. Typical cases are:
   - A counter or accumulator that increments for each row.
   - Logging or file writes that must happen sequentially.
   - A formula whose result for row N depends on what happened in row N-1.
-- [Barriers](./Barrier.md): one column finishes all of its rows before another column starts. A [Barrier](./Barrier.md) does not make a column serial, so a column that writes state that is not thread-safe also needs [`withSerial`](./ConcurrencyControl.md#withserial). A column that only reads state that a Barrier has already finalized does not.
+- [Barriers](./Barrier.md): one column finishes all of its rows before another column starts. A [Barrier](./Barrier.md) does not make a column serial, so a column that writes state that is not thread-safe also needs [`withSerial`](./ConcurrencyControl.md#withserial). A column that only reads the state after the declaring column has finished does not need [`withSerial`](./ConcurrencyControl.md#withserial).
 
 See [Barriers](../../../conceptual/query-engine/parallelization.md#barriers) in the parallelization guide for broader context.
 
 ## Create a Selectable
 
-Two methods create a `Selectable` from a single column definition. [`Selectable.parse`](https://deephaven.io/core/javadoc/io/deephaven/api/Selectable.html) takes a complete column assignment as one string. [`Selectable.of`](https://deephaven.io/core/javadoc/io/deephaven/api/Selectable.html) takes the column name and the expression as separate values. [`Selectable.from`](https://deephaven.io/core/javadoc/io/deephaven/api/Selectable.html) creates several at once from multiple strings.
+Two methods create a `Selectable` from a single column definition. [`Selectable.parse`](/core/javadoc/io/deephaven/api/Selectable.html) takes a complete column assignment as one string. [`Selectable.of`](/core/javadoc/io/deephaven/api/Selectable.html) takes the column name and the expression as separate values. [`Selectable.from`](/core/javadoc/io/deephaven/api/Selectable.html) creates several at once from multiple strings.
 
 ### From a formula string
 
-[`Selectable.parse`](https://deephaven.io/core/javadoc/io/deephaven/api/Selectable.html) applies when the column assignment is a single [formula string](../../../how-to-guides/formulas.md). This is the most common approach.
+[`Selectable.parse`](/core/javadoc/io/deephaven/api/Selectable.html) applies when the column assignment is a single [formula string](../../../how-to-guides/formulas.md). This is the most common approach.
 
 ```groovy order=source,result
 import io.deephaven.api.Selectable
@@ -48,7 +39,7 @@ result = source.update([col])
 
 ### From column name and expression
 
-[`Selectable.of`](https://deephaven.io/core/javadoc/io/deephaven/api/Selectable.html) takes a [`ColumnName`](https://deephaven.io/core/javadoc/io/deephaven/api/ColumnName.html) and a [`RawString`](https://deephaven.io/core/javadoc/io/deephaven/api/RawString.html). It applies when the column name and expression are separate values built programmatically, such as from application variables.
+[`Selectable.of`](/core/javadoc/io/deephaven/api/Selectable.html) takes a [`ColumnName`](/core/javadoc/io/deephaven/api/ColumnName.html) and a [`RawString`](/core/javadoc/io/deephaven/api/RawString.html). It applies when the column name and expression are separate values built programmatically, such as from application variables.
 
 ```groovy order=source,result
 import io.deephaven.api.Selectable
@@ -62,7 +53,7 @@ result = source.update([col])
 ```
 
 > [!WARNING]
-> The expression must come from a trusted source, and external input must be validated or allowlisted first, because untrusted user input can inject arbitrary query code. Neither [`Selectable.of`](https://deephaven.io/core/javadoc/io/deephaven/api/Selectable.html) nor [`Selectable.parse`](https://deephaven.io/core/javadoc/io/deephaven/api/Selectable.html) validates the expression, which Deephaven compiles as query code. [`RawString`](https://deephaven.io/core/javadoc/io/deephaven/api/RawString.html) stores the expression unparsed, and [`Selectable.parse`](https://deephaven.io/core/javadoc/io/deephaven/api/Selectable.html) wraps everything after the `=` in a [`RawString`](https://deephaven.io/core/javadoc/io/deephaven/api/RawString.html) in the same way.
+> The expression must come from a trusted source, and external input must be validated or allowlisted first, because untrusted user input can inject arbitrary query code. Neither [`Selectable.of`](/core/javadoc/io/deephaven/api/Selectable.html) nor [`Selectable.parse`](/core/javadoc/io/deephaven/api/Selectable.html) validates the expression, which Deephaven compiles as query code. [`RawString`](/core/javadoc/io/deephaven/api/RawString.html) stores the expression unparsed, and [`Selectable.parse`](/core/javadoc/io/deephaven/api/Selectable.html) wraps everything after the `=` in a [`RawString`](/core/javadoc/io/deephaven/api/RawString.html) in the same way.
 
 ## Methods
 
@@ -70,7 +61,7 @@ A `Selectable` has the three methods defined in [`ConcurrencyControl`](./Concurr
 
 ### `withSerial`
 
-[`withSerial`](./ConcurrencyControl.md#withserial) returns a `Selectable` that is serial, as [`ConcurrencyControl`](./ConcurrencyControl.md) defines the term: the column calculation never runs concurrently with itself, and it evaluates its rows one at a time in row set order.
+[`withSerial`](./ConcurrencyControl.md#withserial) returns a serial `Selectable`: it never runs concurrently with itself, and it evaluates its rows one at a time in row set order.
 
 Without [`withSerial`](./ConcurrencyControl.md#withserial), Deephaven can evaluate a column calculation in parallel under these conditions:
 
@@ -78,7 +69,7 @@ Without [`withSerial`](./ConcurrencyControl.md#withserial), Deephaven can evalua
 - The row count is the whole table on initialization, or the added and modified rows of each cycle on a refreshing table.
 - Deephaven also needs more than one worker thread.
 
-The following example evaluates 10 rows, far below the parallelization threshold. It shows the ordering guarantee rather than a speedup.
+The following example uses only 10 rows, far below the parallelization threshold, to show the ordering guarantee.
 
 ```groovy order=result
 import io.deephaven.api.Selectable
@@ -130,4 +121,4 @@ The usual [Barrier](./Barrier.md) validation still applies to [`view`](../../tab
 - [`view`](../../table-operations/select/view.md)
 - [`updateView`](../../table-operations/select/update-view.md)
 - [`lazyUpdate`](../../table-operations/select/lazy-update.md)
-- [Selectable Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/Selectable.html)
+- [Selectable Javadoc](/core/javadoc/io/deephaven/api/Selectable.html)
