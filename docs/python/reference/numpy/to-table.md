@@ -2,7 +2,7 @@
 title: to_table
 ---
 
-The `to_table` method creates a new table from a two-dimensional NumPy [`ndarray`](https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html).
+The `to_table` function creates a new table from a two-dimensional NumPy [`ndarray`](https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html).
 
 ## Syntax
 
@@ -49,7 +49,7 @@ Every column gets the same type, which `to_table` takes from the array's `dtype`
 
 A `bytes_` array cannot be converted, and `to_table` raises a `DHError`.
 
-`to_table` does not convert `NaN` to null, so a `NaN` in a `float32` or `float64` array stays `NaN` in the table. In any numeric column, a value equal to Deephaven's [null constant](../query-language/types/nulls.md) for that type, such as `NULL_LONG` in an `int64` array, becomes a null.
+`to_table` does not convert `NaN` to null, so a `NaN` in a `float32` or `float64` array stays `NaN` in the table. In any numeric column, a value equal to Deephaven's [null constant](../query-language/types/nulls.md) for that type — such as `NULL_LONG` in an `int64` array — becomes a null.
 
 To create a table whose columns have different types, use the [pandas `to_table`](../pandas/to-table.md) on a DataFrame instead.
 
@@ -79,7 +79,7 @@ source = np.arange(12).reshape(3, 4)
 result = to_table(source, cols=[f"X{i}" for i in range(source.shape[1])])
 ```
 
-The following example converts a `float32` array. Every column gets the `float` type, which the [`meta_table`](../table-operations/metadata/meta_table.md) shows, and `to_table` sanitizes the names `Col 1` and `Col 2` to `Col_1` and `Col_2`.
+The following example converts a `float32` array. Every column gets the `float` type, as the result's [`meta_table`](../table-operations/metadata/meta_table.md) shows. `to_table` also sanitizes the names `Col 1` and `Col 2` to `Col_1` and `Col_2`.
 
 ```python order=result,result_meta
 import numpy as np
