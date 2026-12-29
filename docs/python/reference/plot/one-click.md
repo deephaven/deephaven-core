@@ -45,12 +45,20 @@ In this example, we create a source table, then use `one_click` to create a [`Se
 from deephaven import read_csv
 from deephaven.plot.selectable_dataset import one_click
 from deephaven.plot.figure import Figure
+from deephaven.plot import PlotStyle
 
+# use a small table, because scatter plots show every point
 source = read_csv(
     "https://media.githubusercontent.com/media/deephaven/examples/main/CryptoCurrencyHistory/CSV/CryptoTrades_20210922.csv"
-)
+).head(10_000)
 oc = one_click(t=source, by=["Instrument"])
-plot = Figure().plot_xy(series_name="Plot", t=oc, x="Timestamp", y="Price").show()
+# use a scatter plot, because the plot shows all instruments together until a filter is applied
+plot = (
+    Figure()
+    .plot_xy(series_name="Plot", t=oc, x="Timestamp", y="Price")
+    .axes(plot_style=PlotStyle.SCATTER)
+    .show()
+)
 ```
 
 ![A user creates a plot using the Input Filter tool](../../assets/reference/plot/oneclick.gif)

@@ -28,45 +28,15 @@ import org.gradle.api.tasks.TaskProvider
  */
 @CompileStatic
 class Docker {
-    private static final String LOCAL_BUILD_TAG = 'local-build'
 
     /**
-     * Helper method to make sure we rebuild the image if it is out of date. At
-     * present, is only applicable if there are tags to set on the image
-     * Usage:
-     * <pre>
-     *     DockerBuildImage myTask = ...
-     *     task.upToDateWhen { Docker.isImageUpToDate(myTask) }
-     * </pre>
-     *
-     * @link https://github.com/bmuschko/gradle-docker-plugin/issues/1008
-     * @param t the docker build image task to check
-     * @return
+     * Attaching an explicit, non-docker.io registry to our image names to ensure that Docker and Podman return the same
+     * string. There are setups where Podman may return docker.io/ prefixed names, causing potential issues with
+     * up-to-date task checking logic. The registry name is also using the .invalid top-level domain, which is an IANA
+     * special-use domain never meant to be resolved (that is, it should not be possible to push or pull these images).
      */
-    static boolean isImageUpToDate(DockerBuildImage t) {
-        File file = t.imageIdFile.get().asFile
-        if (file.exists()) {
-            try {
-                // get the last imageId we used
-                def fileImageId = file.text
-                // check if that image still exists
-                for (String image : t.images.get()) {
-                    def inspect = t.getDockerClient().inspectImageCmd(image).exec();
-                    // see if that image is tagged the way we expectif not, re-run
-                    def sha = inspect.id.substring("sha:256".length());
-                    if (sha != fileImageId && !sha.startsWith(fileImageId)) {
-                        return false;
-                    }
-                }
-                return true;
-            } catch (DockerException e) {
-                // if we fail, it must not have existed, re-run the task
-                return false
-            }
-        }
-        // the imageIdFile didn't exist, so we definitely need to build
-        return false
-    }
+    private static final String LOCAL_REPO = 'dh.invalid'
+    private static final String LOCAL_BUILD_TAG = 'local-build'
 
     /**
      * DSL object to describe a docker task
@@ -182,6 +152,9 @@ class Docker {
     private static void validateImageName(String imageName) {
         if (!imageName.endsWith(":${LOCAL_BUILD_TAG}")) {
             throw new IllegalArgumentException("imageName '${imageName}' is invalid, it must be tagged with '${LOCAL_BUILD_TAG}'")
+        }
+        if (!imageName.startsWith("${LOCAL_REPO}/")) {
+            throw new IllegalArgumentException("imageName '${imageName}' is invalid, it must have repo '${LOCAL_REPO}'")
         }
     }
 
@@ -612,13 +585,8 @@ class Docker {
                 // Use the same environment variable that buildkit uses
                 buildImage.buildArgs.put('TARGETARCH', targetArch)
             }
-            if (buildImage.images) {
+            if (buildImage.images.isPresent()) {
                 buildImage.images.get().forEach { String imageName -> validateImageName(imageName) }
-
-                // apply fix, since tags don't work properly
-                buildImage.outputs.upToDateWhen {
-                    isImageUpToDate(buildImage)
-                }
             }
         }
 
@@ -772,7 +740,7 @@ class Docker {
     }
 
     static String localImageName(String name) {
-        return "deephaven/${name}:${LOCAL_BUILD_TAG}".toString()
+        return "${LOCAL_REPO}/deephaven/${name}:${LOCAL_BUILD_TAG}".toString()
     }
 
     static FileCollection registryFiles(Project project, String name) {

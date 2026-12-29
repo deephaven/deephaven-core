@@ -1,0 +1,1 @@
+{"file":"reference/community-questions/automatically-execute-groovy-code.md","objects":{"t":{"type":"Table","data":{"columns":[{"name":"Timestamp","type":"java.time.Instant"},{"name":"X","type":"double"}],"rows":[[{"value":"2026-12-10 12:21:19.000"},{"value":"0.5107"}]]}},":log":{"type":"Log","data":"New rows in t\nDoing stuff\n"}}}

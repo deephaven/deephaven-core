@@ -1280,6 +1280,50 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
         }
     }
 
+    /**
+     * Partition only the current update's rows of a blink table, then restore the blink attribute on each constituent.
+     * {@code transform} applies its function to an empty static table to find the result's constituent definition, so
+     * {@code assertBlink} must accept that table.
+     */
+    @Test
+    public void testTransformAssertBlink() {
+        final QueryTable source = testRefreshingTable(i(0, 1).toTracking(),
+                intCol("X", 0, 1), stringCol("Group", "A", "B"));
+        source.setAttribute(Table.BLINK_TABLE_ATTRIBUTE, true);
+
+        final PartitionedTable partitioned = source.removeBlink().partitionBy("Group");
+        final PartitionedTable transformed = partitioned.transform(Table::assertBlink);
+        assertTrue(transformed.table().isRefreshing());
+        assertEquals(source.getDefinition(), transformed.constituentDefinition());
+        assertEquals(2, transformed.constituents().length);
+        for (final Table constituent : transformed.constituents()) {
+            assertTrue(BlinkTableTools.isBlink(constituent));
+        }
+
+        final PartitionedTable proxied = transformed.proxy().update("Y = X * 2").target();
+        assertEquals(2, proxied.constituents().length);
+        for (final Table constituent : proxied.constituents()) {
+            assertTrue(BlinkTableTools.isBlink(constituent));
+        }
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            removeRows(source, i(0, 1));
+            addToTable(source, i(2, 3), intCol("X", 2, 3), stringCol("Group", "B", "C"));
+            source.notifyListeners(i(2, 3), i(0, 1), i());
+        });
+
+        final Table merged = transformed.merge();
+        assertTableEquals(source, merged.sort("X"));
+        // Group A emptied and was removed; group C is a new constituent
+        assertEquals(2, transformed.constituents().length);
+        for (final Table constituent : transformed.constituents()) {
+            assertTrue(BlinkTableTools.isBlink(constituent));
+            assertFalse(((BaseTable<?>) constituent).isFailed());
+        }
+        assertTableEquals(source.update("Y = X * 2"), proxied.merge().sort("X"));
+    }
+
     @Test
     public void testPartitionedTableSort() throws IOException {
         final File tmpDir = Files.createTempDirectory("PartitionedTableTest-").toFile();
@@ -1992,5 +2036,63 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
                 assertEquals(systemic, Boolean.TRUE.equals(constituent.getAttribute(Table.SYSTEMIC_TABLE_ATTRIBUTE)));
             }
         }
+    }
+
+    /**
+     * A transform called from a systemic context, such as a console, records no ExecutionContext. A sort by two or more
+     * columns compiles its kernel the first time the JVM sees the sort's shape, so the transform of the initial
+     * constituents must be able to compile. No other test sorts by this shape.
+     */
+    @Test
+    public void testStaticTransformMultiColumnSortFromSystemicContext() {
+        final Table source = newTable(
+                intCol("K", 1, 1, 1, 2),
+                shortCol("S", (short) 1, (short) 2, (short) 2, (short) 3),
+                byteCol("Y", (byte) 4, (byte) 5, (byte) 6, (byte) 7),
+                charCol("C", 'a', 'b', 'c', 'd'));
+        final PartitionedTable transformed;
+        try (final SafeCloseable ignored = ExecutionContext.getContext().withSystemic(true).open()) {
+            transformed = source.partitionBy("K").transform(t -> t.sortDescending("S", "Y", "C"));
+        }
+        assertTableEquals(
+                newTable(intCol("K", 1, 1, 1),
+                        shortCol("S", (short) 2, (short) 2, (short) 1),
+                        byteCol("Y", (byte) 6, (byte) 5, (byte) 4),
+                        charCol("C", 'c', 'b', 'a')),
+                transformed.constituentFor(1));
+    }
+
+    /**
+     * A transform called from a systemic context, such as a console, records no ExecutionContext. A sort by two or more
+     * columns compiles its kernel the first time the JVM sees the sort's shape, so the transform of a constituent that
+     * appears in a later update graph cycle must be able to compile. The source starts empty, and the transformer does
+     * not sort an empty constituent such as the one transform uses to find the result definition, so that the update
+     * graph cycle is the first to sort by this shape; no other test sorts by it.
+     */
+    @Test
+    public void testRefreshingTransformMultiColumnSortFromSystemicContext() {
+        final QueryTable source = testRefreshingTable(i().toTracking(),
+                intCol("K"), shortCol("S"), byteCol("Y"), charCol("C"));
+        final PartitionedTable transformed;
+        try (final SafeCloseable ignored = ExecutionContext.getContext().withSystemic(true).open()) {
+            transformed = source.partitionBy("K").transform(t -> t.isEmpty() ? t : t.sortDescending("Y", "C", "S"));
+        }
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            addToTable(source, i(0, 1, 2),
+                    intCol("K", 1, 1, 1),
+                    shortCol("S", (short) 1, (short) 2, (short) 3),
+                    byteCol("Y", (byte) 4, (byte) 4, (byte) 5),
+                    charCol("C", 'a', 'b', 'b'));
+            source.notifyListeners(i(0, 1, 2), i(), i());
+        });
+
+        assertTableEquals(
+                newTable(intCol("K", 1, 1, 1),
+                        shortCol("S", (short) 3, (short) 2, (short) 1),
+                        byteCol("Y", (byte) 5, (byte) 4, (byte) 4),
+                        charCol("C", 'b', 'b', 'a')),
+                transformed.constituentFor(1));
     }
 }

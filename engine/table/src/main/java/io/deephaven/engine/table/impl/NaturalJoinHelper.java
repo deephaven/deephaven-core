@@ -71,7 +71,7 @@ class NaturalJoinHelper {
         final boolean rightKeysUnique =
                 joinType == NaturalJoinType.ERROR_ON_DUPLICATE || joinType == NaturalJoinType.EXACTLY_ONE_MATCH;
 
-        try (final BucketingContext bc = new BucketingContext("naturalJoin",
+        try (final BucketingContext bc = BucketingContext.open("naturalJoin",
                 leftTable, rightTable, columnsToMatch, columnsToAdd, control, rightKeysUnique, true)) {
             // the right data index only sizes the table; the right rows themselves are built into it
             final JoinControl.BuildParameters.From firstBuildFrom =
