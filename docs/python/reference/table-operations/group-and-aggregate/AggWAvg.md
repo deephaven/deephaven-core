@@ -42,7 +42,7 @@ An aggregation that computes the weighted average of each input column for each 
 - Each weighted-average column in the result is a `double`.
 - If a value or its weight in a group is NaN or infinite, that column's weighted average for the group is NaN, even when the other one in that row is null.
 - Otherwise, rows where that column's value or the weight is null are skipped. If that skips every row in a group, that column's weighted average for the group is null.
-- If the weights in a group add up to zero, that column's weighted average for the group is NaN or infinite.
+- If the weights of the remaining rows in a group add up to zero, that column's weighted average for the group is NaN or infinite.
 
 When the source table is refreshing, the result updates as rows are added, removed, or modified. On a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables), the result covers every row received since the operation started.
 
