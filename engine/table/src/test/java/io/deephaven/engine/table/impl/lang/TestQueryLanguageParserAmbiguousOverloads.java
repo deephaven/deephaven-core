@@ -49,6 +49,19 @@ public class TestQueryLanguageParserAmbiguousOverloads {
         }
     }
 
+    // The same signature from two static-imported classes: javac reports a call ambiguous.
+    public static class AbsA {
+        public static String abs(double x) {
+            return "AbsA";
+        }
+    }
+
+    public static class AbsB {
+        public static double abs(double x) {
+            return x;
+        }
+    }
+
     // D(String...) and D(String, String...) are equally specific for new D("a"): javac reports the call ambiguous.
     public static class AmbCtor {
         public AmbCtor(String... s) {}
@@ -93,6 +106,18 @@ public class TestQueryLanguageParserAmbiguousOverloads {
     @Test
     public void testParserRejectsAmbiguousStaticImportCall() {
         assertParserRejects("g(y)", Amb.class, true);
+    }
+
+    @Test
+    public void testParserRejectsSameSignatureFromTwoStaticImports() {
+        try {
+            final QueryLanguageParser.Result result = new QueryLanguageParser("abs(1.5)",
+                    Set.of(Package.getPackage("java.lang")), Set.of(), Set.of(AbsA.class, AbsB.class), Map.of(),
+                    Map.of()).getResult();
+            fail("parser accepted abs(1.5), resolved to " + result.formulaMethodInvocations().getUsedMethods());
+        } catch (QueryLanguageParseException e) {
+            assertTrue(e.getMessage(), e.getMessage().contains("is ambiguous: both"));
+        }
     }
 
     // A constructor call is reported ambiguous the way a method call is, in either declaration order.

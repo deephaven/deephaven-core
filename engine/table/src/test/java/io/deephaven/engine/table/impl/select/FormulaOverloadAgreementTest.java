@@ -91,6 +91,26 @@ public class FormulaOverloadAgreementTest extends FormulaBackendTestBase {
         }
     }
 
+    // Primitive widening between two primitive overloads, each returning its own type so the column type shows the
+    // parser's choice.
+    public static class Widen {
+        public static short s(final short x) {
+            return (short) (100 + x);
+        }
+
+        public static int s(final int x) {
+            return 200 + x;
+        }
+
+        public static long lf(final long x) {
+            return 200 + x;
+        }
+
+        public static float lf(final float x) {
+            return 300 + x;
+        }
+    }
+
     // A null argument where a variable arity overload competes: each overload returns its own type, so the column type
     // shows the parser's choice, and a variable arity one reports a null array as -1.
     public static class NullArgs {
@@ -133,6 +153,7 @@ public class FormulaOverloadAgreementTest extends FormulaBackendTestBase {
         ExecutionContext.getContext().getQueryLibrary().importClass(StringsFirst.class);
         ExecutionContext.getContext().getQueryLibrary().importClass(PairFirst.class);
         ExecutionContext.getContext().getQueryLibrary().importClass(NullArgs.class);
+        ExecutionContext.getContext().getQueryLibrary().importClass(Widen.class);
         QueryScope.addParam("bi", Integer.valueOf(1));
         QueryScope.addParam("bl", Long.valueOf(1L));
         QueryScope.addParam("bf", Float.valueOf(1f));
@@ -233,6 +254,28 @@ public class FormulaOverloadAgreementTest extends FormulaBackendTestBase {
         checkAgree(failures, "NullArgs.h(null)", int.class, -1);
         checkAgree(failures, "NullArgs.h(null, null)", int.class, 2);
         assertEquals(List.of(), failures);
+    }
+
+    // As in Java, the narrowest primitive the argument widens to: a byte to short, a char (which does not widen to
+    // short) to int, an int to long before float, a long to float before double.
+    @Test
+    public void primitiveWideningPicksTheNarrowestTarget() {
+        final List<String> failures = new ArrayList<>();
+        checkAgree(failures, "Widen.s((byte) 1)", short.class, (short) 101);
+        checkAgree(failures, "Widen.s('a')", int.class, 297);
+        checkAgree(failures, "Widen.lf(X)", long.class, 201L);
+        checkAgree(failures, "Ov.fd(1L)", float.class, 301.0f);
+        assertEquals(List.of(), failures);
+    }
+
+    // The parser records the method javac binds: StringBuilder's own append(String), not the bridge that
+    // AbstractStringBuilder's covariant return leaves in getMethods().
+    @Test
+    public void recordedMethodIsTheOverrideNotItsBridge() throws NoSuchMethodException {
+        final AbstractConditionFilter filter = (AbstractConditionFilter) ConditionFilter
+                .createConditionFilter("new StringBuilder().append(`a`).length() > 0");
+        assertEquals(true, filter.parseFormulaMethodInvocations(source().getDefinition()).getUsedMethods()
+                .contains(StringBuilder.class.getMethod("append", String.class)));
     }
 
     // Records in failures how expr fails assertAgree, with the parser's exception when there is one.
