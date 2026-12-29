@@ -21,7 +21,7 @@ We recommend using built-in Java methods whenever possible. Java tends to be fas
 
 ## Function categories
 
-Here is a complete list of everything that is imported automatically into the query language when a new instance of the Python IDE is started, organized by category:
+The following table lists the pages that document the automatic imports, organized by category. These pages leave out some engine classes that are also imported. For the full list of imports, see the [`QueryLibraryImportsDefaults` Java class](https://github.com/deephaven/deephaven-core/blob/main/engine/table/src/main/java/io/deephaven/engine/table/lang/impl/QueryLibraryImportsDefaults.java).
 
 | Category                      | Description                                                                                 |
 | ----------------------------- | ------------------------------------------------------------------------------------------- |

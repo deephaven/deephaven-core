@@ -646,10 +646,18 @@ DESCRIPTION_OVERRIDES = {
         "found.",
     },
     "java": {
+        ("BootstrapMethodError", None): "Thrown to indicate that an invokedynamic instruction or a dynamic constant "
+        "failed to resolve its bootstrap method and arguments, or for an invokedynamic instruction the bootstrap "
+        "method has failed to provide a call site with a target of the correct method type, or for a dynamic "
+        "constant the bootstrap method has failed to provide a constant value of the required type.",
         ("ClassNotFoundException", None): "Thrown when an application tries to load a class by name and no definition "
         "of the class is found.",
+        ("IllegalFormatFlagsException", None): "Unchecked exception thrown when an illegal combination of flags is "
+        "given.",
         ("NoSuchFieldException", None): "Signals that the class does not have a field of a specified name.",
         ("Random", None): "A generator of pseudorandom numbers.",
+        ("SecurityManager", None): "SecurityManager was originally specified to allow an application to implement a "
+        "security policy.",
         ("SplittableRandom", None): "A generator of uniform pseudorandom values for isolated parallel computations "
         "that may generate subtasks.",
     },
