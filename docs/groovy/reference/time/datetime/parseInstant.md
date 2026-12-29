@@ -39,7 +39,7 @@ Throws a [`DateTimeParseException`](/core/javadoc/io/deephaven/time/DateTimeUtil
 
 In the formats that end in `TZ`, a day from 29 to 31 that does not exist in the month becomes the last day of the month. For example, February 30, 2024, becomes February 29.
 
-When daylight saving time starts, a skipped local time becomes later by the length of the gap. When it ends, a local time that occurs twice is read as the first of the two.
+When daylight saving time starts, a skipped local time becomes later by the length of the gap. When it ends, a local time that occurs twice is read as the first of the two in the formats that end in `TZ`. In an ISO-8601 string, the offset determines which of the two is used.
 
 ## Examples
 

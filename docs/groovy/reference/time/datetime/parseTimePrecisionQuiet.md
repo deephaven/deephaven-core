@@ -35,13 +35,13 @@ The method checks only the format of the string, not its values. For example, `9
 
 The result is one of these values:
 
-| Smallest unit in the string                     | Result             | Prints as        |
-| ----------------------------------------------- | ------------------ | ---------------- |
-| Day                                             | `DAY_OF_MONTH`     | `DayOfMonth`     |
-| Hour                                            | `HOUR_OF_DAY`      | `HourOfDay`      |
-| Minute                                          | `MINUTE_OF_HOUR`   | `MinuteOfHour`   |
-| Second                                          | `SECOND_OF_MINUTE` | `SecondOfMinute` |
-| Fraction of a second, with any number of digits | `MILLI_OF_SECOND`  | `MilliOfSecond`  |
+| Smallest unit in the string                   | Result             | Prints as        |
+| --------------------------------------------- | ------------------ | ---------------- |
+| Day                                           | `DAY_OF_MONTH`     | `DayOfMonth`     |
+| Hour                                          | `HOUR_OF_DAY`      | `HourOfDay`      |
+| Minute                                        | `MINUTE_OF_HOUR`   | `MinuteOfHour`   |
+| Second                                        | `SECOND_OF_MINUTE` | `SecondOfMinute` |
+| Fraction of a second, with one to nine digits | `MILLI_OF_SECOND`  | `MilliOfSecond`  |
 
 Because of the two-character minimum, `parseTimePrecisionQuiet` returns `null` for a one-digit hour, such as `9`. [`parseTimePrecision`](./parseTimePrecision.md) returns `HOUR_OF_DAY` for the same string.
 
