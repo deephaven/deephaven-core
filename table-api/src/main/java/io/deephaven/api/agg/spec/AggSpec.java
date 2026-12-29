@@ -116,6 +116,13 @@ public interface AggSpec {
     }
 
     /**
+     * @return {@link AggSpecMax#of(boolean)} for {@code ignoreNaN}
+     */
+    static AggSpecMax max(boolean ignoreNaN) {
+        return AggSpecMax.of(ignoreNaN);
+    }
+
+    /**
      * @return {@link AggSpecMedian#of()}
      */
     static AggSpecMedian median() {
@@ -130,10 +137,24 @@ public interface AggSpec {
     }
 
     /**
+     * @return {@link AggSpecMedian#of(boolean, boolean)} for {@code averageEvenlyDivided} and {@code ignoreNaN}
+     */
+    static AggSpecMedian median(boolean averageEvenlyDivided, boolean ignoreNaN) {
+        return AggSpecMedian.of(averageEvenlyDivided, ignoreNaN);
+    }
+
+    /**
      * @return {@link AggSpecMin#of()}
      */
     static AggSpecMin min() {
         return AggSpecMin.of();
+    }
+
+    /**
+     * @return {@link AggSpecMin#of(boolean)} for {@code ignoreNaN}
+     */
+    static AggSpecMin min(boolean ignoreNaN) {
+        return AggSpecMin.of(ignoreNaN);
     }
 
     /**
@@ -148,6 +169,14 @@ public interface AggSpec {
      */
     static AggSpecPercentile percentile(double percentile, boolean averageEvenlyDivided) {
         return AggSpecPercentile.of(percentile, averageEvenlyDivided);
+    }
+
+    /**
+     * @return {@link AggSpecPercentile#of(double, boolean, boolean)} for {@code percentile},
+     *         {@code averageEvenlyDivided} and {@code ignoreNaN}
+     */
+    static AggSpecPercentile percentile(double percentile, boolean averageEvenlyDivided, boolean ignoreNaN) {
+        return AggSpecPercentile.of(percentile, averageEvenlyDivided, ignoreNaN);
     }
 
     /**

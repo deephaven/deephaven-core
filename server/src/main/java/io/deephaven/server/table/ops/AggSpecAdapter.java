@@ -154,6 +154,14 @@ class AggSpecAdapter {
         return AggSpec.formula(formula.getFormula(), formula.getParamToken());
     }
 
+    private static io.deephaven.api.agg.spec.AggSpecMax adapt(@SuppressWarnings("unused") AggSpecMax max) {
+        return AggSpec.max();
+    }
+
+    private static io.deephaven.api.agg.spec.AggSpecMin adapt(@SuppressWarnings("unused") AggSpecMin min) {
+        return AggSpec.min();
+    }
+
     private static io.deephaven.api.agg.spec.AggSpecMedian adapt(AggSpecMedian median) {
         return AggSpec.median(median.getAverageEvenlyDivided());
     }
@@ -387,7 +395,7 @@ class AggSpecAdapter {
                     AggSpecMax.class,
                     io.deephaven.api.agg.spec.AggSpecMax.class,
                     GrpcErrorHelper::checkHasNoUnknownFieldsRecursive,
-                    AggSpec::max);
+                    AggSpecAdapter::adapt);
         }
 
         @Override
@@ -407,7 +415,7 @@ class AggSpecAdapter {
                     AggSpecMin.class,
                     io.deephaven.api.agg.spec.AggSpecMin.class,
                     GrpcErrorHelper::checkHasNoUnknownFieldsRecursive,
-                    AggSpec::min);
+                    AggSpecAdapter::adapt);
         }
 
         @Override

@@ -10,7 +10,9 @@ import io.deephaven.api.agg.spec.AggSpecApproximatePercentile;
 import io.deephaven.api.agg.spec.AggSpecCountDistinct;
 import io.deephaven.api.agg.spec.AggSpecDistinct;
 import io.deephaven.api.agg.spec.AggSpecFormula;
+import io.deephaven.api.agg.spec.AggSpecMax;
 import io.deephaven.api.agg.spec.AggSpecMedian;
+import io.deephaven.api.agg.spec.AggSpecMin;
 import io.deephaven.api.agg.spec.AggSpecPercentile;
 import io.deephaven.api.agg.spec.AggSpecTDigest;
 import io.deephaven.api.agg.spec.AggSpecUnique;
@@ -417,6 +419,19 @@ public interface Aggregation {
     }
 
     /**
+     * Create a {@link io.deephaven.api.agg.spec.AggSpecMax max} aggregation for the supplied column name pairs. If
+     * {@code ignoreNaN} is {@code true}, NaN values are treated like {@code null} values; if {@code false}, the result
+     * for a group that contains any NaN value is NaN.
+     *
+     * @param ignoreNaN Whether to ignore NaN input values; see {@link AggSpecMax#ignoreNaN()}
+     * @param pairs The input/output column name pairs
+     * @return The aggregation
+     */
+    static Aggregation AggMax(boolean ignoreNaN, String... pairs) {
+        return of(AggSpec.max(ignoreNaN), pairs);
+    }
+
+    /**
      * Create a {@link io.deephaven.api.agg.spec.AggSpecMedian median} aggregation for the supplied column name pairs.
      * For numeric types, if there are an even number of values the result will be an average of the two middle values.
      *
@@ -432,6 +447,10 @@ public interface Aggregation {
      * For numeric types, if there are an even number of values the result will be an average of the two middle values
      * if {@code average} is {@code true}, else the result will be the lower of the two middle values.
      *
+     * <p>
+     * A single boolean argument is always {@code average}. To specify whether to ignore NaN values, use
+     * {@link #AggMed(boolean, boolean, String...)}.
+     *
      * @param average Whether to average the middle two values for even-sized result sets of numeric types; see
      *        {@link AggSpecMedian#averageEvenlyDivided()}
      * @param pairs The input/output column name pairs
@@ -442,6 +461,23 @@ public interface Aggregation {
     }
 
     /**
+     * Create a {@link io.deephaven.api.agg.spec.AggSpecMedian median} aggregation for the supplied column name pairs.
+     * For numeric types, if there are an even number of values the result will be an average of the two middle values
+     * if {@code average} is {@code true}, else the result will be the lower of the two middle values. If
+     * {@code ignoreNaN} is {@code true}, NaN values are treated like {@code null} values; if {@code false}, the result
+     * for a group that contains any NaN value is NaN.
+     *
+     * @param average Whether to average the middle two values for even-sized result sets of numeric types; see
+     *        {@link AggSpecMedian#averageEvenlyDivided()}
+     * @param ignoreNaN Whether to ignore NaN input values; see {@link AggSpecMedian#ignoreNaN()}
+     * @param pairs The input/output column name pairs
+     * @return The aggregation
+     */
+    static Aggregation AggMed(boolean average, boolean ignoreNaN, String... pairs) {
+        return of(AggSpec.median(average, ignoreNaN), pairs);
+    }
+
+    /**
      * Create a {@link io.deephaven.api.agg.spec.AggSpecMin min} aggregation for the supplied column name pairs.
      *
      * @param pairs The input/output column name pairs
@@ -449,6 +485,19 @@ public interface Aggregation {
      */
     static Aggregation AggMin(String... pairs) {
         return of(AggSpec.min(), pairs);
+    }
+
+    /**
+     * Create a {@link io.deephaven.api.agg.spec.AggSpecMin min} aggregation for the supplied column name pairs. If
+     * {@code ignoreNaN} is {@code true}, NaN values are treated like {@code null} values; if {@code false}, the result
+     * for a group that contains any NaN value is NaN.
+     *
+     * @param ignoreNaN Whether to ignore NaN input values; see {@link AggSpecMin#ignoreNaN()}
+     * @param pairs The input/output column name pairs
+     * @return The aggregation
+     */
+    static Aggregation AggMin(boolean ignoreNaN, String... pairs) {
+        return of(AggSpec.min(ignoreNaN), pairs);
     }
 
     /**
@@ -490,6 +539,10 @@ public interface Aggregation {
      * and column name pairs. If the percentile equally divides the value space, the result will be the average of the
      * values immediately below and above if {@code average} is {@code true}.
      *
+     * <p>
+     * A single boolean argument is always {@code average}. To specify whether to ignore NaN values, use
+     * {@link #AggPct(double, boolean, boolean, String...)}.
+     *
      * @param percentile The {@link AggSpecPercentile#percentile() percentile} to use for all component aggregations
      * @param average Whether to average the lower and higher values for evenly divided result sets of numeric types;
      *        see {@link AggSpecPercentile#averageEvenlyDivided()}
@@ -498,6 +551,24 @@ public interface Aggregation {
      */
     static Aggregation AggPct(double percentile, boolean average, String... pairs) {
         return of(AggSpec.percentile(percentile, average), pairs);
+    }
+
+    /**
+     * Create a {@link io.deephaven.api.agg.spec.AggSpecPercentile percentile} aggregation for the supplied percentile
+     * and column name pairs. If the percentile equally divides the value space, the result will be the average of the
+     * values immediately below and above if {@code average} is {@code true}. If {@code ignoreNaN} is {@code true}, NaN
+     * values are treated like {@code null} values; if {@code false}, the result for a group that contains any NaN value
+     * is NaN.
+     *
+     * @param percentile The {@link AggSpecPercentile#percentile() percentile} to use for all component aggregations
+     * @param average Whether to average the lower and higher values for evenly divided result sets of numeric types;
+     *        see {@link AggSpecPercentile#averageEvenlyDivided()}
+     * @param ignoreNaN Whether to ignore NaN input values; see {@link AggSpecPercentile#ignoreNaN()}
+     * @param pairs The input/output column name pairs
+     * @return The aggregation
+     */
+    static Aggregation AggPct(double percentile, boolean average, boolean ignoreNaN, String... pairs) {
+        return of(AggSpec.percentile(percentile, average, ignoreNaN), pairs);
     }
 
     /**
@@ -520,6 +591,10 @@ public interface Aggregation {
      * name and percentile/output column name pairs. If the percentile equally divides the value space, the result will
      * be the average of the values immediately below and above if {@code average} is {@code true}.
      *
+     * <p>
+     * A single boolean argument is always {@code average}. To specify whether to ignore NaN values, use
+     * {@link #AggPct(String, boolean, boolean, PercentileOutput...)}.
+     *
      * @param inputColumn The input column name
      * @param average Whether to average the lower and higher values for evenly divided result sets of numeric types;
      *        see {@link AggSpecPercentile#averageEvenlyDivided()}
@@ -530,6 +605,28 @@ public interface Aggregation {
     static Aggregation AggPct(String inputColumn, boolean average, PercentileOutput... percentileOutputs) {
         final BiFunction<ColumnName, PercentileOutput, ColumnAggregation> aggFactory = (ic, po) -> ColumnAggregation
                 .of(AggSpec.percentile(po.percentile(), average), Pair.of(ic, po.output()));
+        return of(aggFactory, inputColumn, percentileOutputs);
+    }
+
+    /**
+     * Create a {@link io.deephaven.api.agg.spec.AggSpecPercentile percentile} aggregation for the supplied input column
+     * name and percentile/output column name pairs. If the percentile equally divides the value space, the result will
+     * be the average of the values immediately below and above if {@code average} is {@code true}. If {@code ignoreNaN}
+     * is {@code true}, NaN values are treated like {@code null} values; if {@code false}, the result for a group that
+     * contains any NaN value is NaN.
+     *
+     * @param inputColumn The input column name
+     * @param average Whether to average the lower and higher values for evenly divided result sets of numeric types;
+     *        see {@link AggSpecPercentile#averageEvenlyDivided()}
+     * @param ignoreNaN Whether to ignore NaN input values; see {@link AggSpecPercentile#ignoreNaN()}
+     * @param percentileOutputs The {@link PercentileOutput percentile/output column name pairs} for the component
+     *        aggregations; see {@link #PctOut(double, String)}.
+     * @return The aggregation
+     */
+    static Aggregation AggPct(String inputColumn, boolean average, boolean ignoreNaN,
+            PercentileOutput... percentileOutputs) {
+        final BiFunction<ColumnName, PercentileOutput, ColumnAggregation> aggFactory = (ic, po) -> ColumnAggregation
+                .of(AggSpec.percentile(po.percentile(), average, ignoreNaN), Pair.of(ic, po.output()));
         return of(aggFactory, inputColumn, percentileOutputs);
     }
 
