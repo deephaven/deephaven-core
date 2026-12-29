@@ -11,7 +11,12 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 
 /**
- * The methods and constructors a formula calls, each once, in the order the parser first binds them.
+ * The methods and constructors a formula uses, each once, in the order the formula names them. Besides the calls and
+ * constructors written in the formula, the methods include those the language calls on its behalf that can run user
+ * code: the dispatch of a call through a query-scope function ({@code PyCallableWrapper.call}, {@code Closure.call}), a
+ * Python attribute read's {@code getAttribute}, and the {@code get} that indexing anything but an array calls.
+ * {@link #hasImplicitCalls()} is set when a query-scope function is called without naming {@code call}. The functions
+ * of operators and casts, and argument conversions, are not listed.
  *
  * <p>
  * <b>Note: this class is not part of the public Deephaven API, and may change without notice.</b>
