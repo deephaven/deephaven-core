@@ -136,6 +136,10 @@
                 "path": "conceptual/dag.md"
               },
               {
+                "label": "Live data ingestion",
+                "path": "conceptual/live-data-ingestion.md"
+              },
+              {
                 "label": "Initialization and updates",
                 "path": "how-to-guides/initialization-and-updates.md"
               },
