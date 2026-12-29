@@ -2459,7 +2459,7 @@ class Table(_TableOperations["Table"]):
 
         Args:
             cols (str | Sequence[str] | None): The columns to read. If None, all columns are read.
-            chunk_size (int): The number of rows to read at a time. Default is 2048.
+            chunk_size (int): The number of rows to read at a time. Must be positive. Default is 2048.
 
         Returns:
             A generator that yields a dictionary of column names to numpy arrays.
@@ -2503,7 +2503,7 @@ class Table(_TableOperations["Table"]):
         Args:
             cols (str | Sequence[str] | None): The columns to read. If None, all columns are read.
             tuple_name (str): The name of the named tuple. Default is 'Deephaven'.
-            chunk_size (int): The number of rows to read at a time. Default is 2048.
+            chunk_size (int): The number of rows to read at a time. Must be positive. Default is 2048.
 
         Returns:
             A generator that yields a named tuple for each chunk of rows in the table.
@@ -3193,7 +3193,7 @@ class Table(_TableOperations["Table"]):
 
                 * name (str): The group name
                 * children (Sequence[str]): The column names in the group
-                * color (str | None): The hex color string or Deephaven color name
+                * color (str): The hex color string or Deephaven color name
             search_display_mode (SearchDisplayMode | None): set the search bar to explicitly be accessible or
             inaccessible,
                 or use the system default. :attr:`SearchDisplayMode.SHOW` lets users open the search bar regardless

@@ -27,10 +27,7 @@ The type name of the named tuple, which `type(chunk).__name__` returns. The defa
 </Param>
 <Param name="chunk_size" type="int" Optional>
 
-The number of rows to read at a time. The default is `2048`. Use a value greater than `0`:
-
-- A negative value raises a `ValueError` when iteration starts.
-- A value of `0` raises no error, but on a table with rows, the generator yields empty chunks without end.
+The number of rows to read at a time. The default is `2048`. A value of `0` or less raises a `ValueError` when iteration starts.
 
 </Param>
 </ParamTable>
@@ -102,7 +99,7 @@ When `cols` is given, `iter_chunk_tuple` checks only the columns it names.
 The generator raises a `ValueError` when iteration starts and:
 
 - `cols` names a column that is not in the table.
-- `chunk_size` is negative.
+- `chunk_size` is `0` or less.
 
 ## When to use
 
