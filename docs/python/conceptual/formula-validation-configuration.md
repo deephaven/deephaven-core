@@ -161,7 +161,7 @@ Formulas may call any method or constructor covered by an annotation that names 
 The built-in `dh-defaults.prop` file enables three annotation values:
 
 - `function_library` covers Deephaven's [built-in functions](../how-to-guides/built-in-functions.md).
-- `vector` covers most methods of Deephaven's [vector types](../how-to-guides/work-with-arrays.md), such as `get`, `subVector`, and `copyToArray`, but not `toArray`. `base` covers the size methods they share.
+- `vector` covers most methods of Deephaven's [vector types](../how-to-guides/work-with-arrays.md), such as [`get`](/core/javadoc/io/deephaven/vector/ObjectVector.html#get(long)), [`subVector`](/core/javadoc/io/deephaven/vector/Vector.html#subVector(long,long)), and [`copyToArray`](/core/javadoc/io/deephaven/vector/Vector.html#copyToArray()). It does not cover calling [`toArray`](/core/javadoc/io/deephaven/vector/Vector.html#toArray()) on a vector column. `base` covers the size methods they share.
 
 The default property is:
 
@@ -310,7 +310,7 @@ squares = source.update(["Y = com.example.formulas.MathUtils.square(X)"])
 env = source.update(["Home = java.lang.System.getenv(`HOME`)"])
 ```
 
-When a formula calls a method that isn't permitted, the server returns an error of the form `Details Logged w/ID '<id>'` and records the reason in its log under that ID. The Python client raises a `DHError` such as `failed to finish UpdateOp operation`. The ID is in the gRPC error that caused it, earlier in the same traceback. For the rejected formula above, the server log gives this reason:
+When a formula calls a method that isn't permitted, the server returns an error of the form `Details Logged w/ID '<id>'` and records the reason in its log under that ID. The Python client raises a [`DHError`](/core/client-api/python/code/pydeephaven.dherror.html#pydeephaven.dherror.DHError) such as `failed to finish UpdateOp operation`. The ID is in the gRPC error that caused it, earlier in the same traceback. For the rejected formula above, the server log gives this reason:
 
 ```text
 User expressions are not permitted to use static method getenv(java.lang.String) on class java.lang.System
