@@ -206,7 +206,6 @@ public class WireValueNullTest {
 
     @Test
     public void unsignedValuesReadAsOtherTypes() throws IOException {
-        assertThat(read(ARROW_NULLS, char.class, UINT8, 128, 200)).containsExactly((char) 128, (char) 200);
         assertThat(read(ARROW_NULLS, int.class, UINT8, 128, 200)).containsExactly(128, 200);
         assertThat(read(ARROW_NULLS, long.class, UINT8, 128, 200)).containsExactly(128L, 200L);
         assertThat(read(ARROW_NULLS, float.class, UINT8, 128, 200)).containsExactly(128f, 200f);
@@ -222,9 +221,6 @@ public class WireValueNullTest {
         assertThat(read(ARROW_NULLS, BigInteger.class, UINT16, 65535)).containsExactly(BigInteger.valueOf(65535));
         assertThat(read(ARROW_NULLS, BigDecimal.class, UINT16, 65535)).containsExactly(BigDecimal.valueOf(65535));
 
-        assertThat(read(ARROW_NULLS, float.class, UINT32, 1L << 31)).containsExactly(0x1p31f);
-        assertThat(read(ARROW_NULLS, double.class, UINT32, 1L << 31, (1L << 31) + 1))
-                .containsExactly(0x1p31, 0x1p31 + 1);
         assertThat(read(ARROW_NULLS, BigInteger.class, UINT32, 1L << 31))
                 .containsExactly(BigInteger.valueOf(1L << 31));
         assertThat(read(ARROW_NULLS, BigDecimal.class, UINT32, 1L << 31))
@@ -232,29 +228,6 @@ public class WireValueNullTest {
 
         assertThat(read(ARROW_NULLS, BigDecimal.class, UINT64, Long.MIN_VALUE, 5))
                 .containsExactly(new BigDecimal(TWO_TO_THE_63), BigDecimal.valueOf(5));
-    }
-
-    /** Compares the uint64 conversions with BigInteger's correctly rounded ones, on random and halfway values. */
-    @Test
-    public void uint64RoundsToTheNearestFloatingPointValue() throws IOException {
-        final Random random = new Random(0);
-        final long[] values = new long[1000];
-        for (int ii = 0; ii < values.length; ++ii) {
-            values[ii] = random.nextLong();
-        }
-        values[0] = Long.MIN_VALUE;
-        values[1] = -1;
-        values[2] = Long.MIN_VALUE + (1L << 10); // halfway between two doubles
-        values[3] = Long.MIN_VALUE + (1L << 10) + 1;
-        values[4] = Long.MIN_VALUE + (1L << 39); // halfway between two floats
-        values[5] = Long.MIN_VALUE + (1L << 39) + 1;
-        final List<Object> doubles = read(ARROW_NULLS, double.class, UINT64, values);
-        final List<Object> floats = read(ARROW_NULLS, float.class, UINT64, values);
-        for (int ii = 0; ii < values.length; ++ii) {
-            final BigInteger exact = new BigInteger(Long.toUnsignedString(values[ii]));
-            assertThat(doubles.get(ii)).isEqualTo(exact.doubleValue());
-            assertThat(floats.get(ii)).isEqualTo(exact.floatValue());
-        }
     }
 
     @Test

@@ -1522,22 +1522,6 @@ public class DefaultChunkWriterFactory implements ChunkWriter.Factory {
         }
     }
 
-    /**
-     * Returns the bits of {@code value} as an unsigned 32-bit integer. A plain cast to {@code int} would turn every
-     * value from 2^31 up into {@link Integer#MAX_VALUE}.
-     */
-    private static int toUnsignedInt(final double value) {
-        return (int) Math.min((long) value, 0xFFFFFFFFL);
-    }
-
-    /**
-     * Returns the bits of {@code value} as an unsigned 64-bit integer. A plain cast to {@code long} would turn every
-     * value from 2^63 up into {@link Long#MAX_VALUE}.
-     */
-    private static long toUnsignedLong(final double value) {
-        return value >= 0x1p63 ? (long) (value - 0x1p63) ^ Long.MIN_VALUE : (long) value;
-    }
-
     private static ChunkWriter<FloatChunk<Values>> intFromFloat(
             final BarrageTypeInfo<Field> typeInfo) {
         final ArrowType.Int intType = (ArrowType.Int) typeInfo.arrowField().getType();
@@ -1574,10 +1558,7 @@ public class DefaultChunkWriterFactory implements ChunkWriter.Factory {
                 return new IntChunkWriter<>((FloatChunk<Values> source) -> {
                     final WritableIntChunk<Values> chunk = WritableIntChunk.makeWritableChunk(source.size());
                     for (int ii = 0; ii < source.size(); ++ii) {
-                        final float value = source.get(ii);
-                        chunk.set(ii, unsigned && value != QueryConstants.NULL_FLOAT
-                                ? toUnsignedInt(value)
-                                : QueryLanguageFunctionUtils.intCast(value));
+                        chunk.set(ii, QueryLanguageFunctionUtils.intCast(source.get(ii)));
                     }
                     return chunk;
                 }, FloatChunk::getEmptyChunk, typeInfo.arrowField().isNullable());
@@ -1585,10 +1566,7 @@ public class DefaultChunkWriterFactory implements ChunkWriter.Factory {
                 return new LongChunkWriter<>((FloatChunk<Values> source) -> {
                     final WritableLongChunk<Values> chunk = WritableLongChunk.makeWritableChunk(source.size());
                     for (int ii = 0; ii < source.size(); ++ii) {
-                        final float value = source.get(ii);
-                        chunk.set(ii, unsigned && value != QueryConstants.NULL_FLOAT
-                                ? toUnsignedLong(value)
-                                : QueryLanguageFunctionUtils.longCast(value));
+                        chunk.set(ii, QueryLanguageFunctionUtils.longCast(source.get(ii)));
                     }
                     return chunk;
                 }, FloatChunk::getEmptyChunk, typeInfo.arrowField().isNullable());
@@ -1633,10 +1611,7 @@ public class DefaultChunkWriterFactory implements ChunkWriter.Factory {
                 return new IntChunkWriter<>((DoubleChunk<Values> source) -> {
                     final WritableIntChunk<Values> chunk = WritableIntChunk.makeWritableChunk(source.size());
                     for (int ii = 0; ii < source.size(); ++ii) {
-                        final double value = source.get(ii);
-                        chunk.set(ii, unsigned && value != QueryConstants.NULL_DOUBLE
-                                ? toUnsignedInt(value)
-                                : QueryLanguageFunctionUtils.intCast(value));
+                        chunk.set(ii, QueryLanguageFunctionUtils.intCast(source.get(ii)));
                     }
                     return chunk;
                 }, DoubleChunk::getEmptyChunk, typeInfo.arrowField().isNullable());
@@ -1644,10 +1619,7 @@ public class DefaultChunkWriterFactory implements ChunkWriter.Factory {
                 return new LongChunkWriter<>((DoubleChunk<Values> source) -> {
                     final WritableLongChunk<Values> chunk = WritableLongChunk.makeWritableChunk(source.size());
                     for (int ii = 0; ii < source.size(); ++ii) {
-                        final double value = source.get(ii);
-                        chunk.set(ii, unsigned && value != QueryConstants.NULL_DOUBLE
-                                ? toUnsignedLong(value)
-                                : QueryLanguageFunctionUtils.longCast(value));
+                        chunk.set(ii, QueryLanguageFunctionUtils.longCast(source.get(ii)));
                     }
                     return chunk;
                 }, DoubleChunk::getEmptyChunk, typeInfo.arrowField().isNullable());

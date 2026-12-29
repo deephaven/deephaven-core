@@ -1629,19 +1629,26 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
                     }
                 });
             case 32:
-                final long intMask = unsigned ? 0xFFFFFFFFL : -1L;
+                if (unsigned) {
+                    // the bits are read as a signed value, so an upper-half value is negative, and 2^31 is null
+                    return FloatChunkReader.transformFrom(new IntChunkReader(options), (src, dst, dstOffset) -> {
+                        for (int ii = 0; ii < src.size(); ++ii) {
+                            dst.set(dstOffset + ii, QueryLanguageFunctionUtils.floatCast(src.get(ii)));
+                        }
+                    });
+                }
                 return toFloatChunk(new IntChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
                     for (int ii = 0; ii < length; ++ii) {
                         final int value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, value & intMask);
+                        dst.set(dstOffset + ii, value);
                     }
                 });
             case 64:
                 if (unsigned) {
-                    return toFloatChunk(new LongChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                        for (int ii = 0; ii < length; ++ii) {
-                            final long value = src.get(srcOffset + ii);
-                            dst.set(dstOffset + ii, unsignedToFloat(value));
+                    // the bits are read as a signed value, so an upper-half value is negative, and 2^63 is null
+                    return FloatChunkReader.transformFrom(new LongChunkReader(options), (src, dst, dstOffset) -> {
+                        for (int ii = 0; ii < src.size(); ++ii) {
+                            dst.set(dstOffset + ii, QueryLanguageFunctionUtils.floatCast(src.get(ii)));
                         }
                     });
                 }
@@ -1689,19 +1696,26 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
                     }
                 });
             case 32:
-                final long intMask = unsigned ? 0xFFFFFFFFL : -1L;
+                if (unsigned) {
+                    // the bits are read as a signed value, so an upper-half value is negative, and 2^31 is null
+                    return DoubleChunkReader.transformFrom(new IntChunkReader(options), (src, dst, dstOffset) -> {
+                        for (int ii = 0; ii < src.size(); ++ii) {
+                            dst.set(dstOffset + ii, QueryLanguageFunctionUtils.doubleCast(src.get(ii)));
+                        }
+                    });
+                }
                 return toDoubleChunk(new IntChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
                     for (int ii = 0; ii < length; ++ii) {
                         final int value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, value & intMask);
+                        dst.set(dstOffset + ii, value);
                     }
                 });
             case 64:
                 if (unsigned) {
-                    return toDoubleChunk(new LongChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                        for (int ii = 0; ii < length; ++ii) {
-                            final long value = src.get(srcOffset + ii);
-                            dst.set(dstOffset + ii, unsignedToDouble(value));
+                    // the bits are read as a signed value, so an upper-half value is negative, and 2^63 is null
+                    return DoubleChunkReader.transformFrom(new LongChunkReader(options), (src, dst, dstOffset) -> {
+                        for (int ii = 0; ii < src.size(); ++ii) {
+                            dst.set(dstOffset + ii, QueryLanguageFunctionUtils.doubleCast(src.get(ii)));
                         }
                     });
                 }
@@ -1786,11 +1800,18 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
 
         switch (bitWidth) {
             case 8:
-                final int byteMask = unsigned ? 0xFF : -1;
+                if (unsigned) {
+                    // the bits are read as a signed value, so 128 is null and 255 becomes 65535, the null char
+                    return CharChunkReader.transformFrom(new ByteChunkReader(options), (src, dst, dstOffset) -> {
+                        for (int ii = 0; ii < src.size(); ++ii) {
+                            dst.set(dstOffset + ii, QueryLanguageFunctionUtils.charCast(src.get(ii)));
+                        }
+                    });
+                }
                 return toCharChunk(new ByteChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
                     for (int ii = 0; ii < length; ++ii) {
                         final byte value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, (char) (value & byteMask));
+                        dst.set(dstOffset + ii, (char) value);
                     }
                 });
             case 16:
@@ -2037,16 +2058,6 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
     private static BigInteger unsignedToBigInteger(final long value) {
         final BigInteger signed = BigInteger.valueOf(value);
         return value < 0 ? signed.add(TWO_TO_THE_64) : signed;
-    }
-
-    private static float unsignedToFloat(final long value) {
-        // halve a value that has the top bit set, keeping the lost low bit so that the result rounds correctly
-        return value >= 0 ? value : ((value >>> 1) | (value & 1)) * 2.0f;
-    }
-
-    private static double unsignedToDouble(final long value) {
-        // see unsignedToFloat
-        return value >= 0 ? value : ((value >>> 1) | (value & 1)) * 2.0;
     }
 
     // The helpers below convert the wire values before the null rows are set, so a value that has the bits of the wire
