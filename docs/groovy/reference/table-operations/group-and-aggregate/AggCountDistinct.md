@@ -86,7 +86,7 @@ In this example, `AggCountDistinct` returns the number of distinct values of `Nu
 result = source.aggBy([AggCountDistinct("DistinctNumbers = Number"), AggLast("LastNumber = Number")], "X")
 ```
 
-This example demonstrates the effect of the `countNulls` parameter. It uses a new `source` table that is the same as the one above, except that it has three [null values](../../query-language/types/nulls.md) in the `Number` column, one in group `A` and two in group `B`, and a fourth group, `D`, whose `Number` values are all null.
+This example demonstrates the effect of the `countNulls` parameter. It uses a new `source` table that is the same as the one above, with two differences. Three of the `Number` values are [null](../../query-language/types/nulls.md): one in group `A` and two in group `B`. There is also a fourth group, `D`, whose `Number` values are all null.
 
 ```groovy order=source,resultWithNulls,resultWithoutNulls
 import static io.deephaven.api.agg.Aggregation.AggCountDistinct

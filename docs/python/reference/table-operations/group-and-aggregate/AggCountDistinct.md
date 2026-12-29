@@ -169,7 +169,7 @@ result = source.agg_by(
 )
 ```
 
-This example demonstrates the effect of the `count_nulls` parameter. It uses a new `source` table that is the same as the one above, except that it has three [null values](../../query-language/types/nulls.md) in the `Number` column, one in group `A` and two in group `B`, and a fourth group, `D`, whose `Number` values are all null.
+This example demonstrates the effect of the `count_nulls` parameter. It uses a new `source` table that is the same as the one above, with two differences. Three of the `Number` values are [null](../../query-language/types/nulls.md): one in group `A` and two in group `B`. There is also a fourth group, `D`, whose `Number` values are all null.
 
 ```python order=source,result_with_nulls,result_without_nulls
 from deephaven import new_table

@@ -38,7 +38,11 @@ The key column name or names. Set to `None` by default, which aggregates all row
 
 A new table with one row per group. It holds the key columns and one column for each other source column. Each of those columns keeps its source name and holds that column's aggregated value. With [`agg.weighted_avg`](./AggWAvg.md) or [`agg.weighted_sum`](./AggWSum.md), the result leaves out the weight column.
 
-`agg_all_by` raises an error if no columns remain to aggregate, or if the aggregation names a column, such as a weight or sort column, that the table doesn't have.
+`agg_all_by` raises an error if:
+
+- No columns remain to aggregate.
+- The aggregation does not support a column's type, such as [`agg.avg`](./AggAvg.md) on a string column.
+- The aggregation names a column that the table does not have, such as a weight or sort column.
 
 ## Accepted aggregations
 

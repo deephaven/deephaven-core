@@ -31,6 +31,8 @@ In the `AggFormula(formula)` form, the formula must name its output column in th
 - A key column, one of the columns that [`aggBy`](./aggBy.md) or [`rollup`](../create/rollup.md) groups by, holds the group's single key value.
 - Every other input column holds the group's values as a [vector](../../../conceptual/arrays-vs-vectors.md).
 
+In a [`rollup`](../create/rollup.md), a formula can read a key column only when it is [reaggregating](../create/rollup.md#formula-reaggregation). At the levels that do not group by that column, the key column holds a [vector](../../../conceptual/arrays-vs-vectors.md) instead of a single value. As a result, `X = KeyColumn * max(X)` throws an error, but `X = max(KeyColumn) * max(X)` does not.
+
 In the deprecated `AggFormula(formula, paramToken, columnNames...)` form, the formula uses `paramToken` in place of a column name and does not name an output column. Instead, `columnNames` supplies the input and output columns. Each evaluation of the formula can read only the one input column that `paramToken` stands for.
 
 </Param>
@@ -66,7 +68,7 @@ Two aggregations that both list `"X"` without a rename produce two output column
 
 An aggregation that evaluates the formula for each group. When the source table ticks, the formula is evaluated again for each group that changes. The `AggFormula(formula)` and `AggFormula(columnName, expression)` forms return a [`Formula`](/core/javadoc/io/deephaven/api/agg/Formula.html) that produces the single output column it names. The deprecated `paramToken` form produces one output column per input column.
 
-In a [rollup](../create/rollup.md), calling [`asReaggregating`](/core/javadoc/io/deephaven/api/agg/Formula.html#asReaggregating()) on the returned [`Formula`](/core/javadoc/io/deephaven/api/agg/Formula.html) applies the formula to the prior level of the rollup instead of to the source table's values. See [Formula reaggregation](../create/rollup.md#formula-reaggregation). Using a reaggregating formula outside a [rollup](../create/rollup.md) throws an error.
+In a [rollup](../create/rollup.md), calling [`asReaggregating`](/core/javadoc/io/deephaven/api/agg/Formula.html#asReaggregating()) on the returned [`Formula`](/core/javadoc/io/deephaven/api/agg/Formula.html) makes every level except the lowest apply the formula to the results of the level below it instead of to the source table's values. See [Formula reaggregation](../create/rollup.md#formula-reaggregation). Using a reaggregating formula outside a [rollup](../create/rollup.md) throws an error.
 
 ## When to use `AggFormula`
 

@@ -29,6 +29,8 @@ If `formula_param` is `None`, the formula names its output column in the form `O
 - A key column, which is a column passed to the `by` argument of [`agg_by`](./aggBy.md) or [`rollup`](../create/rollup.md), holds the group's single key value.
 - Every other input column holds the group's values as a [vector](../../../conceptual/arrays-vs-vectors.md).
 
+In a [`rollup`](../create/rollup.md), a formula can read a key column only when `reaggregating` is `True`. At the levels that do not group by that column, the key column holds a [vector](../../../conceptual/arrays-vs-vectors.md) instead of a single value. As a result, `X = Key * max(X)` raises an error, but `X = max(Key) * max(X)` does not.
+
 In the deprecated form, where `formula_param` is not `None`, the formula uses `formula_param` in place of a column name and does not name an output column. Instead, `cols` supplies the input and output columns. Each evaluation of the formula can read only the one input column that `formula_param` stands for.
 
 </Param>
@@ -50,7 +52,7 @@ Two aggregations that both list `X` without a rename produce two output columns 
 </Param>
 <Param name="reaggregating" type="bool" optional>
 
-Applies only in [rollups](../create/rollup.md). When `True`, the rollup applies the formula to its prior level instead of to the source table's values. See [Formula reaggregation](../create/rollup.md#formula-reaggregation). The default is `False`.
+Applies only in [rollups](../create/rollup.md). When `True`, every level except the lowest applies the formula to the results of the level below it instead of to the source table's values. See [Formula reaggregation](../create/rollup.md#formula-reaggregation). The default is `False`.
 
 - Outside a [rollup](../create/rollup.md), `True` raises an error.
 - When `formula_param` is provided, `reaggregating` is ignored.

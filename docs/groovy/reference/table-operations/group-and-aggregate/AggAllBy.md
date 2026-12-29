@@ -41,7 +41,12 @@ The key column names. An empty collection aggregates all rows into a single grou
 
 A new table with one row per group. It holds the key columns and one column for each other source column. Each of those columns keeps its source name and holds that column's aggregated value. For [`AggSpec.wavg`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#wavg(java.lang.String)) or [`AggSpec.wsum`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#wsum(java.lang.String)), the result leaves out the weight column.
 
-`aggAllBy` throws an `IllegalArgumentException` if no columns remain to aggregate, or if the spec names a column, such as a weight or sort column, that the table doesn't have.
+`aggAllBy` throws an `IllegalArgumentException` if:
+
+- No columns remain to aggregate.
+- The spec names a column that the table does not have, such as a weight or sort column.
+
+`aggAllBy` throws an `UnsupportedOperationException` if the spec does not support a column's type, such as [`AggSpec.avg`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#avg()) on a string column.
 
 ## `AggSpec` options
 
@@ -57,7 +62,7 @@ The following [`AggSpec`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html) 
 - [`AggSpec.distinct(includeNulls)`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#distinct(boolean))
 - [`AggSpec.first()`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#first())
 - [`AggSpec.formula(formula, paramToken)`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#formula(java.lang.String,java.lang.String)) (deprecated)
-- [`AggSpec.freeze()`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#freeze())
+- [`AggSpec.freeze()`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#freeze()) (each group can have only one row)
 - [`AggSpec.group()`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#group())
 - [`AggSpec.last()`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#last())
 - [`AggSpec.max()`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#max())

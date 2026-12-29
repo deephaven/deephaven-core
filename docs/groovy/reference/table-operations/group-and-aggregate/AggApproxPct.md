@@ -76,7 +76,7 @@ Use `AggApproxPct` instead of [`AggPct`](./AggPct.md) when an estimate is accept
 
 ## Examples
 
-In this example, `AggApproxPct` returns the approximate 50th percentile of `Number` for each group in `X`, in the `ApproxMedian` column. The `ExactMedian` column holds the exact [median](./AggMed.md) of the same values, for comparison. Each group has 30 values. The two columns differ because `AggApproxPct` estimates the percentile from each group's T-Digest instead of sorting every value.
+In this example, `AggApproxPct` returns the approximate 50th percentile of `Number` for each group in `X`, in the `ApproxMedian` column. The `ExactMedian` column holds the exact [median](./AggMed.md) of the same values, for comparison. Each group has 30 values, so there are two middle values. [`AggMed`](./AggMed.md) averages them, while `AggApproxPct` returns the higher one. In larger groups, the two columns can also differ because `AggApproxPct` estimates the percentile from each group's T-Digest instead of sorting every value.
 
 ```groovy order=source,result
 import static io.deephaven.api.agg.Aggregation.AggApproxPct
@@ -109,8 +109,5 @@ result = source.aggBy([AggApproxPct("Number", 200.0, PctOut(0.25, "P25"), PctOut
 - [`AggPct`](./AggPct.md)
 - [`AggMed`](./AggMed.md)
 - [`emptyTable`](../create/emptyTable.md)
-- [`intCol`](../create/intCol.md)
-- [`newTable`](../create/newTable.md)
-- [`stringCol`](../create/stringCol.md)
 - [`update`](../select/update.md)
 - [Javadoc](/core/javadoc/io/deephaven/api/agg/Aggregation.html#AggApproxPct(double,java.lang.String...))
