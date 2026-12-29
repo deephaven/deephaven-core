@@ -13,6 +13,7 @@ import io.deephaven.web.shared.data.Range;
 import io.deephaven.web.shared.data.RangeSet;
 import io.deephaven.web.shared.data.ShiftedRange;
 import jsinterop.base.Any;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Arrays;
 import java.util.BitSet;
@@ -100,6 +101,29 @@ public abstract class WebBarrageSubscription {
         serverReverseViewport = reverseViewport;
     }
 
+    /**
+     * The table positions a viewport covers in a table of the given size, in ascending order. The server sends a
+     * viewport's rows in this order, reversed or not.
+     *
+     * @param viewport the viewport's positions, counted from the end of the table when reversed; null for none
+     * @param reversed whether the viewport is reversed
+     * @param tableSize the size of the table
+     * @return the table positions within the viewport
+     */
+    protected static RangeSet viewportPositions(@Nullable RangeSet viewport, boolean reversed, long tableSize) {
+        if (viewport == null || tableSize <= 0) {
+            return RangeSet.empty();
+        }
+        if (reversed) {
+            return RangeSet.ofRange(0, tableSize - 1).subsetForPositions(viewport, true);
+        }
+        final RangeSet positions = viewport.copy();
+        if (!positions.isEmpty() && positions.getLastRow() >= tableSize) {
+            positions.removeRange(new Range(tableSize, positions.getLastRow()));
+        }
+        return positions;
+    }
+
     protected int numColumns() {
         return getDefinition().getColumns().length;
     }
@@ -140,6 +164,12 @@ public abstract class WebBarrageSubscription {
 
         private final Mode mode;
 
+        /**
+         * With a server viewport, the table positions of the rows held, which the server sends as offsets within the
+         * viewport; empty for a full subscription.
+         */
+        private RangeSet viewportPositions = RangeSet.empty();
+
         public BlinkImpl(ClientTableState state, ViewportChangedHandler viewportChangedHandler,
                 DataChangedHandler dataChangedHandler, WebColumnData[] dataSinks) {
             super(state, viewportChangedHandler, dataChangedHandler, dataSinks);
@@ -158,13 +188,19 @@ public abstract class WebBarrageSubscription {
                 assert message.modColumnData[i].rowsModified.isEmpty();
             }
 
-            if (message.rowsIncluded.isEmpty()) {
+            // The last rows received stay until more arrive, except that a new viewport drops rows held for the old one
+            if (message.rowsIncluded.isEmpty() && !(message.isSnapshot && serverViewport != null)) {
                 return;
             }
 
             long addedRows = message.rowsIncluded.size();
             RangeSet destinationRowSet;
-            if (mode == Mode.APPEND) {
+            if (addedRows == 0) {
+                destinationRowSet = RangeSet.empty();
+                if (mode == Mode.BLINK) {
+                    capacity = 0;
+                }
+            } else if (mode == Mode.APPEND) {
                 destinationRowSet = RangeSet.ofRange(capacity, capacity + addedRows - 1);
                 capacity += addedRows;
             } else {
@@ -186,10 +222,23 @@ public abstract class WebBarrageSubscription {
 
             currentRowSet.clear();
 
-            currentRowSet.addRangeSet(message.rowsAdded);
-            state.setSize(message.rowsAdded.size());
-            dataChangedHandler.onDataChanged(message.rowsAdded, message.rowsRemoved, RangeSet.empty(), message.shifted,
-                    new BitSet(0));
+            if (serverViewport == null) {
+                currentRowSet.addRangeSet(message.rowsAdded);
+                state.setSize(message.rowsAdded.size());
+                dataChangedHandler.onDataChanged(message.rowsAdded, message.rowsRemoved, RangeSet.empty(),
+                        message.shifted, new BitSet(0));
+                return;
+            }
+
+            // A viewport's rows are read by table position, like a non-blink viewport's
+            final RangeSet prevViewportPositions = viewportPositions;
+            viewportPositions = viewportPositions(serverViewport, serverReverseViewport, message.tableSize);
+            if (message.tableSize > 0) {
+                currentRowSet.addRange(new Range(0, message.tableSize - 1));
+            }
+            state.setSize(message.tableSize);
+            dataChangedHandler.onDataChanged(viewportPositions.copy(), prevViewportPositions, RangeSet.empty(),
+                    message.shifted, new BitSet(0));
         }
 
         @Override
@@ -197,7 +246,14 @@ public abstract class WebBarrageSubscription {
             if (!isSubscribedColumn(col)) {
                 throw new NoSuchElementException("No column at index " + col);
             }
-            return destSources[col].get(key);
+            if (serverViewport == null) {
+                return destSources[col].get(key);
+            }
+            long pos = viewportPositions.find(key);
+            if (pos < 0) {
+                return null;
+            }
+            return destSources[col].get(pos);
         }
     }
 
@@ -434,6 +490,8 @@ public abstract class WebBarrageSubscription {
 
     public static class ViewportImpl extends WebBarrageSubscription {
         private long tableSize = 0;
+        /** The table positions of the rows held, which the server sends as offsets within the viewport. */
+        private RangeSet viewportPositions = RangeSet.empty();
 
         public ViewportImpl(ClientTableState state, ViewportChangedHandler viewportChangedHandler,
                 DataChangedHandler dataChangedHandler, WebColumnData[] dataSinks) {
@@ -458,14 +516,14 @@ public abstract class WebBarrageSubscription {
         public void applyUpdates(WebBarrageMessage message) {
             final BitSet prevServerColumns = serverColumns == null ? null : (BitSet) serverColumns.clone();
             assert message.tableSize >= 0;
-            final long prevTableSize = tableSize;
             tableSize = message.tableSize;
 
-            final RangeSet prevServerViewport = serverViewport.copy();
             if (message.isSnapshot) {
                 updateServerViewport(message.snapshotRowSet, message.snapshotColumns, message.snapshotRowSetIsReversed);
                 viewportChangedHandler.onServerViewportChanged(serverViewport, serverColumns, serverReverseViewport);
             }
+            final RangeSet prevViewportPositions = viewportPositions;
+            viewportPositions = viewportPositions(serverViewport, serverReverseViewport, tableSize);
 
             // Update the currentRowSet; we're guaranteed to be flat
             assert currentRowSet.isFlat();
@@ -514,16 +572,8 @@ public abstract class WebBarrageSubscription {
             }
 
             state.setSize(message.tableSize);
-            final RangeSet rowsAdded = serverViewport == null ? RangeSet.empty() : serverViewport.copy();
-            if (!rowsAdded.isEmpty() && rowsAdded.getLastRow() >= tableSize) {
-                rowsAdded.removeRange(new Range(tableSize, rowsAdded.getLastRow()));
-            }
-            final RangeSet rowsRemoved = prevServerViewport == null ? RangeSet.empty() : prevServerViewport.copy();
-            if (!rowsRemoved.isEmpty() && rowsRemoved.getLastRow() >= prevTableSize) {
-                rowsRemoved.removeRange(new Range(prevTableSize, rowsRemoved.getLastRow()));
-            }
             dataChangedHandler.onDataChanged(
-                    rowsAdded, rowsRemoved, RangeSet.empty(), new ShiftedRange[0],
+                    viewportPositions.copy(), prevViewportPositions, RangeSet.empty(), new ShiftedRange[0],
                     serverColumns == null ? null : (BitSet) serverColumns.clone());
         }
 
@@ -532,7 +582,7 @@ public abstract class WebBarrageSubscription {
             if (!isSubscribedColumn(col)) {
                 throw new NoSuchElementException("No column at index " + col);
             }
-            long pos = serverViewport.find(key);
+            long pos = viewportPositions.find(key);
             if (pos < 0) {
                 return null;
             }

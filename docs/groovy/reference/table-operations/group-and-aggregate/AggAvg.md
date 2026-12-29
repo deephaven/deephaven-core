@@ -17,15 +17,15 @@ AggAvg(pairs...)
 
 The source column(s) for the calculations.
 
-- `"X"` will output the average of values in the `X` column for each group.
-- `"Y = X"` will output the average of values in the `X` column for each group and rename it to `Y`.
-- `"X, A = B"` will output the average of values in the `X` column for each group and the average of values in the `B` value column renaming it to `A`.
+- `"X"` outputs the average of values in the `X` column for each group.
+- `"Y = X"` outputs the average of values in the `X` column for each group and renames it to `Y`.
+- `"X", "A = B"` outputs the average of values in the `X` column for each group and the average of values in the `B` column, renamed to `A`.
 
 </Param>
 </ParamTable>
 
 > [!CAUTION]
-> If an aggregation does not rename the resulting column, the aggregation column will appear in the output table, not the input column. If multiple aggregations on the same column do not rename the resulting columns, an error will result, because the aggregations are trying to create multiple columns with the same name. For example, in `table.aggBy([agg.AggSum(“X”), agg.AggAvg(“X”)])`, both the sum and the average aggregators produce column `X`, which results in an error.
+> If an aggregation does not rename the resulting column, the aggregation column will appear in the output table, not the input column. If multiple aggregations on the same column do not rename the resulting columns, an error will result, because the aggregations are trying to create multiple columns with the same name. For example, in `table.aggBy([AggSum("X"), AggAvg("X")])`, both the sum and the average aggregators produce column `X`, which results in an error.
 
 ## Returns
 

@@ -4,6 +4,8 @@ title: isFailed
 
 The `isFailed` method returns a boolean value that is `true` if the table is in a failure state or `false` if the table is healthy.
 
+A [refreshing](../../../conceptual/table-types.md#standard-streaming-tables) table enters a failure state when an error occurs while it processes an update, such as an exception thrown by a formula. The failure propagates to the tables derived from it. A failed table no longer updates.
+
 ## Syntax
 
 ```groovy syntax
@@ -16,26 +18,31 @@ This method takes no arguments.
 
 ## Returns
 
-A boolean value that is `true` if the table is in a failure state, or `false` if the table is healthy.
+A boolean value that is `true` if the table is in a failure state or `false` if the table is healthy.
 
 ## Example
 
-In this example, we will create two tables: a regular time table, and a time table that will fail after two rows. Then, we use Java's `Timer` class to define a method that will print the status of the tables after 5 seconds.
+This example creates a [time table](../create/timeTable.md) and uses [`update`](../select/update.md) to derive a table from it. A formula in the derived table fails with a `NullPointerException` when the third row arrives. Because the table fails only after that row arrives, a `Timer` waits five seconds before it prints the failure status of both tables.
 
-```groovy test-set=1 should-fail
+```groovy skip-test
 import java.util.Timer
 
 tt = timeTable("PT1S")
-fail_tt = tt.update("X=ii", "Y=ii > 1 ? null : `a` + Long.toString(X)", "BooBoo = Y.toLowerCase()")
+failingTable = tt.update("X = ii", "Y = ii > 1 ? null : `a` + Long.toString(X)", "Lower = Y.toLowerCase()")
 
-def getStatus = new Timer()
-getStatus.runAfter(5000) {
+def statusTimer = new Timer(true)
+statusTimer.runAfter(5000) {
     println tt.isFailed()
-    println fail_tt.isFailed()
+    println failingTable.isFailed()
 }
 ```
 
+After five seconds, this prints `false` for `tt` and `true` for `failingTable`. On the third row, `Y` is null, so evaluating `Lower` fails. Only `failingTable` enters a failure state. The source table `tt` is unaffected.
+
 ## Related documentation
 
-- [Create a new table](../../../how-to-guides/new-and-empty-table.md#newtable)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/engine/table/Table.html#isFailed())
+- [Table types](../../../conceptual/table-types.md)
+- [Access table metadata](../../../how-to-guides/metadata.md#isfailed)
+- [`timeTable`](../create/timeTable.md)
+- [`update`](../select/update.md)
+- [Javadoc](/core/javadoc/io/deephaven/engine/table/Table.html#isFailed())

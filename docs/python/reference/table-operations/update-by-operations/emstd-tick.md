@@ -78,7 +78,7 @@ An [`UpdateByOperation`](./updateBy.md#parameters) to be used in an [`update_by`
 
 By default, a row that is not usable is skipped and does not count as a tick. A skipped row repeats the previous EMSTD value. When no usable row precedes it, the result is `NaN`, or null when the output column is `BigDecimal`.
 
-To change how [null](../../query-language/types/nulls.md) and [NaN](../../query-language/types/NaNs.md) values are handled, pass an [`OperationControl`](./OperationControl.md). Its [parameters](./OperationControl.md#parameters) list the available settings, and its [examples](./OperationControl.md#examples) show them with [`ema_tick`](./ema-tick.md). With `RESET`, the result is `NaN` for the [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md) row and for the next usable row, which starts a new EMSTD. Both results are null when the output column is `BigDecimal`.
+To change how [null](../../query-language/types/nulls.md) and [NaN](../../query-language/types/NaNs.md) values are handled, pass an [`OperationControl`](./OperationControl.md). [Bad data behaviors](./OperationControl.md#bad-data-behaviors) describes the available settings, and the [`OperationControl` examples](./OperationControl.md#examples) show them with [`ema_tick`](./ema-tick.md). With `RESET`, the result is `NaN` for the [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md) row and for the next usable row, which starts a new EMSTD. Both results are null when the output column is `BigDecimal`.
 
 ## Examples
 

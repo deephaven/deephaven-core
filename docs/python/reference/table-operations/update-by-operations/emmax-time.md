@@ -79,7 +79,7 @@ An [`UpdateByOperation`](./updateBy.md#parameters) to be used in an [`update_by`
 
 By default, a row that is not usable is skipped. A skipped row repeats the previous EM Max value. When no usable row precedes it, the result is null.
 
-To change how [null](../../query-language/types/nulls.md) and [NaN](../../query-language/types/NaNs.md) values are handled, pass an [`OperationControl`](./OperationControl.md). Its [parameters](./OperationControl.md#parameters) list the available settings, and its [examples](./OperationControl.md#examples) show them with [`ema_tick`](./ema-tick.md).
+To change how [null](../../query-language/types/nulls.md) and [NaN](../../query-language/types/NaNs.md) values are handled, pass an [`OperationControl`](./OperationControl.md). [Bad data behaviors](./OperationControl.md#bad-data-behaviors) describes the available settings, and the [`OperationControl` examples](./OperationControl.md#examples) show them with [`ema_tick`](./ema-tick.md).
 
 Timestamps affect the EM Max as follows:
 
@@ -87,10 +87,10 @@ Timestamps affect the EM Max as follows:
 - **Same timestamp as the previous usable row**: No time has passed, so the EM Max does not decay. The effect of the row's value depends on the type of the input column:
   - `byte`, `short`, `int`, `long`, `char`, and `BigInteger`: A higher value becomes the new EM Max.
   - `float`, `double`, and `BigDecimal`: The value has no effect, and the row repeats the previous EM Max value.
-- **First usable row after a [`RESET`](./OperationControl.md#parameters)**: `RESET` clears the EM Max at a [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md) value. The next usable row starts a new EM Max at its own value, even if its timestamp repeats an earlier one.
-- **Earlier timestamp than a preceding row in the same group**: In a static table, this always causes an exception, even when the value in either row is [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md), or when a [`RESET`](./OperationControl.md#parameters) comes between the rows. In a refreshing table, those cases might not cause an exception if the rows arrive in different updates.
+- **First usable row after a [`RESET`](./OperationControl.md#bad-data-behaviors)**: `RESET` clears the EM Max at a [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md) value. The next usable row starts a new EM Max at its own value, even if its timestamp repeats an earlier one.
+- **Earlier timestamp than a preceding row in the same group**: In a static table, this always causes an exception, even when the value in either row is [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md), or when a [`RESET`](./OperationControl.md#bad-data-behaviors) comes between the rows. In a refreshing table, those cases might not cause an exception if the rows arrive in different updates.
 
-`emmax_time` can fail when `on_nan` is `POISON` and a [NaN](../../query-language/types/NaNs.md) value comes before the first usable row in a group, or before the first usable row after a [`RESET`](./OperationControl.md#parameters). Tick-based operations do not have this restriction.
+`emmax_time` can fail when `on_nan` is `POISON` and a [NaN](../../query-language/types/NaNs.md) value comes before the first usable row in a group, or before the first usable row after a [`RESET`](./OperationControl.md#bad-data-behaviors). Tick-based operations do not have this restriction.
 
 ## Examples
 
