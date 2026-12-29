@@ -1093,17 +1093,20 @@ public final class TypeAttributor {
                 final String literal = value.substring(0, value.length() - 1);
                 final int radix = QueryLanguageParser.integerLiteralRadix(literal);
                 final String digits = (radix == 10 ? literal : literal.substring(2)).replace("_", "");
-                return new BigInteger(digits, radix).longValue();
+                final BigInteger parsed = new BigInteger(digits, radix);
+                // too large for a long: javac rejects it, so it is not folded
+                return parsed.bitLength() > (radix == 10 ? 63 : 64) ? null : (Object) parsed.longValue();
             }
             if (e.isDoubleLiteralExpr()) {
                 final String value = e.asDoubleLiteralExpr().getValue();
                 final String digits = value.replace("_", "");
-                return Character.toLowerCase(value.charAt(value.length() - 1)) == 'f'
-                        ? (Object) Float.parseFloat(digits)
-                        : (Object) Double.parseDouble(digits);
+                final boolean isFloat = Character.toLowerCase(value.charAt(value.length() - 1)) == 'f';
+                final Object parsed = isFloat ? (Object) Float.parseFloat(digits) : (Object) Double.parseDouble(digits);
+                // too large for its type: javac rejects it, so it is not folded
+                return Double.isInfinite(((Number) parsed).doubleValue()) ? null : parsed;
             }
         } catch (RuntimeException ex) {
-            // a malformed literal fails where it is typed
+            // a malformed literal, or an int literal too large even for a long, fails where it is typed
             return null;
         }
         if (e.isCharLiteralExpr()) {

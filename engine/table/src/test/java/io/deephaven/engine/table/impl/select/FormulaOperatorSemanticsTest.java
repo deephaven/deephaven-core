@@ -258,6 +258,14 @@ public class FormulaOperatorSemanticsTest extends FormulaBackendTestBase {
                 failures.add(e.getMessage());
             }
         }
+        // a literal out of its type's range under a cast is not folded: it fails as too large, not as a null value
+        for (final String expr : List.of("(char) 1e400", "(long) -1e400", "(int) 18446744071562067968L")) {
+            try {
+                assertFormulaAndFilterThrow(source, expr, Exception.class, "too large");
+            } catch (final AssertionError e) {
+                failures.add(e.getMessage());
+            }
+        }
         for (final Object[] c : new Object[][] {{"(byte) -127", (byte) -127}, {"(char) 65534", (char) 65534},
                 {"(float) 1.5", 1.5f}, {"(byte) X", null}}) {
             try {
