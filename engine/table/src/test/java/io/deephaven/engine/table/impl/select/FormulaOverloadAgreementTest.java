@@ -91,6 +91,30 @@ public class FormulaOverloadAgreementTest extends FormulaBackendTestBase {
         }
     }
 
+    // A null argument where a variable arity overload competes: each overload returns its own type, so the column type
+    // shows the parser's choice, and a variable arity one reports a null array as -1.
+    public static class NullArgs {
+        public static String f(final Object o) {
+            return "f(Object)";
+        }
+
+        public static int f(final Object... os) {
+            return os == null ? -1 : os.length;
+        }
+
+        public static String g(final String... s) {
+            return "g(String...)";
+        }
+
+        public static int g(final String a, final Object... os) {
+            return os == null ? -1 : os.length;
+        }
+
+        public static int h(final String... s) {
+            return s == null ? -1 : s.length;
+        }
+    }
+
     public static class PairFirst {
         public static int va(final Object o, final Object... os) {
             return 1 + os.length;
@@ -108,6 +132,7 @@ public class FormulaOverloadAgreementTest extends FormulaBackendTestBase {
         ExecutionContext.getContext().getQueryLibrary().importClass(IntegerFirst.class);
         ExecutionContext.getContext().getQueryLibrary().importClass(StringsFirst.class);
         ExecutionContext.getContext().getQueryLibrary().importClass(PairFirst.class);
+        ExecutionContext.getContext().getQueryLibrary().importClass(NullArgs.class);
         QueryScope.addParam("bi", Integer.valueOf(1));
         QueryScope.addParam("bl", Long.valueOf(1L));
         QueryScope.addParam("bf", Float.valueOf(1f));
@@ -191,22 +216,40 @@ public class FormulaOverloadAgreementTest extends FormulaBackendTestBase {
         for (final String cls : List.of("StringsFirst", "PairFirst")) {
             for (final Object[] c : new Object[][] {{cls + ".va(\"a\", \"b\")", String.class, "strings:2"},
                     {cls + ".va(\"a\")", String.class, "strings:1"}, {cls + ".va(1, 2)", int.class, 2}}) {
-                try {
-                    assertAgree((String) c[0], (Class<?>) c[1], c[2]);
-                } catch (final AssertionError e) {
-                    Throwable root = e;
-                    while (root.getCause() != null) {
-                        root = root.getCause();
-                    }
-                    failures.add(e.getMessage() + (root == e ? ""
-                            : ": " + root.getClass().getSimpleName() + " "
-                                    + String.valueOf(root.getMessage()).lines()
-                                            .filter(l -> l.contains("Exception type")
-                                                    || l.contains("Exception message"))
-                                            .map(String::strip).reduce((a, b) -> a + " / " + b).orElse("")));
-                }
+                checkAgree(failures, (String) c[0], (Class<?>) c[1], c[2]);
             }
         }
         assertEquals(List.of(), failures);
+    }
+
+    // As in Java, a null argument fits a variable arity overload's array parameter in the first phase, and the array is
+    // more specific than Object: f(null) binds f(Object...) with a null array, and g("a", null) binds
+    // g(String, Object...), the only one whose arity fits two arguments with no expansion.
+    @Test
+    public void nullArgumentAgainstVariableArity() {
+        final List<String> failures = new ArrayList<>();
+        checkAgree(failures, "NullArgs.f(null)", int.class, -1);
+        checkAgree(failures, "NullArgs.g(\"a\", null)", int.class, -1);
+        checkAgree(failures, "NullArgs.h(null)", int.class, -1);
+        checkAgree(failures, "NullArgs.h(null, null)", int.class, 2);
+        assertEquals(List.of(), failures);
+    }
+
+    // Records in failures how expr fails assertAgree, with the parser's exception when there is one.
+    private static void checkAgree(final List<String> failures, final String expr, final Class<?> type,
+            final Object expected) {
+        try {
+            assertAgree(expr, type, expected);
+        } catch (final AssertionError e) {
+            Throwable root = e;
+            while (root.getCause() != null) {
+                root = root.getCause();
+            }
+            failures.add(e.getMessage() + (root == e ? ""
+                    : ": " + root.getClass().getSimpleName() + " " + String.valueOf(root.getMessage()).lines()
+                            .filter(l -> l.contains("Exception type") || l.contains("Exception message")
+                                    || l.contains("error") || l.contains("incompatible"))
+                            .map(String::strip).reduce((a, b) -> a + " / " + b).orElse("")));
+        }
     }
 }

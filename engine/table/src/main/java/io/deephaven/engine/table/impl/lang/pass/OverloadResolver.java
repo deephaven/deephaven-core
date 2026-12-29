@@ -508,6 +508,18 @@ public final class OverloadResolver {
         return false;
     }
 
+    // Whether variable arity executable takes argExprTypes with its last, an array or null, as the variable arity array
+    // itself, as Java does in its first phase: f(null) passes a null array.
+    private static boolean takesArrayAsItsArray(final Executable executable, final Class<?>[] argExprTypes) {
+        final Class<?>[] paramTypes = executable.getParameterTypes();
+        if (argExprTypes.length != paramTypes.length) {
+            return false;
+        }
+        final Class<?> last = argExprTypes[argExprTypes.length - 1];
+        return last == QueryLanguageParser.NULL_CLASS
+                || last.isArray() && canAssignType(paramTypes[paramTypes.length - 1], last);
+    }
+
     /**
      * Check whether {@code e2} is more specific than {@code e1}.
      *
@@ -518,16 +530,6 @@ public final class OverloadResolver {
      * @return {@code true} if {@code e2} is more specific than {@code e1}, {@code false} if {@code e1} is more specific
      *         than {@code e2}, and {@code null} if no determination could be made.
      */
-    // Whether variable arity executable takes argExprTypes with its last, an array, as the variable arity array itself.
-    private static boolean takesArrayAsItsArray(final Executable executable, final Class<?>[] argExprTypes) {
-        final Class<?>[] paramTypes = executable.getParameterTypes();
-        if (argExprTypes.length != paramTypes.length) {
-            return false;
-        }
-        final Class<?> last = argExprTypes[argExprTypes.length - 1];
-        return last.isArray() && canAssignType(paramTypes[paramTypes.length - 1], last);
-    }
-
     private static <EXECUTABLE_TYPE extends Executable> Boolean isMoreSpecificExecutable(
             final EXECUTABLE_TYPE e1, final EXECUTABLE_TYPE e2, Class<?>[] argExprTypes) {
 
