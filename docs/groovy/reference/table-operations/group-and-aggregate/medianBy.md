@@ -62,7 +62,7 @@ Use `medianBy` to compute the median of every non-key column in one call. Use [`
 - Aggregate only some columns.
 - Rename the result columns.
 - Combine the median with [other aggregations](../../../how-to-guides/combined-aggregations.md).
-- Use the higher of the two middle values instead of their average for `int`, `long`, `float`, and `double` columns. Pass `false` as the first argument, for example `AggMed(false, "Number")`, and the result column keeps the input column's type.
+- Use the higher of the two middle values instead of their average for `int`, `long`, `float`, and `double` columns. Pass `false` as the first argument, for example [`AggMed(false, "Number")`](./AggMed.md), and the result column keeps the input column's type.
 
 ## Examples
 
