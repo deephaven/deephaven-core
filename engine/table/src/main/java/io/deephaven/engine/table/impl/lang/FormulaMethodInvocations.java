@@ -15,8 +15,9 @@ import java.util.Set;
  * constructors written in the formula, the methods include those the language calls on its behalf that can run user
  * code: the dispatch of a call through a query-scope function ({@code PyCallableWrapper.call}, {@code Closure.call}), a
  * Python attribute read's {@code getAttribute}, and the {@code get} that indexing anything but an array calls.
- * {@link #hasImplicitCalls()} is set when a query-scope function is called without naming {@code call}. The functions
- * of operators and casts, and argument conversions, are not listed.
+ * {@link #hasImplicitCalls()} is set for a call that goes through one of those dispatches without naming {@code call}:
+ * a query-scope function called as {@code f(x)}, or a method of a Python object called as {@code obj.m(x)}. The
+ * functions of operators and casts, and argument conversions, are not listed.
  *
  * <p>
  * <b>Note: this class is not part of the public Deephaven API, and may change without notice.</b>
