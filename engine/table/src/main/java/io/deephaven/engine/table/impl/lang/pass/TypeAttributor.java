@@ -499,8 +499,8 @@ public final class TypeAttributor {
     /**
      * The type Java gives a conditional (JLS 15.25) whose one branch is a {@code byte}, {@code short} or {@code char},
      * or a box of one, and whose other is an {@code int} constant that fits in it: that narrower primitive type. Null
-     * when the branches are not such a pair. A constant here is an integer literal, possibly negated or in parentheses;
-     * a branch {@link OperatorLowering} rewrote is read as written.
+     * when the branches are not such a pair. A constant here is an integer literal, possibly negated, in parentheses or
+     * under a cast to int that stays a Java cast; a branch {@link OperatorLowering} rewrote is read as written.
      */
     public static Class<?> narrowedConditionalType(final Expression thenExpr, final Class<?> thenType,
             final Expression elseExpr, final Class<?> elseType) {
