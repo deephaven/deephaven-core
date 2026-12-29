@@ -80,7 +80,7 @@ result = source.update("A = X_[i-1]", "B = X_[i+1]", "C = X_[i+2]", "D = (X_[i-1
 The [`io.deephaven.util.QueryConstants`](/core/javadoc/io/deephaven/util/QueryConstants.html) class defines the global constants. They are available in Groovy scripts and in query strings with no import. See [Query language built-in constants](../../../how-to-guides/built-in-constants.md).
 
 - `MAX_BYTE`: The maximum value of type `byte`.
-- `MAX_CHAR`: The maximum value of type `char`.
+- `MAX_CHAR`: The maximum non-null value of type `char`.
 - `MAX_DOUBLE`: The maximum value of type `double`, which is positive infinity.
 - `MAX_FINITE_DOUBLE`: The maximum finite value of type `double`.
 - `MAX_FINITE_FLOAT`: The maximum finite value of type `float`.

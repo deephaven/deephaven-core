@@ -17,7 +17,7 @@ columnName icase in valueList
   - A `java.util.Collection`: `A icase in X`, where `X` is a [query-scope](../../../how-to-guides/query-scope.md) variable. A Python list works as a collection. The filter keeps rows where `A` equals at least one element of the collection, ignoring capitalization.
   - Any other single value: `A icase in X`. The filter keeps rows where `A` equals `X`, ignoring capitalization.
 
-Each value in a comma-separated list is a literal or a query-scope variable, not a column or an expression. [String](../types/strings.md) literals are enclosed in backticks. Other Python containers, such as tuples, sets, and NumPy arrays, do not work as a value list. Convert a tuple or set with `list`, and a NumPy array with its `tolist` method.
+Each value in a comma-separated list is a literal or a query-scope variable, not a column or an expression. [String](../types/strings.md) literals are enclosed in backticks. Other Python containers — such as tuples, sets, and NumPy arrays — do not work as a value list. Convert a tuple or set with `list`, and a NumPy array with its `tolist` method.
 
 `icase in` ignores capitalization only for `String` columns. For any other column type, it behaves like [`in`](./in.md).
 

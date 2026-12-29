@@ -91,7 +91,7 @@ result = source.update(
 The [`deephaven.constants`](/core/pydoc/code/deephaven.constants.html) module defines the global constants for use in Python code. In a query string, the constants with the same names are built in, so no import is needed. See [Query language built-in constants](../../../how-to-guides/built-in-constants.md).
 
 - `MAX_BYTE`: The maximum value of type `byte`.
-- `MAX_CHAR`: The maximum value of type `char`.
+- `MAX_CHAR`: The maximum non-null value of type `char`.
 - `MAX_DOUBLE`: The maximum value of type `double`, which is positive infinity.
 - `MAX_FINITE_DOUBLE`: The maximum finite value of type `double`.
 - `MAX_FINITE_FLOAT`: The maximum finite value of type `float`.

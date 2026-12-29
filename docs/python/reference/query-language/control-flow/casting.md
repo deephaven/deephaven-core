@@ -45,7 +45,7 @@ Formulas are [Java](https://docs.oracle.com/javase/specs/jls/se17/html/jls-5.htm
 
 `(String)` sets the type of a value that is already a string, such as a string from a Python variable, function, or method. Without a cast, such a value can produce a [`PyObject`](../../../how-to-guides/pyobjects.md) or `java.lang.Object` column. The full name, `java.lang.String`, is not necessary.
 
-`(String)` does not convert a primitive value to a string. Use `String.valueOf` instead, as in `String.valueOf(X)`. To convert a string to a number, use a [parse function](../query-library/auto-imported/parse.md), such as `parseInt`.
+`(String)` does not convert a primitive value to a string. Use `String.valueOf` instead, as in `String.valueOf(X)`. For a null number, `String.valueOf` returns the reserved null value as text, such as `-2147483648` for an `int`. To keep nulls, use `isNull(X) ? null : String.valueOf(X)`. To convert a string to a number, use a [parse function](../query-library/auto-imported/parse.md), such as `parseInt`.
 
 ### Lists and arrays
 

@@ -17,7 +17,7 @@ columnName not in valueList
   - A `java.util.Collection`: `A not in X`, where `X` is a [query-scope](../../../how-to-guides/query-scope.md) variable. A Python list works as a collection. The filter keeps rows where `A` does not equal any element of the collection.
   - Any other single value: `A not in X`. The filter keeps rows where `A` does not equal `X`.
 
-Each value in a comma-separated list is a literal or a query-scope variable, not a column or an expression. [String](../types/strings.md) literals are enclosed in backticks. Other Python containers, such as tuples, sets, and NumPy arrays, do not work as a value list. Convert a tuple or set with `list`, and a NumPy array with its `tolist` method.
+Each value in a comma-separated list is a literal or a query-scope variable, not a column or an expression. [String](../types/strings.md) literals are enclosed in backticks. Other Python containers — such as tuples, sets, and NumPy arrays — do not work as a value list. Convert a tuple or set with `list`, and a NumPy array with its `tolist` method.
 
 String comparisons are case-sensitive. To ignore capitalization, use [`icase not in`](./icase-not-in.md). Rows with [null](../types/nulls.md) in the column pass the filter unless the value list contains `null`. Unlike [`!=`](./not-equals.md), `not in` can exclude [NaN](../types/NaNs.md) values, as in `A not in NaN`.
 

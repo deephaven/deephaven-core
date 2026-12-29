@@ -27,7 +27,7 @@ A vector has the following methods. The how-to guide covers [conversions between
 For a vector, a position outside the range of elements gives a [null](./nulls.md) value. For a Java array, it causes an error.
 
 > [!NOTE]
-> On [refreshing tables](../../../conceptual/table-types.md), the engine allows a column array variable only with a constant offset from the current row, such as `Column_[ii-1]`. Other uses, such as `Column_.size()` or a constant offset inside a function call, a cast, or a unary operator, throw an error, except on [blink tables](../../../conceptual/table-types.md#specialization-3-blink). See [Refreshing table restrictions](../variables/special-variables.md#refreshing-table-restrictions).
+> On [refreshing tables](../../../conceptual/table-types.md), the engine allows a column array variable only with a constant offset from the current row, such as `Column_[ii-1]`. Other uses — such as `Column_.size()` or a constant offset inside a function call, a cast, or a unary operator — throw an error, except on [blink tables](../../../conceptual/table-types.md#specialization-3-blink). See [Refreshing table restrictions](../variables/special-variables.md#refreshing-table-restrictions).
 
 ## Examples
 
