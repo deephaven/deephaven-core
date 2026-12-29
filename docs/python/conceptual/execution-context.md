@@ -117,7 +117,7 @@ The `source` [blink table](./table-types.md#specialization-3-blink) now receives
 
 A [partitioned table transform](../how-to-guides/partitioned-tables.md#transform) can do deferred work: if a new partition arrives later, the engine re-evaluates the transform function for that partition.
 
-Operations that record a context for later work don't record a systemic one. Because the script session's context is systemic, [`transform`](../reference/table-operations/partitioned-tables/transform.md) doesn't record it for that deferred work. The function then runs without access to the query library, [query scope](../how-to-guides/query-scope.md), or query compiler unless it opens an execution context itself.
+Operations that record a context for later work don't record a systemic one. Because the script session's context is systemic, [`transform`](../reference/table-operations/partitioned-tables/transform.md) doesn't record it for that deferred work. The function then runs without access to the query library or [query scope](../how-to-guides/query-scope.md) unless it opens an execution context itself. Without them, table operations that evaluate [query strings](../how-to-guides/query-string-overview.md), such as [`update`](../reference/table-operations/select/update.md) and [`where`](../reference/table-operations/filter/where.md), fail.
 
 A [`time_table`](../reference/table-operations/create/timeTable.md) starts empty, so in the following code every partition arrives after [`transform`](../reference/table-operations/partitioned-tables/transform.md) is set up, and each call to `max_date` is deferred work:
 
@@ -299,6 +299,7 @@ event_driven_graph.requestRefresh()
 - [Create an empty table](../how-to-guides/new-and-empty-table.md#empty_table)
 - [Partitioned tables](../how-to-guides/partitioned-tables.md)
 - [Query scope](../how-to-guides/query-scope.md)
+- [Query string overview](../how-to-guides/query-string-overview.md)
 - [Time tables](../how-to-guides/time-table.md)
 - [Use jpy](../how-to-guides/use-jpy.md)
 - [Deephaven data types](../reference/python/deephaven-python-types.md)
@@ -312,6 +313,7 @@ event_driven_graph.requestRefresh()
 - [`update`](../reference/table-operations/select/update.md)
 - [`update_by`](../reference/table-operations/update-by-operations/updateBy.md)
 - [`update_view`](../reference/table-operations/select/update-view.md)
+- [`where`](../reference/table-operations/filter/where.md)
 - [`deephaven.execution_context` Pydoc](/core/pydoc/code/deephaven.execution_context.html#module-deephaven.execution_context)
 - [`ExecutionContext` Javadoc](/core/javadoc/io/deephaven/engine/context/ExecutionContext.html)
 - [`PeriodicUpdateGraph` Javadoc](/core/javadoc/io/deephaven/engine/updategraph/impl/PeriodicUpdateGraph.html)
