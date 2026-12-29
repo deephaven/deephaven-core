@@ -2178,4 +2178,22 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
                         TableDefinition.IncompatibleTableDefinitionException.class).isPresent()));
         assertTrue(partitionedTable.table().isFailed());
     }
+
+    @Test
+    public void testInferConstituentColumnErrors() {
+        final Table constituent = newTable(intCol("X", 1));
+
+        final Table noTableColumn = newTable(intCol("K", 1), intCol("V", 2));
+        final IllegalArgumentException noneException =
+                assertThrows(IllegalArgumentException.class, () -> PartitionedTableFactory.of(noTableColumn));
+        assertThat(noneException)
+                .hasMessageContaining("has no possible constituent columns")
+                .hasMessageContaining("K,V");
+
+        final Table twoTableColumns = newTable(col("First", constituent), col("Second", constituent));
+        final IllegalArgumentException multipleException =
+                assertThrows(IllegalArgumentException.class, () -> PartitionedTableFactory.of(twoTableColumns));
+        assertThat(multipleException)
+                .hasMessageContaining("has multiple possible constituent columns: First, Second");
+    }
 }
