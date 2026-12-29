@@ -77,23 +77,16 @@ An [`UpdateByOperation`](./updateBy.md#parameters) to be used in an [`update_by`
 
 By default, a row that is not usable is skipped. A skipped row repeats the previous EMA value. When no usable row precedes it, the result is null.
 
-To change how [null](../../query-language/types/nulls.md) and [NaN](../../query-language/types/NaNs.md) values are handled, pass an [`OperationControl`](./OperationControl.md). Its [`on_null` and `on_nan` parameters](./OperationControl.md#parameters) accept these settings:
-
-- `SKIP`, the default, skips the row.
-- `RESET` clears the EMA. The result for that row is null, and the next usable row starts a new EMA.
-- `THROW` makes the operation fail.
-- `POISON` applies only to [NaN](../../query-language/types/NaNs.md) values. It makes the EMA [NaN](../../query-language/types/NaNs.md) from that row on. If `on_null` is `RESET`, a later [null](../../query-language/types/nulls.md) value clears it.
-
-The [`OperationControl` examples](./OperationControl.md#examples) show these settings with [`ema_tick`](./ema-tick.md).
+To change how [null](../../query-language/types/nulls.md) and [NaN](../../query-language/types/NaNs.md) values are handled, pass an [`OperationControl`](./OperationControl.md). [Bad data behaviors](./OperationControl.md#bad-data-behaviors) describes the available settings, and the [`OperationControl` examples](./OperationControl.md#examples) show them with [`ema_tick`](./ema-tick.md). With `POISON`, the EMA is [NaN](../../query-language/types/NaNs.md) from the [NaN](../../query-language/types/NaNs.md) row on. If `on_null` is `RESET`, a later [null](../../query-language/types/nulls.md) value clears it.
 
 Timestamps affect the EMA as follows:
 
 - **Null timestamp**: A row with a valid value is skipped, whatever the [`OperationControl`](./OperationControl.md) settings are.
 - **Same timestamp as the previous usable row**: No time has passed, so the row repeats the previous EMA value.
-- **First usable row after a [`RESET`](./OperationControl.md#parameters)**: The row starts a new EMA at its own value, even if its timestamp repeats an earlier one.
-- **Earlier timestamp than a preceding row in the same group**: In a static table, this always causes an exception, even when the value in either row is [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md), or when a [`RESET`](./OperationControl.md#parameters) comes between the rows. In a refreshing table, those cases might not cause an exception if the rows arrive in different updates.
+- **First usable row after a [`RESET`](./OperationControl.md#bad-data-behaviors)**: The row starts a new EMA at its own value, even if its timestamp repeats an earlier one.
+- **Earlier timestamp than a preceding row in the same group**: In a static table, this always causes an exception, even when the value in either row is [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md), or when a [`RESET`](./OperationControl.md#bad-data-behaviors) comes between the rows. In a refreshing table, those cases might not cause an exception if the rows arrive in different updates.
 
-`ema_time` can fail when `on_nan` is `POISON` and a [NaN](../../query-language/types/NaNs.md) value comes before the first usable row in a group, or before the first usable row after a [`RESET`](./OperationControl.md#parameters). Tick-based operations do not have this restriction.
+`ema_time` can fail when `on_nan` is `POISON` and a [NaN](../../query-language/types/NaNs.md) value comes before the first usable row in a group, or before the first usable row after a [`RESET`](./OperationControl.md#bad-data-behaviors). Tick-based operations do not have this restriction.
 
 ## Examples
 
