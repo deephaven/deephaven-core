@@ -96,7 +96,12 @@ public enum PartitionedTableCreatorImpl implements PartitionedTableFactory.Creat
         final List<ColumnDefinition<?>> tableColumns = splitColumns.get(true);
         final List<ColumnDefinition<?>> keyColumns = splitColumns.get(false);
 
-        if (tableColumns.size() != 1) {
+        if (tableColumns.isEmpty()) {
+            throw new IllegalArgumentException("Underlying table " + table
+                    + " has no possible constituent columns, expected one column with a Table data type; instead has "
+                    + table.getDefinition().getColumnNamesAsString());
+        }
+        if (tableColumns.size() > 1) {
             throw new IllegalArgumentException("Underlying table " + table
                     + " has multiple possible constituent columns: "
                     + tableColumns.stream().map(ColumnDefinition::getName).collect(Collectors.joining(", ")));
