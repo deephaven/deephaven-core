@@ -11,6 +11,7 @@ import io.deephaven.engine.util.TableTools;
 import org.junit.Rule;
 import org.junit.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -48,6 +49,19 @@ public class TestQueryLanguageParserAmbiguousOverloads {
         }
     }
 
+    // D(String...) and D(String, String...) are equally specific for new D("a"): javac reports the call ambiguous.
+    public static class AmbCtor {
+        public AmbCtor(String... s) {}
+
+        public AmbCtor(String a, String... s) {}
+    }
+
+    public static class AmbCtorReversed {
+        public AmbCtorReversed(String a, String... s) {}
+
+        public AmbCtorReversed(String... s) {}
+    }
+
     private static void assertParserRejects(final String expression, final Class<?> scope, final boolean isStatic) {
         final QueryLanguageParser.Result result;
         try {
@@ -79,6 +93,27 @@ public class TestQueryLanguageParserAmbiguousOverloads {
     @Test
     public void testParserRejectsAmbiguousStaticImportCall() {
         assertParserRejects("g(y)", Amb.class, true);
+    }
+
+    // A constructor call is reported ambiguous the way a method call is, in either declaration order.
+    @Test
+    public void testParserRejectsAmbiguousConstructor() {
+        final List<String> failures = new ArrayList<>();
+        for (final Class<?> scope : List.of(AmbCtor.class, AmbCtorReversed.class)) {
+            final String expression = "new " + scope.getSimpleName() + "(\"a\")";
+            try {
+                new QueryLanguageParser(expression, Set.of(Package.getPackage("java.lang")), Set.of(scope),
+                        Set.of(), Map.of(), Map.of()).getResult();
+                failures.add(expression + ": accepted");
+            } catch (QueryLanguageParseException e) {
+                if (!e.getMessage().contains("is ambiguous: both")) {
+                    failures.add(expression + ": " + e.getMessage().lines()
+                            .filter(l -> l.contains("Exception type") || l.contains("Exception message"))
+                            .map(String::strip).reduce((a, b) -> a + " / " + b).orElse(e.getMessage()));
+                }
+            }
+        }
+        assertEquals(List.of(), failures);
     }
 
     /** A cast on the argument picks the overload, in the parser and end to end. */

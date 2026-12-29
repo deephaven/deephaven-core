@@ -470,13 +470,11 @@ public final class OverloadResolver {
                 && QueryLanguageParser.isWideningPrimitiveConversion(maybePrimitive, candidateParamType);
     }
 
+    // Whether c2 is more specific than c1; a tie is not, so the ambiguity check after choosing reports it as javac
+    // does.
     private static boolean isMoreSpecificConstructor(final Constructor<?> c1, final Constructor<?> c2,
             Class<?>[] argExprTypes) {
-        final Boolean executableResult = isMoreSpecificExecutable(c1, c2, argExprTypes);
-        if (executableResult == null) {
-            throw new IllegalStateException("Ambiguous comparison between constructors " + c1 + " and " + c2);
-        }
-        return executableResult;
+        return Boolean.TRUE.equals(isMoreSpecificExecutable(c1, c2, argExprTypes));
     }
 
     /**
