@@ -1,0 +1,1 @@
+{"file":"reference/time/datetime/nanosToMicros.md","objects":{"source":{"type":"Table","data":{"columns":[{"name":"Nanos","type":"long"},{"name":"Micros","type":"long"}],"rows":[[{"value":"0"},{"value":"0"}],[{"value":"750"},{"value":"0"}],[{"value":"1,500"},{"value":"1"}],[{"value":"2,250"},{"value":"2"}]]}}}}
