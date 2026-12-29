@@ -40,7 +40,7 @@ A [`SelectableDataSet`](/core/javadoc/io/deephaven/plot/filters/SelectableDataSe
 </Param>
 <Param name="x" type="String | double[] | float[] | int[] | long[] | short[] | T[] | List<T>">
 
-The name of the column that holds the values to bin, or the values themselves. The values must be numeric: timestamps raise an error. `T` extends `Number`.
+The name of the column that holds the values to bin, or the values themselves. The values must be numeric: timestamps raise an error. `T` extends `Number`. The `T[]` overload raises an error for boxed arrays such as `Integer[]` and `Double[]`, so use a primitive array such as `int[]` instead.
 
 </Param>
 <Param name="xmin" type="double">

@@ -18,7 +18,7 @@ import static io.deephaven.csv.CsvTools.readCsv
 // sort by time, because large line charts need X values in ascending order
 source = readCsv("https://media.githubusercontent.com/media/deephaven/examples/main/CryptoCurrencyHistory/CSV/CryptoTrades_20210922.csv").sort("Timestamp")
 result = oneClick(source, true, "Instrument")
-waitingPlot = plot("Plot", result, "Timestamp", "Price").show()
+plotOneClick = plot("Plot", result, "Timestamp", "Price").show()
 ```
 
 ![The plot waits for a filter on the Instrument column and shows the Add Input Filters and Open Linker Tool buttons](../../../assets/how-to/oc-result-unfiltered.png)

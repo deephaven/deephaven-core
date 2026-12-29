@@ -41,7 +41,7 @@ The name of the column that holds the section IDs.
 </Param>
 <Param name="parent" type="str">
 
-The name of the column that holds the ID of each section's parent.
+The name of the column that holds the ID of each section's parent. Following the parents up from any section must end at one top-level value, called the root. The root does not need a row of its own.
 
 </Param>
 <Param name="value" type="str | None" optional>

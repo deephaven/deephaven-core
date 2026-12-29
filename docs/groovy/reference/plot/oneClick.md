@@ -2,7 +2,7 @@
 title: oneClick
 ---
 
-The `oneClick` method creates a [`SelectableDataSetOneClick`](../query-language/types/SelectableDataSetOneClick.md) from a [table](../../how-to-guides/new-and-empty-table.md) or a [partitioned table](../../how-to-guides/partitioned-tables.md), so that a plot can be filtered from the UI. Filters on the chosen columns decide which rows a plot displays.
+The `oneClick` method creates a [`SelectableDataSetOneClick`](../query-language/types/SelectableDataSetOneClick.md) from a [table](../../how-to-guides/new-and-empty-table.md) or a [partitioned table](../../how-to-guides/partitioned-tables.md), so that users can filter a plot from the UI. Filters on the chosen columns decide which rows a plot displays.
 
 This is the data source for a [dynamic plot](../../how-to-guides/plotting/api-plotting.md#dynamic-plots): a plot that redraws to show only the rows that match the values a user picks in the UI.
 
@@ -61,7 +61,7 @@ import static io.deephaven.csv.CsvTools.readCsv
 // sort by time, because large line charts need X values in ascending order
 source = readCsv("https://media.githubusercontent.com/media/deephaven/examples/main/CryptoCurrencyHistory/CSV/CryptoTrades_20210922.csv").sort("Timestamp")
 oc = oneClick(source, "Instrument")
-waitingPlot = plot("Plot", oc, "Timestamp", "Price").show()
+plotOneClick = plot("Plot", oc, "Timestamp", "Price").show()
 ```
 
 ![The plot waits for a filter on the Instrument column and shows the Add Input Filters and Open Linker Tool buttons](../../assets/how-to/oc-result-unfiltered.png)

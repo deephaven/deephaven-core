@@ -2,7 +2,7 @@
 title: one_click
 ---
 
-The `one_click` method creates a [`SelectableDataSet`](../query-language/types/SelectableDataSet.md) from a [table](../../how-to-guides/new-and-empty-table.md), so that a plot can be filtered from the UI. It partitions the [table](../../how-to-guides/new-and-empty-table.md) by the columns in `by`, and filters on those columns choose which rows a plot displays.
+The `one_click` method creates a [`SelectableDataSet`](../query-language/types/SelectableDataSet.md) from a [table](../../how-to-guides/new-and-empty-table.md), so that users can filter a plot from the UI. It partitions the [table](../../how-to-guides/new-and-empty-table.md) by the columns in `by`, and filters on those columns choose which rows a plot displays.
 
 This is the data source for a [dynamic plot](../../how-to-guides/plotting/api-plotting.md#dynamic-plots): a plot that redraws to show only the rows that match the values a user picks in the UI.
 

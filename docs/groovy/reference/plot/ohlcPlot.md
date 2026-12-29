@@ -14,7 +14,7 @@ ohlcPlot(seriesName, time, open, high, low, close)
 
 ## Parameters
 
-With `t` or `sds`, `time`, `open`, `high`, `low`, and `close` are column names. Without them, they hold the values themselves. The UI cannot display a plot made that way, so put the values in a [table](../../how-to-guides/new-and-empty-table.md) first, for example with [`newTable`](../table-operations/create/newTable.md).
+With `t` or `sds`, `time`, `open`, `high`, `low`, and `close` are column names. Otherwise, `time`, `open`, `high`, `low`, and `close` hold the values themselves. The UI cannot display a plot made that way, so put the values in a [table](../../how-to-guides/new-and-empty-table.md) first, for example with [`newTable`](../table-operations/create/newTable.md).
 
 <ParamTable>
 <Param name="seriesName" type="Comparable">

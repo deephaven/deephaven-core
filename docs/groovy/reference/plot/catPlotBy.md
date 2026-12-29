@@ -26,7 +26,7 @@ The [table](../../how-to-guides/new-and-empty-table.md) that holds the data.
 </Param>
 <Param name="sds" type="SelectableDataSet">
 
-A [`SelectableDataSet`](/core/javadoc/io/deephaven/plot/filters/SelectableDataSet.html) that holds the data. The UI cannot display a plot from this overload, so use `t` instead.
+A [`SelectableDataSet`](/core/javadoc/io/deephaven/plot/filters/SelectableDataSet.html) that holds the data. The UI cannot display a plot from this overload because [`show`](/core/javadoc/io/deephaven/plot/Figure.html#show()) raises an error, so use `t` instead.
 
 </Param>
 <Param name="categories" type="String">

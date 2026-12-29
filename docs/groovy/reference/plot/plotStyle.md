@@ -2,7 +2,7 @@
 title: plotStyle
 ---
 
-The `plotStyle` method sets how a plot draws its data, for example as lines, bars, or points. It is most useful for [XY series plots](./plot.md) and [category plots](./catPlot.md), which can be drawn in several styles.
+The `plotStyle` method sets how a plot draws its data — for example, as lines, bars, or points. It is most useful for [XY series plots](./plot.md) and [category plots](./catPlot.md), which can be drawn in several styles.
 
 ## Syntax
 

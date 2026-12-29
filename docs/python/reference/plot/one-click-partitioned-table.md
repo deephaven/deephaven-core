@@ -2,7 +2,7 @@
 title: one_click_partitioned_table
 ---
 
-The `one_click_partitioned_table` method creates a [`SelectableDataSet`](../query-language/types/SelectableDataSet.md) from a [partitioned table](../../how-to-guides/partitioned-tables.md), so that a plot can be filtered from the UI. The key columns of the [partitioned table](../../how-to-guides/partitioned-tables.md) become the columns that users can filter on.
+The `one_click_partitioned_table` method creates a [`SelectableDataSet`](../query-language/types/SelectableDataSet.md) from a [partitioned table](../../how-to-guides/partitioned-tables.md), so that users can filter a plot from the UI. The key columns of the [partitioned table](../../how-to-guides/partitioned-tables.md) become the columns that users can filter on.
 
 This is the data source for a [dynamic plot](../../how-to-guides/plotting/api-plotting.md#dynamic-plots): a plot that redraws to show only the rows that match the values a user picks in the UI.
 

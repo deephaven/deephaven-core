@@ -553,7 +553,7 @@ Your table may already have the structure [`treemapPlot`](/core/javadoc/io/deeph
 - An ID column, which identifies each item.
 - A parent column, which names the item each one sits under.
 
-Following the parents up from any item ends at a top-level value, called the root. The root doesn't need a row of its own. In the examples below, `root` appears only in the parent column. When your table has this structure, use the following syntax:
+Following the parents up from any item must end at one top-level value, called the root. The root doesn't need a row of its own. In the examples below, `root` appears only in the parent column. When your table has this structure, use the following syntax:
 
 ```groovy syntax
 treemapPlot(seriesName, source, ids, parents, values, labels, hoverTexts, colors).show()

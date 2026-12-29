@@ -2,7 +2,7 @@
 title: plot_style
 ---
 
-`plot_style` is an argument of the [`axes`](/core/pydoc/code/deephaven.plot.figure.html#deephaven.plot.figure.Figure.axes) method. It sets how the axes draw their data, for example as lines, bars, or points. It is most useful for [XY series plots](./plot.md) and [category plots](./catPlot.md), which can be drawn in several styles.
+`plot_style` is an argument of the [`axes`](/core/pydoc/code/deephaven.plot.figure.html#deephaven.plot.figure.Figure.axes) method. It sets how the axes draw their data — for example, as lines, bars, or points. It is most useful for [XY series plots](./plot.md) and [category plots](./catPlot.md), which can be drawn in several styles.
 
 ## Syntax
 

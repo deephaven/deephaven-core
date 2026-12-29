@@ -14,7 +14,7 @@ piePlot(seriesName, categories, y)
 
 ## Parameters
 
-With `t` or `sds`, `categories` and `y` are column names. Without them, they hold the values themselves. The UI cannot display a plot made that way, so put the values in a [table](../../how-to-guides/new-and-empty-table.md) first, for example with [`newTable`](../table-operations/create/newTable.md).
+With `t` or `sds`, `categories` and `y` are column names. Otherwise, `categories` and `y` hold the values themselves. The UI cannot display a plot made that way, so put the values in a [table](../../how-to-guides/new-and-empty-table.md) first, for example with [`newTable`](../table-operations/create/newTable.md).
 
 <ParamTable>
 <Param name="seriesName" type="Comparable">

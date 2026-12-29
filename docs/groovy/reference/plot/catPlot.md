@@ -14,7 +14,7 @@ catPlot(seriesName, categories, y)
 
 ## Parameters
 
-With `t` or `sds`, `categories` and `y` are column names. Without them, they hold the values themselves. The UI cannot display a plot made that way, so put the values in a [table](../../how-to-guides/new-and-empty-table.md) first, for example with [`newTable`](../table-operations/create/newTable.md).
+With `t` or `sds`, `categories` and `y` are column names. Otherwise, `categories` and `y` hold the values themselves. The UI cannot display a plot made that way, so put the values in a [table](../../how-to-guides/new-and-empty-table.md) first, for example with [`newTable`](../table-operations/create/newTable.md).
 
 <ParamTable>
 <Param name="seriesName" type="Comparable">
@@ -65,7 +65,7 @@ result = catPlot("Categories Plot", source, "Categories", "Values")
 
 To plot one series for each value in a grouping column, use [`catPlotBy`](./catPlotBy.md).
 
-To add error bars, use [`catErrorBar`](/core/javadoc/io/deephaven/plot/PlottingConvenience.html) with a [table](../../how-to-guides/new-and-empty-table.md) and the `LINE` [plot style](./plotStyle.md). The UI does not show error bars in the default bar style, and it cannot display them with a [`SelectableDataSet`](/core/javadoc/io/deephaven/plot/filters/SelectableDataSet.html).
+To add error bars, use [`catErrorBar`](/core/javadoc/io/deephaven/plot/PlottingConvenience.html) with a [table](../../how-to-guides/new-and-empty-table.md) and the `LINE` [plot style](./plotStyle.md). The UI does not show error bars in the default bar style, and it cannot display them with [`catErrorBarBy`](/core/javadoc/io/deephaven/plot/PlottingConvenience.html) or a [`SelectableDataSet`](/core/javadoc/io/deephaven/plot/filters/SelectableDataSet.html).
 
 ## Related documentation
 
