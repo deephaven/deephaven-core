@@ -2,13 +2,26 @@
 title: Nulls
 ---
 
-Null values indicate that a value does not exist in the data. Within Deephaven, each data type represents nulls differently and special null values are assigned. Complex data types, such as Objects, are stored as standard `null` or `None` references. Primitive types, such as doubles or integers, are stored as a single `null` value from the type's range.
+Null values indicate that a value does not exist in the data. Object types, such as `String` and `Instant`, store a null as a standard `null` reference, which corresponds to `None` in Python. Primitive types, such as `double` and `int`, cannot store a `null` reference, so Deephaven reserves one value from the range of each type to represent null. A null is different from a [NaN](./NaNs.md), which is the result of an undefined calculation.
 
-## Example
+## Null constants
 
-The following script displays Deephaven null values:
+The query language has a null constant for each primitive type except `boolean`, and `NULL_BOOLEAN` for `Boolean` columns:
 
-```python
+| Type      | Constant       | Reserved value                             |
+| --------- | -------------- | ------------------------------------------ |
+| `Boolean` | `NULL_BOOLEAN` | `null`                                     |
+| `byte`    | `NULL_BYTE`    | -128                                       |
+| `char`    | `NULL_CHAR`    | 65,535                                     |
+| `short`   | `NULL_SHORT`   | -32,768                                    |
+| `int`     | `NULL_INT`     | -2,147,483,648                             |
+| `long`    | `NULL_LONG`    | -9,223,372,036,854,775,808                 |
+| `float`   | `NULL_FLOAT`   | the lowest finite `float`, about -3.4E38   |
+| `double`  | `NULL_DOUBLE`  | the lowest finite `double`, about -1.8E308 |
+
+In Python code, the [`deephaven.constants`](/core/pydoc/code/deephaven.constants.html) module provides the same constants. The following example prints their values:
+
+```python order=:log
 from deephaven.constants import (
     NULL_BYTE,
     NULL_SHORT,
@@ -31,7 +44,9 @@ nulls = {
 print(nulls)
 ```
 
-Null values can be detected using the `isNull` function.
+## Detect nulls
+
+To detect null values, use the [`isNull`](../query-library/auto-imported/basic.md) function:
 
 ```python order=source,result
 from deephaven import new_table
@@ -47,9 +62,20 @@ result = source.update(
 )
 ```
 
+To remove rows with null values, use the function in a [`where`](../../table-operations/filter/where.md) filter, as in `!isNull(Doubles)`. To replace null values, see [Null, NaN, and infinity values](../../../how-to-guides/null-inf-nan.md#replace-values).
+
 ## Related documentation
 
 - [Built-in query language constants](../../../how-to-guides/built-in-constants.md)
-- [Built-in query language variables](../../../how-to-guides/built-in-variables.md)
 - [Built-in query language functions](../../../how-to-guides/built-in-functions.md)
-- [How to handle null, infinity, and not-a-number values](../../../how-to-guides/null-inf-nan.md)
+- [Built-in query language variables](../../../how-to-guides/built-in-variables.md)
+- [Null, NaN, and infinity values](../../../how-to-guides/null-inf-nan.md)
+- [Basic functions](../query-library/auto-imported/basic.md)
+- [Constants](../query-library/auto-imported/constants.md)
+- [NaNs](./NaNs.md)
+- [`double_col`](../../table-operations/create/doubleCol.md)
+- [`int_col`](../../table-operations/create/intCol.md)
+- [`new_table`](../../table-operations/create/newTable.md)
+- [`update`](../../table-operations/select/update.md)
+- [`where`](../../table-operations/filter/where.md)
+- [`deephaven.constants` Pydoc](/core/pydoc/code/deephaven.constants.html)

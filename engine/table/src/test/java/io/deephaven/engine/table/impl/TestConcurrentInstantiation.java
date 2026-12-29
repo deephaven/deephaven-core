@@ -9,6 +9,7 @@ import io.deephaven.base.verify.Assert;
 import io.deephaven.chunk.Chunk;
 import io.deephaven.chunk.attributes.Values;
 import io.deephaven.engine.context.ExecutionContext;
+import io.deephaven.engine.context.QueryScope;
 import io.deephaven.engine.liveness.LivenessScopeStack;
 import io.deephaven.engine.liveness.SingletonLivenessManager;
 import io.deephaven.engine.rowset.RowSequence;
@@ -819,6 +820,43 @@ public class TestConcurrentInstantiation extends TestConcurrentInstantiationBase
         TstUtils.assertTableEquals(tableStart, filter1);
         TstUtils.assertTableEquals(tableStart, filter2);
         TstUtils.assertTableEquals(table.slice(0, 1), filter3);
+    }
+
+    /**
+     * A condition filter reading only immutable query-scope variables filters previous values during a cycle, rather
+     * than waiting for the update graph lock this cycle holds.
+     */
+    @Test
+    public void testWhereImmutableVariableFiltersPrevWithoutLock()
+            throws ExecutionException, InterruptedException {
+        final QueryTable table = TstUtils.testRefreshingTable(i(2, 4, 6).toTracking(), intCol("x", 1, 5, 9));
+        QueryScope.addParam("threshold", 2);
+
+        updateGraph.startCycleForUnitTests(false);
+        // Previous x is 1, 5, 9 (rows 4 and 6 match); current x is 10, 0, 9 (row 6 matches).
+        TstUtils.addToTable(table, i(2, 4), intCol("x", 10, 0));
+
+        // Compound, so WhereFilterFactory builds a ConditionFilter rather than a RangeFilter.
+        final Future<Table> future = pool.submit(() -> table.where("x > threshold && x < 10"));
+        final Table filtered;
+        try {
+            filtered = future.get(TIMEOUT_LENGTH, TIMEOUT_UNIT);
+        } catch (TimeoutException e) {
+            // Release the lock so the waiting where can finish before teardown.
+            updateGraph.markSourcesRefreshedForUnitTests();
+            updateGraph.completeCycleForUnitTests();
+            future.get();
+            throw new AssertionError("where with an immutable query-scope variable waited for the update graph lock",
+                    e);
+        }
+        TstUtils.assertTableEquals(TstUtils.testTable(i(4, 6).toTracking(), intCol("x", 5, 9)),
+                prevTableCopy(filtered));
+
+        table.notifyListeners(i(), i(), i(2, 4));
+        updateGraph.markSourcesRefreshedForUnitTests();
+        updateGraph.completeCycleForUnitTests();
+
+        TstUtils.assertTableEquals(TstUtils.testTable(i(6).toTracking(), intCol("x", 9)), filtered);
     }
 
     @Test

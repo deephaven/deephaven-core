@@ -80,6 +80,8 @@ A flat add-only table is an [add-only table](../conceptual/table-types.md#specia
 > - `i` or `ii` followed by `+` or `-` and a whole-number literal, such as `Column_[ii-1]` or `Column_[i+2]`.
 >
 > Any other index, such as `Column_[(i)-1]`, `Column_[1+i]`, or `Column_[ii-1L]`, falls under "Other column array usage" in the table above.
+>
+> A constant offset inside a function call, a cast, or a unary operator, such as `sqrt(Column_[ii-1])`, also falls under "Other column array usage". To use such a value, read it into its own column first, and then use that column in the function, cast, or operator.
 
 Unsafe usage throws an error like this:
 

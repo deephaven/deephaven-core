@@ -51,9 +51,11 @@ result = dhnp.to_table(np_source, cols=["X", "Y"])
 When [`to_numpy`](../reference/numpy/to-numpy.md) converts a table, it does not replace nulls with `numpy.nan`:
 
 - Nulls in primitive columns appear as Deephaven's [null constants](../reference/query-language/types/nulls.md).
-- Nulls in Boolean columns appear as `True`.
 - Nulls in `Instant` columns appear as `NaT`.
-- Nulls in `String` columns appear as the string `'None'`, and nulls in other object columns appear as `None`.
+- A null in a `Boolean` or `String` column raises an error, because NumPy `bool` and `str` arrays have no null value.
+- Nulls in other object columns appear as `None`.
+
+To keep the nulls, use [`to_pandas`](../reference/pandas/to-pandas.md) instead.
 
 Use [`dh_null_to_nan`](../reference/numpy/dh-null-to-nan.md) from [`deephaven.jcompat`](/core/pydoc/code/deephaven.jcompat.html) to convert null constants to `numpy.nan`. For integer, Boolean, or character arrays, pass `type_promotion=True`, which returns a new `float64` array. Without it, [`dh_null_to_nan`](../reference/numpy/dh-null-to-nan.md) raises an error for those arrays.
 

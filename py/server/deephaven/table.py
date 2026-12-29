@@ -2464,8 +2464,9 @@ class Table(_TableOperations["Table"]):
         Returns:
             A generator that yields a dictionary of column names to numpy arrays.
 
-        Raises
+        Raises:
             ValueError
+            DHError: if a Boolean or String column holds a null, which a NumPy bool or str array can't hold
         """
         from deephaven._table_reader import (
             _table_reader_chunk_dict,
@@ -2509,6 +2510,7 @@ class Table(_TableOperations["Table"]):
 
         Raises:
             ValueError
+            DHError: if a Boolean or String column holds a null, which a NumPy bool or str array can't hold
         """
         from deephaven._table_reader import (
             _table_reader_chunk_tuple,
@@ -3462,21 +3464,22 @@ class PartitionedTable(JObjectWrapper):
         Raise:
             DHError
         """
-        none_args = [
-            key_cols,
-            unique_keys,
-            constituent_column,
-            constituent_table_columns,
-            constituent_changes_permitted,
-        ]
+        optional_args = {
+            "key_cols": key_cols,
+            "unique_keys": unique_keys,
+            "constituent_column": constituent_column,
+            "constituent_table_columns": constituent_table_columns,
+            "constituent_changes_permitted": constituent_changes_permitted,
+        }
+        missing_args = [name for name, arg in optional_args.items() if arg is None]
 
         try:
-            if all([arg is None for arg in none_args]):
+            if len(missing_args) == len(optional_args):
                 return PartitionedTable(
                     j_partitioned_table=_JPartitionedTableFactory.of(table.j_table)
                 )
 
-            if all([arg is not None for arg in none_args]):
+            if not missing_args:
                 table_def = TableDefinition(
                     constituent_table_columns
                 ).j_table_definition
@@ -3492,9 +3495,8 @@ class PartitionedTable(JObjectWrapper):
         except Exception as e:
             raise DHError(e, "failed to build a PartitionedTable.") from e
 
-        missing_value_args = [arg for arg in none_args if arg is None]
         raise DHError(
-            message=f"invalid argument values, must specify non-None values for {missing_value_args}."
+            message=f"invalid argument values, must specify non-None values for {', '.join(missing_args)}."
         )
 
     @classmethod
@@ -4247,9 +4249,9 @@ def keyed_transpose(
 class TailInitializationFilter:
     """Filters an add-only source table to retain only its most recent rows, using either
     a timestamp window or a row count. Intended for queries that restart against a large
-    append-only dataset and need to skip rows that are too old to be relevant.
+    add-only dataset and need to skip rows that are too old to be relevant.
 
-    Rows appended to the source after the initial filter are passed through unchanged.
+    Rows added to the source after the initial filter are passed through unchanged.
     """
 
     @staticmethod
@@ -4269,7 +4271,9 @@ class TailInitializationFilter:
             a new Table
 
         Raises:
-            DHError
+            DHError: if the table is not add-only, ``ts_col`` is missing or is not an Instant column, ``period`` is
+                None or cannot be converted to a duration, or the filter finds a null timestamp or rows that are
+                out of order in a partition
         """
         try:
             j_duration = to_j_duration(period)
@@ -4291,13 +4295,13 @@ class TailInitializationFilter:
 
         Args:
             table (Table): the add-only source table to filter
-            row_count (int): the number of most-recent rows to keep per partition
+            row_count (int): the number of most recent rows to keep per partition; must not be negative
 
         Returns:
             a new Table
 
         Raises:
-            DHError
+            DHError: if the table is not add-only or ``row_count`` is negative
         """
         try:
             with auto_locking_ctx(table):

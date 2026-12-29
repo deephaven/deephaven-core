@@ -72,9 +72,9 @@ public class MapChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, Va
                 is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME,
                         validityBufferLength + offsetsBufferLength + structValidityBufferLength));
                 try (final WritableChunk<Values> ignored =
-                        keyReader.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0);
+                        readChildChunk(keyReader, fieldNodeIter, bufferInfoIter, is, 0);
                         final WritableChunk<Values> ignored2 =
-                                valueReader.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0)) {
+                                readChildChunk(valueReader, fieldNodeIter, bufferInfoIter, is, 0)) {
                     return chunk;
                 }
             }
@@ -96,10 +96,12 @@ public class MapChunkReader<T> extends BaseChunkReader<WritableObjectChunk<T, Va
                     is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, structValidityBufferLength));
                 }
 
+                // the keys are never of the Null type, so their buffers bound the entries; a Null value child is
+                // read at no more than the entries that both the offsets and the keys hold
                 try (final WritableChunk<Values> keysPrim =
-                        keyReader.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0);
-                        final WritableChunk<Values> valuesPrim =
-                                valueReader.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0);
+                        readChildChunk(keyReader, fieldNodeIter, bufferInfoIter, is, lastOffset);
+                        final WritableChunk<Values> valuesPrim = readChildChunk(valueReader, fieldNodeIter,
+                                bufferInfoIter, is, Math.min(lastOffset, keysPrim.size()));
                         final ChunkBoxer.BoxerKernel keyBoxer =
                                 ChunkBoxer.getBoxer(keysPrim.getChunkType(), keysPrim.size());
                         final ChunkBoxer.BoxerKernel valueBoxer =

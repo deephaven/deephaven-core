@@ -63,7 +63,7 @@ public class RunEndEncodedChunkReader extends BaseChunkReader<WritableChunk<Valu
         try (final WritableChunk<Values> rawRunEnds =
                 runEndsReader.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0);
                 final WritableChunk<Values> runValues =
-                        valuesReader.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0)) {
+                        readRunValues(fieldNodeIter, bufferInfoIter, is, rawRunEnds.size())) {
             if (numRows == 0) {
                 return BaseChunkReader.castOrCreateChunk(
                         outChunk, outOffset, 0, totalRows, valuesChunkType::makeWritableChunk, c -> c);
@@ -86,6 +86,30 @@ public class RunEndEncodedChunkReader extends BaseChunkReader<WritableChunk<Valu
             }
             return chunk;
         }
+    }
+
+    /**
+     * Reads the values child, which holds one value per run. A values child of the Arrow Null type has no buffers, so
+     * no bytes back the element count that the child's field node declares: the count is checked against the run count,
+     * which the run ends' buffers bound, before a chunk of nulls is made. Any other values child is read at the child's
+     * own length, which the child's buffers bound.
+     *
+     * @param numRuns the number of run ends read
+     * @return the run values
+     * @throws InvalidWireDataException if a Null values child does not declare one value per run
+     */
+    private WritableChunk<Values> readRunValues(
+            @NotNull final Iterator<ChunkWriter.FieldNodeInfo> fieldNodeIter,
+            @NotNull final PrimitiveIterator.OfLong bufferInfoIter,
+            @NotNull final DataInput is,
+            final int numRuns) throws IOException {
+        if (!(valuesReader instanceof NullChunkReader)) {
+            return valuesReader.readChunk(fieldNodeIter, bufferInfoIter, is, null, 0, 0);
+        }
+        // a Null child has no buffers, so only the child's field node is read
+        final int numRunValues = fieldNodeIter.next().numElements;
+        WireValidation.checkRunCount(numRuns, numRunValues);
+        return ((NullChunkReader<?>) valuesReader).makeNullChunk(numRunValues);
     }
 
     /**
