@@ -52,7 +52,7 @@ The aggregation(s) to apply to each group. The following aggregations are availa
 </Param>
 <Param name="by" type="str | Sequence[str] | None" optional>
 
-The names of the key columns to group by. The default is `None`, which aggregates the whole table as one group, so the result has at most one row. It has no rows when the source table is empty and `preserve_empty` is `False`.
+The names of the key columns to group by. The default is `None`, which aggregates the whole table as one group, so the result has at most one row. It has no rows when the source table is empty and `preserve_empty` is `False`, unless the source is a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables) that has already received rows.
 
 </Param>
 <Param name="preserve_empty" type="bool" optional>

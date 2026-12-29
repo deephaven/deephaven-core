@@ -62,7 +62,7 @@ The [`Aggregation`](/core/javadoc/io/deephaven/api/agg/Aggregation.html) Javadoc
 </Param>
 <Param name="groupByColumns" type="String...">
 
-The names of the key columns to group by. With no key columns, `aggBy` aggregates the whole table as one group, so the result has at most one row. It has no rows when the source table is empty and `preserveEmpty` is `false`.
+The names of the key columns to group by. With no key columns, `aggBy` aggregates the whole table as one group, so the result has at most one row. It has no rows when the source table is empty and `preserveEmpty` is `false`, unless the source is a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables) that has already received rows.
 
 </Param>
 <Param name="groupByColumns" type="Collection<? extends ColumnName>">
