@@ -45,4 +45,5 @@ After five seconds, this prints `false` for `tt` and `true` for `failingTable`. 
 - [Access table metadata](../../../how-to-guides/metadata.md#isfailed)
 - [`timeTable`](../create/timeTable.md)
 - [`update`](../select/update.md)
+- [Python `is_failed`](/core/docs/reference/table-operations/metadata/is_failed/)
 - [Javadoc](/core/javadoc/io/deephaven/engine/table/Table.html#isFailed())

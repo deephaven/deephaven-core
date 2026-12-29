@@ -7,7 +7,9 @@ The method creates a [function-generated table](../../../how-to-guides/function-
 
 ## When to use
 
-Use `create` to bring data from outside Deephaven, such as a file, a database, or a web API, into a ticking table. It also suits results that are easiest to produce by running Groovy code that builds a whole table, such as a closure that rebuilds a table on a timer or from ticking inputs. Every refresh that produces a table replaces the entire result (see [Returns](#returns)), so the cost grows with the size of the result, not with the size of the change. To transform a table, prefer regular [table operations](../../../conceptual/table-operations-overview.md), many of which update their results incrementally. For small results, the full replacement costs little, and `create` can take less development effort than composing [table operations](../../../conceptual/table-operations-overview.md).
+Use `create` to bring data from outside Deephaven — such as a file, a database, or a web API — into a ticking table. It also suits results that are easiest to produce by running Groovy code that builds a whole table, such as a closure that rebuilds a table on a timer or from ticking inputs.
+
+Every refresh that produces a table replaces the entire result (see [Returns](#returns)), so the cost grows with the size of the result, not with the size of the change. To transform a table, prefer regular [table operations](../../../conceptual/table-operations-overview.md), many of which update their results incrementally. For small results, the full replacement costs little, and `create` can take less development effort than composing [table operations](../../../conceptual/table-operations-overview.md).
 
 ## Syntax
 
@@ -49,7 +51,14 @@ If the `tableGenerator` reads from one or more [ticking tables](../../../concept
 </Param>
 <Param name="spec" type="FunctionGeneratedTableSpec">
 
-A [`FunctionGeneratedTableSpec`](/core/javadoc/io/deephaven/engine/table/impl/util/FunctionGeneratedTableSpec.html) describing how the table is generated and refreshed. Build it with the `FunctionGeneratedTableSpec.builder` method and these options. For details, see [Control the result with `FunctionGeneratedTableSpec`](../../../how-to-guides/function-generated-tables.md#control-the-result-with-functiongeneratedtablespec).
+A [`FunctionGeneratedTableSpec`](/core/javadoc/io/deephaven/engine/table/impl/util/FunctionGeneratedTableSpec.html) describing how the table is generated and refreshed. Build it with the `FunctionGeneratedTableSpec.builder` method and the options listed in [`FunctionGeneratedTableSpec` options](#functiongeneratedtablespec-options).
+
+</Param>
+</ParamTable>
+
+### `FunctionGeneratedTableSpec` options
+
+The [`FunctionGeneratedTableSpec` builder](/core/javadoc/io/deephaven/engine/table/impl/util/FunctionGeneratedTableSpec.Builder.html) accepts the following options. For details, see [Control the result with `FunctionGeneratedTableSpec`](../../../how-to-guides/function-generated-tables.md#control-the-result-with-functiongeneratedtablespec).
 
 - [`tableSupplier`](/core/javadoc/io/deephaven/engine/table/impl/util/FunctionGeneratedTableSpec.Builder.html): Takes the `tableGenerator`. Set exactly one of `tableSupplier` and `retainingLastTableSupplier`, or `build` throws an `IllegalArgumentException`.
 - [`retainingLastTableSupplier`](/core/javadoc/io/deephaven/engine/table/impl/util/FunctionGeneratedTableSpec.Builder.html): Takes a `Supplier<Optional<Table>>` in place of the `tableGenerator`. The supplier can return an empty `Optional` to skip a refresh. When it skips, a non-blink result keeps its previous rows and sends no update, and a blink result becomes empty. If it skips on the first invocation, the spec must supply a `tableDefinition`.
@@ -63,9 +72,6 @@ A [`FunctionGeneratedTableSpec`](/core/javadoc/io/deephaven/engine/table/impl/ut
 
   See [Copy data or delegate to the generated table](../../../how-to-guides/function-generated-tables.md#copy-data-or-delegate-to-the-generated-table).
 - [`blinkTable`](/core/javadoc/io/deephaven/engine/table/impl/util/FunctionGeneratedTableSpec.Builder.html): Makes the result a [blink table](../../../conceptual/table-types.md#specialization-3-blink) when set to `true`. A [blink table](../../../conceptual/table-types.md#specialization-3-blink) keeps only the rows generated during the current [update cycle](../../../conceptual/table-update-model.md). A blink result requires `refreshInterval` or dependencies. Without either, `build` throws an `IllegalArgumentException`.
-
-</Param>
-</ParamTable>
 
 ## Returns
 
