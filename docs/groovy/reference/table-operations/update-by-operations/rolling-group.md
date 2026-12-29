@@ -2,7 +2,7 @@
 title: RollingGroup
 ---
 
-`RollingGroup` creates a rolling group for an [`updateBy`](./updateBy.md) table operation. For each row, it collects the values in a window of rows into an [array](../../query-language/types/arrays.md). The window is measured in ticks, which are rows, or in time.
+`RollingGroup` creates a rolling group for an [`updateBy`](./updateBy.md) table operation. For each row, it collects the values in a window of rows into an [array](../../query-language/types/arrays.md). The window is measured in ticks (rows) or in time.
 
 To calculate a value from each window without storing the array, use [`RollingFormula`](./rolling-formula.md).
 

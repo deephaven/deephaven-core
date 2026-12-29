@@ -2,7 +2,7 @@
 title: RollingCountWhere
 ---
 
-`RollingCountWhere` creates a rolling count of the rows that pass a set of filters for an [`updateBy`](./updateBy.md) table operation. For each row, it counts the matching rows in a window of rows. The window is measured in ticks, which are rows, or in time.
+`RollingCountWhere` creates a rolling count of the rows that pass a set of filters for an [`updateBy`](./updateBy.md) table operation. For each row, it counts the matching rows in a window of rows. The window is measured in ticks (rows) or in time.
 
 To count the non-null values in a column, use [`RollingCount`](./rolling-count.md). To count matching rows over all rows so far instead of a fixed window, use [`CumCountWhere`](./cum-count-where.md).
 

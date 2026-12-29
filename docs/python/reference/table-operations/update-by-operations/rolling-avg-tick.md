@@ -34,7 +34,7 @@ The columns to calculate the rolling average for, as a string or a sequence of s
 
 - `"AvgX = X"` writes the rolling average of `X` to a new column, `AvgX`.
 - `"X"` replaces `X` with its rolling average.
-- An empty sequence calculates the rolling average for every numeric, `char`, and Boolean column in the table except the grouping columns.
+- `None` or an empty sequence calculates the rolling average for every numeric, `char`, and Boolean column in the table except the grouping columns.
 
 Output columns are `double`, or `BigDecimal` when the input is `BigDecimal` or `BigInteger`.
 

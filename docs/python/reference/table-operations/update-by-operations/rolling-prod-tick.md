@@ -25,7 +25,7 @@ The columns to calculate the rolling product for, as a string or a sequence of s
 
 - `"ProdX = X"` writes the rolling product of `X` to a new column, `ProdX`.
 - `"X"` replaces `X` with its rolling product.
-- An empty sequence calculates the rolling product for every numeric and `char` column in the table except the grouping columns.
+- `None` or an empty sequence calculates the rolling product for every numeric and `char` column in the table except the grouping columns.
 
 Boolean columns are not supported. If the table has a Boolean column, list the other columns explicitly.
 

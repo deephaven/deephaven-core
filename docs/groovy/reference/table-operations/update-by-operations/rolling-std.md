@@ -2,7 +2,7 @@
 title: RollingStd
 ---
 
-`RollingStd` creates a rolling sample standard deviation for an [`updateBy`](./updateBy.md) table operation. For each row, it calculates the sample standard deviation of the values in a window of rows. The window is measured in ticks, which are rows, or in time.
+`RollingStd` creates a rolling sample standard deviation for an [`updateBy`](./updateBy.md) table operation. For each row, it calculates the sample standard deviation of the values in a window of rows. The window is measured in ticks (rows) or in time.
 
 To give recent rows more weight, use [`EmStd`](./em-std.md).
 
@@ -120,6 +120,7 @@ When the `byColumns` argument of [`updateBy`](./updateBy.md#parameters) names gr
 - **Null values**: Null values are skipped. The result is null when the window has no rows, or only null values.
 - **One value**: A sample standard deviation needs at least two values. When the window has only one non-null value, the result is NaN, or null when the output column is `BigDecimal`.
 - **NaN values**: The result is NaN for every row whose window contains a NaN value.
+- **Equal or nearly equal values**: When the values in a window are equal, or differ by very little relative to their size, rounding can make the result NaN or inaccurate. When the output column is `BigDecimal`, rounding can cause the operation to fail instead.
 - **Null timestamps (time-based windows only)**: The result is null for a row with a null timestamp. That row is not included in the windows of other rows.
 
 ## Examples

@@ -2,7 +2,7 @@
 title: RollingMin
 ---
 
-`RollingMin` creates a rolling minimum for an [`updateBy`](./updateBy.md) table operation. For each row, it finds the lowest value in a window of rows. The window is measured in ticks, which are rows, or in time.
+`RollingMin` creates a rolling minimum for an [`updateBy`](./updateBy.md) table operation. For each row, it finds the lowest value in a window of rows. The window is measured in ticks (rows) or in time.
 
 To find the lowest value of all rows so far instead of a fixed window, use [`CumMin`](./cum-min.md).
 
@@ -61,9 +61,9 @@ The input/output column name pairs:
 
 - `"MinX = X"` writes the rolling minimum of `X` to a new column, `MinX`.
 - `"X"` replaces `X` with its rolling minimum.
-- With a tick-based window, omitting the pairs calculates the rolling minimum for every numeric, `char`, and other comparable column in the table except the grouping columns. Comparable columns include `String` and `Instant` columns.
+- With a tick-based window, omitting the pairs calculates the rolling minimum for every supported column in the table except the grouping columns.
 
-Boolean columns are not supported.
+Numeric, `char`, and other comparable columns are supported, including `String` and `Instant` columns. Boolean columns are not supported.
 
 With a time-based window, list the columns explicitly. Omitting the pairs, or using the timestamp column as an input in a pair, causes the operation to fail.
 

@@ -25,7 +25,7 @@ The columns to calculate the rolling sum for, as a string or a sequence of strin
 
 - `"SumX = X"` writes the rolling sum of `X` to a new column, `SumX`.
 - `"X"` replaces `X` with its rolling sum.
-- An empty sequence calculates the rolling sum for every numeric, `char`, and Boolean column in the table except the grouping columns.
+- `None` or an empty sequence calculates the rolling sum for every numeric, `char`, and Boolean column in the table except the grouping columns.
 
 Output columns are `long` for integer, `char`, and Boolean inputs, and `double` for `float` and `double` inputs. `BigInteger` and `BigDecimal` inputs keep their type.
 

@@ -2,7 +2,7 @@
 title: RollingProduct
 ---
 
-`RollingProduct` creates a rolling product for an [`updateBy`](./updateBy.md) table operation. For each row, it multiplies the values in a window of rows. The window is measured in ticks, which are rows, or in time.
+`RollingProduct` creates a rolling product for an [`updateBy`](./updateBy.md) table operation. For each row, it multiplies the values in a window of rows. The window is measured in ticks (rows) or in time.
 
 To multiply all rows so far instead of a fixed window, use [`CumProd`](./cum-prod.md).
 

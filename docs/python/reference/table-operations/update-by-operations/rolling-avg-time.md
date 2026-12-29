@@ -40,9 +40,9 @@ The columns to calculate the rolling average for, as a string or a sequence of s
 
 - `"AvgX = X"` writes the rolling average of `X` to a new column, `AvgX`.
 - `"X"` replaces `X` with its rolling average.
-- An empty sequence calculates the rolling average for every numeric, `char`, and Boolean column in the table except the grouping columns.
+- `None` or an empty sequence calculates the rolling average for every numeric, `char`, and Boolean column in the table except the grouping columns.
 
-If the timestamp column is a `long` column, list the other columns explicitly. An empty `cols`, or one that uses the timestamp column as an input, causes the operation to fail.
+If the timestamp column is a `long` column, list the other columns explicitly. In that case, setting `cols` to `None` or an empty sequence, or using the timestamp column as an input, causes the operation to fail.
 
 Output columns are `double`, or `BigDecimal` when the input is `BigDecimal` or `BigInteger`.
 

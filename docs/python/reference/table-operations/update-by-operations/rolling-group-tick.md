@@ -25,7 +25,7 @@ The columns to calculate the rolling group for, as a string or a sequence of str
 
 - `"GroupX = X"` writes the rolling group of `X` to a new column, `GroupX`.
 - `"X"` replaces `X` with its rolling group.
-- An empty sequence calculates the rolling group for every column in the table except the grouping columns.
+- `None` or an empty sequence calculates the rolling group for every column in the table except the grouping columns.
 
 Each output cell is an [array](../../query-language/types/arrays.md) of the input column's values, in row order.
 

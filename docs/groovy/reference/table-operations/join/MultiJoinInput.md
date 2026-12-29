@@ -25,7 +25,7 @@ MultiJoinInput.from(columnsToMatch, inputTables...)
 
 ## Parameters
 
-In every form of `columnsToMatch`, a match has the format `"ResultKey = SourceKey"`, or `"Key"` when the key column keeps its name in the result.
+In `keys` and every form of `columnsToMatch`, a match has the format `"ResultKey = SourceKey"`, or `"Key"` when the key column keeps its name in the result.
 
 In every form of `columnsToAdd`, an addition has the format `"ResultColumn = SourceColumn"`, or `"Column"` when the column keeps its name in the result. If `columnsToAdd` is omitted or empty, every column that is not a key column is added.
 

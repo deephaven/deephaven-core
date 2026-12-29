@@ -34,7 +34,7 @@ The columns to calculate the rolling maximum for, as a string or a sequence of s
 
 Numeric, `char`, and other comparable columns are supported, including `String` and `Instant` columns. Boolean columns are not supported.
 
-List the columns explicitly. An empty `cols`, or one that uses the timestamp column as an input, causes the operation to fail.
+List the columns explicitly. Setting `cols` to `None` or an empty sequence, or using the timestamp column as an input, causes the operation to fail.
 
 Output columns have the same type as the input.
 

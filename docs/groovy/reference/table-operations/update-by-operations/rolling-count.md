@@ -2,7 +2,7 @@
 title: RollingCount
 ---
 
-`RollingCount` creates a rolling count for an [`updateBy`](./updateBy.md) table operation. For each row, it counts the values that are not [null](../../query-language/types/nulls.md) in a window of rows. The window is measured in ticks, which are rows, or in time.
+`RollingCount` creates a rolling count for an [`updateBy`](./updateBy.md) table operation. For each row, it counts the values that are not [null](../../query-language/types/nulls.md) in a window of rows. The window is measured in ticks (rows) or in time.
 
 To count rows that meet a condition, use [`RollingCountWhere`](./rolling-count-where.md).
 

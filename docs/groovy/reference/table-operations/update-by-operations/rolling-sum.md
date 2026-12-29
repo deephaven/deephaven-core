@@ -2,7 +2,7 @@
 title: RollingSum
 ---
 
-`RollingSum` creates a rolling sum for an [`updateBy`](./updateBy.md) table operation. For each row, it adds up the values in a window of rows. The window is measured in ticks, which are rows, or in time.
+`RollingSum` creates a rolling sum for an [`updateBy`](./updateBy.md) table operation. For each row, it adds up the values in a window of rows. The window is measured in ticks (rows) or in time.
 
 To add up all rows so far instead of a fixed window, use [`CumSum`](./cum-sum.md). To give recent rows more weight, use [`Ems`](./ems.md).
 

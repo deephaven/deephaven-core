@@ -2,7 +2,7 @@
 title: RollingWAvg
 ---
 
-`RollingWAvg` creates a rolling weighted average for an [`updateBy`](./updateBy.md) table operation. For each row, it averages the values in a window of rows, using weights from another column. The window is measured in ticks, which are rows, or in time.
+`RollingWAvg` creates a rolling weighted average for an [`updateBy`](./updateBy.md) table operation. For each row, it averages the values in a window of rows, using weights from another column. The window is measured in ticks (rows) or in time.
 
 To give every value the same weight, use [`RollingAvg`](./rolling-avg.md).
 

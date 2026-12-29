@@ -25,7 +25,7 @@ The columns to calculate the rolling minimum for, as a string or a sequence of s
 
 - `"MinX = X"` writes the rolling minimum of `X` to a new column, `MinX`.
 - `"X"` replaces `X` with its rolling minimum.
-- An empty sequence calculates the rolling minimum for every numeric, `char`, and other comparable column in the table except the grouping columns. Comparable columns include `String` and `Instant` columns.
+- `None` or an empty sequence calculates the rolling minimum for every numeric, `char`, and other comparable column in the table except the grouping columns. Comparable columns include `String` and `Instant` columns.
 
 Boolean columns are not supported.
 

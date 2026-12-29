@@ -2,7 +2,7 @@
 title: RollingFormula
 ---
 
-`RollingFormula` creates a rolling calculation from a user-defined [formula](../../../how-to-guides/formulas.md) for an [`updateBy`](./updateBy.md) table operation. For each row, it applies a formula to the values in a window of rows. The window is measured in ticks, which are rows, or in time.
+`RollingFormula` creates a rolling calculation from a user-defined [formula](../../../how-to-guides/formulas.md) for an [`updateBy`](./updateBy.md) table operation. For each row, it applies a formula to the values in a window of rows. The window is measured in ticks (rows) or in time.
 
 For common calculations, Deephaven has dedicated operations, such as [`RollingSum`](./rolling-sum.md) and [`RollingAvg`](./rolling-avg.md). To keep the values in each window as an array, use [`RollingGroup`](./rolling-group.md).
 

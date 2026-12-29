@@ -25,7 +25,7 @@ The columns to calculate the rolling maximum for, as a string or a sequence of s
 
 - `"MaxX = X"` writes the rolling maximum of `X` to a new column, `MaxX`.
 - `"X"` replaces `X` with its rolling maximum.
-- An empty sequence calculates the rolling maximum for every numeric, `char`, and other comparable column in the table except the grouping columns. Comparable columns include `String` and `Instant` columns.
+- `None` or an empty sequence calculates the rolling maximum for every numeric, `char`, and other comparable column in the table except the grouping columns. Comparable columns include `String` and `Instant` columns.
 
 Boolean columns are not supported.
 

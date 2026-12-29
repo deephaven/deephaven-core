@@ -25,7 +25,7 @@ The columns to calculate the rolling count for, as a string or a sequence of str
 
 - `"CountX = X"` writes the rolling count of `X` to a new column, `CountX`.
 - `"X"` replaces `X` with its rolling count.
-- An empty sequence calculates the rolling count for every column in the table except the grouping columns.
+- `None` or an empty sequence calculates the rolling count for every column in the table except the grouping columns.
 
 `Instant` columns are not supported. If the table has an `Instant` column, list the other columns explicitly.
 

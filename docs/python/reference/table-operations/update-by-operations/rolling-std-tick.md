@@ -27,7 +27,7 @@ The columns to calculate the rolling standard deviation for, as a string or a se
 
 - `"StdX = X"` writes the rolling standard deviation of `X` to a new column, `StdX`.
 - `"X"` replaces `X` with its rolling standard deviation.
-- An empty sequence calculates the rolling standard deviation for every numeric and `char` column in the table except the grouping columns.
+- `None` or an empty sequence calculates the rolling standard deviation for every numeric and `char` column in the table except the grouping columns.
 
 Output columns are `double`, or `BigDecimal` when the input is `BigDecimal` or `BigInteger`.
 
@@ -73,6 +73,7 @@ When the `by` argument of [`update_by`](./updateBy.md#parameters) names grouping
 - **Null values**: Null values are skipped. The result is null when the window has no rows, or only null values.
 - **One value**: A sample standard deviation needs at least two values. When the window has only one non-null value, the result is NaN, or null when the output column is `BigDecimal`.
 - **NaN values**: The result is NaN for every row whose window contains a NaN value.
+- **Equal or nearly equal values**: When the values in a window are equal, or differ by very little relative to their size, rounding can make the result NaN or inaccurate. When the output column is `BigDecimal`, rounding can cause the operation to fail instead.
 
 ## Examples
 

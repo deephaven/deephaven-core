@@ -32,7 +32,7 @@ The columns to calculate the rolling count for, as a string or a sequence of str
 - `"CountX = X"` writes the rolling count of `X` to a new column, `CountX`.
 - `"X"` replaces `X` with its rolling count.
 
-List the columns explicitly. An empty `cols`, or one that uses the timestamp column as an input, causes the operation to fail.
+List the columns explicitly. Setting `cols` to `None` or an empty sequence, or using the timestamp column as an input, causes the operation to fail.
 
 `Instant` columns are not supported as inputs.
 

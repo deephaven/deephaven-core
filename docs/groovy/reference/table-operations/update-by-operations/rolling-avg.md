@@ -2,7 +2,7 @@
 title: RollingAvg
 ---
 
-`RollingAvg` creates a rolling simple moving average (SMA) for an [`updateBy`](./updateBy.md) table operation. For each row, it averages the values in a window of rows, giving each value equal weight. The window is measured in ticks, which are rows, or in time.
+`RollingAvg` creates a rolling simple moving average (SMA) for an [`updateBy`](./updateBy.md) table operation. For each row, it averages the values in a window of rows, giving each value equal weight. The window is measured in ticks (rows) or in time.
 
 To give recent rows more weight, use [`Ema`](./ema.md). To take the weights from another column, use [`RollingWAvg`](./rolling-wavg.md).
 

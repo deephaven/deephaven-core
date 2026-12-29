@@ -2,7 +2,7 @@
 title: table
 ---
 
-`table` returns the table that underlies a [partitioned table](../../../how-to-guides/partitioned-tables.md). The underlying table is an ordinary table with one row for each constituent table. It has any key columns, and a constituent column that holds the constituent tables.
+`table` returns the table that underlies a [partitioned table](../../../how-to-guides/partitioned-tables.md). The underlying table is an ordinary table with one row for each constituent table. It has the key columns, if there are any, and a constituent column that holds the constituent tables. It can also have other columns if the partitioned table was created from a table that has them.
 
 To convert the underlying table back into a partitioned table, use one of the [`PartitionedTableFactory.of`](/core/javadoc/io/deephaven/engine/table/PartitionedTableFactory.html#of(io.deephaven.engine.table.Table)) methods:
 

@@ -41,7 +41,7 @@ The columns to calculate the rolling weighted average for, as a string or a sequ
 
 - `"WAvgX = X"` writes the rolling weighted average of `X` to a new column, `WAvgX`.
 - `"X"` replaces `X` with its rolling weighted average.
-- An empty sequence calculates the rolling weighted average for every numeric and `char` column in the table, including the weight column, except the grouping columns.
+- `None` or an empty sequence calculates the rolling weighted average for every numeric and `char` column in the table, including the weight column, except the grouping columns.
 
 Boolean columns are not supported.
 
