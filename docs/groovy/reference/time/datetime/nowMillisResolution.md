@@ -4,7 +4,7 @@ title: nowMillisResolution
 
 `nowMillisResolution` returns the current [date-time](../../query-language/types/date-time.md) as an `Instant` with millisecond resolution, according to the [current clock](./currentClock.md). For nanosecond resolution, use [`now`](./now.md).
 
-The current clock is the system clock unless [`setClock`](./setClock.md) has set a different one. During a replay simulation, for example, the current clock can return the replay time. To always use the system clock, use [`nowSystemMillisResolution`](./nowSystemMillisResolution.md).
+The current clock is the system clock unless [`setClock`](./setClock.md) has set a different one, such as a simulated clock. [Replaying historical data](../../../how-to-guides/replay-data.md) does not change the current clock. To always use the system clock, use [`nowSystemMillisResolution`](./nowSystemMillisResolution.md).
 
 ## Syntax
 
@@ -29,6 +29,7 @@ println nowMillisResolution()
 ## Related documentation
 
 - [Time in Deephaven](../../../conceptual/time-in-deephaven.md)
+- [Replay data from static tables](../../../how-to-guides/replay-data.md)
 - [`currentClock`](./currentClock.md)
 - [`now`](./now.md)
 - [`nowSystemMillisResolution`](./nowSystemMillisResolution.md)

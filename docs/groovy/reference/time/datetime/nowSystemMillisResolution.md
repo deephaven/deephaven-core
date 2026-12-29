@@ -4,7 +4,7 @@ title: nowSystemMillisResolution
 
 `nowSystemMillisResolution` returns the current [date-time](../../query-language/types/date-time.md) as an `Instant` with millisecond resolution, according to the system clock. For nanosecond resolution, use [`nowSystem`](./nowSystem.md).
 
-This method ignores any clock set with [`setClock`](./setClock.md), so it returns the system time even during a replay simulation. To use the [current clock](./currentClock.md), which can return the replay time, use [`nowMillisResolution`](./nowMillisResolution.md).
+This method ignores any clock set with [`setClock`](./setClock.md). To use the [current clock](./currentClock.md), which can be a simulated clock, use [`nowMillisResolution`](./nowMillisResolution.md).
 
 ## Syntax
 

@@ -17,7 +17,7 @@ get_constituent(key_values: Any | Sequence[Any]) -> Table | None
 
 The key values of the constituent table to return. Give one value for each key column, in the order of the partitioned table's [`key_columns`](./metadata-methods.md#key_columns). When there is only one key column, the value does not need to be in a sequence.
 
-To match a null key, use a sequence that contains `None`, such as `[None]`.
+To match a null key or an empty string, use a sequence, such as `[None]` or `[""]`.
 
 </Param>
 </ParamTable>

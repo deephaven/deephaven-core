@@ -18,7 +18,7 @@ constituentFor(keyColumnValues...)
 <ParamTable>
 <Param name="keyColumnValues" type="Object...">
 
-The key values of the constituent table to return. Give one value for each key column, in the order of [`keyColumnNames`](./keyColumnNames.md).
+The key values of the constituent table to return. Give one value for each key column, in the order of [`keyColumnNames`](./keyColumnNames.md). To match a null key when there is only one key column, pass `(Object) null`.
 
 </Param>
 </ParamTable>

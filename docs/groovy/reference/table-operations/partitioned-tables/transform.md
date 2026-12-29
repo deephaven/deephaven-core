@@ -39,7 +39,7 @@ Set this to `true` if the partitioned table is static but `transformer` can retu
 </Param>
 <Param name="dependencies" type="NotificationQueue.Dependency...">
 
-Any other [refreshing](../../../conceptual/table-types.md#standard-streaming-tables) tables or partitioned tables that `transformer` uses. During update processing, `transformer` is not applied to new or changed constituents until these are up to date.
+Any other [refreshing](../../../conceptual/table-types.md#standard-streaming-tables) tables that `transformer` uses. For a partitioned table, pass its underlying [`table`](./table.md), such as `otherPartitionedTable.table()`. During update processing, `transformer` is not applied to new or changed constituents until these are up to date.
 
 </Param>
 </ParamTable>

@@ -49,7 +49,7 @@ Methods that take another table, such as joins, [`where_in`](../filter/where-in.
 - **An ordinary table**: The operation runs on each constituent with the whole table.
 - **Another proxy**: The operation runs on each pair of constituents that have the same key values. The partitioned tables must have the same number of key columns, with matching data types. The parameters of the proxy that the method is called on control the checks.
 
-[`where_in`](../filter/where-in.md) and [`where_not_in`](../filter/where-not-in.md) are an exception. When both inputs are proxies and every column to match is a key column that [`partition_by`](../group-and-aggregate/partitionBy.md) created in both partitioned tables, these filters compare the key values of all constituents instead of working on pairs. The `require_matching_keys` and `sanity_check_joins` parameters have no effect on these calls. This exception does not apply after an operation that can change the key columns, such as [`agg_by`](../group-and-aggregate/aggBy.md).
+[`where_in`](../filter/where-in.md) and [`where_not_in`](../filter/where-not-in.md) are an exception. When both inputs are proxies and every column to match is a key column that [`partition_by`](../group-and-aggregate/partitionBy.md) or [`partitioned_agg_by`](../group-and-aggregate/partitionedAggBy.md) created in both partitioned tables, these filters compare the key values of all constituents instead of working on pairs. The `require_matching_keys` and `sanity_check_joins` parameters have no effect on these calls. This exception does not apply after an operation that can change the key columns, such as [`agg_by`](../group-and-aggregate/aggBy.md).
 
 > [!CAUTION]
 > When an operation runs on pairs of constituents, rows in one pair never match rows in another. If a join or filter key appears in more than one constituent, the result can differ from the same operation on unpartitioned tables. This affects joins, [`where_in`](../filter/where-in.md), and [`where_not_in`](../filter/where-not-in.md). Partition both tables so that rows that should match have the same partition key values.
@@ -163,6 +163,7 @@ result = joined_proxy.target.merge()
 - [`empty_table`](../create/emptyTable.md)
 - [`merge`](./partitioned-table-merge.md)
 - [`partition_by`](../group-and-aggregate/partitionBy.md)
+- [`partitioned_agg_by`](../group-and-aggregate/partitionedAggBy.md)
 - [`partitioned_transform`](./partitioned-transform.md)
 - [`PartitionedTable` metadata properties](./metadata-methods.md)
 - [`transform`](./transform.md)
