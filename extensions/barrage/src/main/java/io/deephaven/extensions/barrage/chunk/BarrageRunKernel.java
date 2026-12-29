@@ -54,6 +54,10 @@ public interface BarrageRunKernel {
     /**
      * Expands run-end encoded data back into a flat chunk. Reads {@code runEnds} (cumulative 1-based end positions) and
      * {@code runValues} (one value per run) and fills {@code dst} starting at {@code outOffset}.
+     * <p>
+     * The kernel trusts {@code runEnds}: run ends read from the wire must first pass
+     * {@link WireValidation#checkRunEnds}, which guarantees one run end per run value, run ends that increase, and a
+     * last run end equal to the row count.
      */
     void decodeRunEnds(
             IntChunk<Values> runEnds,

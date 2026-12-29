@@ -1,4 +1,4 @@
-FROM deephaven/slim-base:local-build as install
+FROM dh.invalid/deephaven/slim-base:local-build as install
 
 COPY licenses/ /
 
@@ -9,7 +9,7 @@ ADD serverApplicationDist/server-${DEEPHAVEN_VERSION}.tar /opt/deephaven
 RUN set -eux; \
     ln -s /opt/deephaven/server-${DEEPHAVEN_VERSION} /opt/deephaven/server
 
-FROM deephaven/slim-base:local-build
+FROM dh.invalid/deephaven/slim-base:local-build
 
 COPY --from=install / /
 VOLUME /data

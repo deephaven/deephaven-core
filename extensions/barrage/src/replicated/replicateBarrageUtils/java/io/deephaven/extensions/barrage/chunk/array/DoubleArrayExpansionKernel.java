@@ -108,7 +108,8 @@ public class DoubleArrayExpansionKernel implements ArrayExpansionKernel<double[]
         final WritableObjectChunk<double[], A> result = BaseChunkReader.castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, itemsInBatch),
+                itemsInBatch,
+                totalRows,
                 WritableObjectChunk::makeWritableChunk,
                 WritableChunk::asWritableObjectChunk);
 

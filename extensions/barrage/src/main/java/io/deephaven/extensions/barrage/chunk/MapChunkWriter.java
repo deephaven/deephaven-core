@@ -17,6 +17,7 @@ import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.rowset.RowSetBuilderSequential;
 import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.table.impl.util.unboxer.ChunkUnboxer;
+import io.deephaven.util.BooleanUtils;
 import io.deephaven.extensions.barrage.BarrageOptions;
 import io.deephaven.util.datastructures.LongSizedDataStructure;
 import org.jetbrains.annotations.NotNull;
@@ -109,6 +110,7 @@ public class MapChunkWriter<T>
             if (keyWriterChunkType == ChunkType.Object) {
                 keyChunk = keyObjChunk;
             } else {
+                booleansAsBytes(keyObjChunk, keyWriterChunkType);
                 // note that we do not close the unboxer since we steal the inner chunk and pass to key context
                 // noinspection unchecked
                 keyChunk = (WritableChunk<Values>) ChunkUnboxer.getUnboxer(keyWriterChunkType, keyObjChunk.capacity())
@@ -122,6 +124,7 @@ public class MapChunkWriter<T>
             if (valueWriterChunkType == ChunkType.Object) {
                 valueChunk = valueObjChunk;
             } else {
+                booleansAsBytes(valueObjChunk, valueWriterChunkType);
                 // note that we do not close the unboxer since we steal the inner chunk and pass to value context
                 // noinspection unchecked
                 valueChunk = (WritableChunk<Values>) ChunkUnboxer
@@ -129,6 +132,25 @@ public class MapChunkWriter<T>
                 valueObjChunk.close();
             }
             valueContext = valueWriter.makeContext(valueChunk, 0);
+        }
+
+        /**
+         * Replaces each {@link Boolean} in {@code chunk} with the byte the Boolean writer expects, as
+         * {@link UnionChunkWriter} does: a Boolean key or value writes from a byte chunk, and the byte unboxer accepts
+         * only {@link Byte} objects.
+         */
+        private void booleansAsBytes(
+                @NotNull final WritableObjectChunk<Object, Values> chunk,
+                @NotNull final ChunkType writerChunkType) {
+            if (writerChunkType != ChunkType.Byte) {
+                return;
+            }
+            for (int ii = 0; ii < chunk.size(); ++ii) {
+                final Object value = chunk.get(ii);
+                if (value instanceof Boolean) {
+                    chunk.set(ii, BooleanUtils.booleanAsByte((Boolean) value));
+                }
+            }
         }
 
         @Override

@@ -45,7 +45,7 @@ The following operations preserve the `keyColumns` and `uniqueKeys` attributes:
 
 An `updateView` whose arguments are all bare names of existing columns, such as `updateView("Key1", "Value")`, is an exception. It drops both attributes when applied directly to a table that `withUniqueKeys`, [`withKeys`](./withKeys.md), [`withAttributes`](./withAttributes.md), [`withoutAttributes`](../create/withoutAttributes.md), or [`retainingAttributes`](./retainingAttributes.md) returns. It also drops them when applied to the result of `flatten` on a keyed table whose row set is already flat. A formula that copies or renames a column, such as `updateView("KeyCopy = Key1")`, keeps them.
 
-[`wouldMatch`](../filter/would-match.md) does not reliably preserve the attributes. Call `withKeys` or `withUniqueKeys` on its result if you need them.
+[`wouldMatch`](../filter/would-match.md) does not reliably preserve the attributes. To keep them, call [`withKeys`](./withKeys.md) or `withUniqueKeys` on its result.
 
 [`withAttributes`](./withAttributes.md) and [`withoutAttributes`](../create/withoutAttributes.md) are a separate case: they preserve every attribute that the call does not explicitly add or remove, so `keyColumns` and `uniqueKeys` survive unless the call names those attributes.
 

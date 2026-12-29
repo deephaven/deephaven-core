@@ -80,8 +80,8 @@ public class GeneratedFilterKernel implements io.deephaven.engine.table.impl.sel
     private final java.lang.String p3;
 
     public GeneratedFilterKernel(Table __table, RowSet __fullSet, QueryScopeParam... __params) {
-        this.p1 = (java.lang.Integer) __params[0].getValue();
-        this.p2 = (java.lang.Float) __params[1].getValue();
+        this.p1 = (int) __params[0].getValue();
+        this.p2 = (float) __params[1].getValue();
         this.p3 = (java.lang.String) __params[2].getValue();
     }
     @Override

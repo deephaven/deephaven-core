@@ -2,11 +2,11 @@
 title: dayOfMonth
 ---
 
-`dayOfMonth` returns the integer value of the day of the month for an input [date-time](../../query-language/types/date-time.md) and specified time zone.
+`dayOfMonth` returns the day of the month for a [date-time](../../query-language/types/date-time.md). An [`Instant`](../../query-language/types/date-time.md#instant) has no time zone, so it is read in the time zone passed as `timeZone`. A [`ZonedDateTime`](../../query-language/types/date-time.md#zoneddatetime) is read in its own time zone. A `LocalDateTime` or `LocalDate` has no time zone and is used as is.
 
 ## Syntax
 
-```
+```groovy syntax
 dayOfMonth(instant, timeZone)
 dayOfMonth(dateTime)
 dayOfMonth(localDateTime)
@@ -18,17 +18,17 @@ dayOfMonth(localDate)
 <ParamTable>
 <Param name="instant" type="Instant">
 
-The Instant for which to find the day of the month.
+The instant for which to find the day of the month. Used with `timeZone`.
 
 </Param>
 <Param name="timeZone" type="ZoneId">
 
-The time zone to use when interpreting the [date-time](../../query-language/types/date-time.md).
+The time zone used to interpret `instant`.
 
 </Param>
 <Param name="dateTime" type="ZonedDateTime">
 
-The zoned date-time for which to find the day of the month.
+The zoned date-time for which to find the day of the month, in its own time zone.
 
 </Param>
 <Param name="localDateTime" type="LocalDateTime">
@@ -45,22 +45,42 @@ The local date for which to find the day of the month.
 
 ## Returns
 
-Returns a 1-based int value of the day of the month.
+The 1-based day of the month as an `int`, or [`NULL_INT`](../../query-language/types/nulls.md) if any input is `null`.
 
 ## Examples
 
-```groovy order=:log
-datetime = parseInstant("2024-02-29T01:23:45 ET")
-datetime_zoned = toZonedDateTime(datetime, timeZone("MT"))
+The following example gets the day of the month for the same instant in two time zones. The two results differ because 01:23:45 ET on February 29 is still February 28 in the `MT` time zone.
 
-println dayOfMonth(datetime, timeZone("ET"))
-println dayOfMonth(datetime_zoned)
+```groovy order=:log
+instant = parseInstant("2024-02-29T01:23:45 ET")
+dateTime = toZonedDateTime(instant, timeZone("MT"))
+
+println dayOfMonth(instant, timeZone("ET"))
+println dayOfMonth(dateTime)
 ```
 
-## Related Documentation
+The following example uses `dayOfMonth` in a [query string](../../../how-to-guides/query-string-overview.md) to add the day of the month to a table.
+
+```groovy order=source
+source = emptyTable(4).update(
+    "Timestamp = '2024-02-28T12:00:00 ET' + ii * DAY",
+    "Day = dayOfMonth(Timestamp, 'ET')"
+)
+```
+
+## Related documentation
 
 - [Time in Deephaven](../../../conceptual/time-in-deephaven.md)
+- [Query language built-in constants](../../../how-to-guides/built-in-constants.md)
+- [An overview of query strings](../../../how-to-guides/query-string-overview.md)
+- [Date-time literals in query strings](../../../how-to-guides/date-time-literals.md)
+- [Date-time type](../../query-language/types/date-time.md)
+- [Nulls](../../query-language/types/nulls.md)
+- [`dayOfWeek`](./dayOfWeek.md)
+- [`dayOfYear`](./dayOfYear.md)
 - [`parseInstant`](./parseInstant.md)
-- [`toZonedDateTime`](./toZonedDateTime.md)
 - [`timeZone`](./timeZone.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/time/DateTimeUtils.html#dayOfMonth(java.time.Instant,java.time.ZoneId))
+- [`toZonedDateTime`](./toZonedDateTime.md)
+- [`emptyTable`](../../table-operations/create/emptyTable.md)
+- [`update`](../../table-operations/select/update.md)
+- [Javadoc](/core/javadoc/io/deephaven/time/DateTimeUtils.html#dayOfMonth(java.time.Instant,java.time.ZoneId))

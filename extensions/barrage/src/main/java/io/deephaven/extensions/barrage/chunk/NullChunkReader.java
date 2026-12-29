@@ -36,13 +36,24 @@ public class NullChunkReader<READ_CHUNK_TYPE extends WritableChunk<Values>> exte
         final WritableChunk<Values> chunk = castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, nodeInfo.numElements),
+                nodeInfo.numElements,
+                totalRows,
                 resultType::makeWritableChunk,
                 c -> c);
 
-        chunk.fillWithNullValue(0, nodeInfo.numElements);
+        chunk.fillWithNullValue(outOffset, nodeInfo.numElements);
 
         // noinspection unchecked
         return (READ_CHUNK_TYPE) chunk;
+    }
+
+    /**
+     * Makes a chunk of {@code size} nulls, for a parent that reads the elements of a Null child without reading the
+     * child's field node through this reader.
+     */
+    WritableChunk<Values> makeNullChunk(final int size) {
+        final WritableChunk<Values> chunk = resultType.makeWritableChunk(size);
+        chunk.fillWithNullValue(0, size);
+        return chunk;
     }
 }

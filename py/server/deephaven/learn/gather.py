@@ -73,17 +73,20 @@ def table_to_numpy_2d(
         # The Java gatherer takes a columnMajorOrder flag, the opposite of is_row_major.
         column_major = not order.is_row_major
 
-        if np_type == np.byte:
+        # Match by kind and size, since numpy's integer types differ in size by platform (np.int_ is 32 bits on Windows
+        # with numpy 1.x)
+        kind_size = (np.dtype(np_type).kind, np.dtype(np_type).itemsize)
+        if kind_size == ("i", 1):
             buffer = _JGatherer.tensorBuffer2DByte(row_set, col_set, column_major)
-        elif np_type == np.short:
+        elif kind_size == ("i", 2):
             buffer = _JGatherer.tensorBuffer2DShort(row_set, col_set, column_major)
-        elif np_type == np.intc:
+        elif kind_size == ("i", 4):
             buffer = _JGatherer.tensorBuffer2DInt(row_set, col_set, column_major)
-        elif np_type == np.int_:
+        elif kind_size == ("i", 8):
             buffer = _JGatherer.tensorBuffer2DLong(row_set, col_set, column_major)
-        elif np_type == np.single:
+        elif kind_size == ("f", 4):
             buffer = _JGatherer.tensorBuffer2DFloat(row_set, col_set, column_major)
-        elif np_type == np.double:
+        elif kind_size == ("f", 8):
             buffer = _JGatherer.tensorBuffer2DDouble(row_set, col_set, column_major)
         else:
             raise ValueError(f"Data type {np_type} is not supported.")
