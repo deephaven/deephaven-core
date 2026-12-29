@@ -130,7 +130,7 @@ right = empty_table(10).update(["I = ii % 3", "B = `right` + ii", "C = Math.sin(
 result = full_outer_join(l_table=left, r_table=right, on=["I"], joins=["C"])
 ```
 
-The example below shows how to [join tables on match columns with different names](../../../how-to-guides/joins-exact-relational.md#match-columns-with-different-names) and [rename appended columns](../../../how-to-guides/joins-exact-relational.md#rename-joined-columns) when performing a `full_outer_join`. Both tables have a column named `Y`, so adding `Y` from the `right` table without renaming it would cause a name conflict.
+The example below shows how to [join tables on match columns with different names](../../../how-to-guides/joins-exact-relational.md#match-columns-with-different-names) and [rename joined columns](../../../how-to-guides/joins-exact-relational.md#rename-joined-columns) when performing a `full_outer_join`. Both tables have a column named `Y`, so adding `Y` from the `right` table without renaming it would cause a name conflict.
 
 ```python order=left,right,result
 from deephaven.experimental.outer_joins import full_outer_join

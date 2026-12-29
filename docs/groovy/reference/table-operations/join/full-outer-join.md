@@ -114,7 +114,7 @@ result = OuterJoinTools.fullOuterJoin(left, right, "I")
 
 Each `left` row where `I` is 1 or 2 matches three `right` rows, so it appears three times in `result`. The rows where `I` is 3, 4, or 5 have no match in `right`, so `B` and `C` are null. The rows where `I` is 0 have no match in `left`, so `A` is null.
 
-The following example creates two source tables and performs a `fullOuterJoin` on them. It specifies `C` as the only `columnsToAdd`, so `C` is the only column from the `right` table that is added to `result`.
+The following example creates two source tables and performs a `fullOuterJoin` on them. It specifies only `C` in the `columnsToAdd` argument, so `C` is the only column from the `right` table that is added to `result`.
 
 ```groovy order=left,right,result
 import io.deephaven.engine.util.TableTools
@@ -126,7 +126,7 @@ right = TableTools.emptyTable(10).update("I = ii % 3", "B = `right` + ii", "C = 
 result = OuterJoinTools.fullOuterJoin(left, right, "I", "C")
 ```
 
-The example below shows how to [join tables on match columns with different names](../../../how-to-guides/joins-exact-relational.md#match-columns-with-different-names) and [rename appended columns](../../../how-to-guides/joins-exact-relational.md#rename-joined-columns) when performing a `fullOuterJoin`. Both tables have a column named `Y`, so adding `Y` from the `right` table without renaming it would cause a name conflict.
+The example below shows how to [join tables on match columns with different names](../../../how-to-guides/joins-exact-relational.md#match-columns-with-different-names) and [rename joined columns](../../../how-to-guides/joins-exact-relational.md#rename-joined-columns) when performing a `fullOuterJoin`. Both tables have a column named `Y`, so adding `Y` from the `right` table without renaming it would cause a name conflict.
 
 ```groovy order=left,right,result
 import io.deephaven.engine.util.TableTools
