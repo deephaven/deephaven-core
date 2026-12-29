@@ -28,9 +28,9 @@ If `cols` is `None` or an empty list, `cum_max` calculates the cumulative maximu
 
 Applicable columns are:
 
-- Numeric columns.
-- `char` columns.
-- Columns of other comparable types, such as `String` and `Instant`, except Boolean columns.
+- Numeric columns
+- `char` columns
+- Columns of other comparable types, such as `String` and `Instant`, except Boolean columns
 
 </Param>
 </ParamTable>

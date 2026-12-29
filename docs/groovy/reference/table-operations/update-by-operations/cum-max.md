@@ -28,9 +28,9 @@ If no columns are given, as in `CumMax()`, `CumMax` calculates the cumulative ma
 
 Applicable columns are:
 
-- Numeric columns.
-- `char` columns.
-- Columns of other comparable types, such as `String` and `Instant`, except Boolean columns.
+- Numeric columns
+- `char` columns
+- Columns of other comparable types, such as `String` and `Instant`, except Boolean columns
 
 </Param>
 </ParamTable>
