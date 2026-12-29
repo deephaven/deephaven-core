@@ -258,21 +258,20 @@ def null_remap(dtype: DType) -> Callable[[Any], Any]:
     """Creates a function that replaces None with the Deephaven null value of the given DType.
 
     Pass the result as the remap argument of array() so that None values in the sequence become Deephaven nulls.
-    For bool_, the function returns NULL_BYTE, which array(bool_, ...) stores as True. To store a null in a bool_
-    array, pass None to array() without a remap.
+    To store a null in a bool_ array, pass None to array() without a remap.
 
     Args:
-        dtype (DType): a primitive DType or bool_
+        dtype (DType): a primitive DType. bool_ is not supported
 
     Returns:
         a Callable
 
     Raises:
-        TypeError: if dtype is not a primitive DType or bool_
+        TypeError: if dtype is not a primitive DType
     """
     null_value = _PRIMITIVE_DTYPE_NULL_MAP.get(dtype)
     if null_value is None:
-        raise TypeError("null_remap() must be called with a primitive DType or bool_")
+        raise TypeError("null_remap() must be called with a primitive DType")
 
     return lambda v: null_value if v is None else v
 
