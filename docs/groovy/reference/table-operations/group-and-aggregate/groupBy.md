@@ -2,7 +2,7 @@
 title: groupBy
 ---
 
-`groupBy` groups the rows of a table by its key columns (sometimes called grouping columns or group-by columns), which are the columns named in `groupByColumns`, and collects the values of each non-key column into a [vector](../../../conceptual/arrays-vs-vectors.md), one row per group.
+`groupBy` groups the rows of a table by its key columns — the columns named in `groupByColumns`, sometimes called grouping columns or group-by columns — and collects the values of each non-key column into a [vector](../../../conceptual/arrays-vs-vectors.md), one row per group.
 
 ## Syntax
 

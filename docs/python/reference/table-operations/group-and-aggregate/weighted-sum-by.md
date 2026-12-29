@@ -2,11 +2,11 @@
 title: weighted_sum_by
 ---
 
-`weighted_sum_by` groups a table by the key columns (sometimes called grouping columns or group-by columns), which are the columns named in `by`, and returns one row per group. `wcol` names the weight column. Each row holds the weighted sum of every column except the key columns and the weight column. The weighted sum of a column is the sum of each value multiplied by its weight.
+`weighted_sum_by` groups a table by the key columns — the columns named in `by`, sometimes called grouping columns or group-by columns — and returns one row per group. `wcol` names the weight column. Each row holds the weighted sum of every column except the key columns and the weight column. The weighted sum of a column is the sum of each value multiplied by its weight.
 
 - For each column, `weighted_sum_by` skips rows where that column's value or the weight is null. If every row in a group has a null value or weight for a column, that column's result for the group is null.
+- There is an exception to skipping nulls: when the weight column and a summed column are both integral, a null in a `byte`, `short`, `int`, or `char` column is not skipped and produces a wrong sum. To skip those nulls, convert the columns to `long` or `double` first with [`update`](../select/update.md), for example `update(["W = (long) W", "V = (long) V"])`.
 - If a value or its weight in a group is NaN or infinite, that column's result for the group is NaN, even when the other one in that row is null.
-- The exception: when the weight column and a summed column are both integral, a null in a `byte`, `short`, `int`, or `char` column is not skipped and produces a wrong sum. To skip those nulls, convert the columns to `long` or `double` first with [`update`](../select/update.md), for example `update(["W = (long) W", "V = (long) V"])`.
 
 > [!CAUTION]
 > The weight column and every column being summed must be numeric (`byte`, `short`, `int`, `long`, `float`, or `double`) or `char`. A column of any other type, such as a string, `BigInteger`, or `BigDecimal` column, raises an error. Key columns can be of any type except an array type, such as `int[]`.

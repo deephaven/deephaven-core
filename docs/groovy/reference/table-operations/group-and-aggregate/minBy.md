@@ -2,10 +2,10 @@
 title: minBy
 ---
 
-`minBy` groups the table by the key columns (sometimes called grouping columns or group-by columns), which are the columns named in `groupByColumns`, and returns the minimum value of each non-key column for each group. With no key columns, it returns the minimum value of each column.
+`minBy` groups the table by the key columns — the columns named in `groupByColumns`, sometimes called grouping columns or group-by columns — and returns the minimum value of each non-key column for each group. With no key columns, it returns the minimum value of each column.
 
 - **Column types:** every non-key column must be numeric or `Comparable`, such as a string or timestamp column. Strings compare in [sort](../sort/sort.md) order, where uppercase letters come before lowercase letters.
-- **Null values:** `minBy` ignores null values.
+- **Null and NaN values:** `minBy` ignores null values. In a `float` or `double` column, a group that contains a `NaN` value produces `NaN`.
 
 ## Syntax
 

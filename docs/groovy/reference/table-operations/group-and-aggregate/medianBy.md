@@ -2,7 +2,7 @@
 title: medianBy
 ---
 
-`medianBy` groups a table by the key columns (sometimes called grouping columns or group-by columns), which are the columns named in `groupByColumns`, and returns the median of each non-key column for each group. It ignores null values.
+`medianBy` groups a table by the key columns — the columns named in `groupByColumns`, sometimes called grouping columns or group-by columns — and returns the median of each non-key column for each group. It ignores null values. In a `float` or `double` column, a group that contains a `NaN` value produces `NaN`.
 
 ## Syntax
 

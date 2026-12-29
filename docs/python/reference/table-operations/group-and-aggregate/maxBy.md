@@ -2,10 +2,10 @@
 title: max_by
 ---
 
-`max_by` groups the table by the key columns (sometimes called grouping columns or group-by columns), which are the columns named in `by`, and returns the maximum value of each non-key column for each group. With no key columns, it returns the maximum value of each column.
+`max_by` groups the table by the key columns — the columns named in `by`, sometimes called grouping columns or group-by columns — and returns the maximum value of each non-key column for each group. With no key columns, it returns the maximum value of each column.
 
 - **Column types:** every non-key column must be numeric or `Comparable`, such as a string or timestamp column. Strings compare in [sort](../sort/sort.md) order, where uppercase letters come before lowercase letters.
-- **Null values:** `max_by` ignores null values.
+- **Null and NaN values:** `max_by` ignores null values. In a `float` or `double` column, a group that contains a `NaN` value produces `NaN`.
 
 ## Syntax
 

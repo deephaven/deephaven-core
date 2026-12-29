@@ -2,7 +2,7 @@
 title: sumBy
 ---
 
-`sumBy` groups a table by the key columns (sometimes called grouping columns or group-by columns), which are the columns named in `groupByColumns`, and returns the total sum of each non-key column for each group.
+`sumBy` groups a table by the key columns — the columns named in `groupByColumns`, sometimes called grouping columns or group-by columns — and returns the total sum of each non-key column for each group.
 
 `sumBy` ignores null values, and a group whose values are all null has a null sum. For a Boolean column, the sum is the number of `true` values in each group.
 

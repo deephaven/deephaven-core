@@ -2,7 +2,7 @@
 title: avg_by
 ---
 
-`avg_by` groups a table by its key columns (sometimes called grouping columns or group-by columns), which are the columns named in `by`, and returns the average (mean) of each non-key column for each group. It ignores null values.
+`avg_by` groups a table by its key columns — the columns named in `by`, sometimes called grouping columns or group-by columns — and returns the average (mean) of each non-key column for each group. It ignores null values.
 
 > [!CAUTION]
 > `avg_by` supports numeric columns (`byte`, `short`, `int`, `long`, `float`, `double`, `BigInteger`, and `BigDecimal`) and `char` columns. A non-key column of any other type, such as a string column, raises an error. Key columns can be of any type except an array type, such as `int[]`.
@@ -29,13 +29,13 @@ The column(s) by which to group data.
 
 ## Returns
 
-A new table with one row per group, containing the key columns followed by the average of each non-key column. The average is a `double` for numeric primitive and `char` columns, and a `BigDecimal` for `BigInteger` and `BigDecimal` columns. If every value in a group is null, the average for that group is null. With no key columns, the table has a single row, or no rows if the source table is empty.
+A new table with one row per group, containing the key columns followed by the average of each non-key column. The average is a `double` for numeric primitive and `char` columns, and a `BigDecimal` for `BigInteger` and `BigDecimal` columns. A `BigDecimal` average is rounded half up to the number of decimal places in the group's sum, so the average of the `BigInteger` values 1 and 2 is 2. If every value in a group is null, the average for that group is null. With no key columns, the table has a single row, or no rows if the source table is empty.
 
 When the source table is refreshing, the result updates as rows are added, removed, or modified. On a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables), the result covers every row received since the operation started.
 
 ## When to use `avg_by`
 
-`avg_by` computes the average of every non-key column. To average only some columns, either remove the other columns with [`drop_columns`](../select/drop-columns.md) before calling `avg_by`, as the examples below do, or use [`agg_by`](./aggBy.md) with [`agg.avg`](./AggAvg.md). Use `agg_by` to combine the average with [other aggregations](../../../how-to-guides/combined-aggregations.md) in a single operation.
+`avg_by` computes the average of every non-key column. To average only some columns, either remove the other columns with [`drop_columns`](../select/drop-columns.md) before calling `avg_by`, as the first two examples below do, or use [`agg_by`](./aggBy.md) with [`agg.avg`](./AggAvg.md). Use `agg_by` to combine the average with [other aggregations](../../../how-to-guides/combined-aggregations.md) in a single operation.
 
 ## Examples
 

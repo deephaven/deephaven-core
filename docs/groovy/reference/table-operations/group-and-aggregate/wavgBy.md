@@ -2,7 +2,7 @@
 title: wavgBy
 ---
 
-`wavgBy` groups a table by the key columns (sometimes called grouping columns or group-by columns), which are the columns named in `groupByColumns`, and returns one row per group. Each row holds the weighted average of every column except the key columns and the weight column named in `weightColumn`. The weighted average of a column is the sum of each value multiplied by its weight, divided by the sum of the weights.
+`wavgBy` groups a table by the key columns — the columns named in `groupByColumns`, sometimes called grouping columns or group-by columns — and returns one row per group. Each row holds the weighted average of every column except the key columns and the weight column named in `weightColumn`. The weighted average of a column is the sum of each value multiplied by its weight, divided by the sum of the weights.
 
 - Each weighted-average column in the result is a `double`.
 - For each column, `wavgBy` skips rows where that column's value or the weight is null. If every row in a group has a null value or weight for a column, that column's weighted average for the group is null.

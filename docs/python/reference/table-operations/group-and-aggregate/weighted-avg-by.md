@@ -2,7 +2,7 @@
 title: weighted_avg_by
 ---
 
-`weighted_avg_by` groups a table by the key columns (sometimes called grouping columns or group-by columns), which are the columns named in `by`, and returns one row per group. `wcol` names the weight column. Each row holds the weighted average of every column except the key columns and the weight column. The weighted average of a column is the sum of each value multiplied by its weight, divided by the sum of the weights.
+`weighted_avg_by` groups a table by the key columns — the columns named in `by`, sometimes called grouping columns or group-by columns — and returns one row per group. `wcol` names the weight column. Each row holds the weighted average of every column except the key columns and the weight column. The weighted average of a column is the sum of each value multiplied by its weight, divided by the sum of the weights.
 
 - Each weighted-average column in the result is a `double`.
 - For each column, `weighted_avg_by` skips rows where that column's value or the weight is null. If every row in a group has a null value or weight for a column, that column's weighted average for the group is null.
