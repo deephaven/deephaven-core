@@ -98,6 +98,8 @@ If `initialGroups` is `null`, the result is the same as for a table with no rows
 
 A new table with the key columns and the results of the specified aggregations.
 
+On a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables), the result covers every row received since the operation started, so groups stay in the result after the source table empties.
+
 ## Examples
 
 The following example uses [`AggFirst`](./AggFirst.md) to get the first `Y` value for each value of `X`:
