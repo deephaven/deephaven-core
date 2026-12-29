@@ -173,23 +173,31 @@ public class AggAllBySessionTest extends TableSpecTestBase {
         @Override
         public void visit(AggSpecMax max) {
             out.add(AggSpecMax.of());
+            out.add(AggSpecMax.of(false));
+            out.add(AggSpecMax.of(true));
         }
 
         @Override
         public void visit(AggSpecMedian median) {
             out.add(AggSpecMedian.of(false));
             out.add(AggSpecMedian.of(true));
+            out.add(AggSpecMedian.of(true, false));
+            out.add(AggSpecMedian.of(true, true));
         }
 
         @Override
         public void visit(AggSpecMin min) {
             out.add(AggSpecMin.of());
+            out.add(AggSpecMin.of(false));
+            out.add(AggSpecMin.of(true));
         }
 
         @Override
         public void visit(AggSpecPercentile pct) {
             out.add(AggSpecPercentile.of(0.25, false));
             out.add(AggSpecPercentile.of(0.25, true));
+            out.add(AggSpecPercentile.of(0.25, true, false));
+            out.add(AggSpecPercentile.of(0.25, true, true));
         }
 
         @Override
