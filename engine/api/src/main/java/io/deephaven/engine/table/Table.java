@@ -244,6 +244,14 @@ public interface Table extends
      * Set an Apache Arrow POJO Schema to this attribute to control the column encoding used for barrage serialization.
      * <p>
      * See {@code org.apache.arrow.vector.types.pojo.Schema}.
+     * <p>
+     * Operations whose result has the same columns as this table keep the attribute: coalescing, filtering, sorting,
+     * reversing, flattening, {@code partitionBy} constituents, {@code firstBy} and {@code lastBy}. Other operations
+     * drop the attribute, so set the attribute on the table that is exported.
+     * <p>
+     * A filter that an uncoalesced table defers until the table is coalesced also drops the attribute: for example, a
+     * filter on a partitioned source table that uses no partitioning column, or any filter on the result of such a
+     * filter. Set the attribute after a deferred filter, not before.
      */
     String BARRAGE_SCHEMA_ATTRIBUTE = "BarrageSchema";
     /**
@@ -658,11 +666,14 @@ public interface Table extends
      * </p>
      *
      * <p>
-     * A static table never removes its rows, so it cannot be a blink table.
+     * A static table never removes its rows, so it cannot be a blink table. An empty static table is accepted and
+     * returned unchanged, without the blink attribute. An empty static table never contains rows that span more than
+     * one update cycle, therefore it does not violate the blink contract as other static tables do.
      * </p>
      *
-     * @return A child table with the blink attribute set, or this table if already a blink table.
-     * @throws IllegalArgumentException if this table is not {@link #isRefreshing() refreshing}
+     * @return A child table with the blink attribute set, this table if already a blink table, or this table if it is
+     *         static and empty.
+     * @throws IllegalArgumentException if this table is neither {@link #isRefreshing() refreshing} nor empty
      */
     @ConcurrentMethod
     Table assertBlink();
@@ -748,7 +759,7 @@ public interface Table extends
      * @param aggregations The {@link Aggregation aggregations} to apply
      * @param preserveEmpty Whether to keep result rows for groups that are initially empty or become empty as a result
      *        of updates. Each aggregation operator defines its own value for empty groups.
-     * @param initialGroups A table whose distinct combinations of values for the {@code groupByColumns} should be used
+     * @param initialGroups A table whose distinct combinations of values for the {@code keyColumnNames} should be used
      *        to create an initial set of aggregation groups. All other columns are ignored. This is useful in
      *        combination with {@code preserveEmpty == true} to ensure that particular groups appear in the result
      *        table, or with {@code preserveEmpty == false} to control the encounter order for a collection of groups

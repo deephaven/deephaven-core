@@ -3,15 +3,10 @@
 //
 package io.deephaven.extensions.barrage.table;
 
-import io.deephaven.base.verify.Assert;
-import io.deephaven.chunk.Chunk;
-import io.deephaven.chunk.attributes.Values;
-import io.deephaven.engine.rowset.RowSequence;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.rowset.RowSetShiftData;
 import io.deephaven.engine.rowset.WritableRowSet;
-import io.deephaven.engine.table.ChunkSink;
 import io.deephaven.engine.table.ColumnSource;
 import io.deephaven.engine.table.ModifiedColumnSet;
 import io.deephaven.engine.table.Table;
@@ -25,6 +20,7 @@ import io.deephaven.io.log.LogLevel;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayDeque;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ScheduledExecutorService;
@@ -85,13 +81,11 @@ public class BarrageBlinkTable extends BarrageTable {
                 throw new IllegalStateException("Barrage blink table cannot modify rows");
             }
         }
+        checkColumnData(update);
 
         if (update.rowsIncluded.isEmpty()) {
             return;
         }
-
-        // perform the addition operations in batches for efficiency
-        final int addBatchSize = (int) Math.min(update.rowsIncluded.size(), BATCH_SIZE);
 
         // this will hold all the free rows allocated for the included rows
         final WritableRowSet destinationRowSet = RowSetFactory.fromRange(
@@ -99,31 +93,7 @@ public class BarrageBlinkTable extends BarrageTable {
         numRowsLastRefresh += update.rowsIncluded.size();
         ensureCapacity(numRowsLastRefresh);
 
-        // update the column sources (in manageable batch sizes)
-        for (int ii = 0; ii < update.addColumnData.length; ++ii) {
-            if (isSubscribedColumn(ii)) {
-                final BarrageMessage.AddColumnData column = update.addColumnData[ii];
-                try (final ChunkSink.FillFromContext fillContext =
-                        destSources[ii].makeFillFromContext(addBatchSize);
-                        final RowSequence.Iterator destIterator = destinationRowSet.getRowSequenceIterator()) {
-                    // grab the matching rows from each chunk
-                    for (final Chunk<Values> chunk : column.data) {
-                        // track where we are in the current chunk
-                        int chunkOffset = 0;
-                        while (chunkOffset < chunk.size()) {
-                            // don't overrun the chunk boundary
-                            int effectiveBatchSize = Math.min(addBatchSize, chunk.size() - chunkOffset);
-                            final RowSequence chunkKeys =
-                                    destIterator.getNextRowSequenceWithLength(effectiveBatchSize);
-                            Chunk<Values> slicedChunk = chunk.slice(chunkOffset, effectiveBatchSize);
-                            destSources[ii].fillFromChunk(fillContext, slicedChunk, chunkKeys);
-                            chunkOffset += effectiveBatchSize;
-                        }
-                    }
-                    Assert.assertion(!destIterator.hasMore(), "not all rowsIncluded were processed");
-                }
-            }
-        }
+        fillAddedRows(update, destinationRowSet);
     }
 
     private void ensureCapacity(long size) {
@@ -138,9 +108,16 @@ public class BarrageBlinkTable extends BarrageTable {
         final RowSet removed = RowSetFactory.flat(numRowsLastRefresh);
         numRowsLastRefresh = 0;
 
-        for (final BarrageMessage update : localPendingUpdates) {
+        final Iterator<BarrageMessage> updates = localPendingUpdates.iterator();
+        while (updates.hasNext()) {
+            final BarrageMessage update = updates.next();
             final long startTm = System.nanoTime();
-            processUpdate(update);
+            try {
+                processUpdate(update);
+            } catch (final Throwable err) {
+                releaseFailedBatch(update, updates, localPendingUpdates);
+                throw err;
+            }
             update.close();
             recordMetric(stats -> stats.processUpdate, System.nanoTime() - startTm);
         }

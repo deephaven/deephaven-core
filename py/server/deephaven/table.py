@@ -980,12 +980,11 @@ class _TableOperations(JObjectWrapper, Generic[T]):
 
     @abstractmethod
     def _extra_lock_ctx(self, *others: Table | T) -> contextlib.AbstractContextManager:
-        """Returns the update graph lock context this class adds to the ops for which Java does not require the lock
-        on a Table.
+        """Returns the lock context for the ops that Table and PartitionedTableProxy share but lock differently.
 
-        The ops for which Java requires the lock on a refreshing Table, such as update, the joins and snapshot, take
-        it through auto_locking_ctx on every class and do not call this. A class that adds no lock returns a null
-        context.
+        A Table needs no lock for these ops. A proxy needs one when it or any other table in the op is refreshing. Ops
+        that always need the lock on a refreshing table, such as update and the joins, use auto_locking_ctx directly and
+        do not call this.
 
         Args:
             others (Table | T): the other tables of the op, which the lock also covers when they are refreshing
@@ -1289,7 +1288,7 @@ class _TableOperations(JObjectWrapper, Generic[T]):
             DHError
         """
         try:
-            with auto_locking_ctx(self):
+            with self._extra_lock_ctx():
                 return self._wrap_result(self.j_object.snapshot())
         except Exception as e:
             raise self._make_op_error(e, "snapshot") from e
@@ -2276,8 +2275,10 @@ class Table(_TableOperations["Table"]):
         return table.j_table
 
     def _extra_lock_ctx(self, *others: Table) -> contextlib.AbstractContextManager:
-        """Returns a null context. These ops need no lock on a Table. Java reads the other table, such as agg_by's
-        initial_groups, from a snapshot."""
+        """Implements :meth:`_TableOperations._extra_lock_ctx`. Returns a null context. A Table needs no lock for the
+        ops that call this, such as where, sort, head and snapshot. Java reads their data through a consistent
+        snapshot, so the result is correct while the table ticks. The same holds for an op's other table, such as
+        agg_by's initial_groups."""
         return contextlib.nullcontext()
 
     def _make_op_error(self, e: Exception, op: str) -> DHError:
@@ -2463,8 +2464,9 @@ class Table(_TableOperations["Table"]):
         Returns:
             A generator that yields a dictionary of column names to numpy arrays.
 
-        Raises
+        Raises:
             ValueError
+            DHError: if a Boolean or String column holds a null, which a NumPy bool or str array can't hold
         """
         from deephaven._table_reader import (
             _table_reader_chunk_dict,
@@ -2508,6 +2510,7 @@ class Table(_TableOperations["Table"]):
 
         Raises:
             ValueError
+            DHError: if a Boolean or String column holds a null, which a NumPy bool or str array can't hold
         """
         from deephaven._table_reader import (
             _table_reader_chunk_tuple,
@@ -3461,21 +3464,22 @@ class PartitionedTable(JObjectWrapper):
         Raise:
             DHError
         """
-        none_args = [
-            key_cols,
-            unique_keys,
-            constituent_column,
-            constituent_table_columns,
-            constituent_changes_permitted,
-        ]
+        optional_args = {
+            "key_cols": key_cols,
+            "unique_keys": unique_keys,
+            "constituent_column": constituent_column,
+            "constituent_table_columns": constituent_table_columns,
+            "constituent_changes_permitted": constituent_changes_permitted,
+        }
+        missing_args = [name for name, arg in optional_args.items() if arg is None]
 
         try:
-            if all([arg is None for arg in none_args]):
+            if len(missing_args) == len(optional_args):
                 return PartitionedTable(
                     j_partitioned_table=_JPartitionedTableFactory.of(table.j_table)
                 )
 
-            if all([arg is not None for arg in none_args]):
+            if not missing_args:
                 table_def = TableDefinition(
                     constituent_table_columns
                 ).j_table_definition
@@ -3491,9 +3495,8 @@ class PartitionedTable(JObjectWrapper):
         except Exception as e:
             raise DHError(e, "failed to build a PartitionedTable.") from e
 
-        missing_value_args = [arg for arg in none_args if arg is None]
         raise DHError(
-            message=f"invalid argument values, must specify non-None values for {missing_value_args}."
+            message=f"invalid argument values, must specify non-None values for {', '.join(missing_args)}."
         )
 
     @classmethod
@@ -3899,11 +3902,18 @@ class PartitionedTableProxy(_TableOperations["PartitionedTableProxy"]):
     def _extra_lock_ctx(
         self, *others: Table | PartitionedTableProxy
     ) -> contextlib.AbstractContextManager:
-        """Returns the update graph lock context when this proxy or any other table is refreshing.
+        """Implements :meth:`_TableOperations._extra_lock_ctx`. Returns the update graph lock context when this proxy or
+        any other table is refreshing.
 
-        Java requires the lock for an op whose other table is a refreshing PartitionedTableProxy, such as agg_by with
-        a refreshing initial_groups, even when this proxy is static. Without it, the op fails with "May not initiate
-        serial table operations". The proxy's other ops lock too, which is more than Java requires.
+        Java requires the lock for almost every proxy op when any table in it is refreshing. Each op runs an update on
+        the partitioned table, which checks for the lock when that table is refreshing. A static proxy becomes
+        refreshing for most ops whose other table is refreshing, such as snapshot_when with a refreshing trigger, or
+        agg_by with a refreshing PartitionedTableProxy as initial_groups. Without the lock, these ops fail with "May not
+        initiate serial table operations".
+
+        A few ops on a static proxy need no lock for a refreshing other table, but lock anyway: agg_by with a Table as
+        initial_groups, which Java reads from a snapshot, and where_in and where_not_in when Java filters the
+        partitioned table directly. That path depends on the proxy's consistent key columns, which Python cannot see.
         """
         return auto_locking_ctx(self, *others)
 
@@ -4239,9 +4249,9 @@ def keyed_transpose(
 class TailInitializationFilter:
     """Filters an add-only source table to retain only its most recent rows, using either
     a timestamp window or a row count. Intended for queries that restart against a large
-    append-only dataset and need to skip rows that are too old to be relevant.
+    add-only dataset and need to skip rows that are too old to be relevant.
 
-    Rows appended to the source after the initial filter are passed through unchanged.
+    Rows added to the source after the initial filter are passed through unchanged.
     """
 
     @staticmethod
@@ -4261,7 +4271,9 @@ class TailInitializationFilter:
             a new Table
 
         Raises:
-            DHError
+            DHError: if the table is not add-only, ``ts_col`` is missing or is not an Instant column, ``period`` is
+                None or cannot be converted to a duration, or the filter finds a null timestamp or rows that are
+                out of order in a partition
         """
         try:
             j_duration = to_j_duration(period)
@@ -4283,13 +4295,13 @@ class TailInitializationFilter:
 
         Args:
             table (Table): the add-only source table to filter
-            row_count (int): the number of most-recent rows to keep per partition
+            row_count (int): the number of most recent rows to keep per partition; must not be negative
 
         Returns:
             a new Table
 
         Raises:
-            DHError
+            DHError: if the table is not add-only or ``row_count`` is negative
         """
         try:
             with auto_locking_ctx(table):

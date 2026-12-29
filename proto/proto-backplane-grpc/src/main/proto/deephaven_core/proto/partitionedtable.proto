@@ -6,12 +6,12 @@ syntax = "proto3";
 
 package io.deephaven.proto.backplane.grpc;
 
-option java_multiple_files = true;
-option optimize_for = SPEED;
-option go_package = "github.com/deephaven/deephaven-core/go/internal/proto/partitionedtable";
-
 import "deephaven_core/proto/table.proto";
 import "deephaven_core/proto/ticket.proto";
+
+option go_package = "github.com/deephaven/deephaven-core/go/internal/proto/partitionedtable";
+option java_multiple_files = true;
+option optimize_for = SPEED;
 
 /*
  * This service provides tools to create and query partitioned tables.

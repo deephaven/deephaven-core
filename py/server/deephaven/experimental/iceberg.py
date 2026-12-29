@@ -175,7 +175,7 @@ class IcebergReadInstructions(JObjectWrapper):
             if update_mode:
                 builder.updateMode(update_mode.j_object)
 
-            if snapshot_id:
+            if snapshot_id is not None:
                 builder.snapshotId(snapshot_id)
 
             builder.ignoreResolvingErrors(ignore_resolving_errors)
@@ -577,13 +577,13 @@ class TableParquetWriterOptions(JObjectWrapper):
             if compression_codec_name:
                 builder.compressionCodecName(compression_codec_name)
 
-            if maximum_dictionary_keys:
+            if maximum_dictionary_keys is not None:
                 builder.maximumDictionaryKeys(maximum_dictionary_keys)
 
-            if maximum_dictionary_size:
+            if maximum_dictionary_size is not None:
                 builder.maximumDictionarySize(maximum_dictionary_size)
 
-            if target_page_size:
+            if target_page_size is not None:
                 builder.targetPageSize(target_page_size)
 
             if sort_order_provider:
@@ -632,7 +632,7 @@ class IcebergTable(Table):
 
         """
         try:
-            if snapshot_id:
+            if snapshot_id is not None:
                 self.j_object.update(snapshot_id)
                 return
             self.j_object.update()
@@ -748,7 +748,12 @@ class IcebergTableAdapter(JObjectWrapper):
         Returns:
             the table read from the catalog.
         """
-        if snapshot_id or update_mode or data_instructions or ignore_resolving_errors:
+        if (
+            snapshot_id is not None
+            or update_mode
+            or data_instructions
+            or ignore_resolving_errors
+        ):
             instructions = IcebergReadInstructions(
                 snapshot_id=snapshot_id,
                 update_mode=update_mode,

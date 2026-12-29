@@ -1,0 +1,1 @@
+{"file":"how-to-guides/table-listeners-groovy.md","objects":{"t1":{"type":"Table","data":{"columns":[{"name":"Timestamp","type":"java.time.Instant"},{"name":"X","type":"int"}],"rows":[[{"value":"2026-12-10 12:21:29.000"},{"value":"100"}]]}},":log":{"type":"Log","data":"{'Timestamp': [data=2026-12-10T17:21:29Z, type=class java.time.Instant], 'X': [data=100, type=int]}\n"}}}

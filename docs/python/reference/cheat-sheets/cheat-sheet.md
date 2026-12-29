@@ -1657,7 +1657,7 @@ result = source.snapshot_when(trigger_table=trigger)
 
 ### Capture the history of ticking tables
 
-Pass `history=True` to [`snapshot_when`](../table-operations/snapshot/snapshot-when.md) to append a full snapshot of the source table's rows each time the trigger table ticks, instead of replacing the previous snapshot. The result keeps the history of the ticking table.
+Pass `history=True` to [`snapshot_when`](../table-operations/snapshot/snapshot-when.md) to append a full snapshot of the source table's rows each time the trigger table ticks, instead of replacing the previous snapshot. The result keeps the history of the ticking table. The result also starts with one snapshot for each row the trigger table already holds.
 
 ```python ticking-table order=null
 from deephaven import time_table

@@ -24,6 +24,7 @@ import io.deephaven.engine.table.TableDefinition;
 import io.deephaven.engine.table.impl.util.ExecutorJobScheduler;
 import io.deephaven.engine.testutil.TstUtils;
 import io.deephaven.engine.testutil.junit4.EngineCleanup;
+import io.deephaven.engine.updategraph.OperationInitializer;
 import io.deephaven.test.types.OutOfBandTest;
 import io.deephaven.util.SafeCloseable;
 import io.deephaven.util.thread.ThreadInitializationFactory;
@@ -191,6 +192,60 @@ public class QueryTableRangeJoinTest {
     }
 
     // endregion allow following tests
+
+    // region exact match tests
+
+    /**
+     * Three exact match columns are more than the pregenerated hashers cover, so grouping either table compiles a
+     * hasher. The left table is grouped by a job of the operation's job scheduler, which runs it on this thread.
+     */
+    @Test
+    public void testThreeExactMatchesImmediate() {
+        try (final SafeCloseable ignored = ExecutionContext.getContext()
+                .withOperationInitializer(OperationInitializer.NON_PARALLELIZABLE).open()) {
+            checkThreeExactMatches();
+        }
+    }
+
+    /**
+     * Three exact match columns are more than the pregenerated hashers cover, so grouping either table compiles a
+     * hasher. The left table is grouped by a job of the operation's job scheduler, which may run it on a thread of the
+     * operation initialization pool.
+     */
+    @Test
+    public void testThreeExactMatchesParallel() {
+        final OperationInitializationThreadPool threadPool =
+                new OperationInitializationThreadPool(ThreadInitializationFactory.NO_OP, 4);
+        try (final SafeCloseable ignored1 =
+                ExecutionContext.getContext().withOperationInitializer(threadPool).open();
+                final SafeCloseable ignored2 = threadPool::shutdown) {
+            checkThreeExactMatches();
+        }
+    }
+
+    private static void checkThreeExactMatches() {
+        final Table left = TableTools.newTable(
+                TableTools.stringCol("A", "x", "x", "y", "x"),
+                TableTools.intCol("B", 1, 2, 1, 1),
+                TableTools.longCol("C", 10, 10, 10, 20),
+                TableTools.intCol("LSV", 0, 5, 0, 0),
+                TableTools.intCol("LEV", 10, 15, 10, 10));
+        final Table right = TableTools.newTable(
+                TableTools.stringCol("A", "x", "x", "x", "y", "y", "x", "x"),
+                TableTools.intCol("B", 1, 1, 2, 1, 2, 1, 1),
+                TableTools.longCol("C", 10, 10, 10, 10, 10, 20, 30),
+                TableTools.intCol("RRV", 3, 4, 6, 7, 12, 8, 5),
+                TableTools.intCol("Sentinel", 0, 1, 2, 3, 4, 5, 6));
+        final String match = "LSV <= RRV <= LEV";
+        final Table result =
+                left.rangeJoin(right, List.of("A", "B", "C", match), List.of(AggGroup("Sentinel")));
+        checkSentinels(match + ", left row 0", List.of(0, 1), result, 0);
+        checkSentinels(match + ", left row 1", List.of(2), result, 1);
+        checkSentinels(match + ", left row 2", List.of(3), result, 2);
+        checkSentinels(match + ", left row 3", List.of(5), result, 3);
+    }
+
+    // endregion exact match tests
 
     // region negative zero tests
 

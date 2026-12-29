@@ -25,6 +25,7 @@ import io.deephaven.engine.table.PartitionedTable.Proxy;
 import io.deephaven.engine.table.impl.perf.QueryPerformanceRecorder;
 import io.deephaven.engine.table.impl.select.WhereFilterFactory;
 import io.deephaven.engine.table.impl.util.AsyncClientErrorNotifier;
+import io.deephaven.engine.table.iterators.ChunkedColumnIterator;
 import io.deephaven.engine.testutil.*;
 import io.deephaven.engine.testutil.filters.RowSetCapturingFilter;
 import io.deephaven.engine.testutil.generator.DoubleGenerator;
@@ -34,14 +35,18 @@ import io.deephaven.engine.testutil.generator.SortedLongGenerator;
 import io.deephaven.engine.testutil.testcase.RefreshingTableTestCase;
 import io.deephaven.engine.updategraph.NotificationQueue;
 import io.deephaven.engine.updategraph.UpdateGraph;
+import io.deephaven.engine.updategraph.UpdateGraphWaitForbiddenException;
+import io.deephaven.engine.updategraph.UpdateGraphWaitGuard;
 import io.deephaven.engine.util.TableTools;
 import io.deephaven.engine.util.systemicmarking.SystemicObjectTracker;
 import io.deephaven.parquet.table.ParquetInstructions;
 import io.deephaven.parquet.table.ParquetTools;
 import io.deephaven.test.types.OutOfBandTest;
 import io.deephaven.util.mutable.MutableLong;
+import io.deephaven.util.FindExceptionCause;
 import io.deephaven.util.SafeCloseable;
 import org.apache.commons.lang3.mutable.MutableBoolean;
+import org.apache.commons.lang3.mutable.MutableObject;
 import org.jetbrains.annotations.NotNull;
 import org.junit.Test;
 import org.junit.experimental.categories.Category;
@@ -50,6 +55,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -1280,6 +1286,50 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
         }
     }
 
+    /**
+     * Partition only the current update's rows of a blink table, then restore the blink attribute on each constituent.
+     * {@code transform} applies its function to an empty static table to find the result's constituent definition, so
+     * {@code assertBlink} must accept that table.
+     */
+    @Test
+    public void testTransformAssertBlink() {
+        final QueryTable source = testRefreshingTable(i(0, 1).toTracking(),
+                intCol("X", 0, 1), stringCol("Group", "A", "B"));
+        source.setAttribute(Table.BLINK_TABLE_ATTRIBUTE, true);
+
+        final PartitionedTable partitioned = source.removeBlink().partitionBy("Group");
+        final PartitionedTable transformed = partitioned.transform(Table::assertBlink);
+        assertTrue(transformed.table().isRefreshing());
+        assertEquals(source.getDefinition(), transformed.constituentDefinition());
+        assertEquals(2, transformed.constituents().length);
+        for (final Table constituent : transformed.constituents()) {
+            assertTrue(BlinkTableTools.isBlink(constituent));
+        }
+
+        final PartitionedTable proxied = transformed.proxy().update("Y = X * 2").target();
+        assertEquals(2, proxied.constituents().length);
+        for (final Table constituent : proxied.constituents()) {
+            assertTrue(BlinkTableTools.isBlink(constituent));
+        }
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            removeRows(source, i(0, 1));
+            addToTable(source, i(2, 3), intCol("X", 2, 3), stringCol("Group", "B", "C"));
+            source.notifyListeners(i(2, 3), i(0, 1), i());
+        });
+
+        final Table merged = transformed.merge();
+        assertTableEquals(source, merged.sort("X"));
+        // Group A emptied and was removed; group C is a new constituent
+        assertEquals(2, transformed.constituents().length);
+        for (final Table constituent : transformed.constituents()) {
+            assertTrue(BlinkTableTools.isBlink(constituent));
+            assertFalse(((BaseTable<?>) constituent).isFailed());
+        }
+        assertTableEquals(source.update("Y = X * 2"), proxied.merge().sort("X"));
+    }
+
     @Test
     public void testPartitionedTableSort() throws IOException {
         final File tmpDir = Files.createTempDirectory("PartitionedTableTest-").toFile();
@@ -1992,5 +2042,215 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
                 assertEquals(systemic, Boolean.TRUE.equals(constituent.getAttribute(Table.SYSTEMIC_TABLE_ATTRIBUTE)));
             }
         }
+    }
+
+    /**
+     * A transform called from a systemic context, such as a console, records no ExecutionContext. A sort by two or more
+     * columns compiles its kernel the first time the JVM sees the sort's shape, so the transform of the initial
+     * constituents must be able to compile. No other test sorts by this shape.
+     */
+    @Test
+    public void testStaticTransformMultiColumnSortFromSystemicContext() {
+        final Table source = newTable(
+                intCol("K", 1, 1, 1, 2),
+                shortCol("S", (short) 1, (short) 2, (short) 2, (short) 3),
+                byteCol("Y", (byte) 4, (byte) 5, (byte) 6, (byte) 7),
+                charCol("C", 'a', 'b', 'c', 'd'));
+        final PartitionedTable transformed;
+        try (final SafeCloseable ignored = ExecutionContext.getContext().withSystemic(true).open()) {
+            transformed = source.partitionBy("K").transform(t -> t.sortDescending("S", "Y", "C"));
+        }
+        assertTableEquals(
+                newTable(intCol("K", 1, 1, 1),
+                        shortCol("S", (short) 2, (short) 2, (short) 1),
+                        byteCol("Y", (byte) 6, (byte) 5, (byte) 4),
+                        charCol("C", 'c', 'b', 'a')),
+                transformed.constituentFor(1));
+    }
+
+    /**
+     * A transform called from a systemic context, such as a console, records no ExecutionContext. A sort by two or more
+     * columns compiles its kernel the first time the JVM sees the sort's shape, so the transform of a constituent that
+     * appears in a later update graph cycle must be able to compile. The source starts empty, and the transformer does
+     * not sort an empty constituent such as the one transform uses to find the result definition, so that the update
+     * graph cycle is the first to sort by this shape; no other test sorts by it.
+     */
+    @Test
+    public void testRefreshingTransformMultiColumnSortFromSystemicContext() {
+        final QueryTable source = testRefreshingTable(i().toTracking(),
+                intCol("K"), shortCol("S"), byteCol("Y"), charCol("C"));
+        final PartitionedTable transformed;
+        try (final SafeCloseable ignored = ExecutionContext.getContext().withSystemic(true).open()) {
+            transformed = source.partitionBy("K").transform(t -> t.isEmpty() ? t : t.sortDescending("Y", "C", "S"));
+        }
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            addToTable(source, i(0, 1, 2),
+                    intCol("K", 1, 1, 1),
+                    shortCol("S", (short) 1, (short) 2, (short) 3),
+                    byteCol("Y", (byte) 4, (byte) 4, (byte) 5),
+                    charCol("C", 'a', 'b', 'b'));
+            source.notifyListeners(i(0, 1, 2), i(), i());
+        });
+
+        assertTableEquals(
+                newTable(intCol("K", 1, 1, 1),
+                        shortCol("S", (short) 3, (short) 2, (short) 1),
+                        byteCol("Y", (byte) 5, (byte) 4, (byte) 4),
+                        charCol("C", 'b', 'b', 'a')),
+                transformed.constituentFor(1));
+    }
+
+    // More than one chunk, so that the last constituent is never in the first chunk that validation reads
+    private static final int MULTI_CHUNK_SIZE = ChunkedColumnIterator.DEFAULT_CHUNK_SIZE + 1;
+
+    /**
+     * Make an array of {@link #MULTI_CHUNK_SIZE} constituents with a single int column {@code X}, except for the last
+     * constituent, which is {@code last}.
+     */
+    private static Table[] constituentsEndingWith(final Table last) {
+        final Table[] constituents = new Table[MULTI_CHUNK_SIZE];
+        Arrays.fill(constituents, newTable(intCol("X", 1)));
+        constituents[MULTI_CHUNK_SIZE - 1] = last;
+        return constituents;
+    }
+
+    @Test
+    public void testValidateAllConstituentDefinitions() {
+        assertEquals(MULTI_CHUNK_SIZE,
+                PartitionedTableFactory.ofTables(constituentsEndingWith(newTable(intCol("X", 2)))).table().size());
+
+        final Table[] extraColumn = constituentsEndingWith(newTable(intCol("X", 2), intCol("W", 3)));
+        assertThrows(TableDefinition.IncompatibleTableDefinitionException.class,
+                () -> PartitionedTableFactory.ofTables(extraColumn));
+
+        final Table[] missingColumn = constituentsEndingWith(newTable(intCol("W", 3)));
+        assertThrows(TableDefinition.IncompatibleTableDefinitionException.class,
+                () -> PartitionedTableFactory.ofTables(missingColumn));
+    }
+
+    @Test
+    public void testValidateAllConstituentsNonNull() {
+        final Table underlying = newTable(col("Constituent", constituentsEndingWith(null)));
+        final IllegalStateException exception =
+                assertThrows(IllegalStateException.class, () -> PartitionedTableFactory.of(underlying));
+        assertThat(exception).hasMessageContaining("null constituent");
+    }
+
+    @Test
+    public void testValidateAllConstituentsStaticWhenParentIsStatic() {
+        final Table refreshing = testRefreshingTable(i(0).toTracking(), intCol("X", 2));
+        final Table underlying = newTable(col("Constituent", constituentsEndingWith(refreshing)));
+        final IllegalStateException exception =
+                assertThrows(IllegalStateException.class, () -> PartitionedTableFactory.of(underlying));
+        assertThat(exception).hasMessageContaining("may not be refreshing");
+    }
+
+    @Test
+    public void testValidateAllAddedConstituents() {
+        checkValidateAllUpdatedConstituents(false);
+    }
+
+    @Test
+    public void testValidateAllModifiedConstituents() {
+        checkValidateAllUpdatedConstituents(true);
+    }
+
+    private void checkValidateAllUpdatedConstituents(final boolean modify) {
+        final Table matching = newTable(intCol("X", 1));
+        final RowSet updatedRows = RowSetFactory.flat(MULTI_CHUNK_SIZE);
+        final QueryTable underlying;
+        if (modify) {
+            underlying = testRefreshingTable(RowSetFactory.flat(MULTI_CHUNK_SIZE).toTracking(),
+                    col("Constituent", constituentsEndingWith(matching)));
+        } else {
+            underlying = testRefreshingTable(i(MULTI_CHUNK_SIZE).toTracking(), col("Constituent", matching));
+        }
+        final PartitionedTable partitionedTable = PartitionedTableFactory.of(underlying);
+        assertFalse(partitionedTable.table().isFailed());
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        allowingError(() -> updateGraph.runWithinUnitTestCycle(() -> {
+            addToTable(underlying, updatedRows,
+                    col("Constituent", constituentsEndingWith(newTable(intCol("W", 3)))));
+            underlying.notifyListeners(
+                    modify ? i() : updatedRows.copy(), i(), modify ? updatedRows.copy() : i());
+        }), errors -> errors.stream().anyMatch(
+                error -> FindExceptionCause.isOrCausedBy(error,
+                        TableDefinition.IncompatibleTableDefinitionException.class).isPresent()));
+        assertTrue(partitionedTable.table().isFailed());
+    }
+
+    /**
+     * A partitioned table created before its underlying table has notified in a cycle starts from the previous row set,
+     * so validation must read the previous constituents. Row 1 has no current constituent when validation runs. A
+     * failed validation makes creation wait for the update graph lock, which is forbidden here.
+     */
+    @Test
+    public void testValidatePreviousConstituentsRemoved() {
+        final Table matching = newTable(intCol("X", 1));
+        final QueryTable underlying =
+                testRefreshingTable(i(0, 1).toTracking(), col("Constituent", matching, matching));
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        final MutableObject<PartitionedTable> partitionedTable = new MutableObject<>();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            try (final SafeCloseable ignored = UpdateGraphWaitGuard.forbidWaits()) {
+                removeRows(underlying, i(1));
+                partitionedTable.setValue(PartitionedTableFactory.of(underlying));
+                assertEquals(2, partitionedTable.getValue().table().getRowSet().sizePrev());
+            } finally {
+                underlying.notifyListeners(i(), i(1), i());
+                updateGraph.markSourcesRefreshedForUnitTests();
+            }
+        }, false);
+
+        assertFalse(partitionedTable.getValue().table().isFailed());
+        assertEquals(1, partitionedTable.getValue().table().size());
+    }
+
+    /**
+     * Row 1 changes from a mismatched constituent to a matching one in the cycle that creates the partitioned table.
+     * Validation rejects the previous constituent, so creation can only succeed after the cycle, and must wait for the
+     * update graph lock.
+     */
+    @Test
+    public void testValidatePreviousConstituentsMismatched() {
+        final Table matching = newTable(intCol("X", 1));
+        final Table mismatched = newTable(intCol("W", 1));
+        final QueryTable underlying =
+                testRefreshingTable(i(0, 1).toTracking(), col("Constituent", matching, mismatched));
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            try (final SafeCloseable ignored = UpdateGraphWaitGuard.forbidWaits()) {
+                addToTable(underlying, i(1), col("Constituent", matching));
+                assertThrows(UpdateGraphWaitForbiddenException.class, () -> PartitionedTableFactory.of(underlying));
+            } finally {
+                underlying.notifyListeners(i(), i(), i(1));
+                updateGraph.markSourcesRefreshedForUnitTests();
+            }
+        }, false);
+
+        assertEquals(2, PartitionedTableFactory.of(underlying).table().size());
+    }
+
+    @Test
+    public void testInferConstituentColumnErrors() {
+        final Table constituent = newTable(intCol("X", 1));
+
+        final Table noTableColumn = newTable(intCol("K", 1), intCol("V", 2));
+        final IllegalArgumentException noneException =
+                assertThrows(IllegalArgumentException.class, () -> PartitionedTableFactory.of(noTableColumn));
+        assertThat(noneException)
+                .hasMessageContaining("has no possible constituent columns")
+                .hasMessageContaining("K,V");
+
+        final Table twoTableColumns = newTable(col("First", constituent), col("Second", constituent));
+        final IllegalArgumentException multipleException =
+                assertThrows(IllegalArgumentException.class, () -> PartitionedTableFactory.of(twoTableColumns));
+        assertThat(multipleException)
+                .hasMessageContaining("has multiple possible constituent columns: First, Second");
     }
 }

@@ -38,17 +38,22 @@ result = tableWriter.getTable()
 // Capture the execution context for thread-safe operations
 ctx = ExecutionContext.getContext()
 
+// The anonymous listener class below cannot read script variables, so copy them into local variables
+def context = ctx
+def writer = tableWriter
+
 listener = new InstrumentedTableUpdateListenerAdapter("MyListener", source, false) {
     @Override
     void onUpdate(TableUpdate update) {
-        added = update.added()
+        def added = update.added()
         if (added.size() > 0) {
-            firstTimestamp = source.getColumnSource("Timestamp").get(added.get(0))
-            firstX = source.getColumnSource("X").getDouble(added.get(0))
+            // `source` is the table this listener listens to
+            def firstTimestamp = source.getColumnSource("Timestamp").get(added.get(0))
+            def firstX = source.getColumnSource("X").getDouble(added.get(0))
 
             // Use the captured execution context for thread-safe writes
-            ctx.apply(() -> {
-                tableWriter.logRow(firstTimestamp, firstX)
+            context.apply(() -> {
+                writer.logRow(firstTimestamp, firstX)
             })
         }
     }

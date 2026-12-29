@@ -124,10 +124,10 @@ The `deephaven` CLI accepts the following options and commands:
 - `server`: Start a Deephaven server. Additional options include:
   - `--host TEXT`: The network interface the server binds to. If you don't set it, the server listens on all network interfaces, and the printed URL uses `localhost`.
   - `--port INTEGER`: The port on which to start the server. Default is `10000`.
-  - `--jvm-args TEXT`: Additional JVM arguments to pass to the server, separated by spaces. For example, `-Xmx4g` sets the maximum heap size to 4 GB.
+  - `--jvm-args TEXT`: Additional JVM arguments to pass to the server, separated by spaces. For example, `-Xmx4g` sets the maximum heap size to 4 GB. To pass an argument that contains spaces, put single quotes around it inside the option's value, such as `--jvm-args "-Xmx4g '-Dmy.dir=C:\My Files'"`.
   - `--default-jvm-args TEXT`: Advanced JVM arguments to use in place of the defaults that Deephaven recommends (for example, garbage collector settings). Most users don't need this.
   - `--browser` / `--no-browser`: Whether to open your default browser when the server starts. Default is `--browser`.
-  - `--extra-classpath TEXT`: Additional classpath entries to add to the server's classpath. Separate multiple entries with spaces, not `:`. Each entry can be a glob pattern, such as `/path/to/libs/*.jar`. Entries that match no file are silently ignored.
+  - `--extra-classpath TEXT`: Additional classpath entries to add to the server's classpath. Separate multiple entries with spaces, not `:` or `;`. To include an entry that contains spaces, put single quotes around it inside the option's value, such as `--extra-classpath "'C:\Program Files\libs\*.jar' C:\libs\other.jar"`. Each entry can be a glob pattern, such as `/path/to/libs/*.jar`. Entries that match no file are silently ignored.
   - `--help`: Show a help message about the `server` command and exit.
 
 For example, the following command sets the [pre-shared key](../how-to-guides/authentication/auth-psk.md) to `PythonR0cks!` instead of a random one:

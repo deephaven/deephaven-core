@@ -148,7 +148,8 @@ public class WebChunkReaderFactory implements ChunkReader.Factory {
                         final WritableObjectChunk<Boolean, Values> chunk = BaseChunkReader.castOrCreateChunk(
                                 outChunk,
                                 outOffset,
-                                Math.max(totalRows, inner.size()),
+                                inner.size(),
+                                totalRows,
                                 WritableObjectChunk::makeWritableChunk,
                                 WritableChunk::asWritableObjectChunk);
 
@@ -495,7 +496,8 @@ public class WebChunkReaderFactory implements ChunkReader.Factory {
         final WritableObjectChunk<T, Values> chunk = BaseChunkReader.castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, numElements),
+                numElements,
+                totalRows,
                 WritableObjectChunk::makeWritableChunk,
                 WritableChunk::asWritableObjectChunk);
 

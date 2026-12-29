@@ -7,6 +7,7 @@ import io.deephaven.engine.exceptions.NotSortableException;
 import io.deephaven.engine.primitive.iterator.CloseableIterator;
 import io.deephaven.engine.primitive.iterator.CloseablePrimitiveIteratorOfInt;
 import io.deephaven.engine.table.Table;
+import io.deephaven.engine.testutil.TstUtils;
 import io.deephaven.engine.testutil.testcase.RefreshingTableTestCase;
 import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.test.types.OutOfBandTest;
@@ -23,6 +24,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BiFunction;
 
 import io.deephaven.util.mutable.MutableInt;
@@ -122,6 +124,40 @@ public class TestSort extends RefreshingTableTestCase {
         final NotSortableException none = assertThrows(NotSortableException.class,
                 () -> source.restrictSortTo().sort("B"));
         assertEquals("Sorting is not allowed on this table, but was attempted on: B", none.getMessage());
+    }
+
+    @Test
+    public void testRestrictSortToFollowsDataThroughViews() {
+        final QueryTable source = (QueryTable) TableTools.newTable(TableTools.intCol("A", 3, 1, 2),
+                TableTools.intCol("B", 10, 30, 20)).restrictSortTo("A");
+
+        // a column that takes the data of a column that is not sortable is not sortable, whatever its name
+        final Map<String, Table> replaced = new LinkedHashMap<>();
+        replaced.put("view(A = B, B)", source.view("A = B", "B"));
+        replaced.put("updateView(A = B)", source.updateView("A = B"));
+        replaced.put("update(A = B)", source.update("A = B"));
+        replaced.put("select(A = B, B)", source.select("A = B", "B"));
+        replaced.put("lazyUpdate(A = B)", source.lazyUpdate("A = B"));
+        for (final Map.Entry<String, Table> entry : replaced.entrySet()) {
+            assertEquals(entry.getKey(), Collections.emptySet(),
+                    ((QueryTable) entry.getValue()).getSortableColumns());
+            assertThrows(entry.getKey(), NotSortableException.class, () -> entry.getValue().sort("A"));
+        }
+
+        // a column that takes a sortable column's data is sortable, whatever its name; view expressions apply in
+        // order, so A = B after B = A takes A's original data through the new B
+        final QueryTable chained = (QueryTable) source.view("B = A", "A = B");
+        TstUtils.assertTableEquals(
+                TableTools.newTable(TableTools.intCol("B", 3, 1, 2), TableTools.intCol("A", 3, 1, 2)),
+                chained);
+        assertEquals(Set.of("A", "B"), chained.getSortableColumns());
+        assertEquals(Set.of("A", "X", "Y"),
+                ((QueryTable) source.updateView("X = A", "Y = X")).getSortableColumns());
+
+        final QueryTable copied = (QueryTable) source.updateView("C = A");
+        assertEquals(Set.of("A", "C"), copied.getSortableColumns());
+        assertEquals(Collections.singleton("A"),
+                ((QueryTable) source.updateView("A = A")).getSortableColumns());
     }
 
     @Test

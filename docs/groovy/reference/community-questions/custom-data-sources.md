@@ -124,6 +124,10 @@ import static io.deephaven.engine.util.TableTools.timeTable
 // Create a time table that ticks every second to drive updates
 updateTrigger = timeTable("PT1S")
 
+// The anonymous listener class below cannot read script variables, so copy them into local variables
+def priceColumn = priceSource
+def targetTable = dynamicTable
+
 // Listen to the trigger table and update dynamicTable on each tick.
 // The listener must be stored in a variable so it is not garbage-collected.
 updater = new io.deephaven.engine.table.impl.InstrumentedTableUpdateListener("DynamicTableUpdater") {
@@ -135,7 +139,7 @@ updater = new io.deephaven.engine.table.impl.InstrumentedTableUpdateListener("Dy
         // Update the column source values
         for (long i = 0; i < 10; i++) {
             double newPrice = prices[(int)i] + Math.random() * 10.0
-            priceSource.set(i, newPrice)
+            priceColumn.set(i, newPrice)
         }
         
         // Create a TableUpdate describing the changes
@@ -148,7 +152,7 @@ updater = new io.deephaven.engine.table.impl.InstrumentedTableUpdateListener("Dy
         )
         
         // Notify listeners of the update
-        dynamicTable.notifyListeners(update)
+        targetTable.notifyListeners(update)
     }
     
     @Override
@@ -182,7 +186,6 @@ Here's a conceptual example:
 ```groovy skip-test
 import io.deephaven.engine.table.ColumnSource
 import io.deephaven.engine.table.ChunkSource
-import io.deephaven.engine.table.ChunkSource.FillContext
 import io.deephaven.engine.rowset.RowSequence
 import io.deephaven.chunk.WritableChunk
 import io.deephaven.chunk.attributes.Values
@@ -209,7 +212,7 @@ class CustomFileColumnSource implements ColumnSource<Double> {
     }
     
     @Override
-    void fillChunk(FillContext context, WritableChunk<? super Values> destination, RowSequence rowSequence) {
+    void fillChunk(ChunkSource.FillContext context, WritableChunk<? super Values> destination, RowSequence rowSequence) {
         // Efficiently read multiple values at once
         // Implementation depends on your file format
     }
