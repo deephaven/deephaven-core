@@ -28,7 +28,7 @@ The source table to convert.
 </Param>
 <Param name="cols" type="list[str] | None" optional>
 
-The source table columns to convert. If `None` or empty, `to_pandas` converts all columns.
+The source table columns to convert. If `None` or empty, `to_pandas` converts all columns, unless the table has a Barrage schema that omits some. See [Column data types and nulls](#column-data-types-and-nulls).
 
 </Param>
 <Param name="dtype_backend" type="str | None" optional>
@@ -71,6 +71,8 @@ With `"numpy_nullable"` or `"pyarrow"`, `to_pandas` converts the table through [
 - Other columns use PyArrow's own conversion and its missing-value marker. For example, with `"numpy_nullable"`, an `Instant` column becomes `datetime64[ns, UTC]` and its nulls become `NaT`.
 - A `ZonedDateTime` column becomes a UTC timestamp column. Its original time zone is not kept.
 
+These timestamp types can differ for a table with a [Barrage schema](../../how-to-guides/data-import-export/barrage-schema.md), such as one created by [`deephaven.arrow.to_table`](../arrow/to-table.md). When `cols` is `None` or empty, the schema sets which columns are converted, their order, and their Arrow types. For example, a timestamp column imported from PyArrow with the time zone `Europe/Paris` keeps that time zone. Operations that change the columns, such as [`update`](../table-operations/select/update.md), remove the schema.
+
 With `dtype_backend=None`, an `Instant` column becomes a `datetime64[ns]` column with no time zone, and its nulls become `NaT`. A `ZonedDateTime` column becomes an `object` column that holds Java `ZonedDateTime` objects.
 
 Starting in version 43.0, Deephaven can [dictionary-encode](../../how-to-guides/pyarrow.md#convert-between-deephaven-and-pyarrow-tables) a column when it converts the table to Arrow. A dictionary-encoded column stores each distinct value once. This changes the column's data type in the DataFrame.
@@ -87,7 +89,7 @@ It does not dictionary-encode array, vector, or map columns on its own. If the t
 With `"numpy_nullable"` or `"pyarrow"`:
 
 - A dictionary-encoded column becomes a pandas `category` column. Its nulls appear as `NaN`.
-- A dictionary-encoded `Instant` or `ZonedDateTime` column is the exception. It keeps its timestamp data type.
+- A dictionary-encoded `Instant` or `ZonedDateTime` column is the exception. It keeps its timestamp data type, unless a Barrage schema gives it a timestamp type with no time zone.
 
 To get a plain string or Boolean column, convert the `category` column with `astype`, or use `dtype_backend=None`.
 
@@ -150,6 +152,7 @@ print(df["Side"].astype("string").dtype)
 - [Nulls](../query-language/types/nulls.md)
 - [`snapshot`](../table-operations/snapshot/snapshot.md)
 - [`to_table`](./to-table.md)
+- [`deephaven.arrow.to_table`](../arrow/to-table.md)
 - [`update`](../table-operations/select/update.md)
 - [`to_pandas` Pydoc](/core/pydoc/code/deephaven.pandas.html#deephaven.pandas.to_pandas)
 - [`DHError` Pydoc](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError)
