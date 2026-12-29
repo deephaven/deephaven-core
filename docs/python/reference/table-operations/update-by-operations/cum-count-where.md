@@ -128,4 +128,3 @@ result = source.update_by(
 - [`cum_count_where` Pydoc](/core/pydoc/code/deephaven.updateby.html#deephaven.updateby.cum_count_where)
 - [`Filter` Pydoc](/core/pydoc/code/deephaven.filters.html#deephaven.filters.Filter)
 - [`incremental_release` Pydoc](/core/pydoc/code/deephaven.filters.html#deephaven.filters.incremental_release)
-- [`CumCountWhere` Javadoc](/core/javadoc/io/deephaven/api/updateby/UpdateByOperation.html#CumCountWhere(java.lang.String,java.lang.String...))

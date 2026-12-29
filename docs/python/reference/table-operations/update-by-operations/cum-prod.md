@@ -116,5 +116,4 @@ result = source.update_by(
 - [`rolling_prod_time`](./rolling-prod-time.md)
 - [`update`](../select/update.md)
 - [`update_by`](./updateBy.md)
-- [Javadoc](/core/javadoc/io/deephaven/api/updateby/UpdateByOperation.html#CumProd(java.lang.String...))
 - [Pydoc](/core/pydoc/code/deephaven.updateby.html#deephaven.updateby.cum_prod)

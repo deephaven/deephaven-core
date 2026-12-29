@@ -18,7 +18,7 @@ Where:
 - $\tau$ is the decay rate, set by the `tickDecay`, `timeDecay`, or `durationDecay` [input parameter](#parameters).
 - $dt$ (time-based decay only) is the time in nanoseconds since the previous row in the same group that has a valid value and a non-null timestamp.
 - $\bar{x}_i$ is the EMA of $X$ at row $i$.
-- $\bar{x}_0$ is the first EMA value. It equals $x_0$, the first value in the group that is not [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md). With time-based decay, that row must also have a non-null timestamp. With no grouping columns, the whole table is one group. This rule describes the default [`OperationControl`](./OperationControl.md) settings.
+- $\bar{x}_0$ is the first EMA value. With the default [`OperationControl`](./OperationControl.md) settings, it equals $x_0$, the first value in the group that is not [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md). With time-based decay, that row must also have a non-null timestamp. With no grouping columns, the whole table is one group.
 - $x_i$ is the current value.
 - $i$ denotes the row. $i - 1$ is the previous row in the same group that has a valid value (and, with time-based decay, a non-null timestamp).
 

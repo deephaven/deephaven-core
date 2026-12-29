@@ -15,7 +15,7 @@ Where:
 - $a$ is the decay factor.
 - $\tau$ is `decay_ticks`, an [input parameter](#parameters) to the method.
 - $\bar{x}_i$ is the exponential moving average of $X$ at row $i$.
-- $\bar{x}_0$ is the first EMA value. It equals $x_0$, the first value in the group that is not [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md). With no grouping columns, the whole table is one group. This rule describes the default [`OperationControl`](./OperationControl.md) settings.
+- $\bar{x}_0$ is the first EMA value. With the default [`OperationControl`](./OperationControl.md) settings, it equals $x_0$, the first value in the group that is not [null](../../query-language/types/nulls.md) or [NaN](../../query-language/types/NaNs.md). With no grouping columns, the whole table is one group.
 - $x_i$ is the current value.
 - $i$ denotes the row. $i - 1$ is the previous row in the same group that has a valid value.
 
