@@ -63,7 +63,7 @@ Whether or not to include constituent rows at the leaf level. Default is `False`
 
 ### Instance
 
-- [`with_filters(filters)`](https://docs.deephaven.io/core/pydoc/code/deephaven.table.html#deephaven.table.RollupTable.with_filters) - Create a new rollup table that applies a set of filters. If every filter uses only group-by columns, Deephaven filters the lowest aggregated level and reaggregates. Otherwise, it applies the filters to the source table and rebuilds the rollup. Filters may use group-by and constituent columns but may not use columns that are inputs to an aggregation, and may not use column arrays.
+- [`with_filters(filters)`](https://docs.deephaven.io/core/pydoc/code/deephaven.table.html#deephaven.table.RollupTable.with_filters) - Create a new rollup table that applies a set of filters. If every filter uses only group-by columns, Deephaven filters the lowest aggregated level and reaggregates. Otherwise, it applies the filters to the source table and rebuilds the rollup. Filters may use group-by and constituent columns but may not use columns that are inputs to an aggregation, and may not use [row variables](../../query-language/variables/special-variables.md) (`i`, `ii`, `k`) or [column arrays](../../../conceptual/arrays-vs-vectors.md). To filter on either one, filter the source table before the rollup.
 - `with_update_view(formulas)` - Create a new rollup table with additional columns, computed by [`update_view`](../select/update-view.md), at the aggregated node level.
 - `node_operation_recorder(node_type)` - Get a [`recorder`](https://docs.deephaven.io/core/pydoc/code/deephaven.table.html#deephaven.table.RollupNodeOperationsRecorder) for per-node operations to apply during snapshots of the requested [`NodeType`](https://docs.deephaven.io/core/pydoc/code/deephaven.table.html#deephaven.table.NodeType).
 - `with_node_operations(recorders)` - Create a new rollup table that applies the [`recorded`](https://docs.deephaven.io/core/pydoc/code/deephaven.table.html#deephaven.table.RollupNodeOperationsRecorder) operations to nodes when gathering snapshots.
@@ -97,7 +97,7 @@ insurance_rollup = insurance.rollup(
 )
 ```
 
-Similar to the previous example, this example creates a rollup table from a source table of insurance expense data and then filters it with [`with_filters`](https://docs.deephaven.io/core/pydoc/code/deephaven.table.html#deephaven.table.RollupTable.with_filters). The filter uses only the group-by column `age`, so Deephaven applies it to the lowest aggregated level and reaggregates. A filter can use group-by and constituent columns, but not columns that are inputs to an aggregation, and not column arrays.
+Similar to the previous example, this example creates a rollup table from a source table of insurance expense data and then filters it with [`with_filters`](https://docs.deephaven.io/core/pydoc/code/deephaven.table.html#deephaven.table.RollupTable.with_filters). The filter uses only the group-by column `age`, so Deephaven applies it to the lowest aggregated level and reaggregates. A filter can use group-by and constituent columns, but not columns that are inputs to an aggregation, and not [row variables](../../query-language/variables/special-variables.md) or [column arrays](../../../conceptual/arrays-vs-vectors.md).
 
 ```python order=insurance,insurance_rollup
 from deephaven import read_csv, agg
@@ -392,6 +392,8 @@ capped_sum = source.rollup(
 
 ## Related documentation
 
+- [Arrays versus vectors](../../../conceptual/arrays-vs-vectors.md)
+- [Special variables](../../query-language/variables/special-variables.md)
 - [Rollup table](../../../how-to-guides/rollup-table.md)
 - [`avg`](../group-and-aggregate/AggAvg.md)
 - [`sum_`](../group-and-aggregate/AggSum.md)

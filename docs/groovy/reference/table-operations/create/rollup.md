@@ -69,7 +69,7 @@ Zero or more columns to group on and create a hierarchy from. With none, the rol
 - `includesConstituents` - Returns a boolean indicating whether or not the constituent rows at the lowest level are included.
 - `makeNodeOperationsRecorder(nodeType)` - Get a [`recorder`](/core/javadoc/io/deephaven/engine/table/hierarchical/RollupTable.NodeOperationsRecorder.html) for per-node operations to apply during snapshots of the requested [`NodeType`](/core/javadoc/io/deephaven/engine/table/hierarchical/RollupTable.NodeType.html).
 - `translateAggregatedNodeOperationsForConstituentNodes(aggregatedNodeOperationsToTranslate)` - Translate node operations for aggregated nodes to the closest equivalent for a constituent node.
-- [`withFilter(filter)`](/core/javadoc/io/deephaven/engine/table/hierarchical/RollupTable.html#withFilter(io.deephaven.api.filter.Filter)) - Create a new rollup table that applies a filter to the Group By or Constituent columns of the rollup table. If every filter uses only group-by columns, Deephaven filters the lowest aggregated level and reaggregates. Otherwise, it applies the filters to the source table and rebuilds the rollup. Filters may use group-by and constituent columns but may not use columns that are inputs to an aggregation, and may not use column arrays.
+- [`withFilter(filter)`](/core/javadoc/io/deephaven/engine/table/hierarchical/RollupTable.html#withFilter(io.deephaven.api.filter.Filter)) - Create a new rollup table that applies a filter to the Group By or Constituent columns of the rollup table. If every filter uses only group-by columns, Deephaven filters the lowest aggregated level and reaggregates. Otherwise, it applies the filters to the source table and rebuilds the rollup. Filters may use group-by and constituent columns but may not use columns that are inputs to an aggregation, and may not use [row variables](../../query-language/variables/special-variables.md) (`i`, `ii`, `k`) or [column arrays](../../../conceptual/arrays-vs-vectors.md). To filter on either one, filter the source table before the rollup.
 - `withNodeOperations(nodeOperations...)` - Create a new rollup table that applies the [`recorded`](/core/javadoc/io/deephaven/engine/table/hierarchical/RollupTable.NodeOperationsRecorder.html) operations to nodes when gathering snapshots.
 - `withUpdateView(columns...)` - Create a new rollup table with additional columns, computed by [`updateView`](../select/update-view.md), at the aggregated node level.
 
@@ -237,6 +237,8 @@ cappedSum = source.rollup(List.of(AggFormula("Value = __FORMULA_KEYS__.get(__FOR
 
 ## Related documentation
 
+- [Arrays versus vectors](../../../conceptual/arrays-vs-vectors.md)
+- [Special variables](../../query-language/variables/special-variables.md)
 - [Rollup table](../../../how-to-guides/rollup-table.md)
 - [`AggAvg`](../group-and-aggregate/AggAvg.md)
 - [`AggSum`](../group-and-aggregate/AggSum.md)
