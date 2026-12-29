@@ -24,6 +24,8 @@ The names of the columns in the resulting table. This parameter _must_ have exac
 
 `to_table` sanitizes each name, treating any character that is not a letter, digit, or underscore as invalid. It replaces each run of invalid characters inside the name with a single underscore, and drops invalid characters at the start or end of the name. For example, `Col 1` becomes `Col_1`. Sanitizing does not make every name valid. If a sanitized name starts with a digit, is empty, or is a reserved word such as `in` or `i`, `to_table` raises a `DHError`.
 
+If two names are the same after sanitizing, `to_table` keeps only the last of those columns and does not raise an error. For example, `a.b` and `a b` both become `a_b`. Use names that stay distinct after sanitizing.
+
 </Param>
 </ParamTable>
 
