@@ -2291,6 +2291,13 @@ public class TestQueryLanguageParser {
                     {"myIntVector[0] == null", "isNull(myIntVector.get(longCast(0)))", "IntVector.get"},
                     {"plus(myInt, 1) + 1", "plus(plus(myInt, 1), 1)", "plus"},
                     {"longCast(myInt) + (long) myInt", "plus(longCast(myInt), longCast(myInt))", "longCast"},
+                    // methods in the order the formula names them: a chain's receiver call first, a call before its
+                    // arguments' calls
+                    {"myString.trim().length()", "myString.trim().length()", "String.trim, String.length"},
+                    {"myString.substring(1).trim().isEmpty()", "myString.substring(1).trim().isEmpty()",
+                            "String.substring, String.trim, String.isEmpty"},
+                    {"Integer.parseInt(myString.trim())", "Integer.parseInt(myString.trim())",
+                            "Integer.parseInt, String.trim"},
                     // Python calls as operands: the call itself is recorded, the cast of its result is not
                     {"myPyBoolObj(1) == myBooleanObj", "eq((java.lang.Boolean) myPyBoolObj.call(1), myBooleanObj)",
                             "PyCallableWrapper.call"},
