@@ -2,7 +2,7 @@
 title: keyedTranspose
 ---
 
-The `keyedTranspose` operation applies a set of [aggregations](../../../how-to-guides/combined-aggregations.md) to a source table and turns the values of the `columnByColumns` columns into column names. It works like a pivot table flattened into a single table, which works in further table operations like any other table. Each unique combination of values in the `rowByColumns` columns produces a new row, and each unique combination of values in the `columnByColumns` columns supplies a column name. The optional `initialGroups` table makes the output contain the full set of aggregated columns, even when the source table has no data for them yet.
+The `keyedTranspose` operation applies a set of [aggregations](../../../how-to-guides/combined-aggregations.md) to a source table and turns the values of the `columnByColumns` columns into column names. The result is like a pivot table flattened into a single table, and further table operations accept it like any other table. Each unique combination of values in the `rowByColumns` columns produces a new row, and each unique combination of values in the `columnByColumns` columns supplies a column name. The optional `initialGroups` table makes the output contain the full set of aggregated columns, even when the source table has no data for them yet.
 
 `keyedTranspose` is a static method of the [`io.deephaven.engine.table.impl.util.KeyedTranspose`](/core/javadoc/io/deephaven/engine/table/impl/util/KeyedTranspose.html) class, so a Groovy script imports that class and calls [`KeyedTranspose.keyedTranspose`](/core/javadoc/io/deephaven/engine/table/impl/util/KeyedTranspose.html).
 
@@ -43,7 +43,7 @@ The columns whose values become the new aggregated columns, for example `ColumnN
 
 A table that contains both the `rowByColumns` and the `columnByColumns` columns. Each row is a combination of key values that appears in the output, even if the source table has no data for it yet.
 
-When `initialGroups` has rows, a group with no data holds the [aggregation](../../../how-to-guides/combined-aggregations.md)'s result for an empty group, such as `0` for a [count](../group-and-aggregate/AggCount.md). This includes a group whose rows were all removed from a [ticking](../../../conceptual/table-types.md) source. Without `initialGroups`, the cell for that group is null.
+When `initialGroups` has rows, a combination that it lists holds the [aggregation](../../../how-to-guides/combined-aggregations.md)'s result for an empty group while it has no data, such as `0` for a [count](../group-and-aggregate/AggCount.md). So does a group whose rows were all removed from a [ticking](../../../conceptual/table-types.md) source. A combination that is not listed and has never had data is null. Without `initialGroups`, every cell with no data is null.
 
 If the source table has no rows and `initialGroups` is `null` or empty, the operation raises an error.
 
@@ -88,7 +88,7 @@ Each cell of `result` holds the number of `source` rows with that `Date` and `Le
 The operation fixes the result's columns when it creates the result table. In a [ticking](../../../conceptual/table-types.md) source, rows can arrive later, so the `initialGroups` parameter creates columns for `columnByColumns` values that have no data yet:
 
 - Without `initialGroups`, a `columnByColumns` value that first arrives later puts the result table into an error state under the default [`KeyedTranspose.NewColumnBehavior.FAIL`](/core/javadoc/io/deephaven/engine/table/impl/util/KeyedTranspose.NewColumnBehavior.html).
-- With every expected value listed in `initialGroups`, the columns exist from the start and the error cannot happen.
+- With every expected value listed in `initialGroups`, the columns exist from the start. The error happens only if a value that is not listed arrives.
 
 The following example transposes the same table twice: `result1` without `initialGroups` and `result2` with it. `initialGroups` must contain the `rowByColumns` column as well as the `columnByColumns` columns, so the example builds `initGroups` with [`join`](../join/join.md). The join pairs each expected `Level` and `NodeId` combination with each distinct `Date` from [`selectDistinct`](../select/select-distinct.md).
 

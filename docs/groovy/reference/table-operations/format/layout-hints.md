@@ -39,7 +39,7 @@ For the builder methods not listed here, see the [`LayoutHintBuilder` Javadoc](/
 </Param>
 </ParamTable>
 
-Column names are not checked against the table when the hints are set. If a name does not match a column, the web UI reports an error when it displays the table.
+Column names are not checked against the table when the hints are set. The web UI reports an error when it displays the table if a name passed to [`freeze`](./freeze.md), [`atFront`](./atFront.md), or [`atBack`](./atBack.md) does not match a column, or if a child passed to [`columnGroup`](./columnGroup.md) matches neither a column nor another group. The web UI ignores a name passed to [`hide`](./hide.md) that does not match a column.
 
 ## Returns
 

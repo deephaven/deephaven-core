@@ -26,7 +26,7 @@ The columns to match between the two tables, as one or more [strings](../../quer
 - `"X"` matches on the same column name.
 - `"X = Y"` matches columns with different names. `X` is the source table column, and `Y` is the filter table column.
 
-With a single matched column, `whereNotIn` matches values the same way as the [`not in`](../../query-language/match-filters/not-in.md) match filter.
+With a single matched column, `whereNotIn` matches values the same way as the [`not in`](../../query-language/match-filters/not-in.md) match filter, except for `BigDecimal` values. `whereNotIn` matches two `BigDecimal` values only if they have the same scale, so `5.0` does not match `5.00`.
 
 When `columnsToMatch` names more than one column, `whereNotIn` excludes a source row only if its values for all of the matched columns appear together in a single row of the filter table.
 
@@ -54,7 +54,7 @@ A changing filter table has a cost, so `whereNotIn` works best when the filter t
 - When values are removed, it re-evaluates the source rows that are not in the result.
 - When values are added and removed in the same update, it re-evaluates every source row.
 
-A [data index](../../../how-to-guides/data-indexes.md) on the source table's match columns speeds up this re-evaluation.
+A [data index](../../../how-to-guides/data-indexes.md) on the source table's match columns can speed up this re-evaluation when each key value appears in many source rows.
 
 If the filter table is a [blink table](../../../conceptual/table-types.md#specialization-3-blink), values never leave the set, so `whereNotIn` excludes every value the filter table has held.
 

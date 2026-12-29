@@ -69,7 +69,7 @@ For decimal formats, make the whole right side of the formula `Decimal(<pattern>
 
 For date formats, make the whole right side `Date(<pattern>)`, where `<pattern>` is an expression that returns a date format pattern string. For example, ``"X = Date(`yyyy-MM-dd`)"`` formats the date-time column `X` as a year, month, and day.
 
-### Replacing earlier formats
+### Replace earlier formats
 
 Each formula replaces any format of the same kind that an earlier call set on the same column or row. A color format, a decimal format, and a date format on one column are separate and do not replace each other. To apply several colors to one column, use one [ternary](../../../how-to-guides/ternary-if-how-to.md).
 

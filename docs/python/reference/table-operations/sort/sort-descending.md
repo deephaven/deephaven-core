@@ -79,5 +79,4 @@ In `result`, the `B` rows come first, ordered by `Number` as 4, 3, 2, followed b
 - [`reverse`](./reverse.md)
 - [`restrict_sort_to`](./restrict-sort.md)
 - [`sort_descending` Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.Table.sort_descending)
-- [`sortDescending` Javadoc](/core/javadoc/io/deephaven/api/TableOperations.html#sortDescending(java.lang.String...))
 - [`SortDirection` Pydoc](/core/pydoc/code/deephaven.html#deephaven.SortDirection)

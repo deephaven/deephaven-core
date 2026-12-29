@@ -25,7 +25,7 @@ The columns to match between the two tables, as a single [string](../../query-la
 - `"X"` matches on the same column name.
 - `"X = Y"` matches columns with different names. `X` is the source table column, and `Y` is the filter table column.
 
-With a single matched column, `where_not_in` matches values the same way as the [`not in`](../../query-language/match-filters/not-in.md) match filter.
+With a single matched column, `where_not_in` matches values the same way as the [`not in`](../../query-language/match-filters/not-in.md) match filter, except for `BigDecimal` values. `where_not_in` matches two `BigDecimal` values only if they have the same scale, so `5.0` does not match `5.00`.
 
 When `cols` names more than one column, `where_not_in` excludes a source row only if its values for all of the matched columns appear together in a single row of the filter table.
 
@@ -48,7 +48,7 @@ A changing filter table has a cost, so `where_not_in` works best when the filter
 - When values are removed, it re-evaluates the source rows that are not in the result.
 - When values are added and removed in the same update, it re-evaluates every source row.
 
-A [data index](../../../how-to-guides/data-indexes.md) on the source table's match columns speeds up this re-evaluation.
+A [data index](../../../how-to-guides/data-indexes.md) on the source table's match columns can speed up this re-evaluation when each key value appears in many source rows.
 
 If the filter table is a [blink table](../../../conceptual/table-types.md#specialization-3-blink), values never leave the set, so `where_not_in` excludes every value the filter table has held.
 
@@ -140,4 +140,3 @@ result = source.where_not_in(filter_table=filter_table, cols=["Color = Colors"])
 - [`where`](./where.md)
 - [`where_in`](./where-in.md)
 - [Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.Table.where_not_in)
-- [Javadoc](/core/javadoc/io/deephaven/api/TableOperations.html#whereNotIn(TABLE,java.lang.String...))

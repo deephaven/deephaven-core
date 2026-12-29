@@ -8,7 +8,7 @@ The `col` method creates a column from the values passed. The column's type come
 > This method is commonly used with [`newTable`](./newTable.md) to create tables.
 
 > [!CAUTION]
-> When a Groovy script lists the values directly, as in `col("Values", 1, 2, 3)`, Groovy passes them as an `Object[]`, so the column's type is `Object`, even when every value has the same type. To create a column with data of one type, use the corresponding specialized method (for example, [`intCol`](./intCol.md) for ints).
+> When a Groovy script lists the values directly, as in `col("Values", 1, 2, 3)`, Groovy passes them as an `Object[]`, so the column's type is `Object`, even when every value has the same type. To create a column with data of one type, use the corresponding specialized method (for example, [`intCol`](./intCol.md) for ints). For a type with no specialized method, pass a typed array. For example, `col("Values", [[1, 2] as int[], [3] as int[]] as int[][])` creates an `int[]` column.
 
 ## Syntax
 
@@ -37,7 +37,7 @@ A [`ColumnHolder`](/core/javadoc/io/deephaven/engine/table/impl/util/ColumnHolde
 
 ## Example
 
-The following example uses [`newTable`](./newTable.md) to create a table with a single `Object` column named `Values`, because the values have different types.
+The following example uses [`newTable`](./newTable.md) to create a table with a single `Object` column named `Values`, which holds values of different types.
 
 ```groovy
 result = newTable(

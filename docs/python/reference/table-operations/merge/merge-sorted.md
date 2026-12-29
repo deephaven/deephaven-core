@@ -20,6 +20,7 @@ Source tables to be merged.
 - The tables to be merged must include the same columns of the same type.
 - Each table must already be sorted in ascending order by `order_by`. Otherwise, the order of the result is undefined.
 - Every element must be a table. `None` raises an error.
+- The key column must not contain null values. A null can raise an error, even in a sorted table.
 
 </Param>
 <Param name="order_by" type="str">
@@ -82,5 +83,4 @@ result = merge_sorted([source1, source2, source3], "Number")
 - [`new_table`](../create/newTable.md)
 - [`sort`](../sort/sort.md)
 - [`string_col`](../create/stringCol.md)
-- [`TableTools.mergeSorted` Javadoc](/core/javadoc/io/deephaven/engine/util/TableTools.html#mergeSorted(java.lang.String,io.deephaven.engine.table.Table...))
 - [`merge_sorted` Pydoc](/core/pydoc/code/deephaven.table_factory.html#deephaven.table_factory.merge_sorted)

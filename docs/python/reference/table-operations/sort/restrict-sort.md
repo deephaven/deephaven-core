@@ -95,6 +95,5 @@ price_sorted_cleared = result.clear_sorting_restrictions().sort(order_by=["Price
 - [`view`](../select/view.md)
 - [`where`](../filter/where.md)
 - [`restrict_sort_to` Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.Table.restrict_sort_to)
-- [`restrictSortTo` Javadoc](/core/javadoc/io/deephaven/engine/table/GridAttributes.html#restrictSortTo(java.lang.String...))
 - [`clear_sorting_restrictions` Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.Table.clear_sorting_restrictions)
 - [`DHError` Pydoc](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError)

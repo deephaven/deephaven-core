@@ -2,7 +2,7 @@
 title: keyed_transpose
 ---
 
-The `keyed_transpose` operation applies a set of [aggregations](../../../how-to-guides/combined-aggregations.md) to a source table and turns the values of the `col_by_cols` columns into column names. It works like a pivot table flattened into a single table, which works in further table operations like any other table. Each unique combination of values in the `row_by_cols` columns produces a new row, and each unique combination of values in the `col_by_cols` columns supplies a column name. The optional `initial_groups` table makes the output contain the full set of aggregated columns, even when the source table has no data for them yet.
+The `keyed_transpose` operation applies a set of [aggregations](../../../how-to-guides/combined-aggregations.md) to a source table and turns the values of the `col_by_cols` columns into column names. The result is like a pivot table flattened into a single table, and further table operations accept it like any other table. Each unique combination of values in the `row_by_cols` columns produces a new row, and each unique combination of values in the `col_by_cols` columns supplies a column name. The optional `initial_groups` table makes the output contain the full set of aggregated columns, even when the source table has no data for them yet.
 
 ## Syntax
 
@@ -44,7 +44,7 @@ The columns whose values become the new aggregated columns.
 
 A table that contains both the `row_by_cols` and the `col_by_cols` columns. Each row is a combination of key values that appears in the output, even if the source table has no data for it yet.
 
-When `initial_groups` has rows, a group with no data holds the [aggregation](../../../how-to-guides/combined-aggregations.md)'s result for an empty group, such as `0` for a [count](../group-and-aggregate/AggCount.md). This includes a group whose rows were all removed from a [ticking](../../../conceptual/table-types.md) source. Without `initial_groups`, the cell for that group is null.
+When `initial_groups` has rows, a combination that it lists holds the [aggregation](../../../how-to-guides/combined-aggregations.md)'s result for an empty group while it has no data, such as `0` for a [count](../group-and-aggregate/AggCount.md). So does a group whose rows were all removed from a [ticking](../../../conceptual/table-types.md) source. A combination that is not listed and has never had data is null. Without `initial_groups`, every cell with no data is null.
 
 If the source table has no rows and `initial_groups` is `None` or empty, the operation raises an error. Default is `None`.
 
@@ -90,7 +90,7 @@ Each cell of `result` holds the number of `source` rows with that `Date` and `Le
 The operation fixes the result's columns when it creates the result table. In a [ticking](../../../conceptual/table-types.md) source, rows can arrive later, so the `initial_groups` parameter creates columns for `col_by_cols` values that have no data yet:
 
 - Without `initial_groups`, a `col_by_cols` value that first arrives later puts the result table into an error state under the default [`NewColumnBehaviorType.FAIL`](/core/pydoc/code/deephaven.table.html#deephaven.table.NewColumnBehaviorType).
-- With every expected value listed in `initial_groups`, the columns exist from the start and the error cannot happen.
+- With every expected value listed in `initial_groups`, the columns exist from the start. The error happens only if a value that is not listed arrives.
 
 The following example transposes the same table twice: `result1` without `initial_groups` and `result2` with it. `initial_groups` must contain the `row_by_cols` column as well as the `col_by_cols` columns, so the example builds `init_groups` with [`join`](../join/join.md). The join pairs each expected `Level` and `NodeId` combination with each distinct `Date` from [`select_distinct`](../select/select-distinct.md).
 
@@ -160,4 +160,3 @@ These rules can turn data values into column names that are hard to read. For ex
 - [`sum_`](../group-and-aggregate/AggSum.md)
 - [`keyed_transpose` Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.keyed_transpose)
 - [`NewColumnBehaviorType` Pydoc](/core/pydoc/code/deephaven.table.html#deephaven.table.NewColumnBehaviorType)
-- [`KeyedTranspose` Javadoc](/core/javadoc/io/deephaven/engine/table/impl/util/KeyedTranspose.html)

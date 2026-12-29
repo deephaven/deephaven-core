@@ -46,7 +46,7 @@ A sequence of dicts, each of which defines a [column group](../../../how-to-guid
 
 - `name` (`str`, required): The group name. Must be a valid Deephaven column name, and must not match a column in the table.
 - `children` (`Sequence[str]`, required): The names of the columns and other column groups in the group. Each entry must be a column in the table or the name of another group in the same layout hints, and can belong to only one group.
-- `color` (`str | None`, optional): The background color of the group in the UI, as a six-digit hex string that starts with `#` (such as `#001122`) or a [Deephaven color name](./named-colors.md). Write all six digits. A three-digit shorthand such as `#FFF` is read as the number `0x000FFF`, not as white. If `color` is omitted, `None`, or an empty string, the group has no background color.
+- `color` (`str`, optional): The background color of the group in the UI, as a six-digit hex string that starts with `#` (such as `#001122`) or a [Deephaven color name](./named-colors.md). Write all six digits. A three-digit shorthand such as `#FFF` is read as the number `0x000FFF`, not as white. If `color` is omitted or an empty string, the group has no background color.
 
 </Param>
 <Param name="search_display_mode" type="SearchDisplayMode | None" optional>
@@ -60,7 +60,7 @@ Whether users can open the table's [search bar](../../../how-to-guides/user-inte
 </Param>
 </ParamTable>
 
-Column names are not checked against the table when the hints are set. If a name does not match a column, the web UI reports an error when it displays the table.
+Column names are not checked against the table when the hints are set. The web UI reports an error when it displays the table if a name in `front`, `back`, or `freeze` does not match a column, or if a child of a column group matches neither a column nor another group. The web UI ignores a name in `hide` that does not match a column.
 
 ## Returns
 

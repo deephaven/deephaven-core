@@ -26,6 +26,7 @@ Source tables to be merged, passed as separate arguments or as a `Collection`.
 - The tables to be merged must include the same columns of the same type.
 - Each table must already be sorted in ascending order by `keyColumn`. Otherwise, the order of the result is undefined.
 - Every input must be a non-null table. A `null` input throws an `UnsupportedOperationException`.
+- The key column must not contain null values. A null can throw a `NullPointerException`, even in a sorted table.
 
 </Param>
 </ParamTable>
