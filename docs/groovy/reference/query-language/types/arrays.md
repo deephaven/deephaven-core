@@ -63,7 +63,7 @@ result = grouped.update("Length = Values.size()", "FirstElement = Values[0]")
 
 ### Create a slice
 
-The following example uses `subVector` to create a slice for each row that holds the current value and the two values before it. The first two slices start before the first row, so they begin with null values. The [`avg`](../query-library/auto-imported/math.md), [`median`](../query-library/auto-imported/math.md), and [`sum`](../query-library/auto-imported/math.md) functions ignore null values:
+The following example uses [`subVector`](/core/javadoc/io/deephaven/vector/Vector.html#subVector(long,long)) to create a slice for each row that holds the current value and the two values before it. The first two slices start before the first row, so they begin with null values. The [`avg`](../query-library/auto-imported/math.md), [`median`](../query-library/auto-imported/math.md), and [`sum`](../query-library/auto-imported/math.md) functions ignore null values:
 
 ```groovy order=source,result
 source = newTable(

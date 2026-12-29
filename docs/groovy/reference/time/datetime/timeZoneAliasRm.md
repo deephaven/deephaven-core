@@ -18,7 +18,7 @@ timeZoneAliasRm(alias)
 <ParamTable>
 <Param name="alias" type="String">
 
-The alias to remove.
+The alias to remove. Each time zone can have only one alias, so to replace an alias, remove it before adding the new one with [`timeZoneAliasAdd`](./timeZoneAliasAdd.md).
 
 </Param>
 </ParamTable>
