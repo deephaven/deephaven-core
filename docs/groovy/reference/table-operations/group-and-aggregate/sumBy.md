@@ -2,12 +2,12 @@
 title: sumBy
 ---
 
-`sumBy` groups a table by the key columns (sometimes called grouping columns or group-by columns), which are the columns named in `groupByColumns`, and returns the total sum of each non-key column for each group.
+`sumBy` groups a table by the key columns — the columns named in `groupByColumns`, sometimes called grouping columns or group-by columns — and returns the total sum of each non-key column for each group.
 
 `sumBy` ignores null values, and a group whose values are all null has a null sum. For a Boolean column, the sum is the number of `true` values in each group.
 
 > [!CAUTION]
-> `sumBy` supports numeric columns (`byte`, `short`, `int`, `long`, `float`, `double`, `BigInteger`, and `BigDecimal`), `char` columns, and Boolean columns. A non-key column of any other type, such as a string column, results in an error. Key columns can be of any type.
+> `sumBy` supports numeric columns (`byte`, `short`, `int`, `long`, `float`, `double`, `BigInteger`, and `BigDecimal`), `char` columns, and Boolean columns. A non-key column of any other type, such as a string column, results in an error. Key columns can be of any type except an array type, such as `int[]`.
 
 ## Syntax
 

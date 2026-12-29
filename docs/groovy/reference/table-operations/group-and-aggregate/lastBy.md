@@ -4,9 +4,21 @@ title: lastBy
 
 `lastBy` returns the last row for each group.
 
-A group is each unique value, or unique combination of values, in the key columns (sometimes called grouping columns or group-by columns), which are the columns named in `groupByColumns`. The last row of a group is the one closest to the bottom of the source table. Which row is last depends on row order, not on values in the data such as timestamps. On a refreshing table, the last row is not necessarily the row that arrived most recently. On a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables), the result keeps each group's last row from the most recent update that included that group, even after that row leaves the table.
+A group is each unique value, or unique combination of values, in the key columns. The key columns are the columns named in `groupByColumns`, and they are sometimes called grouping columns or group-by columns.
 
-To get the row with the largest value in a column, [sort](../sort/sort.md) by that column first, or use [`aggAllBy`](./AggAllBy.md) with [`AggSpec.sortedLast`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#sortedLast(java.lang.String...)). To keep only some columns of that row, use [`AggSortedLast`](./AggSortedLast.md) with [`aggBy`](./aggBy.md). On a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables), [sort](../sort/sort.md) orders only the rows of the current update cycle, so sorting first does not find the largest value across updates. Use [`AggSortedLast`](./AggSortedLast.md) instead. It keeps the row with the largest value among all rows received since the operation started.
+The last row of a group is the one closest to the bottom of the source table:
+
+- Which row is last depends on row order, not on values in the data such as timestamps.
+- On a refreshing table, the last row is not necessarily the row that arrived most recently.
+- On a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables), the result keeps each group's last row from the most recent update that included that group, even after that row leaves the table.
+
+To get the row with the largest value in a column instead:
+
+- To keep every column of that row, [sort](../sort/sort.md) by the value column first, or use [`aggAllBy`](./AggAllBy.md) with [`AggSpec.sortedLast`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#sortedLast(java.lang.String...)).
+- To keep only some columns of that row, use [`AggSortedLast`](./AggSortedLast.md) with [`aggBy`](./aggBy.md).
+- On a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables), use [`AggSortedLast`](./AggSortedLast.md), which compares all rows received since the operation started. [Sort](../sort/sort.md) orders only the rows of the current update cycle, so sorting first does not find the largest value across updates.
+
+NaN values sort last, so a group with a NaN in the value column returns the row with the NaN.
 
 For more on how row order decides the result, see [Find the last row for each key](../../../how-to-guides/dedicated-aggregations.md#find-the-last-row-for-each-key-with-lastby).
 
@@ -52,7 +64,7 @@ A collection of the names of the column(s) by which to group data.
 
 ## Returns
 
-A new table containing the last row for each group. The key columns come first, followed by the non-key columns in source order.
+A new table containing the last row for each group. The key columns come first, followed by the non-key columns in source order. With no key columns, the result has a single row, or no rows if the source table is empty. When the source table is refreshing, the result updates as rows are added, removed, or modified.
 
 ## Examples
 

@@ -4,7 +4,7 @@ title: head_by
 
 `head_by` returns the first `num_rows` rows for each group.
 
-A group is each unique value, or unique combination of values, in the key columns (sometimes called grouping columns or group-by columns), which are the columns named in `by`.
+A group is each unique value, or unique combination of values, in the key columns. The key columns are the columns named in `by`, and they are sometimes called grouping columns or group-by columns.
 
 ## Syntax
 
@@ -39,6 +39,7 @@ A new table containing the first `num_rows` rows of each group:
 - Rows of the same group are adjacent. Groups appear in the order their first row appears in the source table; on a refreshing table, a group that first appears in a later update is placed after the existing groups.
 - Within each group, rows keep their source order.
 - The key columns come first, followed by the non-key columns in source order.
+- If the source table is empty, the result has no rows.
 
 When the source table is refreshing, the result updates as rows are added, removed, or modified, so each group always shows its current first `num_rows` rows.
 

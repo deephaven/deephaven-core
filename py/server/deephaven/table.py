@@ -3464,21 +3464,22 @@ class PartitionedTable(JObjectWrapper):
         Raise:
             DHError
         """
-        none_args = [
-            key_cols,
-            unique_keys,
-            constituent_column,
-            constituent_table_columns,
-            constituent_changes_permitted,
-        ]
+        optional_args = {
+            "key_cols": key_cols,
+            "unique_keys": unique_keys,
+            "constituent_column": constituent_column,
+            "constituent_table_columns": constituent_table_columns,
+            "constituent_changes_permitted": constituent_changes_permitted,
+        }
+        missing_args = [name for name, arg in optional_args.items() if arg is None]
 
         try:
-            if all([arg is None for arg in none_args]):
+            if len(missing_args) == len(optional_args):
                 return PartitionedTable(
                     j_partitioned_table=_JPartitionedTableFactory.of(table.j_table)
                 )
 
-            if all([arg is not None for arg in none_args]):
+            if not missing_args:
                 table_def = TableDefinition(
                     constituent_table_columns
                 ).j_table_definition
@@ -3494,9 +3495,8 @@ class PartitionedTable(JObjectWrapper):
         except Exception as e:
             raise DHError(e, "failed to build a PartitionedTable.") from e
 
-        missing_value_args = [arg for arg in none_args if arg is None]
         raise DHError(
-            message=f"invalid argument values, must specify non-None values for {missing_value_args}."
+            message=f"invalid argument values, must specify non-None values for {', '.join(missing_args)}."
         )
 
     @classmethod
