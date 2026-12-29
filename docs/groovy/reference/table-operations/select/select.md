@@ -99,7 +99,7 @@ source = newTable(
 result = source.select("A", "X = B", "Y = sqrt(C)")
 ```
 
-In the following example, a [`Selectable`](../../query-language/types/Selectable.md) marks the calculation of column `X` serial, so Deephaven evaluates its rows one at a time in [row set order](../../query-language/types/ConcurrencyControl.md).
+In the following example, a [`Selectable`](../../query-language/types/Selectable.md) marks the calculation of column `X` serial, so Deephaven evaluates its rows one at a time in [row set order](../../query-language/types/ConcurrencyControl.md). [On a ticking table](../../query-language/types/ConcurrencyControl.md#withserial), each update processes modified rows before added rows.
 
 ```groovy order=source,result
 import io.deephaven.api.Selectable

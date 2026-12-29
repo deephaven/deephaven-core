@@ -114,7 +114,7 @@ source = new_table(
 result = source.select(formulas=["A", "X = B", "Y = sqrt(C)"])
 ```
 
-In the following example, a [`Selectable`](../../query-language/types/Selectable.md) marks the calculation of column `X` serial, so Deephaven evaluates its rows one at a time in [row set order](../../query-language/types/ConcurrencyControl.md).
+In the following example, a [`Selectable`](../../query-language/types/Selectable.md) marks the calculation of column `X` serial, so Deephaven evaluates its rows one at a time in [row set order](../../query-language/types/ConcurrencyControl.md). [On a ticking table](../../query-language/types/ConcurrencyControl.md#with_serial), each update processes modified rows before added rows.
 
 ```python order=source,result
 from deephaven import new_table

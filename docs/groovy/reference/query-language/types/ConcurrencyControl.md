@@ -2,9 +2,7 @@
 title: ConcurrencyControl
 ---
 
-Deephaven runs column formulas and filters in [parallel](../../../conceptual/query-engine/parallelization.md) when there is enough work. [`ConcurrencyControl`](/core/javadoc/io/deephaven/api/ConcurrencyControl.html) lets you restrict that. [`Selectable`](./Selectable.md) and [`Filter`](./Filter.md) both implement it, so both have [`withSerial`](#withserial), [`withDeclaredBarriers`](#withdeclaredbarriers), and [`withRespectedBarriers`](#withrespectedbarriers).
-
-This page uses _expression_ to mean either one.
+By default, Deephaven assumes a formula or filter is safe to run in [parallel](../../../conceptual/query-engine/parallelization.md). If yours changes shared state or depends on row order, that can give wrong results. [`ConcurrencyControl`](/core/javadoc/io/deephaven/api/ConcurrencyControl.html) provides three methods to control this: [`withSerial`](#withserial), [`withDeclaredBarriers`](#withdeclaredbarriers), and [`withRespectedBarriers`](#withrespectedbarriers). [`Selectable`](./Selectable.md) and [`Filter`](./Filter.md) both implement it, and this page calls either one an _expression_.
 
 ## Methods
 
@@ -15,7 +13,13 @@ A serial expression has two guarantees:
 - It never runs concurrently with itself.
 - It evaluates its rows one at a time, in row set order (ascending row key).
 
-This formula takes the next value from a shared counter for each row, so the IDs follow row order:
+On a ticking table, a serial column does not keep row set order across a whole update. In each update cycle, [`select`](../../table-operations/select/select.md) and [`update`](../../table-operations/select/update.md) process the modified rows first and then the added rows, each group in row set order. A serial [`Filter`](./Filter.md) processes both groups together, in row set order.
+
+Only [`withSerial`](#withserial) guarantees row set order.
+
+These guarantees apply in [`select`](../../table-operations/select/select.md), [`update`](../../table-operations/select/update.md), and [`where`](../../table-operations/filter/where.md). [`view`](../../table-operations/select/view.md) and [`updateView`](../../table-operations/select/update-view.md) reject a serial [`Selectable`](./Selectable.md) by default, and [`lazyUpdate`](../../table-operations/select/lazy-update.md) [ignores the setting](./Selectable.md#table-operations-that-accept-a-selectable).
+
+The following formula updates a shared counter, so it is marked serial. Ten rows are too few to split across cores, so the example shows the syntax rather than a difference in output.
 
 ```groovy order=result
 import io.deephaven.api.Selectable
@@ -23,91 +27,66 @@ import java.util.concurrent.atomic.AtomicInteger
 
 counter = new AtomicInteger(0)
 
-// Force serial execution - never concurrent, rows processed in row set order
+// The counter requires serial execution
 col = Selectable.parse("ID = counter.getAndIncrement()").withSerial()
 result = emptyTable(10).update([col])
 ```
 
-Serial evaluation protects:
-
-- State used only by this expression.
-- State shared with other [filters](./Filter.md) in the same [`where`](../../table-operations/filter/where.md) call, because no other filter in that call is reordered across it, except a filter on [partitioning columns](../../table-operations/filter/where.md#filter-on-partitioning-columns).
-
-It does not protect:
-
-- State shared with other [selectables](./Selectable.md) in the same [`select`](../../table-operations/select/select.md) or [`update`](../../table-operations/select/update.md) call. [Barriers](./Barrier.md) order those expressions.
-- State shared with another table's [formulas](../../../how-to-guides/formulas.md). [Barriers](./Barrier.md) cannot order across tables, so that shared code must be thread-safe, meaning concurrent calls cannot corrupt it.
-
-A serial [filter](./Filter.md) checks only the rows that earlier filters keep. Later filters cannot run ahead of it to remove rows, so it can check more rows than a non-serial filter would. It also gives up some engine optimizations.
-
-> [!NOTE]
-> Not running concurrently is not the same as running in row set order. The engine can evaluate a non-serial expression out of row set order even when it does not run that expression concurrently.
+A serial [`Filter`](./Filter.md) has a cost. Later filters cannot run first to remove rows, so the serial filter can check more rows. It also cannot be split across cores, use [predicate pushdown](../../../how-to-guides/predicate-pushdown.md), or skip [partitions](../../table-operations/filter/where.md#filter-on-partitioning-columns).
 
 ### `withDeclaredBarriers`
 
-The expression that declares a [Barrier](./Barrier.md) goes first. It finishes all of its rows before any expression that respects the same [Barrier](./Barrier.md) starts. In Groovy, any Java object can serve as a [Barrier](./Barrier.md).
-
-```groovy syntax
-import io.deephaven.api.Selectable
-
-barrier = new Object()
-col = Selectable.parse("A = someFunction()").withDeclaredBarriers(barrier)
-```
-
-A declared [Barrier](./Barrier.md) has these constraints:
-
-- Only one expression declares a given [Barrier](./Barrier.md).
-- The declaring and respecting expressions belong to the same [`select`](../../table-operations/select/select.md), [`update`](../../table-operations/select/update.md), or [`where`](../../table-operations/filter/where.md) call.
-- A constant-valued [`Selectable`](./Selectable.md) cannot declare or respect a [Barrier](./Barrier.md). A [`Filter`](./Filter.md) has no such restriction.
-
-See [Barrier](./Barrier.md) for the full constraints and a complete worked example.
+A [Barrier](./Barrier.md) is an object shared between expressions to order them. The expression that declares it finishes all of its rows before any expression that respects it starts. Use a `new Object()` as the Barrier, because [other objects can match unexpectedly](./Barrier.md#how-deephaven-matches-a-barrier).
 
 ### `withRespectedBarriers`
 
-The expression that respects a [Barrier](./Barrier.md) waits for the expression that declares it.
+The expression that respects a [Barrier](./Barrier.md) waits for the expression that declares it. Pass the same object to both, in the same table operation:
 
 ```groovy syntax
 import io.deephaven.api.Selectable
 
 barrier = new Object()
-col = Selectable.parse("B = someFunction()").withRespectedBarriers(barrier)
+first = Selectable.parse("A = someFunction()").withDeclaredBarriers(barrier)
+second = Selectable.parse("B = otherFunction()").withRespectedBarriers(barrier)
+result = source.update([first, second])
 ```
 
-A respected [Barrier](./Barrier.md) has these rules:
+Every [Barrier](./Barrier.md) follows these rules:
 
-- Several expressions can respect the same [Barrier](./Barrier.md), and one expression can respect several [Barriers](./Barrier.md).
-- A respecting expression comes after the declaring expression, in left-to-right order within the same call. The engine raises an error otherwise.
+- One expression declares it. Any number of expressions can respect it, and one expression can respect several Barriers.
+- The declaring and respecting expressions are arguments of the same [`select`](../../table-operations/select/select.md), [`update`](../../table-operations/select/update.md), or [`where`](../../table-operations/filter/where.md) call.
+- The declaring expression comes first, left to right. Otherwise the call raises an error.
+- A constant-valued [`Selectable`](./Selectable.md) cannot declare or respect a Barrier. A [`Filter`](./Filter.md) has no such restriction.
 
-See [Barrier](./Barrier.md) for the full constraints and a complete worked example, including how to coordinate more than two expressions.
+[Barrier](./Barrier.md) has worked examples.
 
 ## `withSerial` versus Barriers
 
-[`withSerial`](#withserial) orders the rows within one expression. A [Barrier](./Barrier.md) orders one expression against another, and each expression can still run in parallel.
+The two controls order different things:
 
-A column that references another column's result needs no [Barrier](./Barrier.md) for that ordering. The engine evaluates the referenced column first as an ordinary data dependency.
+- [`withSerial`](#withserial) orders the rows inside one expression.
+- A [Barrier](./Barrier.md) makes one expression finish before another starts. The rows inside each can still be split across cores.
 
-[Selectables](./Selectable.md) that share state usually need both. [Filters](./Filter.md) need only [`withSerial`](#withserial), because a serial filter also keeps its place among the other filters.
+A column that reads another column needs neither for that ordering. Deephaven computes the referenced column first.
 
-## Selectable versus Filter
+When one column writes state that another reads, use a [Barrier](./Barrier.md). Also mark the writer serial unless its updates are thread-safe. Filters in one [`where`](../../table-operations/filter/where.md) call run one at a time, but Deephaven can reorder them and split each across cores. Use a [Barrier](./Barrier.md) to fix the order of two filters. Mark a filter serial when its rows must be processed in order or no filter may move across it.
 
-The methods behave differently on the two types:
-
-|                                                                              | [`Selectable`](./Selectable.md)                                                                                                                                                                                                                                                                                                                                           | [`Filter`](./Filter.md)                                                                                                                                                                                                                                          |
-| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Table operations                                                             | [`select`](../../table-operations/select/select.md), [`update`](../../table-operations/select/update.md), [`view`](../../table-operations/select/view.md), [`updateView`](../../table-operations/select/update-view.md), and [`lazyUpdate`](../../table-operations/select/lazy-update.md), with [restrictions](./Selectable.md#table-operations-that-accept-a-selectable) | [`where`](../../table-operations/filter/where.md)                                                                                                                                                                                                                |
-| Effect of [`withSerial`](#withserial) on other expressions                   | By default, none. Two independent [selectables](./Selectable.md) can still run at the same time unless a [Barrier](./Barrier.md) orders them.                                                                                                                                                                                                                             | A serial filter keeps its position: no other filter in the same [`where`](../../table-operations/filter/where.md) call is reordered across it, except a filter on [partitioning columns](../../table-operations/filter/where.md#filter-on-partitioning-columns). |
-| Constant-valued expression declaring or respecting a [Barrier](./Barrier.md) | Not allowed.                                                                                                                                                                                                                                                                                                                                                              | Allowed.                                                                                                                                                                                                                                                         |
-
-By default, Deephaven adds no ordering between [selectables](./Selectable.md). Setting [`QueryTable.serialSelectImplicitBarriers`](../../../conceptual/query-table-configuration.md#stateless-by-default) to `true` makes each serial column wait for the earlier ones. See [Implicit Barriers](../../../conceptual/query-engine/parallelization.md#implicit-barriers).
+A serial column does not wait for other serial columns unless [implicit Barriers](../../../conceptual/query-engine/parallelization.md#implicit-barriers) are on. [`QueryTable.serialSelectImplicitBarriers`](../../../conceptual/query-table-configuration.md#stateless-by-default) controls implicit Barriers. It defaults to the opposite of [`QueryTable.statelessSelectByDefault`](../../../conceptual/query-table-configuration.md#stateless-by-default), so they are off unless that property is `false`.
 
 ## Related documentation
 
+- [Parallelization](../../../conceptual/query-engine/parallelization.md)
+- [Query table configuration](../../../conceptual/query-table-configuration.md)
+- [Formulas](../../../how-to-guides/formulas.md)
+- [Predicate pushdown](../../../how-to-guides/predicate-pushdown.md)
 - [Selectable](./Selectable.md)
 - [Filter](./Filter.md)
 - [Barrier](./Barrier.md)
-- [Parallelization](../../../conceptual/query-engine/parallelization.md)
-- [Query table configuration](../../../conceptual/query-table-configuration.md)
+- [`emptyTable`](../../table-operations/create/emptyTable.md)
 - [`select`](../../table-operations/select/select.md)
 - [`update`](../../table-operations/select/update.md)
+- [`view`](../../table-operations/select/view.md)
+- [`updateView`](../../table-operations/select/update-view.md)
+- [`lazyUpdate`](../../table-operations/select/lazy-update.md)
 - [`where`](../../table-operations/filter/where.md)
 - [ConcurrencyControl Javadoc](/core/javadoc/io/deephaven/api/ConcurrencyControl.html)

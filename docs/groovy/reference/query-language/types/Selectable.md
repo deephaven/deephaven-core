@@ -4,29 +4,20 @@ title: Selectable
 
 A [`Selectable`](/core/javadoc/io/deephaven/api/Selectable.html) is a column definition: a formula such as `NewColumn = ExistingColumn * 2`, optionally with concurrency controls attached. [`select`](../../table-operations/select/select.md) and [`update`](../../table-operations/select/update.md) accept it in place of a [formula string](../../../how-to-guides/formulas.md), and so do [`view`](../../table-operations/select/view.md), [`updateView`](../../table-operations/select/update-view.md), and [`lazyUpdate`](../../table-operations/select/lazy-update.md), with the [restrictions](#table-operations-that-accept-a-selectable) below.
 
-## Why use a Selectable?
+## When to use a Selectable
 
-Most formulas need no `Selectable` object. A [formula string](../../../how-to-guides/formulas.md) passed to [`select`](../../table-operations/select/select.md) or [`update`](../../table-operations/select/update.md) is enough when it uses only values from the current row, such as `"Total = Price * Quantity"`, and has no side effects. Deephaven can run such a formula in [parallel](../../../conceptual/query-engine/parallelization.md).
+Most formulas need no `Selectable` object. A [formula string](../../../how-to-guides/formulas.md) is enough unless the formula depends on row order, changes state that is not thread-safe, or must wait for another column's side effects. In those cases, create a `Selectable` and add the control that fits:
 
-### When you need explicit control
+- [`withSerial`](./ConcurrencyControl.md#withserial): the column never runs concurrently with itself, and it evaluates its rows one at a time in row set order. [On a ticking table](./ConcurrencyControl.md#withserial), each update processes modified rows before added rows. Use it for an unsynchronized counter or for file writes.
+- [Barriers](./Barrier.md): one column finishes before another starts. A Barrier does not stop a column's own rows from running in [parallel](../../../conceptual/query-engine/parallelization.md).
 
-A formula that modifies shared state can give wrong results when threads process rows in parallel, even if its result does not depend on row order, because overlapping calls can interfere with each other. A formula whose result depends on row order can also be wrong, because rows may be processed out of order. Such a formula needs a `Selectable` with one of these controls:
-
-- [`withSerial`](./ConcurrencyControl.md#withserial): the formula evaluates its rows in row set order, never in parallel. Typical cases are:
-  - A counter or accumulator that increments for each row.
-  - Logging or file writes that must happen sequentially.
-  - A formula whose result for row N depends on what happened in row N-1.
-- [Barriers](./Barrier.md): one column finishes all of its rows before another column starts. A [Barrier](./Barrier.md) does not make a column serial, so a column that writes state that is not thread-safe also needs [`withSerial`](./ConcurrencyControl.md#withserial). A column that only reads the state after the declaring column has finished does not need [`withSerial`](./ConcurrencyControl.md#withserial).
-
-See [Barriers](../../../conceptual/query-engine/parallelization.md#barriers) in the parallelization guide for broader context.
+When one column writes shared state that another reads, declare a Barrier on the writer and respect it on the reader. Also mark the writer serial unless its updates are thread-safe.
 
 ## Create a Selectable
 
-Two methods create a `Selectable` from a single column definition. [`Selectable.parse`](/core/javadoc/io/deephaven/api/Selectable.html) takes a complete column assignment as one string. [`Selectable.of`](/core/javadoc/io/deephaven/api/Selectable.html) takes the column name and the expression as separate values. [`Selectable.from`](/core/javadoc/io/deephaven/api/Selectable.html) creates several at once from multiple strings.
+[`Selectable.parse`](/core/javadoc/io/deephaven/api/Selectable.html) takes one complete column assignment, such as `"Y = X * 2"`. [`Selectable.of`](/core/javadoc/io/deephaven/api/Selectable.html) takes the column name and the expression separately. [`Selectable.from`](/core/javadoc/io/deephaven/api/Selectable.html) creates several from multiple strings.
 
 ### From a formula string
-
-[`Selectable.parse`](/core/javadoc/io/deephaven/api/Selectable.html) applies when the column assignment is a single [formula string](../../../how-to-guides/formulas.md). This is the most common approach.
 
 ```groovy order=source,result
 import io.deephaven.api.Selectable
@@ -37,9 +28,9 @@ col = Selectable.parse("NewColumn = ExistingColumn * 2")
 result = source.update([col])
 ```
 
-### From column name and expression
+### From a column name and expression
 
-[`Selectable.of`](/core/javadoc/io/deephaven/api/Selectable.html) takes a [`ColumnName`](/core/javadoc/io/deephaven/api/ColumnName.html) and a [`RawString`](/core/javadoc/io/deephaven/api/RawString.html). It applies when the column name and expression are separate values built programmatically, such as from application variables.
+[`Selectable.of`](/core/javadoc/io/deephaven/api/Selectable.html) takes a [`ColumnName`](/core/javadoc/io/deephaven/api/ColumnName.html) and an [`Expression`](/core/javadoc/io/deephaven/api/expression/Expression.html), such as a [`RawString`](/core/javadoc/io/deephaven/api/RawString.html). Use it when your code holds the two separately.
 
 ```groovy order=source,result
 import io.deephaven.api.Selectable
@@ -53,23 +44,17 @@ result = source.update([col])
 ```
 
 > [!WARNING]
-> The expression must come from a trusted source, and external input must be validated or allowlisted first, because untrusted user input can inject arbitrary query code. Neither [`Selectable.of`](/core/javadoc/io/deephaven/api/Selectable.html) nor [`Selectable.parse`](/core/javadoc/io/deephaven/api/Selectable.html) validates the expression, which Deephaven compiles as query code. [`RawString`](/core/javadoc/io/deephaven/api/RawString.html) stores the expression unparsed, and [`Selectable.parse`](/core/javadoc/io/deephaven/api/Selectable.html) wraps everything after the `=` in a [`RawString`](/core/javadoc/io/deephaven/api/RawString.html) in the same way.
+> Deephaven compiles the expression as query code, and neither [`Selectable.of`](/core/javadoc/io/deephaven/api/Selectable.html) nor [`Selectable.parse`](/core/javadoc/io/deephaven/api/Selectable.html) checks it. Do not build expressions from untrusted input. Validate or allowlist any external value first.
 
 ## Methods
 
-A `Selectable` has the three methods defined in [`ConcurrencyControl`](./ConcurrencyControl.md): [`withSerial`](./ConcurrencyControl.md#withserial), [`withDeclaredBarriers`](./ConcurrencyControl.md#withdeclaredbarriers), and [`withRespectedBarriers`](./ConcurrencyControl.md#withrespectedbarriers).
+A `Selectable` has the three methods of [`ConcurrencyControl`](./ConcurrencyControl.md).
 
 ### `withSerial`
 
-[`withSerial`](./ConcurrencyControl.md#withserial) returns a serial `Selectable`: it never runs concurrently with itself, and it evaluates its rows one at a time in row set order.
+[`withSerial`](./ConcurrencyControl.md#withserial) returns a serial `Selectable`. Without it, Deephaven can split the rows of a large column across cores. [Parallel processing with `select` and `update`](../../../conceptual/query-table-configuration.md#parallel-processing-with-select-and-update) describes when.
 
-Without [`withSerial`](./ConcurrencyControl.md#withserial), Deephaven can evaluate a column calculation in parallel under these conditions:
-
-- Deephaven usually considers a column calculation for parallel evaluation once it processes 4,194,304 rows or more. [`QueryTable.minimumParallelSelectRows`](../../../conceptual/query-table-configuration.md#parallel-processing-with-select-and-update) sets the row count. A calculation whose result is a `Table` or `RowSet` is the exception: Deephaven considers it for parallel evaluation whenever it processes at least one row.
-- The row count is the whole table on initialization, or the added and modified rows of each cycle on a refreshing table.
-- Deephaven also needs more than one worker thread.
-
-The following example uses only 10 rows, far below the parallelization threshold, to show the ordering guarantee.
+The following example shows the syntax. A 10-row table is too small to be split, so the output would be the same without [`withSerial`](./ConcurrencyControl.md#withserial).
 
 ```groovy order=result
 import io.deephaven.api.Selectable
@@ -83,42 +68,40 @@ result = emptyTable(10).update([col])
 
 ### `withDeclaredBarriers` and `withRespectedBarriers`
 
-A [Barrier](./Barrier.md) is a synchronization object shared between columns. In Groovy, any Java object can serve as a [Barrier](./Barrier.md). One column declares it, and another column respects it. The two roles are:
+A [Barrier](./Barrier.md) is an object shared between columns. Any Java object can be a Barrier. Columns match it by identity, so pass the same instance to both. A `new Object()` guarantees that unrelated Barriers never share an instance:
 
-- [`withDeclaredBarriers`](./ConcurrencyControl.md#withdeclaredbarriers): this column goes first. It computes all of its rows before any respecting column computes its rows.
-- [`withRespectedBarriers`](./ConcurrencyControl.md#withrespectedbarriers): this column waits. It computes no rows until the declaring column has finished.
+```groovy syntax
+barrier = new Object()
+```
 
-A [Barrier](./Barrier.md) orders columns relative to each other and does not make a column serial.
-
-See [Barrier](./Barrier.md) and [`ConcurrencyControl`](./ConcurrencyControl.md) for the full constraints and worked examples, and [Barriers](../../../conceptual/query-engine/parallelization.md#barriers) in the parallelization guide for broader context.
+[`withDeclaredBarriers`](./ConcurrencyControl.md#withdeclaredbarriers) marks the column that goes first, and [`withRespectedBarriers`](./ConcurrencyControl.md#withrespectedbarriers) marks a column that waits for it. One column declares a given Barrier, and any number can respect it. All of them belong to the same [`select`](../../table-operations/select/select.md) or [`update`](../../table-operations/select/update.md) call, with the declaring column first. [Barrier](./Barrier.md) has worked examples.
 
 ## Table operations that accept a Selectable
 
-All five operations accept `Selectable` objects, but they differ in how they treat the concurrency methods:
+[`select`](../../table-operations/select/select.md), [`update`](../../table-operations/select/update.md), [`view`](../../table-operations/select/view.md), [`updateView`](../../table-operations/select/update-view.md), and [`lazyUpdate`](../../table-operations/select/lazy-update.md) accept `Selectable` objects to define columns. [`selectDistinct`](../../table-operations/select/select-distinct.md) also accepts them, to define key columns.
 
-- [`select`](../../table-operations/select/select.md) and [`update`](../../table-operations/select/update.md) honor all three methods.
-- [`view`](../../table-operations/select/view.md) and [`updateView`](../../table-operations/select/update-view.md) compute values on demand and cannot guarantee processing order.
-  - [`withRespectedBarriers`](./ConcurrencyControl.md#withrespectedbarriers) throws an error ("view and updateView cannot respect barriers").
-  - [`withSerial`](./ConcurrencyControl.md#withserial) throws an error under the default configuration ("A stateful column cannot safely be used in a view or updateView."). The error applies when [`QueryTable.statelessSelectByDefault`](../../../conceptual/query-table-configuration.md#stateless-by-default) is `true`, which is the default.
-  - [`withDeclaredBarriers`](./ConcurrencyControl.md#withdeclaredbarriers) is accepted and orders nothing, because no column in the same call can respect the [Barrier](./Barrier.md).
-- [`lazyUpdate`](../../table-operations/select/lazy-update.md) accepts all three methods, and they have no effect on evaluation order.
+| Method                                                                   | [`select`](../../table-operations/select/select.md) and [`update`](../../table-operations/select/update.md) | [`view`](../../table-operations/select/view.md) and [`updateView`](../../table-operations/select/update-view.md) | [`lazyUpdate`](../../table-operations/select/lazy-update.md) |
+| ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| [`withSerial`](./ConcurrencyControl.md#withserial)                       | Honored                                                                                                     | Error by default                                                                                                 | No effect                                                    |
+| [`withDeclaredBarriers`](./ConcurrencyControl.md#withdeclaredbarriers)   | Honored                                                                                                     | No effect                                                                                                        | No effect                                                    |
+| [`withRespectedBarriers`](./ConcurrencyControl.md#withrespectedbarriers) | Honored                                                                                                     | Error                                                                                                            | No effect                                                    |
 
-The usual [Barrier](./Barrier.md) validation still applies to [`view`](../../table-operations/select/view.md), [`updateView`](../../table-operations/select/update-view.md), and [`lazyUpdate`](../../table-operations/select/lazy-update.md):
-
-- Each [Barrier](./Barrier.md) is declared once.
-- A constant-valued column cannot declare or respect a [Barrier](./Barrier.md).
-- In [`lazyUpdate`](../../table-operations/select/lazy-update.md), a respected [Barrier](./Barrier.md) must be declared earlier in the same call. [`view`](../../table-operations/select/view.md) and [`updateView`](../../table-operations/select/update-view.md) reject any respected [Barrier](./Barrier.md) first.
+The error for [`withSerial`](./ConcurrencyControl.md#withserial) applies while [`QueryTable.statelessSelectByDefault`](../../../conceptual/query-table-configuration.md#stateless-by-default) is `true`, the default. Barrier rules are still checked in all five operations: declare each Barrier once, never on a constant column, and before it is respected.
 
 ## Related documentation
 
-- [Filter](./Filter.md)
-- [Barrier](./Barrier.md)
-- [ConcurrencyControl](./ConcurrencyControl.md)
 - [Parallelization](../../../conceptual/query-engine/parallelization.md)
+- [Query table configuration](../../../conceptual/query-table-configuration.md)
 - [Formulas](../../../how-to-guides/formulas.md)
+- [ConcurrencyControl](./ConcurrencyControl.md)
+- [Barrier](./Barrier.md)
+- [`emptyTable`](../../table-operations/create/emptyTable.md)
 - [`select`](../../table-operations/select/select.md)
+- [`selectDistinct`](../../table-operations/select/select-distinct.md)
 - [`update`](../../table-operations/select/update.md)
 - [`view`](../../table-operations/select/view.md)
 - [`updateView`](../../table-operations/select/update-view.md)
 - [`lazyUpdate`](../../table-operations/select/lazy-update.md)
 - [Selectable Javadoc](/core/javadoc/io/deephaven/api/Selectable.html)
+- [ColumnName Javadoc](/core/javadoc/io/deephaven/api/ColumnName.html)
+- [RawString Javadoc](/core/javadoc/io/deephaven/api/RawString.html)

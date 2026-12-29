@@ -4,25 +4,18 @@ title: Selectable
 
 A [`Selectable`](/core/pydoc/code/deephaven.table.html#deephaven.table.Selectable) is a column definition: a formula such as `NewColumn = ExistingColumn * 2`, optionally with concurrency controls attached. [`select`](../../table-operations/select/select.md) and [`update`](../../table-operations/select/update.md) accept it in place of a [formula string](../../../how-to-guides/formulas.md). [`view`](../../table-operations/select/view.md), [`update_view`](../../table-operations/select/update-view.md), and [`lazy_update`](../../table-operations/select/lazy-update.md) accept formula strings only.
 
-## Why use a Selectable?
+## When to use a Selectable
 
-Most formulas need no `Selectable` object. A [formula string](../../../how-to-guides/formulas.md) passed to [`select`](../../table-operations/select/select.md) or [`update`](../../table-operations/select/update.md) is enough when it uses only values from the current row, such as `"Total = Price * Quantity"`, and has no side effects. Deephaven can run such a formula in [parallel](../../../conceptual/query-engine/parallelization.md). A formula that calls Python runs in parallel only on a [free-threaded Python build](../../../conceptual/query-engine/parallelization.md#python-formulas-and-free-threading).
+Most formulas need no `Selectable` object. A [formula string](../../../how-to-guides/formulas.md) is enough unless the formula depends on row order, changes state that is not thread-safe, or must wait for another column's side effects. In those cases, create a `Selectable` and add the control that fits:
 
-### When you need explicit control
+- [`with_serial`](./ConcurrencyControl.md#with_serial): the column never runs concurrently with itself, and it evaluates its rows one at a time in row set order. [On a ticking table](./ConcurrencyControl.md#with_serial), each update processes modified rows before added rows. Use it for an unsynchronized counter or for file writes.
+- [Barriers](./Barrier.md): one column finishes before another starts. A Barrier does not stop a column's own rows from running in [parallel](../../../conceptual/query-engine/parallelization.md).
 
-A formula that modifies shared state can give wrong results when threads process rows in parallel, even if its result does not depend on row order, because overlapping calls can interfere with each other. A formula whose result depends on row order can also be wrong, because rows may be processed out of order. Such a formula needs a `Selectable` with one of these controls:
-
-- [`with_serial`](./ConcurrencyControl.md#with_serial): the formula evaluates its rows in row set order, never in parallel. Typical cases are:
-  - A counter or accumulator that increments for each row.
-  - Logging or file writes that must happen sequentially.
-  - A formula whose result for row N depends on what happened in row N-1.
-- [Barriers](./Barrier.md): one column finishes all of its rows before another column starts. A [Barrier](./Barrier.md) does not make a column serial, so a column that writes state that is not thread-safe also needs [`with_serial`](./ConcurrencyControl.md#with_serial). A column that only reads the state after the declaring column has finished does not need [`with_serial`](./ConcurrencyControl.md#with_serial).
-
-See [Barriers](../../../conceptual/query-engine/parallelization.md#barriers) in the parallelization guide for broader context.
+When one column writes shared state that another reads, declare a Barrier on the writer and respect it on the reader. Also mark the writer serial unless its updates are thread-safe.
 
 ## Create a Selectable
 
-[`Selectable.parse`](/core/pydoc/code/deephaven.table.html#deephaven.table.Selectable.parse) creates a `Selectable` from a [formula string](../../../how-to-guides/formulas.md). The string follows the same `"ColumnName = expression"` syntax as a [formula string](../../../how-to-guides/formulas.md) passed to [`select`](../../table-operations/select/select.md) or [`update`](../../table-operations/select/update.md).
+[`Selectable.parse`](/core/pydoc/code/deephaven.table.html#deephaven.table.Selectable.parse) takes the same `"ColumnName = expression"` string that [`select`](../../table-operations/select/select.md) and [`update`](../../table-operations/select/update.md) accept.
 
 ```python order=source,result
 from deephaven.table import Selectable
@@ -34,24 +27,15 @@ col = Selectable.parse("NewColumn = ExistingColumn * 2")
 result = source.update(col)
 ```
 
-Chain a concurrency method onto the `Selectable` before passing it to a table operation. [Methods](#methods) describes them.
-
 ## Methods
 
-A `Selectable` has the three methods defined in [`ConcurrencyControl`](./ConcurrencyControl.md): [`with_serial`](./ConcurrencyControl.md#with_serial), [`with_declared_barriers`](./ConcurrencyControl.md#with_declared_barriers), and [`with_respected_barriers`](./ConcurrencyControl.md#with_respected_barriers).
+A `Selectable` has the three methods of [`ConcurrencyControl`](./ConcurrencyControl.md).
 
 ### `with_serial`
 
-[`with_serial`](./ConcurrencyControl.md#with_serial) returns a serial `Selectable`: it never runs concurrently with itself, and it evaluates its rows one at a time in row set order.
+[`with_serial`](./ConcurrencyControl.md#with_serial) returns a serial `Selectable`. Without it, Deephaven can split the rows of a large column across cores. [Parallel processing with `select` and `update`](../../../conceptual/query-table-configuration.md#parallel-processing-with-select-and-update) describes when. A formula that calls Python has its rows split across cores only on a [free-threaded Python build](../../../conceptual/query-engine/parallelization.md#python-formulas-and-free-threading), but independent columns can still run at the same time on any build.
 
-Without [`with_serial`](./ConcurrencyControl.md#with_serial), Deephaven can evaluate a column calculation in parallel under these conditions:
-
-- Deephaven usually considers a column calculation for parallel evaluation once it processes 4,194,304 rows or more. [`QueryTable.minimumParallelSelectRows`](../../../conceptual/query-table-configuration.md#parallel-processing-with-select-and-update) sets the row count. A calculation whose result is a `Table` or `RowSet` is the exception: Deephaven considers it for parallel evaluation whenever it processes at least one row.
-- The row count is the whole table on initialization, or the added and modified rows of each cycle on a refreshing table.
-- Deephaven also needs more than one worker thread.
-- A formula backed by a Python callback is eligible only on a free-threaded Python build. On a build that is not free-threaded, Deephaven never splits that column's rows across cores. That alone does not guarantee row set order, which only [`with_serial`](./ConcurrencyControl.md#with_serial) guarantees. See [Python formulas and free-threading](../../../conceptual/query-engine/parallelization.md#python-formulas-and-free-threading).
-
-The following example uses only 10 rows, far below the parallelization threshold, to show the ordering guarantee.
+The following example shows the syntax. A 10-row table is too small to be split, so the output would be the same without [`with_serial`](./ConcurrencyControl.md#with_serial).
 
 ```python order=result
 from deephaven.table import Selectable
@@ -72,29 +56,29 @@ result = empty_table(10).update(col)
 
 ### `with_declared_barriers` and `with_respected_barriers`
 
-A [Barrier](./Barrier.md) is a synchronization object shared between columns. One column declares it, and another column respects it. The two roles are:
+A [Barrier](./Barrier.md) is an object shared between columns. Create one like this:
 
-- [`with_declared_barriers`](./ConcurrencyControl.md#with_declared_barriers): this column goes first. It computes all of its rows before any respecting column computes its rows.
-- [`with_respected_barriers`](./ConcurrencyControl.md#with_respected_barriers): this column waits. It computes no rows until the declaring column has finished.
+```python syntax
+from deephaven.concurrency_control import Barrier
 
-A [Barrier](./Barrier.md) orders columns relative to each other and does not make a column serial.
+barrier = Barrier()
+```
 
-See [Barrier](./Barrier.md) and [`ConcurrencyControl`](./ConcurrencyControl.md) for the full constraints and worked examples, and [Barriers](../../../conceptual/query-engine/parallelization.md#barriers) in the parallelization guide for broader context.
+[`with_declared_barriers`](./ConcurrencyControl.md#with_declared_barriers) marks the column that goes first, and [`with_respected_barriers`](./ConcurrencyControl.md#with_respected_barriers) marks a column that waits for it. One column declares a given Barrier, and any number can respect it. All of them belong to the same [`select`](../../table-operations/select/select.md) or [`update`](../../table-operations/select/update.md) call, with the declaring column first. [Barrier](./Barrier.md) has worked examples.
 
 ## Table operations that accept a Selectable
 
-The table operations differ in what they accept:
-
 - [`select`](../../table-operations/select/select.md) and [`update`](../../table-operations/select/update.md) accept `Selectable` objects, so all three concurrency methods apply.
-- [`view`](../../table-operations/select/view.md), [`update_view`](../../table-operations/select/update-view.md), and [`lazy_update`](../../table-operations/select/lazy-update.md) accept [formula strings](../../../how-to-guides/formulas.md) only. They cannot take a `Selectable`, so none of the concurrency methods attach to their formulas.
+- [`view`](../../table-operations/select/view.md), [`update_view`](../../table-operations/select/update-view.md), and [`lazy_update`](../../table-operations/select/lazy-update.md) accept formula strings only, so none of the methods apply to their columns.
 
 ## Related documentation
 
-- [Filter](./Filter.md)
-- [Barrier](./Barrier.md)
-- [ConcurrencyControl](./ConcurrencyControl.md)
 - [Parallelization](../../../conceptual/query-engine/parallelization.md)
+- [Query table configuration](../../../conceptual/query-table-configuration.md)
 - [Formulas](../../../how-to-guides/formulas.md)
+- [ConcurrencyControl](./ConcurrencyControl.md)
+- [Barrier](./Barrier.md)
+- [`empty_table`](../../table-operations/create/emptyTable.md)
 - [`select`](../../table-operations/select/select.md)
 - [`update`](../../table-operations/select/update.md)
 - [`view`](../../table-operations/select/view.md)

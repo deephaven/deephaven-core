@@ -118,7 +118,7 @@ A [match filter](../../../how-to-guides/use-filters.md#match-filters) that Deeph
 
 Deephaven applies these rules:
 
-1. A stateful filter keeps its position in the argument list. Reordering never crosses it. The exception is a filter on partitioning columns, which Deephaven can run first, as described under [Filters on partitioning columns](#filter-on-partitioning-columns).
+1. A stateful filter keeps its position in the argument list. Reordering never crosses it. The one exception applies to stateful filters that are not serial: Deephaven can run a filter on partitioning columns ahead of them, as described under [Filters on partitioning columns](#filter-on-partitioning-columns).
 2. Within a run of consecutive stateless filters, Deephaven orders the filters by these rules, in priority order:
    - A filter that respects a [Barrier](../../query-language/types/Barrier.md) runs after the filter that declares it.
    - Filters whose data source supports [predicate pushdown](../../../how-to-guides/predicate-pushdown.md) run in order of estimated cost, cheaper first, ahead of filters without that support.

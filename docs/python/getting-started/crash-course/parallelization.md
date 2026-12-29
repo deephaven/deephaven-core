@@ -172,7 +172,7 @@ On a free-threaded build, two cores might simultaneously read `counter = 5`, bot
 
 ### The fix: force sequential processing with `with_serial`
 
-The [`with_serial`](../../reference/query-language/types/Selectable.md#with_serial) method tells Deephaven to process a formula serially. The formula never runs concurrently with itself, and its rows are evaluated one at a time, in order:
+The [`with_serial`](../../reference/query-language/types/Selectable.md#with_serial) method tells Deephaven to process a formula serially. The formula never runs concurrently with itself, and its rows are evaluated one at a time, in order. (When a ticking table updates, Deephaven processes modified rows before added rows.) For example:
 
 ```python test-set=serial order=result
 from deephaven import empty_table
