@@ -21,7 +21,7 @@ sourceMeta = source.meta()
 
 Unlike in Groovy, you can't put a [string](../reference/query-language/types/strings.md) in single quotes in a [query string](./query-string-overview.md). Deephaven reads single-quoted text longer than one character as a [date-time literal](./date-time-literals.md), and the query fails if the text isn't a valid date-time value. The exception is text that starts with a backslash, which is a char literal with an escape sequence. Use backticks for [strings](../reference/query-language/types/strings.md), as described in [String literals](#string-literals).
 
-In [formulas](./formulas.md), char literals can hold Java escape sequences such as `'\t'`, as long as the backslash reaches the query language: write `'\\t'`. A [match filter](./filters.md#match-filters) on a `char` column does not process escape sequences. To match a character such as a tab, give its code point instead, for example `C in 9`.
+In [formulas](./formulas.md) and in filters that use [`=`](../reference/query-language/match-filters/equals.md), [`==`](../reference/query-language/match-filters/equals.md), or [`!=`](../reference/query-language/match-filters/not-equals.md), char literals can hold Java escape sequences such as `'\t'`, as long as the backslash reaches the query language: write `'\\t'`. The [`in`](../reference/query-language/match-filters/in.md) and [`not in`](../reference/query-language/match-filters/not-in.md) filters don't accept escape sequences in char literals, so the filter `"C in '\\t'"` fails. Use the character's code point instead: `C in 9` matches a tab in a `char` column named `C`.
 
 ## String literals
 
@@ -40,7 +40,9 @@ In Groovy, a double-quoted string is a GString, so `$` starts interpolation. To 
 
 A backtick literal can contain double quotes. Deephaven escapes them when it converts the backticks. In Groovy, though, a double quote would end a double-quoted [query string](./query-string-overview.md). Put such a query string in Groovy single quotes, as `StringWithQuotesColumn` does in the example below.
 
-In [formulas](./formulas.md), string literals can contain Java escape sequences such as `\t` (tab) and `\n` (newline). A [match filter](./filters.md#match-filters) takes the text between the backticks as written and does not process escape sequences. Because the [query string](./query-string-overview.md) is itself a Groovy string, Groovy turns `\n` into a real line break before Deephaven sees it. A Java string literal can't contain a line break, so the query fails. Escape the backslash (`\\n`) so the escape sequence reaches the query language.
+In [formulas](./formulas.md), string literals can contain Java escape sequences such as `\t` (tab) and `\n` (newline). Because the [query string](./query-string-overview.md) is itself a Groovy string, Groovy turns `\n` into a real line break before Deephaven sees it. A Java string literal can't contain a line break, so the formula fails. Escape the backslash (`\\n`) so the escape sequence reaches the query language.
+
+A [match filter](./filters.md#match-filters) takes the text between the backticks as written and does not process escape sequences. To match a tab or newline, let Groovy send the real character, as in ``"Value = `a\nb`"``.
 
 The following query creates three string columns in the `source` table:
 
@@ -92,6 +94,7 @@ In the `source` table, `CharPlusChar` holds `195`, not `ab`. The `sourceMeta` ta
 ## Related documentation
 
 - [Query string overview](./query-string-overview.md)
+- [Filters](./filters.md)
 - [Formulas](./formulas.md)
 - [Operators](./operators.md)
 - [Work with strings](./work-with-strings.md)
@@ -102,6 +105,10 @@ In the `source` table, `CharPlusChar` holds `195`, not `ab`. The `sourceMeta` ta
 - [`emptyTable`](../reference/table-operations/create/emptyTable.md)
 - [`meta`](../reference/table-operations/metadata/meta.md)
 - [`update`](../reference/table-operations/select/update.md)
+- [`==`](../reference/query-language/match-filters/equals.md)
+- [`in`](../reference/query-language/match-filters/in.md)
+- [`!=`](../reference/query-language/match-filters/not-equals.md)
+- [`not in`](../reference/query-language/match-filters/not-in.md)
 - [Strings](../reference/query-language/types/strings.md)
 - [`emptyTable` Javadoc](/core/javadoc/io/deephaven/engine/util/TableTools.html#emptyTable(long))
 - [`Table` Javadoc](/core/javadoc/io/deephaven/engine/table/Table.html)

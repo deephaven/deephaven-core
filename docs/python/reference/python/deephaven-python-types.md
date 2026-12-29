@@ -6,8 +6,8 @@ The [`deephaven.dtypes`](/core/pydoc/code/deephaven.dtypes.html) module defines 
 
 Use a [`DType`](/core/pydoc/code/deephaven.dtypes.html#deephaven.dtypes.DType) to:
 
-- Set a column's type when creating a table. For a [static table](../../conceptual/table-types.md#static-tables), pass the [`DType`](/core/pydoc/code/deephaven.dtypes.html#deephaven.dtypes.DType) to an [`InputColumn`](../table-operations/create/inputColumn.md) for [`new_table`](../table-operations/create/newTable.md). For a [live table](../../conceptual/table-types.md#table-type-summary), use it in the column definitions for [`input_table`](../table-operations/create/input-table.md), [`table_publisher`](../table-operations/create/TablePublisher.md), or [`DynamicTableWriter`](../table-operations/create/DynamicTableWriter.md). To set column types when reading a CSV file, pass a `dict` of column names and [`DType`](/core/pydoc/code/deephaven.dtypes.html#deephaven.dtypes.DType)s as the `header` argument of [`read_csv`](../data-import-export/CSV/readCsv.md).
-- Declare a parameter or return type in a [Python function's type hints](../../how-to-guides/python-functions.md#type-hints), such as `-> dht.Instant` or `-> dht.Instant | None`.
+- Set a column's type when creating a table. For a [static table](../../conceptual/table-types.md#static-tables), pass the [`DType`](/core/pydoc/code/deephaven.dtypes.html#deephaven.dtypes.DType) to an [`InputColumn`](../table-operations/create/inputColumn.md) for [`new_table`](../table-operations/create/newTable.md). For a [live table](../../conceptual/table-types.md#table-type-summary), use it in the column definitions for [`input_table`](../table-operations/create/input-table.md), [`table_publisher`](../table-operations/create/TablePublisher.md), or [`DynamicTableWriter`](../table-operations/create/DynamicTableWriter.md). To set column types when reading a CSV file, pass a `dict` of column names and [`DType`](/core/pydoc/code/deephaven.dtypes.html#deephaven.dtypes.DType)s as the `col_types` argument of [`read_csv`](../data-import-export/CSV/readCsv.md).
+- Declare a parameter or return type in a [Python function's type hints](../../how-to-guides/python-functions.md#type-hints), such as `-> dht.Instant` or `-> dht.Instant | None`. Parameter hints support the primitive types, `bool_`, `string`, and `Instant`. Return hints support the same types, except `char`. With a return hint such as `-> dht.BigDecimal`, the function runs, but its column has the [`PyObject`](../../how-to-guides/pyobjects.md) type.
 - Create a Java object by calling the [`DType`](/core/pydoc/code/deephaven.dtypes.html#deephaven.dtypes.DType) as a constructor. See [Call a `DType`](#call-a-dtype).
 - Create a Java array with the [`array`](#array) function.
 
@@ -100,7 +100,7 @@ array(
 from_jtype(j_class: Any) -> DType | None
 ```
 
-[`from_jtype`](/core/pydoc/code/deephaven.dtypes.html#deephaven.dtypes.from_jtype) returns the [`DType`](/core/pydoc/code/deephaven.dtypes.html#deephaven.dtypes.DType) for a Java class. If no [`DType`](/core/pydoc/code/deephaven.dtypes.html#deephaven.dtypes.DType) exists for the class yet, [`from_jtype`](/core/pydoc/code/deephaven.dtypes.html#deephaven.dtypes.from_jtype) creates one, and later calls for the same class return it. Returns `None` if the class is `None`.
+[`from_jtype`](/core/pydoc/code/deephaven.dtypes.html#deephaven.dtypes.from_jtype) returns the [`DType`](/core/pydoc/code/deephaven.dtypes.html#deephaven.dtypes.DType) for a Java class. Pass the class object, such as [`jpy.get_type("java.util.UUID").jclass`](../../how-to-guides/use-jpy.md#use-jpyget_type). If no [`DType`](/core/pydoc/code/deephaven.dtypes.html#deephaven.dtypes.DType) exists for the class yet, [`from_jtype`](/core/pydoc/code/deephaven.dtypes.html#deephaven.dtypes.from_jtype) creates one, and later calls for the same class return it. Returns `None` if the class is `None`.
 
 ### `from_np_dtype`
 
@@ -118,9 +118,8 @@ null_remap(dtype: DType) -> Callable[[Any], Any]
 
 [`null_remap`](/core/pydoc/code/deephaven.dtypes.html#deephaven.dtypes.null_remap) returns a function that converts Python `None` to the Deephaven [null value](../query-language/types/nulls.md) of `dtype` and returns any other value unchanged. Pass the function as the `remap` argument of [`array`](#array). [`InputColumn`](../table-operations/create/inputColumn.md) applies this remap automatically for primitive [`DType`](/core/pydoc/code/deephaven.dtypes.html#deephaven.dtypes.DType)s, so `None` in its `input_data` becomes a null.
 
-- `dtype` must be a [primitive `DType`](#values) or `bool_`. Any other [`DType`](/core/pydoc/code/deephaven.dtypes.html#deephaven.dtypes.DType) raises a `TypeError`.
-- For `bool_`, the function returns [`deephaven.constants.NULL_BYTE`](/core/pydoc/code/deephaven.constants.html#deephaven.constants.NULL_BYTE), the byte value -128 that encodes a null Boolean.
-- Do not pass it to `dht.array(dht.bool_, ...)`, because the resulting array stores `True` in place of the null. To store a null in a `bool_` array, pass `None` directly; [`array`](#array) stores it as a Java `null`.
+- `dtype` must be a [primitive `DType`](#values). Any other [`DType`](/core/pydoc/code/deephaven.dtypes.html#deephaven.dtypes.DType), including `bool_`, raises a `TypeError`.
+- A `bool_` array needs no remap. Pass `None` directly, and [`array`](#array) stores it as a Java `null`.
 
 ## Example usage
 
@@ -216,6 +215,7 @@ t5 = one_row_table(
 - [Handle PyObjects in tables](../../how-to-guides/pyobjects.md)
 - [Python functions in query strings](../../how-to-guides/python-functions.md)
 - [Query language built-in constants](../../how-to-guides/built-in-constants.md)
+- [Use jpy](../../how-to-guides/use-jpy.md)
 - [Write data to an in-memory, real-time table](../../how-to-guides/table-publisher.md)
 - [`DynamicTableWriter`](../table-operations/create/DynamicTableWriter.md)
 - [`input_table`](../table-operations/create/input-table.md)
@@ -229,5 +229,4 @@ t5 = one_row_table(
 - [`to_j_instant`](../time/datetime/to_j_instant.md)
 - [`to_j_period`](../time/datetime/to_j_period.md)
 - [`DHError` Pydoc](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError)
-- [`deephaven.constants` Pydoc](/core/pydoc/code/deephaven.constants.html)
 - [`deephaven.dtypes` Pydoc](/core/pydoc/code/deephaven.dtypes.html)

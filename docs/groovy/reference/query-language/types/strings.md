@@ -16,11 +16,12 @@ In Deephaven [query strings](../../../how-to-guides/query-string-overview.md), b
 - Before Deephaven compiles a [query string](../../../how-to-guides/query-string-overview.md), it converts each backtick to a double quote. A backtick inside a double-quoted literal or a [char literal](../../../how-to-guides/string-char-literals.md#char-literals) stays a backtick.
 - A Java double-quoted literal also works, as in the [query strings](../../../how-to-guides/query-string-overview.md) `'Value = "C"'` and `"Value = \"C\""`.
 - Deephaven escapes double quotes inside a backtick literal automatically, so `` `Say "hi"` `` is a valid string literal.
-- In Groovy, a double quote ends a double-quoted Groovy string, even inside a backtick literal. Put a [query string](../../../how-to-guides/query-string-overview.md) that contains a double quote in Groovy single quotes, or escape the quote (`\"`). Backticks are the usual choice because a backtick literal without double quotes needs no escaping in either kind of Groovy string.
+- In Groovy, a double quote ends a double-quoted Groovy string, even inside a backtick literal. Put a [query string](../../../how-to-guides/query-string-overview.md) that contains a double quote in Groovy single quotes, or escape the quote (`\"`). Backticks are the usual choice because a backtick literal without double quotes or apostrophes needs no escaping in either kind of Groovy string.
 - In a Groovy double-quoted string, `$` starts interpolation. To put a `$` in a string literal, escape it (`\$`) or put the [query string](../../../how-to-guides/query-string-overview.md) in single quotes.
 - In [formulas](../../../how-to-guides/formulas.md), string literals support Java escape sequences such as `\t` (tab) and `\n` (newline).
 - Groovy turns `\n` into a real line break before Deephaven sees the [query string](../../../how-to-guides/query-string-overview.md). A Java string literal cannot contain a line break, so a [formula](../../../how-to-guides/formulas.md) whose string literal contains one fails to compile. Write the backslash twice (`\\n`) so the escape sequence reaches the query language.
-- A [match filter](../../../how-to-guides/filters.md#match-filters) compares the text between the backticks as written and does not process escape sequences, so ``"Value = `a\\tb`"`` matches a backslash followed by `t`, not a tab. To match a tab, let Groovy send a real tab (``"Value = `a\tb`"``), or use a [formula filter](../../../how-to-guides/filters.md#keep-match-and-range-filters-in-their-own-clauses) that calls a method, such as ``"Value.equals(`a\\tb`)"``, which compiles the escape sequence.
+- A [match filter](../../../how-to-guides/filters.md#match-filters) compares the text between the backticks as written and does not process escape sequences. For example, ``"Value = `a\\tb`"`` matches a backslash followed by `t`, not a tab.
+- To match a tab in a [match filter](../../../how-to-guides/filters.md#match-filters), let Groovy send a real tab: ``"Value = `a\tb`"``, with a single backslash. A [formula filter](../../../how-to-guides/filters.md#keep-match-and-range-filters-in-their-own-clauses) that calls a method also works, because it compiles the escape sequence: ``"`a\\tb`.equals(Value)"``.
 - The [`+` operator](../../../how-to-guides/operators.md#arithmetic-operators) concatenates two values when either of them is a string.
 
 For examples of quotes and escape sequences in a string literal, see [String and char literals in query strings](../../../how-to-guides/string-char-literals.md#quotes-and-escape-sequences-in-a-string-literal).
@@ -69,3 +70,5 @@ result = source.update("Greeting = `Hello, ` + Value")
 - [Query language functions](../query-library/query-language-function-reference.md)
 - [`where`](../../table-operations/filter/where.md)
 - [`update`](../../table-operations/select/update.md)
+- [`newTable`](../../table-operations/create/newTable.md)
+- [`stringCol`](../../table-operations/create/stringCol.md)

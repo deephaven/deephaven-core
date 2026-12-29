@@ -16,10 +16,11 @@ In Deephaven [query strings](../../../how-to-guides/query-string-overview.md), b
 - Before Deephaven compiles a [query string](../../../how-to-guides/query-string-overview.md), it converts each backtick to a double quote. A backtick inside a double-quoted literal or a [char literal](../../../how-to-guides/string-char-literals.md#char-literals) stays a backtick.
 - A Java double-quoted literal also works, as in the [query string](../../../how-to-guides/query-string-overview.md) `'Value = "C"'`.
 - Deephaven escapes double quotes inside a backtick literal automatically, so `` `Say "hi"` `` is a valid string literal.
-- In Python, a double quote ends a double-quoted Python string, even inside a backtick literal. Put a [query string](../../../how-to-guides/query-string-overview.md) that contains a double quote in Python single quotes, or escape the quote (`\"`). Backticks are the usual choice because a backtick literal without double quotes needs no escaping in either kind of Python string.
+- In Python, a double quote ends a double-quoted Python string, even inside a backtick literal. Put a [query string](../../../how-to-guides/query-string-overview.md) that contains a double quote in Python single quotes, or escape the quote (`\"`). Backticks are the usual choice because a backtick literal without double quotes or apostrophes needs no escaping in either kind of Python string.
 - In [formulas](../../../how-to-guides/formulas.md), string literals support Java escape sequences such as `\t` (tab) and `\n` (newline).
 - Python turns `\n` into a real line break before Deephaven sees the [query string](../../../how-to-guides/query-string-overview.md). A Java string literal cannot contain a line break, so a [formula](../../../how-to-guides/formulas.md) whose string literal contains one fails to compile. Write the backslash twice (`\\n`) or use a raw string (`r"..."`) so the escape sequence reaches the query language.
-- A [match filter](../../../how-to-guides/filters.md#match-filters) compares the text between the backticks as written and does not process escape sequences, so ``r"Value = `a\tb`"`` matches a backslash followed by `t`, not a tab. To match a tab, let Python send a real tab (``"Value = `a\tb`"``, not a raw string), or use a [formula filter](../../../how-to-guides/filters.md#keep-match-and-range-filters-in-their-own-clauses) that calls a method, such as ``r"Value.equals(`a\tb`)"``, which compiles the escape sequence.
+- A [match filter](../../../how-to-guides/filters.md#match-filters) compares the text between the backticks as written and does not process escape sequences. For example, ``r"Value = `a\tb`"`` matches a backslash followed by `t`, not a tab.
+- To match a tab in a [match filter](../../../how-to-guides/filters.md#match-filters), let Python send a real tab: ``"Value = `a\tb`"``, without the `r` prefix. A [formula filter](../../../how-to-guides/filters.md#keep-match-and-range-filters-in-their-own-clauses) that calls a method also works, because it compiles the escape sequence: ``r"`a\tb`.equals(Value)"``.
 - The [`+` operator](../../../how-to-guides/operators.md#arithmetic-operators) concatenates two values when either of them is a string.
 
 For examples of quotes and escape sequences in a string literal, see [String and char literals in query strings](../../../how-to-guides/string-char-literals.md#quotes-and-escape-sequences-in-a-string-literal).
@@ -70,4 +71,6 @@ result = source.update(["Greeting = `Hello, ` + Value"])
 - [Auto-imported functions](../query-library/auto-imported/index.md)
 - [`where`](../../table-operations/filter/where.md)
 - [`update`](../../table-operations/select/update.md)
+- [`new_table`](../../table-operations/create/newTable.md)
+- [`string_col`](../../table-operations/create/stringCol.md)
 - [Pydoc](/core/pydoc/code/deephaven.dtypes.html#deephaven.dtypes.string)
