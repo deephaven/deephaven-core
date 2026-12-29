@@ -44,15 +44,15 @@ A subscription reads the table as it was when the subscription was created. When
 
 The usual mode of operation is to subscribe to a viewport and display it in a UI. To create a viewport subscription, call [`Table.createViewportSubscription`](/core/client-api/javascript/classes/dh.Table.html#createviewportsubscription) with an options object:
 
-- The `rows` property sets the rows to include. It is either a [`RangeSet`](/core/client-api/javascript/classes/dh.RangeSet.html) of row positions or an object with `first` and `last` properties. Positions count from 0 at the first row of the table. The options object also accepts an `isReverseViewport` property, but the JavaScript API does not support reverse viewports yet, so leave it unset.
+- The `rows` property sets the rows to include. It is either a [`RangeSet`](/core/client-api/javascript/classes/dh.RangeSet.html) of row positions or an object with `first` and `last` properties. Positions count from 0 at the first row of the table. To count from the end of the table instead, set the optional `isReverseViewport` property to `true`. Position 0 is then the table's last row, and the viewport's rows still arrive in table order. Reverse viewports are not supported for [blink tables](../../conceptual/table-types.md#specialized-semantics-for-blink-tables).
 - The `columns` property sets the columns to include.
 
-Both properties are required. Each call returns a new, independent [`TableViewportSubscription`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html), so a [`Table`](/core/client-api/javascript/classes/dh.Table.html) can have several open at once. This object is the source of the viewport's data:
+The `rows` and `columns` properties are required. Each call returns a new, independent [`TableViewportSubscription`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html), so a [`Table`](/core/client-api/javascript/classes/dh.Table.html) can have several open at once. This object is the source of the viewport's data:
 
 - It fires the `"updated"` event whenever data from the server arrives. The [`Table`](/core/client-api/javascript/classes/dh.Table.html) instance does not fire this subscription's `"updated"` event.
 - Its `"updated"` event data is a [`ViewportData`](/core/client-api/javascript/interfaces/dh.ViewportData.html) instance, whose [`offset`](/core/client-api/javascript/interfaces/dh.ViewportData.html#offset) property is the position of its first row within the table.
 - Its [`getViewportData`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html#getviewportdata) method returns a promise of the most recent [`ViewportData`](/core/client-api/javascript/interfaces/dh.ViewportData.html).
-- Its [`update`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html#update) method changes the rows and columns of the viewport. It takes the same `rows` and `columns` properties as [`createViewportSubscription`](/core/client-api/javascript/classes/dh.Table.html#createviewportsubscription). It cannot change the update interval or the preview options.
+- Its [`update`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html#update) method changes the rows and columns of the viewport. It takes the same `rows`, `columns`, and `isReverseViewport` properties as [`createViewportSubscription`](/core/client-api/javascript/classes/dh.Table.html#createviewportsubscription). Set `isReverseViewport` to `true` in every call that keeps a viewport reversed, because a call that omits it counts from the first row of the table. It cannot change the update interval or the preview options.
 - Its [`close`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html#close) method stops the subscription and releases its resources. Call it on every viewport subscription when it is no longer needed.
 
 The examples on this page assume `table` is a [`Table`](/core/client-api/javascript/classes/dh.Table.html) that the client has already fetched, as shown in [Use the JS API](../../how-to-guides/use-jsapi.md). The following example subscribes to the first 10 rows of every column. Each time the data changes, it logs the offset and the number of rows received:
@@ -117,7 +117,7 @@ subscription.close();
 
 ### Snapshots
 
-A snapshot reads the table's data once, without a subscription. To request one, call [`Table.createSnapshot`](/core/client-api/javascript/classes/dh.Table.html#createsnapshot) with an options object. The options object takes the same required `rows` and `columns` properties as [`createViewportSubscription`](/core/client-api/javascript/classes/dh.Table.html#createviewportsubscription). A snapshot ignores the `isReverseViewport` property. The method returns a promise that resolves to a [`TableData`](/core/client-api/javascript/interfaces/dh.TableData.html) instance.
+A snapshot reads the table's data once, without a subscription. To request one, call [`Table.createSnapshot`](/core/client-api/javascript/classes/dh.Table.html#createsnapshot) with an options object. The options object takes the same required `rows` and `columns` properties as [`createViewportSubscription`](/core/client-api/javascript/classes/dh.Table.html#createviewportsubscription). To count row positions from the end of the table, set the optional `isReverseViewport` property to `true`. The method returns a promise that resolves to a [`TableData`](/core/client-api/javascript/interfaces/dh.TableData.html) instance.
 
 The following example reads the first 10 rows of every column once. Run it inside an `async` function or an ES module:
 
@@ -137,7 +137,7 @@ Like the server, the client stores data by column, so iterating over one column 
 - The [`get(index)`](/core/client-api/javascript/interfaces/dh.TableData.html#get) method reads one [`Row`](/core/client-api/javascript/interfaces/dh.Row.html).
 - The [`getData(index, column)`](/core/client-api/javascript/interfaces/dh.TableData.html#getdata) method reads a single value.
 
-What `index` means depends on the kind of data. These rules apply to tables other than [blink tables](../../conceptual/table-types.md#specialized-semantics-for-blink-tables). For a viewport subscription to a blink table, `get` and `getData` return the viewport's data only when the viewport starts at the table's first row.
+What `index` means depends on the kind of data:
 
 - For viewport subscriptions, [`get(index)`](/core/client-api/javascript/interfaces/dh.TableData.html#get) takes the row's position in the table, counting from 0 at the table's first row. A row's [`index`](/core/client-api/javascript/interfaces/dh.Row.html#index) property holds the same position.
 - For viewport subscriptions, [`getData(index, column)`](/core/client-api/javascript/interfaces/dh.TableData.html#getdata) takes the row's position within the viewport, counting from 0 at the viewport's first row. For a viewport whose [`offset`](/core/client-api/javascript/interfaces/dh.ViewportData.html#offset) is 100, `get(100)` and `getData(0, column)` read the same row.
