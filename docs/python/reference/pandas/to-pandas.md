@@ -28,7 +28,7 @@ The source table to convert.
 </Param>
 <Param name="cols" type="list[str] | None" optional>
 
-The source table columns to convert. If `None` or empty, `to_pandas` converts all columns, unless the table has a Barrage schema that omits some. See [Column data types and nulls](#column-data-types-and-nulls).
+The source table columns to convert. If `None` or empty, `to_pandas` converts all columns. The exception is a table with a Barrage schema that omits some columns, when `dtype_backend` is `"numpy_nullable"` or `"pyarrow"`. See [Column data types and nulls](#column-data-types-and-nulls).
 
 </Param>
 <Param name="dtype_backend" type="str | None" optional>
