@@ -62,7 +62,7 @@ setup(
     keywords="Deephaven Development",
     python_requires=">=3.10",
     install_requires=[
-        "jpy>=2.2.0",
+        "jpy>=2.3.0",
         "deephaven-plugin>=0.6.0",
         "numpy",
         "pandas>=1.5.0",
