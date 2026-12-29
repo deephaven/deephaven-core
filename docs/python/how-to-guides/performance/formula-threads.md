@@ -183,7 +183,7 @@ Which context the nested operations get depends on whether a user context is ope
 The newly created context uses the source table's [update graph](../../conceptual/dag.md#update-graph-cycles), so nested operations still run on the thread pools described above. It has no [query scope](../query-scope.md) and no query library, so:
 
 - Formulas cannot see your variables or use your imported classes and functions.
-- Any table operation that evaluates a [query string](../query-string-overview.md) fails. This includes [`where`](../../reference/table-operations/filter/where.md), [`select`](../../reference/table-operations/select/select.md), and [`update`](../../reference/table-operations/select/update.md) with a formula, and [`agg.formula`](../../reference/table-operations/group-and-aggregate/AggFormula.md) aggregations.
+- Most table operations that evaluate a [query string](../query-string-overview.md) fail. This includes most [`where`](../../reference/table-operations/filter/where.md) filters, [`select`](../../reference/table-operations/select/select.md), and [`update`](../../reference/table-operations/select/update.md) with a formula, and [`agg.formula`](../../reference/table-operations/group-and-aggregate/AggFormula.md) aggregations.
 - Table operations that do not evaluate query strings work. These include [sorts](../sort.md), [exact and relational joins](../joins-exact-relational.md), [time-series joins](../joins-timeseries-range.md), and most [aggregations](../../conceptual/aggregations.md).
 
 [Partitioned table](../partitioned-tables.md) [`transform`](../../reference/table-operations/partitioned-tables/transform.md) follows the same rule. It uses the enclosing context only when that context is a user context.
