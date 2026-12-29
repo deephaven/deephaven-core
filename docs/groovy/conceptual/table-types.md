@@ -249,6 +249,7 @@ tSumNoBlink = tNoBlink.view("X", "Group").sumBy("Group")
 Attempting to use the following operations on a blink table throws an error:
 
 - [`groupBy`](../reference/table-operations/group-and-aggregate/groupBy.md)
+- [`headBy`](../reference/table-operations/group-and-aggregate/headBy.md) and [`tailBy`](../reference/table-operations/group-and-aggregate/tailBy.md)
 - [`partitionBy`](../reference/table-operations/group-and-aggregate/partitionBy.md) (see [Partition a blink table](#partition-a-blink-table) for a workaround)
 - [`partitionedAggBy`](../reference/table-operations/group-and-aggregate/partitionedAggBy.md)
 - [`headPct`](../reference/table-operations/filter/head-pct.md)
@@ -277,13 +278,8 @@ table = timeTableBuilder().period("PT0.1s").blinkTable(true).build().update("X =
 partitionedBlinkTable =
     table.removeBlink()
     .partitionBy("Group")
-    .transform(t -> t.isRefreshing() ? t.assertBlink() : t)
+    .transform(t -> t.assertBlink())
 ```
-
-<!--(Temporary workaround for DH-24663. When that fix ships, change the transform back to `.transform(t -> t.assertBlink())` and delete this comment and the note below. Tracked in DOC-2438.)-->
-
-> [!NOTE]
-> The [`isRefreshing`](../reference/table-operations/metadata/isRefreshing.md) check is a temporary workaround. In Deephaven 43.0, [`transform`](../reference/table-operations/partitioned-tables/transform.md) also applies its function to a static, empty table to determine the result's columns, and [`assertBlink`](https://deephaven.io/core/javadoc/io/deephaven/engine/table/Table.html#assertBlink()) throws an error on a static table. The check skips `assertBlink` for that table only; every constituent of the partitioned table is refreshing, so each one still gets the blink attribute. Once this is fixed, `.transform(t -> t.assertBlink())` will work on its own.
 
 ### Create an append-only table from a blink table
 
@@ -406,3 +402,5 @@ tRingWithoutInitial = RingTableTools.of(t, 10, false)
 - [Create a time table](../how-to-guides/time-table.md)
 - [Create a ring table](../how-to-guides/ring-table.md)
 - [Kafka basic terminology](./kafka-basic-terms.md)
+- [`headBy`](../reference/table-operations/group-and-aggregate/headBy.md)
+- [`tailBy`](../reference/table-operations/group-and-aggregate/tailBy.md)

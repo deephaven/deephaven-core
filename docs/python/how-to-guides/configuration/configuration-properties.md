@@ -130,18 +130,20 @@ Docker images set the following environment variables by default. The first thre
 
 These properties control the core server behavior.
 
-| Property                     | Description                                                                                                                       | Default                       |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
-| `http.host`                  | Network interface to bind to (IP address or hostname)                                                                             | All interfaces                |
-| `http.port`                  | Port the server listens on. Defaults to `443` when `ssl.identity.type` is set, which turns on [SSL](#ssltls-configuration).       | `10000`                       |
-| `http.targetUrl`             | User-accessible target URL (useful behind proxies)                                                                                | Auto-computed from host/port  |
-| `http.session.durationMs`    | Session duration in milliseconds                                                                                                  | `300000` (5 minutes)          |
-| `storage.path`               | Root directory for the web UI's notebooks and layouts                                                                             | `<deephaven.dataDir>/storage` |
-| `deephaven.console.type`     | Script language for the server's console session: `python` or `groovy`. The language must be installed.                           | `python`                      |
-| `grpc.maxInboundMessageSize` | Maximum size in bytes of a gRPC message the server accepts from a client                                                          | `104857600` (100 MiB)         |
-| `scheduler.poolSize`         | Size of the scheduler thread pool                                                                                                 | `4`                           |
-| `proxy.hint`                 | Hint that the server runs behind a proxy. When `true`, `http.websockets` defaults to `none` and `http.http1` defaults to `false`. | Not set                       |
-| `shutdown.timeoutMs`         | Milliseconds to wait for graceful shutdown                                                                                        | `10000`                       |
+| Property                                  | Description                                                                                                                                            | Default                       |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------- |
+| `http.host`                               | Network interface to bind to (IP address or hostname)                                                                                                  | All interfaces                |
+| `http.port`                               | Port the server listens on. Defaults to `443` when `ssl.identity.type` is set, which turns on [SSL](#ssltls-configuration).                            | `10000`                       |
+| `http.targetUrl`                          | User-accessible target URL (useful behind proxies)                                                                                                     | Auto-computed from host/port  |
+| `http.session.durationMs`                 | Session duration in milliseconds                                                                                                                       | `300000` (5 minutes)          |
+| `storage.path`                            | Root directory for the web UI's notebooks and layouts                                                                                                  | `<deephaven.dataDir>/storage` |
+| `deephaven.console.type`                  | Script language for the server's console session: `python` or `groovy`. The language must be installed.                                                | `python`                      |
+| `grpc.maxInboundMessageSize`              | Maximum size in bytes of a gRPC message the server accepts from a client                                                                               | `104857600` (100 MiB)         |
+| `scheduler.poolSize`                      | Size of the scheduler thread pool                                                                                                                      | `4`                           |
+| `scheduler.concurrentDedicatedChunkPools` | Whether each scheduler thread pool thread has a [dedicated chunk pool](../../conceptual/periodic-update-graph-configuration.md#dedicatedchunkpools)    | `true`                        |
+| `scheduler.serialDedicatedChunkPools`     | Whether the scheduler's single serial thread has a [dedicated chunk pool](../../conceptual/periodic-update-graph-configuration.md#dedicatedchunkpools) | `true`                        |
+| `proxy.hint`                              | Hint that the server runs behind a proxy. When `true`, `http.websockets` defaults to `none` and `http.http1` defaults to `false`.                      | Not set                       |
+| `shutdown.timeoutMs`                      | Milliseconds to wait for graceful shutdown                                                                                                             | `10000`                       |
 
 ### Session initialization scripts
 
@@ -248,12 +250,12 @@ These properties configure the Deephaven web UI defaults.
 
 ## Formula validation
 
-These properties configure validation of the query formulas that clients send over gRPC. See [Formula validation configuration (Groovy)](/core/groovy/docs/conceptual/formula-validation-configuration) for details.
+These properties configure validation of the query formulas that clients send over gRPC. See [Formula validation configuration](../../conceptual/formula-validation-configuration.md) for details.
 
 | Property                                     | Description                                                                                                                                                                                                                      | Default                        |
 | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
 | `ColumnExpressionValidator`                  | Validator type: `parsed` or `method_name`                                                                                                                                                                                        | `parsed`                       |
-| `ColumnExpressionValidator.allowedMethods.*` | Used by the `parsed` validator. Patterns that name the methods that formulas may call. See [Formula validation configuration (Groovy)](/core/groovy/docs/conceptual/formula-validation-configuration) for the pattern syntax.    | Set in `dh-defaults.prop`      |
+| `ColumnExpressionValidator.allowedMethods.*` | Used by the `parsed` validator. Patterns that name the methods that formulas may call. See [Formula validation configuration](../../conceptual/formula-validation-configuration.md) for the pattern syntax.                      | Set in `dh-defaults.prop`      |
 | `ColumnExpressionValidator.annotationSets.*` | Used by the `parsed` validator. Annotation sets of methods that formulas may call. The server combines the values of every property with this prefix. `ColumnExpressionValidator.annotationSets.default` sets the default value. | `base,vector,function_library` |
 
 ## Engine configuration
@@ -263,6 +265,15 @@ These properties configure the query engine: its update cycle, calendar and time
 | Property                                        | Description                                                                                                                    | Default |
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------- |
 | `PeriodicUpdateGraph.targetCycleDurationMillis` | Target cycle duration for the [Periodic Update Graph](../../conceptual/periodic-update-graph-configuration.md) in milliseconds | `1000`  |
+
+### Parquet reads
+
+When a query reads only a few scattered rows of a Parquet page, Deephaven decodes just those rows and caches their values, rather than decoding and caching the whole page. Array, vector, and nested columns, and single-row reads, always use whole pages, and a contiguous range of rows counts as dense. These properties tune this behavior.
+
+| Property                                             | Description                                                                                                                                                                                                                                      | Default |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
+| `ColumnChunkPageStore.sparseReadMaxDensity`          | Largest fraction of the rows in a read's range on a page that the read decodes sparsely; a page is decoded whole once its cached values would cover more than this fraction of its rows. `0` disables sparse reads and restores whole-page reads | `0.125` |
+| `ColumnChunkPageStore.sparseMissesBeforeFullCaching` | Number of times a page can be read sparsely for rows it has not cached; the next such read decodes and caches the whole page. Evicting the page from memory restarts the count                                                                   | `2`     |
 
 ### Calendar and time zone
 
@@ -330,7 +341,7 @@ PeriodicUpdateGraph.targetCycleDurationMillis=100
 ## Related documentation
 
 - [Periodic Update Graph configuration](../../conceptual/periodic-update-graph-configuration.md)
-- [Formula validation configuration (Groovy)](/core/groovy/docs/conceptual/formula-validation-configuration)
+- [Formula validation configuration](../../conceptual/formula-validation-configuration.md)
 - [Table types](../../conceptual/table-types.md)
 - [Deephaven configuration files](./config-file.md)
 - [Configure the Docker application](./docker-application.md)

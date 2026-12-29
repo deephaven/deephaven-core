@@ -25,10 +25,11 @@ import io.deephaven.engine.table.DataIndex;
 import io.deephaven.engine.table.DataIndexOptions;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.WritableColumnSource;
-import io.deephaven.engine.table.impl.sort.LongMegaMergeKernel;
+import io.deephaven.engine.table.impl.sort.MultiColumnMegaMergeKernel;
 import io.deephaven.engine.table.impl.sort.LongSortKernel;
 import io.deephaven.engine.table.impl.sort.MultiColumnSortKernel;
 import io.deephaven.engine.table.impl.sort.findruns.FindRunsKernel;
+import io.deephaven.engine.table.impl.sort.megamerge.MegaMergeKernelFactory;
 import io.deephaven.engine.table.impl.sort.permute.PermuteKernel;
 import io.deephaven.engine.table.impl.sort.timsort.ComparatorLongTimsortKernel;
 import io.deephaven.engine.table.impl.sort.timsort.LongIntTimsortKernel;
@@ -113,14 +114,14 @@ public class SortHelpers {
 
     /**
      * When the sort is greater than or equal to than megaSortSize, instead of sorting one large chunk, we will sort
-     * individual chunks of sortChunkSize and then merge them into ArrayBackedColumnSources with the
-     * LongMegaMergeKernel.
+     * individual chunks of sortChunkSize and then merge them into ArrayBackedColumnSources with a
+     * MultiColumnMegaMergeKernel.
      * <p>
      * There are some boundary conditions in the chunk sizing math that make Integer.MAX_VALUE fail; you could probably
      * back off to Integer.MAX_VALUE - 32 safely. We're being very conservative with 1 << 30 instead.
      */
     @VisibleForTesting
-    static int megaSortSize = Configuration.getInstance().getIntegerWithDefault("QueryTable.sortChunkSize", 1 << 30);
+    static int megaSortSize = Configuration.getInstance().getIntegerWithDefault("QueryTable.megaSortSize", 1 << 30);
     /**
      * The size of each chunk of a sort in a mega-merge based sort.
      */
@@ -358,13 +359,16 @@ public class SortHelpers {
      *
      * @param indexedColumns the number of leading effective sort columns keyed by the sort's data index, or 0 when the
      *        sort has no data index
+     * @param megaSortOnUpdate whether a later sort may sort {@link #megaSortSize} rows or more, as a blink table's sort
+     *        does when an update adds that many rows; the multi-column merge kernel of a mega sort is then compiled too
      */
     static void prepareSortKernel(
             final SortingOrder[] order,
             final ColumnSource<Comparable<?>>[] columnsToSortBy,
             final Comparator[] comparators,
             final boolean[] comparatorsRespectEquality,
-            final int indexedColumns) {
+            final int indexedColumns,
+            final boolean megaSortOnUpdate) {
         final int[] survivors = effectiveSortColumns(columnsToSortBy, comparatorsRespectEquality);
         if (survivors.length == 0) {
             return;
@@ -384,6 +388,9 @@ public class SortHelpers {
                     Arrays.copyOfRange(chunkTypes, indexedColumns, survivors.length),
                     Arrays.copyOfRange(effectiveOrder, indexedColumns, survivors.length),
                     Arrays.copyOfRange(effectiveComparators, indexedColumns, survivors.length));
+        }
+        if (megaSortOnUpdate) {
+            MegaMergeKernelFactory.prepareKernel(chunkTypes, effectiveOrder, effectiveComparators);
         }
     }
 
@@ -548,13 +555,11 @@ public class SortHelpers {
             // figure out what the maximum region is, and determine how many bits of it there are
             int maxUpperPart = 0;
             int minTrailing = 32;
-            int maxSymbol = 0;
             for (int ii = 0; ii < originalSymbol.size(); ++ii) {
                 final long symTabId = originalSymbol.get(ii);
                 final long upperPart = (symTabId >> 32);
                 maxUpperPart = Math.max(maxUpperPart, (int) upperPart);
                 minTrailing = Math.min(minTrailing, Integer.numberOfTrailingZeros((int) upperPart));
-                maxSymbol = Math.max(maxSymbol, (int) symTabId);
             }
             final int maxShiftedRegion = maxUpperPart >> minTrailing;
             if (minTrailing == 32) {
@@ -564,7 +569,21 @@ public class SortHelpers {
                 minTrailing = 0;
             }
 
-            final int[][] lookupTable = new int[maxShiftedRegion + 1][maxSymbol + 1];
+            // each region that holds symbols gets a row of its own largest dictionary position plus one; a region that
+            // holds none gets no row
+            final int[] maxSymbolByRegion = new int[maxShiftedRegion + 1];
+            Arrays.fill(maxSymbolByRegion, -1);
+            for (int ii = 0; ii < originalSymbol.size(); ++ii) {
+                final long symTabId = originalSymbol.get(ii);
+                final int region = (int) (symTabId >> (32 + minTrailing));
+                maxSymbolByRegion[region] = Math.max(maxSymbolByRegion[region], (int) symTabId);
+            }
+            final int[][] lookupTable = new int[maxShiftedRegion + 1][];
+            for (int region = 0; region <= maxShiftedRegion; ++region) {
+                if (maxSymbolByRegion[region] >= 0) {
+                    lookupTable[region] = new int[maxSymbolByRegion[region] + 1];
+                }
+            }
 
             // maxMapping ends up being the largest rank, at most the number of unique values that we have. We compute
             // it so that we can map symbol IDs to these unique integers using the narrowest primitive sorting kernel
@@ -753,52 +772,130 @@ public class SortHelpers {
         final long sortSize = rowSet.size();
 
         if (sortSize >= megaSortSize) {
-            if (comparator != null) {
-                throw new UnsupportedOperationException(
-                        "Cannot sort more than " + megaSortSize + " rows with a comparator");
-            }
-            return doMegaSortOne(order, columnSource, rowSet, usePrev, sortSize);
+            // noinspection unchecked
+            return doMegaSort(new SortingOrder[] {order}, new ColumnSource[] {columnSource},
+                    new Comparator[] {comparator}, rowSet, usePrev, sortSize);
         } else {
             return new ArraySortMapping(
                     doChunkSortingOne(order, columnSource, comparator, rowSet, usePrev, (int) sortSize));
         }
     }
 
+    /**
+     * Sort at least {@link #megaSortSize} rows by one or more columns, each in its natural order or the order of its
+     * comparator, into a mapping backed by a column source of row keys.
+     * <p>
+     * The rows are sorted in chunks of {@link #sortChunkSize} rows by every sort column. Each sorted chunk is merged by
+     * a {@link MultiColumnMegaMergeKernel} into the sorted row keys and an array source of each sort column's values.
+     * The chunks are in row key order, and the chunk sorts and the merges are stable, so rows that tie on every column
+     * remain in row key order.
+     *
+     * @throws UnsupportedOperationException if a column's chunk type has no merge kernel, or the merge kernel for the
+     *         columns would have a method of more parameter slots than the JVM allows
+     */
     @NotNull
-    private static SortMapping doMegaSortOne(SortingOrder order, ColumnSource<Comparable<?>> columnSource,
-            RowSet rowSet, boolean usePrev, long sortSize) {
-        final LongArraySource resultIndices = new LongArraySource();
-        resultIndices.ensureCapacity(sortSize, false);
-        final WritableColumnSource<?> valuesToMerge =
-                ArrayBackedColumnSource.getMemoryColumnSource(0, columnSource.getType());
-        valuesToMerge.ensureCapacity(sortSize, false);
+    private static SortMapping doMegaSort(
+            final SortingOrder[] order,
+            final ColumnSource<Comparable<?>>[] columnSources,
+            @NotNull final Comparator[] comparators,
+            final RowSet rowSet,
+            final boolean usePrev,
+            final long sortSize) {
+        final ChunkType[] chunkTypes =
+                Arrays.stream(columnSources).map(ColumnSource::getChunkType).toArray(ChunkType[]::new);
+        if (!MegaMergeKernelFactory.hasKernel(chunkTypes)) {
+            throw new UnsupportedOperationException("Cannot sort more than " + megaSortSize
+                    + " rows by columns of chunk types " + Arrays.toString(chunkTypes));
+        }
+        if (chunkTypes.length > 1) {
+            final int parameterSlots = MegaMergeKernelFactory.kernelParameterSlots(chunkTypes, order, comparators);
+            if (parameterSlots > MegaMergeKernelFactory.MAXIMUM_PARAMETER_SLOTS) {
+                throw new UnsupportedOperationException(
+                        "Cannot sort more than " + megaSortSize + " rows by " + chunkTypes.length + " columns");
+            }
+        }
+        final MultiColumnMegaMergeKernel<Values, RowKeys> mergeKernel =
+                MegaMergeKernelFactory.makeContext(chunkTypes, order, comparators);
+
+        final LongArraySource sortedKeys = new LongArraySource();
+        sortedKeys.ensureCapacity(sortSize, false);
+        final WritableColumnSource<?>[] sortedValues = new WritableColumnSource[columnSources.length];
+        for (int ci = 0; ci < columnSources.length; ++ci) {
+            sortedValues[ci] = ArrayBackedColumnSource.getMemoryColumnSource(chunkTypes[ci]);
+            sortedValues[ci].ensureCapacity(sortSize, false);
+        }
 
         long accumulatedSize = 0;
-        final LongMegaMergeKernel<Values, RowKeys> longMegaMergeKernel =
-                LongMegaMergeKernel.makeContext(columnSource.getChunkType(), order);
-        try (final LongSortKernel<Values, RowKeys> sortContext =
-                LongSortKernel.makeContext(columnSource.getChunkType(), order, sortChunkSize, true);
-                final RowSequence.Iterator rsIt = rowSet.getRowSequenceIterator()) {
-            while (rsIt.hasMore()) {
-                final RowSequence chunkOk = rsIt.getNextRowSequenceWithLength(sortChunkSize);
-                final int chunkSize = chunkOk.intSize();
-
-                try (final WritableChunk<Values> partialValues = makeAndFillValues(usePrev, chunkOk, columnSource)) {
-                    final long[] partialKeysArray = new long[chunkSize];
-                    final WritableLongChunk<RowKeys> partialKeys =
-                            WritableLongChunk.writableChunkWrap(partialKeysArray);
-                    chunkOk.fillRowKeyChunk(partialKeys);
-
-                    sortContext.sort(partialKeys, partialValues);
-
-                    longMegaMergeKernel.merge(resultIndices, valuesToMerge, 0, accumulatedSize, partialKeys,
-                            partialValues);
+        try (final RowSequence.Iterator rowsIterator = rowSet.getRowSequenceIterator()) {
+            while (rowsIterator.hasMore()) {
+                final RowSequence chunkRows = rowsIterator.getNextRowSequenceWithLength(sortChunkSize);
+                final int chunkSize = chunkRows.intSize();
+                // noinspection unchecked
+                final WritableChunk<Values>[] values = new WritableChunk[columnSources.length];
+                try (final WritableLongChunk<RowKeys> keys = WritableLongChunk.makeWritableChunk(chunkSize)) {
+                    chunkRows.fillRowKeyChunk(keys);
+                    for (int ci = 0; ci < columnSources.length; ++ci) {
+                        values[ci] = makeAndFillValues(usePrev, chunkRows, columnSources[ci]);
+                    }
+                    sortMegaSortChunk(order, columnSources, chunkTypes, comparators, keys, values);
+                    mergeKernel.merge(sortedKeys, sortedValues, 0, accumulatedSize, keys, values);
                     accumulatedSize += chunkSize;
+                } finally {
+                    SafeCloseable.closeAll(values);
                 }
             }
         }
 
-        return new ColumnSourceSortMapping(resultIndices, sortSize);
+        return new ColumnSourceSortMapping(sortedKeys, sortSize);
+    }
+
+    /**
+     * Sort one chunk of a mega sort's rows by every sort column, permuting the row keys and each column's values into
+     * sorted order. A single column is sorted by the direct kernel, which moves the values with the row keys. Two or
+     * more columns are sorted by an indirect kernel, which orders a chunk of positions; the row keys and each column's
+     * values are then gathered by those positions, and values[ci] is replaced by the sorted values of column ci.
+     */
+    private static void sortMegaSortChunk(
+            final SortingOrder[] order,
+            final ColumnSource<Comparable<?>>[] columnSources,
+            final ChunkType[] chunkTypes,
+            final Comparator[] comparators,
+            final WritableLongChunk<RowKeys> keys,
+            final WritableChunk<Values>[] values) {
+        final int chunkSize = keys.size();
+        if (chunkTypes.length == 1) {
+            try (final LongSortKernel<Values, RowKeys> sortContext =
+                    getSortContext(columnSources[0], order[0], chunkSize, comparators[0], true)) {
+                sortContext.sort(keys, values[0]);
+            }
+            return;
+        }
+        try (final WritableIntChunk<ChunkPositions> positions = WritableIntChunk.makeWritableChunk(chunkSize)) {
+            final int sortSegments = parallelSortSegments(chunkSize);
+            if (sortSegments > 1) {
+                ParallelTimsort.sortPositions(
+                        taskSize -> IndirectTimsortKernelFactory.makeContext(chunkTypes, order, comparators, taskSize),
+                        positions, values, sortSegments);
+            } else {
+                for (int ii = 0; ii < chunkSize; ++ii) {
+                    positions.set(ii, ii);
+                }
+                try (final MultiColumnSortKernel<RowKeys> sortContext =
+                        IndirectTimsortKernelFactory.makeContext(chunkTypes, order, comparators, chunkSize)) {
+                    sortContext.sortPositions(positions, values, 0, chunkSize);
+                }
+            }
+            try (final WritableLongChunk<RowKeys> unsortedKeys = WritableLongChunk.makeWritableChunk(chunkSize)) {
+                unsortedKeys.copyFromChunk(keys, 0, 0, chunkSize);
+                PermuteKernel.makePermuteKernel(ChunkType.Long).permuteInput(unsortedKeys, positions, keys);
+            }
+            for (int ci = 0; ci < chunkTypes.length; ++ci) {
+                final WritableChunk<Values> sortedValues = chunkTypes[ci].makeWritableChunk(chunkSize);
+                PermuteKernel.makePermuteKernel(chunkTypes[ci]).permuteInput(values[ci], positions, sortedValues);
+                values[ci].close();
+                values[ci] = sortedValues;
+            }
+        }
     }
 
     /**
@@ -831,9 +928,8 @@ public class SortHelpers {
             }
 
             final int sortSegments = parallelSortSegments(chunkSize);
-            if (sortSegments > 1 && values.getChunkType() != ChunkType.Boolean) {
-                // the direct kernels sort segments of the values and row keys in place, merging pairwise; the
-                // boolean radix kernel has no segment primitives (and radix sorts of three-valued data are cheap)
+            if (sortSegments > 1) {
+                // the direct kernels sort segments of the values and row keys in place, merging pairwise
                 ParallelTimsort.sortDirect(
                         taskSize -> getSortContext(columnSource, order, taskSize, comparator, false),
                         rowKeys, values, sortSegments);
@@ -951,9 +1047,17 @@ public class SortHelpers {
         // noinspection unchecked
         final ColumnSource<Comparable<?>>[] originalIndexKeyColumns = (ColumnSource<Comparable<?>>[]) dataIndex
                 .keyColumns(Arrays.copyOf(originalColumnSources, indexedColumns));
+        // as in the sort itself, a comparator orders the key column's own values; only a key column in natural order
+        // is reinterpreted as the primitive its values order like
         // noinspection unchecked
-        final ColumnSource<Comparable<?>>[] indexKeyColumns =
-                (ColumnSource<Comparable<?>>[]) ReinterpretUtils.maybeConvertToPrimitive(originalIndexKeyColumns);
+        final ColumnSource<Comparable<?>>[] indexKeyColumns = new ColumnSource[indexedColumns];
+        for (int ii = 0; ii < indexedColumns; ++ii) {
+            // noinspection unchecked
+            indexKeyColumns[ii] = comparators[ii] == null
+                    ? (ColumnSource<Comparable<?>>) ReinterpretUtils
+                            .maybeConvertToPrimitive(originalIndexKeyColumns[ii])
+                    : originalIndexKeyColumns[ii];
+        }
         final SortMapping indexMapping = getSortedKeys(Arrays.copyOf(order, indexedColumns), originalIndexKeyColumns,
                 indexKeyColumns, Arrays.copyOf(comparators, indexedColumns),
                 Arrays.copyOf(comparatorsRespectEquality, indexedColumns), null, indexRowSet, usePrev,
@@ -975,6 +1079,10 @@ public class SortHelpers {
             final RowSet rowSet,
             boolean usePrev) {
         Assert.gt(columnSources.length, "columnSources.length", 1);
+        if (rowSet.size() >= megaSortSize) {
+            // the data index paths and the paths below sort arrays of the rows
+            return doMegaSort(order, columnSources, comparators, rowSet, usePrev, rowSet.size());
+        }
         final int sortSize = rowSet.intSize();
 
         final long[] rowKeysArray = new long[sortSize];
@@ -1020,9 +1128,11 @@ public class SortHelpers {
             final ColumnSource<Comparable<?>> originalIndexKeyColumn = indexTable.getColumnSource(
                     dataIndex.keyColumnNamesByIndexedColumn().get(originalColumnSources[0]),
                     originalColumnSources[0].getType());
+            // a comparator orders the key column's own values
             // noinspection unchecked
-            final ColumnSource<Comparable<?>> indexColumn =
-                    (ColumnSource<Comparable<?>>) ReinterpretUtils.maybeConvertToPrimitive(originalIndexKeyColumn);
+            final ColumnSource<Comparable<?>> indexColumn = comparators[0] == null
+                    ? (ColumnSource<Comparable<?>>) ReinterpretUtils.maybeConvertToPrimitive(originalIndexKeyColumn)
+                    : originalIndexKeyColumn;
 
             final SortMapping indexMapping =
                     getSortMappingOne(order[0], indexColumn, comparators[0], indexRowSet, usePrev);

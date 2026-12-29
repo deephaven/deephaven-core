@@ -50,6 +50,10 @@ public class ScopeTicketResolver extends TicketResolverBase {
     @Override
     public SessionState.ExportObject<Flight.FlightInfo> flightInfoFor(
             @Nullable final SessionState session, final Flight.FlightDescriptor descriptor, final String logId) {
+        if (session == null) {
+            throw Exceptions.statusRuntimeException(Code.UNAUTHENTICATED,
+                    "Could not resolve '" + logId + "': no session to resolve scope variables for");
+        }
         // there is no mechanism to wait for a scope variable to resolve; require that the scope variable exists now
         final String scopeName = nameForDescriptor(descriptor, logId);
 

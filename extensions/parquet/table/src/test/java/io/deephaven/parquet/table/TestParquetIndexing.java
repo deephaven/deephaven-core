@@ -8,6 +8,7 @@ import io.deephaven.base.verify.Assert;
 import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.table.*;
+import io.deephaven.engine.table.impl.UncoalescedTable;
 import io.deephaven.engine.table.impl.indexer.DataIndexer;
 import io.deephaven.engine.testutil.testcase.RefreshingTableTestCase;
 import io.deephaven.engine.util.TableTools;
@@ -72,6 +73,52 @@ public class TestParquetIndexing extends RefreshingTableTestCase {
                     .intersectRowSet(tableR.getRowSet().subSetByPositionRange(0, tableR.size()))
                     .build()).table();
             assertEquals(80_000, clampedTable.size());
+        } finally {
+            FileUtils.deleteRecursively(directory);
+        }
+    }
+
+    /**
+     * getOrCreateDataIndex returns the index of an indexed parquet column without creating its table, which is left for
+     * the first operation that needs it, as for a lookup. removeDataIndex refuses to remove it.
+     */
+    @Test
+    public void testGetOrCreateLeavesParquetIndexTableUncreated() throws IOException {
+        final File directory = Files.createTempDirectory("testGetOrCreateLeavesParquetIndexTableUncreated").toFile();
+        try {
+            final Table table = TableTools.newTable(TableTools.intCol("v", 0, 1, 0, 2));
+            DataIndexer.getOrCreateDataIndex(table, "v");
+            final File dest = new File(directory, "indexed.parquet");
+            ParquetTools.writeTable(table, dest.getPath());
+
+            final Table tableR = ParquetTools.readTable(dest.getPath());
+            final DataIndex dataIndex = DataIndexer.getOrCreateDataIndex(tableR, "v");
+            assertSame(dataIndex, DataIndexer.getDataIndex(tableR, "v"));
+            assertFalse(dataIndex.tableIsCached());
+            assertEquals(3, dataIndex.table().size());
+
+            assertThrows(IllegalArgumentException.class, () -> DataIndexer.removeDataIndex(tableR, "v"));
+            assertSame(dataIndex, DataIndexer.getDataIndex(tableR, "v"));
+        } finally {
+            FileUtils.deleteRecursively(directory);
+        }
+    }
+
+    /**
+     * removeDataIndex does not coalesce an uncoalesced table, which has no DataIndexer until it is coalesced.
+     */
+    @Test
+    public void testRemoveDoesNotCoalesce() throws IOException {
+        final File directory = Files.createTempDirectory("testRemoveDoesNotCoalesce").toFile();
+        try {
+            final Table table = TableTools.newTable(TableTools.intCol("v", 0, 1, 0, 2));
+            final File dest = new File(directory, "plain.parquet");
+            ParquetTools.writeTable(table, dest.getPath());
+
+            final Table tableR = ParquetTools.readTable(dest.getPath());
+            assertTrue(tableR instanceof UncoalescedTable);
+            assertFalse(DataIndexer.removeDataIndex(tableR, "v"));
+            assertTrue(((UncoalescedTable<?>) tableR).coalescedIfAvailable().isEmpty());
         } finally {
             FileUtils.deleteRecursively(directory);
         }

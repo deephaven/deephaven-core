@@ -1478,7 +1478,7 @@ result = source.snapshotWhen(trigger)
 
 ### Capture the history of ticking tables
 
-To keep history, pass [`snapshotWhen`](../table-operations/snapshot/snapshot-when.md) a [`SnapshotWhenOptions`](/core/javadoc/io/deephaven/api/snapshot/SnapshotWhenOptions.html) whose history flag is set. [`SnapshotWhenOptions.of`](/core/javadoc/io/deephaven/api/snapshot/SnapshotWhenOptions.html) takes the flags in the order initial, incremental, history, so `of(false, false, true, ...)` sets only the history flag. Each time the trigger table ticks, the result appends a full snapshot of the source table's rows instead of replacing the previous snapshot.
+To keep history, pass [`snapshotWhen`](../table-operations/snapshot/snapshot-when.md) a [`SnapshotWhenOptions`](/core/javadoc/io/deephaven/api/snapshot/SnapshotWhenOptions.html) whose history flag is set. [`SnapshotWhenOptions.of`](/core/javadoc/io/deephaven/api/snapshot/SnapshotWhenOptions.html) takes the flags in the order initial, incremental, history, so `of(false, false, true, ...)` sets only the history flag. Each time the trigger table ticks, the result appends a full snapshot of the source table's rows instead of replacing the previous snapshot. The result also starts with one snapshot for each row the trigger table already holds.
 
 ```groovy ticking-table order=null
 import io.deephaven.api.snapshot.SnapshotWhenOptions

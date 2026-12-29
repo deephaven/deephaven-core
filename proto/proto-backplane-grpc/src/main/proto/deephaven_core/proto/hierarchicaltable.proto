@@ -6,16 +6,15 @@ syntax = "proto3";
 
 package io.deephaven.proto.backplane.grpc;
 
-option java_multiple_files = true;
-option optimize_for = SPEED;
-option go_package = "github.com/deephaven/deephaven-core/go/internal/proto/hierarchicaltable";
-
 import "deephaven_core/proto/table.proto";
 import "deephaven_core/proto/ticket.proto";
 
+option go_package = "github.com/deephaven/deephaven-core/go/internal/proto/hierarchicaltable";
+option java_multiple_files = true;
+option optimize_for = SPEED;
+
 // This service provides tools to create and view hierarchical tables (rollups and trees).
 service HierarchicalTableService {
-
   // Applies a rollup operation to a Table and exports the resulting RollupTable
   rpc Rollup(RollupRequest) returns (RollupResponse);
 
@@ -35,7 +34,6 @@ service HierarchicalTableService {
 }
 
 message RollupRequest {
-
   // Ticket to use to hold the result RollupTable from the rollup operation
   Ticket result_rollup_table_id = 1;
 
@@ -58,7 +56,6 @@ message RollupResponse {
 }
 
 message TreeRequest {
-
   // Ticket to use to hold the result TreeTable from the tree operation
   Ticket result_tree_table_id = 1;
 
@@ -95,7 +92,6 @@ message UpdateViewRequest {
 }
 
 message HierarchicalTableApplyRequest {
-
   // Ticket to use to hold the result HierarchicalTable (RollupTable or TreeTable) from the applying the operations
   Ticket result_hierarchical_table_id = 1;
 
@@ -135,7 +131,6 @@ message HierarchicalTableApplyResponse {
 }
 
 message HierarchicalTableDescriptor {
-
   // Schema to be used for snapshot or subscription requests as described in Arrow Message.fbs::Message.
   // Field metadata is used to convey additional information about the structure of the HierarchicalTable, the
   // special roles some columns play, and the relationships between columns.
@@ -189,7 +184,6 @@ message HierarchicalTableDescriptor {
 }
 
 message HierarchicalTableViewRequest {
-
   // Ticket to use to hold the result HierarchicalTableView
   Ticket result_view_id = 1;
 
@@ -212,7 +206,6 @@ message HierarchicalTableViewRequest {
 }
 
 message HierarchicalTableViewKeyTableDescriptor {
-
   // Ticket that represents a Table of expanded or contracted keys from a HierarchicalTable (RollupTable or TreeTable).
   // The format for the key Table is dictated by the schema from the corresponding HierarchicalTableDescriptor. It is
   // expected to have one column for each "expand-by column", including the "row depth column" for RollupTables only,
@@ -233,7 +226,6 @@ message HierarchicalTableViewResponse {
 }
 
 message HierarchicalTableSourceExportRequest {
-
   // Ticket to use to hold an export of the HierarchicalTable's source Table
   Ticket result_table_id = 1;
 

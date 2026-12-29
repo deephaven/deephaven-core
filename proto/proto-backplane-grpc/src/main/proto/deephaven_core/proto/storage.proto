@@ -5,9 +5,9 @@ syntax = "proto3";
 
 package io.deephaven.proto.backplane.grpc;
 
+option go_package = "github.com/deephaven/deephaven-core/go/internal/proto/storage";
 option java_multiple_files = true;
 option optimize_for = SPEED;
-option go_package = "github.com/deephaven/deephaven-core/go/internal/proto/storage";
 
 /*
  * Shared storage management service.
@@ -15,7 +15,7 @@ option go_package = "github.com/deephaven/deephaven-core/go/internal/proto/stora
  * Operations may fail (or omit data) if the current session does not have permission to read or write that resource.
  *
  * Paths will be "/" delimited and must start with a leading slash.
-*/
+ */
 service StorageService {
   // Lists the files and directories present in a given directory. Will return an error
   rpc ListItems(ListItemsRequest) returns (ListItemsResponse) {}
@@ -43,7 +43,7 @@ message ListItemsRequest {
 }
 
 enum ItemType {
-  UNKNOWN = 0;// Should not be used, exists only to indicate that this was left unset
+  UNKNOWN = 0; // Should not be used, exists only to indicate that this was left unset
   DIRECTORY = 1;
   FILE = 2;
 }
@@ -54,7 +54,7 @@ message ItemInfo {
   // The type of this item, either file or directory.
   ItemType type = 2;
   // If this message represents a file, this is the size of the file.
-  sint64 size = 3 [jstype=JS_STRING];
+  sint64 size = 3 [jstype = JS_STRING];
   // Opaque string value representing a hash of the contents of this file, if available.
   optional string etag = 4;
 }
@@ -108,21 +108,17 @@ message MoveItemRequest {
   bool allow_overwrite = 3;
 }
 
-message MoveItemResponse {
-}
+message MoveItemResponse {}
 
 message CreateDirectoryRequest {
   // The path to the directory to create
   string path = 1;
 }
 
-message CreateDirectoryResponse {
-
-}
+message CreateDirectoryResponse {}
 
 message DeleteItemRequest {
   // The path to the item to delete.
   string path = 1;
 }
-message DeleteItemResponse {
-}
+message DeleteItemResponse {}

@@ -1,11 +1,11 @@
 #
 # Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 #
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import jpy
 
-from deephaven import dtypes
+from deephaven import DHError, dtypes
 from deephaven.column import ColumnType, col_def
 from deephaven.experimental import iceberg, s3
 from deephaven.experimental.iceberg import IcebergCatalogAdapter
@@ -116,6 +116,37 @@ class IcebergTestCase(BaseTestCase):
             table_definition={"x": dtypes.int32}, target_page_size=4096
         )
         self.assertEqual(writer_options.j_object.targetPageSize(), 4096)
+
+    def test_zero_is_not_unset(self):
+        read_instructions = iceberg.IcebergReadInstructions(snapshot_id=0)
+        self.assertEqual(read_instructions.j_object.snapshotId().getAsLong(), 0)
+
+        writer_options = iceberg.TableParquetWriterOptions(
+            table_definition={"x": dtypes.int32},
+            maximum_dictionary_keys=0,
+            maximum_dictionary_size=0,
+        )
+        self.assertEqual(writer_options.j_object.maximumDictionaryKeys(), 0)
+        self.assertEqual(writer_options.j_object.maximumDictionarySize(), 0)
+
+        with self.assertRaises(DHError):
+            iceberg.TableParquetWriterOptions(
+                table_definition={"x": dtypes.int32}, target_page_size=0
+            )
+
+    def test_table_update_with_snapshot_id_zero(self):
+        table = iceberg.IcebergTable.__new__(iceberg.IcebergTable)
+        table.j_table = Mock()
+        table.update(0)
+        table.j_table.update.assert_called_once_with(0)
+
+    def test_adapter_table_with_snapshot_id_zero(self):
+        mock_j = Mock()
+        adapter = iceberg.IcebergTableAdapter(mock_j)
+        with patch("deephaven.experimental.iceberg.IcebergTable"):
+            adapter.table(snapshot_id=0)
+        j_instructions = mock_j.table.call_args.args[0]
+        self.assertEqual(j_instructions.snapshotId().getAsLong(), 0)
 
     def test_schema_provider(self):
         with self.subTest("from_current"):

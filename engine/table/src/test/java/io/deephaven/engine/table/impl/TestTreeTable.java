@@ -5,6 +5,7 @@ package io.deephaven.engine.table.impl;
 
 import io.deephaven.api.ColumnName;
 import io.deephaven.engine.context.ExecutionContext;
+import io.deephaven.engine.context.QueryScope;
 import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.rowset.RowSetShiftData;
 import io.deephaven.engine.table.*;
@@ -45,6 +46,7 @@ import static io.deephaven.engine.testutil.HierarchicalTableTestTools.snapshotTo
 import static io.deephaven.engine.testutil.TstUtils.*;
 import static io.deephaven.engine.util.TableTools.*;
 import static io.deephaven.util.QueryConstants.NULL_INT;
+import static io.deephaven.util.QueryConstants.NULL_LONG;
 import static org.junit.Assert.*;
 
 @Category(OutOfBandTest.class)
@@ -97,6 +99,50 @@ public class TestTreeTable extends RefreshingTableTestCase {
         freeSnapshotTableChunks(snapshot2);
 
         assertEquals(rebased.getAttribute("Dog"), "BestFriend");
+    }
+
+    @Test
+    public void testTreeKeepsLockAfterEscalation() {
+        final LockEscalationProbe probe = makeLockEscalationProbe();
+        final Table source = makeLockEscalationSource();
+        probe.arm(2);
+        // groups the source by Parent, then makes the source row lookup by ID
+        source.tree("ID", "Parent");
+        probe.assertLockKept(1);
+    }
+
+    @Test
+    public void testTreeFilterKeepsLockAfterEscalation() {
+        final LockEscalationProbe probe = makeLockEscalationProbe();
+        final TreeTable tree = makeLockEscalationSource().tree("ID", "Parent");
+        probe.arm(3);
+        // filters the source, then groups the filtered source by Parent
+        tree.withFilter(WhereFilterFactory.getExpression("lockProbe.filter(3, Value)"));
+        probe.assertLockKept(2);
+    }
+
+    @Test
+    public void testTreeRebaseKeepsLockAfterEscalation() {
+        final LockEscalationProbe probe = makeLockEscalationProbe();
+        final TreeTable tree = makeLockEscalationSource().tree("ID", "Parent");
+        final Table newSource = makeLockEscalationSource();
+        probe.arm(2);
+        tree.rebase(newSource);
+        probe.assertLockKept(1);
+    }
+
+    private static LockEscalationProbe makeLockEscalationProbe() {
+        final LockEscalationProbe probe = new LockEscalationProbe();
+        QueryScope.addParam("lockProbe", probe);
+        return probe;
+    }
+
+    private static Table makeLockEscalationSource() {
+        return testRefreshingTable(
+                longCol("IDRaw", 1, 2, 3, 4),
+                longCol("ParentRaw", NULL_LONG, 1, 1, 2),
+                intCol("Value", 10, 20, 30, 40))
+                .updateView("ID = lockProbe.call(1, IDRaw)", "Parent = lockProbe.call(2, ParentRaw)");
     }
 
     @Test

@@ -33,7 +33,7 @@ function_generated_table(
 <ParamTable>
 <Param name="table_generator" type="Callable[..., Table | None]">
 
-The table generator function. This function must return a table or `None`. Returning `None` declines to produce a new table, so the previous cycle's result is retained. For a [blink table](../../../conceptual/table-types.md#specialization-3-blink) (see `blink_table`), the result is cleared instead. If the first invocation returns `None`, `table_definition` must be provided so that the result's columns are known. If the `table_generator` raises an error or returns something other than a table or `None`, `function_generated_table` raises an error on the first invocation; on a later refresh, the result table fails with that error and stops updating.
+The table generator function. This function must return a table or `None`, which declines to produce a new table. If the first invocation returns `None`, `table_definition` must be provided so that the result's columns are known. If the `table_generator` raises an error or returns something other than a table or `None`, `function_generated_table` raises an error on the first invocation; on a later refresh, the result table fails with that error and stops updating.
 
 </Param>
 <Param name="source_tables" type="Table | Sequence[Table] | None" optional>
@@ -67,7 +67,7 @@ A tuple of positional arguments to pass to `table_generator`. Defaults to `()`.
 </Param>
 <Param name="kwargs" type="dict | None" optional>
 
-Dictionary of keyword arguments to pass to `table_generator`. Defaults to `None`, meaning no keyword arguments are passed.
+A dictionary of keyword arguments to pass to `table_generator`. Defaults to `None`, meaning no keyword arguments are passed.
 
 </Param>
 <Param name="copy_data" type="bool" optional>
@@ -81,7 +81,7 @@ Defaults to `True`.
 </Param>
 <Param name="blink_table" type="bool" optional>
 
-When `True`, `function_generated_table` presents the result as a blink table, which keeps only the rows generated during the current cycle. Each refresh is still a full replacement, and the setting works independently of `copy_data`. Rows generated in one update cycle are removed on the next cycle, whether or not the `table_generator` runs again. A refresh in which the `table_generator` returns `None` clears the result instead of retaining it.
+When `True`, `function_generated_table` presents the result as a [blink table](../../../conceptual/table-types.md#specialization-3-blink), which keeps only the rows generated during the current cycle. Each refresh is still a full replacement, and the setting works independently of `copy_data`. Rows generated in one update cycle are removed on the next cycle, whether or not the `table_generator` runs again. A refresh in which the `table_generator` returns `None` clears the result instead of retaining it.
 
 This parameter requires a refresh trigger: `source_tables` or a positive `refresh_interval_ms`. Setting it without one raises an error. Defaults to `False`.
 

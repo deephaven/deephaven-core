@@ -3,6 +3,7 @@
 //
 package io.deephaven.engine.table.impl.sort.timsort.indirect;
 
+import com.google.common.io.BaseEncoding;
 import com.palantir.javapoet.ArrayTypeName;
 import com.palantir.javapoet.ClassName;
 import com.palantir.javapoet.CodeBlock;
@@ -49,6 +50,9 @@ import org.jetbrains.annotations.Nullable;
 import javax.lang.model.element.Modifier;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -85,11 +89,14 @@ public class IndirectTimsortKernelFactory {
     private static final ClassName MULTI_COLUMN_SORT_KERNEL = ClassName.get(MultiColumnSortKernel.class);
     private static final ClassName TIMSORT_UTILS = ClassName.get(TimsortUtils.class);
 
+    /** The longest concatenation of column name parts that {@link #columnsName} returns as is. */
+    private static final int MAXIMUM_COLUMNS_NAME_LENGTH = 64;
+
     /** Cached createContext methods of runtime-compiled kernels, keyed by kernel class name. */
     private static final Map<String, Method> COMPILED_KERNELS = new ConcurrentHashMap<>();
 
     /** The element type, chunk classes, and comparison for one sort key column of a given chunk type. */
-    enum ColumnType {
+    public enum ColumnType {
         // @formatter:off
         // every column type compares with its io.deephaven.util.compare class: the engine's null-aware ordering
         CHAR("Char", CharChunk.class, TypeName.CHAR, CharComparisons.class),
@@ -102,11 +109,11 @@ public class IndirectTimsortKernelFactory {
         OBJECT("Object", ObjectChunk.class, ClassName.OBJECT, ObjectComparisons.class);
         // @formatter:on
 
-        final String namePart;
-        final ClassName chunkName;
-        final TypeName elementType;
+        public final String namePart;
+        public final ClassName chunkName;
+        public final TypeName elementType;
         final ClassName compareClass;
-        final boolean isObject;
+        public final boolean isObject;
 
         ColumnType(final String namePart, final Class<?> chunkClass, final TypeName elementType,
                 final Class<?> compareClass) {
@@ -117,7 +124,7 @@ public class IndirectTimsortKernelFactory {
             this.isObject = !elementType.isPrimitive();
         }
 
-        static @Nullable ColumnType forChunkType(final ChunkType chunkType) {
+        public static @Nullable ColumnType forChunkType(final ChunkType chunkType) {
             switch (chunkType) {
                 case Char:
                     return CHAR;
@@ -141,19 +148,19 @@ public class IndirectTimsortKernelFactory {
             }
         }
 
-        TypeName chunkOfWildcard() {
+        public TypeName chunkOfWildcard() {
             final WildcardTypeName wildcard = WildcardTypeName.subtypeOf(ClassName.OBJECT);
             return isObject
                     ? ParameterizedTypeName.get(chunkName, ClassName.OBJECT, wildcard)
                     : ParameterizedTypeName.get(chunkName, wildcard);
         }
 
-        String asChunkMethod() {
+        public String asChunkMethod() {
             return "as" + chunkName.simpleName();
         }
 
         /** The body of this column's {@code doComparison}, in terms of parameters {@code lhs} and {@code rhs}. */
-        CodeBlock comparisonExpression(final SortingOrder order) {
+        public CodeBlock comparisonExpression(final SortingOrder order) {
             if (this == OBJECT) {
                 // descending Object comparison swaps the arguments rather than negating
                 return order == SortingOrder.Ascending
@@ -271,9 +278,15 @@ public class IndirectTimsortKernelFactory {
 
         final String className = kernelName(chunkTypes, order, hasComparator);
         return COMPILED_KERNELS.computeIfAbsent(className, name -> {
-            final JavaFile javaFile = JavaFile
-                    .builder(PACKAGE, generateKernelType(chunkTypes, order, hasComparator, PACKAGE)).indent("    ")
-                    .build();
+            final TypeSpec kernelType = generateKernelType(chunkTypes, order, hasComparator, PACKAGE);
+            final int parameterSlots = maximumParameterSlots(kernelType);
+            if (parameterSlots > MAXIMUM_PARAMETER_SLOTS) {
+                // each sort column is one parameter of the widest method, so dropping the excess columns fits
+                final int maximumColumns = chunkTypes.length - (parameterSlots - MAXIMUM_PARAMETER_SLOTS);
+                throw new UnsupportedOperationException("Cannot sort by " + chunkTypes.length
+                        + " columns; at most " + maximumColumns + " sort columns are supported");
+            }
+            final JavaFile javaFile = JavaFile.builder(PACKAGE, kernelType).indent("    ").build();
             final String classBody = Arrays.stream(javaFile.toString().split("\n"))
                     .filter(s -> !s.startsWith("package "))
                     .collect(Collectors.joining("\n"));
@@ -294,26 +307,71 @@ public class IndirectTimsortKernelFactory {
         });
     }
 
+    /** The most parameter slots the JVM allows a method, counting {@code this} for an instance method. */
+    private static final int MAXIMUM_PARAMETER_SLOTS = 255;
+
     /**
-     * The kernel class name for the given column chunk types, sort directions, and comparator columns; descending
-     * columns append {@code Desc} to their name part, and comparator columns use the name part {@code Comparator}
-     * (their direction is handled by reversing the comparator, so it is not part of the name).
+     * The most parameter slots of any method of the given type or its nested types; a long or double parameter takes
+     * two slots, any other one, and an instance method's {@code this} one more.
+     */
+    private static int maximumParameterSlots(final TypeSpec type) {
+        int maximumSlots = 0;
+        for (final MethodSpec method : type.methodSpecs()) {
+            int slots = method.modifiers().contains(Modifier.STATIC) ? 0 : 1;
+            for (final ParameterSpec parameter : method.parameters()) {
+                slots += parameter.type().equals(TypeName.LONG) || parameter.type().equals(TypeName.DOUBLE) ? 2 : 1;
+            }
+            maximumSlots = Math.max(maximumSlots, slots);
+        }
+        for (final TypeSpec nested : type.typeSpecs()) {
+            maximumSlots = Math.max(maximumSlots, maximumParameterSlots(nested));
+        }
+        return maximumSlots;
+    }
+
+    /**
+     * The kernel class name for the given column chunk types, sort directions, and comparator columns: the
+     * {@link #columnsName} of the columns, then {@code IndirectTimsortKernel} for a single column or
+     * {@code IndirectMultiColumnTimsortKernel} for several.
      */
     public static String kernelName(final ChunkType[] chunkTypes, final SortingOrder[] order,
             final boolean[] hasComparator) {
+        return columnsName(chunkTypes, order, hasComparator)
+                + (chunkTypes.length > 1 ? "IndirectMultiColumnTimsortKernel" : "IndirectTimsortKernel");
+    }
+
+    /**
+     * The part of a generated sort kernel's class name that names its columns. Each column contributes its name part,
+     * with {@code Desc} appended for a descending column, or {@code Comparator} for a comparator column (its direction
+     * is handled by reversing the comparator, so it is not part of the name). When those parts together are longer than
+     * {@value #MAXIMUM_COLUMNS_NAME_LENGTH} characters, {@code Columns} followed by the hexadecimal SHA-256 digest of
+     * their concatenation takes their place, so that a kernel class of any number of columns, with its nested context
+     * class, has class file names within the 255 byte file name limit of common file systems.
+     */
+    public static String columnsName(final ChunkType[] chunkTypes, final SortingOrder[] order,
+            final boolean[] hasComparator) {
         final StringBuilder builder = new StringBuilder();
-        for (int ii = 0; ii < chunkTypes.length; ++ii) {
-            if (hasComparator[ii]) {
+        for (int ci = 0; ci < chunkTypes.length; ++ci) {
+            if (hasComparator[ci]) {
                 builder.append("Comparator");
                 continue;
             }
-            builder.append(ColumnType.forChunkType(chunkTypes[ii]).namePart);
-            if (order[ii] == SortingOrder.Descending) {
+            builder.append(ColumnType.forChunkType(chunkTypes[ci]).namePart);
+            if (order[ci] == SortingOrder.Descending) {
                 builder.append("Desc");
             }
         }
-        builder.append(chunkTypes.length > 1 ? "IndirectMultiColumnTimsortKernel" : "IndirectTimsortKernel");
-        return builder.toString();
+        if (builder.length() <= MAXIMUM_COLUMNS_NAME_LENGTH) {
+            return builder.toString();
+        }
+        final MessageDigest messageDigest;
+        try {
+            messageDigest = MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            throw new UncheckedDeephavenException("Could not retrieve SHA-256 digest", e);
+        }
+        return "Columns" + BaseEncoding.base16()
+                .encode(messageDigest.digest(builder.toString().getBytes(StandardCharsets.UTF_8)));
     }
 
     /**
@@ -344,6 +402,11 @@ public class IndirectTimsortKernelFactory {
         private final SortingOrder[] order;
         private final boolean[] hasComparator;
         private final boolean anyComparator;
+        /**
+         * Whether the minRun insertion sort gallops for each position's place instead of stepping back one position at
+         * a time: done where some comparison is a virtual call (any Object or comparator column).
+         */
+        private final boolean gallopInsertion;
         private final int n;
 
         private final TypeVariableName permuteAttr = TypeVariableName.get("PERMUTE_VALUES_ATTR", ANY);
@@ -364,6 +427,11 @@ public class IndirectTimsortKernelFactory {
             }
             this.anyComparator = any;
             this.n = chunkTypes.length;
+            boolean anyObject = false;
+            for (final ChunkType chunkType : chunkTypes) {
+                anyObject |= chunkType == ChunkType.Object;
+            }
+            this.gallopInsertion = anyObject;
             final String name = kernelName(chunkTypes, order, hasComparator);
             this.kernelClass = ClassName.get(packageName, name);
             this.contextClass = kernelClass.nestedClass(name.replace("TimsortKernel", "SortKernelContext"));
@@ -470,6 +538,9 @@ public class IndirectTimsortKernelFactory {
             builder.addMethod(emitGallopForward());
             builder.addMethod(emitGallopBackward());
             builder.addMethod(emitInsertionSort());
+            if (gallopInsertion) {
+                builder.addMethod(emitGallopBackwardFrom());
+            }
             builder.addMethod(emitSwap());
             return builder.build();
         }
@@ -661,7 +732,7 @@ public class IndirectTimsortKernelFactory {
         }
 
         private MethodSpec emitTimSort() {
-            return kernelMethod("timSort")
+            final MethodSpec.Builder builder = kernelMethod("timSort")
                     .addParameter(int.class, "offset")
                     .addParameter(int.class, "length")
                     .beginControlFlow("if (length <= 1)")
@@ -669,7 +740,8 @@ public class IndirectTimsortKernelFactory {
                     .endControlFlow()
                     .addStatement("final int minRun = $T.getRunLength(length)", TIMSORT_UTILS)
                     .beginControlFlow("if (length <= minRun)")
-                    .addStatement("insertionSort(" + contextArg() + "positions, " + valuesArgs() + ", offset, length)")
+                    .addStatement("insertionSort(" + contextArg() + "positions, " + valuesArgs() + ", offset, length"
+                            + (gallopInsertion ? ", offset + 1" : "") + ")")
                     .addStatement("return")
                     .endControlFlow()
                     .addComment("each sort starts galloping from the initial threshold, independent of earlier sorts "
@@ -713,9 +785,22 @@ public class IndirectTimsortKernelFactory {
                     .addStatement("context.runStarts[context.runCount] = startRun")
                     .beginControlFlow("if (foundLength < minRun)")
                     .addComment("increase the size of the run to the minimum run")
-                    .addStatement("final int actualLength = Math.min(minRun, length - (startRun - offset))")
-                    .addStatement("insertionSort(" + contextArg() + "positions, " + valuesArgs()
-                            + ", startRun, actualLength)")
+                    .addStatement("final int actualLength = Math.min(minRun, length - (startRun - offset))");
+            if (gallopInsertion) {
+                builder.addComment(
+                        "keep the run already found, reversing a strictly descending one, and insert after it")
+                        .beginControlFlow("if (descending)")
+                        .beginControlFlow("for (int ii = 0; ii < foundLength / 2; ++ii)")
+                        .addStatement("swap(positions, ii + startRun, endRun - ii - 1)")
+                        .endControlFlow()
+                        .endControlFlow()
+                        .addStatement("insertionSort(" + contextArg() + "positions, " + valuesArgs()
+                                + ", startRun, actualLength, endRun)");
+            } else {
+                builder.addStatement("insertionSort(" + contextArg() + "positions, " + valuesArgs()
+                        + ", startRun, actualLength)");
+            }
+            return builder
                     .addStatement("context.runLengths[context.runCount] = actualLength")
                     .addStatement("startRun += actualLength")
                     .nextControlFlow("else")
@@ -1211,21 +1296,83 @@ public class IndirectTimsortKernelFactory {
                     .build();
         }
 
+        /**
+         * Emits insertionSort. Without gallopInsertion, each position steps back one place at a time. With it, the sort
+         * takes the start of [offset, offset + length) that is already sorted, [offset, start); each position's element
+         * is compared inline with its predecessor's and stays when it is not less, then with the element two before and
+         * moves one place when it is not less than that one. Otherwise its place is found by galloping back over the
+         * rest of the sorted prefix, and the positions after that place move right, a short stretch with a loop and a
+         * long one with copyFromChunk. A position is placed after every element equal to its own, so the sort stays
+         * stable; the pivot's values never move, so the searches compare against the pivot position directly.
+         */
         private MethodSpec emitInsertionSort() {
             final MethodSpec.Builder builder = MethodSpec.methodBuilder("insertionSort")
                     .addModifiers(Modifier.PRIVATE, Modifier.STATIC);
             maybeAddContextParam(builder);
             builder.addParameter(writablePositions, "positions");
             addValuesParams(builder);
+            builder.addParameter(int.class, "offset")
+                    .addParameter(int.class, "length");
+            if (!gallopInsertion) {
+                return builder
+                        .beginControlFlow("for (int ii = offset + 1; ii < offset + length; ++ii)")
+                        .beginControlFlow("for (int jj = ii; jj > offset && "
+                                + opCall("gt", "positions.get(jj - 1)", "positions.get(jj)") + "; jj--)")
+                        .addStatement("swap(positions, jj, jj - 1)")
+                        .endControlFlow()
+                        .endControlFlow()
+                        .build();
+            }
             return builder
-                    .addParameter(int.class, "offset")
-                    .addParameter(int.class, "length")
-                    .beginControlFlow("for (int ii = offset + 1; ii < offset + length; ++ii)")
-                    .beginControlFlow("for (int jj = ii; jj > offset && "
-                            + opCall("gt", "positions.get(jj - 1)", "positions.get(jj)") + "; jj--)")
-                    .addStatement("swap(positions, jj, jj - 1)")
+                    .addParameter(int.class, "start")
+                    .addStatement("final int end = offset + length")
+                    .beginControlFlow("for (int ii = start; ii < end; ++ii)")
+                    .addStatement("final int pivotPos = positions.get(ii)")
+                    .beginControlFlow("if (!" + opCall("gt", "positions.get(ii - 1)", "pivotPos") + ")")
+                    .addStatement("continue")
                     .endControlFlow()
+                    .beginControlFlow("if (ii - 1 == offset || !" + opCall("gt", "positions.get(ii - 2)", "pivotPos")
+                            + ")")
+                    .addComment("the pivot belongs immediately before its predecessor")
+                    .addStatement("positions.set(ii, positions.get(ii - 1))")
+                    .addStatement("positions.set(ii - 1, pivotPos)")
+                    .addStatement("continue")
                     .endControlFlow()
+                    .addComment("continue the gallop past the two positions already compared, as gallopBackward would")
+                    .addStatement("final int maxDistance = ii - offset")
+                    .addStatement("final int insertAt = gallopBackwardFrom(" + contextArg() + "positions, "
+                            + valuesArgs()
+                            + ", offset, ii, pivotPos, ii - 2, 1 < (maxDistance >> 1) ? 3 : maxDistance)")
+                    .addStatement("final int shift = ii - insertAt")
+                    .beginControlFlow("if (shift < $T.INSERTION_COPY_SHIFT)", TIMSORT_UTILS)
+                    .beginControlFlow("for (int jj = ii; jj > insertAt; --jj)")
+                    .addStatement("positions.set(jj, positions.get(jj - 1))")
+                    .endControlFlow()
+                    .nextControlFlow("else")
+                    .addStatement("positions.copyFromChunk(positions, insertAt, insertAt + 1, shift)")
+                    .endControlFlow()
+                    .addStatement("positions.set(insertAt, pivotPos)")
+                    .endControlFlow()
+                    .build();
+        }
+
+        /**
+         * Emits gallopBackwardFrom, which continues gallopBackward's search for the first position of [lo, hi) whose
+         * element is greater than searchPos's after its first probes: every position at or after searchHi is greater,
+         * and distance is the next probe's distance from hi - 1.
+         */
+        private MethodSpec emitGallopBackwardFrom() {
+            return boundMethod("gallopBackwardFrom")
+                    .addParameter(int.class, "searchHi")
+                    .addParameter(int.class, "distance")
+                    .addStatement("final int maxDistance = hi - lo")
+                    .beginControlFlow("while (distance < maxDistance && "
+                            + compareCall("positions.get(hi - 1 - distance)", "searchPos") + " > 0)")
+                    .addStatement("searchHi = hi - 1 - distance")
+                    .addStatement("distance = distance < (maxDistance >> 1) ? (distance << 1) + 1 : maxDistance")
+                    .endControlFlow()
+                    .addStatement("return bound(" + contextArg() + "positions, " + valuesArgs()
+                            + ", hi - distance, searchHi, searchPos, false)")
                     .build();
         }
 

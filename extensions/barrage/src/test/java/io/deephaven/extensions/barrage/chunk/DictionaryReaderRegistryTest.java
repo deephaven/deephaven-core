@@ -8,12 +8,57 @@ import io.deephaven.chunk.WritableObjectChunk;
 import io.deephaven.chunk.attributes.Values;
 import org.junit.Test;
 
+import java.io.ByteArrayInputStream;
+import java.io.DataInputStream;
+import java.io.IOException;
+import java.util.List;
+import java.util.stream.LongStream;
+
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public class DictionaryReaderRegistryTest {
 
     // Note: update() copies values into the registry's internal storage; the caller retains ownership of the chunks
     // it passes in and remains responsible for closing them.
+
+    /** Reads a dictionary batch that declares {@code numValues} values of the Null type, which have no buffers. */
+    private static void readNullValues(
+            final DictionaryReaderRegistry registry,
+            final int numValues,
+            final boolean isDelta) throws IOException {
+        registry.readAndUpdate(0L, new NullChunkReader<>(Object.class),
+                List.of(new ChunkWriter.FieldNodeInfo(numValues, numValues)).iterator(),
+                LongStream.empty().iterator(),
+                new DataInputStream(new ByteArrayInputStream(new byte[0])),
+                isDelta);
+    }
+
+    @Test(timeout = 30_000)
+    public void testDictionaryOfNullValuesKeepsOnlyTheCount() throws IOException {
+        // no bytes back values of the Null type, so the registry must not allocate a null for each declared value: the
+        // test JVM's heap cannot hold a chunk of two billion nulls
+        try (final DictionaryReaderRegistry registry = new DictionaryReaderRegistry()) {
+            readNullValues(registry, Integer.MAX_VALUE - 1, false);
+            final DictionaryReaderValues dict = registry.get(0L);
+            assertThat(dict).isNotNull();
+            assertThat(dict.holdsOnlyNulls()).isTrue();
+            assertThat(dict.size()).isEqualTo(Integer.MAX_VALUE - 1);
+
+            // a delta batch appends, but not past the largest index
+            readNullValues(registry, 1, true);
+            assertThat(dict.size()).isEqualTo(Integer.MAX_VALUE);
+            assertThatThrownBy(() -> readNullValues(registry, 1, true))
+                    .isInstanceOf(InvalidWireDataException.class)
+                    .hasMessageContaining("dictionary would grow past the limit");
+            assertThat(dict.size()).isEqualTo(Integer.MAX_VALUE);
+
+            // any other batch replaces the values
+            readNullValues(registry, 3, false);
+            assertThat(registry.get(0L)).isSameAs(dict);
+            assertThat(dict.size()).isEqualTo(3);
+        }
+    }
 
     @Test
     public void testGetUnknownIdReturnsNull() {

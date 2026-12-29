@@ -24,9 +24,11 @@ import java.util.stream.Collectors;
  * of allowed methods.
  *
  * <p>
- * The formula is compiled as part of this validation, and the
+ * The formula is parsed as part of this validation, and the
  * {@link io.deephaven.engine.table.impl.lang.QueryLanguageParser} produces a list of the methods that the formula would
- * invoke if executed. The set of used methods is compared against our allowlist.
+ * invoke if executed. The set of used methods is compared against our allowlist. A select column is validated by
+ * initializing a copy of it, which also compiles the copy; a condition filter is only parsed, so that it is compiled
+ * once, when the engine initializes it.
  * </p>
  *
  * <p>
@@ -56,35 +58,27 @@ public class ParsingColumnExpressionValidator implements ColumnExpressionValidat
     public WhereFilter[] validateSelectFilters(final String[] conditionalExpressions,
             final TableDefinition definition) {
         final WhereFilter[] whereFilters = WhereFilterFactory.getExpressions(conditionalExpressions);
-        return doValidateWhereFilters(conditionalExpressions, definition, whereFilters);
+        for (final WhereFilter whereFilter : whereFilters) {
+            if (whereFilter instanceof ConditionFilter) {
+                validateConditionFilter((ConditionFilter) whereFilter, definition);
+            }
+        }
+        return whereFilters;
     }
 
     @Override
     public void validateConditionFilters(final List<ConditionFilter> conditionFilters,
             final TableDefinition definition) {
         for (final ConditionFilter conditionFilter : conditionFilters) {
-            doValidateWhereFilters(new String[] {conditionFilter.toString()}, definition,
-                    new WhereFilter[] {conditionFilter});
+            validateConditionFilter(conditionFilter, definition);
         }
     }
 
-    private WhereFilter @NotNull [] doValidateWhereFilters(final String[] conditionalExpressions,
-            final TableDefinition definition,
-            final WhereFilter[] whereFilters) {
-        final List<String> dummyAssignments = new ArrayList<>();
-        for (int ii = 0; ii < whereFilters.length; ++ii) {
-            final WhereFilter sf = whereFilters[ii];
-            if (sf instanceof ConditionFilter) {
-                dummyAssignments
-                        .add(String.format("__boolean_placeholder_%d__ = (%s)", ii, conditionalExpressions[ii]));
-            }
-        }
-        if (!dummyAssignments.isEmpty()) {
-            final String[] daArray = dummyAssignments.toArray(String[]::new);
-            final SelectColumn[] selectColumns = SelectColumnFactory.getExpressions(daArray);
-            validateColumnExpressions(selectColumns, daArray, definition);
-        }
-        return whereFilters;
+    /**
+     * Validates the methods that {@code conditionFilter} invokes, parsing it as the engine will without compiling it.
+     */
+    private void validateConditionFilter(final ConditionFilter conditionFilter, final TableDefinition definition) {
+        validateInvocations(conditionFilter.parseFormulaMethodInvocations(definition));
     }
 
     @Override
