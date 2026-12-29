@@ -60,7 +60,7 @@ Builder only. The clock that supplies the current time. It is an [`io.deephaven.
 
 A `TimeSeriesFilter` to pass to [`where`](../table-operations/filter/where.md).
 
-A row whose timestamp is exactly one period before the current time is outside the window.
+A row whose timestamp is exactly one period before the current time is inside the window.
 
 - By default, the filtered table contains only the rows within the time window, and excludes rows with null timestamps. As time passes, rows leave the result when their timestamps fall out of the window.
 - When the filter is inverted, the filtered table contains only the rows outside the window, including rows with null timestamps. As time passes, rows join the result when their timestamps fall out of the window.
