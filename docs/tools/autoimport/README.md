@@ -71,19 +71,25 @@ Open a **new terminal window** (Cmd+T or Cmd+N) and run:
 
 From the `deephaven-core` repository root:
 
-> **Important:** Don't overwrite `index.md` - it has language-specific content. Also don't overwrite any page that has hand-written sections beyond the generated header, table, and footer, such as `data-types.md`. For those pages, add or remove only the rows that changed, and keep the existing descriptions and link labels. If prompted, skip these files or restore them from git.
+Delete `uncategorized.md` first. It lists imports that have no page, so it does not belong in the docs:
+
+```bash
+rm -f ~/deephaven-data/autoimport_output/*/uncategorized.md
+```
 
 **For Python docs:**
 
 ```bash
-cp ~/deephaven-data/autoimport_output/*.md docs/python/reference/query-language/query-library/auto-imported/
+cp ~/deephaven-data/autoimport_output/python/*.md docs/python/reference/query-language/query-library/auto-imported/
 ```
 
 **For Groovy docs:**
 
 ```bash
-cp ~/deephaven-data/autoimport_output/*.md docs/groovy/reference/query-language/query-library/auto-imported/
+cp ~/deephaven-data/autoimport_output/groovy/*.md docs/groovy/reference/query-language/query-library/auto-imported/
 ```
+
+The script writes every page, including `data-types.md`, which has hand-written sections that the script does not produce. After you copy the files, restore `data-types.md` from git, and add or remove only the rows that changed, keeping the existing descriptions and link labels. Also restore any other page that is not meant to change. The script does not write `index.md`, which is maintained by hand.
 
 ### Step 6: Stop the server
 
@@ -112,7 +118,16 @@ Edit the `CATEGORY_FILTERS` dictionary in `generate_autoimport_docs.py` to add n
 
 ### Modifying page templates
 
-Edit the `generate_page_header` and `generate_page_footer` functions to customize the markdown output.
+The generated pages are overwritten on every run, so change their text in `generate_autoimport_docs.py`, not in the markdown files. The exception is `data-types.md`, whose hand-written sections and descriptions are edited in the page itself:
+
+- `CATEGORY_METADATA` holds the title, introduction, and Python and Groovy examples for each page.
+- `LANGUAGE_TERMS` holds the words that differ between the Python and Groovy pages.
+- `RELATED_LINKS` holds the links in the "Related documentation" section.
+- `DESCRIPTION_OVERRIDES`, `GUI_DESCRIPTIONS`, `GUI_ARGUMENT_NOTES`, and `describe_constant` replace Javadoc descriptions in the tables.
+- `generate_page_body` holds the introductions of the sections on the GUI page.
+- `JAVA_VERSION` sets the version of the Java API documentation that the pages link to. Update it when the published server images move to a new Java version.
+
+The sync check reads the first three columns of the function and constant tables, so keep `Type`, `Name`, and `Signature` first and in that order.
 
 ## Dependencies
 
