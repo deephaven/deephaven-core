@@ -48,7 +48,7 @@ The time zone in which to read the local date and time. To create a `ZoneId`, us
 
 An [`Instant`](../../query-language/types/date-time.md#instant), or `null` if any input is `null`.
 
-When daylight saving time starts or ends, some local times do not exist and others occur twice:
+When daylight saving time starts or ends, some local times do not exist and others occur twice. A [`ZonedDateTime`](../../query-language/types/date-time.md#zoneddatetime) stores its own offset from UTC, so its conversion is always exact. For the other inputs:
 
 - If the local time is skipped, the result is later by the length of the gap. For example, 2:30 AM becomes 3:30 AM when clocks move forward from 2 AM to 3 AM.
 - If the local time occurs twice, the result is the first of the two.
