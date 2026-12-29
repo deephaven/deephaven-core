@@ -15,7 +15,7 @@ AggAbsSum(pairs...)
 <ParamTable>
 <Param name="pairs" type="String...">
 
-The source column(s) for the calculations. To sum the absolute values of every column that isn't a key column, pass [`AggSpec.absSum()`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#absSum()) to [`aggAllBy`](./AggAllBy.md) instead.
+The source column(s) for the calculations. To sum the absolute values of every column that isn't a key column, pass [`AggSpec.absSum`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#absSum()) to [`aggAllBy`](./AggAllBy.md) instead.
 
 - `"X"` outputs the sum of absolute values in the `X` column for each group.
 - `"Y = X"` outputs the sum of absolute values in the `X` column for each group, in an output column named `Y`.

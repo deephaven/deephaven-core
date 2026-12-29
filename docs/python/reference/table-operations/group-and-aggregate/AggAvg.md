@@ -42,7 +42,7 @@ The output column type depends on the input column type:
 
 The aggregation skips null values, and a group that contains only null values produces a null result. For `float` and `double` input columns, a group that contains `NaN`, or both positive and negative infinity, produces `NaN`. Otherwise, a group that contains an infinite value produces that infinity.
 
-On a refreshing table, each group's average updates as rows are added, removed, or modified.
+On a refreshing table, each group's average updates as rows are added, removed, or modified. On a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables), the result covers every row received since the operation started.
 
 ## Examples
 
@@ -105,6 +105,7 @@ result = source.agg_by(aggs=agg_list, by=["X"])
 ## Related documentation
 
 - [Aggregations in Deephaven](../../../conceptual/aggregations.md)
+- [Deephaven's table types](../../../conceptual/table-types.md)
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [How to create multiple summary statistics for groups](../../../how-to-guides/combined-aggregations.md)
 - [`agg_all_by`](./AggAllBy.md)

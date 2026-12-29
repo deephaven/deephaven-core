@@ -29,7 +29,7 @@ The user-defined [formula](../../../how-to-guides/formulas.md) to apply to each 
 In the `AggFormula(formula)` form, the formula must name its output column in the form `OutputColumn = Expression`. For example, `Out = KeyColumn * max(ValueColumn)` produces an output column named `Out` by multiplying the group's key by the maximum of its `ValueColumn` values. The expression can use any column or literal value:
 
 - A key column, one of the columns that [`aggBy`](./aggBy.md) or [`rollup`](../create/rollup.md) groups by, holds the group's single key value.
-- Every other input column holds the group's values as an [array](../../../how-to-guides/work-with-arrays.md).
+- Every other input column holds the group's values as a [vector](../../../conceptual/arrays-vs-vectors.md).
 
 In the deprecated `AggFormula(formula, paramToken, columnNames...)` form, the formula uses `paramToken` in place of a column name and does not name an output column. Instead, `columnNames` supplies the input and output columns. Each evaluation of the formula can read only the one input column that `paramToken` stands for.
 
@@ -88,7 +88,7 @@ result = source.aggBy([
 ], "Letter")
 ```
 
-In this example, the formula reads the key column `Group`. Inside the formula, `Group` holds the group's single key value, while `X` holds the group's values as an array, so `Scaled` is the group's key multiplied by its largest `X` value.
+In this example, the formula reads the key column `Group`. Inside the formula, `Group` holds the group's single key value, while `X` holds the group's values as a [vector](../../../conceptual/arrays-vs-vectors.md), so `Scaled` is the group's key multiplied by its largest `X` value.
 
 ```groovy order=source,result
 source = emptyTable(20).update("X = i", "Group = i % 2 + 1")
@@ -116,7 +116,7 @@ myAgg = [AggFormula("AvgY1 = avg(Y1)"), AggFormula("AvgY2 = avg(Y2)"), AggFormul
 result = source.aggBy(myAgg, "Letter", "Color")
 ```
 
-In this example, each formula calls a user-defined [closure](../../../how-to-guides/groovy-closures.md), `colRange`, to compute the range of the `X`, `Y`, and `Z` columns by the `Letter` column. The closure receives each group's values in the column as an array.
+In this example, each formula calls a user-defined [closure](../../../how-to-guides/groovy-closures.md), `colRange`, to compute the range of the `X`, `Y`, and `Z` columns by the `Letter` column. The closure receives each group's values in the column as a [vector](../../../conceptual/arrays-vs-vectors.md).
 
 > [!NOTE]
 > When the formula calls a closure, the result column is of type `java.lang.Object` unless the [formula string](../../../how-to-guides/formulas.md) includes an explicit typecast. This example casts the result to `int`.
@@ -142,6 +142,7 @@ result = source.aggBy([AggFormula("min(each)", "each", "MinX = X", "MinY = Y", "
 ## Related documentation
 
 - [Aggregations in Deephaven](../../../conceptual/aggregations.md)
+- [Arrays vs vectors](../../../conceptual/arrays-vs-vectors.md)
 - [Deephaven's table types](../../../conceptual/table-types.md)
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [How to create multiple summary statistics for groups](../../../how-to-guides/combined-aggregations.md)

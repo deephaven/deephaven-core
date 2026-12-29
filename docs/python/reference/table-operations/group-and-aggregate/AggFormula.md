@@ -27,7 +27,7 @@ The user-defined [formula](../../../how-to-guides/formulas.md) to apply to each 
 If `formula_param` is `None`, the formula names its output column in the form `OutputColumn = Expression`. For example, `Out = min(X) + max(Y)` produces an output column named `Out` from the `X` and `Y` columns. The expression can use any column or literal value:
 
 - A key column, which is a column passed to the `by` argument of [`agg_by`](./aggBy.md) or [`rollup`](../create/rollup.md), holds the group's single key value.
-- Every other input column holds the group's values as an [array](../../../how-to-guides/work-with-arrays.md).
+- Every other input column holds the group's values as a [vector](../../../conceptual/arrays-vs-vectors.md).
 
 In the deprecated form, where `formula_param` is not `None`, the formula uses `formula_param` in place of a column name and does not name an output column. Instead, `cols` supplies the input and output columns. Each evaluation of the formula can read only the one input column that `formula_param` stands for.
 
@@ -89,7 +89,7 @@ result = source.agg_by(
 )
 ```
 
-In this example, the formula reads the key column `Group`. Inside the formula, `Group` holds the group's single key value, while `X` holds the group's values as an array, so `Scaled` is the group's key multiplied by its largest `X` value.
+In this example, the formula reads the key column `Group`. Inside the formula, `Group` holds the group's single key value, while `X` holds the group's values as a [vector](../../../conceptual/arrays-vs-vectors.md), so `Scaled` is the group's key multiplied by its largest `X` value.
 
 ```python order=source,result
 from deephaven import empty_table
@@ -191,6 +191,7 @@ result = source.agg_by(
 ## Related documentation
 
 - [Aggregations in Deephaven](../../../conceptual/aggregations.md)
+- [Arrays vs vectors](../../../conceptual/arrays-vs-vectors.md)
 - [Deephaven's table types](../../../conceptual/table-types.md)
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [How to create multiple summary statistics for groups](../../../how-to-guides/combined-aggregations.md)

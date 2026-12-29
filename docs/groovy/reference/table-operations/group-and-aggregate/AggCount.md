@@ -22,7 +22,7 @@ The name of the output column that contains the number of rows in each group. Th
 
 ## Returns
 
-An aggregation that computes the number of rows in each group. On a refreshing table, the counts update as rows are added to or removed from each group.
+An aggregation that computes the number of rows in each group. On a refreshing table, the counts update as rows are added to or removed from each group. On a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables), the result covers every row received since the operation started.
 
 ## When to use `AggCount`
 
@@ -51,6 +51,7 @@ The `result` table has one row per `X` value: `A` has a `Count` of 3, `B` has 4,
 ## Related documentation
 
 - [Aggregations in Deephaven](../../../conceptual/aggregations.md)
+- [Deephaven's table types](../../../conceptual/table-types.md)
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [How to create multiple summary statistics for groups](../../../how-to-guides/combined-aggregations.md)
 - [`aggAllBy`](./AggAllBy.md)
