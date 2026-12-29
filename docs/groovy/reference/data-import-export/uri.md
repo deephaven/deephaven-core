@@ -2,66 +2,122 @@
 title: URI
 ---
 
-A URI, short for [Uniform Resource Identifier](https://en.wikipedia.org/wiki/Uniform_Resource_Identifier), is a sequence of characters that identifies a resource on the web. Deephaven's URIs provide the means to receive tables and other Deephaven objects through a sequence of characters.
+A URI, short for [Uniform Resource Identifier](https://en.wikipedia.org/wiki/Uniform_Resource_Identifier), is a sequence of characters that identifies a resource, such as a web page or a file. Deephaven URIs identify tables and other objects on a Deephaven server.
+
+The [`ResolveTools.resolve`](/core/javadoc/io/deephaven/uri/ResolveTools.html) method finds the object that a URI identifies and returns it. When the URI includes a host, `resolve` connects to that server and returns the remote table as a local table that updates as the remote table changes. `resolve` also reads CSV and Parquet files through their own URI schemes. See [Other URI schemes](#other-uri-schemes).
+
+> [!IMPORTANT]
+> `resolve` connects to a remote server with [anonymous authentication](../../how-to-guides/authentication/auth-anon.md), so the remote server must allow it. URI resolution does not support [pre-shared key (PSK) authentication](../../how-to-guides/authentication/auth-psk.md), the default for Deephaven servers. GitHub issues [#5383](https://github.com/deephaven/deephaven-core/issues/5383) and [#3421](https://github.com/deephaven/deephaven-core/issues/3421) track this limitation.
+>
+> Anyone who can reach a server with anonymous authentication can connect to it, so expose such a server only on a trusted network.
 
 ## Syntax
 
-```
-dh+plain://<authority>/<path>
+```groovy syntax
+import static io.deephaven.uri.ResolveTools.resolve
+
+resolve(String uri)
+resolve(URI uri)
 ```
 
 ## Parameters
 
 <ParamTable>
-<Param name="scheme" type="String">
+<Param name="uri" type="String | URI">
 
-`dh+plain://` is the scheme. The type of script to run. This can be one of `script`, `static`, `dynamic`, or `qst`.
-
-</Param>
-<Param name="authority" type="String">
-
-The path on the authority. This will be a Docker container name if sharing locally or hostname/IP and port of the web resource; e.g., `deephaven.io:10000`.
-
-</Param>
-<Param name="path" type="String">
-
-The path to a Deephaven object, which is generally `scope/<object_name>`. Tables, CSV, and Parquet files can be resolved locally with a URI. When sharing over a network, only tables and CSV files can be resolved via a URI.
+The URI to resolve. See [URI format](#uri-format).
 
 </Param>
 </ParamTable>
 
+## Returns
+
+The object that the URI identifies, as an `Object`. See [URI format](#uri-format) for the schemes and the authority.
+
+- A remote `dh` or `dh+plain` URI returns a table.
+- A `dh` URI without an authority, such as `dh:///scope/<variableName>`, returns the object from the current server.
+- A `dh` URI without an authority whose variable or field does not exist returns `null`.
+- A CSV or Parquet URI returns a table.
+
+`resolve` throws an exception when it cannot resolve the URI — for example, when no resolver supports its scheme or the remote server rejects the connection.
+
+## URI format
+
+A Deephaven URI has one of these forms:
+
+```syntax
+dh+plain://<authority>/<path>
+dh://<authority>/<path>
+dh:///<path>
+```
+
+- **Scheme**: For a remote URI, `dh+plain` uses a plaintext connection, and `dh` uses a secure (TLS) connection. A URI without an authority uses `dh` and makes no connection.
+- **Authority**: The host and optional port of the Deephaven server that holds the object, such as `192.168.5.1:10000`.
+  - For two containers on the same Docker network, the host is the container name or the Docker Compose service name, such as `table-producer`. For a server elsewhere on a network, the host is a hostname or IP address.
+  - If the authority has no port, Deephaven uses port `10000` for `dh+plain` and port `443` for `dh`.
+  - To resolve an object on the current server, omit the authority and use the `dh` scheme, as in `dh:///scope/<variableName>`.
+- **Path**: The path to the object, in one of these forms:
+  - `scope/<variableName>` refers to a variable in the server's [query scope](../../how-to-guides/query-scope.md), such as a table created in the console. `scope` is a literal prefix.
+  - `app/<applicationId>/field/<fieldName>` refers to a field that an [Application Mode](../../how-to-guides/application-mode.md) application exports.
+  - `field/<fieldName>` refers, in a remote URI only, to a field of the application whose ID is the same as the URI's host.
+
+  For a remote URI, the path must refer to a table.
+
+### Other URI schemes
+
+`resolve` also reads files through these schemes:
+
+- CSV files: `csv` or `csv+file` (alias `file+csv`) for a local path, and `csv+http` or `csv+https` (aliases `http+csv` and `https+csv`) over HTTP or HTTPS. For example, `csv:///data/file.csv` or `csv+https://media.githubusercontent.com/media/deephaven/examples/main/Iris/csv/iris.csv`.
+- Local Parquet files or directories: `parquet`. For example, `parquet:///data/file.parquet`.
+
 ## Examples
 
-This first example illustrates sharing a table locally. It assumes that two Docker containers have been set up, each running Deephaven. The first, `table-producer`, which runs on port 10000, creates a real-time table. The second, `table-consumer`, which runs on a different port, resolves it via a URI.
+### Share a table between containers on one host
+
+This first example shares a table between two Docker containers that each run Deephaven:
+
+- `table-producer` listens on port `10000` and creates a real-time table.
+- `table-consumer` maps host port `9999` to its port `10000` and resolves that table with a URI.
+
+Docker Compose puts both containers on one Docker network, so the consumer uses the producer's service name, `table-producer`, as the host.
+
+The following Docker Compose file starts both containers with anonymous authentication:
+
+- `table-producer` needs it, because URI resolution connects to it anonymously.
+- `table-consumer` has it only so that its IDE opens without a pre-shared key.
+
+For more about this setup, see the [Docker Compose section of Use URIs to share tables](../../how-to-guides/use-uris.md#docker-compose).
 
 <details>
-<summary>Click here for a docker-compose file that starts two Docker containers</summary>
+<summary>Docker Compose file that starts two Deephaven containers</summary>
 
-```
-version: '3'
-
+```yml
 services:
   table-producer:
-    image: ghcr.io/deephaven/server-slim:0.17.0
+    image: ghcr.io/deephaven/server-slim:latest
     ports:
-      - '10000:10000'
+      - "10000:10000"
+    environment:
+      - START_OPTS=-DAuthHandlers=io.deephaven.auth.AnonymousAuthenticationHandler
   table-consumer:
-    image: ghcr.io/deephaven/server-slim:0.17.0
+    image: ghcr.io/deephaven/server-slim:latest
     ports:
-      - '9999:10000'
+      - "9999:10000"
+    environment:
+      - START_OPTS=-DAuthHandlers=io.deephaven.auth.AnonymousAuthenticationHandler
 ```
 
 </details>
 
-The following code creates a time table:
+The following code, run on `table-producer`, creates a time table with [`timeTable`](../table-operations/create/timeTable.md):
 
-```groovy order=null
+```groovy ticking-table order=null
 source = timeTable("PT1S").update("X = 0.1 * i", "Y = sin(X)")
 ```
 
-![The above ticking table](../../assets/reference/uris/uri1.gif)
+![The source table ticking in the table-producer IDE](../../assets/reference/uris/uri1.gif)
 
-The following code resolves it:
+The following code, run on `table-consumer`, resolves it:
 
 ```groovy skip-test
 import static io.deephaven.uri.ResolveTools.resolve
@@ -69,20 +125,19 @@ import static io.deephaven.uri.ResolveTools.resolve
 result = resolve("dh+plain://table-producer:10000/scope/source")
 ```
 
-![The above ticking table](../../assets/reference/uris/uri2.gif)
+![The resolved table ticking in the table-consumer IDE](../../assets/reference/uris/uri2.gif)
 
-> [!NOTE]
-> If no port is specified when resolving a local URI, Deephaven tries port 10000. Thus, to resolve a local asset that is found on port 10000, this can be omitted. Otherwise, the port must be explicitly set.
+### Share a table across a network
 
-In the following example, a table is shared across a network. When sharing remotely, the IP/hostname, port, and table name are needed. In this case, the hypothetical IP is `192.168.5.1`, and Deephaven is being run on port `10000`. The table is the same as the local sharing example above.
+The following example shares a table across a network. The URI names the producer by IP address or hostname, as described in [URI format](#uri-format). In this case, the hypothetical IP address is `192.168.5.1`, and Deephaven runs on port `10000`.
 
-The following code creates the source table:
+The following code, run on the producer at `192.168.5.1`, creates a static table named `source` with [`emptyTable`](../table-operations/create/emptyTable.md):
 
 ```groovy test-set=1 order=source
 source = emptyTable(50).update("X = i", "Y = i % 2")
 ```
 
-The following code resolves it:
+The following code, run on another Deephaven server that can reach `192.168.5.1`, resolves it:
 
 ```groovy skip-test
 import static io.deephaven.uri.ResolveTools.resolve
@@ -90,9 +145,35 @@ import static io.deephaven.uri.ResolveTools.resolve
 result = resolve("dh+plain://192.168.5.1:10000/scope/source")
 ```
 
+### Resolve a table on the current server
+
+To resolve a table on the same server that holds it, omit the authority. The following code, run on the producer, resolves the static `source` table from the previous example:
+
+```groovy test-set=1 order=resultLocal
+import static io.deephaven.uri.ResolveTools.resolve
+
+resultLocal = resolve("dh:///scope/source")
+```
+
+### Read a CSV file
+
+The following code reads a CSV file over HTTPS with the `csv+https` scheme:
+
+```groovy order=iris
+import static io.deephaven.uri.ResolveTools.resolve
+
+iris = resolve("csv+https://media.githubusercontent.com/media/deephaven/examples/main/Iris/csv/iris.csv")
+```
+
 ## Related documentation
 
-- [How to use URIs](../../how-to-guides/use-uris.md)
-- [emptyTable](../table-operations/create/emptyTable.md)
-- [timeTable](../table-operations/create/timeTable.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/uri/package-summary.html)
+- [Use URIs to share tables](../../how-to-guides/use-uris.md)
+- [Enable anonymous authentication](../../how-to-guides/authentication/auth-anon.md)
+- [Configure and use pre-shared key authentication](../../how-to-guides/authentication/auth-psk.md)
+- [Query scope](../../how-to-guides/query-scope.md)
+- [Application Mode](../../how-to-guides/application-mode.md)
+- [URI cheat sheet](../cheat-sheets/uri-cheat-sheet.md)
+- [`emptyTable`](../table-operations/create/emptyTable.md)
+- [`timeTable`](../table-operations/create/timeTable.md)
+- [`ResolveTools` Javadoc](/core/javadoc/io/deephaven/uri/ResolveTools.html)
+- [`io.deephaven.uri` Javadoc](/core/javadoc/io/deephaven/uri/package-summary.html)

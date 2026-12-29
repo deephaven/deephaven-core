@@ -108,7 +108,8 @@ public class BooleanVectorExpansionKernel implements VectorExpansionKernel<Objec
         final WritableObjectChunk<ObjectVector<Boolean>, A> result = BaseChunkReader.castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, itemsInBatch),
+                itemsInBatch,
+                totalRows,
                 WritableObjectChunk::makeWritableChunk,
                 WritableChunk::asWritableObjectChunk);
 

@@ -51,6 +51,13 @@ final class DictionaryReaderValues implements SafeCloseable {
     final ChunkType chunkType;
 
     /**
+     * Whether the dictionary's values have the Arrow Null type. Every value of such a dictionary is null, and no bytes
+     * of a dictionary batch back the values, so the dictionary keeps only the count of the values: no chunk is
+     * allocated, and the getters must not be called.
+     */
+    private final boolean holdsOnlyNulls;
+
+    /**
      * The typed chunk array matching {@link #chunkType} is the only non-null one; {@link #chunksArray()} exposes it as
      * a generic view for {@link #append} and {@link #releaseChunks()}, while the getters read the typed field directly
      * and cast-free. The first {@link #numChunks} entries are live; {@link #addNewChunk()} doubles the array when full,
@@ -68,9 +75,24 @@ final class DictionaryReaderValues implements SafeCloseable {
     private int numChunks;
     private int size;
 
+    /**
+     * Makes the dictionary of a field whose values have the Arrow Null type. The dictionary keeps only the count of the
+     * values; {@link #replaceWithNulls} and {@link #appendNulls} set the count.
+     */
+    static DictionaryReaderValues ofNulls() {
+        return new DictionaryReaderValues();
+    }
+
+    private DictionaryReaderValues() {
+        // a column of such a dictionary's values is filled with the nulls of the column's own chunk type
+        this.chunkType = ChunkType.Object;
+        this.holdsOnlyNulls = true;
+    }
+
     @SuppressWarnings("unchecked")
     DictionaryReaderValues(@NotNull final ChunkType chunkType) {
         this.chunkType = chunkType;
+        this.holdsOnlyNulls = false;
         switch (chunkType) {
             case Byte:
                 byteChunks = new WritableByteChunk[INITIAL_NUM_CHUNKS];
@@ -194,6 +216,49 @@ final class DictionaryReaderValues implements SafeCloseable {
     }
 
     /**
+     * Whether every value is null and the dictionary keeps only the count of the values; see {@link #ofNulls()}.
+     */
+    boolean holdsOnlyNulls() {
+        return holdsOnlyNulls;
+    }
+
+    /**
+     * Replaces all existing values of a dictionary from {@link #ofNulls()} with {@code numValues} nulls.
+     */
+    void replaceWithNulls(final int numValues) {
+        requireOnlyNulls();
+        size = 0;
+        appendNulls(numValues);
+    }
+
+    /**
+     * Appends {@code numValues} nulls after the current values of a dictionary from {@link #ofNulls()}.
+     */
+    void appendNulls(final int numValues) {
+        requireOnlyNulls();
+        checkGrowth(numValues);
+        size += numValues;
+    }
+
+    private void requireOnlyNulls() {
+        if (!holdsOnlyNulls) {
+            throw new IllegalStateException(
+                    "dictionary of " + chunkType + " values cannot be updated with a count of Null values");
+        }
+    }
+
+    /**
+     * A dictionary index is an int, so a dictionary cannot grow past the largest int; a stream of delta batches would
+     * otherwise overflow the size, and every later lookup would resolve to the wrong chunk.
+     */
+    private void checkGrowth(final int numValues) {
+        if ((long) size + numValues > Integer.MAX_VALUE) {
+            throw new InvalidWireDataException(
+                    "dictionary would grow past the limit of " + Integer.MAX_VALUE + " values");
+        }
+    }
+
+    /**
      * Replaces all existing values with the contents of {@code chunk}. The caller retains ownership of {@code chunk}.
      * All existing internal chunks are released; the chunk array keeps its capacity.
      */
@@ -207,6 +272,10 @@ final class DictionaryReaderValues implements SafeCloseable {
      * retains ownership of {@code chunk}.
      */
     void append(@NotNull final Chunk<Values> chunk) {
+        if (holdsOnlyNulls) {
+            throw new IllegalStateException("dictionary of Null values cannot hold a chunk of values");
+        }
+        checkGrowth(chunk.size());
         int srcOffset = 0;
         int remaining = chunk.size();
         while (remaining > 0) {
@@ -222,6 +291,9 @@ final class DictionaryReaderValues implements SafeCloseable {
             remaining -= copySize;
         }
     }
+
+    // The getters do not bound idx by size(): an index read from the wire must first pass
+    // WireValidation#checkDictionaryIndex, as DictionaryChunkReader does.
 
     byte getByte(final int idx) {
         return byteChunks[idx >> CHUNK_SHIFT].get(idx & CHUNK_MASK);
@@ -258,6 +330,10 @@ final class DictionaryReaderValues implements SafeCloseable {
     }
 
     private void releaseChunks() {
+        if (holdsOnlyNulls) {
+            size = 0;
+            return;
+        }
         final WritableChunk<Values>[] chunks = chunksArray();
         for (int ci = 0; ci < numChunks; ++ci) {
             chunks[ci].close();

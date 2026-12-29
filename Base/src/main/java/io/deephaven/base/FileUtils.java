@@ -33,6 +33,8 @@ public class FileUtils {
 
     public static final String FILE_URI_SCHEME = "file";
 
+    private static final boolean IS_WINDOWS = File.separatorChar == '\\';
+
     /**
      * Cleans the specified path. All files and subdirectories in the path will be deleted. (ie you'll be left with an
      * empty directory).
@@ -285,6 +287,8 @@ public class FileUtils {
      * {@code source} that is parsable via {@link URI#URI(String)} with the scheme "file" must also be a valid
      * {@link File#File(URI) file via URI}. A {@code source} that results in a {@link URISyntaxException} will be
      * assumed to be a {@link File#File(String) file via pathname}, unless the {@code source} appears to have a scheme.
+     * On Windows, a {@code source} that starts with a drive letter followed by a path separator, such as
+     * {@code C:\path} or {@code C:/path}, is always treated as a file via pathname.
      *
      * @param source The file source path or URI
      * @param isDirectory Whether the source is a directory
@@ -293,6 +297,10 @@ public class FileUtils {
     public static URI convertToURI(final String source, final boolean isDirectory) {
         if (source.isEmpty()) {
             throw new IllegalArgumentException("Cannot convert empty source to URI");
+        }
+        if (isWindowsDrivePath(source, IS_WINDOWS)) {
+            // Otherwise the drive letter would be parsed as a one-letter URI scheme
+            return convertToURI(new File(source), isDirectory);
         }
         final URI uri;
         try {
@@ -341,13 +349,28 @@ public class FileUtils {
 
     private static final Pattern URI_SCHEME_START = Pattern.compile("^\\p{Alpha}[\\p{Alnum}+\\-.]*:");
 
+    private static final Pattern WINDOWS_DRIVE_PATH_START = Pattern.compile("^[A-Za-z]:[\\\\/]");
+
+    /**
+     * Whether {@code source} is an absolute Windows path with a drive letter, such as {@code C:\path} or
+     * {@code C:/path}. Always false when {@code isWindows} is false, since {@code C:/path} is a valid URI with a
+     * one-letter scheme, and a valid relative file name, on other platforms.
+     *
+     * @param source the source
+     * @param isWindows whether to apply Windows path rules
+     * @return true if the source should be treated as a Windows drive-letter path
+     */
+    public static boolean isWindowsDrivePath(final String source, final boolean isWindows) {
+        return isWindows && WINDOWS_DRIVE_PATH_START.matcher(source).find();
+    }
+
     /**
      * URI scheme start looks like alpha, followed by (alphanum, plus, minus, or period) repeated, followed by colon.
      *
      * @param source the source
      * @return true if the source starts with a scheme
      */
-    static boolean startsWithScheme(final String source) {
+    public static boolean startsWithScheme(final String source) {
         // Note: using find() as it may be a bit more efficient than adding .* to end of regex + matches()
         return URI_SCHEME_START.matcher(source).find();
     }
@@ -362,9 +385,25 @@ public class FileUtils {
      * @return The URI object
      */
     public static URI convertToURI(final File file, final boolean isDirectory) {
-        String absPath = file.getAbsolutePath();
-        if (File.separatorChar != URI_SEPARATOR_CHAR) {
-            absPath = absPath.replace(File.separatorChar, URI_SEPARATOR_CHAR);
+        try {
+            return absolutePathToFileURI(file.getAbsolutePath(), File.separatorChar, isDirectory);
+        } catch (final URISyntaxException e) {
+            throw new IllegalStateException("Failed to convert file to URI: " + file, e);
+        }
+    }
+
+    /**
+     * Converts an absolute path, using {@code separatorChar} as its separator, to a URI with {@code "file"} scheme.
+     *
+     * @param absPath The absolute path
+     * @param separatorChar The path's separator
+     * @param isDirectory Whether the path is a directory
+     * @return The URI object
+     */
+    static URI absolutePathToFileURI(String absPath, final char separatorChar, final boolean isDirectory)
+            throws URISyntaxException {
+        if (separatorChar != URI_SEPARATOR_CHAR) {
+            absPath = absPath.replace(separatorChar, URI_SEPARATOR_CHAR);
         }
         if (isDirectory && absPath.charAt(absPath.length() - 1) != URI_SEPARATOR_CHAR) {
             absPath = absPath + URI_SEPARATOR_CHAR;
@@ -374,11 +413,7 @@ public class FileUtils {
             // ^This is especially useful for Windows where the absolute path does not start with a slash.
             // For example, for absolute path "C:\path\to\file", the URI would be "file:/C:/path/to/file".
         }
-        try {
-            return new URI(FILE_URI_SCHEME, null, absPath, null);
-        } catch (final URISyntaxException e) {
-            throw new IllegalStateException("Failed to convert file to URI: " + file, e);
-        }
+        return new URI(FILE_URI_SCHEME, null, absPath, null);
     }
 
     /**

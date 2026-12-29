@@ -95,7 +95,8 @@ public class SortTableGrpcImpl extends GrpcTableOperation<SortTableRequest> {
                     break;
                 default:
                     throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
-                            "Unexpected sort direction: " + direction);
+                            "Unexpected sort direction: " + sort.getDirection() + " (" + sort.getDirectionValue()
+                                    + ")");
             }
 
             final String columnName = sort.getIsAbsolute()

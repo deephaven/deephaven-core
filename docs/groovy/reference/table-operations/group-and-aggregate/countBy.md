@@ -2,7 +2,7 @@
 title: countBy
 ---
 
-`countBy` groups the table by its key columns (sometimes called grouping columns or group-by columns), which are the columns named in `groupByColumns`. It returns the number of rows in each group in an output column named by `countColumnName`. With no key columns, it counts every row in the table.
+`countBy` groups the table by its key columns. The key columns are the columns named in `groupByColumns`, and they are sometimes called grouping columns or group-by columns. It returns the number of rows in each group in an output column named by `countColumnName`. With no key columns, it counts every row in the table.
 
 ## Syntax
 

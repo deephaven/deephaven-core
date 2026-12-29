@@ -741,7 +741,7 @@ public class KafkaTools {
         public static final KeyOrValueSpec IGNORE = new IgnoreProduce();
 
         /**
-         * Spec to explicitly ask one of the "consume" methods to ignore either key or value.
+         * Spec to explicitly ask {@code produceFromTable} to ignore either key or value.
          */
         @SuppressWarnings("unused")
         public static KeyOrValueSpec ignoreSpec() {
@@ -781,8 +781,8 @@ public class KafkaTools {
          * @param nestedObjectDelimiter if nested JSON fields are desired, the field separator that is used for the
          *        fieldNames parameter, or null for no nesting. For instance, if a particular column should be mapped to
          *        JSON field {@code X} nested inside field {@code Y}, the corresponding field name value for the column
-         *        key in the {@code columnToFieldMapping} map can be the string {@code "X__Y"}, in which case the value
-         *        for {@code nestedObjectDelimiter} should be {code "_"}
+         *        key in the {@code columnToFieldMapping} map can be the string {@code "Y__X"}, in which case the value
+         *        for {@code nestedObjectDelimiter} should be {@code "__"}
          * @param outputNulls If false, omit fields with a null value.
          * @param timestampFieldName If not null, include a field of the given name with a publication timestamp.
          * @return A JSON spec for the given inputs.

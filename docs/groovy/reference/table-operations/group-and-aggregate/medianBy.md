@@ -2,7 +2,7 @@
 title: medianBy
 ---
 
-`medianBy` groups a table by the key columns (sometimes called grouping columns or group-by columns), which are the columns named in `groupByColumns`, and returns the median of each non-key column for each group. It ignores null values.
+`medianBy` groups a table by the key columns — the columns named in `groupByColumns`, sometimes called grouping columns or group-by columns — and returns the median of each non-key column for each group. It ignores null values. In a `float` or `double` column, a group that contains a `NaN` value produces `NaN`.
 
 ## Syntax
 
@@ -62,7 +62,7 @@ Use `medianBy` to compute the median of every non-key column in one call. Use [`
 - Aggregate only some columns.
 - Rename the result columns.
 - Combine the median with [other aggregations](../../../how-to-guides/combined-aggregations.md).
-- Use the higher of the two middle values instead of their average for `int`, `long`, `float`, and `double` columns. Pass `false` as the first argument, for example `AggMed(false, "Number")`, and the result column keeps the input column's type.
+- Use the higher of the two middle values instead of their average for `int`, `long`, `float`, and `double` columns. Pass `false` as the first argument, for example [`AggMed(false, "Number")`](./AggMed.md), and the result column keeps the input column's type.
 
 ## Examples
 

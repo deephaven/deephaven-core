@@ -40,9 +40,9 @@ notKeyed = emptyTable(100).update("Key1 = i", "Key2 = i + 1", "Value = i * 2")
 uniqueKeyedTable = notKeyed.withUniqueKeys("Key1", "Key2")
 ```
 
-Every row here has a distinct combination of `Key1` and `Key2`, so selecting a row selects only that row:
+Every row here has a distinct combination of `Key1` and `Key2`, so selecting a row selects only that row. With two rows selected, the **Only Selected Rows** option in **Download CSV** counts 2 rows:
 
-![Unique keyed row selection](../assets/how-to/keyed-row-selection-unique.png)
+![Two selected rows in a unique keyed table, with the Download CSV panel counting 2 selected rows](../assets/how-to/keyed-row-selection-unique.png)
 
 Printing the attributes shows `uniqueKeys` set to `true` alongside `keyColumns`:
 
@@ -59,7 +59,7 @@ See [`withUniqueKeys`](../reference/table-operations/select/withUniqueKeys.md) f
 
 Key columns are [table attributes](../reference/table-operations/metadata/getAttributes.md), and each operation decides which attributes to carry forward. Operations that preserve key columns include [`where`](../reference/table-operations/filter/where.md), [`sort`](../reference/table-operations/sort/sort.md), [`reverse`](../reference/table-operations/sort/reverse.md), [`flatten`](../reference/table-operations/create/flatten.md), [`updateView`](../reference/table-operations/select/update-view.md), [`naturalJoin`](../reference/table-operations/join/natural-join.md), [`exactJoin`](../reference/table-operations/join/exact-join.md), [`aj`](../reference/table-operations/join/aj.md), and [`raj`](../reference/table-operations/join/raj.md). The joins keep the left table's key columns. Most other operations, including [`select`](../reference/table-operations/select/select.md), [`update`](../reference/table-operations/select/update.md), [`join`](../reference/table-operations/join/join.md), and [`dropColumns`](../reference/table-operations/select/drop-columns.md), do not. For more operations that preserve key columns, see [Preserved through table operations](../reference/table-operations/select/withKeys.md#preserved-through-table-operations) in the [`withKeys`](../reference/table-operations/select/withKeys.md) reference.
 
-[`view`](../reference/table-operations/select/view.md) does _not_ preserve key columns, even though [`updateView`](../reference/table-operations/select/update-view.md) does. The two names look alike, so this difference is easy to miss.
+[`view`](../reference/table-operations/select/view.md) does _not_ preserve key columns, even though [`updateView`](../reference/table-operations/select/update-view.md) does. The two names look alike, so this difference is easy to miss. One exception: an `updateView` whose arguments are all bare names of existing columns, such as `updateView("Key1", "Value")`, drops the key columns when applied directly to the result of `withKeys` or `withUniqueKeys`, or to the result of [`flatten`](../reference/table-operations/create/flatten.md) on a keyed table whose row set is already flat. A formula that copies or renames a column, such as `updateView("KeyCopy = Key1")`, keeps the key columns.
 
 If an operation you need drops the key columns, call [`withKeys`](../reference/table-operations/select/withKeys.md) or [`withUniqueKeys`](../reference/table-operations/select/withUniqueKeys.md) again on the result:
 
@@ -84,3 +84,17 @@ The first `println` shows both `keyColumns` and `uniqueKeys`. The second shows t
 - [`withKeys`](../reference/table-operations/select/withKeys.md)
 - [`withUniqueKeys`](../reference/table-operations/select/withUniqueKeys.md)
 - [`getAttributes`](../reference/table-operations/metadata/getAttributes.md)
+- [`flatten`](../reference/table-operations/create/flatten.md)
+- [`where`](../reference/table-operations/filter/where.md)
+- [`aj`](../reference/table-operations/join/aj.md)
+- [`exactJoin`](../reference/table-operations/join/exact-join.md)
+- [`join`](../reference/table-operations/join/join.md)
+- [`naturalJoin`](../reference/table-operations/join/natural-join.md)
+- [`raj`](../reference/table-operations/join/raj.md)
+- [`dropColumns`](../reference/table-operations/select/drop-columns.md)
+- [`select`](../reference/table-operations/select/select.md)
+- [`updateView`](../reference/table-operations/select/update-view.md)
+- [`update`](../reference/table-operations/select/update.md)
+- [`view`](../reference/table-operations/select/view.md)
+- [`reverse`](../reference/table-operations/sort/reverse.md)
+- [`sort`](../reference/table-operations/sort/sort.md)

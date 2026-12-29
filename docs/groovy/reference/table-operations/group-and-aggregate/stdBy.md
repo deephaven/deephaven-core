@@ -2,18 +2,20 @@
 title: stdBy
 ---
 
-`stdBy` groups a table by the key columns (sometimes called grouping columns or group-by columns), which are the columns named in `groupByColumns`, and returns the [sample standard deviation](#sample-standard-deviation-formula) of each non-key column for each group. It ignores null values.
+`stdBy` groups a table by the key columns — the columns named in `groupByColumns`, sometimes called grouping columns or group-by columns — and returns the [sample standard deviation](#sample-standard-deviation-formula) of each non-key column for each group. It ignores null values.
 
 The sample standard deviation needs at least two non-null values. A group with fewer than two has no defined sample standard deviation:
 
 - A group with exactly one non-null value produces `NaN`.
 - A group with no non-null values produces null.
-- In a `BigInteger` or `BigDecimal` column, both of these groups produce null instead.
+- In a `BigInteger` or `BigDecimal` column, a group with exactly one non-null value produces null instead of `NaN`.
 
 In a `float` or `double` column, a group that contains a `NaN` or infinite value produces `NaN`.
 
+In a `BigInteger` or `BigDecimal` column, the calculation rounds the variance to a limited number of decimal places (none for `BigInteger`), so the result can be inexact. For example, the sample standard deviation of the `BigInteger` values 1 and 2 is 0, not about 0.71. For a more precise result, convert the column to `double` first with [`update`](../select/update.md).
+
 > [!CAUTION]
-> `stdBy` accepts non-key columns of type `byte`, `short`, `int`, `long`, `float`, `double`, `char`, `BigInteger`, and `BigDecimal`. A non-key column of any other type, such as a string, Boolean, or `Instant` column, throws an error. Key columns can be of any type.
+> `stdBy` accepts non-key columns of type `byte`, `short`, `int`, `long`, `float`, `double`, `char`, `BigInteger`, and `BigDecimal`. A non-key column of any other type, such as a string, Boolean, or `Instant` column, throws an error. Key columns can be of any type except an array type, such as `int[]`.
 
 ## Syntax
 
@@ -132,6 +134,7 @@ Only two groups contain more than one row: the group where `X` is `A` and `Y` is
 - [`intCol`](../create/intCol.md)
 - [`newTable`](../create/newTable.md)
 - [`stringCol`](../create/stringCol.md)
+- [`update`](../select/update.md)
 - [`varBy`](./varBy.md)
 - [`ColumnName` Javadoc](/core/javadoc/io/deephaven/api/ColumnName.html)
 - [`stdBy` Javadoc](/core/javadoc/io/deephaven/api/TableOperations.html#stdBy(java.lang.String...))

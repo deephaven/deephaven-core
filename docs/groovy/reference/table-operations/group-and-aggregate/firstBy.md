@@ -4,9 +4,21 @@ title: firstBy
 
 `firstBy` returns the first row for each group.
 
-A group is each unique value, or unique combination of values, in the key columns (sometimes called grouping columns or group-by columns), which are the columns named in `groupByColumns`. The first row of a group is the one closest to the top of the source table. Which row is first depends on row order, not on values in the data such as timestamps. On a refreshing table, the first row is not necessarily the row that arrived first. On a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables), the result keeps each group's first row from the first update that included that group, even after that row leaves the table.
+A group is each unique value, or unique combination of values, in the key columns. The key columns are the columns named in `groupByColumns`, and they are sometimes called grouping columns or group-by columns.
 
-To get the row with the smallest value in a column, [sort](../sort/sort.md) by that column first, or use [`aggAllBy`](./AggAllBy.md) with [`AggSpec.sortedFirst`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#sortedFirst(java.lang.String...)). To keep only some columns of that row, use [`AggSortedFirst`](./AggSortedFirst.md) with [`aggBy`](./aggBy.md).
+The first row of a group is the one closest to the top of the source table:
+
+- Which row is first depends on row order, not on values in the data such as timestamps.
+- On a refreshing table, the first row is not necessarily the row that arrived first.
+- On a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables), the result keeps each group's first row from the first update that included that group, even after that row leaves the table.
+
+To get the row with the smallest value in a column instead:
+
+- To keep every column of that row, [sort](../sort/sort.md) by the value column first, or use [`aggAllBy`](./AggAllBy.md) with [`AggSpec.sortedFirst`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#sortedFirst(java.lang.String...)).
+- To keep only some columns of that row, use [`AggSortedFirst`](./AggSortedFirst.md) with [`aggBy`](./aggBy.md).
+- On a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables), use [`AggSortedFirst`](./AggSortedFirst.md), which compares all rows received since the operation started. [Sort](../sort/sort.md) orders only the rows of the current update cycle, so sorting first does not find the smallest value across updates.
+
+Null values sort first, so a group with a null in the value column returns the row with the null.
 
 For more on how row order decides the result, see [Find the last row for each key](../../../how-to-guides/dedicated-aggregations.md#find-the-last-row-for-each-key-with-lastby), which applies the same rules to `firstBy`.
 
@@ -52,7 +64,7 @@ A collection of the names of the column(s) by which to group data.
 
 ## Returns
 
-A new table containing the first row for each group. The key columns come first, followed by the non-key columns in source order.
+A new table containing the first row for each group. The key columns come first, followed by the non-key columns in source order. With no key columns, the result has a single row, or no rows if the source table is empty. When the source table is refreshing, the result updates as rows are added, removed, or modified.
 
 ## Examples
 

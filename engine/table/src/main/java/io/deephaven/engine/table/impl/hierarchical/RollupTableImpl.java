@@ -22,6 +22,7 @@ import io.deephaven.engine.table.impl.BaseTable.CopyAttributeOperation;
 import io.deephaven.engine.table.impl.NotificationStepSource;
 import io.deephaven.engine.table.impl.QueryCompilerRequestProcessor;
 import io.deephaven.engine.table.impl.QueryTable;
+import io.deephaven.engine.table.impl.remote.ConstructSnapshot;
 import io.deephaven.engine.table.impl.SortOperation;
 import io.deephaven.engine.table.impl.by.AggregationProcessor;
 import io.deephaven.engine.table.impl.by.AggregationRowLookup;
@@ -259,7 +260,10 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
         }
         final WhereFilter[] whereFilters = initializeAndValidateFilters(source, aggregations, Arrays.asList(filters),
                 IllegalArgumentException::new);
+        return ConstructSnapshot.callWithLockRetention(source, () -> applyFilters(whereFilters));
+    }
 
+    private RollupTable applyFilters(@NotNull final WhereFilter[] whereFilters) {
         List<String> groupByColNames = groupByColumns.stream().map(ColumnName::name).collect(Collectors.toList());
         final boolean onlyGroupBy = Arrays.stream(whereFilters)
                 .allMatch(w -> groupByColNames.containsAll(w.getColumns()));
@@ -656,7 +660,10 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
     @Override
     public RollupTableImpl rebase(@NotNull final Table newSource) {
         checkRebaseDefinition("RollupTable", source, newSource);
+        return ConstructSnapshot.callWithLockRetention(newSource, () -> rebaseInternal(newSource));
+    }
 
+    private RollupTableImpl rebaseInternal(@NotNull final Table newSource) {
         final QueryTable newSourceQueryTable;
         if (rollupKeyFilters != null) {
             // if this rollup has had any key filters, then we apply them to the new source rather than generating
@@ -682,10 +689,10 @@ public class RollupTableImpl extends HierarchicalTableImpl<RollupTable, RollupTa
             @NotNull final Collection<? extends Aggregation> aggregations,
             final boolean includeConstituents,
             @NotNull final Collection<? extends ColumnName> groupByColumns) {
-        final RollupTableImpl result =
-                makeRollupInternal(source.getAttributes(ak -> shouldCopyAttribute(ak, CopyAttributeOperation.Rollup)),
-                        source, aggregations, includeConstituents, groupByColumns,
-                        null, null, null, null, null);
+        final RollupTableImpl result = ConstructSnapshot.callWithLockRetention(source, () -> makeRollupInternal(
+                source.getAttributes(ak -> shouldCopyAttribute(ak, CopyAttributeOperation.Rollup)),
+                source, aggregations, includeConstituents, groupByColumns,
+                null, null, null, null, null));
         final TableDefinition baseDefinition = result.levelTables[groupByColumns.size()].getDefinition();
         source.copySortableColumns(result, baseDefinition.getColumnNameSet()::contains);
         result.setColumnDescriptions(AggregationDescriptions.of(aggregations));

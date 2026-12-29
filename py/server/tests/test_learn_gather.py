@@ -151,6 +151,12 @@ class LearnGatherTestCase(BaseTestCase):
             source=self.long_table, model=self.integer_model, np_dtype=np.int_
         )
 
+    def test_longlong(self):
+        # np.longlong has code 'q' on every platform, as np.int64 does on Windows
+        self.base_test(
+            source=self.long_table, model=self.integer_model, np_dtype=np.longlong
+        )
+
     # Test float data types
     def test_float(self):
         self.base_test(

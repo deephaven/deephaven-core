@@ -28,7 +28,7 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * TimeSeriesFilter filters a timestamp colum within the table for recent rows.
+ * TimeSeriesFilter filters a timestamp column within the table for recent rows.
  *
  * <p>
  * The filtered column must be an Instant or long containing nanoseconds since the epoch. The computation of recency is

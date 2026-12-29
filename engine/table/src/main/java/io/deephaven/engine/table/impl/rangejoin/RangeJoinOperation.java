@@ -286,7 +286,9 @@ public class RangeJoinOperation implements QueryTable.MemoizableOperation<QueryT
             jobScheduler = new ImmediateJobScheduler();
         }
 
+        // Grouping the left table may compile a hasher for the exact match columns
         final ExecutionContext executionContext = ExecutionContext.newBuilder()
+                .captureQueryCompiler()
                 .markSystemic().build();
 
         return new Result<>(staticRangeJoin(jobScheduler, executionContext));

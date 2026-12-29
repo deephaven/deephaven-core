@@ -250,7 +250,8 @@ myTable = timeTable("PT1s").update("Value = i").lastBy()
 listener = new InstrumentedTableUpdateListenerAdapter(myTable, false) {
     @Override
     public void onUpdate(TableUpdate update) {
-        def valueSource = myTable.getColumnSource("Value")
+        // `source` is the table this listener listens to
+        def valueSource = source.getColumnSource("Value")
 
         // Pair each modified row's pre-shift key (for previous values) with its current key
         // (previous values are meaningful only during update processing)

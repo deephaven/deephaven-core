@@ -9,10 +9,21 @@ plugins {
 
 dependencies {
     implementation project(':Util')
+    implementation project(':util-thread')
     api project(':open-api-shared-fu')
     implementation project(':log-factory')
     api project(':proto:proto-backplane-grpc')
     implementation libs.javaparser.core
+
+    testImplementation platform(libs.junit.bom)
+    testImplementation libs.junit.jupiter
+    testRuntimeOnly libs.junit.platform.launcher
+    testRuntimeOnly project(':log-to-slf4j')
+    testRuntimeOnly libs.slf4j.simple
+}
+
+test {
+    useJUnitPlatform()
 }
 
 // All javacc plugin configuration disabled to avoid weird IntelliJ breakage
