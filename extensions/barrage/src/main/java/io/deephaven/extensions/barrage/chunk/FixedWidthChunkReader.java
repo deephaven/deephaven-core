@@ -54,10 +54,15 @@ public class FixedWidthChunkReader<T> extends BaseChunkReader<WritableObjectChun
         final long validityBuffer = bufferInfoIter.nextLong();
         final long payloadBuffer = bufferInfoIter.nextLong();
 
+        // the payload must hold every declared element before the element count sizes any allocation
+        final long payloadRead = (long) nodeInfo.numElements * elementSize;
+        WireValidation.checkBufferLength(DEBUG_NAME, "payload", payloadBuffer, payloadRead);
+
         final WritableObjectChunk<T, Values> chunk = castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, nodeInfo.numElements),
+                nodeInfo.numElements,
+                totalRows,
                 WritableObjectChunk::makeWritableChunk,
                 WritableChunk::asWritableObjectChunk);
 
@@ -65,27 +70,12 @@ public class FixedWidthChunkReader<T> extends BaseChunkReader<WritableObjectChun
             return chunk;
         }
 
-        final int numValidityLongs = options.useDeephavenNulls() ? 0 : (nodeInfo.numElements + 63) / 64;
+        // the validity buffer is read exactly when the decode below uses it: a column that is not Deephaven-nullable
+        // carries its nulls in the validity buffer even when the options ask for Deephaven nulls
+        final int numValidityLongs = useDeephavenNulls ? 0 : (nodeInfo.numElements + 63) / 64;
         try (final WritableLongChunk<Values> isValid = WritableLongChunk.makeWritableChunk(numValidityLongs)) {
-            int jj = 0;
-            final long numValidityLongsPresent = Math.min(numValidityLongs, validityBuffer / 8);
-            for (; jj < numValidityLongsPresent; ++jj) {
-                isValid.set(jj, is.readLong());
-            }
-            final long valBufRead = jj * 8L;
-            if (valBufRead < validityBuffer) {
-                is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, validityBuffer - valBufRead));
-            }
-            // we support short validity buffers
-            for (; jj < numValidityLongs; ++jj) {
-                isValid.set(jj, -1); // -1 is bit-wise representation of all ones
-            }
+            readValidityBuffer(is, numValidityLongs, validityBuffer, isValid, DEBUG_NAME);
             // consumed entire validity buffer by here
-
-            final long payloadRead = (long) nodeInfo.numElements * elementSize;
-            if (payloadBuffer < payloadRead) {
-                throw new IllegalStateException("payload buffer is too short for expected number of elements");
-            }
 
             if (useDeephavenNulls) {
                 for (int ii = 0; ii < nodeInfo.numElements; ++ii) {

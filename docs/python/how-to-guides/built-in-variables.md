@@ -51,17 +51,16 @@ prev_next = source.update(
 
 ## Refreshing table restrictions
 
-The engine checks every formula that the following operations run on a [refreshing table](../conceptual/table-types.md):
+The engine checks every formula or [filter](./filters.md) that the following operations run on a [refreshing table](../conceptual/table-types.md):
 
 - [`update`](../reference/table-operations/select/update.md)
 - [`select`](../reference/table-operations/select/select.md)
 - [`view`](../reference/table-operations/select/view.md)
 - [`update_view`](../reference/table-operations/select/update-view.md)
 - [`lazy_update`](../reference/table-operations/select/lazy-update.md)
+- [`where`](../reference/table-operations/filter/where.md)
 
-If the formula uses `i`, `ii`, `k`, or a [column array variable](./work-with-arrays.md#using-the-underscore-operator) such as `Column_` in a way the table below marks unsafe, the operation throws an `IllegalArgumentException`.
-
-The engine does not check [filters](./filters.md) passed to [`where`](../reference/table-operations/filter/where.md). In a [`where`](../reference/table-operations/filter/where.md) filter on a [refreshing table](../conceptual/table-types.md), use [column arrays](./work-with-arrays.md#using-the-underscore-operator) only as constant offsets. Don't rely on `i`, `ii`, or `k` there either, because their results go stale as rows change.
+If the formula or [filter](./filters.md) uses `i`, `ii`, `k`, or a [column array variable](./work-with-arrays.md#using-the-underscore-operator) such as `Column_` in a way the table below marks unsafe, the operation throws an `IllegalArgumentException`.
 
 The following table shows which usages are safe on [static](../conceptual/table-types.md#static-tables), [append-only](../conceptual/table-types.md#specialization-1-append-only), [add-only](../conceptual/table-types.md#specialization-2-add-only), and [blink](../conceptual/table-types.md#specialization-3-blink) tables:
 
@@ -81,6 +80,8 @@ A flat add-only table is an [add-only table](../conceptual/table-types.md#specia
 > - `i` or `ii` followed by `+` or `-` and a whole-number literal, such as `Column_[ii-1]` or `Column_[i+2]`.
 >
 > Any other index, such as `Column_[(i)-1]`, `Column_[1+i]`, or `Column_[ii-1L]`, falls under "Other column array usage" in the table above.
+>
+> A constant offset inside a function call, a cast, or a unary operator, such as `sqrt(Column_[ii-1])`, also falls under "Other column array usage". To use such a value, read it into its own column first, and then use that column in the function, cast, or operator.
 
 Unsafe usage throws an error like this:
 

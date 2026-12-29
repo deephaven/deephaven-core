@@ -146,50 +146,28 @@ Count: [[1,2,null,4]]
 
 To choose each column's wire type on export, attach a Flight schema to the table. The schema you attach overrides the default schema, which Deephaven generates from the table's column types.
 
-- The schema is an Arrow Java `org.apache.arrow.vector.types.pojo.Schema`, built through [`jpy`](../use-jpy.md).
-- Attach it with [`with_attributes`](../../reference/table-operations/create/withAttributes.md) under the key `BarrageSchema` ([`Table.BARRAGE_SCHEMA_ATTRIBUTE`](/core/javadoc/io/deephaven/engine/table/Table.html#BARRAGE_SCHEMA_ATTRIBUTE)).
+- Build the schema with [`build_schema`](../../reference/arrow/build-schema.md) from the [`deephaven.barrage_schema`](/core/pydoc/code/deephaven.barrage_schema.html) module, which starts from the wire types Deephaven sends by default, so you change only the columns you need.
+- Attach it with [`with_attributes`](../../reference/table-operations/create/withAttributes.md) under the key `BARRAGE_SCHEMA_ATTRIBUTE` from the same module, which holds the attribute name `BarrageSchema` ([`Table.BARRAGE_SCHEMA_ATTRIBUTE`](/core/javadoc/io/deephaven/engine/table/Table.html#BARRAGE_SCHEMA_ATTRIBUTE) in Java).
 
-When you build the schema:
-
-- Start from [`BarrageUtil.schemaFromTable`](/core/javadoc/io/deephaven/extensions/barrage/util/BarrageUtil.html#schemaFromTable(io.deephaven.engine.table.Table)), a Java method that returns the default schema, and change only the fields you need.
-- Check each field's type and dictionary before you replace its type. The default schema may run-end encode a column that has runs of repeated values, or dictionary encode a `String` or other object column that has few distinct values. [Verify the encoding from a subscriber](./barrage-schema.md#verify-the-encoding-from-a-subscriber) shows how to check which encoding a client receives.
-
-The following example changes only the wire type of column `D`, from `Int(64, signed)` to `Timestamp(MILLISECOND)`. Deephaven's default `long` writer treats each value as nanoseconds and converts it to milliseconds on the wire. The column has no repeated values, so Deephaven doesn't encode its field. The example builds the new `FieldType` from the default field's nullability, dictionary, and metadata:
+The following example changes the wire type of column `D` from `Int(64, signed)` to `Timestamp(MILLISECOND)`. Deephaven's default `long` writer treats each value as nanoseconds and converts it to milliseconds on the wire:
 
 ```python order=null
 from deephaven import empty_table
-import jpy
-
-BarrageUtil = jpy.get_type("io.deephaven.extensions.barrage.util.BarrageUtil")
-JTable = jpy.get_type("io.deephaven.engine.table.Table")
-ArrayList = jpy.get_type("java.util.ArrayList")
-Field = jpy.get_type("org.apache.arrow.vector.types.pojo.Field")
-FieldType = jpy.get_type("org.apache.arrow.vector.types.pojo.FieldType")
-Schema = jpy.get_type("org.apache.arrow.vector.types.pojo.Schema")
-TimeUnit = jpy.get_type("org.apache.arrow.vector.types.TimeUnit")
-Timestamp = jpy.get_type("org.apache.arrow.vector.types.pojo.ArrowType$Timestamp")
+from deephaven.barrage_schema import BARRAGE_SCHEMA_ATTRIBUTE, build_schema
+import pyarrow as pa
 
 t = empty_table(32).update("D = ii * 1_000_000_000L")
 
-curr_schema = BarrageUtil.schemaFromTable(t.j_table)
-curr_field = curr_schema.findField("D")
-curr_ftype = curr_field.getFieldType()
-new_ftype = FieldType(
-    curr_ftype.isNullable(),
-    Timestamp(TimeUnit.MILLISECOND, None),
-    curr_ftype.getDictionary(),
-    curr_field.getMetadata(),
-)
-fields = ArrayList(curr_schema.getFields())
-fields.set(fields.indexOf(curr_field), Field("D", new_ftype, curr_field.getChildren()))
-new_schema = Schema(fields, curr_schema.getCustomMetadata())
+schema = build_schema(t, column_types={"D": pa.timestamp("ms")})
 
-t = t.with_attributes({JTable.BARRAGE_SCHEMA_ATTRIBUTE: new_schema})
+t = t.with_attributes({BARRAGE_SCHEMA_ATTRIBUTE: schema})
 ```
+
+A Deephaven reader of `t`, such as another Deephaven server, still creates a `long` column for `D`, since Deephaven sends the column's Java type with the field.
 
 A Flight client that downloads `t` receives column `D` as `Timestamp(MILLISECOND)`. To check, see [Verify the encoding from a subscriber](./barrage-schema.md#verify-the-encoding-from-a-subscriber). The web UI is also a Barrage client, but it reads `Timestamp` columns only in `NANOSECOND` units, so it can't display `t`.
 
-For more examples (`Union`, `Map`, run-end encoded, and dictionary-encoded wire types), see [Barrage schema annotation](./barrage-schema.md), which starts with the [steps to annotate a schema](./barrage-schema.md#steps-to-annotate-a-schema) and how to [get the Java classes](./barrage-schema.md#get-the-java-classes).
+For more examples (`Union`, `Map`, run-end encoded, and dictionary-encoded wire types), see [Barrage schema annotation](./barrage-schema.md), which starts with the [steps to annotate a schema](./barrage-schema.md#steps-to-annotate-a-schema).
 
 ### Round-tripping
 
@@ -208,7 +186,7 @@ Most table operations drop this attribute, even when they keep every column's ty
 
 [Row-position filters](../use-filters.md#filter-by-row-position), such as [`head`](../../reference/table-operations/filter/head.md) and [`tail`](../../reference/table-operations/filter/tail.md), drop it.
 
-To preserve the original wire types after any other operation, re-attach a schema with [`with_attributes`](../../reference/table-operations/create/withAttributes.md) as described in [Export](#export). The schema needs one field for each column of the result table, in the table's column order. The schema sets wire types, not which columns are exported, so a schema that leaves out or reorders columns can make the export fail or pair data with the wrong field. After an operation that adds, drops, or renames columns, adjust the schema's fields to match.
+To preserve the original wire types after any other operation, build a schema from the uploaded table, which starts from the stored schema: `build_schema(uploaded, ...)`. Adjust the schema to the result table's columns, for example with `exclude` for a dropped column, check the schema with `schema.check_compatibility(result)`, and attach the schema to the result with [`with_attributes`](../../reference/table-operations/create/withAttributes.md). Deephaven sends the schema's fields in the schema's order and doesn't send any columns the schema leaves out; each field must map to a column of the result table.
 
 ## Turn off the default `toString` export
 
@@ -269,6 +247,7 @@ You implement custom type mappings in Java. Register a reader, which converts an
 - [`with_attributes`](../../reference/table-operations/create/withAttributes.md)
 - [`deephaven.constants` Pydoc](/core/pydoc/code/deephaven.constants.html)
 - [`import_table` Pydoc](/core/client-api/python/code/pydeephaven.session.html#pydeephaven.session.Session.import_table)
+- [`deephaven.barrage_schema` Pydoc](/core/pydoc/code/deephaven.barrage_schema.html)
 - [`BarrageUtil` Javadoc](/core/javadoc/io/deephaven/extensions/barrage/util/BarrageUtil.html)
 - [`DefaultChunkReaderFactory` Javadoc](/core/javadoc/io/deephaven/extensions/barrage/chunk/DefaultChunkReaderFactory.html)
 - [`DefaultChunkWriterFactory` Javadoc](/core/javadoc/io/deephaven/extensions/barrage/chunk/DefaultChunkWriterFactory.html)

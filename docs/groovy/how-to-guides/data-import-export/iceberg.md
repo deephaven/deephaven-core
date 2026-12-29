@@ -20,9 +20,10 @@ Deephaven's Iceberg integration works with many types of catalogs, including:
 - Hive
 - Hadoop
 - Nessie
+- BigQuery
 
 > [!NOTE]
-> Hive and Nessie catalogs require adding their Iceberg catalog modules (`iceberg-hive-metastore` or `iceberg-nessie`) to your classpath, and a JDBC catalog requires a JDBC driver for its database.
+> Deephaven does not include the Iceberg catalog modules for Hive, Nessie, or BigQuery catalogs. To use one of them, add its module (`iceberg-hive-metastore`, `iceberg-nessie`, or `iceberg-bigquery`) and the libraries that module requires to the server classpath. A JDBC catalog requires a JDBC driver for its database on the server classpath. See [Install and use Java packages](../install-and-use-java-packages.md).
 
 ## Deephaven's Iceberg API
 
@@ -378,9 +379,10 @@ This guide connected Deephaven to an Iceberg catalog, read an Iceberg table as a
 
 ## Related documentation
 
+- [Install and use Java packages](../install-and-use-java-packages.md)
+- [Application Mode](../application-mode.md)
 - [`BuildCatalogOptions`](../../reference/data-import-export/Iceberg/build-catalog-options.md)
 - [`IcebergCatalogAdapter`](../../reference/data-import-export/Iceberg/iceberg-catalog-adapter.md)
-- [`IcebergTools`](/core/javadoc/io/deephaven/iceberg/util/IcebergTools.html)
 - [`IcebergReadInstructions`](../../reference/data-import-export/Iceberg/iceberg-read-instructions.md)
 - [`IcebergTable`](../../reference/data-import-export/Iceberg/iceberg-table.md)
 - [`IcebergTableAdapter`](../../reference/data-import-export/Iceberg/iceberg-table-adapter.md)
@@ -389,6 +391,17 @@ This guide connected Deephaven to an Iceberg catalog, read an Iceberg table as a
 - [`IcebergWriteInstructions`](../../reference/data-import-export/Iceberg/iceberg-write-instructions.md)
 - [`InferenceResolver`](../../reference/data-import-export/Iceberg/inference-resolver.md)
 - [`LoadTableOptions`](../../reference/data-import-export/Iceberg/load-table-options.md)
-- [`TableParquetWriterOptions`](/core/javadoc/io/deephaven/iceberg/util/TableParquetWriterOptions.html)
 - [`UnboundResolver`](../../reference/data-import-export/Iceberg/unbound-resolver.md)
+- [`dropColumns`](../../reference/table-operations/select/drop-columns.md)
+- [`snapshot`](../../reference/table-operations/snapshot/snapshot.md)
+- [`IcebergTools`](/core/javadoc/io/deephaven/iceberg/util/IcebergTools.html)
+- [`TableParquetWriterOptions`](/core/javadoc/io/deephaven/iceberg/util/TableParquetWriterOptions.html)
 - [Iceberg Javadoc](/core/javadoc/io/deephaven/iceberg/util/package-summary.html)
+- [`TableDefinition`](/core/javadoc/io/deephaven/engine/table/TableDefinition.html)
+- [`ColumnDefinition`](/core/javadoc/io/deephaven/engine/table/ColumnDefinition.html)
+- [`S3Instructions`](/core/javadoc/io/deephaven/extensions/s3/S3Instructions.html)
+- [`io.deephaven.extensions.s3`](/core/javadoc/io/deephaven/extensions/s3/package-summary.html)
+- [`IcebergToolsS3.createAdapter`](/core/javadoc/io/deephaven/iceberg/util/IcebergToolsS3.html)
+- [`ColumnInstructions.schemaFieldName`](/core/javadoc/io/deephaven/iceberg/util/ColumnInstructions.html)
+- [`writeDataFiles`](/core/javadoc/io/deephaven/iceberg/util/IcebergTableWriter.html)
+- [`catalog`](/core/javadoc/io/deephaven/iceberg/util/IcebergCatalogAdapter.html)

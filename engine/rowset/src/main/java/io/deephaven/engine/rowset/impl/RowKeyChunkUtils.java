@@ -125,11 +125,18 @@ public class RowKeyChunkUtils {
     }
 
     /**
-     * Fill a {@code LongChunk<OrderedRowKeys>} from {@code LongChunk<OrderedRowKeyRanges>}.
+     * Fill a {@code LongChunk<OrderedRowKeys>} from {@code LongChunk<OrderedRowKeyRanges>}, stopping when {@code dest}
+     * is full.
+     *
+     * <p>
+     * The ranges are not checked. Each must be a valid row key range that ends at or after its start, and none may be
+     * {@code [0, Long.MAX_VALUE]}, whose size does not fit in a {@code long}.
      *
      * @param srcOffset the offset into {@code chunk} to begin including in the generated chunk
      * @param chunk the chunk to convert
-     * @param dest the chunk to fill with indices
+     * @param dest the chunk to fill with indices; keys are written up to its size, which is then set to the end of the
+     *        keys written
+     * @param destOffset the offset into {@code dest} at which to begin writing
      */
     public static void convertToOrderedKeyIndices(int srcOffset, final LongChunk<OrderedRowKeyRanges> chunk,
             final WritableLongChunk<OrderedRowKeys> dest, int destOffset) {
@@ -137,9 +144,11 @@ public class RowKeyChunkUtils {
 
         for (int idx = srcOffset; idx + 1 < chunk.size() && destOffset < dest.size(); idx += 2) {
             final long start = chunk.get(idx);
-            final long range = chunk.get(idx + 1) - start + 1; // note that due to checks above, range cannot overflow
-            for (long jdx = 0; jdx < range && destOffset < dest.size(); ++jdx) {
-                dest.set(destOffset++, start + jdx);
+            final long rangeSize = chunk.get(idx + 1) - start + 1;
+            // A valid range has a positive size, so the smaller of the two is positive and fits in an int.
+            final int count = (int) Math.min(rangeSize, dest.size() - destOffset);
+            for (int ii = 0; ii < count; ++ii) {
+                dest.set(destOffset++, start + ii);
             }
         }
 

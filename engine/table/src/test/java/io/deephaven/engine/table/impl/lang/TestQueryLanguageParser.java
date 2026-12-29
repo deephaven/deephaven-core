@@ -15,6 +15,7 @@ import io.deephaven.engine.table.impl.lang.QueryLanguageParser.QueryLanguagePars
 import io.deephaven.engine.testutil.ControlledUpdateGraph;
 import io.deephaven.engine.util.PropertySaver;
 import io.deephaven.engine.util.PyCallableWrapper;
+import io.deephaven.engine.util.TableTools;
 import io.deephaven.util.QueryConstants;
 import io.deephaven.util.SafeCloseable;
 import io.deephaven.util.type.TypeUtils;
@@ -1155,6 +1156,15 @@ public class TestQueryLanguageParser {
         resultExpression = "isNull(myString) ? myString : \"hello\"";
         check(expression, resultExpression, String.class, new String[] {"myString"});
 
+        // a null test on a numeric or Character box binds isNull(T), not a primitive isNull that would unbox it
+        expression = "myIntObj == null";
+        resultExpression = "isNull((java.lang.Object) myIntObj)";
+        check(expression, resultExpression, boolean.class, new String[] {"myIntObj"});
+
+        expression = "isNull(myCharObj)";
+        resultExpression = "isNull((java.lang.Object) myCharObj)";
+        check(expression, resultExpression, boolean.class, new String[] {"myCharObj"});
+
         expression = "myBoolean == null ? myBoolean : null";
         resultExpression = "isNull(myBoolean) ? (Boolean) myBoolean : NULL_BOOLEAN";
         check(expression, resultExpression, Boolean.class, new String[] {"myBoolean"});
@@ -2248,6 +2258,96 @@ public class TestQueryLanguageParser {
     }
 
     @Test
+    public void testNegateBoxed() {
+        checkCases(new Object[][] {
+                {"-myIntObj", "negate(myIntObj.intValue())", int.class, "myIntObj"},
+                {"-myLongObj", "negate(myLongObj.longValue())", long.class, "myLongObj"},
+                {"-myDoubleObj", "negate(myDoubleObj.doubleValue())", double.class, "myDoubleObj"},
+                {"-(myIntObj)", "negate((myIntObj).intValue())", int.class, "myIntObj"},
+                {"-(Integer) myInt", "negate(((Integer) myInt).intValue())", int.class, "myInt"},
+        });
+    }
+
+    @Test
+    public void testNegatePromotesToInt() {
+        checkCases(new Object[][] {
+                {"-myByte", "negate(myByte)", int.class, "myByte"},
+                {"-myShort", "negate(myShort)", int.class, "myShort"},
+                {"-myChar", "negate(myChar)", int.class, "myChar"},
+                {"-myByteObj", "negate(myByteObj.byteValue())", int.class, "myByteObj"},
+                {"-myShortObj", "negate(myShortObj.shortValue())", int.class, "myShortObj"},
+                {"-myCharObj", "negate(myCharObj.charValue())", int.class, "myCharObj"},
+        });
+    }
+
+    /**
+     * Checks each {expression, result expression, result type, variable used or null} case, failing once with every
+     * mismatch.
+     */
+    private void checkCases(final Object[][] cases) {
+        final List<String> failures = new ArrayList<>();
+        for (final Object[] c : cases) {
+            try {
+                check((String) c[0], (String) c[1], (Class<?>) c[2],
+                        c[3] == null ? new String[0] : new String[] {(String) c[3]});
+            } catch (Exception | AssertionError e) {
+                failures.add(c[0] + ": " + e.getMessage());
+            }
+        }
+        assertTrue(String.join("\n", failures), failures.isEmpty());
+    }
+
+    @Test
+    public void testNegateBoxedQueryScopeParam() {
+        final QueryScope scope = new StandaloneQueryScope();
+        scope.putParam("pi", 7);
+        scope.putParam("pl", 7L);
+        scope.putParam("pd", 7.5);
+        // NULL_BYTE: only negate(byte) maps it to NULL_INT
+        scope.putParam("pb", QueryConstants.NULL_BYTE);
+        try (SafeCloseable ignored = TestExecutionContext.createForUnitTests().withQueryScope(scope).open()) {
+            final Table result = TableTools.emptyTable(1).update(
+                    "RI = -pi", "RL = -pl", "RD = -pd", "RP = -(pi)", "RB = -pb");
+            final long rowKey = result.getRowSet().firstRowKey();
+            assertEquals(-7, result.getColumnSource("RI", int.class).getInt(rowKey));
+            assertEquals(-7L, result.getColumnSource("RL", long.class).getLong(rowKey));
+            assertEquals(-7.5, result.getColumnSource("RD", double.class).getDouble(rowKey), 0.0);
+            assertEquals(-7, result.getColumnSource("RP", int.class).getInt(rowKey));
+            assertEquals(QueryConstants.NULL_INT, result.getColumnSource("RB", int.class).getInt(rowKey));
+        }
+    }
+
+    /** A reference-typed {@code negate} that javac prefers over the primitive overloads for a boxed argument. */
+    public static class NumberNegate {
+        public static String negate(final Number n) {
+            return "negated";
+        }
+    }
+
+    @Test
+    public void testNegateBoxedWithImportedReferenceOverload() {
+        final QueryScope scope = new StandaloneQueryScope();
+        scope.putParam("pi", 7);
+        try (SafeCloseable ignored = TestExecutionContext.createForUnitTests().withQueryScope(scope).open()) {
+            ExecutionContext.getContext().getQueryLibrary().importStatic(NumberNegate.class);
+            final Table result = TableTools.emptyTable(1).update("RI = -pi");
+            assertEquals(-7, result.getColumnSource("RI", int.class).getInt(result.getRowSet().firstRowKey()));
+        }
+    }
+
+    @Test
+    public void testUnboxBoxingCastArgument() {
+        checkCases(new Object[][] {
+                {"(Integer) myInt + 1", "plus(((Integer) myInt).intValue(), 1)", int.class, "myInt"},
+                {"Math.abs((Integer) 7)", "Math.abs(((Integer) 7).intValue())", int.class, null},
+                // the cast rewrites itself into a method call, which needs its parent
+                {"Boolean.logicalAnd((Boolean) myPyObject, true)",
+                        "Boolean.logicalAnd(doBooleanPyCast(myPyObject).booleanValue(), true)", boolean.class,
+                        "myPyObject"},
+        });
+    }
+
+    @Test
     public void testUnboxAndWiden() throws Exception {
         // ensure we can find the original method
         String expression = "io.deephaven.time.DateTimeUtils.plus(myInstant, myLong)";
@@ -2266,8 +2366,19 @@ public class TestQueryLanguageParser {
 
         // check int unbox and widen
         expression = "io.deephaven.time.DateTimeUtils.plus(myInstant, myIntObj)";
-        resultExpression = "io.deephaven.time.DateTimeUtils.plus(myInstant, myIntObj.longValue())";
+        resultExpression = "io.deephaven.time.DateTimeUtils.plus(myInstant, longCast(myIntObj.intValue()))";
         check(expression, resultExpression, Instant.class, new String[] {"myInstant", "myIntObj"});
+
+        // check Character unbox and widen: Character has no intValue()
+        expression = "Math.max(myCharObj, 1)";
+        resultExpression = "Math.max(intCast(myCharObj.charValue()), 1)";
+        check(expression, resultExpression, int.class, new String[] {"myCharObj"});
+
+        // check Character unbox and widen as a vararg element
+        expression = "testImplicitConversion_double(myCharObj, myCharObj)";
+        resultExpression =
+                "testImplicitConversion_double(new double[] { doubleCast(myCharObj.charValue()), doubleCast(myCharObj.charValue()) })";
+        check(expression, resultExpression, double[].class, new String[] {"myCharObj"});
 
         // check vararg widen
         expression = "testImplicitConversion_double(myFloat, myFloat)";
@@ -2277,7 +2388,7 @@ public class TestQueryLanguageParser {
         // check vararg unbox and widen
         expression = "testImplicitConversion_double(myFloatObj, myFloatObj)";
         resultExpression =
-                "testImplicitConversion_double(new double[] { myFloatObj.doubleValue(), myFloatObj.doubleValue() })";
+                "testImplicitConversion_double(new double[] { doubleCast(myFloatObj.floatValue()), doubleCast(myFloatObj.floatValue()) })";
         check(expression, resultExpression, double[].class, new String[] {"myFloatObj"});
 
         // check object array super casting
@@ -3359,7 +3470,6 @@ public class TestQueryLanguageParser {
         final QueryLanguageParser.Result result =
                 new QueryLanguageParser(expression, packageImports, classImports, staticImports,
                         variables, variableParameterizedTypes, possibleParams, null,
-                        true,
                         verifyIdempotence,
                         PyCallableWrapperDummyImpl.class.getName(), null).getResult();
 

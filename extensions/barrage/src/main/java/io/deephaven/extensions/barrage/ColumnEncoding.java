@@ -8,7 +8,8 @@ import java.util.Objects;
 /**
  * Arrow encoding to apply to a column when generating a Barrage schema. Auto-detected per column by
  * {@link io.deephaven.extensions.barrage.util.BarrageUtil#schemaFromTable} when structural guarantees make a particular
- * encoding clearly beneficial, or specified explicitly via
+ * encoding clearly beneficial, or specified explicitly with
+ * {@link io.deephaven.extensions.barrage.util.BarrageSchemaBuilder#putEncoding} in the schema attached under
  * {@link io.deephaven.engine.table.Table#BARRAGE_SCHEMA_ATTRIBUTE}.
  *
  * <p>

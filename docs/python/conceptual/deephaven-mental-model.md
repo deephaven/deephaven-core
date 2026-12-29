@@ -388,7 +388,7 @@ def my_dashboard():
 dashboard = my_dashboard()
 ```
 
-The UI updates automatically as data changes and as users interact with controls. See the [`deephaven.ui` guide](../how-to-guides/deephaven-ui.md) for an introduction, and the [`deephaven.ui` documentation](/core/ui/docs/) for the full guide.
+The UI updates automatically as data changes and as users interact with controls. See the [`deephaven.ui` guide](../how-to-guides/deephaven-ui.md) for an introduction, and the [`deephaven.ui` documentation](/core/ui/docs/) for the full guide. To learn where component code runs and how to share a dashboard with everyone who uses your server, see [How scripted UIs and applications work](./scripting-ui-applications.md).
 
 ### Data sources and sinks
 
@@ -447,5 +447,6 @@ Clients that subscribe to the same table see consistent, live updates. You can s
 - [Crash course](../getting-started/crash-course/overview.md)
 - [Table types](./table-types.md)
 - [Deephaven's live DAG](./dag.md)
+- [How scripted UIs and applications work](./scripting-ui-applications.md)
 - [Create tables](../how-to-guides/new-and-empty-table.md)
 - [Select, view, and update](../how-to-guides/use-select-view-update.md)

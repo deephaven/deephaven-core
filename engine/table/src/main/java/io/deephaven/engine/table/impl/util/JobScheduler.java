@@ -1061,7 +1061,9 @@ public interface JobScheduler {
      * </p>
      *
      * <p>
-     * <b>Return.</b> This returns only once every task has completed and every task context has been closed.
+     * <b>Return.</b> This returns only once every task has completed and every task context has been closed. With a
+     * {@code count} of zero, there are no tasks, and this returns at once, without making a task context or submitting
+     * a job.
      * </p>
      *
      * <p>
@@ -1111,6 +1113,9 @@ public interface JobScheduler {
             final int start,
             final int count,
             @NotNull final IterateAction<CONTEXT_TYPE> action) {
+        if (count == 0) {
+            return;
+        }
         IterationManager.invoke(this, executionContext, description, taskThreadContextFactory, start, count, action);
     }
 }

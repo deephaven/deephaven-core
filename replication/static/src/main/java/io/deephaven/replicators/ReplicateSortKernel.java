@@ -48,16 +48,12 @@ public class ReplicateSortKernel {
         final String intSortKernelPath = longToInt(TASK,
                 "engine/table/src/main/java/io/deephaven/engine/table/impl/sort/LongSortKernel.java");
         fixupIntSortKernel(intSortKernelPath);
-        longToInt(TASK,
-                "engine/table/src/main/java/io/deephaven/engine/table/impl/sort/radix/BooleanLongRadixSortKernel.java");
     }
 
     private static void replicateLongToByte() throws IOException {
         final String byteSortKernelPath = longToByte(TASK,
                 "engine/table/src/main/java/io/deephaven/engine/table/impl/sort/LongSortKernel.java");
         fixupByteSortKernel(byteSortKernelPath);
-        longToByte(TASK,
-                "engine/table/src/main/java/io/deephaven/engine/table/impl/sort/radix/BooleanLongRadixSortKernel.java");
     }
 
     private static void fixupIntSortKernel(String intSortKernelPath) throws IOException {

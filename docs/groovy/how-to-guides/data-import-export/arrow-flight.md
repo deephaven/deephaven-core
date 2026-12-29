@@ -99,40 +99,27 @@ To choose each column's wire type on export, attach a Flight schema to the table
 - The schema is an Arrow Java `org.apache.arrow.vector.types.pojo.Schema`.
 - Attach it with [`withAttributes`](../../reference/table-operations/select/withAttributes.md) under the key [`Table.BARRAGE_SCHEMA_ATTRIBUTE`](/core/javadoc/io/deephaven/engine/table/Table.html#BARRAGE_SCHEMA_ATTRIBUTE) (the attribute name `BarrageSchema`).
 
-When you build the schema:
+Build the schema with [`BarrageSchemaBuilder`](/core/javadoc/io/deephaven/extensions/barrage/util/BarrageSchemaBuilder.html), which starts from the wire types Deephaven sends by default, so you change only the columns you need. [Barrage schema annotation](./barrage-schema.md#steps-to-annotate-a-schema) describes the builder.
 
-- Start from [`BarrageUtil.schemaFromTable`](/core/javadoc/io/deephaven/extensions/barrage/util/BarrageUtil.html#schemaFromTable(io.deephaven.engine.table.Table)), which returns the default schema, and change only the fields you need.
-- Check each field's type and dictionary before you replace its type. The default schema may run-end encode a column that has runs of repeated values, or dictionary encode a `String` or other object column that has few distinct values. [Verify the encoding from a subscriber](./barrage-schema.md#verify-the-encoding-from-a-subscriber) shows how to check which encoding a client receives.
-
-The following example fetches the default schema and changes the export wire type of column `D` from `Int(64, signed)` to `Timestamp(MILLISECOND)`. Deephaven's default `long` writer treats each value as nanoseconds and converts it to milliseconds on the wire. The column has no repeated values, so Deephaven doesn't encode its field, and the example can replace the field's type directly:
+The following example changes the export wire type of column `D` from `Int(64, signed)` to `Timestamp(MILLISECOND)`. Deephaven's default `long` writer treats each value as nanoseconds and converts it to milliseconds on the wire:
 
 ```groovy order=null
 import io.deephaven.engine.table.Table
-import io.deephaven.extensions.barrage.util.BarrageUtil
+import io.deephaven.extensions.barrage.util.BarrageSchemaBuilder
 import org.apache.arrow.vector.types.TimeUnit
 import org.apache.arrow.vector.types.pojo.ArrowType
-import org.apache.arrow.vector.types.pojo.Field
-import org.apache.arrow.vector.types.pojo.FieldType
-import org.apache.arrow.vector.types.pojo.Schema
 
 t = emptyTable(32).update("D = ii * 1_000_000_000L")
 
-Schema currSchema = BarrageUtil.schemaFromTable(t)
-Field currField = currSchema.findField("D")
-FieldType currFtype = currField.getFieldType()
-Map<String, String> currMetadata = currField.getMetadata()
-// currMetadata already sets deephaven:type to long, so a receiving Deephaven server creates a long column.
-// To choose a different column type, copy the map first (it is immutable): new HashMap<>(currMetadata), then change deephaven:type.
-
-ArrowType newType = new ArrowType.Timestamp(TimeUnit.MILLISECOND, null)
-FieldType newFtype = new FieldType(currFtype.isNullable(), newType, currFtype.getDictionary(), currMetadata)
-List<Field> newFields = new ArrayList<>(currSchema.getFields())
-newFields.set(newFields.indexOf(currField), new Field(currField.getName(), newFtype, currField.getChildren()))
-Schema newSchema = new Schema(newFields, currSchema.getCustomMetadata())
+def schema = BarrageSchemaBuilder.from(t)
+    .putColumn("D", new ArrowType.Timestamp(TimeUnit.MILLISECOND, null))
+    .build()
 
 // now set the table attribute to advertise how to write this on the wire
-t = t.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, newSchema))
+t = t.withAttributes(Map.of(Table.BARRAGE_SCHEMA_ATTRIBUTE, schema))
 ```
+
+A Deephaven reader of `t`, such as another Deephaven server, still creates a `long` column for `D`, since Deephaven sends the column's Java type with the field. To have a Deephaven reader create a column of another type, pass `putField` a field whose metadata sets `deephaven:type`.
 
 A Flight client that downloads `t` receives column `D` as `Timestamp(MILLISECOND)`. To check, see [Verify the encoding from a subscriber](./barrage-schema.md#verify-the-encoding-from-a-subscriber). The web UI is also a Barrage client, but it reads `Timestamp` columns only in `NANOSECOND` units, so it can't display `t`.
 
@@ -155,7 +142,7 @@ Most table operations drop this attribute, even when they keep every column's ty
 
 [Row-position filters](../use-filters.md#filter-by-row-position), such as [`head`](../../reference/table-operations/filter/head.md) and [`tail`](../../reference/table-operations/filter/tail.md), drop it.
 
-To preserve the original wire types after any other operation, re-attach a schema with [`withAttributes`](../../reference/table-operations/select/withAttributes.md) as shown in [Export](#export). The schema needs one field for each column of the result table, in the table's column order. The schema sets wire types, not which columns are exported, so a schema that leaves out or reorders columns can make the export fail or pair data with the wrong field. After an operation that adds, drops, or renames columns, adjust the schema's fields to match.
+To preserve the original wire types after any other operation, start a builder from the uploaded table, which starts from the stored schema: `BarrageSchemaBuilder.from(uploaded)`. Adjust the builder to the result table's columns, for example with `removeColumn` for a dropped column, check the schema with [`BarrageUtil.schemaCheckCompatibility(schema, result)`](/core/javadoc/io/deephaven/extensions/barrage/util/BarrageUtil.html#schemaCheckCompatibility(org.apache.arrow.vector.types.pojo.Schema,io.deephaven.engine.table.Table)), and attach the schema to the result with [`withAttributes`](../../reference/table-operations/select/withAttributes.md). Deephaven sends the schema's fields in the schema's order and doesn't send any columns the schema leaves out; each field must map to a column of the result table.
 
 ## Upload and download from a Java Flight client
 
@@ -456,6 +443,7 @@ Finally, in the Flight client, [download the table](#download-the-table). The cu
 - [`whereIn`](../../reference/table-operations/filter/where-in.md)
 - [`whereNotIn`](../../reference/table-operations/filter/where-not-in.md)
 - [`withAttributes`](../../reference/table-operations/select/withAttributes.md)
+- [`BarrageSchemaBuilder` Javadoc](/core/javadoc/io/deephaven/extensions/barrage/util/BarrageSchemaBuilder.html)
 - [`BarrageUtil` Javadoc](/core/javadoc/io/deephaven/extensions/barrage/util/BarrageUtil.html)
 - [`DefaultChunkReaderFactory` Javadoc](/core/javadoc/io/deephaven/extensions/barrage/chunk/DefaultChunkReaderFactory.html)
 - [`DefaultChunkWriterFactory` Javadoc](/core/javadoc/io/deephaven/extensions/barrage/chunk/DefaultChunkWriterFactory.html)

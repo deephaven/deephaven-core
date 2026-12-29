@@ -2,11 +2,13 @@
 title: diffYearsAvg
 ---
 
-`diffYearsAvg` returns the difference in years (defined as 365.2425 days to compensate for leap years) between two date-time values, as a `double`.
+`diffYearsAvg` returns the difference in average years between two [date-time](../../query-language/types/date-time.md) values, as a `double`.
+
+An average year is 365.2425 days, which accounts for leap years. To use a year of exactly 365 days, use [`diffYears365`](./diffYears365.md) instead.
 
 ## Syntax
 
-```
+```groovy syntax
 diffYearsAvg(start, end)
 ```
 
@@ -15,42 +17,70 @@ diffYearsAvg(start, end)
 <ParamTable>
 <Param name="start" type="Instant">
 
-The start time of the range.
+The start of the time range. Used with an [`Instant`](../../query-language/types/date-time.md#instant) value for `end`.
 
 </Param>
 <Param name="start" type="ZonedDateTime">
 
-The start time of the range.
+The start of the time range. Used with a [`ZonedDateTime`](../../query-language/types/date-time.md#zoneddatetime) value for `end`.
 
 </Param>
 <Param name="end" type="Instant">
 
-The end time of the range.
+The end of the time range. Used with an [`Instant`](../../query-language/types/date-time.md#instant) value for `start`.
 
 </Param>
 <Param name="end" type="ZonedDateTime">
 
-The end time of the range.
+The end of the time range. Used with a [`ZonedDateTime`](../../query-language/types/date-time.md#zoneddatetime) value for `start`.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-Returns the difference in years between the supplied start and end values.
+The value of `end` minus `start` in average years, as a `double`, or [`NULL_DOUBLE`](../../query-language/types/nulls.md) if either input is `null`. The result is negative if `end` is before `start`.
+
+Both inputs must be between the years 1678 and 2261, and the difference must be less than about 292 years. Outside these limits, the method can throw a [`DateTimeOverflowException`](/core/javadoc/io/deephaven/time/DateTimeUtils.DateTimeOverflowException.html) or return an incorrect value.
 
 ## Examples
 
-```groovy order=null
-d1 = parseInstant("2022-01-01T00:00:00 ET")
-d2 = parseInstant("2028-01-02T00:00:00 ET")
+The following example gets the difference in years between two [`Instant`](../../query-language/types/date-time.md#instant) values, first from start to end and then in reverse. The range is 1,461 days long, which is slightly more than four average years.
 
-difference = diffYearsAvg(d1, d2)
-println difference
+```groovy order=:log
+start = parseInstant("2020-01-01T00:00:00 ET")
+end = parseInstant("2024-01-01T00:00:00 ET")
+
+println diffYearsAvg(start, end)
+println diffYearsAvg(end, start)
 ```
 
-## Related Documentation
+The following example uses `diffYearsAvg` in a [query string](../../../how-to-guides/query-string-overview.md) to add the difference in average years between two columns to a table. Each step is 365 days, which is slightly less than one average year.
+
+```groovy order=source
+source = emptyTable(4).update(
+    "Start = '2024-01-01T00:00:00 ET'",
+    "End = Start + ii * 365 * DAY",
+    "Years = diffYearsAvg(Start, End)"
+)
+```
+
+## Related documentation
 
 - [Time in Deephaven](../../../conceptual/time-in-deephaven.md)
+- [Query language built-in constants](../../../how-to-guides/built-in-constants.md)
+- [An overview of query strings](../../../how-to-guides/query-string-overview.md)
+- [Date-time literals in query strings](../../../how-to-guides/date-time-literals.md)
+- [Date-time type](../../query-language/types/date-time.md)
+- [Nulls](../../query-language/types/nulls.md)
+- [`diffNanos`](./diffNanos.md)
+- [`diffMicros`](./diffMicros.md)
+- [`diffMillis`](./diffMillis.md)
+- [`diffSeconds`](./diffSeconds.md)
+- [`diffMinutes`](./diffMinutes.md)
+- [`diffDays`](./diffDays.md)
+- [`diffYears365`](./diffYears365.md)
 - [`parseInstant`](./parseInstant.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/time/DateTimeUtils.html#diffYearsAvg(java.time.Instant,java.time.Instant))
+- [`emptyTable`](../../table-operations/create/emptyTable.md)
+- [`update`](../../table-operations/select/update.md)
+- [Javadoc](/core/javadoc/io/deephaven/time/DateTimeUtils.html#diffYearsAvg(java.time.Instant,java.time.Instant))

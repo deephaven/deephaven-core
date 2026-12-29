@@ -18,11 +18,12 @@ import io.deephaven.extensions.barrage.chunk.ChunkWriter;
 import io.deephaven.extensions.barrage.chunk.ChunkReader;
 import io.deephaven.extensions.barrage.chunk.DefaultChunkReaderFactory;
 import io.deephaven.extensions.barrage.chunk.DictionaryReaderRegistry;
+import io.deephaven.extensions.barrage.chunk.InvalidWireDataException;
+import io.deephaven.extensions.barrage.chunk.SingleElementListHeaderReader;
 import io.deephaven.extensions.barrage.table.BarrageTable;
 import io.deephaven.io.streams.ByteBufferInputStream;
 import io.deephaven.proto.util.Exceptions;
 import io.deephaven.util.annotations.ScriptApi;
-import io.deephaven.util.datastructures.LongSizedDataStructure;
 import org.apache.arrow.flatbuf.DictionaryBatch;
 import org.apache.arrow.flatbuf.Message;
 import org.apache.arrow.flatbuf.MessageHeader;
@@ -34,7 +35,6 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -54,6 +54,11 @@ public class ArrowToTableConverter {
     private Class<?>[] componentTypes;
     protected BarrageSubscriptionOptions options = DEFAULT_SUBSCRIPTION_OPTIONS;
     private final List<ChunkReader<WritableChunk<Values>>> readers = new ArrayList<>();
+    /**
+     * Whether each column is a top-level column of the Arrow Null type. Such a column's values are all null, and the
+     * result table stores none of them, so a record batch's field node for the column is checked but not decoded.
+     */
+    private boolean[] nullColumns;
     private final DictionaryReaderRegistry dictionaryRegistry = new DictionaryReaderRegistry();
     private final Map<Long, ChunkReader<? extends WritableChunk<Values>>> dictValuesReaders = new HashMap<>();
 
@@ -72,6 +77,7 @@ public class ArrowToTableConverter {
         if (headerType == MessageHeader.RecordBatch || headerType == MessageHeader.DictionaryBatch) {
             bb.position(metadata_size + 8);
             final ByteBuffer bodyBB = bb.slice();
+            mi.bodyLength = bodyBB.remaining();
             final ByteBufferInputStream bbis = new ByteBufferInputStream(bodyBB);
             final CodedInputStream decoder = CodedInputStream.newInstance(bbis);
             mi.inputStream = new LittleEndianDataInputStream(
@@ -94,23 +100,6 @@ public class ArrowToTableConverter {
         Message.getRootAsMessage(copy).header(schema);
 
         return schema;
-    }
-
-    public static PrimitiveIterator.OfLong extractBufferInfo(@NotNull final RecordBatch batch) {
-        final long[] bufferInfo = new long[batch.buffersLength()];
-        for (int bi = 0; bi < batch.buffersLength(); ++bi) {
-            int offset = LongSizedDataStructure.intSize("BufferInfo", batch.buffers(bi).offset());
-            int length = LongSizedDataStructure.intSize("BufferInfo", batch.buffers(bi).length());
-
-            if (bi < batch.buffersLength() - 1) {
-                final int nextOffset =
-                        LongSizedDataStructure.intSize("BufferInfo", batch.buffers(bi + 1).offset());
-                // our parsers handle overhanging buffers
-                length += Math.max(0, nextOffset - offset - length);
-            }
-            bufferInfo[bi] = length;
-        }
-        return Arrays.stream(bufferInfo).iterator();
     }
 
     @ScriptApi
@@ -141,9 +130,14 @@ public class ArrowToTableConverter {
      * streaming).
      *
      * @throws IllegalStateException if the dictionary id is not present in the schema
+     * @throws io.grpc.StatusRuntimeException with {@code INVALID_ARGUMENT} if the message's declared sizes are invalid
      */
     protected void addDictionaryBatch(@NotNull final BarrageProtoUtil.MessageInfo mi) {
         final DictionaryBatch dictBatch = (DictionaryBatch) mi.header.header(new DictionaryBatch());
+        if (dictBatch == null || dictBatch.data() == null) {
+            throw invalidArgument("DictionaryBatch",
+                    new InvalidWireDataException("the message has no dictionary batch header with values"));
+        }
         final long dictId = dictBatch.id();
         final boolean dictIsDelta = dictBatch.isDelta();
         final RecordBatch valuesBatch = dictBatch.data();
@@ -156,12 +150,13 @@ public class ArrowToTableConverter {
         final Iterator<ChunkWriter.FieldNodeInfo> fieldNodeIter =
                 new FlatBufferIteratorAdapter<>(valuesBatch.nodesLength(),
                         i -> new ChunkWriter.FieldNodeInfo(valuesBatch.nodes(i)));
-        final PrimitiveIterator.OfLong bufferInfoIter = extractBufferInfo(valuesBatch);
-        try (final WritableChunk<Values> valuesChunk =
-                valuesReader.readChunk(fieldNodeIter, bufferInfoIter, mi.inputStream, null, 0, 0)) {
-            dictionaryRegistry.update(dictId, valuesChunk, dictIsDelta);
+        try {
+            dictionaryRegistry.readAndUpdate(dictId, valuesReader, fieldNodeIter,
+                    BarrageProtoUtil.extractBufferInfo(valuesBatch, mi.bodyLength), mi.inputStream, dictIsDelta);
         } catch (final IOException e) {
             throw new UncheckedDeephavenException("Failed to decode DictionaryBatch id=" + dictId, e);
+        } catch (final InvalidWireDataException e) {
+            throw invalidArgument("DictionaryBatch id=" + dictId, e);
         }
     }
 
@@ -230,16 +225,23 @@ public class ArrowToTableConverter {
         }
 
         final BarrageUtil.ConvertedArrowSchema result = BarrageUtil.convertArrowSchema(schema, options);
-        final BarrageTable res = BarrageTable.make(ArrowToTableConverter.class.getName(), null, result, true, null);
-        res.setFlat();
+        // The rows of the record batches are numbered in the order the record batches arrive, so the result table needs
+        // no row redirection: a row then costs nothing beyond the row's column values, and a record batch without
+        // column data, whose declared row count no bytes back, costs nothing for any row count.
+        final BarrageTable res = BarrageTable.makeAppendOnly(ArrowToTableConverter.class.getName(), result);
 
         columnTypes = result.computeWireTypes();
         componentTypes = result.computeWireComponentTypes();
+        nullColumns = new boolean[schema.fieldsLength()];
         for (int i = 0; i < schema.fieldsLength(); i++) {
             final BarrageTypeInfo<org.apache.arrow.flatbuf.Field> typeInfo =
                     BarrageTypeInfo.make(columnTypes[i], componentTypes[i], schema.fields(i));
-            readers.add(DefaultChunkReaderFactory.INSTANCE.newReader(
-                    typeInfo, options, dictionaryRegistry, dictValuesReaders));
+            final ChunkReader<WritableChunk<Values>> reader = DefaultChunkReaderFactory.INSTANCE.newReader(
+                    typeInfo, options, dictionaryRegistry, dictValuesReaders);
+            readers.add(reader);
+            // with columns as lists, a Null column's row count is read from its list header
+            nullColumns[i] = result.isNullColumn(i)
+                    && (!options.columnsAsList() || reader instanceof SingleElementListHeaderReader);
         }
 
         // retain reference until the resultTable can be sealed
@@ -247,51 +249,101 @@ public class ArrowToTableConverter {
         resultTable = res;
     }
 
+    /**
+     * Decodes a record batch into a message that adds its rows.
+     *
+     * @throws io.grpc.StatusRuntimeException with {@code INVALID_ARGUMENT} if the message's declared sizes are invalid
+     *         or its columns disagree on the row count
+     */
     protected BarrageMessage createBarrageMessage(BarrageProtoUtil.MessageInfo mi, int numColumns) {
         // The BarrageProtoUtil.MessageInfo instance (especially originated from Python) can't be assumed to be valid
         // after the return of this method. Until https://github.com/jpy-consortium/jpy/issues/126 is resolved, we need
         // to make a copy of it to use after the return of this method.
         final BarrageMessage msg = new BarrageMessage();
         final RecordBatch batch = (RecordBatch) mi.header.header(new RecordBatch());
-
-        final Iterator<ChunkWriter.FieldNodeInfo> fieldNodeIter =
-                new FlatBufferIteratorAdapter<>(batch.nodesLength(),
-                        i -> new ChunkWriter.FieldNodeInfo(batch.nodes(i)));
-
-        final PrimitiveIterator.OfLong bufferInfoIter = extractBufferInfo(batch);
+        if (batch == null) {
+            throw invalidArgument("RecordBatch",
+                    new InvalidWireDataException("the message has no record batch header"));
+        }
 
         msg.rowsRemoved = RowSetFactory.empty();
         msg.shifted = RowSetShiftData.EMPTY;
-
-        // include all columns as add-columns
-        int numRowsAdded = options.columnsAsList()
-                ? 0
-                : LongSizedDataStructure.intSize("RecordBatch.length()", batch.length());
         msg.addColumnData = new BarrageMessage.AddColumnData[numColumns];
-        for (int ci = 0; ci < numColumns; ++ci) {
-            final BarrageMessage.AddColumnData acd = new BarrageMessage.AddColumnData();
-            msg.addColumnData[ci] = acd;
-            msg.addColumnData[ci].data = new ArrayList<>();
-            try {
-                acd.data.add(readers.get(ci).readChunk(
-                        fieldNodeIter, bufferInfoIter, mi.inputStream, null, 0, numRowsAdded));
-            } catch (final IOException unexpected) {
-                throw new UncheckedDeephavenException(unexpected);
+        try {
+            final Iterator<ChunkWriter.FieldNodeInfo> fieldNodeIter =
+                    new FlatBufferIteratorAdapter<>(batch.nodesLength(),
+                            i -> new ChunkWriter.FieldNodeInfo(batch.nodes(i)));
+
+            final PrimitiveIterator.OfLong bufferInfoIter =
+                    BarrageProtoUtil.extractBufferInfo(batch, mi.bodyLength);
+
+            // The record batch length sizes nothing: each column is read at the length its own field node declares,
+            // which its buffers bound, and must then match the record batch length.
+            final long batchLength = batch.length();
+            if (!options.columnsAsList() && (batchLength < 0 || batchLength > Integer.MAX_VALUE)) {
+                throw new InvalidWireDataException("record batch declares an invalid length of " + batchLength);
+            }
+            int numRowsAdded = options.columnsAsList() ? 0 : (int) batchLength;
+
+            // include all columns as add-columns
+            for (int ci = 0; ci < numColumns; ++ci) {
+                final BarrageMessage.AddColumnData acd = new BarrageMessage.AddColumnData();
+                msg.addColumnData[ci] = acd;
+                msg.addColumnData[ci].data = new ArrayList<>();
+                acd.type = columnTypes[ci];
+                acd.componentType = componentTypes[ci];
+                if (nullColumns[ci]) {
+                    // a Null node has no buffers; the column's values are all null, so the node's length only has to
+                    // match the batch's, and no chunk of nulls is allocated for rows that no bytes back
+                    final int numElements;
+                    if (options.columnsAsList()) {
+                        try {
+                            numElements = ((SingleElementListHeaderReader<?>) readers.get(ci))
+                                    .readRowCountOfNullColumn(fieldNodeIter, bufferInfoIter, mi.inputStream);
+                        } catch (final IOException unexpected) {
+                            throw new UncheckedDeephavenException(unexpected);
+                        }
+                        if (ci == 0) {
+                            numRowsAdded = numElements;
+                        }
+                    } else {
+                        numElements = fieldNodeIter.next().numElements;
+                    }
+                    if (numElements != numRowsAdded) {
+                        throw new InvalidWireDataException(
+                                "Inconsistent num records per column: " + numRowsAdded + " != " + numElements);
+                    }
+                    continue;
+                }
+                try {
+                    acd.data.add(readers.get(ci).readChunk(
+                            fieldNodeIter, bufferInfoIter, mi.inputStream, null, 0, 0));
+                } catch (final IOException unexpected) {
+                    throw new UncheckedDeephavenException(unexpected);
+                }
+
+                if (options.columnsAsList() && ci == 0) {
+                    // we need to ensure that the number of rows added is consistent across all columns
+                    numRowsAdded = acd.data.get(0).size();
+                }
+                if (acd.data.get(0).size() != numRowsAdded) {
+                    throw new InvalidWireDataException(
+                            "Inconsistent num records per column: " + numRowsAdded + " != " + acd.data.get(0).size());
+                }
             }
 
-            if (options.columnsAsList() && ci == 0) {
-                // we need to ensure that the number of rows added is consistent across all columns
-                numRowsAdded = acd.data.get(0).size();
-            }
-            if (acd.data.get(0).size() != numRowsAdded) {
-                throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
-                        "Inconsistent num records per column: " + numRowsAdded + " != " + acd.data.get(0).size());
-            }
-            acd.type = columnTypes[ci];
-            acd.componentType = componentTypes[ci];
+            msg.length = numRowsAdded;
+            return msg;
+        } catch (final InvalidWireDataException e) {
+            msg.close();
+            throw invalidArgument("RecordBatch", e);
+        } catch (final RuntimeException e) {
+            msg.close();
+            throw e;
         }
+    }
 
-        msg.length = numRowsAdded;
-        return msg;
+    private static RuntimeException invalidArgument(final String what, final InvalidWireDataException e) {
+        return Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, "Invalid " + what + ": " + e.getMessage());
     }
 }

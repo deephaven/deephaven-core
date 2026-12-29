@@ -1,0 +1,40 @@
+# Checked on pull requests by .github/workflows/buf.yml, with buf 1.76.0. Run locally from the repository root:
+#   buf lint
+#   buf format -w      # then regenerate the committed stubs: ./gradlew :py-client:updateProtobuf :go:updateProtobuf
+#   git fetch upstream # "upstream": your remote for deephaven/deephaven-core
+#   buf breaking --against '.git#ref=upstream/main'
+version: v2
+modules:
+  - path: proto/proto-backplane-grpc/src/main/proto
+  - path: engine/api-proto/src/main/proto
+breaking:
+  use:
+    - FILE
+lint:
+  use:
+    - STANDARD
+  except:
+    - PACKAGE_VERSION_SUFFIX
+    - PACKAGE_DIRECTORY_MATCH
+    - DIRECTORY_SAME_PACKAGE
+    - PACKAGE_SAME_GO_PACKAGE
+    - RPC_REQUEST_RESPONSE_UNIQUE
+    - RPC_REQUEST_STANDARD_NAME
+    - RPC_RESPONSE_STANDARD_NAME
+  ignore_only:
+    ENUM_VALUE_PREFIX:
+      - engine/api-proto/src/main/proto/deephaven_core/engine/table_definition.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/console.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/hierarchicaltable.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/partitionedtable.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/session.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/storage.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/table.proto
+    ENUM_ZERO_VALUE_SUFFIX:
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/console.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/hierarchicaltable.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/inputtable.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/partitionedtable.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/session.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/storage.proto
+      - proto/proto-backplane-grpc/src/main/proto/deephaven_core/proto/table.proto

@@ -500,14 +500,14 @@ public class SsmChunkedPercentileOperator implements IterativeChunkedAggregation
         final long slot = destination * 2 + hi;
         SegmentedSortedMultiSet ssm = ssms.getUnsafe(slot);
         if (ssm == null) {
-            ssms.set(slot, ssm = ssmFactory.get());
+            ssms.getAndSetUnsafe(slot, ssm = ssmFactory.get());
         }
         return ssm;
     }
 
     private void clearSsm(long destination, int hi) {
         final long slot = destination * 2 + hi;
-        ssms.set(slot, null);
+        ssms.getAndSetUnsafe(slot, null);
     }
 
     @Override

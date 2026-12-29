@@ -7,7 +7,6 @@
 // @formatter:off
 package io.deephaven.extensions.barrage.chunk;
 
-import io.deephaven.base.verify.Assert;
 import io.deephaven.chunk.WritableDoubleChunk;
 import io.deephaven.chunk.WritableChunk;
 import io.deephaven.chunk.WritableLongChunk;
@@ -57,10 +56,15 @@ public class DoubleChunkReader extends BaseChunkReader<WritableDoubleChunk<Value
         final long validityBuffer = bufferInfoIter.nextLong();
         final long payloadBuffer = bufferInfoIter.nextLong();
 
+        // the payload must hold every declared element before the element count sizes any allocation
+        final long payloadRead = (long) nodeInfo.numElements * Double.BYTES;
+        WireValidation.checkBufferLength(DEBUG_NAME, "payload", payloadBuffer, payloadRead);
+
         final WritableDoubleChunk<Values> chunk = castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, nodeInfo.numElements),
+                nodeInfo.numElements,
+                totalRows,
                 WritableDoubleChunk::makeWritableChunk,
                 WritableChunk::asWritableDoubleChunk);
 
@@ -71,9 +75,6 @@ public class DoubleChunkReader extends BaseChunkReader<WritableDoubleChunk<Value
         final int numValidityLongs = options.useDeephavenNulls() ? 0 : (nodeInfo.numElements + 63) / 64;
         try (final WritableLongChunk<Values> isValid = WritableLongChunk.makeWritableChunk(numValidityLongs)) {
             readValidityBuffer(is, numValidityLongs, validityBuffer, isValid, DEBUG_NAME);
-
-            final long payloadRead = (long) nodeInfo.numElements * Double.BYTES;
-            Assert.geq(payloadBuffer, "payloadBuffer", payloadRead, "payloadRead");
 
             if (options.useDeephavenNulls()) {
                 useDeephavenNulls(is, nodeInfo, chunk, outOffset);

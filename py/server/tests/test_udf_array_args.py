@@ -18,6 +18,7 @@ import numpy as np
 
 from deephaven import DHError, dtypes, empty_table
 from deephaven.jcompat import dh_null_to_nan
+from deephaven.numpy import to_numpy
 from tests.testbase import BaseTestCase
 
 from .test_udf_scalar_args import (
@@ -177,9 +178,19 @@ def test_udf(x, y: np.ndarray[{_J_TYPE_NP_DTYPE_MAP[j_dtype]}]) -> np.bool_:
             def test_udf(p1: np.ndarray[str], *, p2=None) -> bool:
                 return bool(len(p1))
 
+            # A NumPy str array has no null, so a null String raises.
             t = (
                 empty_table(10)
                 .update(["X = i % 3", "Y = i % 2 == 0? `deephaven`: null"])
+                .group_by("X")
+            )
+            with self.assertRaises(DHError) as cm:
+                t.update(["X1 = test_udf(Y)"])
+            self.assertIn("the String data has a null", str(cm.exception))
+
+            t = (
+                empty_table(10)
+                .update(["X = i % 3", "Y = i % 2 == 0? `deephaven`: `core`"])
                 .group_by("X")
             )
             t1 = t.update(["X1 = test_udf(Y)"])
@@ -227,13 +238,15 @@ def test_udf(x, y: np.ndarray[{_J_TYPE_NP_DTYPE_MAP[j_dtype]}]) -> np.bool_:
             def test_udf(p1: np.ndarray[np.bool_], p2=None) -> bool:
                 return bool(len(p1))
 
+            # A NumPy bool array has no null, so a null Boolean raises.
             t = (
                 empty_table(10)
                 .update(["X = i % 3", "Y = i % 2 == 0? true : null"])
                 .group_by("X")
             )
-            t1 = t.update(["X1 = test_udf(Y)"])
-            self.assertEqual(t1.columns[2].data_type, dtypes.bool_)
+            with self.assertRaises(DHError) as cm:
+                t.update(["X1 = test_udf(Y)"])
+            self.assertIn("the Boolean data has a null", str(cm.exception))
             t = (
                 empty_table(10)
                 .update(["X = i % 3", "Y = i % 2 == 0? true : false"])
@@ -250,6 +263,48 @@ def test_udf(x, y: np.ndarray[{_J_TYPE_NP_DTYPE_MAP[j_dtype]}]) -> np.bool_:
 
             t2 = t.update(["X1 = test_udf(null, Y)"])
             self.assertEqual(3, t2.to_string(cols="X1").count("false"))
+
+    def test_explicit_bool_str_array(self) -> None:
+        # A Java Boolean[] or String[] is itself an Object[]. As the only argument of a call that is not vectorized,
+        # it must reach the UDF as one array, as it does in a vectorized call.
+        cases = {
+            "np.ndarray[np.bool_]": ("BA", "[True, False]"),
+            "np.ndarray[np.str_]": ("SA", "['a', 'b']"),
+            "np.ndarray[object]": ("NA", "[True, None, False]"),
+            "object": ("NA", "[True, None, False]"),
+            "Any": ("NS", "['a', None]"),
+            "": ("NS", "['a', None]"),
+        }
+        t = empty_table(1).update(
+            [
+                "BA = new Boolean[]{true, false}",
+                "SA = new String[]{`a`, `b`}",
+                "NA = new Boolean[]{true, null, false}",
+                "NS = new String[]{`a`, null}",
+            ]
+        )
+        for th, (col, expected) in cases.items():
+            with self.subTest(th or "no hint"):
+                hint = f": {th}" if th else ""
+                exec(
+                    f"def f(a{hint}) -> str:\n    return str([v.item() if isinstance(v, np.generic) else v for v in a])",
+                    globals(),
+                )
+                # The first formula is vectorized, the second is not.
+                t1 = t.update([f"R = f({col})", f"R2 = `` + f({col})"])
+                self.assertEqual(expected, to_numpy(t1, ["R"]).ravel()[0])
+                self.assertEqual(expected, to_numpy(t1, ["R2"]).ravel()[0])
+
+        # A null array reaches the UDF as one None argument.
+        t = empty_table(1).update(["NBA = (Boolean[]) null", "NSA = (String[]) null"])
+        for th in ("object", "Any", ""):
+            for col in ("NBA", "NSA"):
+                with self.subTest(f"null {col}, {th or 'no hint'}"):
+                    hint = f": {th}" if th else ""
+                    exec(f"def f(a{hint}) -> str:\n    return repr(a)", globals())
+                    t1 = t.update([f"R = f({col})", f"R2 = `` + f({col})"])
+                    self.assertEqual("None", to_numpy(t1, ["R"]).ravel()[0])
+                    self.assertEqual("None", to_numpy(t1, ["R2"]).ravel()[0])
 
     def test_unsupported(self):
         unsupported = {
@@ -345,14 +400,17 @@ def test_udf(x, y: np.ndarray[{_J_TYPE_NP_DTYPE_MAP[j_dtype]}]) -> bool:
                 z = dh_null_to_nan(p1, type_promotion=tp)
                 return z.dtype.type == np.float64 and np.any(np.isnan(z))
 
+            # A null Boolean raises before the UDF runs, so dh_null_to_nan never sees it.
             t = (
                 empty_table(100)
                 .update(["X = i % 10", "Y = i % 3 == 0? true : null"])
                 .group_by("X")
             )
-            rest = t.update(["X1 = test_udf(Y)"])
-            self.assertEqual(17, rest.to_string().count("true"))
+            with self.assertRaises(DHError) as cm:
+                t.update(["X1 = test_udf(Y)"])
+            self.assertIn("the Boolean data has a null", str(cm.exception))
 
+            t = empty_table(100).update(["X = i % 10", "Y = i % 3 == 0"]).group_by("X")
             with self.assertRaises(DHError) as cm:
                 t.update(["X1 = test_udf(Y, null, false)"])
             self.assertRegex(

@@ -368,6 +368,13 @@ public interface RowSet extends RowSequence, LongSizedDataStructure, SafeCloseab
          * </p>
          *
          * <p>
+         * After a search that found something (returned a value other than -1), the iterator can be stepped as usual:
+         * {@code nextLong()} returns the key right after the one the search returned. That key is then the iterator's
+         * current position, and a later search starts from it. For example, on keys 10, 20 and 30, a search that
+         * returns 20 followed by {@code nextLong()} gives 30.
+         * </p>
+         *
+         * <p>
          * Part of the contract of this method is that comp.compareTargetTo will only be called with values that are in
          * the underlying container.
          * </p>

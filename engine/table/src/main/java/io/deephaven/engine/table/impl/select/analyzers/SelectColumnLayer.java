@@ -98,8 +98,14 @@ final public class SelectColumnLayer extends SelectOrViewColumnLayer {
         if (userSuppliedContext != null) {
             this.executionContext = userSuppliedContext;
         } else {
-            // The job scheduler may require the auth context and update graph
-            this.executionContext = ExecutionContext.newBuilder().markSystemic().setUpdateGraph(updateGraph).build();
+            // The job scheduler may require the auth context and update graph. A column may construct table operations,
+            // as a partitioned table transform does, and a sort by two or more columns compiles its kernel the first
+            // time the JVM sees the sort's shape, so the QueryCompiler is captured too.
+            this.executionContext = ExecutionContext.newBuilder()
+                    .markSystemic()
+                    .setUpdateGraph(updateGraph)
+                    .captureQueryCompiler()
+                    .build();
         }
 
         dependencyBitSet = new BitSet();
