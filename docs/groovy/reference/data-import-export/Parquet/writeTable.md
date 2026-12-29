@@ -45,9 +45,9 @@ If not specified, the method uses `SNAPPY` compression.
 For other options, build a [`ParquetInstructions`](/core/javadoc/io/deephaven/parquet/table/ParquetInstructions.html) object with [`ParquetInstructions.builder`](/core/javadoc/io/deephaven/parquet/table/ParquetInstructions.html#builder()). The builder sets options such as:
 
 - Row groups, the horizontal slices of a Parquet file that each store a subset of the rows for every column. See [Supported Parquet formats](../../../how-to-guides/data-import-export/parquet-formats.md).
-- Metadata file generation.
-- [Data Index](../../../how-to-guides/data-indexes.md) columns.
-- S3 and Google Cloud Storage access.
+- Metadata file generation
+- [Data Index](../../../how-to-guides/data-indexes.md) columns
+- S3 and Google Cloud Storage access
 
 By default, `writeTable` persists the Data Indexes present on the source table. To persist only specific indexes, list their key columns with [`addIndexColumns`](/core/javadoc/io/deephaven/parquet/table/ParquetInstructions.Builder.html#addIndexColumns(java.lang.String...)) or [`addAllIndexColumns`](/core/javadoc/io/deephaven/parquet/table/ParquetInstructions.Builder.html#addAllIndexColumns(java.lang.Iterable)). Deephaven computes any listed index that the source table lacks. To write no index files, pass an empty list to [`addAllIndexColumns`](/core/javadoc/io/deephaven/parquet/table/ParquetInstructions.Builder.html#addAllIndexColumns(java.lang.Iterable)).
 
