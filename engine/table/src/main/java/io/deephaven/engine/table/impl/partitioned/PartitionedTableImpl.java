@@ -691,8 +691,9 @@ public class PartitionedTableImpl extends LivenessArtifact implements Partitione
             final ColumnSource<Table> constituentColumnSource = parent.getColumnSource(constituentColumnName);
             try (final RowSequence prevRows = usePrev ? parent.getRowSet().copyPrev() : null) {
                 final RowSequence rowsToCheck = usePrev ? prevRows : parent.getRowSet();
-                validateConstituents(constituentDefinition, constituentColumnSource, rowsToCheck,
-                        parent.isRefreshing());
+                final ColumnSource<Table> sourceToCheck =
+                        usePrev ? constituentColumnSource.getPrevSource() : constituentColumnSource;
+                validateConstituents(constituentDefinition, sourceToCheck, rowsToCheck, parent.isRefreshing());
             }
             final QueryTable child = parent.getSubTable(
                     parent.getRowSet(), parent.getModifiedColumnSetForUpdates(), parent.getAttributes());

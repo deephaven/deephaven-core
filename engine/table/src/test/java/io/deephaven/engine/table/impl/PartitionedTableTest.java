@@ -35,6 +35,8 @@ import io.deephaven.engine.testutil.generator.SortedLongGenerator;
 import io.deephaven.engine.testutil.testcase.RefreshingTableTestCase;
 import io.deephaven.engine.updategraph.NotificationQueue;
 import io.deephaven.engine.updategraph.UpdateGraph;
+import io.deephaven.engine.updategraph.UpdateGraphWaitForbiddenException;
+import io.deephaven.engine.updategraph.UpdateGraphWaitGuard;
 import io.deephaven.engine.util.TableTools;
 import io.deephaven.engine.util.systemicmarking.SystemicObjectTracker;
 import io.deephaven.parquet.table.ParquetInstructions;
@@ -44,6 +46,7 @@ import io.deephaven.util.mutable.MutableLong;
 import io.deephaven.util.FindExceptionCause;
 import io.deephaven.util.SafeCloseable;
 import org.apache.commons.lang3.mutable.MutableBoolean;
+import org.apache.commons.lang3.mutable.MutableObject;
 import org.jetbrains.annotations.NotNull;
 import org.junit.Test;
 import org.junit.experimental.categories.Category;
@@ -2177,6 +2180,60 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
                 error -> FindExceptionCause.isOrCausedBy(error,
                         TableDefinition.IncompatibleTableDefinitionException.class).isPresent()));
         assertTrue(partitionedTable.table().isFailed());
+    }
+
+    /**
+     * A partitioned table created before its underlying table has notified in a cycle starts from the previous row set,
+     * so validation must read the previous constituents. Row 1 has no current constituent when validation runs. A
+     * failed validation makes creation wait for the update graph lock, which is forbidden here.
+     */
+    @Test
+    public void testValidatePreviousConstituentsRemoved() {
+        final Table matching = newTable(intCol("X", 1));
+        final QueryTable underlying =
+                testRefreshingTable(i(0, 1).toTracking(), col("Constituent", matching, matching));
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        final MutableObject<PartitionedTable> partitionedTable = new MutableObject<>();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            try (final SafeCloseable ignored = UpdateGraphWaitGuard.forbidWaits()) {
+                removeRows(underlying, i(1));
+                partitionedTable.setValue(PartitionedTableFactory.of(underlying));
+                assertEquals(2, partitionedTable.getValue().table().getRowSet().sizePrev());
+            } finally {
+                underlying.notifyListeners(i(), i(1), i());
+                updateGraph.markSourcesRefreshedForUnitTests();
+            }
+        }, false);
+
+        assertFalse(partitionedTable.getValue().table().isFailed());
+        assertEquals(1, partitionedTable.getValue().table().size());
+    }
+
+    /**
+     * Row 1 changes from a mismatched constituent to a matching one in the cycle that creates the partitioned table.
+     * Validation rejects the previous constituent, so creation can only succeed after the cycle, and must wait for the
+     * update graph lock.
+     */
+    @Test
+    public void testValidatePreviousConstituentsMismatched() {
+        final Table matching = newTable(intCol("X", 1));
+        final Table mismatched = newTable(intCol("W", 1));
+        final QueryTable underlying =
+                testRefreshingTable(i(0, 1).toTracking(), col("Constituent", matching, mismatched));
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        updateGraph.runWithinUnitTestCycle(() -> {
+            try (final SafeCloseable ignored = UpdateGraphWaitGuard.forbidWaits()) {
+                addToTable(underlying, i(1), col("Constituent", matching));
+                assertThrows(UpdateGraphWaitForbiddenException.class, () -> PartitionedTableFactory.of(underlying));
+            } finally {
+                underlying.notifyListeners(i(), i(), i(1));
+                updateGraph.markSourcesRefreshedForUnitTests();
+            }
+        }, false);
+
+        assertEquals(2, PartitionedTableFactory.of(underlying).table().size());
     }
 
     @Test
