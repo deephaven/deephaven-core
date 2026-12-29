@@ -390,7 +390,7 @@ public final class TypeAttributor {
      * As the parser: only {@code !} and unary minus are supported. {@code !} on a boolean keeps the operand's type, and
      * so does minus on a number literal, which stays a constant as in Java; otherwise {@code !} becomes not, and minus
      * becomes negate, unboxing a boxed operand first. No negate takes a boolean, so minus on one fails, as does minus
-     * on a float or double literal equal to MAX_VALUE, which is the type's null value.
+     * on a constant equal to MAX_VALUE of float or double, which gives the type's null value.
      */
     private void typeUnary(final UnaryExpr n) {
         final UnaryExpr.Operator op = n.getOperator();
@@ -404,9 +404,9 @@ public final class TypeAttributor {
         }
         final Class<?> operandType = operand.getData(TYPE);
         if (op == UnaryExpr.Operator.MINUS) {
-            final RuntimeException nullLiteral = negatedNullFloatingLiteral(operand);
-            if (nullLiteral != null) {
-                n.setData(FAILURE, nullLiteral);
+            final RuntimeException ontoNull = negatedConstantOntoNull(n);
+            if (ontoNull != null) {
+                n.setData(FAILURE, ontoNull);
                 return;
             }
         }
@@ -1017,27 +1017,21 @@ public final class TypeAttributor {
         return new BigInteger(digits, radix).equals(BigInteger.ONE.shiftLeft(63));
     }
 
-    // The failure for minus on a float or double literal equal to MAX_VALUE, which makes NULL_FLOAT or NULL_DOUBLE;
-    // null
-    // for any other operand.
-    private static RuntimeException negatedNullFloatingLiteral(final Expression operand) {
-        Expression literal = operand;
-        while (literal.isEnclosedExpr()) {
-            literal = literal.asEnclosedExpr().getInner();
-        }
-        if (!literal.isDoubleLiteralExpr()) {
+    // The failure for minus on a constant that gives its type's null value (-1.7976931348623157e308,
+    // -(float) 3.4028235e38), which would read as null; null when the operand is not a constant or the value is not
+    // null. Only float and double get there: an int or long constant negates to null only from MIN, itself rejected.
+    private static RuntimeException negatedConstantOntoNull(final UnaryExpr n) {
+        final Object value = constantValue(n);
+        if (value == null) {
             return null;
         }
-        final String value = literal.asDoubleLiteralExpr().getValue();
-        final String digits = value.replace("_", "");
-        if (Character.toLowerCase(value.charAt(value.length() - 1)) == 'f') {
-            return Float.parseFloat(digits) != Float.MAX_VALUE ? null
-                    : new IllegalArgumentException("Float literal -" + value
-                            + ": -Float.MAX_VALUE is NULL_FLOAT, which reads as null; use NULL_FLOAT or null");
+        final Class<?> type = TypeUtils.getUnboxedType(value.getClass());
+        if (!value.equals(NULL_VALUES.get(type))) {
+            return null;
         }
-        return Double.parseDouble(digits) != Double.MAX_VALUE ? null
-                : new IllegalArgumentException("Double literal -" + value
-                        + ": -Double.MAX_VALUE is NULL_DOUBLE, which reads as null; use NULL_DOUBLE or null");
+        final String name = "NULL_" + type.getSimpleName().toUpperCase();
+        return new IllegalArgumentException(
+                n + " is " + name + ", which reads as null; use " + name + " or null");
     }
 
     // The failure for a primitive cast of a constant that gives ret's null value ((byte) -128), which would read as

@@ -166,14 +166,14 @@ public class FormulaOperatorSemanticsTest extends FormulaBackendTestBase {
         assertEquals(List.of(), failures);
     }
 
-    // A negated float or double literal equal to -MAX_VALUE is NULL_FLOAT or NULL_DOUBLE, whatever its spelling and
-    // however many minuses or parentheses surround it, so the parser rejects it as it does Long.MIN_VALUE.
+    // A negated float or double constant equal to -MAX_VALUE is NULL_FLOAT or NULL_DOUBLE, whatever its spelling and
+    // however many minuses, casts or parentheses surround it, so the parser rejects it as it does Long.MIN_VALUE.
     @Test
     public void floatAndDoubleNullLiteralsRejectedNamingNullConstant() {
         final Table source = TableTools.emptyTable(1);
         final List<String> failures = new ArrayList<>();
         for (final String literal : List.of("-3.4028235e38f", "-3.4028235E38F", "-0x1.fffffeP+127f",
-                "-(3.4028235e38f)", "- -3.4028235e38f")) {
+                "-(3.4028235e38f)", "- -3.4028235e38f", "-(float) 3.4028235e38", "(byte) -(float) 3.4028235e38")) {
             try {
                 assertFormulaAndFilterThrow(source, literal, Exception.class, "use NULL_FLOAT or null");
             } catch (final AssertionError e) {
@@ -182,7 +182,8 @@ public class FormulaOperatorSemanticsTest extends FormulaBackendTestBase {
         }
         for (final String literal : List.of("-1.7976931348623157e308", "-1.7976931348623157E308",
                 "-0x1.fffffffffffffP+1023", "-1.7976931348623158e308", "-1.79769313486231570e308d",
-                "-(1.7976931348623157e308)", "- -1.7976931348623157e308", "-(-1.7976931348623157e308)")) {
+                "-(1.7976931348623157e308)", "- -1.7976931348623157e308", "-(-1.7976931348623157e308)",
+                "-(double) 1.7976931348623157E308", "(float) -(double) 1.7976931348623157E308")) {
             try {
                 assertFormulaAndFilterThrow(source, literal, Exception.class, "use NULL_DOUBLE or null");
             } catch (final AssertionError e) {
@@ -191,7 +192,8 @@ public class FormulaOperatorSemanticsTest extends FormulaBackendTestBase {
         }
         // MAX_VALUE itself, and negation of anything else, are ordinary values
         for (final Object[] c : new Object[][] {{"1.7976931348623157e308", Double.MAX_VALUE},
-                {"3.4028235e38f", Float.MAX_VALUE}, {"- -1.5", 1.5}, {"-1.5", -1.5}}) {
+                {"3.4028235e38f", Float.MAX_VALUE}, {"- -1.5", 1.5}, {"-1.5", -1.5}, {"-(double) 1.5", -1.5},
+                {"-(float) 1.5", -1.5f}, {"-(int) 5", -5}}) {
             try {
                 assertFormulaAndFilter(source, (String) c[0], c[1]);
             } catch (final AssertionError | RuntimeException e) {
