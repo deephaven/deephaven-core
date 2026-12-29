@@ -4,7 +4,7 @@ title: Null, NaN, and infinity values
 
 Null, not-a-number (NaN), and infinity values can unexpectedly appear in your datasets and disrupt calculations if you don't handle them. In a [real-time table](../conceptual/table-types.md), any update can bring in a new one, so it pays to handle them in the query itself.
 
-This guide shows you how to keep your data analysis running smoothly. It lists the constants Deephaven provides for these special values, then shows how [built-in functions](./built-in-functions.md) treat them and how to replace them, [filter](./use-filters.md) them out, and check for them in your own [Groovy closures](./groovy-closures.md).
+This guide shows you how to keep your data analysis running smoothly. It lists the constants Deephaven provides for these special values, then shows how [built-in functions](./built-in-functions.md) and [aggregations](./combined-aggregations.md) treat them and how to replace them, [filter](./use-filters.md) them out, and check for them in your own [Groovy closures](./groovy-closures.md).
 
 **Nulls** represent missing data. For a [primitive](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html) numeric type or `char`, Deephaven reserves one value of the type as its null. For example, it reserves `-32768` as the null value for the primitive `short` data type, so the minimum `short` value is `-32767` instead of the traditional `-32768`. Booleans and object types use Java `null` instead.
 
@@ -139,6 +139,45 @@ Where the input is null, `Y1` is null. Where the input is NaN or infinite, `Y2`,
 
 Arithmetic [operators](./operators.md#arithmetic-operators) in [query strings](./query-string-overview.md) treat nulls the same way: if either operand is null, the result is null. To test for a null, use `X == NULL_DOUBLE`. To test for a NaN, use [`isNaN(X)`](/core/javadoc/io/deephaven/function/Numeric.html#isNaN(double)), because `X == NAN_DOUBLE` is never `true`. [Comparison operators](./operators.md#comparison-operators) covers the other null and NaN comparison rules.
 
+### Aggregations
+
+The [`AggMin`](../reference/table-operations/group-and-aggregate/AggMin.md), [`AggMax`](../reference/table-operations/group-and-aggregate/AggMax.md), [`AggMed`](../reference/table-operations/group-and-aggregate/AggMed.md), and [`AggPct`](../reference/table-operations/group-and-aggregate/AggPct.md) aggregations skip null values. By default, they return NaN for a group that contains any NaN value.
+
+To leave NaN values out of the calculation, set `ignoreNaN` to `true`. The aggregation then treats NaN like null, so a group with only null and NaN values returns null.
+
+Pass `ignoreNaN` as a `boolean` argument:
+
+- For [`AggMin`](../reference/table-operations/group-and-aggregate/AggMin.md) and [`AggMax`](../reference/table-operations/group-and-aggregate/AggMax.md), the only `boolean` argument is `ignoreNaN`.
+- For [`AggMed`](../reference/table-operations/group-and-aggregate/AggMed.md) and [`AggPct`](../reference/table-operations/group-and-aggregate/AggPct.md), pass two `boolean` arguments. The first is `average`, which sets whether to average the two middle values. The second is `ignoreNaN`.
+
+In the following example, group `0` has one NaN value, group `1` has only NaN values, and group `2` has none:
+
+```groovy order=source,result
+import static io.deephaven.api.agg.Aggregation.AggMax
+import static io.deephaven.api.agg.Aggregation.AggMed
+
+source = emptyTable(12).update(
+    "Group = ii % 3",
+    "Value = (Group == 1 || ii == 3) ? NAN_DOUBLE : (double) ii",
+)
+
+result = source.aggBy([
+    AggMax("MaxKeepNaN = Value"),
+    // ignoreNaN = true
+    AggMax(true, "MaxIgnoreNaN = Value"),
+    AggMed("MedianKeepNaN = Value"),
+    // average = true, ignoreNaN = true
+    AggMed(true, true, "MedianIgnoreNaN = Value"),
+], "Group")
+```
+
+The [`minBy`](../reference/table-operations/group-and-aggregate/minBy.md), [`maxBy`](../reference/table-operations/group-and-aggregate/maxBy.md), and [`medianBy`](../reference/table-operations/group-and-aggregate/medianBy.md) methods have no `ignoreNaN` parameter. Use [`aggAllBy`](../reference/table-operations/group-and-aggregate/AggAllBy.md) instead, with an aggregation such as [`AggSpec.max(true)`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#max(boolean)).
+
+To change the default for every aggregation that doesn't set `ignoreNaN`, use the [aggregation configuration properties](./configuration/configuration-properties.md#aggregations).
+
+> [!NOTE]
+> A median or percentile that averages negative infinity and positive infinity is NaN, even when `ignoreNaN` is `true`.
+
 ### Replace values
 
 Replacing null, NaN, and infinity values is a common practice when a dataset should have a default value. The following code block uses [built-in functions](./built-in-functions.md) to replace each kind of value with `-1`:
@@ -239,6 +278,8 @@ result = source.update(
 - [Ternary conditional operator](./ternary-if-how-to.md)
 - [Groovy closures in queries](./groovy-closures.md)
 - [Casting](./casting.md)
+- [Combined aggregations](./combined-aggregations.md)
+- [Configuration properties reference](./configuration/configuration-properties.md)
 - [Auto-imported functions](../reference/query-language/query-library/auto-imported/index.md)
 - [Basic functions](../reference/query-language/query-library/auto-imported/basic.md)
 - [Constants](../reference/query-language/query-library/auto-imported/constants.md)
@@ -247,6 +288,15 @@ result = source.update(
 - [`meta`](../reference/table-operations/metadata/meta.md)
 - [`update`](../reference/table-operations/select/update.md)
 - [`where`](../reference/table-operations/filter/where.md)
+- [`aggBy`](../reference/table-operations/group-and-aggregate/aggBy.md)
+- [`aggAllBy`](../reference/table-operations/group-and-aggregate/AggAllBy.md)
+- [`AggMin`](../reference/table-operations/group-and-aggregate/AggMin.md)
+- [`AggMax`](../reference/table-operations/group-and-aggregate/AggMax.md)
+- [`AggMed`](../reference/table-operations/group-and-aggregate/AggMed.md)
+- [`AggPct`](../reference/table-operations/group-and-aggregate/AggPct.md)
+- [`minBy`](../reference/table-operations/group-and-aggregate/minBy.md)
+- [`maxBy`](../reference/table-operations/group-and-aggregate/maxBy.md)
+- [`medianBy`](../reference/table-operations/group-and-aggregate/medianBy.md)
 - [Nulls](../reference/query-language/types/nulls.md)
 - [NaNs](../reference/query-language/types/NaNs.md)
 - [Javadoc](/core/javadoc/io/deephaven/util/QueryConstants.html)

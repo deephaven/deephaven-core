@@ -4,7 +4,7 @@ title: Null, NaN, and infinity values
 
 Null, not-a-number (NaN), and infinity values can unexpectedly appear in your datasets and disrupt calculations if you don't handle them. In a [real-time table](../conceptual/table-types.md), any update can bring in a new one, so it pays to handle them in the query itself.
 
-This guide shows you how to keep your data analysis running smoothly. It lists the constants Deephaven provides for these special values, then shows how [built-in functions](./built-in-functions.md) treat them and how to replace them, [filter](./use-filters.md) them out, and check for them in your own [Python functions](./python-functions.md).
+This guide shows you how to keep your data analysis running smoothly. It lists the constants Deephaven provides for these special values, then shows how [built-in functions](./built-in-functions.md) and [aggregations](./combined-aggregations.md) treat them and how to replace them, [filter](./use-filters.md) them out, and check for them in your own [Python functions](./python-functions.md).
 
 **Nulls** represent missing data. For a [primitive](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html) numeric type or `char`, Deephaven reserves one value of the type as its null. For example, it reserves `-32768` as the null value for the primitive `short` data type, so the minimum `short` value is `-32767` instead of the traditional `-32768`. Booleans and object types use Java `null` instead.
 
@@ -167,6 +167,42 @@ Where the input is null, `Y1` is null. Where the input is NaN or infinite, `Y2`,
 
 Arithmetic [operators](./operators.md#arithmetic-operators) in [query strings](./query-string-overview.md) treat nulls the same way: if either operand is null, the result is null. To test for a null, use `X == NULL_DOUBLE`. To test for a NaN, use [`isNaN(X)`](/core/javadoc/io/deephaven/function/Numeric.html#isNaN(double)), because `X == NAN_DOUBLE` is never `true`. [Comparison operators](./operators.md#comparison-operators) covers the other null and NaN comparison rules.
 
+### Aggregations
+
+The [`agg.min_`](../reference/table-operations/group-and-aggregate/AggMin.md), [`agg.max_`](../reference/table-operations/group-and-aggregate/AggMax.md), [`agg.median`](../reference/table-operations/group-and-aggregate/AggMed.md), and [`agg.pct`](../reference/table-operations/group-and-aggregate/AggPct.md) aggregations skip null values. By default, they return NaN for a group that contains any NaN value.
+
+To leave NaN values out of the calculation, set `ignore_nan` to `True`. The aggregation then treats NaN like null, so a group with only null and NaN values returns null.
+
+In the following example, group `0` has one NaN value, group `1` has only NaN values, and group `2` has none:
+
+```python order=source,result
+from deephaven import agg, empty_table
+
+source = empty_table(12).update(
+    [
+        "Group = ii % 3",
+        "Value = (Group == 1 || ii == 3) ? NAN_DOUBLE : (double) ii",
+    ]
+)
+
+result = source.agg_by(
+    [
+        agg.max_("MaxKeepNaN = Value"),
+        agg.max_("MaxIgnoreNaN = Value", ignore_nan=True),
+        agg.median("MedianKeepNaN = Value"),
+        agg.median("MedianIgnoreNaN = Value", ignore_nan=True),
+    ],
+    by="Group",
+)
+```
+
+The [`min_by`](../reference/table-operations/group-and-aggregate/minBy.md), [`max_by`](../reference/table-operations/group-and-aggregate/maxBy.md), and [`median_by`](../reference/table-operations/group-and-aggregate/medianBy.md) methods have no `ignore_nan` parameter. Use [`agg_all_by`](../reference/table-operations/group-and-aggregate/AggAllBy.md) instead, with an aggregation such as [`agg.max_(ignore_nan=True)`](../reference/table-operations/group-and-aggregate/AggMax.md).
+
+To change the default for every aggregation that doesn't set `ignore_nan`, use the [aggregation configuration properties](./configuration/configuration-properties.md#aggregations).
+
+> [!NOTE]
+> A median or percentile that averages negative infinity and positive infinity is NaN, even when `ignore_nan` is `True`.
+
 ### Replace values
 
 Replacing null, NaN, and infinity values is a common practice when a dataset should have a default value. The following code block uses [built-in functions](./built-in-functions.md) to replace each kind of value with `-1`:
@@ -291,6 +327,8 @@ result = source.update(
 - [Operators in query strings](./operators.md)
 - [Ternary conditional operator](./ternary-if-how-to.md)
 - [Python functions in query strings](./python-functions.md)
+- [Combined aggregations](./combined-aggregations.md)
+- [Configuration properties reference](./configuration/configuration-properties.md)
 - [Auto-imported functions](../reference/query-language/query-library/auto-imported/index.md)
 - [Basic functions](../reference/query-language/query-library/auto-imported/basic.md)
 - [Constants](../reference/query-language/query-library/auto-imported/constants.md)
@@ -299,6 +337,15 @@ result = source.update(
 - [`meta_table`](../reference/table-operations/metadata/meta_table.md)
 - [`update`](../reference/table-operations/select/update.md)
 - [`where`](../reference/table-operations/filter/where.md)
+- [`agg_by`](../reference/table-operations/group-and-aggregate/aggBy.md)
+- [`agg_all_by`](../reference/table-operations/group-and-aggregate/AggAllBy.md)
+- [`agg.min_`](../reference/table-operations/group-and-aggregate/AggMin.md)
+- [`agg.max_`](../reference/table-operations/group-and-aggregate/AggMax.md)
+- [`agg.median`](../reference/table-operations/group-and-aggregate/AggMed.md)
+- [`agg.pct`](../reference/table-operations/group-and-aggregate/AggPct.md)
+- [`min_by`](../reference/table-operations/group-and-aggregate/minBy.md)
+- [`max_by`](../reference/table-operations/group-and-aggregate/maxBy.md)
+- [`median_by`](../reference/table-operations/group-and-aggregate/medianBy.md)
 - [Nulls](../reference/query-language/types/nulls.md)
 - [NaNs](../reference/query-language/types/NaNs.md)
 - [Pydoc](/core/pydoc/code/deephaven.constants.html)
