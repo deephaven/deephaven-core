@@ -394,7 +394,7 @@ Deephaven can save data indexes with your data when you [write a table to Parque
 
 A [static](../conceptual/table-types.md) table read from Parquet files with saved indexes has two kinds of data index, and [`where`](../reference/table-operations/filter/where.md) can use them at different times:
 
-- A file-level data index is the index stored on disk with each file's data. Nothing has to compute it first, so [`where`](../reference/table-operations/filter/where.md) uses it directly to filter that file without loading the entire index into memory.
+- A file-level data index is the index stored on disk with each file's data. Nothing has to compute it first, so [`where`](../reference/table-operations/filter/where.md) uses it directly to filter that file without loading the entire index into memory. The index's key columns must exactly match the filter's columns. For example, a filter on `Key1` can't use a saved index on `Key1` and `Key2` this way.
 - A table-level data index covers the whole table. You create one with [`data_index`](../reference/engine/data-index.md). When you [load static data from a Parquet file](./data-import-export/parquet-import.md), Deephaven also registers a table-level index for each saved index. Registering attaches the index to the table without building it.
 
 [`where`](../reference/table-operations/filter/where.md) never computes a table-level index, so it uses a registered index only after something else computes it. Any of these computes it:
