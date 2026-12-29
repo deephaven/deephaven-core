@@ -89,7 +89,7 @@ cp ~/deephaven-data/autoimport_output/python/*.md docs/python/reference/query-la
 cp ~/deephaven-data/autoimport_output/groovy/*.md docs/groovy/reference/query-language/query-library/auto-imported/
 ```
 
-The script writes every page, including `data-types.md`, which has hand-written sections that the script does not produce. After you copy the files, restore `data-types.md` from git, and add or remove only the rows that changed. Also restore any other page that is not meant to change. The script does not write `index.md`, which is maintained by hand.
+The script writes every page, including `data-types.md`, which has hand-written sections that the script does not produce. After you copy the files, restore `data-types.md` from git, and add or remove only the rows that changed, keeping the existing descriptions and link labels. Also restore any other page that is not meant to change. The script does not write `index.md`, which is maintained by hand.
 
 ### Step 6: Stop the server
 

@@ -388,7 +388,7 @@ result = source.update("Hex = Integer.toHexString(X)", "AtLeast10 = Math.max(X, 
     },
     "data-types": {
         "title": "Data types",
-        "description": "Type casting and data structure utilities.",
+        "description": "Casting functions, type and array utility classes, compressed strings, and table assertions.",
         "source_class": "io.deephaven.function.Cast",
     },
 }

@@ -61,6 +61,7 @@ dependencies {
     }
 
     testImplementation TestTools.projectDependency(project, 'extensions-s3')
+    testImplementation platform(libs.netty.bom)
     testImplementation libs.junit4
 
     testImplementation libs.testcontainers
