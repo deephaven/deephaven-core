@@ -349,14 +349,25 @@ public final class JavacShaping extends GenericVisitorAdapter<Class<?>, JavacSha
     private final Set<Node> receiversRendered = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Set<Node> branchesRendered = Collections.newSetFromMap(new IdentityHashMap<>());
 
-    // A conditional branch with its recorded conversions: a null value's qualified QueryConstants field, so a column or
-    // variable of its name cannot capture it, and a box as a cast.
+    // A QueryConstants null value: its bare name, as the static import binds it, unless a column or variable of that
+    // name claims it; then the qualified name, which a column or variable named io could capture in turn.
+    private Expression nullConstant(final Member field) {
+        final NameExpr bare = bindCreatedNames(new NameExpr(field.getName()));
+        final NameResolver.Binding binding = bare.getData(NameResolver.BINDING);
+        if (binding.kind() == NameResolver.Kind.STATIC_IMPORT
+                && binding.type() == ((java.lang.reflect.Field) field).getType()) {
+            return bare;
+        }
+        return new FieldAccessExpr(bindCreatedNames(new NameExpr("io.deephaven.util.QueryConstants")),
+                field.getName());
+    }
+
+    // A conditional branch with its recorded conversions: a null value's QueryConstants field, and a box as a cast.
     private Expression renderBranch(final Expression branch, final List<Member> chain) {
         Expression out = branch;
         for (final Member member : chain) {
             if (member instanceof java.lang.reflect.Field) {
-                out = new FieldAccessExpr(bindCreatedNames(new NameExpr("io.deephaven.util.QueryConstants")),
-                        member.getName());
+                out = nullConstant(member);
             } else {
                 final Expression uncast = out;
                 final CastExpr cast = new CastExpr(
@@ -435,8 +446,7 @@ public final class JavacShaping extends GenericVisitorAdapter<Class<?>, JavacSha
         Expression out = argument;
         for (final Member member : chain) {
             if (member instanceof java.lang.reflect.Field) {
-                out = new FieldAccessExpr(bindCreatedNames(new NameExpr("io.deephaven.util.QueryConstants")),
-                        member.getName());
+                out = nullConstant(member);
             } else if (member.getDeclaringClass() == io.deephaven.vector.VectorConversions.class) {
                 out = new MethodCallExpr(bindCreatedNames(new NameExpr("VectorConversions")), member.getName(),
                         new NodeList<>(out));

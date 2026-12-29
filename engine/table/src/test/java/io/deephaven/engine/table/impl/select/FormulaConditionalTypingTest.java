@@ -317,6 +317,37 @@ public class FormulaConditionalTypingTest extends FormulaBackendTestBase {
         assertEquals("", String.join("\n", mismatches));
     }
 
+    // A null branch beside a number still compiles when the filter reads a column or query-scope variable named io,
+    // the first name of a qualified QueryConstants. A filter, since the generated formula class already spells types
+    // as io.deephaven... where such a column is in scope.
+    @Test
+    public void nullConstantNotCapturedByNameIo() {
+        final Table column = source().update("io = 5");
+        QueryScope.addParam("io", 5);
+        final Table scope = source();
+        final List<String> mismatches = new ArrayList<>();
+        for (final Table t : List.of(column, scope)) {
+            final String where = t == column ? "column: " : "scope: ";
+            for (final Object[] c : new Object[][] {{"isNull(io + (X > 1 ? null : 1))", List.of(1L)},
+                    {"isNull(io + (X > 1 ? 1.5 : null))", List.of(0L)}}) {
+                try {
+                    final List<Long> kept = filterPositions(t, (String) c[0]);
+                    if (!c[1].equals(kept)) {
+                        mismatches.add(where + c[0] + " kept " + kept);
+                    }
+                } catch (final RuntimeException e) {
+                    Throwable root = e;
+                    while (root.getCause() != null) {
+                        root = root.getCause();
+                    }
+                    mismatches.add(where + c[0] + " threw " + String.valueOf(root.getMessage()).lines()
+                            .filter(l -> l.contains("error:")).findFirst().orElse(root.toString()));
+                }
+            }
+        }
+        assertEquals("", String.join("\n", mismatches));
+    }
+
     // A Boolean column or null beside a boolean keeps the nullable Boolean, and `!` passes its null through where
     // Java would unbox and throw. As a filter predicate a null result throws, as a plain Boolean column does.
     @Test
