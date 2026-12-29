@@ -21,7 +21,7 @@ AggSum(String... pairs)
 
 <Param name="pairs" type="String...">
 
-One or more input/output column name pairs. To sum every column that isn't a key column, pass [`AggSpec.sum()`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#sum()) to [`aggAllBy`](./AggAllBy.md) instead.
+One or more input/output column name pairs. To sum every column that isn't a key column, pass [`AggSpec.sum`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#sum()) to [`aggAllBy`](./AggAllBy.md) instead.
 
 - `"X"` outputs the total sum of values in the `X` column for each group.
 - `"Y = X"` outputs the total sum of values in the `X` column for each group and renames it to `Y`.
@@ -41,7 +41,7 @@ When the source table is refreshing, the result updates as rows are added, remov
 
 ## When to use `AggSum`
 
-Use `AggSum` to sum selected columns, rename the output, or compute the sum alongside other [aggregations](../../../how-to-guides/combined-aggregations.md) in one [`aggBy`](./aggBy.md) call. To sum every column that isn't a key column and compute nothing else, [`sumBy`](./sumBy.md) is shorter. `sumBy` gives the same result as passing [`AggSpec.sum()`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#sum()) to [`aggAllBy`](./AggAllBy.md). `AggSum` also works as one of the aggregations passed to [`rollup`](../create/rollup.md).
+Use `AggSum` to sum selected columns, rename the output, or compute the sum alongside other [aggregations](../../../how-to-guides/combined-aggregations.md) in one [`aggBy`](./aggBy.md) call. To sum every column that isn't a key column and compute nothing else, [`sumBy`](./sumBy.md) is shorter. `sumBy` gives the same result as passing [`AggSpec.sum`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#sum()) to [`aggAllBy`](./AggAllBy.md). `AggSum` also works as one of the aggregations passed to [`rollup`](../create/rollup.md).
 
 ## Examples
 

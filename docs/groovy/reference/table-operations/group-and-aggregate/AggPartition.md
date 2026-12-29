@@ -51,7 +51,7 @@ Choose between `AggPartition` and the related partitioning methods by the result
 
 In this example, `AggPartition` creates a column of subtables named `Subtables`, one per group of `Letter`, next to a `Count` column from [`AggCount`](./AggCount.md). Each subtable contains the rows of `source` for that letter, and the `result` table has one row for each letter.
 
-To extract a subtable, the example calls [`getColumnSource`](../metadata/getColumnSource.md) to get the [`ColumnSource`](/core/javadoc/io/deephaven/engine/table/ColumnSource.html) for `Subtables`, then calls `get` with a row key. In this static `result` table, the rows for `A` and `B` have row keys `0` and `1`.
+To extract a subtable, the example calls [`getColumnSource`](../metadata/getColumnSource.md) to get the [`ColumnSource`](/core/javadoc/io/deephaven/engine/table/ColumnSource.html) for `Subtables`, then calls [`get`](/core/javadoc/io/deephaven/engine/table/ColumnSource.html#get(long)) with a row key. In this static `result` table, the rows for `A` and `B` have row keys `0` and `1`.
 
 ```groovy order=source,result,resultA,resultB
 import static io.deephaven.api.agg.Aggregation.AggCount

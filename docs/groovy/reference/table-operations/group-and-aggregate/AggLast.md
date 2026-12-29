@@ -38,7 +38,7 @@ An aggregation that computes the last value of each input column for each group.
 
 ## When to use `AggLast`
 
-Use `AggLast` in [`aggBy`](./aggBy.md) when the last value is one of several [aggregations](../../../how-to-guides/combined-aggregations.md) computed for the same groups. To get the value from the row with the largest value in another column, [sort](../sort/sort.md) by that column first, or use [`AggSortedLast`](./AggSortedLast.md). When the last value is the only aggregation you need and you want it for every column that isn't a key column, use [`lastBy`](./lastBy.md), which needs no aggregation object. `AggLast` also works as one of the aggregations passed to [`rollup`](../create/rollup.md), except on a blink table.
+Use `AggLast` in [`aggBy`](./aggBy.md) when the last value is one of several [aggregations](../../../how-to-guides/combined-aggregations.md) computed for the same groups. To get the value from the row with the largest value in another column, use [`AggSortedLast`](./AggSortedLast.md). If the source is not a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables), you can also [sort](../sort/sort.md) by that column first. When the last value is the only aggregation you need and you want it for every column that isn't a key column, use [`lastBy`](./lastBy.md), which needs no aggregation object. `AggLast` also works as one of the aggregations passed to [`rollup`](../create/rollup.md), except on a blink table.
 
 ## Examples
 

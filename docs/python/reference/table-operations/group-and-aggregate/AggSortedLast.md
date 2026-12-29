@@ -40,7 +40,7 @@ When the source table is refreshing, the result updates as rows are added, remov
 
 ## When to use `agg.sorted_last`
 
-For each group, `agg.sorted_last` returns the same value as a [`sort`](../sort/sort.md) operation followed by [`agg.last`](./AggLast.md). Use `agg.sorted_last` when the sort should apply only to this aggregation, for example to combine it with [other aggregations](../../../how-to-guides/combined-aggregations.md) in a single [`agg_by`](./aggBy.md) call, as the last example shows. `agg.sorted_last` also works as one of the aggregations passed to [`rollup`](../create/rollup.md), except on a blink table.
+For each group, `agg.sorted_last` returns the same value as a [`sort`](../sort/sort.md) operation followed by [`agg.last`](./AggLast.md), except on a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables). There, `sort` orders only the rows of the current update cycle, while `agg.sorted_last` compares every row received since the operation started. Use `agg.sorted_last` when the sort should apply only to this aggregation, for example to combine it with [other aggregations](../../../how-to-guides/combined-aggregations.md) in a single [`agg_by`](./aggBy.md) call, as the last example shows. `agg.sorted_last` also works as one of the aggregations passed to [`rollup`](../create/rollup.md), except on a blink table.
 
 ## Examples
 
@@ -144,6 +144,8 @@ result = source.agg_by(
 
 ## Related documentation
 
+- [Aggregations in Deephaven](../../../conceptual/aggregations.md)
+- [Deephaven's table types](../../../conceptual/table-types.md)
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [How to create multiple summary statistics for groups](../../../how-to-guides/combined-aggregations.md)
 - [`agg_by`](./aggBy.md)

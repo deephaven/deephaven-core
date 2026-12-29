@@ -41,8 +41,8 @@ An aggregation that computes the weighted sum of each input column for each grou
 
 The aggregation handles nulls and special values separately for each input column:
 
-- It skips rows where that column's value or the weight is null. If every row in a group has a null value or weight for a column, that column's result for the group is null.
 - If a value or its weight in a group is NaN or infinite, that column's result for the group is NaN, even when the other one in that row is null.
+- Otherwise, it skips rows where that column's value or the weight is null. If that skips every row in a group, that column's result for the group is null.
 
 > [!CAUTION]
 > If the weight column and an input column are both integral, the aggregation does not skip a null in a `byte`, `short`, `int`, or `char` column, and the weighted sum for that group is wrong. To skip those nulls, convert the columns to `long` or `double` first with [`update`](../select/update.md), for example `update(["Weight = (long) Weight", "Number = (long) Number"])`.

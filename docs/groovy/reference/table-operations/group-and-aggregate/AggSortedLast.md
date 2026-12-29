@@ -46,7 +46,7 @@ When the source table is refreshing, the result updates as rows are added, remov
 
 ## When to use `AggSortedLast`
 
-For each group, `AggSortedLast` returns the same value as a [`sort`](../sort/sort.md) operation followed by [`AggLast`](./AggLast.md). Use `AggSortedLast` when the sort should apply only to this aggregation, for example to combine it with [other aggregations](../../../how-to-guides/combined-aggregations.md) in a single [`aggBy`](./aggBy.md) call, as in the example below that combines it with [`AggMax`](./AggMax.md). `AggSortedLast` also works as one of the aggregations passed to [`rollup`](../create/rollup.md), except on a blink table.
+For each group, `AggSortedLast` returns the same value as a [`sort`](../sort/sort.md) operation followed by [`AggLast`](./AggLast.md), except on a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables). There, `sort` orders only the rows of the current update cycle, while `AggSortedLast` compares every row received since the operation started. Use `AggSortedLast` when the sort should apply only to this aggregation, for example to combine it with [other aggregations](../../../how-to-guides/combined-aggregations.md) in a single [`aggBy`](./aggBy.md) call, as in the example below that combines it with [`AggMax`](./AggMax.md). `AggSortedLast` also works as one of the aggregations passed to [`rollup`](../create/rollup.md), except on a blink table.
 
 ## Examples
 
@@ -139,6 +139,8 @@ result = source.aggBy([AggSortedLast(["Z", "Y"], "LastY = Y")], "X")
 
 ## Related documentation
 
+- [Aggregations in Deephaven](../../../conceptual/aggregations.md)
+- [Deephaven's table types](../../../conceptual/table-types.md)
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [How to create multiple summary statistics for groups](../../../how-to-guides/combined-aggregations.md)
 - [`aggAllBy`](./AggAllBy.md)

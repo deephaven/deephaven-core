@@ -26,7 +26,7 @@ The flag affects only `int`, `long`, `float`, and `double` columns. Other column
 </Param>
 <Param name="pairs" type="String...">
 
-The source column(s) for the calculations. To compute the median of every column that isn't a key column, pass [`AggSpec.median()`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#median()) to [`aggAllBy`](./AggAllBy.md) instead.
+The source column(s) for the calculations. To compute the median of every column that isn't a key column, pass [`AggSpec.median`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#median()) to [`aggAllBy`](./AggAllBy.md) instead.
 
 - `"X"` outputs the median value in the `X` column for each group.
 - `"Y = X"` outputs the median value in the `X` column for each group and renames it to `Y`.
