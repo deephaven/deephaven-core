@@ -543,14 +543,18 @@ public final class OverloadResolver {
             return false;
         }
 
-        final Class<?>[] e1ParamTypes = e1.getParameterTypes();
-        final Class<?>[] e2ParamTypes = e2.getParameterTypes();
+        Class<?>[] e1ParamTypes = e1.getParameterTypes();
+        Class<?>[] e2ParamTypes = e2.getParameterTypes();
 
         // note that at this point, both are compared with fixed arity or both with variable arity
         final boolean bothExecutablesAreVarargs = e1VariableArity;
         if (bothExecutablesAreVarargs) {
-            e1ParamTypes[e1ParamTypes.length - 1] = e1ParamTypes[e1ParamTypes.length - 1].getComponentType();
-            e2ParamTypes[e2ParamTypes.length - 1] = e2ParamTypes[e2ParamTypes.length - 1].getComponentType();
+            // as Java (JLS 15.12.2.5), compare the two expanded to one length, the variable arity component type
+            // filling each position past the fixed parameters: va(String...) against va(Object, Object...) compares
+            // [String, String] with [Object, Object]
+            final int length = Math.max(argExprTypes.length, Math.max(e1ParamTypes.length, e2ParamTypes.length));
+            e1ParamTypes = expandVariableArity(e1ParamTypes, length);
+            e2ParamTypes = expandVariableArity(e2ParamTypes, length);
         }
 
         // As in Java, an executable that boxes a primitive argument goes after one that reaches it by widening
@@ -576,7 +580,10 @@ public final class OverloadResolver {
             }
 
             // If there are overloads for both primitive and boxed parameters, the one that matches the provided
-            // arguments should be considered more specific.
+            // arguments should be considered more specific. An expanded position past the arguments has none.
+            if (i >= argExprTypes.length) {
+                continue;
+            }
             final Class<?> argExprType = argExprTypes[i];
             if (argExprType.isPrimitive() && e1ParamType.isPrimitive() && !e2ParamType.isPrimitive()) {
                 return false;
@@ -593,6 +600,15 @@ public final class OverloadResolver {
         }
 
         return null;
+    }
+
+    // A variable arity executable's parameter types with its last, an array, replaced by the component type repeated
+    // out
+    // to length.
+    private static Class<?>[] expandVariableArity(final Class<?>[] paramTypes, final int length) {
+        final Class<?>[] expanded = Arrays.copyOf(paramTypes, length);
+        Arrays.fill(expanded, paramTypes.length - 1, length, paramTypes[paramTypes.length - 1].getComponentType());
+        return expanded;
     }
 
     /**

@@ -10,6 +10,7 @@ import io.deephaven.engine.util.TableTools;
 import org.junit.Before;
 import org.junit.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static io.deephaven.engine.util.TableTools.intCol;
@@ -78,11 +79,35 @@ public class FormulaOverloadAgreementTest extends FormulaBackendTestBase {
         }
     }
 
+    // va(String...) and va(Object, Object...), variable arity with different fixed parameter counts, in both
+    // declaration orders.
+    public static class StringsFirst {
+        public static String va(final String... s) {
+            return "strings:" + s.length;
+        }
+
+        public static int va(final Object o, final Object... os) {
+            return 1 + os.length;
+        }
+    }
+
+    public static class PairFirst {
+        public static int va(final Object o, final Object... os) {
+            return 1 + os.length;
+        }
+
+        public static String va(final String... s) {
+            return "strings:" + s.length;
+        }
+    }
+
     @Before
     public void setUpOverloads() {
         ExecutionContext.getContext().getQueryLibrary().importClass(Ov.class);
         ExecutionContext.getContext().getQueryLibrary().importClass(LongFirst.class);
         ExecutionContext.getContext().getQueryLibrary().importClass(IntegerFirst.class);
+        ExecutionContext.getContext().getQueryLibrary().importClass(StringsFirst.class);
+        ExecutionContext.getContext().getQueryLibrary().importClass(PairFirst.class);
         QueryScope.addParam("bi", Integer.valueOf(1));
         QueryScope.addParam("bl", Long.valueOf(1L));
         QueryScope.addParam("bf", Float.valueOf(1f));
@@ -156,5 +181,32 @@ public class FormulaOverloadAgreementTest extends FormulaBackendTestBase {
         for (final String expr : List.of("LongFirst.li(bi)", "IntegerFirst.li(bi)")) {
             assertAgree(expr, long.class, 201L);
         }
+    }
+
+    // As in Java, va("a", "b") and va("a") bind va(String...), more specific than va(Object, Object...) position by
+    // position, in either declaration order; va(1, 2) binds va(Object, Object...), the only one that applies.
+    @Test
+    public void variableArityWithDifferentFixedCounts() {
+        final List<String> failures = new ArrayList<>();
+        for (final String cls : List.of("StringsFirst", "PairFirst")) {
+            for (final Object[] c : new Object[][] {{cls + ".va(\"a\", \"b\")", String.class, "strings:2"},
+                    {cls + ".va(\"a\")", String.class, "strings:1"}, {cls + ".va(1, 2)", int.class, 2}}) {
+                try {
+                    assertAgree((String) c[0], (Class<?>) c[1], c[2]);
+                } catch (final AssertionError e) {
+                    Throwable root = e;
+                    while (root.getCause() != null) {
+                        root = root.getCause();
+                    }
+                    failures.add(e.getMessage() + (root == e ? ""
+                            : ": " + root.getClass().getSimpleName() + " "
+                                    + String.valueOf(root.getMessage()).lines()
+                                            .filter(l -> l.contains("Exception type")
+                                                    || l.contains("Exception message"))
+                                            .map(String::strip).reduce((a, b) -> a + " / " + b).orElse("")));
+                }
+            }
+        }
+        assertEquals(List.of(), failures);
     }
 }
