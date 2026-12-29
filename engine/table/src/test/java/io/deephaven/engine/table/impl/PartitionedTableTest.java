@@ -25,6 +25,7 @@ import io.deephaven.engine.table.PartitionedTable.Proxy;
 import io.deephaven.engine.table.impl.perf.QueryPerformanceRecorder;
 import io.deephaven.engine.table.impl.select.WhereFilterFactory;
 import io.deephaven.engine.table.impl.util.AsyncClientErrorNotifier;
+import io.deephaven.engine.table.iterators.ChunkedColumnIterator;
 import io.deephaven.engine.testutil.*;
 import io.deephaven.engine.testutil.filters.RowSetCapturingFilter;
 import io.deephaven.engine.testutil.generator.DoubleGenerator;
@@ -40,6 +41,7 @@ import io.deephaven.parquet.table.ParquetInstructions;
 import io.deephaven.parquet.table.ParquetTools;
 import io.deephaven.test.types.OutOfBandTest;
 import io.deephaven.util.mutable.MutableLong;
+import io.deephaven.util.FindExceptionCause;
 import io.deephaven.util.SafeCloseable;
 import org.apache.commons.lang3.mutable.MutableBoolean;
 import org.jetbrains.annotations.NotNull;
@@ -50,6 +52,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -2094,5 +2097,85 @@ public class PartitionedTableTest extends RefreshingTableTestCase {
                         byteCol("Y", (byte) 5, (byte) 4, (byte) 4),
                         charCol("C", 'b', 'b', 'a')),
                 transformed.constituentFor(1));
+    }
+
+    // More than one chunk, so that the last constituent is never in the first chunk that validation reads
+    private static final int MULTI_CHUNK_SIZE = ChunkedColumnIterator.DEFAULT_CHUNK_SIZE + 1;
+
+    /**
+     * Make an array of {@link #MULTI_CHUNK_SIZE} constituents with a single int column {@code X}, except for the last
+     * constituent, which is {@code last}.
+     */
+    private static Table[] constituentsEndingWith(final Table last) {
+        final Table[] constituents = new Table[MULTI_CHUNK_SIZE];
+        Arrays.fill(constituents, newTable(intCol("X", 1)));
+        constituents[MULTI_CHUNK_SIZE - 1] = last;
+        return constituents;
+    }
+
+    @Test
+    public void testValidateAllConstituentDefinitions() {
+        assertEquals(MULTI_CHUNK_SIZE,
+                PartitionedTableFactory.ofTables(constituentsEndingWith(newTable(intCol("X", 2)))).table().size());
+
+        final Table[] extraColumn = constituentsEndingWith(newTable(intCol("X", 2), intCol("W", 3)));
+        assertThrows(TableDefinition.IncompatibleTableDefinitionException.class,
+                () -> PartitionedTableFactory.ofTables(extraColumn));
+
+        final Table[] missingColumn = constituentsEndingWith(newTable(intCol("W", 3)));
+        assertThrows(TableDefinition.IncompatibleTableDefinitionException.class,
+                () -> PartitionedTableFactory.ofTables(missingColumn));
+    }
+
+    @Test
+    public void testValidateAllConstituentsNonNull() {
+        final Table underlying = newTable(col("Constituent", constituentsEndingWith(null)));
+        final IllegalStateException exception =
+                assertThrows(IllegalStateException.class, () -> PartitionedTableFactory.of(underlying));
+        assertThat(exception).hasMessageContaining("null constituent");
+    }
+
+    @Test
+    public void testValidateAllConstituentsStaticWhenParentIsStatic() {
+        final Table refreshing = testRefreshingTable(i(0).toTracking(), intCol("X", 2));
+        final Table underlying = newTable(col("Constituent", constituentsEndingWith(refreshing)));
+        final IllegalStateException exception =
+                assertThrows(IllegalStateException.class, () -> PartitionedTableFactory.of(underlying));
+        assertThat(exception).hasMessageContaining("may not be refreshing");
+    }
+
+    @Test
+    public void testValidateAllAddedConstituents() {
+        checkValidateAllUpdatedConstituents(false);
+    }
+
+    @Test
+    public void testValidateAllModifiedConstituents() {
+        checkValidateAllUpdatedConstituents(true);
+    }
+
+    private void checkValidateAllUpdatedConstituents(final boolean modify) {
+        final Table matching = newTable(intCol("X", 1));
+        final RowSet updatedRows = RowSetFactory.flat(MULTI_CHUNK_SIZE);
+        final QueryTable underlying;
+        if (modify) {
+            underlying = testRefreshingTable(RowSetFactory.flat(MULTI_CHUNK_SIZE).toTracking(),
+                    col("Constituent", constituentsEndingWith(matching)));
+        } else {
+            underlying = testRefreshingTable(i(MULTI_CHUNK_SIZE).toTracking(), col("Constituent", matching));
+        }
+        final PartitionedTable partitionedTable = PartitionedTableFactory.of(underlying);
+        assertFalse(partitionedTable.table().isFailed());
+
+        final ControlledUpdateGraph updateGraph = ExecutionContext.getContext().getUpdateGraph().cast();
+        allowingError(() -> updateGraph.runWithinUnitTestCycle(() -> {
+            addToTable(underlying, updatedRows,
+                    col("Constituent", constituentsEndingWith(newTable(intCol("W", 3)))));
+            underlying.notifyListeners(
+                    modify ? i() : updatedRows.copy(), i(), modify ? updatedRows.copy() : i());
+        }), errors -> errors.stream().anyMatch(
+                error -> FindExceptionCause.isOrCausedBy(error,
+                        TableDefinition.IncompatibleTableDefinitionException.class).isPresent()));
+        assertTrue(partitionedTable.table().isFailed());
     }
 }
