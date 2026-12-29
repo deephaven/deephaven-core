@@ -86,7 +86,7 @@ public final class TypeAttributor {
     private final ScopeFunctions scopeFunctions;
 
     /**
-     * @param nameResolver binds the NULL_ constants a conditional with a null branch takes
+     * @param nameResolver binds the Python callable an implicit call {@code f(x)} invokes as {@code f.call(x)}
      * @param classLookup finds classes named in types
      * @param overloadResolver chooses methods, constructors and the functions the language's casts and operators
      *        become; give it a callback that does nothing, since the parser records the variables it uses
@@ -962,8 +962,9 @@ public final class TypeAttributor {
                     Character.toLowerCase(value.charAt(value.length() - 1)) == 'f' ? float.class : double.class);
         } else if (n.isCharLiteralExpr()) {
             if (n.asCharLiteralExpr().asChar() == Character.MAX_VALUE) {
-                n.setData(FAILURE, new IllegalArgumentException("Char literal '" + n.asCharLiteralExpr().getValue()
-                        + "': Character.MAX_VALUE is NULL_CHAR, which reads as null; use NULL_CHAR or null"));
+                // named by its escape: the literal may be the invisible character itself
+                n.setData(FAILURE, new IllegalArgumentException("Char literal '\\uffff': Character.MAX_VALUE is"
+                        + " NULL_CHAR, which reads as null; use NULL_CHAR or null"));
             } else {
                 n.setData(TYPE, char.class);
             }

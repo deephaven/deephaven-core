@@ -135,7 +135,8 @@ public final class QueryLanguageParser {
      * {@link QueryLanguageParser.Result result} of parsing the {@code expression} is available with the
      * {@link #getResult()}} method.
      * <p>
-     * Note that the provided Collections and Maps must not be mutated concurrently with or after construction.
+     * Note that the provided Collections and Maps must not be mutated concurrently with or after construction. It has
+     * no column arrays, so it reads no shifted columns.
      *
      * @param expression The query language expression to parse
      * @param packageImports Wildcard package imports
@@ -150,7 +151,6 @@ public final class QueryLanguageParser {
      * @param pyCallableWrapperImplName The name of the PyCallableWrapper implementation to use
      * @throws QueryLanguageParseException If any exception or error is encountered
      */
-    // no column arrays, so no shifted reads
     @VisibleForTesting
     QueryLanguageParser(
             String expression,
