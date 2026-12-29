@@ -111,7 +111,7 @@ Both methods throw an `IllegalArgumentException` when the source table is not [a
 
 `mostRecentRows` also throws an `IllegalArgumentException` when `rowCount` is negative.
 
-`mostRecent` also throws a `ClassCastException` when `timestampName` is not an `Instant` column.
+`mostRecent` also throws a `ClassCastException` when `timestampName` is not an [`Instant`](../../query-language/types/date-time.md#instant) column.
 
 `mostRecent` also throws an `IllegalArgumentException` when `timestampName` names a column the table does not have. The `String` overload throws a `DateTimeUtils.DateTimeParseException` when `period` cannot be parsed as a duration.
 
