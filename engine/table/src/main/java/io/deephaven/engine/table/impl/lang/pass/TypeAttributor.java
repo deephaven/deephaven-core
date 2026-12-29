@@ -542,8 +542,9 @@ public final class TypeAttributor {
         return null;
     }
 
-    // The value of an integer literal, possibly negated or in parentheses, as written or after lowering; null for
-    // anything else.
+    // The value of an integer literal, possibly negated, in parentheses or under a cast to int that stays a Java cast,
+    // as written or after lowering; null for anything else. A minus or cast that binds a function (negate, intCast)
+    // becomes a call, which javac does not count as a constant, so neither does this.
     private static Long intConstant(final Expression e) {
         if (e.containsData(OperatorLowering.LOWERED_FROM)) {
             final Node original = e.getData(OperatorLowering.LOWERED_FROM);
@@ -552,7 +553,8 @@ public final class TypeAttributor {
         if (e.isEnclosedExpr()) {
             return intConstant(e.asEnclosedExpr().getInner());
         }
-        if (e.isUnaryExpr() && e.asUnaryExpr().getOperator() == UnaryExpr.Operator.MINUS) {
+        if (e.isUnaryExpr() && e.asUnaryExpr().getOperator() == UnaryExpr.Operator.MINUS
+                && !e.containsData(MEMBER)) {
             final Long inner = intConstant(e.asUnaryExpr().getExpression());
             return inner == null ? null : -inner;
         }
@@ -562,6 +564,9 @@ public final class TypeAttributor {
             } catch (RuntimeException ignored) {
                 return null;
             }
+        }
+        if (e.isCastExpr() && !e.containsData(MEMBER)) {
+            return intConstant(e.asCastExpr().getExpression());
         }
         return null;
     }

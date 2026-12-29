@@ -103,6 +103,36 @@ public class FormulaConditionalTypingTest extends FormulaBackendTestBase {
         assertEquals(List.of(), failures);
     }
 
+    // A cast of a constant to int is a constant to Java too (JLS 15.29), so it narrows beside a byte, short or char as
+    // a literal does, and is rejected when it lands on the narrower type's null value. A cast that changes type, or a
+    // minus over a cast, becomes a call in the source javac compiles, so it narrows for neither (Java would narrow).
+    @Test
+    public void constantCastBranchTakesNarrowerType() {
+        final Table t = source().update("B = (byte) X", "C = (char) ('a' + X)");
+        final List<String> failures = new ArrayList<>();
+        for (final Object[] c : new Object[][] {{"X > 1 ? (int) 5 : C", char.class, 'b', (char) 5},
+                {"X > 1 ? (byte) 1 : (int) -2", byte.class, (byte) -2, (byte) 1},
+                {"X > 1 ? B : (int) (short) 7", int.class, 7, 2},
+                {"X > 1 ? B : -(int) 5", int.class, -5, 2},
+                {"isNull(X > 1 ? (int) 65534 : C)", Boolean.class, false, false}}) {
+            try {
+                assertEquals("type of " + c[0], c[1], formulaType(t, (String) c[0]));
+                assertFormulaAndFilter(t, (String) c[0], c[2], c[3]);
+            } catch (final AssertionError | RuntimeException e) {
+                failures.add(c[0] + ": " + e);
+            }
+        }
+        for (final String[] c : new String[][] {{"X > 1 ? (int) 65535 : C", "NULL_CHAR"},
+                {"X > 1 ? (int) -128 : B", "NULL_BYTE"}}) {
+            try {
+                assertFormulaAndFilterThrow(t, c[0], Exception.class, "use " + c[1] + " or null");
+            } catch (final AssertionError e) {
+                failures.add(e.getMessage());
+            }
+        }
+        assertEquals(List.of(), failures);
+    }
+
     private static void checkColumn(final List<String> mismatches, final String expr, final Class<?> type,
             final Object... values) {
         try {
