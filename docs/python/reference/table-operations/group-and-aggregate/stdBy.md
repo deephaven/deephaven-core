@@ -12,7 +12,7 @@ The sample standard deviation needs at least two non-null values. A group with f
 
 In a `float` or `double` column, a group that contains a `NaN` or infinite value produces `NaN`.
 
-In a `BigInteger` or `BigDecimal` column, the calculation rounds the variance to a limited number of decimal places (none for `BigInteger`), so the result can be inexact. For example, the sample standard deviation of the `BigInteger` values 1 and 2 is 0, not about 0.71. For a more precise result, convert the column to `double` first with [`update`](../select/update.md).
+In a `BigInteger` or `BigDecimal` column, the calculation rounds the variance to a limited number of decimal places (none for `BigInteger`), so the result can be inexact. For example, the sample standard deviation of the `BigInteger` values 1 and 2 is 0, not about 0.71. For a more precise result, convert the column to `double` first with [`update`](../select/update.md), as long as a `double` can hold its values without losing digits.
 
 > [!CAUTION]
 > `std_by` accepts non-key columns of type `byte`, `short`, `int`, `long`, `float`, `double`, `char`, `BigInteger`, and `BigDecimal`. A non-key column of any other type, such as a string, Boolean, or `Instant` column, raises an error. Key columns can be of any type except an array type, such as `int[]`.
