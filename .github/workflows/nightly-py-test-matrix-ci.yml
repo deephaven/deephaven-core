@@ -10,8 +10,9 @@ name: Nightly Python Test Matrix CI
 # The matrix lists every Python version that python_requires allows and jpy has a wheel for. A version on its way out of
 # python_requires can leave the matrix first. Free-threaded builds, the versions ending in t, run with the GIL off.
 #
-# These jobs install the newest release of every dependency. Two more jobs run the suites on the oldest Python with every
-# dependency at the minimum version setup.py declares. If one fails, fix the code or test, or raise the minimum.
+# The test job installs the newest release of every dependency. The test-minimum-deps job runs the suites on the oldest
+# Python with every dependency at the minimum version setup.py declares. If it fails, fix the code or test, or raise the
+# minimum.
 
 on:
   schedule:
@@ -64,7 +65,7 @@ jobs:
           retention-days: 1
 
   test:
-    name: test (${{ matrix.suite }}, Python ${{ matrix.python-version }}, ${{ matrix.deps }} dependencies)
+    name: test (${{ matrix.suite }}, Python ${{ matrix.python-version }})
     needs: build
     strategy:
       fail-fast: false
@@ -72,18 +73,15 @@ jobs:
         # A free-threaded build is listed only when every dependency installs on it, from a wheel or a source build.
         python-version: ['3.10', '3.11', '3.12', '3.13', '3.14', '3.14t', '3.15', '3.15t']
         suite: ['server', 'client']
-        deps: ['newest']
-        # deps differs from the value above, so GitHub adds these as new jobs instead of merging them into the 3.10 ones.
-        include:
-          - { python-version: '3.10', suite: 'server', deps: 'minimum' }
-          - { python-version: '3.10', suite: 'client', deps: 'minimum' }
     runs-on: ubuntu-24.04
     # A normal run takes under 10 minutes. A free-threaded job's first run also compiles the dependencies that have no
     # wheel for it, about 20 minutes more. Without a limit, a hung test runs for GitHub's default of 6 hours.
     timeout-minutes: 45
     env:
       DEEPHAVEN_MAXMEM: 2G
-    steps:
+      DEPS: newest
+    # test-minimum-deps runs these same steps.
+    steps: &test-steps
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -132,29 +130,45 @@ jobs:
         # Developers run .github/py-test-matrix/run-tests-venv.sh, which this calls, in their own venv. See
         # .github/py-test-matrix/README.md. On older Pythons, uv installs older numpy, pandas, pyarrow and numba,
         # since the newest releases dropped them.
-        run: .github/scripts/py-test-matrix.sh ${{ matrix.deps == 'minimum' && '--minimum-deps' || '' }} ${{ matrix.suite }} ${{ matrix.python-version }}
+        run: .github/scripts/py-test-matrix.sh ${{ env.DEPS == 'minimum' && '--minimum-deps' || '' }} ${{ matrix.suite }} ${{ matrix.python-version }}
 
       - name: Upload Test Results
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: nightly-py-test-matrix-${{ matrix.suite }}-py${{ matrix.python-version }}-${{ matrix.deps }}-ci-results
+          name: nightly-py-test-matrix-${{ matrix.suite }}-py${{ matrix.python-version }}-${{ env.DEPS }}-ci-results
           path: py/${{ matrix.suite }}/build/test-results/test-venv/**
 
       - name: Upload JVM Error Logs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: nightly-py-test-matrix-${{ matrix.suite }}-py${{ matrix.python-version }}-${{ matrix.deps }}-ci-jvm-err
+          name: nightly-py-test-matrix-${{ matrix.suite }}-py${{ matrix.python-version }}-${{ env.DEPS }}-ci-jvm-err
           path: |
             **/*_pid*.log
             **/core.*
           if-no-files-found: ignore
 
+  test-minimum-deps:
+    name: test minimum dependencies (${{ matrix.suite }}, Python ${{ matrix.python-version }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Python that python_requires allows. Python 3.12 and later have no wheel for some minimums.
+        python-version: ['3.10']
+        suite: ['server', 'client']
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      DEEPHAVEN_MAXMEM: 2G
+      DEPS: minimum
+    steps: *test-steps
+
   slack-failure:
     # One alert per run. A per-test-job alert would miss a failed build, which skips every test job. Same Slack workflow
     # as Nightly Check CI.
-    needs: [build, test]
+    needs: [build, test, test-minimum-deps]
     if: ${{ failure() && github.repository_owner == 'deephaven' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     steps:
