@@ -4,7 +4,7 @@ title: isAfterOrEqual
 
 `isAfterOrEqual` compares two [date-time](../../query-language/types/date-time.md) values and returns `true` if the first comes after the second, or if the two are equal.
 
-Two [`ZonedDateTime`](../../query-language/types/date-time.md#zoneddatetime) values are equal only if they are also in the same time zone. If they represent the same instant in different time zones, `isAfterOrEqual` returns `false`. To compare values in different time zones, convert each one to an [`Instant`](../../query-language/types/date-time.md#instant) with [`toInstant`](./toInstant.md) first.
+Two [`ZonedDateTime`](../../query-language/types/date-time.md#zoneddatetime) values are equal if they represent the same instant, even if they are in different time zones.
 
 ## Syntax
 

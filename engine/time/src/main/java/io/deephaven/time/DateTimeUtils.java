@@ -2621,7 +2621,7 @@ public class DateTimeUtils {
             return false;
         }
 
-        return dateTime1.isBefore(dateTime2) || dateTime1.equals(dateTime2);
+        return !dateTime1.isAfter(dateTime2);
     }
 
     /**
@@ -2689,7 +2689,7 @@ public class DateTimeUtils {
             return false;
         }
 
-        return dateTime1.isAfter(dateTime2) || dateTime1.equals(dateTime2);
+        return !dateTime1.isBefore(dateTime2);
     }
 
     // endregion

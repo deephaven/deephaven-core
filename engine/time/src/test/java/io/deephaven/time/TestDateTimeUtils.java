@@ -1951,6 +1951,24 @@ public class TestDateTimeUtils {
     }
 
     @Test
+    public void testOrEqualAcrossTimeZones() {
+        final Instant instant = DateTimeUtils.parseInstant("2024-06-01T12:00:00 NY");
+        final ZonedDateTime newYork = instant.atZone(TZ_NY);
+        final ZonedDateTime japan = instant.atZone(TZ_JP);
+        final ZonedDateTime laterJapan = japan.plusNanos(1);
+
+        assertTrue(DateTimeUtils.isBeforeOrEqual(newYork, japan));
+        assertTrue(DateTimeUtils.isBeforeOrEqual(japan, newYork));
+        assertTrue(DateTimeUtils.isAfterOrEqual(newYork, japan));
+        assertTrue(DateTimeUtils.isAfterOrEqual(japan, newYork));
+
+        assertTrue(DateTimeUtils.isBeforeOrEqual(newYork, laterJapan));
+        assertFalse(DateTimeUtils.isBeforeOrEqual(laterJapan, newYork));
+        assertFalse(DateTimeUtils.isAfterOrEqual(newYork, laterJapan));
+        assertTrue(DateTimeUtils.isAfterOrEqual(laterJapan, newYork));
+    }
+
+    @Test
     public void testIsAfter() {
         final Instant i1 = Instant.ofEpochSecond(0, 123);
         final Instant i2 = Instant.ofEpochSecond(0, 456);
