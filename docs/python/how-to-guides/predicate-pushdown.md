@@ -191,7 +191,8 @@ Deephaven does not apply a filter on partitioning columns this way in these case
 
 - The filter is marked serial with [`with_serial`](../reference/query-language/types/Filter.md#with_serial), or any filter before it in the argument list is. From the first serial filter on, Deephaven evaluates that filter and every later one on the table's rows instead of on whole partitions.
 - The filter respects a [Barrier](../reference/query-language/types/Barrier.md) declared by a filter that is not applied this way.
-- The filter is a refreshing filter, whose results can change after the first evaluation, such as [`where_in`](../reference/table-operations/filter/where-in.md) with a ticking set table. A formula that calls a time function, such as `Date = today()`, isn't a refreshing filter.
+- The filter comes from [`where_in`](../reference/table-operations/filter/where-in.md) or [`where_not_in`](../reference/table-operations/filter/where-not-in.md), whether or not the set table is ticking. To skip partitions, filter on the partitioning columns with [`where`](../reference/table-operations/filter/where.md) first.
+- The filter is a refreshing filter, whose results can change after the first evaluation. A formula that calls a time function, such as `Date = today()`, isn't a refreshing filter.
 
 In these cases Deephaven does not use that filter to skip partitions. It evaluates the filter on the rows of the partitions that other filters on partitioning columns leave in. On a large partitioned source, that can be much slower. Mark a filter on partitioning columns serial only when the order in which it is evaluated matters.
 
@@ -221,6 +222,7 @@ For more information, see the [Query table configuration](../conceptual/query-ta
 ## Related documentation
 
 - [`where_in`](../reference/table-operations/filter/where-in.md)
+- [`where_not_in`](../reference/table-operations/filter/where-not-in.md)
 - [Arrays versus vectors](../conceptual/arrays-vs-vectors.md)
 - [Special variables](../reference/query-language/variables/special-variables.md)
 - [Barrier](../reference/query-language/types/Barrier.md)
