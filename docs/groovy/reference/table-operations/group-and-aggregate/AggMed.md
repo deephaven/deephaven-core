@@ -17,7 +17,7 @@ AggMed(average, ignoreNaN, pairs...)
 <ParamTable>
 <Param name="average" type="boolean" optional>
 
-Whether to average the two middle values when a group has an even number of non-null values. The default is `true`.
+Whether to average the two middle values when a group has an even number of values, not counting ignored null or NaN values. The default is `true`.
 
 - When `true`, the aggregation averages the two middle values. `int` and `long` columns produce `double` results, and `float` and `double` columns keep their type.
 - When `false`, the aggregation uses the higher of the two middle values, and the result keeps the column's type.
@@ -63,7 +63,7 @@ When the source table is refreshing, the result updates as rows are added, remov
 
 ## When to use `AggMed`
 
-Use `AggMed` in [`aggBy`](./aggBy.md) when the median is one of several [aggregations](../../../how-to-guides/combined-aggregations.md) computed for the same groups. When the median is the only aggregation you need and you want it for every column that isn't a key column, use [`medianBy`](./medianBy.md), which needs no aggregation object. When an estimate is acceptable and memory matters, use [`AggApproxPct`](./AggApproxPct.md) with a percentile of `0.5` instead.
+Use `AggMed` in [`aggBy`](./aggBy.md) when the median is one of several [aggregations](../../../how-to-guides/combined-aggregations.md) computed for the same groups. When the median is the only aggregation you need and you want it for every column that isn't a key column, use [`medianBy`](./medianBy.md), which needs no aggregation object. When an estimate is acceptable, memory matters, and the source table never removes or modifies rows, use [`AggApproxPct`](./AggApproxPct.md) with a percentile of `0.5` instead. It does not accept `Instant` columns.
 
 ## Examples
 

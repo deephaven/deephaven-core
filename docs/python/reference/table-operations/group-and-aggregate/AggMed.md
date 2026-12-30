@@ -24,7 +24,7 @@ The source column(s) for the calculations. Leave it out only when you pass this 
 </Param>
 <Param name="average_evenly_divided" type="bool" optional>
 
-Whether to average the two middle values when a group has an even number of non-null values. The default is `True`.
+Whether to average the two middle values when a group has an even number of values, not counting ignored null or NaN values. The default is `True`.
 
 - When set to `True`, the aggregation averages the two middle values. `int` and `long` columns produce `double` results, and `float` and `double` columns keep their type.
 - When set to `False`, the aggregation uses the higher of the two middle values, and the result keeps the column's type.

@@ -48,7 +48,7 @@ When the source table is refreshing, the result updates as rows are added, remov
 
 ## When to use `AggWAvg`
 
-Use `AggWAvg` in [`aggBy`](./aggBy.md) to compute weighted averages of selected columns, rename the output, or compute weighted averages alongside other [aggregations](../../../how-to-guides/combined-aggregations.md) for the same groups. When the weighted average is the only aggregation you need and you want it for every column except the key columns and the weight column, use [`wavgBy`](./wavgBy.md), which needs no aggregation object. `AggWAvg` also works as one of the aggregations passed to [`rollup`](../create/rollup.md). In a rollup, a parent row shows `NaN` if one of its child groups has positive and negative weights that add up to zero, even when the total weight of the parent row is not zero.
+Use `AggWAvg` in [`aggBy`](./aggBy.md) to compute weighted averages of selected columns, rename the output, or compute weighted averages alongside other [aggregations](../../../how-to-guides/combined-aggregations.md) for the same groups. When the weighted average is the only aggregation you need and you want it for every column except the key columns and the weight column, use [`wavgBy`](./wavgBy.md), which needs no aggregation object. `AggWAvg` also works as one of the aggregations passed to [`rollup`](../create/rollup.md). In a rollup, a parent row shows `NaN` for a column if, in one of its child groups, the positive and negative weights of the rows that are not skipped for that column add up to zero, even when the total weight of the parent row is not zero.
 
 ## Examples
 
