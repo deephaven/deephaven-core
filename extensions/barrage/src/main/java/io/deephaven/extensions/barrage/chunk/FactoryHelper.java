@@ -32,24 +32,6 @@ abstract class FactoryHelper {
     }
 
     /**
-     * Converts a time value to nanoseconds.
-     *
-     * @param kind what the value is, for the error message
-     * @param value the value, in a unit of {@code factor} nanoseconds
-     * @param factor the factor from {@link #factorForTimeUnit}
-     * @return the value in nanoseconds
-     * @throws InvalidWireDataException if the result does not fit in a {@code long}
-     */
-    static long toNanos(final String kind, final long value, final long factor) {
-        try {
-            return Math.multiplyExact(value, factor);
-        } catch (final ArithmeticException e) {
-            throw new InvalidWireDataException("a " + kind + " of " + value + " x " + factor
-                    + " ns does not fit in 64-bit nanoseconds");
-        }
-    }
-
-    /**
      * Applies a mask to handle overflow for unsigned values by constraining the value to the range that can be
      * represented with the specified number of bytes.
      * <p>

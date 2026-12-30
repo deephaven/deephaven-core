@@ -574,21 +574,6 @@ class ArrowTestCase(BaseTestCase):
         values = self._to_table_values(pa.array([65534, 65535], pa.uint16()))
         self.assertEqual(values, [65534, None])
 
-    def test_to_table_times_out_of_range(self) -> None:
-        year_3000_s = 32503680000
-        for data_type, value in [
-            (pa.timestamp("s"), year_3000_s),
-            (pa.timestamp("s", tz="UTC"), year_3000_s),
-            (pa.timestamp("s", tz="America/New_York"), year_3000_s),
-            (pa.timestamp("ms"), year_3000_s * 10**3),
-            (pa.timestamp("us"), -year_3000_s * 10**6),
-            (pa.duration("s"), 10**10),
-        ]:
-            with self.subTest(data_type):
-                with self.assertRaises(DHError) as cm:
-                    self._to_table_values(pa.array([0, value], data_type))
-                self.assertIn("does not fit in 64-bit nanoseconds", str(cm.exception))
-
     def test_is_deephaven_compatible(self) -> None:
         # Exact, parameterized, and encoded types pass when their values and elements are supported.
         string_dict = pa.dictionary(pa.int32(), pa.string())

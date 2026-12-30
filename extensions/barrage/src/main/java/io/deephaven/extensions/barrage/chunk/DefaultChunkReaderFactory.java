@@ -69,7 +69,6 @@ import java.util.stream.Collectors;
 
 import static io.deephaven.extensions.barrage.chunk.FactoryHelper.factorForTimeUnit;
 import static io.deephaven.extensions.barrage.chunk.FactoryHelper.maskIfOverflow;
-import static io.deephaven.extensions.barrage.chunk.FactoryHelper.toNanos;
 
 /**
  * JVM implementation of {@link ChunkReader.Factory}, suitable for use in Java clients and servers. This default
@@ -655,18 +654,10 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
                     final int totalRows) throws IOException {
                 final WritableLongChunk<Values> values =
                         super.readChunk(fieldNodeIter, bufferInfoIter, is, outChunk, outOffset, totalRows);
-                try {
-                    for (int ii = outOffset; ii < values.size(); ++ii) {
-                        if (!values.isNull(ii)) {
-                            values.set(ii, toNanos("timestamp", values.get(ii), factor));
-                        }
+                for (int ii = outOffset; ii < values.size(); ++ii) {
+                    if (!values.isNull(ii)) {
+                        values.set(ii, values.get(ii) * factor);
                     }
-                } catch (final Throwable t) {
-                    // a rejected column returns no chunk, so release the chunk if this reader allocated it
-                    if (outChunk == null) {
-                        values.close();
-                    }
-                    throw t;
                 }
                 return values;
             }
@@ -683,7 +674,7 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
             if (value == QueryConstants.NULL_LONG) {
                 return null;
             }
-            return DateTimeUtils.epochNanosToInstant(toNanos("timestamp", value, factor));
+            return DateTimeUtils.epochNanosToInstant(value * factor);
         });
     }
 
@@ -700,7 +691,7 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
             if (value == QueryConstants.NULL_LONG) {
                 return null;
             }
-            return DateTimeUtils.epochNanosToZonedDateTime(toNanos("timestamp", value, factor), tz);
+            return DateTimeUtils.epochNanosToZonedDateTime(value * factor, tz);
         });
     }
 
@@ -718,7 +709,7 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
                 return null;
             }
             // noinspection DataFlowIssue
-            return DateTimeUtils.epochNanosToZonedDateTime(toNanos("timestamp", value, factor), tz).toLocalDateTime();
+            return DateTimeUtils.epochNanosToZonedDateTime(value * factor, tz).toLocalDateTime();
         });
     }
 
@@ -737,8 +728,7 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
         return transformToObject(new LongChunkReader(options), (src, dst, dstOffset) -> {
             for (int ii = 0; ii < src.size(); ++ii) {
                 long value = src.get(ii);
-                dst.set(dstOffset + ii, value == QueryConstants.NULL_LONG ? null
-                        : Duration.ofNanos(toNanos("duration", value, factor)));
+                dst.set(dstOffset + ii, value == QueryConstants.NULL_LONG ? null : Duration.ofNanos(value * factor));
             }
         });
     }
@@ -1170,8 +1160,7 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
                     for (int ii = 0; ii < src.size(); ++ii) {
                         long value = src.get(ii);
                         dst.set(dstOffset + ii,
-                                value == QueryConstants.NULL_LONG ? null
-                                        : LocalTime.ofNanoOfDay(toNanos("time", value, factor)));
+                                value == QueryConstants.NULL_LONG ? null : LocalTime.ofNanoOfDay(value * factor));
                     }
                 });
 

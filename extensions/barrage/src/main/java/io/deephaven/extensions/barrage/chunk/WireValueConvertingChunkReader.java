@@ -70,15 +70,7 @@ class WireValueConvertingChunkReader<WIRE_CHUNK_TYPE extends WritableChunk<Value
         return wireReader.readWireValues(fieldNodeIter, bufferInfoIter, is, (wireValues, isValid) -> {
             final DEST_CHUNK_TYPE chunk = castOrCreateChunk(
                     outChunk, outOffset, wireValues.size(), totalRows, chunkFactory, castFunction);
-            try {
-                convert(wireValues, isValid, chunk, outOffset);
-            } catch (final Throwable t) {
-                // a rejected column returns no chunk, so release the chunk if this reader allocated it
-                if (outChunk == null) {
-                    chunk.close();
-                }
-                throw t;
-            }
+            convert(wireValues, isValid, chunk, outOffset);
             return chunk;
         });
     }

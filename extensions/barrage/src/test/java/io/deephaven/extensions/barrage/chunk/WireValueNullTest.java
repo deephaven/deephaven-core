@@ -8,7 +8,6 @@ import io.deephaven.chunk.WritableChunk;
 import io.deephaven.chunk.WritableObjectChunk;
 import io.deephaven.chunk.WritableShortChunk;
 import io.deephaven.chunk.attributes.Values;
-import io.deephaven.chunk.util.pools.ChunkPoolReleaseTracking;
 import io.deephaven.extensions.barrage.BarrageOptions;
 import io.deephaven.extensions.barrage.BarrageSubscriptionOptions;
 import io.deephaven.extensions.barrage.BarrageTypeInfo;
@@ -16,7 +15,6 @@ import io.deephaven.util.type.TypeUtils;
 import org.apache.arrow.vector.types.DateUnit;
 import org.apache.arrow.vector.types.FloatingPointPrecision;
 import org.apache.arrow.vector.types.IntervalUnit;
-import org.apache.arrow.vector.types.TimeUnit;
 import org.apache.arrow.vector.types.pojo.ArrowType;
 import org.apache.arrow.vector.types.pojo.DictionaryEncoding;
 import org.apache.arrow.vector.types.pojo.Field;
@@ -30,14 +28,8 @@ import java.io.IOException;
 import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.time.Duration;
-import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.LocalTime;
 import java.time.Period;
-import java.time.ZoneId;
-import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -53,8 +45,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Checks that the readers take a column's nulls from its validity buffer, so that a valid wire value whose bits equal
- * the Deephaven null value of the wire type is read as the value, and that a time value that does not fit in 64-bit
- * nanoseconds is rejected.
+ * the Deephaven null value of the wire type is read as the value.
  */
 public class WireValueNullTest {
 
@@ -76,7 +67,6 @@ public class WireValueNullTest {
     private static final ArrowType MONTHS = new ArrowType.Interval(IntervalUnit.YEAR_MONTH);
 
     private static final BigInteger TWO_TO_THE_63 = BigInteger.ONE.shiftLeft(63);
-    private static final long YEAR_3000_SECONDS = Instant.parse("3000-01-01T00:00:00Z").getEpochSecond();
 
     // region wire helpers
 
@@ -316,18 +306,6 @@ public class WireValueNullTest {
         assertThat(read(DH_NULLS, short.class, UINT8)).isEmpty();
     }
 
-    /** The value in a null row is unspecified, so a time that is out of range there is not an error. */
-    @Test
-    public void valuesInNullRowsAreNotConverted() throws IOException {
-        final byte[] secondRowNull = validity(true, false);
-        for (final Class<?> type : List.of(long.class, Instant.class, ZonedDateTime.class, LocalDateTime.class)) {
-            assertThat(read(reader(ARROW_NULLS, type, field(new ArrowType.Timestamp(TimeUnit.SECOND, "UTC"))),
-                    new int[] {2}, secondRowNull, payload(8, 0, Long.MAX_VALUE)).get(1)).isNull();
-        }
-        assertThat(read(reader(ARROW_NULLS, Duration.class, field(new ArrowType.Duration(TimeUnit.SECOND))),
-                new int[] {2}, secondRowNull, payload(8, 0, Long.MAX_VALUE))).containsExactly(Duration.ZERO, null);
-    }
-
     @Test
     public void listElements() throws IOException {
         final List<Object> rows = read(
@@ -378,54 +356,5 @@ public class WireValueNullTest {
         // a writer marks a null index with the null value of the signed index type
         assertThat(readDictionary(DH_NULLS, UINT8, new long[] {5}, 0, 128)).containsExactly(5, null);
         assertThat(readDictionary(DH_NULLS, UINT16, new long[] {5}, 0, 32768)).containsExactly(5, null);
-    }
-
-    @Test
-    public void timesOutOfRangeAreRejected() {
-        final ArrowType seconds = new ArrowType.Timestamp(TimeUnit.SECOND, "UTC");
-        for (final BarrageOptions options : List.of(ARROW_NULLS, DH_NULLS)) {
-            for (final Class<?> type : List.of(long.class, Instant.class, ZonedDateTime.class, LocalDateTime.class)) {
-                assertOutOfRange(options, type, seconds, YEAR_3000_SECONDS, "timestamp");
-                assertOutOfRange(options, type, seconds, -YEAR_3000_SECONDS, "timestamp");
-                assertOutOfRange(options, type, new ArrowType.Timestamp(TimeUnit.MILLISECOND, "UTC"),
-                        YEAR_3000_SECONDS * 1000, "timestamp");
-                assertOutOfRange(options, type, new ArrowType.Timestamp(TimeUnit.MICROSECOND, "UTC"),
-                        YEAR_3000_SECONDS * 1000_000, "timestamp");
-            }
-            assertOutOfRange(options, Duration.class, new ArrowType.Duration(TimeUnit.SECOND), 10_000_000_000L,
-                    "duration");
-            // wraps to 384 ns, a valid time of day
-            assertOutOfRange(options, LocalTime.class, new ArrowType.Time(TimeUnit.MICROSECOND, 64),
-                    18_446_744_073_709_552L, "time");
-        }
-    }
-
-    private static void assertOutOfRange(
-            final BarrageOptions options, final Class<?> type, final ArrowType arrowType, final long value,
-            final String kind) {
-        ChunkPoolReleaseTracking.enableStrict();
-        try {
-            assertThatThrownBy(() -> read(options, type, arrowType, 0, value))
-                    .isInstanceOf(InvalidWireDataException.class)
-                    .hasMessageStartingWith("a " + kind + " of " + value)
-                    .hasMessageContaining("does not fit in 64-bit nanoseconds");
-        } finally {
-            ChunkPoolReleaseTracking.checkAndDisable();
-        }
-    }
-
-    @Test
-    public void timesAtTheLimitsOfTheRange() throws IOException {
-        final long maxSeconds = Long.MAX_VALUE / 1_000_000_000;
-        final ArrowType seconds = new ArrowType.Timestamp(TimeUnit.SECOND, "UTC");
-        final Instant max = Instant.ofEpochSecond(maxSeconds);
-        final Instant min = Instant.ofEpochSecond(-maxSeconds);
-        final ZoneId utc = ZoneId.of("UTC");
-        assertThat(read(ARROW_NULLS, long.class, seconds, maxSeconds, -maxSeconds))
-                .containsExactly(maxSeconds * 1_000_000_000, -maxSeconds * 1_000_000_000);
-        assertThat(read(ARROW_NULLS, Instant.class, seconds, maxSeconds, -maxSeconds)).containsExactly(max, min);
-        assertThat(read(ARROW_NULLS, ZonedDateTime.class, seconds, maxSeconds)).containsExactly(max.atZone(utc));
-        assertThat(read(ARROW_NULLS, Duration.class, new ArrowType.Duration(TimeUnit.SECOND), maxSeconds))
-                .containsExactly(Duration.ofSeconds(maxSeconds));
     }
 }
