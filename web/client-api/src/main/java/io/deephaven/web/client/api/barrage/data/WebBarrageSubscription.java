@@ -62,8 +62,22 @@ public abstract class WebBarrageSubscription {
         void onServerViewportChanged(RangeSet serverViewport, BitSet serverColumns, boolean serverReverseViewport);
     }
     public interface DataChangedHandler {
+        /**
+         * Reports a change to the data held. A full subscription reports row keys; a viewport reports table positions,
+         * with removed rows at their positions before the update, and added and modified rows at their positions after
+         * it.
+         *
+         * @param rowsAdded the rows added
+         * @param rowsRemoved the rows removed
+         * @param totalMods the rows modified in any column, never including an added row
+         * @param shifted the shifts of row keys, for a full subscription
+         * @param modifiedColumnSet the indexes of the columns whose data changed in rows kept; every subscribed column
+         *        when the update replaces every row
+         * @param modifiedRowsByColumn the rows modified in each column, by column index, null or empty where none were;
+         *        null if not tracked
+         */
         void onDataChanged(RangeSet rowsAdded, RangeSet rowsRemoved, RangeSet totalMods, ShiftedRange[] shifted,
-                BitSet modifiedColumnSet);
+                BitSet modifiedColumnSet, @Nullable RangeSet[] modifiedRowsByColumn);
     }
 
     protected final ClientTableState state;
@@ -157,6 +171,18 @@ public abstract class WebBarrageSubscription {
         return serverColumns == null || serverColumns.get(ii);
     }
 
+    /**
+     * @return the indexes of the columns the server sends
+     */
+    protected BitSet subscribedColumns() {
+        if (serverColumns != null) {
+            return (BitSet) serverColumns.clone();
+        }
+        BitSet all = new BitSet(numColumns());
+        all.set(0, numColumns());
+        return all;
+    }
+
     public static class BlinkImpl extends WebBarrageSubscription {
         enum Mode {
             BLINK, APPEND
@@ -226,7 +252,7 @@ public abstract class WebBarrageSubscription {
                 currentRowSet.addRangeSet(message.rowsAdded);
                 state.setSize(message.rowsAdded.size());
                 dataChangedHandler.onDataChanged(message.rowsAdded, message.rowsRemoved, RangeSet.empty(),
-                        message.shifted, new BitSet(0));
+                        message.shifted, new BitSet(0), null);
                 return;
             }
 
@@ -237,8 +263,9 @@ public abstract class WebBarrageSubscription {
                 currentRowSet.addRange(new Range(0, message.tableSize - 1));
             }
             state.setSize(message.tableSize);
+            // Every update replaces all the rows held
             dataChangedHandler.onDataChanged(viewportPositions.copy(), prevViewportPositions, RangeSet.empty(),
-                    message.shifted, new BitSet(0));
+                    message.shifted, subscribedColumns(), null);
         }
 
         @Override
@@ -399,6 +426,7 @@ public abstract class WebBarrageSubscription {
             }
 
             BitSet modifiedColumnSet = new BitSet(numColumns());
+            RangeSet[] modifiedRowsByColumn = new RangeSet[message.modColumnData.length];
             for (int ii = 0; ii < message.modColumnData.length; ii++) {
                 WebBarrageMessage.ModColumnData column = message.modColumnData[ii];
                 if (column.rowsModified.isEmpty()) {
@@ -406,6 +434,7 @@ public abstract class WebBarrageSubscription {
                 }
 
                 modifiedColumnSet.set(ii);
+                modifiedRowsByColumn[ii] = column.rowsModified;
 
                 PrimitiveIterator.OfLong destIterator = new PrimitiveIterator.OfLong() {
                     private final PrimitiveIterator.OfLong wrapped = column.rowsModified.indexIterator();
@@ -434,7 +463,7 @@ public abstract class WebBarrageSubscription {
 
             state.setSize(currentRowSet.size());
             dataChangedHandler.onDataChanged(message.rowsAdded, removed, totalMods, message.shifted,
-                    modifiedColumnSet);
+                    modifiedColumnSet, modifiedRowsByColumn);
         }
 
         @Override
@@ -515,6 +544,7 @@ public abstract class WebBarrageSubscription {
         @Override
         public void applyUpdates(WebBarrageMessage message) {
             final BitSet prevServerColumns = serverColumns == null ? null : (BitSet) serverColumns.clone();
+            final boolean prevReverseViewport = serverReverseViewport;
             assert message.tableSize >= 0;
             tableSize = message.tableSize;
 
@@ -528,13 +558,27 @@ public abstract class WebBarrageSubscription {
             // Update the currentRowSet; we're guaranteed to be flat
             assert currentRowSet.isFlat();
             final long prevSize = currentRowSet.size();
-            final long newSize = prevSize - message.rowsRemoved.size() + message.rowsAdded.size();
+            assert prevSize == prevViewportPositions.size() : prevSize + " == " + prevViewportPositions.size();
+
+            // The server sends a snapshot's rows as a change from the rows held, except after columns are added or the
+            // direction changes: then it considers the rows held invalid, and sends every row of the viewport without
+            // listing the rows held as removed. Remove them all then, so the rows held always match the viewport.
+            final RangeSet rowsRemoved;
+            if (message.isSnapshot && prevSize > 0
+                    && (serverReverseViewport != prevReverseViewport || columnsAdded(prevServerColumns))) {
+                rowsRemoved = RangeSet.ofRange(0, prevSize - 1);
+            } else {
+                rowsRemoved = message.rowsRemoved;
+            }
+
+            final long newSize = prevSize - rowsRemoved.size() + message.rowsAdded.size();
             if (prevSize < newSize) {
                 currentRowSet.addRange(new Range(prevSize, newSize - 1));
             } else if (prevSize > newSize) {
                 currentRowSet.removeRange(new Range(newSize, prevSize - 1));
             }
             assert currentRowSet.isFlat();
+            assert newSize == viewportPositions.size() : newSize + " == " + viewportPositions.size();
 
             for (int ii = 0; ii < message.addColumnData.length; ii++) {
                 final WebBarrageMessage.AddColumnData column = message.addColumnData[ii];
@@ -546,9 +590,9 @@ public abstract class WebBarrageSubscription {
                     continue;
                 }
 
-                if (!message.rowsAdded.isEmpty() || !message.rowsRemoved.isEmpty()) {
+                if (!message.rowsAdded.isEmpty() || !rowsRemoved.isEmpty()) {
                     if (prevSubscribed && currSubscribed) {
-                        destSources[ii].applyUpdate(column.data, message.rowsAdded, message.rowsRemoved);
+                        destSources[ii].applyUpdate(column.data, message.rowsAdded, rowsRemoved);
                     } else if (currSubscribed) {
                         // this column is a new subscription
                         destSources[ii].applyUpdate(column.data, message.rowsAdded, RangeSet.empty());
@@ -556,6 +600,12 @@ public abstract class WebBarrageSubscription {
                 }
             }
 
+            // Report the change by table position: the removed rows where they were, and the rest where they are now
+            final RangeSet removedPositions = prevViewportPositions.subsetForPositions(rowsRemoved, false);
+            final RangeSet addedPositions = viewportPositions.subsetForPositions(message.rowsAdded, false);
+
+            final RangeSet totalMods = new RangeSet();
+            final RangeSet[] modifiedRowsByColumn = new RangeSet[message.modColumnData.length];
             final BitSet modifiedColumnSet = new BitSet(numColumns());
             for (int ii = 0; ii < message.modColumnData.length; ii++) {
                 WebBarrageMessage.ModColumnData column = message.modColumnData[ii];
@@ -563,18 +613,44 @@ public abstract class WebBarrageSubscription {
                     continue;
                 }
 
-                modifiedColumnSet.set(ii);
-
                 for (int j = 0; j < column.data.size(); j++) {
                     Chunk<Values> chunk = column.data.get(j);
                     destSources[ii].fillFromChunk(chunk, column.rowsModified.indexIterator());
                 }
+
+                assert column.rowsModified.getLastRow() < newSize : column.rowsModified + " within " + newSize;
+                final RangeSet modifiedPositions = viewportPositions.subsetForPositions(column.rowsModified, false);
+                // The server sends an added row's data in full, never also as modified; keep the sets apart regardless
+                modifiedPositions.removeRangeSet(addedPositions);
+                if (!modifiedPositions.isEmpty()) {
+                    modifiedColumnSet.set(ii);
+                    modifiedRowsByColumn[ii] = modifiedPositions;
+                    totalMods.addRangeSet(modifiedPositions);
+                }
+            }
+            if ((message.isSnapshot || !addedPositions.isEmpty())
+                    && removedPositions.size() == prevViewportPositions.size()
+                    && addedPositions.size() == viewportPositions.size()) {
+                // Every row was replaced, carrying every subscribed column, including any just subscribed
+                modifiedColumnSet.or(subscribedColumns());
             }
 
             state.setSize(message.tableSize);
-            dataChangedHandler.onDataChanged(
-                    viewportPositions.copy(), prevViewportPositions, RangeSet.empty(), new ShiftedRange[0],
-                    serverColumns == null ? null : (BitSet) serverColumns.clone());
+            dataChangedHandler.onDataChanged(addedPositions, removedPositions, totalMods, new ShiftedRange[0],
+                    modifiedColumnSet, modifiedRowsByColumn);
+        }
+
+        /**
+         * @param prevServerColumns the columns the server sent before, null for all
+         * @return whether the server now sends a column it did not before
+         */
+        private boolean columnsAdded(@Nullable BitSet prevServerColumns) {
+            if (prevServerColumns == null) {
+                return false;
+            }
+            BitSet added = subscribedColumns();
+            added.andNot(prevServerColumns);
+            return !added.isEmpty();
         }
 
         @Override

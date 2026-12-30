@@ -205,7 +205,7 @@ public abstract class AbstractTableSubscription extends HasEventHandling impleme
                     SubscriptionType.SNAPSHOT, cts,
                     (serverViewport1, serverColumns, serverReverseViewport) -> {
                     },
-                    (rowsAdded, rowsRemoved, totalMods, shifted, modifiedColumnSet) -> {
+                    (rowsAdded, rowsRemoved, totalMods, shifted, modifiedColumnSet, modifiedRowsByColumn) -> {
                     });
 
             WebBarrageMessageReader reader = new WebBarrageMessageReader();
@@ -502,8 +502,9 @@ public abstract class AbstractTableSubscription extends HasEventHandling impleme
     }
 
     private void onDataChanged(RangeSet rowsAdded, RangeSet rowsRemoved, RangeSet totalMods, ShiftedRange[] shifted,
-            BitSet modifiedColumnSet) {
+            BitSet modifiedColumnSet, @Nullable RangeSet[] modifiedRowsByColumn) {
         if (!isSubscriptionReady()) {
+            onUpdateSkipped();
             return;
         }
         if (rowsBeforeRevive != null) {
@@ -514,10 +515,26 @@ public abstract class AbstractTableSubscription extends HasEventHandling impleme
             rowsRemoved = removed;
         }
 
-        notifyUpdate(rowsAdded, rowsRemoved, totalMods, shifted);
+        notifyUpdate(rowsAdded, rowsRemoved, totalMods, shifted, modifiedColumnSet, modifiedRowsByColumn);
     }
 
-    protected void notifyUpdate(RangeSet rowsAdded, RangeSet rowsRemoved, RangeSet totalMods, ShiftedRange[] shifted) {
+    /**
+     * Called when the data held changed while the subscription was not ready, so no event reported the change.
+     */
+    protected void onUpdateSkipped() {}
+
+    /**
+     * Reports a change to the data held, firing {@link #EVENT_UPDATED}.
+     *
+     * @param rowsAdded the rows added
+     * @param rowsRemoved the rows removed
+     * @param totalMods the rows modified in any column
+     * @param shifted the shifts of row keys, for a full subscription
+     * @param modifiedColumnSet the indexes of the columns whose data changed in rows kept
+     * @param modifiedRowsByColumn the rows modified in each column, by column index; null if not tracked
+     */
+    protected void notifyUpdate(RangeSet rowsAdded, RangeSet rowsRemoved, RangeSet totalMods, ShiftedRange[] shifted,
+            BitSet modifiedColumnSet, @Nullable RangeSet[] modifiedRowsByColumn) {
         // TODO (deephaven-core#2435) Rewrite shifts as adds/removed/modifies
         UpdateEventData detail = new SubscriptionEventData(
                 barrageSubscription,
@@ -526,7 +543,9 @@ public abstract class AbstractTableSubscription extends HasEventHandling impleme
                 rowsAdded,
                 rowsRemoved,
                 totalMods,
-                shifted);
+                shifted,
+                modifiedColumnSet,
+                modifiedRowsByColumn);
         fireEvent(TableSubscription.EVENT_UPDATED, detail);
     }
 
@@ -589,6 +608,13 @@ public abstract class AbstractTableSubscription extends HasEventHandling impleme
             super(subscription, rowStyleColumn, columns, added, removed, modified, shifted);
         }
 
+        public SubscriptionEventData(WebBarrageSubscription subscription, int rowStyleColumn, JsArray<Column> columns,
+                RangeSet added, RangeSet removed, RangeSet modified, ShiftedRange[] shifted,
+                @Nullable BitSet modifiedColumnSet, @Nullable RangeSet[] modifiedRowsByColumn) {
+            super(subscription, rowStyleColumn, columns, added, removed, modified, shifted, modifiedColumnSet,
+                    modifiedRowsByColumn);
+        }
+
         @Override
         public JsRangeSet getAdded() {
             return added;
@@ -608,6 +634,16 @@ public abstract class AbstractTableSubscription extends HasEventHandling impleme
         public JsRangeSet getFullIndex() {
             return fullRowSet;
         }
+
+        @Override
+        public JsArray<Column> getModifiedColumns() {
+            return modifiedColumns();
+        }
+
+        @Override
+        public JsRangeSet getModifiedRows(Column column) {
+            return new JsRangeSet(modifiedRows(column));
+        }
     }
 
     /**
@@ -616,8 +652,10 @@ public abstract class AbstractTableSubscription extends HasEventHandling impleme
     @TsIgnore
     public static class ViewportEventData extends SubscriptionEventData {
         public ViewportEventData(WebBarrageSubscription subscription, int rowStyleColumn, JsArray<Column> columns,
-                RangeSet added, RangeSet removed, RangeSet modified, ShiftedRange[] shifted) {
-            super(subscription, rowStyleColumn, columns, added, removed, modified, shifted);
+                RangeSet added, RangeSet removed, RangeSet modified, ShiftedRange[] shifted,
+                @Nullable BitSet modifiedColumnSet, @Nullable RangeSet[] modifiedRowsByColumn) {
+            super(subscription, rowStyleColumn, columns, added, removed, modified, shifted, modifiedColumnSet,
+                    modifiedRowsByColumn);
         }
 
         @Override
@@ -644,14 +682,25 @@ public abstract class AbstractTableSubscription extends HasEventHandling impleme
         protected final JsRangeSet removed;
         protected final JsRangeSet modified;
         protected final JsRangeSet fullRowSet;
+        @Nullable
+        private final BitSet modifiedColumnSet;
+        @Nullable
+        private final RangeSet[] modifiedRowsByColumn;
 
         // cached copy in case it was requested, could be requested again
         private JsArray<SubscriptionRow> allRows;
+        private JsArray<Column> modifiedColumns;
 
         private double offset;
 
         public UpdateEventData(WebBarrageSubscription subscription, int rowStyleColumn, JsArray<Column> columns,
                 RangeSet added, RangeSet removed, RangeSet modified, ShiftedRange[] shifted) {
+            this(subscription, rowStyleColumn, columns, added, removed, modified, shifted, null, null);
+        }
+
+        public UpdateEventData(WebBarrageSubscription subscription, int rowStyleColumn, JsArray<Column> columns,
+                RangeSet added, RangeSet removed, RangeSet modified, ShiftedRange[] shifted,
+                @Nullable BitSet modifiedColumnSet, @Nullable RangeSet[] modifiedRowsByColumn) {
             this.subscription = subscription;
             this.rowStyleColumn = rowStyleColumn;
             this.columns = columns;
@@ -660,6 +709,52 @@ public abstract class AbstractTableSubscription extends HasEventHandling impleme
             this.modified = new JsRangeSet(modified);
             this.fullRowSet = new JsRangeSet(transformRowsetForConsumer(subscription.getCurrentRowSet(),
                     subscription.getServerViewport(), subscription.isReversed()));
+            this.modifiedColumnSet = modifiedColumnSet;
+            this.modifiedRowsByColumn = modifiedRowsByColumn;
+        }
+
+        /**
+         * The subscribed columns whose values or formatting changed: those with a modified row, or all of them when the
+         * update replaced every row. A column's formatting is read from other columns, so a change to its format
+         * columns or to the row format column counts as a change to the column.
+         */
+        protected JsArray<Column> modifiedColumns() {
+            if (modifiedColumns == null) {
+                modifiedColumns = new JsArray<>();
+                if (modifiedColumnSet != null && columns != null) {
+                    boolean rowFormatChanged =
+                            rowStyleColumn != NO_ROW_FORMAT_COLUMN && modifiedColumnSet.get(rowStyleColumn);
+                    for (int i = 0; i < columns.length; i++) {
+                        Column column = columns.getAt(i);
+                        if (rowFormatChanged || column.getRequiredColumns().anyMatch(modifiedColumnSet::get)) {
+                            modifiedColumns.push(column);
+                        }
+                    }
+                }
+            }
+            return modifiedColumns;
+        }
+
+        /**
+         * The rows modified in the given column, in the same space as {@link #modified}: those where its value, its
+         * format columns, or the row format column changed.
+         */
+        protected RangeSet modifiedRows(Column column) {
+            RangeSet result = new RangeSet();
+            if (modifiedRowsByColumn == null) {
+                return result;
+            }
+            column.getRequiredColumns().forEach(index -> addModifiedRows(result, index));
+            if (rowStyleColumn != NO_ROW_FORMAT_COLUMN) {
+                addModifiedRows(result, rowStyleColumn);
+            }
+            return result;
+        }
+
+        private void addModifiedRows(RangeSet into, int columnIndex) {
+            if (columnIndex < modifiedRowsByColumn.length && modifiedRowsByColumn[columnIndex] != null) {
+                into.addRangeSet(modifiedRowsByColumn[columnIndex]);
+            }
         }
 
         // for ViewportData, TreeViewportData
@@ -758,7 +853,7 @@ public abstract class AbstractTableSubscription extends HasEventHandling impleme
      * @param rowSet the rowset to possibly transform
      * @return a transformed rowset
      */
-    private static RangeSet transformRowsetForConsumer(RangeSet rowSet, @Nullable RangeSet viewport, boolean reversed) {
+    static RangeSet transformRowsetForConsumer(RangeSet rowSet, @Nullable RangeSet viewport, boolean reversed) {
         if (viewport != null) {
             return rowSet.subsetForPositions(viewport, reversed);
         }

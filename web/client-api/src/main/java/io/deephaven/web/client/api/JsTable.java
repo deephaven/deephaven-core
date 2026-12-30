@@ -110,29 +110,34 @@ public class JsTable extends HasLifecycle
 
     /**
      * {@code event.detail} is the currently visible window, the same as if {@code getViewportData} was called and
-     * resolved. Listening to this event removes the need to listen to the finer grained events below for data changes.
-     * In contrast, using the finer grained events may enable only updating the specific rows which saw a change.
+     * resolved. It also describes which rows and columns changed since the previous event; see
+     * {@link io.deephaven.web.client.api.subscription.ViewportData ViewportData}. Listening to this event removes the
+     * need to listen to the finer grained events below for data changes.
      */
     @JsProperty(namespace = "dh.Table")
     public static final String EVENT_UPDATED = "updated";
 
     /**
      * Finer grained visibility into data being added, rather than just seeing the currently visible viewport. Provides
-     * the row being added, and the offset it will exist at.
+     * the row being added, and the table position it will exist at, as its {@code index}. Fired for each position in
+     * the {@code updated} event's {@code added}, lowest first, after every {@link #EVENT_ROWREMOVED} of the update.
      */
     @JsProperty(namespace = "dh.Table")
     public static final String EVENT_ROWADDED = "rowadded";
 
     /**
      * Finer grained visibility into data being removed, rather than just seeing the currently visible viewport.
-     * Provides the row being removed, and the offset it used to exist at.
+     * Provides the table position the row used to exist at, as its {@code index}. Fired for each position in the
+     * {@code updated} event's {@code removed}, highest first. The row's values are gone; the {@code row} provided reads
+     * whatever is now at that position.
      */
     @JsProperty(namespace = "dh.Table")
     public static final String EVENT_ROWREMOVED = "rowremoved";
 
     /**
      * Finer grained visibility into data being updated, rather than just seeing the currently visible viewport.
-     * Provides the row being updated and the offset it exists at.
+     * Provides the row being updated and the table position it exists at, as its {@code index}. Fired for each position
+     * in the {@code updated} event's {@code modified}, after every {@link #EVENT_ROWADDED} of the update.
      */
     @JsProperty(namespace = "dh.Table")
     public static final String EVENT_ROWUPDATED = "rowupdated";
@@ -213,6 +218,12 @@ public class JsTable extends HasLifecycle
 
     @Deprecated
     private final Map<TableTicket, TableViewportSubscription> subscriptions = new HashMap<>();
+
+    /**
+     * The viewport update last fired as this table's {@link #EVENT_UPDATED}, as its subscription created it, so that
+     * the next can be checked to follow on from it; null before the first.
+     */
+    private AbstractTableSubscription.UpdateEventData lastViewportUpdate;
 
     private ClientTableState lastVisibleState;
 
@@ -1995,6 +2006,19 @@ public class JsTable extends HasLifecycle
             fireEvent(JsTable.EVENT_SIZECHANGED, s);
         }
         fireEvent(JsTable.INTERNAL_EVENT_SIZELISTENER);
+    }
+
+    /**
+     * Records a viewport update about to be fired as this table's {@link #EVENT_UPDATED}.
+     *
+     * @param update the update, as the subscription sending it created it
+     * @return the update recorded before, null if none
+     */
+    public AbstractTableSubscription.UpdateEventData replaceLastViewportUpdate(
+            AbstractTableSubscription.UpdateEventData update) {
+        AbstractTableSubscription.UpdateEventData previous = lastViewportUpdate;
+        lastViewportUpdate = update;
+        return previous;
     }
 
     public int getSubscriptionId() {

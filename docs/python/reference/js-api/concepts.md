@@ -63,6 +63,45 @@ When the viewport is no longer needed, close it:
 subscription.close();
 ```
 
+#### Viewport changes
+
+Each `"updated"` event on a viewport also describes how the viewport changed since the previous event. A UI can use this to update only the rows and cells that changed. The `added`, `removed`, and `modified` properties are [`RangeSet`](/core/client-api/javascript/classes/dh.RangeSet.html) instances of table positions, the same positions that `get` accepts. The `fullIndex` property holds the positions of every row in the viewport, in the order of `rows`.
+
+To bring a copy of the previous event's rows up to date, apply the changes in this order:
+
+1. Remove the row at each position in `removed`. These are positions in the previous event's `fullIndex`.
+2. Insert a row at each position in `added`. These are positions in this event's `fullIndex`. The rows kept stay in the same order and fill the other positions.
+3. Update the cells at each position in `modified`. An added row is never also modified.
+
+To apply the changes in place on an array, remove from the highest position down, then insert from the lowest position up. A position in both `removed` and `added` holds a different row than before. It is not a modified row.
+
+The `modifiedColumns` property lists the columns that changed in the modified rows, and `getModifiedRows(column)` returns the modified positions for one column. A change to a column's formatting counts as a change to the column.
+
+Some updates replace every row. In such an update, every previous position is in `removed`, every current position is in `added`, and `modifiedColumns` lists every column. This happens on:
+
+- The first update
+- An update after the viewport's columns or direction change
+- An update after a reconnect
+- Every update of a blink table
+
+When the viewport moves to other rows, the rows it still covers are kept. The update removes the rows the viewport no longer covers and adds the rows it now covers.
+
+The following example logs each change:
+
+```javascript
+subscription.addEventListener("updated", (event) => {
+  const data = event.detail;
+  console.log(
+    `${data.removed.size} removed, ${data.added.size} added, ${data.modified.size} modified`,
+  );
+  for (const column of data.modifiedColumns) {
+    console.log(
+      `${column.name} changed in ${data.getModifiedRows(column).size} rows`,
+    );
+  }
+});
+```
+
 Each call to `createViewportSubscription()` creates a new, independent subscription. A `Table` can have several viewport subscriptions open at once. Every `TableViewportSubscription` must have `close()` called on it to release its resources.
 
 A viewport subscription reads the table as it was when the subscription was created. It does not close or change automatically when the table's sort, filter, or columns change. To view the table's new configuration, close the old subscription and create a new one.

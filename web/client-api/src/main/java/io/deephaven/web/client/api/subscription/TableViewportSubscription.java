@@ -30,8 +30,9 @@ import jsinterop.annotations.JsProperty;
 import jsinterop.base.Js;
 import jsinterop.base.JsPropertyMap;
 
+import java.util.BitSet;
 import java.util.Comparator;
-import java.util.PrimitiveIterator;
+import java.util.Iterator;
 
 import static io.deephaven.web.client.api.JsTable.EVENT_ROWADDED;
 import static io.deephaven.web.client.api.JsTable.EVENT_ROWREMOVED;
@@ -95,6 +96,9 @@ public class TableViewportSubscription extends AbstractTableSubscription {
     private boolean retained;
 
     private UpdateEventData viewportData;
+
+    /** Whether the rows held changed since the last {@code updated} event without an event reporting it. */
+    private boolean updatesSkipped;
 
     public static TableViewportSubscription make(DataOptions.ViewportSubscriptionOptions options, JsTable jsTable) {
         return make(options, jsTable.getConnection(), jsTable.state(), jsTable);
@@ -173,40 +177,67 @@ public class TableViewportSubscription extends AbstractTableSubscription {
     }
 
     @Override
-    protected void notifyUpdate(RangeSet rowsAdded, RangeSet rowsRemoved, RangeSet totalMods, ShiftedRange[] shifted) {
+    protected void onUpdateSkipped() {
+        updatesSkipped = true;
+    }
+
+    @Override
+    protected void notifyUpdate(RangeSet rowsAdded, RangeSet rowsRemoved, RangeSet totalMods, ShiftedRange[] shifted,
+            BitSet modifiedColumnSet, @Nullable RangeSet[] modifiedRowsByColumn) {
+        final UpdateEventData previous = this.viewportData;
+        if (previous != null && (updatesSkipped || previous.subscription != barrageSubscription)) {
+            // The rows changed without an event while a new viewport or columns were pending, or the subscription was
+            // re-created after a reconnect, so this update does not follow on from the last event: replace every row
+            // that event reported
+            rowsRemoved = previous.fullRowSet.getRange();
+            rowsAdded = transformRowsetForConsumer(barrageSubscription.getCurrentRowSet(),
+                    barrageSubscription.getServerViewport(), barrageSubscription.isReversed());
+            totalMods = RangeSet.empty();
+            modifiedColumnSet = makeColumnBitset(getColumns());
+            modifiedRowsByColumn = null;
+        }
+        updatesSkipped = false;
+
         // viewport subscriptions are sometimes required to notify of size change events
         if (rowsAdded.size() != rowsRemoved.size() && originalActive) {
             fireEvent(JsTable.EVENT_SIZECHANGED, size());
         }
         UpdateEventData detail = new ViewportEventData(barrageSubscription, rowStyleColumn, getColumns(), rowsAdded,
-                rowsRemoved, totalMods, shifted);
+                rowsRemoved, totalMods, shifted, modifiedColumnSet, modifiedRowsByColumn);
 
         detail.setOffset(firstViewportPosition(detail));
         this.viewportData = detail;
-        refire(new Event<>(EVENT_UPDATED, detail));
-
-        if (hasListeners(EVENT_ROWADDED) || hasListeners(EVENT_ROWREMOVED) || hasListeners(EVENT_ROWUPDATED)) {
-            RangeSet modifiedCopy = totalMods.copy();
-            // exclude added items from being marked as modified, since we're hiding shifts from api consumers
-            modifiedCopy.removeRangeSet(rowsAdded);
-            RangeSet removedCopy = rowsRemoved.copy();
-            RangeSet addedCopy = rowsAdded.copy();
-
-            // Any position which was both added and removed should instead be marked as modified, this cleans
-            // up anything excluded above that didn't otherwise make sense
-            for (PrimitiveIterator.OfLong it = removedCopy.indexIterator(); it.hasNext();) {
-                long index = it.nextLong();
-                if (addedCopy.contains(index)) {
-                    addedCopy.removeRange(new Range(index, index));
-                    it.remove();
-                    modifiedCopy.addRange(new Range(index, index));
-                }
-            }
-
-            fireLegacyEventOnRowsetEntries(EVENT_ROWADDED, detail, rowsAdded);
-            fireLegacyEventOnRowsetEntries(EVENT_ROWUPDATED, detail, totalMods);
-            fireLegacyEventOnRowsetEntries(EVENT_ROWREMOVED, detail, rowsRemoved);
+        super.fireEvent(new Event<>(EVENT_UPDATED, detail));
+        if (isForwardingToOriginal()) {
+            original.fireEvent(new Event<>(EVENT_UPDATED, updateForOriginal(detail, previous)));
         }
+
+        // In the order a consumer can apply them to a list as they arrive: removals from the last position, so each
+        // leaves the positions still to remove in place, then additions from the first, so each lands where it belongs
+        fireLegacyEventOnRowsetEntries(EVENT_ROWREMOVED, detail, rowsRemoved, true);
+        fireLegacyEventOnRowsetEntries(EVENT_ROWADDED, detail, rowsAdded, false);
+        fireLegacyEventOnRowsetEntries(EVENT_ROWUPDATED, detail, totalMods, false);
+    }
+
+    /**
+     * The update to fire on the original table. The table's listeners may hold rows that a different subscription
+     * reported, such as the one before the table was sorted or filtered, or miss updates this subscription did not
+     * forward; then the update replaces every row they hold, rather than describing a change from rows they never saw.
+     *
+     * @param detail the update this subscription fires
+     * @param previous the update this subscription fired before it, null if none
+     */
+    private UpdateEventData updateForOriginal(UpdateEventData detail, @Nullable UpdateEventData previous) {
+        UpdateEventData tableHolds = original.replaceLastViewportUpdate(detail);
+        if (tableHolds == previous) {
+            return detail;
+        }
+        RangeSet removed = tableHolds == null ? RangeSet.empty() : tableHolds.fullRowSet.getRange();
+        UpdateEventData replacement = new ViewportEventData(barrageSubscription, rowStyleColumn, getColumns(),
+                detail.fullRowSet.getRange(), removed, RangeSet.empty(), new ShiftedRange[0],
+                makeColumnBitset(getColumns()), null);
+        replacement.setOffset(detail.getOffset());
+        return replacement;
     }
 
     /**
@@ -221,17 +252,30 @@ public class TableViewportSubscription extends AbstractTableSubscription {
         return shown.isEmpty() ? 0 : shown.getFirstRow();
     }
 
-    private void fireLegacyEventOnRowsetEntries(String eventName, UpdateEventData updateEventData, RangeSet rowset) {
-        if (hasListeners(eventName)) {
-            rowset.indexIterator().forEachRemaining((long row) -> {
-                JsPropertyMap<?> detail = wrap((SubscriptionRow) updateEventData.getRows().getAt((int) row), (int) row);
-                fireEvent(eventName, detail);
-            });
+    /**
+     * Fires a legacy row event for each position in the rowset. The {@code index} of each is the table position; the
+     * {@code row} reads the data now at that position, so for a removed row it no longer holds that row's values.
+     */
+    private void fireLegacyEventOnRowsetEntries(String eventName, UpdateEventData updateEventData, RangeSet rowset,
+            boolean descending) {
+        if (!hasListeners(eventName) || rowset.isEmpty()) {
+            return;
+        }
+        if (descending) {
+            for (Iterator<Range> it = rowset.reverseRangeIterator(); it.hasNext();) {
+                Range range = it.next();
+                for (long row = range.getLast(); row >= range.getFirst(); row--) {
+                    fireLegacyEvent(eventName, updateEventData, row);
+                }
+            }
+        } else {
+            rowset.indexIterator().forEachRemaining((long row) -> fireLegacyEvent(eventName, updateEventData, row));
         }
     }
 
-    private static JsPropertyMap<?> wrap(SubscriptionRow rowObj, int row) {
-        return JsPropertyMap.of("row", rowObj, "index", (double) row);
+    private void fireLegacyEvent(String eventName, UpdateEventData updateEventData, long row) {
+        SubscriptionRow rowObj = (SubscriptionRow) updateEventData.get(row);
+        fireEvent(eventName, JsPropertyMap.of("row", rowObj, "index", (double) row));
     }
 
     @Override
@@ -268,14 +312,21 @@ public class TableViewportSubscription extends AbstractTableSubscription {
     private <T> void refire(Event<T> e) {
         // explicitly calling super.fireEvent to avoid calling ourselves recursively
         super.fireEvent(e);
-        if (originalActive && initialState == original.state()) {
-            // When these fail to match, it probably means that the original's state was paused, but we're still
-            // holding on to it. Since we haven't been internalClose()d yet, that means we're still waiting for
-            // the new state to resolve or fail, so we can be restored, or stopped. In theory, we should put this
-            // assert back, and make the pause code also tell us to pause.
-            // assert initialState == original.state() : "Table owning this viewport subscription forgot to release it";
+        if (isForwardingToOriginal()) {
             original.fireEvent(e);
         }
+    }
+
+    /**
+     * Whether events are also fired on the table that created this subscription.
+     */
+    private boolean isForwardingToOriginal() {
+        // When the states fail to match, it probably means that the original's state was paused, but we're still
+        // holding on to it. Since we haven't been internalClose()d yet, that means we're still waiting for
+        // the new state to resolve or fail, so we can be restored, or stopped. In theory, we should put this
+        // assert back, and make the pause code also tell us to pause.
+        // assert initialState == original.state() : "Table owning this viewport subscription forgot to release it";
+        return originalActive && initialState == original.state();
     }
 
     public void retainForExternalUse() {

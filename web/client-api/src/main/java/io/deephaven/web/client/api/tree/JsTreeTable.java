@@ -790,7 +790,7 @@ public class JsTreeTable extends HasLifecycle implements ServerObject {
 
         @Override
         protected void notifyUpdate(RangeSet rowsAdded, RangeSet rowsRemoved, RangeSet totalMods,
-                ShiftedRange[] shifted) {
+                ShiftedRange[] shifted, BitSet modifiedColumnSet, RangeSet[] modifiedRowsByColumn) {
             TreeViewportDataImpl detail =
                     new TreeViewportDataImpl(barrageSubscription, rowStyleColumn, getColumns(), rowsAdded,
                             rowsRemoved, totalMods, shifted);
