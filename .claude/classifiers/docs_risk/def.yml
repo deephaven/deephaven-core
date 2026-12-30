@@ -1,0 +1,5 @@
+version: 1
+description: "How risky is this documentation change to merge without a human review?"
+model: opus
+outputs:
+  risk: { type: ordinal, values: [barely, low, needs_human] }

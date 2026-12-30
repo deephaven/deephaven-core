@@ -1,0 +1,20 @@
+# Claude Approvals policy. It only observes for now: it reports what it would decide and gates nothing.
+# GitHub's required approvals and .github/CODEOWNERS still apply.
+version: 1
+mode: observe
+rules:
+  - purpose: "Everything except docs pages and their snapshots takes one approval from somebody other than the person who opened the pull request."
+    paths: ["**", "!docs/**/*.md", "!docs/python/snapshots/**/*.json", "!docs/groovy/snapshots/**/*.json"]
+    # "!pr/opened_by", not "!pr/authors": most pull requests here come from forks, where the authors often cannot be determined and no approval would count.
+    verdict: { claude: comments, seats: [{ count: 1, from: [humans, "!pr/opened_by"] }] }
+  - purpose: "Docs pages take one docs owner. Small, low-risk edits by people merge on Claude's approval alone."
+    paths: ["docs/**/*.md", "docs/python/snapshots/**/*.json", "docs/groovy/snapshots/**/*.json"]
+    # Holds for every other docs change, and whenever the review or the risk rating has no result.
+    verdict: { claude: comments, seats: [{ count: 1, from: [margaretkennedy, elijahpetty, rcaudy, "!pr/opened_by"] }] }
+    override:
+      # Only docs files, at most 100 changed lines, nothing deleted or renamed, no bot authors.
+      - { if: "claude/code_review = pass AND repo/docs_risk <= low AND pr/diff_lines <= 100 AND pr/files_removed = 0 AND rule/files_changed = pr/files_changed AND ALL pr/authors = humans", verdict: { claude: approves, seats: 0 } }
+  - purpose: "Files that steer reviews always take one person other than the opener, wherever they are."
+    paths: ["**/.claude/**", "**/REVIEW.md", "**/.gitattributes", "**/.gitmodules"]
+    nested: inherit
+    verdict: { claude: comments, seats: [{ count: 1, from: [humans, "!pr/opened_by"] }] }
