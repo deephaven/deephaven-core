@@ -4627,27 +4627,31 @@ public class DateTimeUtils {
                     throw new RuntimeException("Missing hour value");
                 }
 
-                long rst = Long.parseLong(hourStr) * HOUR;
+                long rst = Math.multiplyExact(Long.parseLong(hourStr), HOUR);
 
                 if (minuteStr == null) {
                     throw new RuntimeException("Missing minute value");
                 }
 
-                rst += Long.parseLong(minuteStr) * MINUTE;
+                rst = Math.addExact(rst, Math.multiplyExact(Long.parseLong(minuteStr), MINUTE));
 
                 if (secondStr != null) {
-                    rst += Long.parseLong(secondStr.substring(1)) * SECOND;
+                    rst = Math.addExact(rst,
+                            Math.multiplyExact(Long.parseLong(secondStr.substring(1)), SECOND));
                 }
 
                 if (nanosStr != null) {
                     final String sn = nanosStr.substring(1) + "0".repeat(10 - nanosStr.length());
-                    rst += Long.parseLong(sn);
+                    rst = Math.addExact(rst, Long.parseLong(sn));
                 }
 
                 return Duration.ofNanos(sign1 * sign2 * rst);
             }
 
             return Duration.parse(s);
+        } catch (ArithmeticException ex) {
+            throw new DateTimeParseException("Cannot parse duration: " + s
+                    + ": a duration in the time format must fit in a long number of nanoseconds (about 292 years)", ex);
         } catch (Exception ex) {
             throw new DateTimeParseException("Cannot parse duration: " + s, ex);
         }

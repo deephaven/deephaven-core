@@ -1209,6 +1209,30 @@ public class TestDateTimeUtils {
     }
 
     @Test
+    public void testParseDurationOverflow() {
+        // Long.MAX_VALUE nanoseconds
+        final String max = "PT2562047:47:16.854775807";
+        assertEquals(Duration.ofNanos(Long.MAX_VALUE), DateTimeUtils.parseDuration(max));
+        assertEquals(Duration.ofNanos(-Long.MAX_VALUE), DateTimeUtils.parseDuration("-" + max));
+
+        for (final String overflowing : new String[] {
+                "PT3000000:00", "-PT3000000:00", "PT2562047:48", "PT2562047:47:17", "PT2562047:47:16.854775808",
+                "PT0:9223372036854775807", "PT0:0:9223372036854775807"}) {
+            final DateTimeUtils.DateTimeParseException ex = assertThrows(DateTimeUtils.DateTimeParseException.class,
+                    () -> DateTimeUtils.parseDuration(overflowing));
+            assertTrue(ex.getMessage(), ex.getMessage().contains(overflowing));
+            assertTrue(ex.getMessage(), ex.getMessage().contains("about 292 years"));
+            assertThrows(DateTimeUtils.DateTimeParseException.class,
+                    () -> DateTimeUtils.parseDurationNanos(overflowing));
+            assertNull(DateTimeUtils.parseDurationQuiet(overflowing));
+            assertEquals(NULL_LONG, DateTimeUtils.parseDurationNanosQuiet(overflowing));
+        }
+
+        // the ISO-8601 format is not limited to nanoseconds in a long
+        assertEquals(Duration.ofHours(3_000_000), DateTimeUtils.parseDuration("PT3000000H"));
+    }
+
+    @Test
     public void testParseTimePrecisionDurations() {
         for (final String prefix : new String[] {"PT", "pt", "Pt", "pT", "-PT", "PT-", "-pt-"}) {
             for (final String hours : new String[] {"1", "11", "100"}) {
