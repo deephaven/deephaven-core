@@ -64,12 +64,13 @@ setup(
     install_requires=[
         "jpy>=2.2.0",
         "deephaven-plugin>=0.6.0",
-        "numpy",
-        "pandas>=1.5.0",
-        "pyarrow",
+        "numpy>=1.24.0",
+        "pandas>=2.3.0",
+        "pyarrow>=19.0.0",
     ],
     extras_require={
         "autocomplete": ["jedi==0.19.1", "docstring_parser>=0.16"],
+        "numba": ["numba>=0.59.0"],
     },
     entry_points={
         "deephaven.plugin": [
