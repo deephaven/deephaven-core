@@ -123,9 +123,10 @@ that defer cache maintenance; callers must finish with `finishMutations()` (or
 `spanInfo = -1` and compact once at the end. Bulk insertions, and removals that split full block
 spans, generally avoid shifting the tail once per new span: a union of two RSPs places most new spans
 in a first pass (`orEqualsShiftedUnsafeNoWriteCheck`), and the other paths queue them in
-`PendingSpanInserts` and make room for them at once. The exception is inserting a `SortedRanges` into
-an RSP with fewer than `RspBitmap.partialBlockPrePassMinSpans` spans (default 256), which shifts per
-new span because the short tail costs less to move than the extra pass.
+`PendingSpanInserts`, leaving the array in place, then make room for them and place them in a single
+pass at the end (`applyPendingSpanInserts`). The exception is inserting a `SortedRanges` into an RSP
+with fewer than `RspBitmap.partialBlockPrePassMinSpans` spans (default 256), which shifts per new span
+because the short tail costs less to move than the extra pass.
 
 ## Ownership, copy-on-write, and reference counting
 
@@ -195,7 +196,8 @@ coordination.
 - Repeated small insertions are the super-linear trap: each `insert(key)`, `insertRange`, or small
   `insert(RowSet)` that adds a block before the end of an `RspBitmap` pays an O(size) tail arraycopy.
   On a large bitmap, one bulk call (`insert(LongChunk)`, `insert(RowSet)`) batches most of those
-  moves. To accumulate many keys or ranges use a builder, and to combine many row sets use `RowSetFactory.union`; see
+  moves. To accumulate many keys or ranges use a builder, and to combine many row sets use
+  `RowSetFactory.union`; see
   [docs/rowset-union-performance.md](docs/rowset-union-performance.md).
 
 ## Pitfalls checklist
