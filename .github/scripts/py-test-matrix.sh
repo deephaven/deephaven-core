@@ -78,8 +78,6 @@ if not minimums:
 for name, version in sorted(minimums.items()):
     print(f"{name}=={version}")
 EOF
-    # numba is optional, so no wheel declares it. This is the minimum in docs/python/reference/version-matrix.md.
-    echo "numba==0.59.0" >> "${CONSTRAINTS}"
     echo "Minimum versions:"
     cat "${CONSTRAINTS}"
 fi

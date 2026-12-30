@@ -70,6 +70,7 @@ setup(
     ],
     extras_require={
         "autocomplete": ["jedi==0.19.1", "docstring_parser>=0.16"],
+        "numba": ["numba>=0.59.0"],
     },
     entry_points={
         "deephaven.plugin": [
