@@ -159,7 +159,7 @@ When a live table changes, it doesn't tell the tables that depend on it to start
 - [`update`](../reference/table-operations/select/update.md) calculates values for the new rows. It recalculates the modified rows only if the update changed a column that the formula uses.
 - An [aggregation](./aggregations.md) adjusts the groups that the changed rows belong to, and leaves the others alone.
 
-If an update doesn't change an operation's result, the steps that depend only on that result don't run. As a result, the cost of a cycle usually depends on how much changed, not on how large the tables are.
+If an operation has no changes to report, the steps that depend only on its result don't run. For example, when new rows arrive and none of them pass a filter, the steps after the filter have nothing to do. As a result, the cost of a cycle usually depends on how much changed, not on how large the tables are.
 
 ### When a small change causes a lot of work
 
