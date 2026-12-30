@@ -2,7 +2,7 @@
 title: Query language functions reference
 ---
 
-Deephaven imports many functions and constants automatically, so [query strings](../../../how-to-guides/query-string-overview.md) can use them without an import or a class name. For the full list, organized by category, see [Auto-imported functions](./auto-imported/index.md).
+Deephaven imports many functions and constants automatically, so [query strings](../../../how-to-guides/query-string-overview.md) can use them without an import or a class name. For a reference organized by category, see [Auto-imported functions](./auto-imported/index.md).
 
 ## Classes
 

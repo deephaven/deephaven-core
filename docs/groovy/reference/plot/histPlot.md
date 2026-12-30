@@ -40,7 +40,7 @@ A [`SelectableDataSet`](/core/javadoc/io/deephaven/plot/filters/SelectableDataSe
 </Param>
 <Param name="x" type="String | double[] | float[] | int[] | long[] | short[] | T[] | List<T>">
 
-The name of the column that holds the values to bin, or the values themselves. The values must be numeric: timestamps raise an error. `T` extends `Number`. The `T[]` overload raises an error for boxed arrays such as `Integer[]` and `Double[]`, so use a primitive array such as `int[]` instead.
+The name of the column that holds the values to bin, or the values themselves. The values must be numeric: timestamps raise an error. `T` extends `Number`. The `T[]` overload raises an error for boxed arrays such as `Integer[]` and `Double[]`, so use a primitive array such as `int[]` instead. A `List` can hold `Short`, `Integer`, `Long`, `Float`, or `Double` values. The histogram leaves out values of any other type, including `BigDecimal`, which is the type of a Groovy decimal literal such as `1.5`. For decimal literals, use an array, such as `[1.5, 2.5] as double[]`.
 
 </Param>
 <Param name="xmin" type="double">

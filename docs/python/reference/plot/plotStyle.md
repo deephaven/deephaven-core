@@ -30,6 +30,7 @@ The style to apply, as a [`PlotStyle`](/core/pydoc/code/deephaven.plot.plotstyle
 - `STACKED_AREA`
 - `STACKED_BAR`
 - `STEP`
+- `TREEMAP` (as a string only)
 
 Without `plot_style`, [XY series plots](./plot.md) use `LINE` and [category plots](./catPlot.md) use `BAR`. [`plot_cat_hist`](./catHistPlot.md), [`plot_xy_hist`](./histPlot.md), [`plot_ohlc`](./ohlcPlot.md), [`plot_pie`](./piePlot.md), and [`plot_treemap`](./treemapPlot.md) use the matching style automatically.
 

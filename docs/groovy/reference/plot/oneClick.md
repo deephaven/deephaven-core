@@ -38,7 +38,7 @@ The names of the columns that users can filter on. At least one column is requir
 Whether the plot waits until every filter column has a [filter](../../how-to-guides/user-interface/filters.md).
 
 - `true` (default): The plot displays data only after a filter is set on every column.
-- `false`: The plot displays data before all the filters are set.
+- `false`: The plot displays data before all the filters are set. If only some of the columns have filters and no rows match them, the plot displays all the data.
 
 </Param>
 </ParamTable>

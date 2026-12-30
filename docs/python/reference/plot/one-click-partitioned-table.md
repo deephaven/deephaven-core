@@ -27,7 +27,7 @@ The source [partitioned table](../../how-to-guides/partitioned-tables.md). It mu
 
 Whether the plot waits until every key column has a [filter](../../how-to-guides/user-interface/filters.md).
 
-- `False` (default): The plot displays data before all the filters are set.
+- `False` (default): The plot displays data before all the filters are set. If only some of the key columns have filters and no rows match them, the plot displays all the data.
 - `True`: The plot displays data only after a filter is set on every key column.
 
 </Param>

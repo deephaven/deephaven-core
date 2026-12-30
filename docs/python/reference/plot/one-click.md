@@ -29,7 +29,7 @@ The columns that users can filter on. At least one column is required: leaving `
 
 Whether the plot waits until every column in `by` has a [filter](../../how-to-guides/user-interface/filters.md).
 
-- `False` (default): The plot displays data before all the filters are set.
+- `False` (default): The plot displays data before all the filters are set. If only some of the columns in `by` have filters and no rows match them, the plot displays all the data.
 - `True`: The plot displays data only after a filter is set on every column in `by`.
 
 </Param>

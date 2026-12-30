@@ -36,7 +36,7 @@ The [table](../../how-to-guides/new-and-empty-table.md) that holds the data. The
 </Param>
 <Param name="id" type="str">
 
-The name of the column that holds the section IDs.
+The name of the column that holds the section IDs. If several rows have the same ID, the treemap uses only the last one.
 
 </Param>
 <Param name="parent" type="str">
