@@ -278,35 +278,52 @@ def last(cols: str | Sequence[str] | None = None) -> Aggregation:
     return Aggregation(j_agg_spec=_JAggSpec.last(), cols=cols)
 
 
-def min_(cols: str | Sequence[str] | None = None) -> Aggregation:
+def min_(
+    cols: str | Sequence[str] | None = None, ignore_nan: bool | None = None
+) -> Aggregation:
     """Creates a Min aggregation.
 
     Args:
         cols (str | Sequence[str] | None): the column(s) to aggregate, can be renaming expressions, i.e. "new_col = col";
             default is None, only valid when used in Table agg_all_by operation
+        ignore_nan (bool | None): whether to ignore NaN values. When set to True, NaN values are treated like null: NaN
+            values are left out of the group, and a group with only null and NaN values produces null. When set to
+            False, a group that contains any NaN value produces NaN. The default is None, which uses the value of
+            the AggregationProcessor.minMaxIgnoreNaN configuration property. This flag is only valid for
+            floating point types.
 
     Returns:
         an aggregation
     """
-    return Aggregation(j_agg_spec=_JAggSpec.min(), cols=cols)
+    j_agg_spec = _JAggSpec.min() if ignore_nan is None else _JAggSpec.min(ignore_nan)
+    return Aggregation(j_agg_spec=j_agg_spec, cols=cols)
 
 
-def max_(cols: str | Sequence[str] | None = None) -> Aggregation:
+def max_(
+    cols: str | Sequence[str] | None = None, ignore_nan: bool | None = None
+) -> Aggregation:
     """Creates a Max aggregation to the ComboAggregation object.
 
     Args:
         cols (str | Sequence[str] | None): the column(s) to aggregate, can be renaming expressions, i.e. "new_col = col";
             default is None, only valid when used in Table agg_all_by operation
+        ignore_nan (bool | None): whether to ignore NaN values. When set to True, NaN values are treated like null: NaN
+            values are left out of the group, and a group with only null and NaN values produces null. When set to
+            False, a group that contains any NaN value produces NaN. The default is None, which uses the value of
+            the AggregationProcessor.minMaxIgnoreNaN configuration property. This flag is only valid for
+            floating point types.
 
     Returns:
         an aggregation
     """
-    return Aggregation(j_agg_spec=_JAggSpec.max(), cols=cols)
+    j_agg_spec = _JAggSpec.max() if ignore_nan is None else _JAggSpec.max(ignore_nan)
+    return Aggregation(j_agg_spec=j_agg_spec, cols=cols)
 
 
 def median(
     cols: str | Sequence[str] | None = None,
     average_evenly_divided: bool = True,
+    ignore_nan: bool | None = None,
 ) -> Aggregation:
     """Creates a Median aggregation which computes the median value within an aggregation group for each of the
     given columns.
@@ -315,19 +332,30 @@ def median(
         cols (str | Sequence[str] | None): the column(s) to aggregate, can be renaming expressions, i.e. "new_col = col";
             default is None, only valid when used in Table agg_all_by operation
         average_evenly_divided (bool): when the group size is an even number, whether to average the two middle values
-            for the output value. When set to True, average the two middle values. When set to False, use the smaller
-            value. The default is True. This flag is only valid for numeric types.
+            for the output value. When set to True, average the two middle values. When set to False, use the higher
+            of the two middle values. The default is True. This flag is only valid for numeric types.
+        ignore_nan (bool | None): whether to ignore NaN values. When set to True, NaN values are treated like null: NaN
+            values are left out of the group, and a group with only null and NaN values produces null. When set to
+            False, a group that contains any NaN value produces NaN. The default is None, which uses the value of
+            the AggregationProcessor.percentileIgnoreNaN configuration property. This flag is only valid for
+            floating point types.
 
     Returns:
         an aggregation
     """
-    return Aggregation(j_agg_spec=_JAggSpec.median(average_evenly_divided), cols=cols)
+    j_agg_spec = (
+        _JAggSpec.median(average_evenly_divided)
+        if ignore_nan is None
+        else _JAggSpec.median(average_evenly_divided, ignore_nan)
+    )
+    return Aggregation(j_agg_spec=j_agg_spec, cols=cols)
 
 
 def pct(
     percentile: float,
     cols: str | Sequence[str] | None = None,
     average_evenly_divided: bool = False,
+    ignore_nan: bool | None = None,
 ) -> Aggregation:
     """Creates a Percentile aggregation which computes the percentile value within an aggregation group for each of
     the given columns.
@@ -338,14 +366,23 @@ def pct(
             default is None, only valid when used in Table agg_all_by operation
         average_evenly_divided (bool): when the percentile splits the group into two halves, whether to average the two
             middle values for the output value. When set to True, average the two middle values. When set to False, use
-            the smaller value. The default is False. This flag is only valid for numeric types.
+            the value nearest the percentile's position in the sorted group, rounding up at the halfway point. The
+            default is False. This flag is only valid for numeric types.
+        ignore_nan (bool | None): whether to ignore NaN values. When set to True, NaN values are treated like null: NaN
+            values are left out of the group, and a group with only null and NaN values produces null. When set to
+            False, a group that contains any NaN value produces NaN. The default is None, which uses the value of
+            the AggregationProcessor.percentileIgnoreNaN configuration property. This flag is only valid for
+            floating point types.
 
     Returns:
         an aggregation
     """
-    return Aggregation(
-        j_agg_spec=_JAggSpec.percentile(percentile, average_evenly_divided), cols=cols
+    j_agg_spec = (
+        _JAggSpec.percentile(percentile, average_evenly_divided)
+        if ignore_nan is None
+        else _JAggSpec.percentile(percentile, average_evenly_divided, ignore_nan)
     )
+    return Aggregation(j_agg_spec=j_agg_spec, cols=cols)
 
 
 def sorted_first(order_by: str, cols: str | Sequence[str] | None = None) -> Aggregation:

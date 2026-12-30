@@ -30,13 +30,20 @@ class FloatChunkedAddOnlyMinMaxOperator implements IterativeChunkedAggregationOp
     // endregion actualResult
     private final boolean minimum;
     private final String name;
+    // region extra fields
+    private final boolean ignoreNaN;
+    // endregion extra fields
 
     FloatChunkedAddOnlyMinMaxOperator(
             // region extra constructor params
+            boolean ignoreNaN,
             // endregion extra constructor params
             boolean minimum, String name) {
         this.minimum = minimum;
         this.name = name;
+        // region extra constructor initialization
+        this.ignoreNaN = ignoreNaN;
+        // endregion extra constructor initialization
         // region resultColumn initialization
         this.resultColumn = new FloatArraySource();
         // endregion resultColumn initialization
@@ -49,6 +56,9 @@ class FloatChunkedAddOnlyMinMaxOperator implements IterativeChunkedAggregationOp
             final float candidate = values.get(ii);
             // region extra chunk value test
             if (Float.isNaN(candidate)) {
+                if (ignoreNaN) {
+                    continue;
+                }
                 chunkNonNull.set(1);
                 return Float.NaN;
             }
@@ -72,6 +82,9 @@ class FloatChunkedAddOnlyMinMaxOperator implements IterativeChunkedAggregationOp
             final float candidate = values.get(ii);
             // region extra chunk value test
             if (Float.isNaN(candidate)) {
+                if (ignoreNaN) {
+                    continue;
+                }
                 chunkNonNull.set(1);
                 return Float.NaN;
             }

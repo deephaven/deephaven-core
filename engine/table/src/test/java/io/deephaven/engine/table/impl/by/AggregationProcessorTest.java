@@ -76,6 +76,33 @@ public class AggregationProcessorTest {
     }
 
     @Test
+    public void testMinMaxSecondaryIgnoreNaN() {
+        // A secondary operator reads the sets of the first operator for its column, so floating point operators share
+        // sets only when the operators treat NaN alike. Integer operators always share sets.
+        final QueryTable input = testRefreshingTable(
+                i(0, 1).toTracking(), doubleCol("D", 1, Double.NaN), floatCol("F", 1, Float.NaN), intCol("I", 1, 2));
+        final List<Aggregation> aggs = List.of(
+                AggMin(true, "MnD=D", "MnF=F", "MnI=I"),
+                AggMax(false, "MxD=D", "MxF=F", "MxI=I"),
+                AggMax(true, "MxD2=D", "MxF2=F", "MxI2=I"),
+                AggMin(false, "MnD2=D", "MnF2=F", "MnI2=I"));
+
+        final AggregationContext ac = AggregationProcessor.forAggregation(aggs).makeAggregationContext(input, false);
+        assertEquals(12, ac.operators.length);
+        // two for each floating point column, and one for the integer column
+        assertEquals(5, Arrays.stream(ac.operators).filter(o -> o instanceof SsmChunkedMinMaxOperator).count());
+        assertEquals(7, Arrays.stream(ac.operators)
+                .filter(o -> o.getClass().getCanonicalName().contains(".SecondaryOperator")).count());
+
+        assertTableEquals(newTable(
+                doubleCol("MnD", 1), floatCol("MnF", 1), intCol("MnI", 1),
+                doubleCol("MxD", Double.NaN), floatCol("MxF", Float.NaN), intCol("MxI", 2),
+                doubleCol("MxD2", 1), floatCol("MxF2", 1), intCol("MxI2", 2),
+                doubleCol("MnD2", Double.NaN), floatCol("MnF2", Float.NaN), intCol("MnI2", 1)),
+                input.aggBy(aggs));
+    }
+
+    @Test
     public void testMinMaxSecondaryTypesBoolean() {
         // This was not actually triggered by the Fuzzer bug that testMinMaxSecondaryTypes is checking for, but it is
         // a possibly equivalent case so I added a test anyway.

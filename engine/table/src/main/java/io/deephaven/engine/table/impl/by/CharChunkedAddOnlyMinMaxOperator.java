@@ -26,6 +26,8 @@ class CharChunkedAddOnlyMinMaxOperator implements IterativeChunkedAggregationOpe
     // endregion actualResult
     private final boolean minimum;
     private final String name;
+    // region extra fields
+    // endregion extra fields
 
     CharChunkedAddOnlyMinMaxOperator(
             // region extra constructor params
@@ -33,6 +35,8 @@ class CharChunkedAddOnlyMinMaxOperator implements IterativeChunkedAggregationOpe
             boolean minimum, String name) {
         this.minimum = minimum;
         this.name = name;
+        // region extra constructor initialization
+        // endregion extra constructor initialization
         // region resultColumn initialization
         this.resultColumn = new CharacterArraySource();
         // endregion resultColumn initialization

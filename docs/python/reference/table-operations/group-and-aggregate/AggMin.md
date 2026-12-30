@@ -10,7 +10,7 @@ title: "min_"
 ## Syntax
 
 ```
-min_(cols: str | list[str] | None = None) -> Aggregation
+min_(cols: str | list[str] | None = None, ignore_nan: bool | None = None) -> Aggregation
 ```
 
 ## Parameters
@@ -23,6 +23,15 @@ The source column(s) for the calculations. Leave it out only when you pass this 
 - `["X"]` will output the minimum value in the `X` column for each group.
 - `["Y = X"]` will output the minimum value in the `X` column for each group and rename it to `Y`.
 - `["X, A = B"]` will output the minimum value in the `X` column for each group and the minimum value in the `B` column while renaming it to `A`.
+
+</Param>
+<Param name="ignore_nan" type="bool | None" optional>
+
+Whether to ignore NaN values. Only applies to floating-point columns.
+
+- When set to `True`, NaN values are treated like null values. NaN values are left out of the group, and a group with only null and NaN values returns null.
+- When set to `False`, a group that contains any NaN value returns NaN.
+- When set to `None`, the [`AggregationProcessor.minMaxIgnoreNaN`](../../../how-to-guides/configuration/configuration-properties.md#aggregations) configuration property decides. The property is `false` unless the server configuration changes it. The default is `None`.
 
 </Param>
 </ParamTable>
@@ -129,10 +138,36 @@ result = source.agg_by(
 )
 ```
 
+This example demonstrates the effect of the `ignore_nan` parameter. Group `A` mixes NaN with other values, group `B` has no NaN values, and group `C` has only NaN values. `KeepNaN` holds the minimum `Number` with `ignore_nan` set to `False`, and `IgnoreNaN` holds the minimum `Number` with `ignore_nan` set to `True`.
+
+```python order=source,result
+from deephaven import new_table
+from deephaven.column import string_col, double_col
+from deephaven.constants import NAN_DOUBLE
+from deephaven import agg as agg
+
+source = new_table(
+    [
+        string_col("X", ["A", "A", "A", "B", "B", "C"]),
+        double_col("Number", [1.0, NAN_DOUBLE, 3.0, 4.0, 6.0, NAN_DOUBLE]),
+    ]
+)
+
+result = source.agg_by(
+    [
+        agg.min_(cols=["KeepNaN = Number"], ignore_nan=False),
+        agg.min_(cols=["IgnoreNaN = Number"], ignore_nan=True),
+    ],
+    by=["X"],
+)
+```
+
 ## Related documentation
 
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [How to create multiple summary statistics for groups](../../../how-to-guides/combined-aggregations.md)
+- [Null, NaN, and infinity values](../../../how-to-guides/null-inf-nan.md)
+- [Configuration properties reference](../../../how-to-guides/configuration/configuration-properties.md)
 - [`agg_by`](./aggBy.md)
 - [`min_by`](./minBy.md)
 - [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/agg/Aggregation.html#AggMin(java.lang.String...))

@@ -8,6 +8,7 @@ title: AggMax
 
 ```
 AggMax(pairs...)
+AggMax(ignoreNaN, pairs...)
 ```
 
 ## Parameters
@@ -20,6 +21,15 @@ The source column(s) for the calculations.
 - `"X"` will output the maximum value in the `X` column for each group.
 - `"Y = X"` will output the maximum value in the `X` column for each group and rename it to `Y`.
 - `"X, A = B"` will output the maximum value in the `X` column for each group and the maximum value in the `B` column while renaming it to `A`.
+
+</Param>
+<Param name="ignoreNaN" type="boolean">
+
+Whether to ignore NaN values. Only applies to floating-point columns.
+
+- When set to `true`, NaN values are treated like null values. NaN values are left out of the group, and a group with only null and NaN values returns null.
+- When set to `false`, a group that contains any NaN value returns NaN.
+- When no value is given, the [`AggregationProcessor.minMaxIgnoreNaN`](../../../how-to-guides/configuration/configuration-properties.md#aggregations) configuration property decides. The property is `false` unless the server configuration changes it.
 
 </Param>
 </ParamTable>
@@ -104,10 +114,28 @@ source = newTable(
 result = source.aggBy([AggMax("MaxNumber = Number"),AggLast("LastNumber = Number")], "X")
 ```
 
+This example demonstrates the effect of the `ignoreNaN` parameter. Group `A` mixes NaN with other values, group `B` has no NaN values, and group `C` has only NaN values. `KeepNaN` holds the maximum `Number` with `ignoreNaN` set to `false`, and `IgnoreNaN` holds the maximum `Number` with `ignoreNaN` set to `true`.
+
+```groovy order=source,result
+import static io.deephaven.api.agg.Aggregation.AggMax
+
+source = newTable(
+    stringCol("X", "A", "A", "A", "B", "B", "C"),
+    doubleCol("Number", 1.0, NAN_DOUBLE, 3.0, 4.0, 6.0, NAN_DOUBLE),
+)
+
+result = source.aggBy([
+    AggMax(false, "KeepNaN = Number"),
+    AggMax(true, "IgnoreNaN = Number"),
+], "X")
+```
+
 ## Related documentation
 
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [How to create multiple summary statistics for groups](../../../how-to-guides/combined-aggregations.md)
+- [Null, NaN, and infinity values](../../../how-to-guides/null-inf-nan.md)
+- [Configuration properties reference](../../../how-to-guides/configuration/configuration-properties.md)
 - [`aggBy`](./aggBy.md)
 - [`maxBy`](./maxBy.md)
 - [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/agg/Aggregation.html#AggMax(java.lang.String...))
