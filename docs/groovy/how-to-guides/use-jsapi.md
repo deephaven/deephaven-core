@@ -122,7 +122,7 @@ table.columns.forEach((column) => {
 header.appendChild(headerRow);
 ```
 
-A viewport is the set of rows and columns that the client asks the server to send. A viewport subscription keeps that data up to date as a [ticking table](../conceptual/table-types.md#standard-streaming-tables) changes. It stays open until you close it.
+A [viewport](/core/docs/reference/js-api/concepts/#viewport-subscriptions) is the set of rows and columns that the client asks the server to send. A viewport subscription keeps that data up to date as a [ticking table](../conceptual/table-types.md#standard-streaming-tables) changes. It stays open until you close it.
 
 How the page uses its subscription depends on the table:
 
@@ -349,6 +349,7 @@ tickingTable = timeTable("PT1s").updateView("X = i").reverse()
 - [Anonymous authentication](./authentication/auth-anon.md)
 - [Username/password authentication](./authentication/auth-uname-pw.md)
 - [Create an empty table](./new-and-empty-table.md#emptytable)
+- [JS API concepts](/core/docs/reference/js-api/concepts/)
 - [`emptyTable`](../reference/table-operations/create/emptyTable.md)
 - [`updateView`](../reference/table-operations/select/update-view.md)
 - [`timeTable`](../reference/table-operations/create/timeTable.md)

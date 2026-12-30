@@ -9,7 +9,7 @@ The `lazy_update` method creates a new table that adds or replaces one column fo
 A null result in an object column, such as a `String` column, is not cached, so the formula runs again each time those inputs are read. Null values in primitive columns, such as numeric columns, are cached like any other value.
 
 > [!NOTE]
-> `lazy_update`, [`update_view`](./update-view.md), and [`update`](./update.md) take the same [formula strings](../../../how-to-guides/formulas.md), and [`update`](./update.md) also accepts [`Selectable`](/core/pydoc/code/deephaven.table.html#deephaven.table.Selectable) objects. For deterministic formulas, they return tables with the same values.
+> `lazy_update`, [`update_view`](./update-view.md), and [`update`](./update.md) take the same [formula strings](../../../how-to-guides/formulas.md), and [`update`](./update.md) also accepts [`Selectable`](../../query-language/types/Selectable.md) objects. For deterministic formulas, they return tables with the same values.
 
 > [!CAUTION]
 > If a formula calls a non-deterministic method, such as one that returns a random number or the current time, `lazy_update` returns the same cached value for every row with the same input values. Use [`update`](./update.md) for such formulas instead, or [`select`](./select.md) if the result needs only the listed columns.
@@ -81,6 +81,7 @@ result = source.lazy_update(formulas=["Y = sqrt(C)"])
 - [`int_col`](../create/intCol.md)
 - [`new_table`](../create/newTable.md)
 - [`select`](./select.md)
+- [`Selectable`](../../query-language/types/Selectable.md)
 - [Special variables and constants](../../query-language/variables/special-variables.md)
 - [`sqrt`](../../query-language/query-library/auto-imported/math.md)
 - [`string_col`](../create/stringCol.md)
