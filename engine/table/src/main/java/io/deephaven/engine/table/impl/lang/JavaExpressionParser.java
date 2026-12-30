@@ -6,6 +6,7 @@ package io.deephaven.engine.table.impl.lang;
 import com.github.javaparser.JavaParser;
 import com.github.javaparser.ParseResult;
 import com.github.javaparser.ParseStart;
+import com.github.javaparser.ParserConfiguration;
 import com.github.javaparser.Providers;
 import com.github.javaparser.ast.expr.AssignExpr;
 import com.github.javaparser.ast.expr.BinaryExpr;
@@ -22,9 +23,17 @@ import java.util.LinkedList;
  */
 public class JavaExpressionParser {
 
+    /**
+     * Parses one expression, translating unicode escapes first (JLS 3.3) as javac does, so the AST holds the tokens
+     * javac would read. Literal bodies keep their other escapes; see {@link JavaLiterals}.
+     *
+     * @param expression the expression
+     * @return the parsed expression
+     */
     public static Expression parseExpression(String expression) {
         StringReader sr = new StringReader(expression);
-        ParseResult<Expression> result = new JavaParser().parse(ParseStart.EXPRESSION, Providers.provider(sr));
+        ParseResult<Expression> result = new JavaParser(new ParserConfiguration().setPreprocessUnicodeEscapes(true))
+                .parse(ParseStart.EXPRESSION, Providers.provider(sr));
         if (!result.isSuccessful()) {
             throw new IllegalArgumentException(
                     "Invalid expression " + expression + ": " + result.getProblems().toString());

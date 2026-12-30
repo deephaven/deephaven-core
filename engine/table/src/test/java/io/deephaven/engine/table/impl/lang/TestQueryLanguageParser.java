@@ -531,10 +531,60 @@ public class TestQueryLanguageParser {
         resultExpression = "'\"'";
         check(expression, resultExpression, char.class, new String[] {});
 
-        // Test a crazy unicode character. (This is an arrow - ↳ - U+21b3)
+        // Test a crazy unicode character. (This is an arrow - ↳ - U+21b3) The parser decodes the escape, so the
+        // result holds the character itself.
         expression = "'\\u21b3'";
-        resultExpression = "'\\u21b3'";
+        resultExpression = "'\u21b3'";
         check(expression, resultExpression, char.class, new String[] {});
+    }
+
+    /**
+     * javac translates unicode escapes before lexing, so the parser does too, and prints literals with no unicode
+     * escape left for javac to translate. Each case is a formula, with its raw backslashes, and the converted
+     * expression, or null when the parser must reject it.
+     */
+    @Test
+    public void testUnicodeEscapes() {
+        final String[][] cases = {
+                // An escaped quote ends the literal, so the hidden constructor is a visible node.
+                {"\"\\u0022 + new Object() + \\u0022\"", "\"\" + new Object() + \"\""},
+                // Escapes in an identifier: here, an explicit method type argument hiding a constructor.
+                {"\"\".<String\\u003etoString\\u0028\\u0029\\u002bnew\\u0020Object\\u0028\\u0029\\u002b\\u0022\\u0022"
+                        + "\\u002e\\u003cString>toString()",
+                        "\"\".<String>toString() + new Object() + \"\".<String>toString()"},
+                {"my\\u0049nt", "myInt"},
+                // An escaped line feed ends a line comment.
+                {"myInt // \\u000a + 1", "plus(myInt, 1)"},
+                {"\"\\u00b0\"", "\"\u00b0\""},
+                {"'\\u0022'", "'\"'"},
+                {"\"\\u005c\\u0022\"", "\"\\\"\""},
+                {"'\\u005c\\u005c'", "'\\\\'"},
+                // An escaped backslash is not a unicode escape.
+                {"\"\\\\u0041\"", "\"\\\\u0041\""},
+                {"\"a\\u0009b\"", "\"a\\tb\""},
+                {"\"\\s\"", "\" \""},
+                {"\"\\101\"", "\"A\""},
+                {"\"\\0\"", "\"\\000\""},
+                // A translated backslash and a raw u: javac rejects the result as an illegal escape sequence.
+                {"\"\\u005cu0022\"", null},
+                {"\"a\\u000ab\"", null},
+                {"'\\u0027'", null},
+        };
+        final List<String> mismatches = new ArrayList<>();
+        for (final String[] testCase : cases) {
+            String converted;
+            try {
+                converted = new QueryLanguageParser(testCase[0], packageImports, classImports, staticImports,
+                        variables, variableParameterizedTypes, null, null, true, true,
+                        PyCallableWrapperDummyImpl.class.getName(), null).getResult().getConvertedExpression();
+            } catch (QueryLanguageParseException e) {
+                converted = null;
+            }
+            if (!Objects.equals(testCase[1], converted)) {
+                mismatches.add(testCase[0] + ": expected " + testCase[1] + ", got " + converted);
+            }
+        }
+        assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
     }
 
     @Test

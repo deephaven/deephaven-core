@@ -340,6 +340,8 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
             }
 
             final String printedSource = printer.builder.toString();
+            // javac translates unicode escapes before lexing; the parser already has, so none may remain.
+            JavaLiterals.requireNoUnicodeEscape(printedSource);
 
             if (VERIFY_AST_CHANGES) {
                 final Node parsedNode = wrapperNode.getChildNodes().get(0);
@@ -2246,8 +2248,12 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
 
     @Override
     public Class<?> visit(CharLiteralExpr n, VisitArgs printer) {
+        final String body = JavaLiterals.canonicalCharBody(n.getValue());
+        if (!body.equals(n.getValue())) {
+            n.setValue(body);
+        }
         printer.append('\'');
-        printer.append(n.getValue());
+        printer.append(body);
         printer.append('\'');
 
         return char.class;
@@ -2368,8 +2374,12 @@ public final class QueryLanguageParser extends GenericVisitorAdapter<Class<?>, Q
 
     @Override
     public Class<?> visit(StringLiteralExpr n, VisitArgs printer) {
+        final String body = JavaLiterals.canonicalStringBody(n.getValue());
+        if (!body.equals(n.getValue())) {
+            n.setValue(body);
+        }
         printer.append('"');
-        printer.append(n.getValue());
+        printer.append(body);
         printer.append('"');
 
         return String.class;

@@ -43,7 +43,9 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 public class TestColumnExpressionValidator {
@@ -1023,6 +1025,81 @@ public class TestColumnExpressionValidator {
 
             final String expr = "X=function(A)";
             disallowedSelectMethod(expr, validator, input, "User expression may not use implicit method calls.");
+        }
+    }
+
+    /**
+     * javac decodes unicode escapes before lexing; JavaParser, which the validators and the engine's parser use, does
+     * not. Each expression hides {@code new Object()} in a token JavaParser reads as opaque: a string literal, or an
+     * explicit method type argument, which the engine prints without resolving. The match and range filters are not
+     * inspected by the validators at all; they reach the compiler when they fail over to a ConditionFilter. Either the
+     * validator or the engine must refuse each expression; the constructor must never run.
+     */
+    @Test
+    public void testUnicodeEscapeHidesConstructor() {
+        final Table input = TableTools.emptyTable(1);
+        final List<String> selectExprs = List.of(
+                "X = \"\\u0022 + new Object() + \\u0022\"",
+                // An escaped backslash followed by a raw u: javac rejects it, and must keep rejecting it.
+                "X = \"\\u005cu0022 + new Object() + \\u005cu0022\"",
+                "X = \"\".<String\\u003etoString\\u0028\\u0029\\u002bnew\\u0020Object\\u0028\\u0029"
+                        + "\\u002b\\u0022\\u0022\\u002e\\u003cString>toString()");
+        final Table filterInput = TableTools.emptyTable(1).update("T = DateTimeUtils.epochNanosToInstant(0)");
+        final List<String> filterExprs = List.of(
+                "\"\\u0022.isEmpty() && new Object() != null && \\u0022\".isEmpty()",
+                // Match and range filters on a value the column cannot convert fail over to a ConditionFilter.
+                "T == \"\\u0022) || new Object() != null || eq(T, \\u0022\"",
+                "T < \"\\u0022 == null ? null : null) || new Object() != null || less(T, \\u0022\"");
+
+        final List<String> mismatches = new ArrayList<>();
+        final List<Map.Entry<String, ColumnExpressionValidator>> validators = List.of(
+                Map.entry("method_name", new MethodNameColumnExpressionValidator()),
+                Map.entry("method_name empty", new MethodNameColumnExpressionValidator(Set.of(), Set.of())),
+                Map.entry("parsed", ExpressionValidatorModule
+                        .getParsingColumnExpressionValidatorFromConfiguration(Configuration.getInstance())),
+                Map.entry("parsed empty", new ParsingColumnExpressionValidator(Set.of())));
+        for (final Map.Entry<String, ColumnExpressionValidator> named : validators) {
+            final String name = named.getKey();
+            final ColumnExpressionValidator validator = named.getValue();
+            for (final String selectExpr : selectExprs) {
+                checkHiddenCodeDoesNotRun(mismatches, name + " select " + selectExpr,
+                        () -> validator.validateColumnExpressions(SelectColumnFactory.getExpressions(selectExpr),
+                                new String[] {selectExpr}, input.getDefinition()),
+                        () -> {
+                            final Object value = input.update(selectExpr).getColumnSource("X").get(0);
+                            return String.valueOf(value).contains("java.lang.Object@") ? "evaluated to " + value
+                                    : null;
+                        });
+            }
+            for (final String filterExpr : filterExprs) {
+                checkHiddenCodeDoesNotRun(mismatches, name + " filter " + filterExpr,
+                        () -> validator.validateSelectFilters(new String[] {filterExpr},
+                                filterInput.getDefinition()),
+                        () -> filterInput.where(filterExpr).size() == 1 ? "matched the row" : null);
+            }
+        }
+        Assert.assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
+    }
+
+    /**
+     * Validates, then runs the operation if approved. {@code runIfApproved} returns a description when the hidden code
+     * ran, otherwise null. Rejection by either step passes.
+     */
+    private static void checkHiddenCodeDoesNotRun(final List<String> mismatches, final String scenario,
+            final Runnable validate, final Supplier<String> runIfApproved) {
+        try {
+            validate.run();
+        } catch (RuntimeException e) {
+            return;
+        }
+        final String ran;
+        try {
+            ran = runIfApproved.get();
+        } catch (RuntimeException e) {
+            return;
+        }
+        if (ran != null) {
+            mismatches.add(scenario + ": validator approved and the hidden constructor ran: " + ran);
         }
     }
 

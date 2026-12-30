@@ -75,6 +75,7 @@ import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.impl.filter.ExtractShiftedColumnDefinitions;
 import io.deephaven.engine.table.impl.filter.TransformToFinalFormula;
 import io.deephaven.engine.table.impl.lang.JavaExpressionParser;
+import io.deephaven.engine.table.impl.lang.JavaLiterals;
 import io.deephaven.engine.table.impl.lang.QueryLanguageParser;
 import io.deephaven.engine.table.impl.perf.QueryPerformanceRecorder;
 import io.deephaven.engine.table.impl.select.ConjunctiveFilter;
@@ -321,7 +322,7 @@ public class ShiftedColumnsFactory extends VoidVisitorAdapter<ShiftedColumnsFact
     @Override
     public void visit(StringLiteralExpr literalExpr, ShiftedColumnAttributes attributes) {
         attributes.formulaBuilder.append('"');
-        attributes.formulaBuilder.append(literalExpr.getValue());
+        attributes.formulaBuilder.append(JavaLiterals.canonicalStringBody(literalExpr.getValue()));
         attributes.formulaBuilder.append('"');
     }
 
@@ -338,7 +339,7 @@ public class ShiftedColumnsFactory extends VoidVisitorAdapter<ShiftedColumnsFact
     @Override
     public void visit(CharLiteralExpr literalExpr, ShiftedColumnAttributes attributes) {
         attributes.formulaBuilder.append('\'');
-        attributes.formulaBuilder.append(literalExpr.getValue());
+        attributes.formulaBuilder.append(JavaLiterals.canonicalCharBody(literalExpr.getValue()));
         attributes.formulaBuilder.append('\'');
     }
 
