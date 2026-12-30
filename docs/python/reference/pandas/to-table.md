@@ -44,7 +44,7 @@ A Deephaven table. Its column names can differ from the DataFrame's, as describe
 
 `to_table` renames any DataFrame column whose name is not a valid Deephaven column name. How it renames a column depends on which of two paths it uses to create the table:
 
-- With pandas 2.0.0 or later, when any column being converted has a [`pandas.ArrowDtype`](https://pandas.pydata.org/docs/reference/api/pandas.ArrowDtype.html), `to_table` creates the table through [PyArrow](../../how-to-guides/pyarrow.md). On this path:
+- When any column being converted has a [`pandas.ArrowDtype`](https://pandas.pydata.org/docs/reference/api/pandas.ArrowDtype.html), `to_table` creates the table through [PyArrow](../../how-to-guides/pyarrow.md). On this path:
   - Every character other than an ASCII letter, digit, underscore, or dollar sign is removed.
   - The prefix `column_` is added when the original name is a [reserved word](../../how-to-guides/formulas.md#the-left-hand-side-lhs) or the remaining name starts with a digit.
 

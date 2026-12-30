@@ -5,7 +5,7 @@
 The tests in `py/server/tests` run in two ways:
 
 - **In Docker**, with `./gradlew :Integrations:test-py-deephaven`. This is the suite that `check` runs. It uses the Python version in the server Docker image.
-- **Without Docker**, with `.github/py-test-matrix/run-tests-venv.sh server`. It runs the same tests in a venv you set up, on any Python version. The server jars come from the `deephaven-server` package, the embedded server. The `Nightly Python Test Matrix CI` workflow runs it on every supported version, through `.github/scripts/py-test-matrix.sh`, which makes a fresh venv for each version.
+- **Without Docker**, with `.github/py-test-matrix/run-tests-venv.sh server`. It runs the same tests in a venv you set up, on any Python version. The server jars come from the `deephaven-server` package, the embedded server. The `Nightly Python Test Matrix CI` workflow runs it on every supported version, through `.github/scripts/py-test-matrix.sh`, which makes a fresh venv for each version. It also runs it on the oldest supported version with every dependency at the minimum `setup.py` declares.
 
 This page covers the second way. It does not measure coverage. For coverage reports, run the Docker task with `-Pcoverage.enabled=true`. For the client tests, see [Client tests](#client-tests). Both use the same script and can share one venv.
 
@@ -91,7 +91,7 @@ echo "127.0.0.1 redpanda postgres" | sudo tee -a /etc/hosts
 The tests in `py/client/tests` run in two ways:
 
 - **In Docker**, with `./gradlew :py-client:testPyClient`. This is the suite that `check` runs. It tests against the server Docker image, and the client runs on the Python version in the `python` registry image.
-- **Without Docker**, with `.github/py-test-matrix/run-tests-venv.sh client`. It starts a server from the `deephaven-server` package, the embedded server, in a venv you set up, and runs the same tests against it, on any Python version. The `Nightly Python Test Matrix CI` workflow runs it on every supported version, through `.github/scripts/py-test-matrix.sh`, which makes a fresh venv for each version.
+- **Without Docker**, with `.github/py-test-matrix/run-tests-venv.sh client`. It starts a server from the `deephaven-server` package, the embedded server, in a venv you set up, and runs the same tests against it, on any Python version. The `Nightly Python Test Matrix CI` workflow runs it on every supported version, through `.github/scripts/py-test-matrix.sh`, which makes a fresh venv for each version. It also runs it on the oldest supported version with every dependency at the minimum `setup.py` declares.
 
 This page covers the second way. It does not measure coverage. For coverage reports, run the Docker task with `-Pcoverage.enabled=true`. For the server tests, see [Server tests](#server-tests). Both use the same script and can share one venv.
 
