@@ -19,8 +19,8 @@ data structures, and the ownership/lifecycle rules that are easy to get wrong.
 - **`TrackingRowSet` / `TrackingWritableRowSet`** — adds "previous value" access
   (`sizePrev()`, `prev()`, `copyPrev()`, `findPrev()`, ...). The previous value is a snapshot of
   the RowSet as of the start of the current update-graph cycle, keyed off the `LogicalClock` step;
-  the first mutation in a cycle captures it (`preMutationHook`). A plain `WritableRowSet` becomes
-  tracking via `toTracking()`, which consumes the original.
+  the first mutation (`preMutationHook`) or previous-value read in a cycle captures it. A plain
+  `WritableRowSet` becomes tracking via `toTracking()`, which consumes the original.
 - **`RowSequence`** — an ordered stream of row keys designed for chunked consumption:
   `fillRowKeyChunk`, `fillRowKeyRangesChunk`, `forEachRowKey(Range)`,
   `getRowSequenceByPosition` / `getRowSequenceByKeyRange` (sub-views), and
@@ -43,8 +43,10 @@ data structures, and the ownership/lifecycle rules that are easy to get wrong.
   triplets describing how surviving rows moved in an update cycle. Shifts are ordered and
   non-overlapping in both pre- and post-shift coordinates; `apply`/`unapply` process
   same-polarity runs in the direction that makes the moves memmove-safe. Build with
-  `RowSetShiftData.Builder`, or `SmartCoalescingBuilder` when shifts may be discovered out of
-  order relative to an existing set of keys.
+  `RowSetShiftData.Builder`, or with `SmartCoalescingBuilder` to also coalesce same-delta ranges
+  that have no intervening pre-shift keys. The latter takes shifts in shift-iterator order: runs of
+  one polarity at a time, descending within a positive-delta run and ascending within a
+  negative-delta run.
 
 ## Internal architecture
 
@@ -71,11 +73,14 @@ array entries and `cardinality` is cached.
 Concrete storage adapts: `SortedRangesLong` stores values directly; `SortedRangesInt` /
 `SortedRangesShort` (via `SortedRangesPacked`) store `value - offset` to halve or quarter the
 footprint, converting back up to long when a value stops fitting. Capacities are deliberately
-bounded (defaults: long dense 256 / sparse 4096; int twice that; short 4090), where "dense" means
-many elements per 64 KiB block (`elementsPerBlockDenseThreshold`). When an operation would exceed
-capacity, the operation returns `null` (or falls through) and the caller converts to `RspBitmap`.
-Point mutations are O(log n) search + O(n) arraycopy; bulk set operations are single-pass
-two-iterator merges into a per-thread scratch buffer.
+bounded (defaults: long dense 256 / sparse 4096; int about twice that; short 4090), where "dense"
+means many array entries per block of 65536 keys (`elementsPerBlockDenseThreshold`, default 16).
+When a result does not fit, the internal operation returns `null` and the caller either falls back
+to a merge that can choose a different packing, or converts to `RspBitmap`.
+Point mutations are O(log n) search + O(n) arraycopy. Bulk inserts and removals choose between
+appending (inserts only), editing range by range, planning all the edits and moving each untouched
+stretch at most once, and a single-pass two-iterator merge into a per-thread scratch buffer; see
+[docs/sortedranges-bulk-edits.md](docs/sortedranges-bulk-edits.md).
 
 ### `RspBitmap` / `RspArray`
 
@@ -89,10 +94,14 @@ parallel arrays ordered by block key, with `size` live entries:
 A span is one of:
 
 - **singleton**: `spans[i] == null`, `spanInfos[i]` is the full key value;
-- **container**: a `Container` from the top-level `Container` project (array, bitmap, run, and
-  two-value specializations over unsigned 16-bit values within one block), or a bare `short[]`
-  for a packed array container, in which case the low 16 bits of `spanInfo` carry the container's
-  cardinality and a shared ("copy on write") bit;
+- **container**: a `Container` from the top-level `Container` project (array, bitmap, run,
+  single-range, and two-value specializations over unsigned 16-bit values within one block), or a
+  bare `short[]` for a packed `ArrayContainer`. Array containers are normally packed, but one
+  produced by optimizing another container in place can be stored as an object. For a `short[]`, the
+  low 16 bits of `spanInfo` carry only the cardinality. An array container's shared ("copy on write")
+  flag lives in the array itself, in a reserved last element that never holds a value
+  (`ArrayContainer.isContentShared` / `markContentShared`), so a reader that shares the array never
+  writes to its owner's `spanInfos`;
 - **full block span**: `flen` consecutive completely-full blocks; small `flen` is packed into the
   low 16 bits of `spanInfo` alongside a marker object, larger `flen` is a boxed `Long` span.
   Full block spans make huge contiguous ranges O(1) in space, so "very large" does not imply
@@ -111,8 +120,13 @@ that carry running cardinality. Never assume `isCardinalityCached()` is true for
 **Unsafe mutation protocol**: bulk mutators come in `...Unsafe`/`...UnsafeNoWriteCheck` flavors
 that defer cache maintenance; callers must finish with `finishMutations()` (or
 `finishMutationsAndOptimize()`) before any read. Bulk removals mark spans dead by setting
-`spanInfo = -1` and compact once at the end; bulk insertion of containers uses a two-pass batched
-merge (`orEqualsShiftedUnsafeNoWriteCheck`) to avoid shifting the tail once per span.
+`spanInfo = -1` and compact once at the end. Bulk insertions, and removals that split full block
+spans, generally avoid shifting the tail once per new span: a union of two RSPs places most new spans
+in a first pass (`orEqualsShiftedUnsafeNoWriteCheck`), and the other paths queue them in
+`PendingSpanInserts`, leaving the array in place, then make room for them and place them in a single
+pass at the end (`applyPendingSpanInserts`). The exception is inserting a `SortedRanges` into an RSP
+with fewer than `RspBitmap.partialBlockPrePassMinSpans` spans (default 256), which shifts per new span
+because the short tail costs less to move than the extra pass.
 
 ## Ownership, copy-on-write, and reference counting
 
@@ -121,7 +135,8 @@ This is the part that causes real bugs; read it twice.
 - `SortedRanges` and `RspArray` extend **`RefCountedCow`**: a reference count plus
   `cowRef()` (share), `getWriteRef()` (returns `this` if unshared, else a `deepCopy()`), and
   `acquire()`/`release()`. RSP additionally shares individual containers between arrays via a
-  per-container copy-on-write flag.
+  per-container copy-on-write flag, held in the `Container` object or, for an array container
+  (packed or not), in its `short[]`.
 - **The `ix*` convention**: mutating methods on `OrderedLongSet` (`ixInsert`, `ixRemove`, ...)
   return the resulting set, which **may be a different object** (a copy-on-write copy, or a
   different implementation type entirely). Callers must use the returned reference, and must
@@ -139,14 +154,20 @@ This is the part that causes real bugs; read it twice.
 
 Operations move between implementations as the shape of the set changes: `SingleRange` promotes
 to `SortedRanges` on the first gap, `SortedRanges` promotes to `RspBitmap` when it exceeds its
-capacity or an operation cannot be represented, and `compact()` (`ixCompact`) attempts demotion
-back toward cheaper forms. Nothing demotes automatically — an RSP-backed set that becomes a
-single huge range stays RSP until compacted.
+capacity, a merge produces a dense result whose span is too wide for short packing, or an operation
+cannot be represented, and `compact()` (`ixCompact`) attempts demotion back toward cheaper forms.
+Some operations demote on their own: on an RSP, `retain`, `retainRange`, `intersect`, `minus` and
+the subset-by-position/key operations try to compact their result, and a `SortedRanges` merge that
+leaves one range returns a `SingleRange`.
+In-place RSP inserts and removals do not (except that a set emptied by a range or bulk removal
+becomes `OrderedLongSet.EMPTY`), so an RSP-backed set that becomes a single huge range through
+inserts stays RSP until compacted.
 
 Builders adapt too: the sequential builder accumulates a pending range, then a `SortedRanges`,
-then an `RspBitmap`; the random builder (`AdaptiveOrderedLongSetBuilderRandom` /
-`MixedBuilderRandom` / `RangePriorityQueueBuilder`) accumulates ranges in a heap, flushing to an
-accumulated set in O(n log n) batches. Builders are single-use: a second `build()` /
+then an `RspBitmap`; the random builder (`AdaptiveOrderedLongSetBuilderRandom`) also starts with a
+pending range and a `SortedRanges`, and past that capacity accumulates ranges in a heap
+(`MixedBuilderRandom` / `RangePriorityQueueBuilder`), flushing to an accumulated set in O(n log n)
+batches. Builders are single-use: a second `build()` /
 `getOrderedLongSet()` call throws `IllegalStateException`. Appends after a build are not detected
 (the hot append path carries no checks) and their effect is undefined.
 
@@ -155,21 +176,31 @@ accumulated set in O(n log n) batches. Builders are single-use: a second `build(
 RowSets follow the engine's update-graph concurrency model rather than general thread safety:
 one mutator at a time, with concurrent readers that operate on the previous snapshot and are
 invalidated by the `LogicalClock` if they race a cycle change. `RefCountedCow` explicitly
-documents this model. `TrackingWritableRowSetImpl.checkAndGetPrev` is synchronized and
-double-checked against the clock step; everything else assumes external coordination.
+documents this model. A few lazily-built values are safe for concurrent readers to initialize:
+`TrackingWritableRowSetImpl.checkAndGetPrev` is synchronized and double-checked against the clock
+step, `indexer(...)` is double-checked under the same lock, and `RowSequenceAsChunkImpl` publishes
+its cached key and range chunks with a compare-and-set. Everything else assumes external
+coordination.
 
 ## Complexity expectations
 
 - `firstRowKey`/`lastRowKey`/`size`: O(1) (subject to the cardinality-cache notes above).
 - `get(position)`/`find(key)`: O(log n) on RSP with a clean `acc`; O(count) on `SortedRanges`
   (bounded by its small capacity); O(1) on `SingleRange`.
-- Set algebra between two sets: single-pass merges, linear in spans/ranges.
+- Set algebra between two sets: merge-based paths are linear in the spans/ranges of both. Search-based
+  paths, such as an RSP union, pay a binary search into one side per span/range of the other: O(k log n)
+  searches, reaching O(n log n) when the two interleave at similar sizes. A union that adds spans
+  before the end also moves the receiver's later spans once, and one that has to copy or reallocate
+  the receiver copies all of its spans, so it can cost O(n) even when k is small. For `overlaps` and
+  `subsetOf` see [docs/overlaps-subsetof.md](docs/overlaps-subsetof.md).
 - Iteration: O(n) total; iterators and sequence views carry their position — no implementation
   restarts from the beginning on `advance` or `getNext*`.
-- Known super-linear paths (see DH-23407): inserting many new blocks/spans into an existing
-  `RspBitmap` one at a time pays an O(size) tail arraycopy per insertion (`insert(LongChunk)`
-  with scattered keys, `insert(RowSet)` with a `SortedRanges` argument, unions inserting full
-  block spans, and difference operations that split full block spans).
+- Repeated small insertions are the super-linear trap: each `insert(key)`, `insertRange`, or small
+  `insert(RowSet)` that adds a block before the end of an `RspBitmap` pays an O(size) tail arraycopy.
+  On a large bitmap, one bulk call (`insert(LongChunk)`, `insert(RowSet)`) batches most of those
+  moves. To accumulate many keys or ranges use a builder, and to combine many row sets use
+  `RowSetFactory.union`; see
+  [docs/rowset-union-performance.md](docs/rowset-union-performance.md).
 
 ## Pitfalls checklist
 
@@ -191,7 +222,10 @@ double-checked against the clock step; everything else assumes external coordina
 Tests live in `src/test` with the engine's category conventions: uncategorized tests run under
 `./gradlew :engine-rowset:test`; the large randomized suites (`RspBitmapTest`,
 `SortedRangesTest`, `WritableRowSetImplTest`, ...) are `@Category(OutOfBandTest.class)` and run
-under `./gradlew :engine-rowset:testOutOfBand` (invoked nightly in CI, not by `check`). Test
-JVMs enable assertions, so `Assert.assertion` guards and `validate()` calls are live; when
-debugging structure corruption, the `RspArray.debug` / `SortedRanges.debug` configuration
-properties enable per-mutation validation.
+under `./gradlew :engine-rowset:testOutOfBand` (not by `check`; CI invokes it nightly and on pull
+requests from `engine/**` and `coverage/**` branches). `Assert.assertion` guards are ordinary checks
+that run in every JVM, with or without `-ea`. The internal `validate()` calls after mutations are
+off by default, in tests too. When debugging structure corruption, enable them for `SortedRanges`
+with the `SortedRanges.debug` configuration property. For RSP, `RspArray.debug` is not enough: also
+set the hard-coded `RspArray.debugValidateEnabled` to `true` in the source, or call `validate()`
+directly.
