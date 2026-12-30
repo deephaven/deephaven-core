@@ -123,7 +123,7 @@ table.columns.forEach((column) => {
 header.appendChild(headerRow);
 ```
 
-A [viewport](../reference/js-api/concepts.md#viewports) is the set of rows and columns that the client asks the server to send. A viewport subscription keeps that data up to date as a [ticking table](../conceptual/table-types.md#standard-streaming-tables) changes. It stays open until you close it.
+A [viewport](../reference/js-api/concepts.md#viewport-subscriptions) is the set of rows and columns that the client asks the server to send. A viewport subscription keeps that data up to date as a [ticking table](../conceptual/table-types.md#standard-streaming-tables) changes. It stays open until you close it.
 
 How the page uses its subscription depends on the table:
 
