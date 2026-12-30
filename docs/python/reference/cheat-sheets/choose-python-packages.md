@@ -33,7 +33,7 @@ This cheat sheet describes the Python packages on [PyPI](https://pypi.org/search
 
 `deephaven-core` runs only inside a Deephaven server, and the Deephaven Web UI's Python console has it available at runtime. The Deephaven Python Docker images, such as [`ghcr.io/deephaven/server`](../../getting-started/docker-install.md), include it. For a server run from the [production application](../../getting-started/production-application.md), install it into the server's virtual environment.
 
-When you install it yourself, use `deephaven-core[autocomplete]`. The `[autocomplete]` suffix names an extra. An extra is an optional set of dependencies that `pip` installs only when you name the extra in brackets after the package name. This extra installs the libraries that provide code completion in the Deephaven Web UI.
+When you install it yourself, use `deephaven-core[autocomplete]`. The `[autocomplete]` suffix names an extra. An extra is an optional set of dependencies that `pip` installs only when you name the extra in brackets after the package name. This extra installs the libraries that provide code completion in the Deephaven Web UI. Starting in version 44.0, the `numba` extra installs [Numba](../../how-to-guides/use-numba.md). To install both, use `deephaven-core[autocomplete,numba]`.
 
 ### `deephaven-server`
 
