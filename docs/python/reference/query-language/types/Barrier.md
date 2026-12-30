@@ -2,145 +2,161 @@
 title: Barrier
 ---
 
-A [`Barrier`](https://docs.deephaven.io/core/pydoc/code/deephaven.concurrency_control.html#deephaven.concurrency_control.Barrier) is a synchronization primitive for coordinating execution order between column calculations and filters. A `Barrier` instance carries no data of its own — it is a unique marker you create once and share between the operations that need to coordinate.
+A Barrier is an object that makes one expression finish before another starts. The two expressions are either column calculations ([`Selectable`](./Selectable.md)) in the same [`select`](../../table-operations/select/select.md) or [`update`](../../table-operations/select/update.md), or filters ([`Filter`](./Filter.md)) in the same [`where`](../../table-operations/filter/where.md). The expression that **declares** the Barrier runs first. Each expression that **respects** it waits.
 
-## Why use a barrier?
+## Why use a Barrier?
 
-By default, Deephaven is free to parallelize column calculations and filters that are eligible for it — eligibility depends on statelessness, table size, available threads, and, for a formula or filter that calls a Python function or uses Python objects, a free-threaded (no-GIL) Python build. A barrier lets you enforce that one operation completes all of its rows before another operation starts — for example, when one column populates a cache that another column reads from, or computes a running total that another column depends on.
+Most queries need no Barrier. When one column uses another column's result, Deephaven already computes them in order.
 
-A barrier alone does not force either operation to run serially. If an operation has shared mutable state that could race across its own rows, you typically need **both** [`with_serial`](./ConcurrencyControl.md#with_serial) (for sequential row processing within that operation) **and** a barrier (for ordering between operations).
+Deephaven cannot see a dependency that goes through something outside the table, such as a cache that one column fills and another reads. It can run those two columns at the same time. Declare a Barrier on the column that fills the cache, and respect it on the column that reads it. The [example below](#example-what-a-barrier-changes) shows the difference.
 
-## Creating a barrier
+## Use a Barrier
 
 ```python syntax
 from deephaven.concurrency_control import Barrier
-
-barrier = Barrier()
-```
-
-Create one `Barrier` instance per ordering constraint you need. Reusing the same instance for unrelated constraints would incorrectly link them together; use a separate instance for each independent constraint.
-
-## Using a barrier
-
-One operation **declares** the barrier — it goes first. Another operation **respects** the barrier — it waits until every operation that declares that barrier has finished all of its rows. Both roles are part of the [`ConcurrencyControl`](./ConcurrencyControl.md) interface, which [`Selectable`](https://docs.deephaven.io/core/pydoc/code/deephaven.table.html#deephaven.table.Selectable) (used by [`select`](../../table-operations/select/select.md) and [`update`](../../table-operations/select/update.md)) and [`Filter`](https://docs.deephaven.io/core/pydoc/code/deephaven.filters.html) (used by [`where`](../../table-operations/filter/where.md)) both implement:
-
-- [`with_declared_barriers(barriers)`](./ConcurrencyControl.md#with_declared_barriers) — this operation declares the given barrier(s); it runs to completion before any operation that respects the same barrier.
-- [`with_respected_barriers(barriers)`](./ConcurrencyControl.md#with_respected_barriers) — this operation respects the given barrier(s); it does not start until every operation that declares the barrier has finished.
-
-> [!IMPORTANT]
-> A barrier only coordinates expressions passed to the **same** `select`, `update`, or `where` call — it cannot order operations across two separate calls. Within that call, a respecting expression must come after the declaring expression, in left-to-right order; the engine raises an error if a barrier is respected before it is declared, or never declared at all.
->
-> For a `Selectable`, a constant-valued expression cannot declare or respect a barrier either — the engine never evaluates constants during `select`/`update` processing, so it raises an error if you try. "Constant" here is narrower than "does not depend on a column or row-position variable": it means a literal, or literals combined with arithmetic/comparison operators, such as `Selectable.parse("A = 1")` or `Selectable.parse("A = 1 + 2")`. A no-argument function call like `get_and_increment_counter()` in the example below does not depend on a column or row variable either, but it is not constant — it is still evaluated once per row, so it can freely use barriers.
-
-### Example: coordinating two columns
-
-Consider two columns that share a counter, where column `A` should assign IDs 0-9 and column `B` should continue from 10-19. Without a barrier, the engine gives no guarantee about the order in which `A` and `B` run relative to each other — `B` could just as easily end up with 0-9 while `A` gets 10-19. A barrier removes that ambiguity: column `A` is guaranteed to run first (0-9), then column `B` starts where `A` left off (10-19):
-
-```python order=t
-from deephaven.concurrency_control import Barrier
 from deephaven.table import Selectable
-from deephaven import empty_table
-
-counter = 0
-
-
-def get_and_increment_counter() -> int:
-    global counter
-    ret = counter
-    counter += 1
-    return ret
-
 
 barrier = Barrier()
-
-# Column A: serial (protect counter) + declares barrier (must finish first)
-col_a = (
-    Selectable.parse("A = get_and_increment_counter()")
-    .with_serial()
-    .with_declared_barriers(barrier)
-)
-
-# Column B: serial (protect counter) + respects barrier (waits for A)
-col_b = (
-    Selectable.parse("B = get_and_increment_counter()")
-    .with_serial()
-    .with_respected_barriers(barrier)
-)
-
-t = empty_table(10).update([col_a, col_b])
+fill = Selectable.parse("A = fill_cache(X)").with_declared_barriers(barrier)
+read = Selectable.parse("B = read_cache(X)").with_respected_barriers(barrier)
+result = source.update([fill, read])
 ```
 
-`A` gets values 0-9. `B` gets values 10-19. Without the barrier, there is no guarantee `A` runs before `B` — the two columns could just as easily come out reversed. Without `with_serial`, a column's own rows could also be evaluated out of row-set order, breaking the correspondence between row and counter value even within a single column.
+Each Barrier is an object that you create with its constructor. Create one for each ordering constraint. A Barrier has exactly one declaring expression, so one object cannot order two independent pairs.
 
-### Example: coordinating two filters
+This page calls a [`Selectable`](./Selectable.md) or a [`Filter`](./Filter.md) an _expression_. Both implement [`ConcurrencyControl`](./ConcurrencyControl.md), which provides two methods:
 
-Barriers work the same way for [`Filter`](https://docs.deephaven.io/core/pydoc/code/deephaven.filters.html) objects in `where` operations. Here, one filter populates a cache that a second filter depends on. Neither filter needs `with_serial`: on the common GIL-enabled build, the GIL already serializes the underlying `dict` writes; on a free-threaded build, `dict`'s own internal per-object locking keeps a simple assignment to a distinct key thread-safe without extra synchronization (free-threaded CPython only requires an explicit lock for compound operations or invariants spanning more than one dict access). Either way, the barrier — not `with_serial` — is what enforces that the cache is fully populated before it is read:
+- [`with_declared_barriers`](./ConcurrencyControl.md#with_declared_barriers): this expression goes first.
+- [`with_respected_barriers`](./ConcurrencyControl.md#with_respected_barriers): this expression waits until the expressions that declare these Barriers finish.
+
+Use a `Selectable` with [`select`](../../table-operations/select/select.md) or [`update`](../../table-operations/select/update.md), and a `Filter` with [`where`](../../table-operations/filter/where.md).
+
+Filters use Barriers the same way. [`Filter`](./Filter.md#with_declared_barriers-and-with_respected_barriers) has an example.
+
+## Rules
+
+- One expression declares a given Barrier. A second declaration is an error.
+- The declaring and respecting expressions are arguments of the same [`select`](../../table-operations/select/select.md), [`update`](../../table-operations/select/update.md), or [`where`](../../table-operations/filter/where.md) call.
+- The declaring expression comes first, left to right. The engine raises an error if a Barrier is respected before it is declared, or never declared.
+- A constant-valued [`Selectable`](./Selectable.md) cannot declare or respect a Barrier. A [`Filter`](./Filter.md) has no such restriction.
+
+A constant-valued `Selectable` is a literal, or literals joined by binary operators and optionally parenthesized, such as `A = 1` or `A = 1 + 2`. The engine never evaluates a constant per row, so it has nothing to order. An expression that calls a method, such as `counter.incrementAndGet()`, is not constant.
+
+## Examples
+
+### Example: what a Barrier changes
+
+Column `A` counts the rows it processes in a shared counter, and column `B` reads the counter. `B` is correct only after `A` has processed every row, so `A` declares a Barrier and `B` respects it.
+
+Deephaven can compute `A` and `B` at the same time, and it can split `A` across threads when more than one is available. A table of 6,000,000 rows is above the default [`QueryTable.minimumParallelSelectRows`](../../../conceptual/query-table-configuration.md#parallel-processing-with-select-and-update) of 4,194,304. The counter is an `AtomicInteger` from Java, which is safe to update from several threads and behaves the same on every Python build.
 
 ```python order=result
-from deephaven.concurrency_control import Barrier
-from deephaven.filters import Filter
-from deephaven import empty_table
-
-cache = {}
-
-
-def init_cache(key) -> bool:
-    cache[key] = f"Value_{key}"
-    return True
-
-
-def use_cache(key) -> bool:
-    return key in cache
-
-
-barrier = Barrier()
-
-# Filter A: declares barrier (must finish first)
-filter_a = Filter.from_("(boolean)init_cache(Key)").with_declared_barriers(barrier)
-
-# Filter B: respects barrier (waits for A to finish populating the cache)
-filter_b = Filter.from_("(boolean)use_cache(Key)").with_respected_barriers(barrier)
-
-source = empty_table(10).update("Key = i")
-result = source.where([filter_a, filter_b])
-```
-
-### Multiple barriers
-
-You can create multiple `Barrier` instances when operations have different dependencies. Each barrier is an independent constraint, and one operation can respect more than one:
-
-```python order=t
+import jpy
+from deephaven import empty_table, agg
 from deephaven.concurrency_control import Barrier
 from deephaven.table import Selectable
-from deephaven import empty_table
 
+AtomicInteger = jpy.get_type("java.util.concurrent.atomic.AtomicInteger")
+
+counter = AtomicInteger(0)
+barrier = Barrier()
+
+# Column A counts the rows it processes and declares the Barrier
+col_a = Selectable.parse("A = counter.incrementAndGet()").with_declared_barriers(
+    barrier
+)
+
+# Column B reads the counter, so it waits until A has processed every row
+col_b = Selectable.parse("B = counter.get()").with_respected_barriers(barrier)
+
+result = (
+    empty_table(6_000_000)
+    .update([col_a, col_b])
+    .agg_by([agg.min_("MinB = B"), agg.max_("MaxB = B")])
+)
+```
+
+With the Barrier, every row of `B` holds `6000000`, so `MinB` and `MaxB` are equal.
+
+Without the two Barrier calls, `A` and `B` are independent, so `B` can read the counter while `A` is still counting. `MinB` and `MaxB` can then differ, and the values change with hardware and scheduling.
+
+### Multiple Barriers
+
+One expression can respect more than one Barrier. In this example, `A` and `B` each count the rows they process and declare their own Barrier:
+
+- `C` respects both Barriers, so it reads both counters after `A` and `B` finish. Every row of `C` holds `12000000`.
+- `D` respects only `barrier_a`, so it reads `counter_a` after `A` finishes. Every row of `D` holds `6000000`. `D` does not need to wait for `B`, although the output looks the same either way.
+
+```python order=result
+import jpy
+from deephaven import empty_table, agg
+from deephaven.concurrency_control import Barrier
+from deephaven.table import Selectable
+
+AtomicInteger = jpy.get_type("java.util.concurrent.atomic.AtomicInteger")
+
+counter_a = AtomicInteger(0)
+counter_b = AtomicInteger(0)
 barrier_a = Barrier()
 barrier_b = Barrier()
 
-# Column A declares barrier_a
-col_a = Selectable.parse("A = i * 2").with_declared_barriers(barrier_a)
+# Column A counts its rows and declares barrier_a
+col_a = Selectable.parse("A = counter_a.incrementAndGet()").with_declared_barriers(
+    barrier_a
+)
 
-# Column B declares barrier_b
-col_b = Selectable.parse("B = i * 3").with_declared_barriers(barrier_b)
+# Column B counts its rows and declares barrier_b
+col_b = Selectable.parse("B = counter_b.incrementAndGet()").with_declared_barriers(
+    barrier_b
+)
 
-# Column C respects BOTH barriers — waits for A and B to finish
-col_c = Selectable.parse("C = i * 4").with_respected_barriers([barrier_a, barrier_b])
+# Column C respects both Barriers
+col_c = Selectable.parse(
+    "C = counter_a.get() + counter_b.get()"
+).with_respected_barriers([barrier_a, barrier_b])
 
-# Column D respects only barrier_a — waits for A, but not B
-col_d = Selectable.parse("D = i * 5").with_respected_barriers(barrier_a)
+# Column D respects only barrier_a
+col_d = Selectable.parse("D = counter_a.get()").with_respected_barriers(barrier_a)
 
-t = empty_table(10).update([col_a, col_b, col_c, col_d])
+result = (
+    empty_table(6_000_000)
+    .update([col_a, col_b, col_c, col_d])
+    .agg_by(
+        [
+            agg.min_("MinC = C"),
+            agg.max_("MaxC = C"),
+            agg.min_("MinD = D"),
+            agg.max_("MaxD = D"),
+        ]
+    )
+)
 ```
 
-Execution order:
+`MinC` and `MaxC` are both 12000000, and `MinD` and `MaxD` are both 6000000.
 
-- `A` and `B` do not depend on each other, so the engine is free to run them concurrently.
-- `D` starts after `A` finishes (does not wait for `B`).
-- `C` starts after both `A` and `B` finish.
+## Barriers and serial execution
+
+A Barrier controls which expression runs first. [`with_serial`](./ConcurrencyControl.md#with_serial) controls the order of rows within a single expression. [`with_serial` versus Barriers](./ConcurrencyControl.md#with_serial-versus-barriers) describes when you need each.
+
+## Implicit Barriers
+
+With [implicit Barriers](../../../conceptual/query-engine/parallelization.md#implicit-barriers), Deephaven orders serial columns for you. Each serial column in a [`select`](../../table-operations/select/select.md) or [`update`](../../table-operations/select/update.md) waits for every earlier serial column in the same call, and you create no Barrier objects.
+
+A column is serial if you mark it with [`with_serial`](./ConcurrencyControl.md#with_serial). When [`QueryTable.statelessSelectByDefault`](../../../conceptual/query-table-configuration.md#stateless-by-default) is `false`, unmarked columns can be serial too, and implicit Barriers are on by default. Otherwise, turn them on with [`QueryTable.serialSelectImplicitBarriers`](../../../conceptual/query-table-configuration.md#stateless-by-default).
 
 ## Related documentation
 
-- [ConcurrencyControl](./ConcurrencyControl.md) — The interface that provides `with_declared_barriers` and `with_respected_barriers`
-- [Barrier Pydoc](https://docs.deephaven.io/core/pydoc/code/deephaven.concurrency_control.html#deephaven.concurrency_control.Barrier)
-- [Selectable Pydoc](https://docs.deephaven.io/core/pydoc/code/deephaven.table.html#deephaven.table.Selectable) — Uses barriers to coordinate column calculations
-- [Filter Pydoc](https://docs.deephaven.io/core/pydoc/code/deephaven.filters.html) — Uses barriers to coordinate filters
+- [Parallelization](../../../conceptual/query-engine/parallelization.md)
+- [Query table configuration](../../../conceptual/query-table-configuration.md)
+- [Predicate pushdown](../../../how-to-guides/predicate-pushdown.md)
+- [ConcurrencyControl](./ConcurrencyControl.md)
+- [Selectable](./Selectable.md)
+- [Filter](./Filter.md)
+- [`empty_table`](../../table-operations/create/emptyTable.md)
+- [`agg_by`](../../table-operations/group-and-aggregate/aggBy.md)
+- [`AggMax`](../../table-operations/group-and-aggregate/AggMax.md)
+- [`AggMin`](../../table-operations/group-and-aggregate/AggMin.md)
+- [`select`](../../table-operations/select/select.md)
+- [`update`](../../table-operations/select/update.md)
+- [`where`](../../table-operations/filter/where.md)
+- [Barrier Pydoc](/core/pydoc/code/deephaven.concurrency_control.html#deephaven.concurrency_control.Barrier)
