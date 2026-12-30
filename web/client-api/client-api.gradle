@@ -262,7 +262,7 @@ Click the URL that is printed out to run the test in your browser, or refresh an
                                       '-generateJsInteropExports',
                                       '-includeJsInteropExports io.deephaven.*',
                                       '-excludeJsInteropExports io.deephaven.web.client.api.widget.plot.*',
-                                      '-setProperty dh.server=http://localhost:10000',
+                                      "-setProperty dh.server=${findProperty('dh.server') ?: 'http://localhost:10000'}",
                                       '-setProperty compiler.useSourceMaps=true',
                                       "-war ${layout.buildDirectory.dir('manualTest-war').get().asFile.absolutePath}"
         ].join(' ')

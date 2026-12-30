@@ -559,6 +559,36 @@ public class RangeSetTest {
     }
 
     @Test
+    public void testSubsetForReversePositions() {
+        RangeSet initialRange = RangeSet.ofItems(2, 4, 6, 8);
+        assertEquals(RangeSet.ofItems(8), initialRange.subsetForPositions(RangeSet.ofItems(0), true));
+        assertEquals(RangeSet.ofItems(2), initialRange.subsetForPositions(RangeSet.ofItems(3), true));
+        assertEquals(RangeSet.ofItems(2, 6), initialRange.subsetForPositions(RangeSet.ofItems(1, 3), true));
+        assertEquals(RangeSet.ofItems(2, 6), initialRange.subsetForPositions(RangeSet.ofItems(1, 3, 4), true));
+        assertEquals(RangeSet.ofItems(6, 8), initialRange.subsetForPositions(RangeSet.ofRange(0, 1), true));
+        assertEquals(RangeSet.ofItems(2, 4, 6), initialRange.subsetForPositions(RangeSet.ofRange(1, 3), true));
+        assertEquals(initialRange, initialRange.subsetForPositions(RangeSet.ofRange(0, 3), true));
+        assertEquals(initialRange, initialRange.subsetForPositions(RangeSet.ofRange(0, 9), true));
+        assertEquals(RangeSet.ofItems(2), initialRange.subsetForPositions(RangeSet.ofRange(3, 9), true));
+        assertEquals(RangeSet.empty(), initialRange.subsetForPositions(RangeSet.ofRange(4, 9), true));
+        assertEquals(RangeSet.empty(), initialRange.subsetForPositions(RangeSet.empty(), true));
+
+        initialRange = RangeSet.ofRange(10, 109);
+        assertEquals(RangeSet.ofRange(100, 109), initialRange.subsetForPositions(RangeSet.ofRange(0, 9), true));
+        assertEquals(RangeSet.ofItems(105, 107), initialRange.subsetForPositions(RangeSet.ofItems(2, 4), true));
+        assertEquals(RangeSet.ofItems(10, 105, 107),
+                initialRange.subsetForPositions(RangeSet.ofItems(2, 4, 99, 100), true));
+        assertEquals(RangeSet.ofRange(10, 14), initialRange.subsetForPositions(RangeSet.ofRange(95, 104), true));
+
+        initialRange = RangeSet.ofItems(1, 4, 5, 6, 20, 21);
+        assertEquals(RangeSet.ofItems(6, 20, 21), initialRange.subsetForPositions(RangeSet.ofRange(0, 2), true));
+        assertEquals(RangeSet.ofItems(1, 4, 20),
+                initialRange.subsetForPositions(RangeSet.ofItems(1, 4, 5), true));
+
+        assertEquals(RangeSet.empty(), RangeSet.empty().subsetForPositions(RangeSet.ofItems(0), true));
+    }
+
+    @Test
     public void testGet() {
         long[] rows = {0, 1, 4, 5, 7, 9};
         RangeSet initialRange = RangeSet.ofItems(rows);

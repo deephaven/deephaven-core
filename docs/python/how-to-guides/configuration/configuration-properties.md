@@ -250,12 +250,12 @@ These properties configure the Deephaven web UI defaults.
 
 ## Formula validation
 
-These properties configure validation of the query formulas that clients send over gRPC. See [Formula validation configuration (Groovy)](/core/groovy/docs/conceptual/formula-validation-configuration) for details.
+These properties configure validation of the query formulas that clients send over gRPC. See [Formula validation configuration](../../conceptual/formula-validation-configuration.md) for details.
 
 | Property                                     | Description                                                                                                                                                                                                                      | Default                        |
 | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
 | `ColumnExpressionValidator`                  | Validator type: `parsed` or `method_name`                                                                                                                                                                                        | `parsed`                       |
-| `ColumnExpressionValidator.allowedMethods.*` | Used by the `parsed` validator. Patterns that name the methods that formulas may call. See [Formula validation configuration (Groovy)](/core/groovy/docs/conceptual/formula-validation-configuration) for the pattern syntax.    | Set in `dh-defaults.prop`      |
+| `ColumnExpressionValidator.allowedMethods.*` | Used by the `parsed` validator. Patterns that name the methods that formulas may call. See [Formula validation configuration](../../conceptual/formula-validation-configuration.md) for the pattern syntax.                      | Set in `dh-defaults.prop`      |
 | `ColumnExpressionValidator.annotationSets.*` | Used by the `parsed` validator. Annotation sets of methods that formulas may call. The server combines the values of every property with this prefix. `ColumnExpressionValidator.annotationSets.default` sets the default value. | `base,vector,function_library` |
 
 ## Engine configuration
@@ -265,6 +265,15 @@ These properties configure the query engine: its update cycle, calendar and time
 | Property                                        | Description                                                                                                                    | Default |
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------- |
 | `PeriodicUpdateGraph.targetCycleDurationMillis` | Target cycle duration for the [Periodic Update Graph](../../conceptual/periodic-update-graph-configuration.md) in milliseconds | `1000`  |
+
+### Parquet reads
+
+When a query reads only a few scattered rows of a Parquet page, Deephaven decodes just those rows and caches their values, rather than decoding and caching the whole page. Array, vector, and nested columns, and single-row reads, always use whole pages, and a contiguous range of rows counts as dense. These properties tune this behavior.
+
+| Property                                             | Description                                                                                                                                                                                                                                      | Default |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
+| `ColumnChunkPageStore.sparseReadMaxDensity`          | Largest fraction of the rows in a read's range on a page that the read decodes sparsely; a page is decoded whole once its cached values would cover more than this fraction of its rows. `0` disables sparse reads and restores whole-page reads | `0.125` |
+| `ColumnChunkPageStore.sparseMissesBeforeFullCaching` | Number of times a page can be read sparsely for rows it has not cached; the next such read decodes and caches the whole page. Evicting the page from memory restarts the count                                                                   | `2`     |
 
 ### Calendar and time zone
 
@@ -332,7 +341,7 @@ PeriodicUpdateGraph.targetCycleDurationMillis=100
 ## Related documentation
 
 - [Periodic Update Graph configuration](../../conceptual/periodic-update-graph-configuration.md)
-- [Formula validation configuration (Groovy)](/core/groovy/docs/conceptual/formula-validation-configuration)
+- [Formula validation configuration](../../conceptual/formula-validation-configuration.md)
 - [Table types](../../conceptual/table-types.md)
 - [Deephaven configuration files](./config-file.md)
 - [Configure the Docker application](./docker-application.md)

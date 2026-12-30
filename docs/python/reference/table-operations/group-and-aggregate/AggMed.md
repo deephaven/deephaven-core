@@ -7,13 +7,13 @@ title: median
 ## Syntax
 
 ```
-median(cols: str | list[str] | None = None, average_evenly_divided = True) -> Aggregation
+median(cols: str | Sequence[str] | None = None, average_evenly_divided = True) -> Aggregation
 ```
 
 ## Parameters
 
 <ParamTable>
-<Param name="cols" type="str | list[str] | None" optional>
+<Param name="cols" type="str | Sequence[str] | None" optional>
 
 The source column(s) for the calculations. Leave it out only when you pass this aggregation to [`agg_all_by`](./AggAllBy.md), which applies it to every non-key column.
 
@@ -26,9 +26,10 @@ The source column(s) for the calculations. Leave it out only when you pass this 
 
 When the group size is an even number, whether to average the two middle values for the output value.
 
-- When set to `True`, the two middle values are averaged. The default is `True`.
-- When set to `False`, the smaller value is used.\
-  This flag is only valid for numeric types.
+- When set to `True`, the two middle values are averaged, and `int`, `long`, and `double` columns produce `double` results. The default is `True`.
+- When set to `False`, the higher of the two middle values is used, and the result keeps the column's type.
+
+The flag affects only `int`, `long`, `float`, and `double` columns. Other column types always use the higher of the two middle values.
 
 </Param>
 </ParamTable>

@@ -44,6 +44,6 @@ result = source.aggBy([AggCount("Number"),AggAvg("AvgNumber = Number")], "X")
 ## Related documentation
 
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
-- [How to create multiple summary statistics for groups](../../../how-to-guides/combined-aggregations.md)
+- [How to perform multi-aggregations](../../../how-to-guides/combined-aggregations.md)
 - [`aggBy`](./aggBy.md)
 - [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/agg/Aggregation.html#AggCount(java.lang.String))

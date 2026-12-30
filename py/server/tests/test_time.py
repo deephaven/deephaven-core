@@ -3,7 +3,10 @@
 #
 
 import datetime
+import sys
+import types
 import unittest
+import unittest.mock
 import zoneinfo
 from time import sleep
 
@@ -478,6 +481,60 @@ class TimeTestCase(BaseTestCase):
         with self.assertRaises(TypeError):
             to_datetime(False)
             self.fail("Expected TypeError")
+
+    @unittest.skipIf(
+        sys.platform == "win32" and sys.version_info < (3, 15),
+        "datetime.fromtimestamp() can't convert times before 1970 on Windows before Python 3.15",
+    )
+    def test_to_datetime_before_1970(self):
+        for text in ("1969-07-20T20:17:40.123456Z", "1900-01-01T00:00:00Z"):
+            with self.subTest(text=text):
+                expected = (
+                    datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+                    .astimezone()
+                    .replace(tzinfo=None)
+                )
+                self.assertEqual(
+                    to_datetime(_JDateTimeUtils.parseInstant(text)), expected
+                )
+
+    def test_to_datetime_windows_limit(self):
+        # Before Python 3.15, datetime.fromtimestamp() raises OSError on Windows for times before 1970
+        import deephaven.time as dh_time
+
+        class WindowsDatetime(datetime.datetime):
+            @classmethod
+            def fromtimestamp(cls, t, *args, **kwargs):
+                if t < 0:
+                    raise OSError(22, "Invalid argument")
+                return datetime.datetime.fromtimestamp(t, *args, **kwargs)
+
+        windows = types.SimpleNamespace(datetime=WindowsDatetime)
+        with unittest.mock.patch.object(dh_time, "datetime", windows):
+            with unittest.mock.patch.object(
+                dh_time, "_WINDOWS_FROMTIMESTAMP_LIMITED", True
+            ):
+                for dt in (
+                    _JDateTimeUtils.parseInstant("1969-07-20T20:17:40Z"),
+                    _JDateTimeUtils.parseZonedDateTime("1969-07-20T20:17:40Z"),
+                ):
+                    with self.subTest(dt=str(dt)):
+                        with self.assertRaises(DHError) as cm:
+                            to_datetime(dt)
+                        self.assertIn("Python 3.15", str(cm.exception))
+                later = _JDateTimeUtils.parseInstant("2021-12-10T14:21:17Z")
+                self.assertEqual(
+                    to_datetime(later),
+                    datetime.datetime.fromtimestamp(1639146077),
+                )
+            # Elsewhere, the OSError is reported as before
+            with unittest.mock.patch.object(
+                dh_time, "_WINDOWS_FROMTIMESTAMP_LIMITED", False
+            ):
+                with self.assertRaises(DHError) as cm:
+                    to_datetime(_JDateTimeUtils.parseInstant("1969-07-20T20:17:40Z"))
+                self.assertNotIn("Python 3.15", str(cm.exception))
+                self.assertIsInstance(cm.exception.__cause__, OSError)
 
     def test_to_pd_timestamp(self):
         target = pd.Timestamp(

@@ -4536,17 +4536,24 @@ public abstract class RspArray<T extends RspArray> extends RefCountedCow<T> {
             final long flen = view.getFullBlockSpanLen();
             final long key = view.getKey();
             if (flen > 0) {
-                // Bounded by the span's last key rather than by one past it: a span reaching the top of the key
-                // space would overflow there, and the loop would read that as having nothing to visit.
+                // The last key itself, not one past it: a span can end at Long.MAX_VALUE, where one past overflows.
                 final long lastKey = getKeyForLastBlockInFullSpan(key, flen) + BLOCK_LAST;
-                for (long v = key + offset; v <= lastKey; ++v) {
-                    final boolean wantMore = lc.accept(v);
-                    if (!wantMore) {
-                        return false;
+                // See RowSetUtils.forEachRowKeyInRange for why this counts with an int. The loop is written out here
+                // because this code runs once per span, and C2 does not inline a call from code that runs so rarely.
+                // The bound is the loop's condition, although the break always ends the loop first, because C2 compiles
+                // this form to faster code than while (true).
+                long blockStart = key + offset;
+                while (blockStart <= lastKey) {
+                    final int count = (int) Math.min(lastKey - blockStart, BLOCK_LAST) + 1;
+                    for (int ii = 0; ii < count; ++ii) {
+                        if (!lc.accept(blockStart + ii)) {
+                            return false;
+                        }
                     }
-                    if (v == lastKey) {
+                    if (lastKey - blockStart < count) {
                         break;
                     }
+                    blockStart += count;
                 }
                 return true;
             }
@@ -4578,17 +4585,21 @@ public abstract class RspArray<T extends RspArray> extends RefCountedCow<T> {
             final long flen = view.getFullBlockSpanLen();
             final long key = view.getKey();
             if (flen > 0) {
-                // Bounded by the span's last key rather than by one past it: a span reaching the top of the key
-                // space would overflow there, and the loop would read that as having nothing to visit.
+                // The last key itself, not one past it: a span can end at Long.MAX_VALUE, where one past overflows.
                 final long lastKey = getKeyForLastBlockInFullSpan(key, flen) + BLOCK_LAST;
-                for (long v = key; v <= lastKey; ++v) {
-                    final boolean wantMore = lc.accept(v);
-                    if (!wantMore) {
-                        return false;
+                // See forEachLongInSpanWithOffset for why this loop counts with an int and is written out here.
+                long blockStart = key;
+                while (blockStart <= lastKey) {
+                    final int count = (int) Math.min(lastKey - blockStart, BLOCK_LAST) + 1;
+                    for (int ii = 0; ii < count; ++ii) {
+                        if (!lc.accept(blockStart + ii)) {
+                            return false;
+                        }
                     }
-                    if (v == lastKey) {
+                    if (lastKey - blockStart < count) {
                         break;
                     }
+                    blockStart += count;
                 }
                 return true;
             }
