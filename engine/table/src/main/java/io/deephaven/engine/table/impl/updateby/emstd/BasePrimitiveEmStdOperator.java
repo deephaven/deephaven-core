@@ -122,7 +122,7 @@ public abstract class BasePrimitiveEmStdOperator extends BaseDoubleUpdateByOpera
                 // region create-dense
                 maybeEmaInnerSource = new DoubleArraySource();
                 // endregion create-dense
-                emaSource = WritableRedirectedColumnSource.maybeRedirect(rowRedirection, maybeInnerSource, 0);
+                emaSource = WritableRedirectedColumnSource.maybeRedirect(rowRedirection, maybeEmaInnerSource, 0);
             } else {
                 maybeEmaInnerSource = null;
                 // region create-sparse

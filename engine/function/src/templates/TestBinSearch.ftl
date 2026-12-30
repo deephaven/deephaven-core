@@ -313,5 +313,84 @@ public class TestBinSearch {
         assertEquals(28, rawBinSearchIndex(v, (${pt.primitive}) 25, BinSearchAlgo.BS_LOWEST));
     }
 
+    <#if pt.valueType.isFloat>
+    private static void check${pt.boxed}RawBinSearchIndex(int expectedLowest, int expectedHighest, ${pt.primitive}[] values, ${pt.primitive} key) {
+        assertEquals(expectedLowest, rawBinSearchIndex(values, key, BinSearchAlgo.BS_LOWEST));
+        assertEquals(expectedHighest, rawBinSearchIndex(values, key, BinSearchAlgo.BS_HIGHEST));
+        final int any = rawBinSearchIndex(values, key, BinSearchAlgo.BS_ANY);
+        assertTrue("any=" + any, expectedLowest <= any && any <= expectedHighest);
+
+        final ${pt.vector} vector = new ${pt.vectorDirect}(values);
+        assertEquals(expectedLowest, rawBinSearchIndex(vector, key, BinSearchAlgo.BS_LOWEST));
+        assertEquals(expectedHighest, rawBinSearchIndex(vector, key, BinSearchAlgo.BS_HIGHEST));
+        assertEquals(any, rawBinSearchIndex(vector, key, BinSearchAlgo.BS_ANY));
+
+        for (final BinSearchAlgo algo : BinSearchAlgo.values()) {
+            final int raw = rawBinSearchIndex(values, key, algo);
+            final int expected = raw < 0 ? -raw - 1 : raw;
+            assertEquals(expected, binSearchIndex(values, key, algo));
+            assertEquals(expected, binSearchIndex(vector, key, algo));
+        }
+    }
+
+    @Test(timeout = 10_000)
+    public void test${pt.boxed}BinSearchIndexNaN() {
+        final ${pt.primitive} nan = ${pt.boxed}.NaN;
+        final ${pt.primitive} posInf = ${pt.boxed}.POSITIVE_INFINITY;
+        final ${pt.primitive} negInf = ${pt.boxed}.NEGATIVE_INFINITY;
+
+        // NaN key, no NaN values
+        check${pt.boxed}RawBinSearchIndex(-1, -1, new ${pt.primitive}[]{}, nan);
+        check${pt.boxed}RawBinSearchIndex(-2, -2, new ${pt.primitive}[]{1}, nan);
+        check${pt.boxed}RawBinSearchIndex(-4, -4, new ${pt.primitive}[]{1, 2, 3}, nan);
+        check${pt.boxed}RawBinSearchIndex(-4, -4, new ${pt.primitive}[]{1, 2, posInf}, nan);
+
+        // NaN values, other keys
+        check${pt.boxed}RawBinSearchIndex(-1, -1, new ${pt.primitive}[]{nan}, 5);
+        check${pt.boxed}RawBinSearchIndex(-4, -4, new ${pt.primitive}[]{1, 2, 3, nan}, 5);
+        check${pt.boxed}RawBinSearchIndex(-4, -4, new ${pt.primitive}[]{1, 2, 3, nan}, posInf);
+        check${pt.boxed}RawBinSearchIndex(-1, -1, new ${pt.primitive}[]{1, 2, 3, nan}, negInf);
+        check${pt.boxed}RawBinSearchIndex(3, 3, new ${pt.primitive}[]{1, 2, 3, posInf, nan, nan}, posInf);
+        check${pt.boxed}RawBinSearchIndex(1, 2, new ${pt.primitive}[]{1, 2, 2, nan, nan, nan, nan, nan}, 2);
+
+        // NaN key and NaN values
+        check${pt.boxed}RawBinSearchIndex(0, 0, new ${pt.primitive}[]{nan}, nan);
+        check${pt.boxed}RawBinSearchIndex(0, 2, new ${pt.primitive}[]{nan, nan, nan}, nan);
+        check${pt.boxed}RawBinSearchIndex(3, 3, new ${pt.primitive}[]{1, 2, 3, nan}, nan);
+        check${pt.boxed}RawBinSearchIndex(4, 6, new ${pt.primitive}[]{1, 2, 3, posInf, nan, nan, nan}, nan);
+
+        // Every split of numbers and NaNs, over the output of sort
+        for (int size = 0; size <= 20; ++size) {
+            for (int nanCount = 0; nanCount <= size; ++nanCount) {
+                final int numberCount = size - nanCount;
+                final ${pt.primitive}[] values = new ${pt.primitive}[size];
+                for (int ii = 0; ii < size; ++ii) {
+                    values[ii] = ii < nanCount ? nan : 2 * (ii - nanCount);
+                }
+                final ${pt.primitive}[] sorted = Sort.sort(values);
+                for (int ii = 0; ii < numberCount; ++ii) {
+                    check${pt.boxed}RawBinSearchIndex(ii, ii, sorted, 2 * ii);
+                    check${pt.boxed}RawBinSearchIndex(-ii - 1, -ii - 1, sorted, 2 * ii - 1);
+                }
+                check${pt.boxed}RawBinSearchIndex(-numberCount - 1, -numberCount - 1, sorted, posInf);
+                if (nanCount == 0) {
+                    check${pt.boxed}RawBinSearchIndex(-size - 1, -size - 1, sorted, nan);
+                } else {
+                    check${pt.boxed}RawBinSearchIndex(numberCount, size - 1, sorted, nan);
+                }
+            }
+        }
+    }
+
+    @Test
+    public void test${pt.boxed}BinSearchIndexSignedZero() {
+        final ${pt.primitive} posZero = (${pt.primitive}) 0.0;
+        final ${pt.primitive} negZero = (${pt.primitive}) -0.0;
+        final ${pt.primitive}[] values = {-1, negZero, posZero, 1};
+        check${pt.boxed}RawBinSearchIndex(1, 2, values, posZero);
+        check${pt.boxed}RawBinSearchIndex(1, 2, values, negZero);
+    }
+
+    </#if>
     </#list>
 }
