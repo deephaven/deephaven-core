@@ -98,19 +98,19 @@ class TableType(JObjectWrapper):
     present only newly-available rows to downstream operations and visualizations."""
 
     Append: TableType
-    """ Deprecated, prefer TableType.append(). Consume all partitions into a single interleaved in-memory append-only 
-    table."""
+    """ Deprecated, prefer TableType.append(). Consume into an in-memory append-only table."""
 
     Blink: TableType
-    """ Deprecated, prefer TableType.blink(). Consume all partitions into a single interleaved blink table, which will 
-    present only newly-available rows to downstream operations and visualizations."""
+    """ Deprecated, prefer TableType.blink(). Consume into a blink table, which presents only newly-available rows
+    to downstream operations and visualizations."""
 
     j_object_type = jpy.get_type("io.deephaven.kafka.KafkaTools$TableType")
 
     @staticmethod
     def blink() -> TableType:
-        """Consume all partitions into a single interleaved blink table, which will present only newly-available rows
-        to downstream operations and visualizations."""
+        """Consume into a blink table, which presents only newly-available rows to downstream operations and
+        visualizations. consume() interleaves all partitions into one table;
+        consume_to_partitioned_table() creates one such table per partition."""
         return TableType(TableType.j_object_type.blink())
 
     # TODO (https://github.com/deephaven/deephaven-core/issues/3853): Delete this method
@@ -126,12 +126,14 @@ class TableType(JObjectWrapper):
 
     @staticmethod
     def append() -> TableType:
-        """Consume all partitions into a single interleaved in-memory append-only table."""
+        """Consume into an in-memory append-only table. consume() interleaves all partitions into one table;
+        consume_to_partitioned_table() creates one such table per partition."""
         return TableType(TableType.j_object_type.append())
 
     @staticmethod
     def ring(capacity: int) -> TableType:
-        """Consume all partitions into a single in-memory ring table."""
+        """Consume into an in-memory ring table of the given capacity. consume() interleaves all partitions into
+        one table; consume_to_partitioned_table() creates one such table per partition."""
         return TableType(TableType.j_object_type.ring(capacity))
 
     def __init__(self, j_table_type: jpy.JType):
@@ -179,8 +181,9 @@ def consume(
 
     Args:
         kafka_config (dict): configuration for the associated Kafka consumer and also the resulting table.
-            Once the table-specific properties are stripped, the remaining one is used to call the constructor of
-            org.apache.kafka.clients.consumer.KafkaConsumer; pass any KafkaConsumer specific desired configuration here
+            All of these properties, including the table-specific 'deephaven.' ones, are passed to the constructor
+            of org.apache.kafka.clients.consumer.KafkaConsumer; pass any KafkaConsumer specific desired
+            configuration here
         topic (str): the Kafka topic name
         partitions (Sequence[int] | None) : a list of integer partition numbers, default is None which means all partitions
         offsets (dict[int, int] | None) : a mapping between partition numbers and offset numbers, and can be one of the
@@ -237,8 +240,9 @@ def consume_to_partitioned_table(
 
     Args:
         kafka_config (dict): configuration for the associated Kafka consumer and also the resulting table.
-            Once the table-specific properties are stripped, the remaining one is used to call the constructor of
-            org.apache.kafka.clients.consumer.KafkaConsumer; pass any KafkaConsumer specific desired configuration here
+            All of these properties, including the table-specific 'deephaven.' ones, are passed to the constructor
+            of org.apache.kafka.clients.consumer.KafkaConsumer; pass any KafkaConsumer specific desired
+            configuration here
         topic (str): the Kafka topic name
         partitions (Sequence[int] | None): a list of integer partition numbers, default is None which means all partitions
         offsets (dict[int, int] | None): a mapping between partition numbers and offset numbers, and can be one of the

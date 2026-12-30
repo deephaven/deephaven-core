@@ -3,11 +3,14 @@
 //
 package io.deephaven.engine.table.impl.select;
 
+import io.deephaven.engine.rowset.RowSet;
+import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.impl.BaseTable;
 import io.deephaven.engine.testutil.TstUtils;
 import io.deephaven.engine.testutil.junit4.EngineCleanup;
 import io.deephaven.engine.util.TableTools;
+import io.deephaven.util.datastructures.SizeException;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -89,5 +92,43 @@ public class ConditionFilterTest {
         assertTrue(e.getMessage(),
                 e.getMessage().endsWith(
                         " set the system property AbstractFormulaColumn.allowUnsafeRefreshingFormulas=true."));
+    }
+
+    @Test
+    public void testWhereIPastIntMaxThrows() {
+        final Table huge = TableTools.emptyTable(Integer.MAX_VALUE + 11L);
+        final Exception e = assertThrows("where on i past Integer.MAX_VALUE must throw, not wrap to negative",
+                Exception.class, () -> huge.where("i < 0"));
+        assertSizeExceptionInChain(e);
+    }
+
+    @Test
+    public void testIPastIntMaxThrowsOnFullSelection() {
+        final Table huge = TableTools.emptyTable(Integer.MAX_VALUE + 11L);
+        final ConditionFilter filter = initialized("i < 0", huge);
+        final RowSet fullSet = huge.getRowSet();
+        final Exception e = assertThrows("i past Integer.MAX_VALUE must throw, not wrap to negative",
+                Exception.class, () -> filter.filter(fullSet, fullSet, huge, false).close());
+        assertSizeExceptionInChain(e);
+    }
+
+    @Test
+    public void testIPastIntMaxThrowsOnNarrowedSelection() {
+        final Table huge = TableTools.emptyTable(Integer.MAX_VALUE + 11L);
+        final ConditionFilter filter = initialized("i < 0", huge);
+        try (final RowSet selection = RowSetFactory.fromRange(Integer.MAX_VALUE - 4L, Integer.MAX_VALUE + 10L)) {
+            final Exception e = assertThrows("i past Integer.MAX_VALUE must throw, not wrap to negative",
+                    Exception.class, () -> filter.filter(selection, huge.getRowSet(), huge, false).close());
+            assertSizeExceptionInChain(e);
+        }
+    }
+
+    private static void assertSizeExceptionInChain(final Throwable thrown) {
+        for (Throwable t = thrown; t != null; t = t.getCause()) {
+            if (t instanceof SizeException) {
+                return;
+            }
+        }
+        throw new AssertionError("expected a SizeException in the cause chain", thrown);
     }
 }

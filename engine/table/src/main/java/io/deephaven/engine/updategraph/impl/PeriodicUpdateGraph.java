@@ -54,6 +54,14 @@ public class PeriodicUpdateGraph extends BaseUpdateGraph {
     public static final int NUM_THREADS_DEFAULT_UPDATE_GRAPH =
             Configuration.getInstance().getIntegerWithDefault("PeriodicUpdateGraph.updateThreads", -1);
 
+    /**
+     * Whether the refresh thread and the notification processing threads each take chunks from a dedicated
+     * {@link MultiChunkPool}. When {@code false}, they take chunks from the pool shared by all threads without a
+     * dedicated pool.
+     */
+    private static final boolean DEDICATED_CHUNK_POOLS =
+            Configuration.getInstance().getBooleanWithDefault("PeriodicUpdateGraph.dedicatedChunkPools", true);
+
     public static Builder newBuilder(final String name) {
         return new Builder(name);
     }
@@ -1146,7 +1154,9 @@ public class PeriodicUpdateGraph extends BaseUpdateGraph {
      */
     private void configureRefreshThread() {
         SystemicObjectTracker.markThreadSystemic();
-        MultiChunkPool.enableDedicatedPoolForThisThread();
+        if (DEDICATED_CHUNK_POOLS) {
+            MultiChunkPool.enableDedicatedPoolForThisThread();
+        }
         isUpdateThread.set(true);
         // Install this UpdateGraph via ExecutionContext for refresh threads, share the same operation initializer
         // noinspection resource

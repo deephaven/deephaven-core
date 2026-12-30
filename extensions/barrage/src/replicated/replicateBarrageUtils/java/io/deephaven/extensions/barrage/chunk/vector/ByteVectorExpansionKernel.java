@@ -111,7 +111,8 @@ public class ByteVectorExpansionKernel implements VectorExpansionKernel<ByteVect
         final WritableObjectChunk<ByteVector, A> result = BaseChunkReader.castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, itemsInBatch),
+                itemsInBatch,
+                totalRows,
                 WritableObjectChunk::makeWritableChunk,
                 WritableChunk::asWritableObjectChunk);
 

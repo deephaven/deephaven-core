@@ -815,4 +815,23 @@ public class TestTimeSeriesFilter extends RefreshingTableTestCase {
             unlockedThread.shutdownNow();
         }
     }
+
+    /**
+     * A period of Long.MAX_VALUE nanoseconds is refused, and the widest period accepted includes a timestamp exactly
+     * that period in the past.
+     */
+    @Test
+    public void testWidestPeriod() {
+        assertThrows(IllegalArgumentException.class,
+                () -> TimeSeriesFilter.newBuilder().columnName("Timestamp").period(Long.MAX_VALUE).build());
+        assertThrows(IllegalArgumentException.class, () -> new TimeSeriesFilter("Timestamp", Long.MAX_VALUE));
+
+        final long period = Long.MAX_VALUE - 1;
+        final long now = DateTimeUtils.epochNanos(DateTimeUtils.parseInstant("2024-01-02T09:30:00 NY"));
+        final Table source = TableTools.newTable(longCol("Timestamp", now - period - 1, now - period, now),
+                intCol("Sentinel", 1, 2, 3));
+        final TimeSeriesFilter filter = TimeSeriesFilter.newBuilder().columnName("Timestamp").period(period)
+                .clock(new TestClock(now)).build();
+        assertTableEquals(source.where("Sentinel >= 2"), source.where(filter));
+    }
 }

@@ -297,8 +297,9 @@ public class FunctionGeneratedTableFactory {
     }
 
     /**
-     * If we have a systemic context we need to capture the authentication context. If we have a user-supplied context
-     * we should keep that so that any query scope, query library, etc. is available to produce the table.
+     * If we have a systemic context we need to capture the authentication context, and the QueryCompiler: a sort by two
+     * or more columns compiles its kernel the first time the JVM sees the sort's shape. If we have a user-supplied
+     * context we should keep that so that any query scope, query library, etc. is available to produce the table.
      *
      * @return the execution context to use for updates
      */
@@ -307,7 +308,7 @@ public class FunctionGeneratedTableFactory {
         if (contextToRecord != null) {
             return contextToRecord;
         } else {
-            return ExecutionContext.newBuilder().build();
+            return ExecutionContext.newBuilder().captureQueryCompiler().build();
         }
     }
 

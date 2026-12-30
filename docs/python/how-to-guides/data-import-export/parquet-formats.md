@@ -69,16 +69,17 @@ Deephaven maps Parquet [logical types](https://github.com/apache/parquet-format/
 - **`ENUM`**: Read as `String`. Some Parquet writers use `ENUM` to mark columns that hold a finite set of string values. Physically, an `ENUM` column is stored the same way as a `STRING` column, as UTF-8 bytes in a `BINARY` column.
 - **`UINT_8` and `UINT_16`**: Read as `char`, Java's unsigned 16-bit type.
 - **`UINT_32`**: Read as `long`.
-- **`UINT_64`**: Read as `java.math.BigInteger` by default, because no Java primitive holds the full `UINT_64` range. To read it as a `long` instead, see [Reading `UINT_64` as a `long`](#reading-uint_64-as-a-long).
+- **`UINT_64`**: Read as `java.math.BigInteger` by default, because no Java primitive holds the full `UINT_64` range. To read it as a `java.math.BigDecimal` or a `long` instead, see [Reading `UINT_64` as a `long`](#reading-uint_64-as-a-long).
 
 ### Reading `UINT_64` as a `long`
 
-`BigInteger` represents every `UINT_64` value exactly but allocates an object per value. To read the column as a primitive `long` instead, pass [`read`](../../reference/data-import-export/Parquet/readTable.md) a [`ColumnInstruction`](../../reference/data-import-export/Parquet/ColumnInstruction.md) for the column.
+`BigInteger` represents every `UINT_64` value exactly but allocates an object per value. To read the column as a `BigDecimal` with a scale of zero, which is also exact, or as a primitive `long`, pass [`read`](../../reference/data-import-export/Parquet/readTable.md) a [`ColumnInstruction`](../../reference/data-import-export/Parquet/ColumnInstruction.md) for the column.
 
 When reading, every `ColumnInstruction` must set both `parquet_column_name` and `column_name`. Omitting either raises an error.
 
-Set `unsigned_long_target` to one of two [`UnsignedLongTarget`](/core/pydoc/code/deephaven.parquet.html#deephaven.parquet.UnsignedLongTarget) options:
+Set `unsigned_long_target` to one of these [`UnsignedLongTarget`](/core/pydoc/code/deephaven.parquet.html#deephaven.parquet.UnsignedLongTarget) options. `UnsignedLongTarget.BIG_INTEGER` is the default:
 
+- `UnsignedLongTarget.BIG_DECIMAL` reads every value exactly as a `java.math.BigDecimal` with a scale of zero. Use it when downstream code works with `BigDecimal`. Like `BigInteger`, it allocates an object per value.
 - `UnsignedLongTarget.LONG` reads values that fit in a `long` and raises an error when Deephaven reads a page that contains a value greater than 2<sup>63</sup> - 1. The call to `read` itself succeeds; the error comes up when that data is accessed. Use this option when you know the data stays within the `long` range and an unnoticed overflow is unacceptable.
 - `UnsignedLongTarget.SIGNED_LONG` reinterprets the bit pattern as signed, so values greater than 2<sup>63</sup> - 1 read as negative numbers. This option never fails. The value 2<sup>63</sup> reads as [`NULL_LONG`](../../reference/query-language/types/nulls.md). Deephaven reserves that `long` value for null, so a stored 2<sup>63</sup> is indistinguishable from a null.
 

@@ -1,0 +1,1 @@
+{"file":"reference/time/datetime/nanosToMillis.md","objects":{"source":{"type":"Table","data":{"columns":[{"name":"Nanos","type":"long"},{"name":"Millis","type":"long"}],"rows":[[{"value":"0"},{"value":"0"}],[{"value":"750,000"},{"value":"0"}],[{"value":"1,500,000"},{"value":"1"}],[{"value":"2,250,000"},{"value":"2"}]]}}}}

@@ -107,7 +107,8 @@ public class CharVectorExpansionKernel implements VectorExpansionKernel<CharVect
         final WritableObjectChunk<CharVector, A> result = BaseChunkReader.castOrCreateChunk(
                 outChunk,
                 outOffset,
-                Math.max(totalRows, itemsInBatch),
+                itemsInBatch,
+                totalRows,
                 WritableObjectChunk::makeWritableChunk,
                 WritableChunk::asWritableObjectChunk);
 

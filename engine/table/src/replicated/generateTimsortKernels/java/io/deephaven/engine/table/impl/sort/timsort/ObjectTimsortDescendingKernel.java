@@ -47,7 +47,7 @@ public final class ObjectTimsortDescendingKernel {
         }
         final int minRun = TimsortUtils.getRunLength(length);
         if (length <= minRun) {
-            insertionSort(valuesToSort, offset, length);
+            insertionSort(valuesToSort, offset, length, offset + 1);
             return;
         }
         // each sort starts galloping from the initial threshold, independent of earlier sorts with this context
@@ -88,7 +88,13 @@ public final class ObjectTimsortDescendingKernel {
             if (foundLength < minRun) {
                 // increase the size of the run to the minimum run
                 final int actualLength = Math.min(minRun, length - (startRun - offset));
-                insertionSort(valuesToSort, startRun, actualLength);
+                // keep the run already found, reversing a strictly descending one, and insert after it
+                if (descending) {
+                    for (int ii = 0; ii < foundLength / 2; ++ii) {
+                        swap(valuesToSort, ii + startRun, endRun - ii - 1);
+                    }
+                }
+                insertionSort(valuesToSort, startRun, actualLength, endRun);
                 context.runLengths[context.runCount] = actualLength;
                 startRun += actualLength;
             } else {
@@ -491,15 +497,43 @@ public final class ObjectTimsortDescendingKernel {
         return bound(valuesToSort, hi - distance, searchHi, searchValue, lower);
     }
 
-    private static void insertionSort(WritableObjectChunk<Object, ?> valuesToSort, int offset,
-            int length) {
-        // this could eventually be done with intrinsics (AVX 512/64 bits for long keys == 16 elements, and can be
-        // combined up to 256)
-        for (int ii = offset + 1; ii < offset + length; ++ii) {
-            for (int jj = ii; jj > offset && gt(valuesToSort.get(jj - 1), valuesToSort.get(jj)); jj--) {
-                swap(valuesToSort, jj, jj - 1);
+    private static <ATTR extends Any> void insertionSort(
+            WritableObjectChunk<Object, ATTR> valuesToSort, int offset, int length, int start) {
+        final int end = offset + length;
+        for (int ii = start; ii < end; ++ii) {
+            final Object pivot = valuesToSort.get(ii);
+            if (!gt(valuesToSort.get(ii - 1), pivot)) {
+                continue;
             }
+            if (ii - 1 == offset || !gt(valuesToSort.get(ii - 2), pivot)) {
+                // the pivot belongs immediately before its predecessor
+                valuesToSort.set(ii, valuesToSort.get(ii - 1));
+                valuesToSort.set(ii - 1, pivot);
+                continue;
+            }
+            // continue the gallop past the two elements already compared, as gallopBackward would
+            final int maxDistance = ii - offset;
+            final int insertAt = gallopBackwardFrom(valuesToSort, offset, ii, pivot, ii - 2, 1 < (maxDistance >> 1) ? 3 : maxDistance);
+            final int shift = ii - insertAt;
+            if (shift < TimsortUtils.INSERTION_COPY_SHIFT) {
+                for (int jj = ii; jj > insertAt; --jj) {
+                    valuesToSort.set(jj, valuesToSort.get(jj - 1));
+                }
+            } else {
+                valuesToSort.copyFromChunk(valuesToSort, insertAt, insertAt + 1, shift);
+            }
+            valuesToSort.set(insertAt, pivot);
         }
+    }
+
+    private static int gallopBackwardFrom(ObjectChunk<Object, ?> valuesToSort, int lo, int hi,
+            Object searchValue, int searchHi, int distance) {
+        final int maxDistance = hi - lo;
+        while (distance < maxDistance && doComparison(valuesToSort.get(hi - 1 - distance), searchValue) > 0) {
+            searchHi = hi - 1 - distance;
+            distance = distance < (maxDistance >> 1) ? (distance << 1) + 1 : maxDistance;
+        }
+        return bound(valuesToSort, hi - distance, searchHi, searchValue, false);
     }
 
     private static void swap(WritableObjectChunk<Object, ?> valuesToSort, int a, int b) {

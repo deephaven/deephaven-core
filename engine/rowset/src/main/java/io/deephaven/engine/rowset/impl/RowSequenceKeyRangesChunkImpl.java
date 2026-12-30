@@ -451,20 +451,6 @@ public class RowSequenceKeyRangesChunkImpl implements RowSequence {
         return numRanges == 0 ? 1 : Math.max(1, size() / numRanges);
     }
 
-    private boolean forEachInRange(final long start, final long endInclusive, final LongAbortableConsumer lc) {
-        for (long v = start; v <= endInclusive; ++v) {
-            if (!lc.accept(v)) {
-                return false;
-            }
-            if (v == endInclusive) {
-                // Checked here rather than by the loop bound, which would step past the last key of the key space and
-                // wrap to a negative value that still compares as inside the range.
-                break;
-            }
-        }
-        return true;
-    }
-
     @Override
     public boolean forEachRowKey(final LongAbortableConsumer lc) {
         if (backingChunk.size() == 0) {
@@ -473,12 +459,12 @@ public class RowSequenceKeyRangesChunkImpl implements RowSequence {
         final long s0 = backingChunk.get(0);
         final long e0 = backingChunk.get(1);
         if (backingChunk.size() == 2) {
-            return forEachInRange(
+            return RowSetUtils.forEachRowKeyInRange(
                     Math.max(minKeyValue, s0),
                     Math.min(maxKeyValue, e0),
                     lc);
         }
-        if (!forEachInRange(
+        if (!RowSetUtils.forEachRowKeyInRange(
                 Math.max(minKeyValue, s0),
                 e0,
                 lc)) {
@@ -488,13 +474,13 @@ public class RowSequenceKeyRangesChunkImpl implements RowSequence {
         for (; i < backingChunk.size() - 2; i += 2) {
             final long s = backingChunk.get(i);
             final long e = backingChunk.get(i + 1);
-            if (!forEachInRange(s, e, lc)) {
+            if (!RowSetUtils.forEachRowKeyInRange(s, e, lc)) {
                 return false;
             }
         }
         final long s = backingChunk.get(i);
         final long e = backingChunk.get(i + 1);
-        return forEachInRange(
+        return RowSetUtils.forEachRowKeyInRange(
                 s,
                 Math.min(maxKeyValue, e),
                 lc);
@@ -551,21 +537,10 @@ public class RowSequenceKeyRangesChunkImpl implements RowSequence {
     private void perKeyIndex(LongAbortableConsumer consumer) {
         for (int idx = 0; idx + 1 < backingChunk.size(); idx += 2) {
             final long start = Math.max(minKeyValue, backingChunk.get(idx));
-            long range = Math.min(maxKeyValue, backingChunk.get(idx + 1)) - start + 1;
-            boolean overflowed = range < 0;
-            if (overflowed) {
-                range = Long.MAX_VALUE;
+            final long end = Math.min(maxKeyValue, backingChunk.get(idx + 1));
+            if (!RowSetUtils.forEachRowKeyInRange(start, end, consumer)) {
+                return;
             }
-            for (long jdx = 0; jdx < range; ++jdx) {
-                if (!consumer.accept(start + jdx)) {
-                    return;
-                }
-            }
-            if (overflowed) {
-                // Note: start better be zero here.
-                consumer.accept(Long.MAX_VALUE);
-            }
-
         }
     }
 }

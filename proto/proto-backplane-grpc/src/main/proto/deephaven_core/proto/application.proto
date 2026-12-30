@@ -5,17 +5,16 @@ syntax = "proto3";
 
 package io.deephaven.proto.backplane.grpc;
 
+import "deephaven_core/proto/ticket.proto";
+
+option go_package = "github.com/deephaven/deephaven-core/go/internal/proto/application";
 option java_multiple_files = true;
 option optimize_for = SPEED;
-option go_package = "github.com/deephaven/deephaven-core/go/internal/proto/application";
-
-import "deephaven_core/proto/ticket.proto";
 
 /*
  * Allows clients to list fields that are accessible to them.
  */
 service ApplicationService {
-
   /*
    * Request the list of the fields exposed via the worker.
    *
@@ -25,7 +24,6 @@ service ApplicationService {
    *   their ticket and may be replaced or removed.
    */
   rpc ListFields(ListFieldsRequest) returns (stream FieldsChangeUpdate) {}
-
 }
 
 message ListFieldsRequest {

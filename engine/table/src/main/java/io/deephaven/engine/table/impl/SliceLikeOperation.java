@@ -30,8 +30,8 @@ public class SliceLikeOperation implements QueryTable.Operation<QueryTable> {
     public static SliceLikeOperation slicePct(final QueryTable parent, final double startPercentInclusive,
             final double endPercentExclusive) {
 
-        if (startPercentInclusive < 0 || startPercentInclusive > 1
-                || endPercentExclusive < 0 || endPercentExclusive > 1) {
+        if (!(startPercentInclusive >= 0 && startPercentInclusive <= 1)
+                || !(endPercentExclusive >= 0 && endPercentExclusive <= 1)) {
             throw new IllegalArgumentException(
                     "Cannot slice with start percentage (" + startPercentInclusive + ") and end percentage ("
                             + endPercentExclusive + "), percentages must be between [0, 1]");

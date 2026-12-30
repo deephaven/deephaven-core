@@ -12,13 +12,19 @@ import io.deephaven.engine.table.Table;
 import io.deephaven.engine.table.impl.NotificationStepSource;
 import io.deephaven.engine.table.impl.SortedColumnsAttribute;
 import io.deephaven.engine.table.impl.SortingOrder;
+import io.deephaven.engine.table.impl.lang.QueryLanguageFunctionUtils;
 import io.deephaven.engine.table.impl.remote.ConstructSnapshot;
 import io.deephaven.internal.log.LoggerFactory;
 import io.deephaven.io.logger.Logger;
+import io.deephaven.util.compare.DoubleComparisons;
+import io.deephaven.util.compare.FloatComparisons;
+import io.deephaven.util.type.TypeUtils;
 import org.apache.commons.lang3.mutable.Mutable;
 import org.apache.commons.lang3.mutable.MutableObject;
 
+import java.math.BigDecimal;
 import java.util.*;
+import java.util.function.Predicate;
 
 public class SeekRow {
     private final long startingRow;
@@ -51,20 +57,24 @@ public class SeekRow {
                 ConstructSnapshot.makeSnapshotControl(false, table.isRefreshing(), (NotificationStepSource) table),
                 ((nestedUsePrev, beforeClockValue) -> {
                     final Optional<SortingOrder> order = SortedColumnsAttribute.getOrderForColumn(table, columnName);
-                    final RowSet rowSet = table.getRowSet();
+                    final RowSet rowSet = nestedUsePrev ? table.getRowSet().prev() : table.getRowSet();
                     columnSource = table.getColumnSource(columnName);
                     usePrev = nestedUsePrev;
 
-                    if (order.isPresent()) {
-                        final Comparable currValue = (Comparable) columnSourceGet(rowSet.get(startingRow));
+                    if (order.isPresent() && canBinarySearch()) {
+                        // past the end, the scan finds the first match forward and the last match backward,
+                        // as it would from the last row forward or from the first row backward
+                        final long start = startingRow < rowSet.size() ? startingRow
+                                : isBackward ? 0 : Math.max(0, rowSet.size() - 1);
+                        final Comparable currValue = (Comparable) columnSourceGet(rowSet.get(start));
                         int compareResult = nullSafeCompare(currValue, (Comparable) seekValue);
 
                         if (isBackward) {
                             // current row is seek value, check prev row
-                            if (compareResult == 0 && startingRow > 0) {
-                                final Comparable prevValue = (Comparable) columnSourceGet(rowSet.get(startingRow - 1));
+                            if (compareResult == 0 && start > 0) {
+                                final Comparable prevValue = (Comparable) columnSourceGet(rowSet.get(start - 1));
                                 if (nullSafeCompare(prevValue, (Comparable) seekValue) == 0) {
-                                    result.setValue(startingRow - 1);
+                                    result.setValue(start - 1);
                                     return true;
                                 }
                                 // prev row is not the seek value, loop to back and find the last value
@@ -74,22 +84,22 @@ public class SeekRow {
                                 // current row is greater than seek value and ascending
                                 // current row is less than seek value and descending
                                 // which means seek value is above the current row, find the last occurrence
-                                result.setValue(findEdgeOccurrence(rowSet, 0, startingRow, false,
+                                result.setValue(findEdgeOccurrence(rowSet, 0, start, false,
                                         order.get() == SortingOrder.Ascending));
                                 return true;
                             }
                             // seek value is below the current row
                             // loop to back and find the last value
-                            result.setValue(findEdgeOccurrence(rowSet, startingRow, rowSet.size() - 1, false,
+                            result.setValue(findEdgeOccurrence(rowSet, start, rowSet.size() - 1, false,
                                     order.get() == SortingOrder.Ascending));
                             return true;
 
                         } else {
                             // current row is seek value, check next row
-                            if (compareResult == 0 && startingRow < rowSet.size() - 1) {
-                                final Comparable nextValue = (Comparable) columnSourceGet(rowSet.get(startingRow + 1));
+                            if (compareResult == 0 && start < rowSet.size() - 1) {
+                                final Comparable nextValue = (Comparable) columnSourceGet(rowSet.get(start + 1));
                                 if (nullSafeCompare(nextValue, (Comparable) seekValue) == 0) {
-                                    result.setValue(startingRow + 1);
+                                    result.setValue(start + 1);
                                     return true;
                                 }
                                 // next row is not the seek value, loop to start and find the first value
@@ -100,13 +110,13 @@ public class SeekRow {
                                 // current row is greater than seek value and descending
                                 // which means seek value is below the current row, find the first occurrence
                                 result.setValue(
-                                        findEdgeOccurrence(rowSet, startingRow, rowSet.size() - 1, true,
+                                        findEdgeOccurrence(rowSet, start, rowSet.size() - 1, true,
                                                 order.get() == SortingOrder.Ascending));
                                 return true;
                             }
                             // seek value is above the current row
                             // loop to start and find the first value
-                            result.setValue(findEdgeOccurrence(rowSet, 0, startingRow, true,
+                            result.setValue(findEdgeOccurrence(rowSet, 0, start, true,
                                     order.get() == SortingOrder.Ascending));
                             return true;
                         }
@@ -114,23 +124,23 @@ public class SeekRow {
 
                     long row;
                     if (isBackward) {
-                        row = findRow(rowSet, 0, (int) startingRow);
+                        row = findRow(rowSet, 0, startingRow);
                         if (row >= 0) {
                             result.setValue(row);
                             return true;
                         }
-                        row = findRow(rowSet, (int) startingRow, (int) rowSet.size());
+                        row = findRow(rowSet, startingRow, rowSet.size());
                         if (row >= 0) {
                             result.setValue(row);
                             return true;
                         }
                     } else {
-                        row = findRow(rowSet, (int) startingRow + 1, (int) rowSet.size());
+                        row = findRow(rowSet, startingRow + 1, rowSet.size());
                         if (row >= 0) {
                             result.setValue(row);
                             return true;
                         }
-                        row = findRow(rowSet, 0, (int) startingRow + 1);
+                        row = findRow(rowSet, 0, startingRow + 1);
                         if (row >= 0) {
                             result.setValue(row);
                             return true;
@@ -159,7 +169,7 @@ public class SeekRow {
 
         while (start <= end) {
             long mid = start + (end - start) / 2;
-            Comparable midValue = (Comparable) columnSourceGet((int) index.get((int) mid));
+            Comparable midValue = (Comparable) columnSourceGet(index.get(mid));
             int compareResult = nullSafeCompare(midValue, (Comparable) seekValue);
 
             if (compareResult == 0) {
@@ -182,6 +192,19 @@ public class SeekRow {
         return result;
     }
 
+    /**
+     * A binary search over the sorted column can only find matches that compare equal to the seek value. A substring
+     * match, or a case-insensitive match against a column sorted case-sensitively, need not. The seek value must also
+     * be of the column's type to compare with its values, which a {@code char} column sought by a {@link String} is
+     * not.
+     */
+    private boolean canBinarySearch() {
+        if (seekValue instanceof String && (contains || insensitive)) {
+            return false;
+        }
+        return seekValue == null || TypeUtils.getBoxedType(columnSource.getType()).isInstance(seekValue);
+    }
+
     int nullSafeCompare(Comparable c1, Comparable c2) {
         if (c1 == c2) {
             return 0;
@@ -192,18 +215,50 @@ public class SeekRow {
         if (c2 == null) {
             return 1;
         }
-        if (insensitive) {
-            return ((String) c1).toLowerCase().compareTo(((String) c2).toLowerCase());
+        // sort() orders -0.0 and 0.0 as equal
+        if (c1 instanceof Double && c2 instanceof Double) {
+            return DoubleComparisons.compare((Double) c1, (Double) c2);
+        }
+        if (c1 instanceof Float && c2 instanceof Float) {
+            return FloatComparisons.compare((Float) c1, (Float) c2);
         }
         // noinspection unchecked
         return c1.compareTo(c2);
+    }
+
+    /**
+     * Makes the test of whether a column value matches the seek value, by the query language's equality, under which
+     * -0.0 equals 0.0 and a {@link BigDecimal} 1.0 equals 1.00. Unlike that equality, NaN matches NaN, so that a seek
+     * can find it. The typed tests apply only to a column of the seek value's type, whose non-null values they cast
+     * without checking; values of any other column match by {@code equals}.
+     */
+    private static Predicate<Object> makeMatcher(final Object useSeek, final Class<?> columnType) {
+        if (useSeek instanceof Double && columnType == double.class) {
+            final double seekDouble = (Double) useSeek;
+            if (Double.isNaN(seekDouble)) {
+                return value -> value != null && Double.isNaN((Double) value);
+            }
+            return value -> value != null && QueryLanguageFunctionUtils.eq(seekDouble, (double) (Double) value);
+        }
+        if (useSeek instanceof Float && columnType == float.class) {
+            final float seekFloat = (Float) useSeek;
+            if (Float.isNaN(seekFloat)) {
+                return value -> value != null && Float.isNaN((Float) value);
+            }
+            return value -> value != null && QueryLanguageFunctionUtils.eq(seekFloat, (float) (Float) value);
+        }
+        if (useSeek instanceof BigDecimal && BigDecimal.class.isAssignableFrom(columnType)) {
+            final BigDecimal seekDecimal = (BigDecimal) useSeek;
+            return value -> QueryLanguageFunctionUtils.eq(seekDecimal, (BigDecimal) value);
+        }
+        return value -> QueryLanguageFunctionUtils.eq(useSeek, value);
     }
 
     private Object columnSourceGet(long rowKey) {
         return usePrev ? columnSource.getPrev(rowKey) : columnSource.get(rowKey);
     }
 
-    private long findRow(RowSet index, int start, int end) {
+    private long findRow(RowSet index, long start, long end) {
         final RowSet subIndex = index.subSetByPositionRange(start, end);
 
         final RowSet.Iterator it;
@@ -215,6 +270,7 @@ public class SeekRow {
 
         final Object useSeek =
                 (seekValue instanceof String && insensitive) ? ((String) seekValue).toLowerCase() : seekValue;
+        final Predicate<Object> matcher = makeMatcher(useSeek, columnSource.getType());
 
         for (; it.hasNext();) {
             long key = it.nextLong();
@@ -226,10 +282,11 @@ public class SeekRow {
                 }
             }
             // noinspection ConstantConditions
-            if (contains && value != null && ((String) value).contains((String) useSeek)) {
+            if (contains && useSeek instanceof String && value != null
+                    && ((String) value).contains((String) useSeek)) {
                 return Require.geqZero(index.find(key), "index.find(key)");
             }
-            if (value == useSeek || (useSeek != null && useSeek.equals(value))) {
+            if (matcher.test(value)) {
                 return Require.geqZero(index.find(key), "index.find(key)");
             }
         }

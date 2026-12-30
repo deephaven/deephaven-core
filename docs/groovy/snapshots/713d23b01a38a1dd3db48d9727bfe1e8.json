@@ -1,0 +1,1 @@
+{"file":"reference/data-import-export/Kafka/produceFromTable.md","objects":{"sourceGroup":{"type":"Table","data":{"columns":[{"name":"Timestamp","type":"java.time.Instant"},{"name":"X","type":"int"},{"name":"Y","type":"int"}],"rows":[[{"value":"2026-12-01 14:10:32.500"},{"value":"2"},{"value":"0"}]]}}}}

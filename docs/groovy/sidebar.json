@@ -112,6 +112,10 @@
                 "path": "conceptual/dag.md"
               },
               {
+                "label": "Live data ingestion",
+                "path": "conceptual/live-data-ingestion.md"
+              },
+              {
                 "label": "Initialization and updates",
                 "path": "how-to-guides/initialization-and-updates.md"
               },
@@ -601,7 +605,7 @@
                     "path": "how-to-guides/custom-themes.md"
                   },
                   {
-                    "label": "Use IFrames",
+                    "label": "IFrames",
                     "path": "how-to-guides/use-iframes.md"
                   }
                 ]
@@ -1248,11 +1252,11 @@
                 "label": "Advanced table constructors",
                 "items": [
                   {
-                    "label": "addOnlyToBlink",
+                    "label": "AddOnlyToBlinkTableAdapter.toBlink",
                     "path": "reference/table-operations/create/addOnlyToBlink.md"
                   },
                   {
-                    "label": "blinkToAppendOnly",
+                    "label": "BlinkTableTools.blinkToAppendOnly",
                     "path": "reference/table-operations/create/blink-to-append-only.md"
                   },
                   {
@@ -2841,7 +2845,7 @@
                     "path": "reference/query-language/query-library/auto-imported/java.md"
                   },
                   {
-                    "label": "Data types",
+                    "label": "Auto-imported data types",
                     "path": "reference/query-language/query-library/auto-imported/data-types.md"
                   }
                 ]
@@ -3057,7 +3061,7 @@
                 "label": "Console and IDE",
                 "items": [
                   {
-                    "label": "Is there a utility to pretty print a table to log?",
+                    "label": "Is there a utility to pretty-print a table to the log?",
                     "path": "reference/community-questions/utility-to-pretty-print-table.md"
                   },
                   {

@@ -62,12 +62,12 @@ class ColumnDefinition(JObjectWrapper):
 
     @cached_property
     def component_type(self) -> DType | None:
-        """The column component type."""
+        """The element type of an array or vector column, or None if there is none."""
         return from_jtype(self.j_column_definition.getComponentType())
 
     @cached_property
     def column_type(self) -> ColumnType:
-        """The column type."""
+        """The column type, ColumnType.NORMAL or ColumnType.PARTITIONING."""
         return ColumnType(self.j_column_definition.getColumnType())
 
 

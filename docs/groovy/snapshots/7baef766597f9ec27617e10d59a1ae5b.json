@@ -1,0 +1,1 @@
+{"file":"reference/table-operations/metadata/isEmpty.md","objects":{"t1":{"type":"Table","data":{"columns":[{"name":"Name","type":"java.lang.String"},{"name":"Age","type":"int"}],"rows":[[{"value":"Alice"},{"value":"30"}]]}},"t2":{"type":"Table","data":{"columns":[],"rows":[]}},":log":{"type":"Log","data":"false\ntrue\n"}}}
