@@ -2807,6 +2807,45 @@ public class TestDateTimeUtils {
     }
 
     @Test
+    public void testDifferenceOverflow() {
+        final Instant early = Instant.parse("1700-01-01T00:00:00Z");
+        final Instant late = Instant.parse("2200-01-01T00:00:00Z");
+        checkDifferenceOverflows(early, late);
+        checkDifferenceOverflows(late, early);
+
+        // the largest differences that fit in a long, and one nanosecond more
+        final Instant epoch = DateTimeUtils.epochNanosToInstant(0);
+        final Instant beforeEpoch = DateTimeUtils.epochNanosToInstant(-1);
+        final Instant last = DateTimeUtils.epochNanosToInstant(Long.MAX_VALUE);
+        assertEquals(Long.MAX_VALUE, DateTimeUtils.minus(last, epoch));
+        assertEquals(-Long.MAX_VALUE, DateTimeUtils.minus(epoch, last));
+        checkDifferenceOverflows(beforeEpoch, last);
+        final Instant first = DateTimeUtils.epochNanosToInstant(-Long.MAX_VALUE);
+        assertEquals(-Long.MAX_VALUE, DateTimeUtils.minus(first, epoch));
+        assertEquals(Long.MAX_VALUE, DateTimeUtils.minus(epoch, first));
+        checkDifferenceOverflows(first, DateTimeUtils.epochNanosToInstant(2));
+    }
+
+    private static void checkDifferenceOverflows(final Instant start, final Instant end) {
+        final ZonedDateTime zonedStart = start.atZone(TZ_AL);
+        final ZonedDateTime zonedEnd = end.atZone(TZ_AL);
+        for (final Runnable difference : new Runnable[] {
+                () -> DateTimeUtils.minus(end, start),
+                () -> DateTimeUtils.minus(zonedEnd, zonedStart),
+                () -> DateTimeUtils.diffNanos(start, end),
+                () -> DateTimeUtils.diffNanos(zonedStart, zonedEnd),
+                () -> DateTimeUtils.diffMicros(start, end),
+                () -> DateTimeUtils.diffMillis(start, end),
+                () -> DateTimeUtils.diffSeconds(start, end),
+                () -> DateTimeUtils.diffMinutes(start, end),
+                () -> DateTimeUtils.diffDays(start, end),
+                () -> DateTimeUtils.diffYears365(start, end),
+                () -> DateTimeUtils.diffYearsAvg(start, end)}) {
+            assertThrows(DateTimeUtils.DateTimeOverflowException.class, difference::run);
+        }
+    }
+
+    @Test
     public void testDiffMicros() {
         final Instant i1 = DateTimeUtils.epochNanosToInstant(12345678987654321L);
         final Instant i2 = DateTimeUtils.epochNanosToInstant(98765432123456789L);

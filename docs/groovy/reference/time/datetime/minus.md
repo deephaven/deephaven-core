@@ -110,9 +110,7 @@ The return type depends on the inputs:
 - For two instants or two zoned date-times, the difference in nanoseconds as a `long`, or [`NULL_LONG`](../../query-language/types/nulls.md) if either input is `null`. The result is negative if the first value is earlier than the second. [`diffNanos`](./diffNanos.md) returns the same value with the inputs in the opposite order.
 - For all other inputs, the first value minus the second value, with the same type as the first value. The result is `null` if either input is `null` or `nanos` is [`NULL_LONG`](../../query-language/types/nulls.md).
 
-To subtract one instant or zoned date-time from another, both inputs must be between the years 1678 and 2261, and the difference must be less than about 292 years. Outside these limits, the method can throw a [`DateTimeOverflowException`](/core/javadoc/io/deephaven/time/DateTimeUtils.DateTimeOverflowException.html) or return an incorrect value.
-
-Throws a [`DateTimeOverflowException`](/core/javadoc/io/deephaven/time/DateTimeUtils.DateTimeOverflowException.html) if the result is too large to represent, or if subtracting a length of time gives a result that is too small to represent. Subtracting a period that contains months or years from an [`Instant`](../../query-language/types/date-time.md#instant) throws the same exception.
+Throws a [`DateTimeOverflowException`](/core/javadoc/io/deephaven/time/DateTimeUtils.DateTimeOverflowException.html) if the result is too large or too small to represent. For the difference between two instants or two zoned date-times, the limit is about 292 years in either direction, and the method also throws if either input is outside the range that nanoseconds since the Epoch can represent (1677-09-21 to 2262-04-11). Subtracting a period that contains months or years from an [`Instant`](../../query-language/types/date-time.md#instant) throws the same exception.
 
 ## Examples
 

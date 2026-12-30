@@ -249,37 +249,13 @@ public class DateTimeUtils {
         }
     }
 
-    // + can only result in overflow if both positive or both negative
-    @SuppressWarnings("SameParameterValue")
-    private static long checkOverflowPlus(final long l1, final long l2, final boolean minusOperation) {
-        if (l1 > 0 && l2 > 0 && Long.MAX_VALUE - l1 < l2) {
-            final String message = minusOperation
-                    ? "Subtracting " + -l2 + " nanos from " + l1 + " would overflow"
-                    : "Adding " + l2 + " nanos to " + l1 + " would overflow";
-            throw new DateTimeOverflowException(message);
+    private static long safeSubtractNanos(final long nanos1, final long nanos2) {
+        try {
+            return Math.subtractExact(nanos1, nanos2);
+        } catch (ArithmeticException ex) {
+            throw new DateTimeOverflowException("Subtracting " + nanos2 + " nanos from " + nanos1 + " would overflow",
+                    ex);
         }
-
-        if (l1 < 0 && l2 < 0) {
-            return checkUnderflowMinus(l1, -l2, false);
-        }
-
-        return l1 + l2;
-    }
-
-    // - can only result in overflow if one is positive and one is negative
-    private static long checkUnderflowMinus(final long l1, final long l2, final boolean minusOperation) {
-        if (l1 < 0 && l2 > 0 && Long.MIN_VALUE + l2 > -l1) {
-            final String message = minusOperation
-                    ? "Subtracting " + l2 + " nanos from " + l1 + " would underflow"
-                    : "Adding " + -l2 + " nanos to " + l1 + " would underflow";
-            throw new DateTimeOverflowException(message);
-        }
-
-        if (l1 > 0 && l2 < 0) {
-            return checkOverflowPlus(l1, -l2, true);
-        }
-
-        return l1 - l2;
     }
 
     private static long safeComputeNanos(final long epochSecond, final long nanoOfSecond) {
@@ -2133,7 +2109,7 @@ public class DateTimeUtils {
             return NULL_LONG;
         }
 
-        return checkUnderflowMinus(epochNanos(instant1), epochNanos(instant2), true);
+        return safeSubtractNanos(epochNanos(instant1), epochNanos(instant2));
     }
 
     /**
@@ -2151,7 +2127,7 @@ public class DateTimeUtils {
             return NULL_LONG;
         }
 
-        return checkUnderflowMinus(epochNanos(dateTime1), epochNanos(dateTime2), true);
+        return safeSubtractNanos(epochNanos(dateTime1), epochNanos(dateTime2));
     }
 
     /**
