@@ -7,8 +7,10 @@ import itertools
 import os
 import pathlib
 import re
+import sys
 import types
-from collections.abc import Iterator
+import warnings
+from collections.abc import Callable, Iterator
 
 from deephaven_internal import jvm
 
@@ -74,6 +76,62 @@ def _jars() -> Iterator[pathlib.Path]:
     return _jars_path().glob("*.jar")
 
 
+def _windows_short_path(path: str) -> str | None:
+    """The short (8.3) form of an existing path on Windows, or None when there is none."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    get_short_path_name = ctypes.windll.kernel32.GetShortPathNameW
+    get_short_path_name.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+    get_short_path_name.restype = wintypes.DWORD
+    size = get_short_path_name(path, None, 0)
+    if size == 0:
+        return None
+    buffer = ctypes.create_unicode_buffer(size)
+    return buffer.value if get_short_path_name(path, buffer, size) else None
+
+
+def _jvm_option_path(
+    path: str | os.PathLike[str],
+    is_windows: bool = sys.platform == "win32",
+    short_path: Callable[[str], str | None] = _windows_short_path,
+) -> str:
+    """A path to pass to the JVM in an option. jpy passes options as UTF-8, but the JVM on Windows decodes them in the
+    ANSI code page, so on Windows a path with non-ASCII characters is replaced with its short (8.3) form when that is
+    ASCII."""
+    path = str(path)
+    if not is_windows or path.isascii():
+        return path
+    short = short_path(path)
+    if short and short.isascii():
+        return short
+    warnings.warn(
+        f"The JVM may fail to open {path}: the path has non-ASCII characters and no ASCII short (8.3) name. "
+        "If the JVM fails to start, install Deephaven and Python in a folder whose path has only ASCII characters."
+    )
+    return path
+
+
+def _jpy_path_properties() -> dict[str, str]:
+    """jpyutil's own JVM properties that hold paths (jpy.jpyLib, jpy.pythonLib, ...), converted with _jvm_option_path,
+    so they can replace the originals. Only the properties that change are returned."""
+    try:
+        import jpyutil
+
+        values = jpyutil._get_java_api_properties().values
+    except Exception:
+        return {}
+    converted = {}
+    for key, value in values.items():
+        if key.startswith("jpy.") and isinstance(value, str):
+            new_value = _jvm_option_path(value)
+            if new_value != value:
+                converted[key] = new_value
+    return converted
+
+
 DEFAULT_JVM_PROPERTIES = {
     # Default to no init scripts, the built-in py init script will prevent using python stdin
     "PythonDeephavenSession.initScripts": "",
@@ -92,11 +150,13 @@ _BASE_JVM_ARGS = [
     "-Xrs",
     # Disable JIT in certain cases
     "-XX:+UnlockDiagnosticVMOptions",
-    f"-XX:CompilerDirectivesFile={_compiler_directives()}",
+    f"-XX:CompilerDirectivesFile={_jvm_option_path(_compiler_directives())}",
 ]
 # The defaults with the generic VM options file. start_jvm uses the VM options file for the Java version it starts
 # instead, when there is one.
-DEFAULT_JVM_ARGS = _BASE_JVM_ARGS + [f"-XX:VMOptionsFile={_default_vmoptions()}"]
+DEFAULT_JVM_ARGS = _BASE_JVM_ARGS + [
+    f"-XX:VMOptionsFile={_jvm_option_path(_default_vmoptions())}"
+]
 
 
 # Provide a util func to start the JVM, will use its own defaults if none are offered
@@ -132,16 +192,19 @@ def start_jvm(
     # Resolve the JVM once and pass it to init_jvm, so the VM options are chosen for the JVM that is loaded
     jvm_dll = _find_jvm_dll(java_home, config)
     default_jvm_args = default_jvm_args or _BASE_JVM_ARGS + [
-        f"-XX:VMOptionsFile={_default_vmoptions(_java_major_version(jvm_dll))}"
+        f"-XX:VMOptionsFile={_jvm_option_path(_default_vmoptions(_java_major_version(jvm_dll)))}"
     ]
     jvm_args = default_jvm_args + jvm_args if jvm_args else default_jvm_args
 
     jvm_properties = jvm_properties or DEFAULT_JVM_PROPERTIES
 
-    system_properties = dict()
+    # jpyutil's path properties, converted for the JVM, replace jpyutil's originals
+    system_properties = _jpy_path_properties()
     if prop_file:
         # Build jvm system properties starting with defaults we accept as args
-        system_properties.update({"Configuration.rootFile": prop_file})
+        system_properties.update(
+            {"Configuration.rootFile": _jvm_option_path(prop_file)}
+        )
 
     # Append user-created args, allowing them to override these values
     system_properties.update(jvm_properties)
@@ -157,7 +220,9 @@ def start_jvm(
         )
 
     # The full classpath is the classpath needed for our server + the expanded extra classpath
-    jvm_classpath = [str(jar) for jar in _jars()] + expanded_classpath
+    jvm_classpath = [_jvm_option_path(jar) for jar in _jars()] + [
+        _jvm_option_path(entry) for entry in expanded_classpath
+    ]
 
     # Append args that, if missing, could cause the jvm to be misconfigured for deephaven and its dependencies
     # TODO make these less required (i.e. at your own risk, remove them)
