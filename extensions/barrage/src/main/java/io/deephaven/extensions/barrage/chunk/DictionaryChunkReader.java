@@ -100,7 +100,14 @@ public class DictionaryChunkReader extends BaseChunkReader<WritableChunk<Values>
                 final int dictSize = dict.size();
                 final IntChunk<Values> intIndices = maybeCastToInt(rawIndices, dictSize);
                 try {
-                    expandIndices(intIndices, dict, dictSize, out, outOffset, valuesChunkType);
+                    if (dict.holdsOnlyNulls()) {
+                        // A dictionary of Null values keeps only the count of the values, so no value is looked up:
+                        // every row is null, once each index is known to refer to a value that the dictionary holds.
+                        checkIndices(intIndices, dictSize);
+                        out.fillWithNullValue(outOffset, numRows);
+                    } else {
+                        expandIndices(intIndices, dict, dictSize, out, outOffset, valuesChunkType);
+                    }
                 } finally {
                     // Only close if we allocated a new chunk (non-Int types)
                     if (intIndices != rawIndices) {
@@ -158,6 +165,21 @@ public class DictionaryChunkReader extends BaseChunkReader<WritableChunk<Values>
             throw t;
         }
         return dst;
+    }
+
+    /**
+     * Checks that every non-null index refers to a value of a dictionary of {@code dictSize} values.
+     *
+     * @throws InvalidWireDataException if an index does not
+     */
+    private static void checkIndices(@NotNull final IntChunk<Values> indices, final int dictSize) {
+        final int n = indices.size();
+        for (int ii = 0; ii < n; ++ii) {
+            final int idx = indices.get(ii);
+            if (idx != QueryConstants.NULL_INT) {
+                WireValidation.checkDictionaryIndex(ii, idx, dictSize);
+            }
+        }
     }
 
     // -------------------------------------------------------------------------

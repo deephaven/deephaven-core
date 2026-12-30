@@ -247,6 +247,10 @@ public class BarrageMessageReaderImpl implements BarrageMessageReader {
                     BarrageProtoUtil.checkBodySize(dictBodySize, streamLength, decoder.getTotalBytesRead());
                     final DictionaryBatch dictBatch =
                             (DictionaryBatch) header.header(new DictionaryBatch());
+                    if (dictBatch == null || dictBatch.data() == null) {
+                        throw new InvalidWireDataException(
+                                "the message has no dictionary batch header with values");
+                    }
                     final long dictId = dictBatch.id();
                     final boolean dictIsDelta = dictBatch.isDelta();
                     final RecordBatch valuesBatch = dictBatch.data();
@@ -266,10 +270,8 @@ public class BarrageMessageReaderImpl implements BarrageMessageReader {
                         final PrimitiveIterator.OfLong bufferInfoIter =
                                 BarrageProtoUtil.extractBufferInfo(valuesBatch, dictBodySize);
 
-                        try (final WritableChunk<Values> valuesChunk =
-                                valuesReader.readChunk(fieldNodeIter, bufferInfoIter, ois, null, 0, 0)) {
-                            dictionaryRegistry.update(dictId, valuesChunk, dictIsDelta);
-                        }
+                        dictionaryRegistry.readAndUpdate(
+                                dictId, valuesReader, fieldNodeIter, bufferInfoIter, ois, dictIsDelta);
                     }
                     continue;
                 }
@@ -288,6 +290,9 @@ public class BarrageMessageReaderImpl implements BarrageMessageReader {
                 final int size = decoder.readRawVarint32();
                 BarrageProtoUtil.checkBodySize(size, streamLength, decoder.getTotalBytesRead());
                 final RecordBatch batch = (RecordBatch) header.header(new RecordBatch());
+                if (batch == null) {
+                    throw new InvalidWireDataException("the message has no record batch header");
+                }
                 if (batch.length() < 0 || batch.length() > MAX_CHUNK_SIZE) {
                     throw new InvalidWireDataException(
                             "record batch declares an invalid length of " + batch.length());
@@ -383,6 +388,8 @@ public class BarrageMessageReaderImpl implements BarrageMessageReader {
                 Schema schema = new Schema();
                 Message.getRootAsMessage(copy).header(schema);
                 header.header(schema);
+                // making a field's reader converts the field, so the schema's shape must be checked first
+                BarrageUtil.checkSchemaShape(schema);
                 for (int i = 0; i < schema.fieldsLength(); i++) {
                     Field field = schema.fields(i);
 

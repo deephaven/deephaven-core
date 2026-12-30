@@ -269,6 +269,20 @@ class PartitionedTableTestCase(BaseTestCase):
             )
         self.assertIn("no column named", str(cm.exception))
 
+        with self.subTest("No constituent column"):
+            with self.assertRaises(DHError) as cm:
+                PartitionedTable.from_partitioned_table(test_table)
+            self.assertIn("has no possible constituent columns", str(cm.exception))
+
+        with self.subTest("Missing optional arguments"):
+            with self.assertRaises(DHError) as cm:
+                PartitionedTable.from_partitioned_table(agg_table, key_cols="Y")
+            self.assertIn(
+                "must specify non-None values for unique_keys, constituent_column, "
+                "constituent_table_columns, constituent_changes_permitted.",
+                str(cm.exception),
+            )
+
     def test_from_constituent_tables(self):
         with update_graph.shared_lock(self.test_update_graph):
             test_table = time_table("PT00:00:00.001").update(["X=i", "Y=i%13", "Z=X*Y"])

@@ -49,6 +49,43 @@ public class SingleElementListHeaderReader<READ_CHUNK_TYPE extends WritableChunk
             @Nullable final WritableChunk<Values> outChunk,
             final int outOffset,
             int totalRows) throws IOException {
+        totalRows = readHeader(fieldNodeIter, bufferInfoIter, is);
+        if (outChunk != null && outChunk.capacity() - outChunk.size() < totalRows) {
+            throw new IllegalStateException("outChunk is not large enough (capacity: " + outChunk.capacity()
+                    + " existing size: " + outChunk.size() + " numRowsToAppend: " + totalRows + ")");
+        }
+
+        // No buffer bounds the header's row count, so the component's own field node, which its buffers do bound,
+        // must declare the same count before the component sizes its chunk.
+        final Iterator<ChunkWriter.FieldNodeInfo> componentNodeIter =
+                new RowCountCheckingIterator(fieldNodeIter, totalRows);
+
+        // note that the out chunk already accounts for columns-as-a-list single-element list headers
+        return componentReader.readChunk(componentNodeIter, bufferInfoIter, is, outChunk, outOffset, totalRows);
+    }
+
+    /**
+     * Reads the header of a column whose values are of the Arrow Null type, and returns the row count that the header
+     * declares. A Null column has no buffers, so the count is checked against the column's own field node, and no value
+     * is decoded: every value is null, and nothing in the message backs a chunk of nulls as long as the count.
+     */
+    public int readRowCountOfNullColumn(
+            @NotNull final Iterator<ChunkWriter.FieldNodeInfo> fieldNodeIter,
+            @NotNull final PrimitiveIterator.OfLong bufferInfoIter,
+            @NotNull final DataInput is) throws IOException {
+        final int numRows = readHeader(fieldNodeIter, bufferInfoIter, is);
+        new RowCountCheckingIterator(fieldNodeIter, numRows).next();
+        return numRows;
+    }
+
+    /**
+     * Reads the single-element list header, leaving {@code is} at the component's buffers, and returns the header's row
+     * count.
+     */
+    private static int readHeader(
+            @NotNull final Iterator<ChunkWriter.FieldNodeInfo> fieldNodeIter,
+            @NotNull final PrimitiveIterator.OfLong bufferInfoIter,
+            @NotNull final DataInput is) throws IOException {
         final ChunkWriter.FieldNodeInfo nodeInfo = fieldNodeIter.next();
         final long validityBufferLength = bufferInfoIter.nextLong();
         long offsetsBufferLength = bufferInfoIter.nextLong();
@@ -75,24 +112,11 @@ public class SingleElementListHeaderReader<READ_CHUNK_TYPE extends WritableChunk
                     + " to offset " + endOffset);
         }
 
-        totalRows = endOffset;
-        if (outChunk != null && outChunk.capacity() - outChunk.size() < totalRows) {
-            throw new IllegalStateException("outChunk is not large enough (capacity: " + outChunk.capacity()
-                    + " existing size: " + outChunk.size() + " numRowsToAppend: " + totalRows + ")");
-        }
-
         // skip any remaining buffer
         if (offsetsBufferLength > 0) {
             is.skipBytes(LongSizedDataStructure.intSize(DEBUG_NAME, offsetsBufferLength));
         }
-
-        // No buffer bounds the header's row count, so the component's own field node, which its buffers do bound,
-        // must declare the same count before the component sizes its chunk.
-        final Iterator<ChunkWriter.FieldNodeInfo> componentNodeIter =
-                new RowCountCheckingIterator(fieldNodeIter, totalRows);
-
-        // note that the out chunk already accounts for columns-as-a-list single-element list headers
-        return componentReader.readChunk(componentNodeIter, bufferInfoIter, is, outChunk, outOffset, totalRows);
+        return endOffset;
     }
 
     /**

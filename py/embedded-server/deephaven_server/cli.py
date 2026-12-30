@@ -1,12 +1,43 @@
 #
 # Copyright (c) 2016-2026 Deephaven Data Labs and Patent Pending
 #
+import shlex
 import sys
 import webbrowser
 
 import click
 
 from .server import Server
+
+
+def _split_args(value: str | None) -> list[str] | None:
+    """Splits a space-separated option value. Double or single quotes group a value that has spaces, such as
+    "C:\\Program Files\\libs\\x.jar". Backslashes are kept as they are, for Windows paths, and '#' is not a comment.
+    Raises ValueError if a quote isn't closed."""
+    if not value:
+        return None
+    lexer = shlex.shlex(value, posix=True)
+    # Split on any Unicode whitespace, as str.split() does, not only shlex's default space, tab, CR and LF
+    lexer.whitespace = "".join({char for char in value if char.isspace()})
+    lexer.whitespace_split = True
+    lexer.escape = ""
+    lexer.commenters = ""
+    return list(lexer)
+
+
+def _split_option(
+    ctx: click.Context, param: click.Parameter, value: str | None
+) -> list[str] | None:
+    """Click callback that splits an option's value with _split_args, and reports an unclosed quote as a usage error."""
+    try:
+        return _split_args(value)
+    except ValueError as e:
+        raise click.BadParameter(
+            f"{e} in: {value}\n\nQuotes group a value that has spaces. For a quote character inside a value, put the "
+            'value in the other kind of quotes, such as "-Dname=it\'s".',
+            ctx=ctx,
+            param=param,
+        ) from None
 
 
 @click.group()
@@ -21,11 +52,22 @@ def cli() -> None:
 @cli.command()
 @click.option("--host", default=None, help="The host to bind to.")
 @click.option("--port", default=None, type=int, help="The port to bind to.")
-@click.option("--jvm-args", default=None, help="The JVM arguments to use.")
-@click.option("--extra-classpath", default=None, help="The extra classpath to use.")
+@click.option(
+    "--jvm-args",
+    default=None,
+    callback=_split_option,
+    help="The JVM arguments to use.",
+)
+@click.option(
+    "--extra-classpath",
+    default=None,
+    callback=_split_option,
+    help="The extra classpath to use.",
+)
 @click.option(
     "--default-jvm-args",
     default=None,
+    callback=_split_option,
     help="The advanced JVM arguments to use in place of the default ones that Deephaven recommends.",
 )
 @click.option(
@@ -36,9 +78,9 @@ def cli() -> None:
 def server(
     host: str | None = None,
     port: int | None = None,
-    jvm_args: str | None = None,
-    extra_classpath: str | None = None,
-    default_jvm_args: str | None = None,
+    jvm_args: list[str] | None = None,
+    extra_classpath: list[str] | None = None,
+    default_jvm_args: list[str] | None = None,
     browser: bool = True,
 ) -> None:
     """
@@ -46,20 +88,12 @@ def server(
     """
     click.echo("Starting Deephaven server...")
 
-    jvm_args_l: list[str] | None = jvm_args.split() if jvm_args else None
-    default_jvm_args_l: list[str] | None = (
-        default_jvm_args.split() if default_jvm_args else None
-    )
-    extra_classpath_l: list[str] | None = (
-        extra_classpath.split() if extra_classpath else None
-    )
-
     s = Server(
         host=host,
         port=port,
-        jvm_args=jvm_args_l,
-        extra_classpath=extra_classpath_l,
-        default_jvm_args=default_jvm_args_l,
+        jvm_args=jvm_args,
+        extra_classpath=extra_classpath,
+        default_jvm_args=default_jvm_args,
     )
     s.start()
 

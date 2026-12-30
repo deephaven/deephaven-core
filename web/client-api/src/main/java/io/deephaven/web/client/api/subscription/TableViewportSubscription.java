@@ -181,7 +181,7 @@ public class TableViewportSubscription extends AbstractTableSubscription {
         UpdateEventData detail = new ViewportEventData(barrageSubscription, rowStyleColumn, getColumns(), rowsAdded,
                 rowsRemoved, totalMods, shifted);
 
-        detail.setOffset(this.viewportRowSet.getFirstRow());
+        detail.setOffset(firstViewportPosition(detail));
         this.viewportData = detail;
         refire(new Event<>(EVENT_UPDATED, detail));
 
@@ -207,6 +207,18 @@ public class TableViewportSubscription extends AbstractTableSubscription {
             fireLegacyEventOnRowsetEntries(EVENT_ROWUPDATED, detail, totalMods);
             fireLegacyEventOnRowsetEntries(EVENT_ROWREMOVED, detail, rowsRemoved);
         }
+    }
+
+    /**
+     * The table position of the viewport's first row. A reversed viewport counts back from the end of the table, so its
+     * first row is the first one shown, or 0 when none are.
+     */
+    private long firstViewportPosition(UpdateEventData detail) {
+        if (!barrageSubscription.isReversed()) {
+            return viewportRowSet.getFirstRow();
+        }
+        RangeSet shown = detail.fullRowSet.getRange();
+        return shown.isEmpty() ? 0 : shown.getFirstRow();
     }
 
     private void fireLegacyEventOnRowsetEntries(String eventName, UpdateEventData updateEventData, RangeSet rowset) {

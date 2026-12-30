@@ -136,6 +136,10 @@
                 "path": "conceptual/dag.md"
               },
               {
+                "label": "Live data ingestion",
+                "path": "conceptual/live-data-ingestion.md"
+              },
+              {
                 "label": "Initialization and updates",
                 "path": "how-to-guides/initialization-and-updates.md"
               },
@@ -146,6 +150,10 @@
               {
                 "label": "Aggregations",
                 "path": "conceptual/aggregations.md"
+              },
+              {
+                "label": "Scripted UIs and applications",
+                "path": "conceptual/scripting-ui-applications.md"
               }
             ]
           },
@@ -1186,6 +1194,10 @@
                 "path": "conceptual/periodic-update-graph-configuration.md"
               },
               {
+                "label": "Formula validation configuration",
+                "path": "conceptual/formula-validation-configuration.md"
+              },
+              {
                 "label": "Query table configuration",
                 "path": "conceptual/query-table-configuration.md"
               },
@@ -1435,6 +1447,10 @@
               {
                 "label": "Arrow",
                 "items": [
+                  {
+                    "label": "build_schema",
+                    "path": "reference/arrow/build-schema.md"
+                  },
                   {
                     "label": "read_feather",
                     "path": "reference/arrow/read-feather.md"
@@ -2339,7 +2355,7 @@
                     "path": "reference/table-operations/partitioned-tables/keys.md"
                   },
                   {
-                    "label": "Metadata methods",
+                    "label": "Metadata properties",
                     "path": "reference/table-operations/partitioned-tables/metadata-methods.md"
                   },
                   {
@@ -2756,7 +2772,7 @@
                     "path": "reference/query-language/query-library/auto-imported/java.md"
                   },
                   {
-                    "label": "Data types",
+                    "label": "Auto-imported data types",
                     "path": "reference/query-language/query-library/auto-imported/data-types.md"
                   }
                 ]
