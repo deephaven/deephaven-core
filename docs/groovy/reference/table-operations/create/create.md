@@ -46,7 +46,7 @@ If the `tableGenerator` reads from one or more [ticking tables](../../../concept
 > To avoid the race condition, do one of the following:
 >
 > - Pass every [ticking table](../../../conceptual/table-types.md) that the `tableGenerator` reads as one of the `sourceTables`.
-> - Derive any other tables inside the `tableGenerator` on every run, and create them under a [`LivenessScope`](../../engine/LivenessScope.md).
+> - Derive any other tables inside the `tableGenerator` on every run, and create them under a [`LivenessScope`](../../engine/LivenessScope.md). This works only if nothing else holds the result of an identical operation. If something does, pass that table as one of the `sourceTables` instead.
 
 </Param>
 <Param name="spec" type="FunctionGeneratedTableSpec">

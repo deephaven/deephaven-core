@@ -45,7 +45,7 @@ This parameter and `refresh_interval_ms` are mutually exclusive. Specifying both
 > [!NOTE]
 > The `table_generator` may access data in the `source_tables`, but further table operations on them need the precautions below. Deephaven may reuse the result of an earlier identical table operation, so a table operation can return a table created by a previous invocation of the same operation. Because that result is not included in the `source_tables`, it is not automatically treated as a dependency for purposes of determining when it is safe to invoke `table_generator`. This allows race conditions to exist between (1) accessing the operation result and (2) that result's own update processing.
 >
-> It is best to include all dependencies directly in `source_tables`, or to compute any on-demand inputs only under a [`LivenessScope`](../../engine/LivenessScope.md).
+> It is best to include all dependencies directly in `source_tables`. Computing on-demand inputs under a [`LivenessScope`](../../engine/LivenessScope.md) on every run also works, but only if nothing else holds the result of an identical operation. If something does, pass that table as one of the `source_tables` instead.
 
 </Param>
 <Param name="refresh_interval_ms" type="int | None" optional>
