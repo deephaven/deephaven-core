@@ -188,9 +188,11 @@ coordination.
 - `get(position)`/`find(key)`: O(log n) on RSP with a clean `acc`; O(count) on `SortedRanges`
   (bounded by its small capacity); O(1) on `SingleRange`.
 - Set algebra between two sets: merge-based paths are linear in the spans/ranges of both. Search-based
-  paths, such as an RSP union, pay a binary search into one side per span/range of the other,
-  O(k log n): cheaper when k is small, O(n log n) when the two interleave at similar sizes. For
-  `overlaps` and `subsetOf` see [docs/overlaps-subsetof.md](docs/overlaps-subsetof.md).
+  paths, such as an RSP union, pay a binary search into one side per span/range of the other: O(k log n)
+  searches, reaching O(n log n) when the two interleave at similar sizes. A union that adds spans
+  before the end also moves the receiver's later spans once, and one that has to copy or reallocate
+  the receiver copies all of its spans, so it can cost O(n) even when k is small. For `overlaps` and
+  `subsetOf` see [docs/overlaps-subsetof.md](docs/overlaps-subsetof.md).
 - Iteration: O(n) total; iterators and sequence views carry their position — no implementation
   restarts from the beginning on `advance` or `getNext*`.
 - Repeated small insertions are the super-linear trap: each `insert(key)`, `insertRange`, or small
