@@ -154,7 +154,7 @@ In `resultAveraged`, each group's position rounds down instead of to the nearest
 
 The `MedNumber` column is the same in both tables, because the [`AggMed`](./AggMed.md) call does not change. By default, [`AggMed`](./AggMed.md) averages the two middle values of an even-sized group, which is the same calculation as `AggPct(0.5, true, ...)`. At any percentile, `AggPct` with `average` set to `true` averages only when the rounded-down position leaves exactly half of the group's values at or below it. At 0.5 that is every even-sized group. At 0.97 in this example, it is only group `C`.
 
-This example demonstrates the effect of the `ignoreNaN` parameter. Group `A` mixes NaN with other values, group `B` has no NaN values, and group `C` has only NaN values. `KeepNaN` holds the 50th percentile `Number` with `ignoreNaN` set to `false`, and `IgnoreNaN` holds the 50th percentile `Number` with `ignoreNaN` set to `true`.
+This example demonstrates the effect of the `ignoreNaN` parameter. Group `A` mixes NaN with other values, group `B` has no NaN values, and group `C` has only NaN values. `KeepNaN` holds the 50th percentile of `Number` with `ignoreNaN` set to `false`, and `IgnoreNaN` holds the 50th percentile of `Number` with `ignoreNaN` set to `true`.
 
 ```groovy order=source,result
 import static io.deephaven.api.agg.Aggregation.AggPct

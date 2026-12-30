@@ -172,7 +172,7 @@ This example demonstrates the effect of the `ignore_nan` parameter. Group `A` mi
 from deephaven import new_table
 from deephaven.column import string_col, double_col
 from deephaven.constants import NAN_DOUBLE
-from deephaven import agg as agg
+from deephaven import agg
 
 source = new_table(
     [

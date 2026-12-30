@@ -154,13 +154,13 @@ In `result_averaged`, each group's position rounds down instead of to the neares
 
 The `MedNumber` column is the same in both tables, because the [`agg.median`](./AggMed.md) call does not change. By default, [`agg.median`](./AggMed.md) averages the two middle values of an even-sized group, which is the same calculation as `agg.pct(percentile=0.5, average_evenly_divided=True)`. At any percentile, `agg.pct` with `average_evenly_divided=True` averages only when the rounded-down position leaves exactly half of the group's values at or below it. At 0.5 that is every even-sized group. At 0.97 in this example, it is only group `C`.
 
-This example demonstrates the effect of the `ignore_nan` parameter. Group `A` mixes NaN with other values, group `B` has no NaN values, and group `C` has only NaN values. `KeepNaN` holds the 50th percentile `Number` with `ignore_nan` set to `False`, and `IgnoreNaN` holds the 50th percentile `Number` with `ignore_nan` set to `True`.
+This example demonstrates the effect of the `ignore_nan` parameter. Group `A` mixes NaN with other values, group `B` has no NaN values, and group `C` has only NaN values. `KeepNaN` holds the 50th percentile of `Number` with `ignore_nan` set to `False`, and `IgnoreNaN` holds the 50th percentile of `Number` with `ignore_nan` set to `True`.
 
 ```python order=source,result
 from deephaven import new_table
 from deephaven.column import string_col, double_col
 from deephaven.constants import NAN_DOUBLE
-from deephaven import agg as agg
+from deephaven import agg
 
 source = new_table(
     [
