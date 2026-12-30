@@ -74,7 +74,7 @@ Filters have these restrictions:
 
 - A filter cannot be refreshing, such as a [`TimeSeriesFilter`](../../time/time-series-filter.md). A refreshing filter can change which rows it matches between update cycles even when a row's data does not change.
 - A filter cannot use the [special variables](../../query-language/variables/special-variables.md) `i`, `ii`, or `k`.
-- A filter cannot use [column arrays](../../query-language/types/arrays.md#columns-as-arrays) such as `X_[i-1]`.
+- A filter cannot use [column arrays](../../query-language/types/arrays.md#access-a-column-as-an-array) such as `X_[i-1]`.
 
 [`updateBy`](./updateBy.md) throws an exception if a filter breaks any of these rules.
 

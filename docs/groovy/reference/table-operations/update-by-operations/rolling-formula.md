@@ -78,7 +78,7 @@ A formula can use:
 - Arithmetic operators such as `+`, `-`, `*`, and `/`.
 - User-defined [Groovy closures](../../../how-to-guides/groovy-closures.md).
 
-A formula cannot use the [special variables](../../query-language/variables/special-variables.md) `i`, `ii`, or `k`, or [column arrays](../../query-language/types/arrays.md#columns-as-arrays) such as `Price_`.
+A formula cannot use the [special variables](../../query-language/variables/special-variables.md) `i`, `ii`, or `k`, or [column arrays](../../query-language/types/arrays.md#access-a-column-as-an-array) such as `Price_`.
 
 </Param>
 <Param name="paramToken" type="String">
