@@ -13,7 +13,7 @@ The string can use any of these formats:
 - An ISO-8601 date-time that ends in `Z` or a UTC offset, with no space before it. A time zone ID in square brackets can follow the offset. For example, `2024-01-15T14:30:00Z`, `2024-01-15T09:30:00-05:00`, or `2024-01-15T09:30:00-05:00[America/New_York]`.
 - An integer of up to 19 digits: the number of seconds, milliseconds, microseconds, or nanoseconds since the Unix epoch, `1970-01-01T00:00:00Z`. For example, `1705329000`. The unit is inferred from the size of the number, as described in [`epochAutoToInstant`](./epochAutoToInstant.md).
 
-`TZ` is a time zone alias, such as `ET`, or a time zone ID, such as `America/New_York`. For the default aliases, see [`timeZone`](./timeZone.md).
+`TZ` is a time zone alias, such as `ET`, or a time zone ID, such as `America/New_York`. `Z` on its own is not a valid `TZ`. Use `UTC` instead, or write the `Z` with no space before it. For the default aliases, see [`timeZone`](./timeZone.md).
 
 ## Syntax
 
