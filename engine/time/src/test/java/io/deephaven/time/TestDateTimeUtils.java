@@ -1289,6 +1289,23 @@ public class TestDateTimeUtils {
     }
 
     @Test
+    public void testFormatDateTimeRoundTrip() {
+        final LocalDateTime local = LocalDateTime.of(2024, 1, 1, 10, 0);
+        for (final String zone : new String[] {"Z", "UTC", "+05:00", "America/New_York", "Asia/Kolkata"}) {
+            final ZonedDateTime dateTime = local.atZone(ZoneId.of(zone));
+            final String text = DateTimeUtils.formatDateTime(dateTime);
+            assertEquals(dateTime, DateTimeUtils.parseZonedDateTime(text));
+            assertEquals(dateTime, DateTimeUtils.parseZonedDateTimeQuiet(text));
+            assertEquals(dateTime.toInstant(), DateTimeUtils.parseInstant(text));
+            assertEquals(DateTimeUtils.epochNanos(dateTime), DateTimeUtils.parseEpochNanos(text));
+        }
+        assertEquals(LocalDate.of(2024, 1, 1).atStartOfDay(ZoneOffset.UTC),
+                DateTimeUtils.parseZonedDateTime("2024-01-01 Z"));
+        assertNull(DateTimeUtils.parseZonedDateTimeQuiet("2024-01-01T10:00:00 Q"));
+        assertNull(DateTimeUtils.parseZonedDateTimeQuiet("2024-01-01T10:00:00 "));
+    }
+
+    @Test
     public void testFormatDateTime() {
         final Instant dt2 = DateTimeUtils.parseInstant("2021-02-03T11:23:32.45678912 NY");
         final ZonedDateTime dt3 = dt2.atZone(TZ_NY);

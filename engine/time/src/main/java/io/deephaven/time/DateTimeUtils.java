@@ -4900,11 +4900,7 @@ public class DateTimeUtils {
             if (dtzMatcher.matches()) {
                 final String dateString = dtzMatcher.group("date");
                 final String timeZoneString = dtzMatcher.group("timezone");
-                final ZoneId timeZone = parseTimeZoneQuiet(timeZoneString);
-
-                if (timeZone == null) {
-                    throw new RuntimeException("No matching time zone: '" + timeZoneString + "'");
-                }
+                final ZoneId timeZone = parseTimeZone(timeZoneString);
 
                 return LocalDate.parse(dateString, FORMATTER_ISO_LOCAL_DATE).atTime(LocalTime.of(0, 0))
                         .atZone(timeZone);
@@ -4917,11 +4913,7 @@ public class DateTimeUtils {
 
             final String dateTimeString = s.substring(0, spaceIndex);
             final String timeZoneString = s.substring(spaceIndex + 1);
-            final ZoneId timeZone = parseTimeZoneQuiet(timeZoneString);
-
-            if (timeZone == null) {
-                throw new RuntimeException("No matching time zone: " + timeZoneString);
-            }
+            final ZoneId timeZone = parseTimeZone(timeZoneString);
 
             return LocalDateTime.parse(dateTimeString, FORMATTER_ISO_LOCAL_DATE_TIME).atZone(timeZone);
         } catch (Exception ex) {
