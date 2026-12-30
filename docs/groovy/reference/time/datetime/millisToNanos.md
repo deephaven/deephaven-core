@@ -2,11 +2,11 @@
 title: millisToNanos
 ---
 
-`millisToNanos` returns the equivalent number of nanoseconds from a given millisecond value.
+`millisToNanos` converts a number of milliseconds to nanoseconds.
 
 ## Syntax
 
-```
+```groovy syntax
 millisToNanos(millis)
 ```
 
@@ -15,23 +15,45 @@ millisToNanos(millis)
 <ParamTable>
 <Param name="millis" type="long">
 
-The amount of milliseconds to convert to nanoseconds.
+The number of milliseconds to convert to nanoseconds.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-The equivalent number of nanoseconds as the specified milliseconds. Null input values will return `NULL_LONG`.
+The number of nanoseconds as a `long`, or [`NULL_LONG`](../../query-language/types/nulls.md) if the input is [`NULL_LONG`](../../query-language/types/nulls.md).
+
+Throws a [`DateTimeOverflowException`](/core/javadoc/io/deephaven/time/DateTimeUtils.DateTimeOverflowException.html) if the input is more than about 292 years in either direction, because the result does not fit in a `long`.
 
 ## Examples
 
-```groovy order=null
-nanos = millisToNanos(1641013200000)
-println nanos
+The following example converts a number of milliseconds to nanoseconds. The input is 2022-01-01T00:00:00 ET as the number of milliseconds since the Unix epoch, `1970-01-01T00:00:00Z`.
+
+```groovy order=:log
+println millisToNanos(1641013200000)
+```
+
+The following example uses `millisToNanos` in a [query string](../../../how-to-guides/query-string-overview.md) to convert a column of milliseconds to nanoseconds.
+
+```groovy order=source
+source = emptyTable(4).update(
+    "Millis = ii * 5",
+    "Nanos = millisToNanos(Millis)"
+)
 ```
 
 ## Related documentation
 
 - [Time in Deephaven](../../../conceptual/time-in-deephaven.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/time/DateTimeUtils.html#millisToNanos(long))
+- [An overview of query strings](../../../how-to-guides/query-string-overview.md)
+- [Date-time type](../../query-language/types/date-time.md)
+- [Nulls](../../query-language/types/nulls.md)
+- [`nanosToMillis`](./nanosToMillis.md)
+- [`millisToMicros`](./millisToMicros.md)
+- [`millisToSeconds`](./millisToSeconds.md)
+- [`microsToNanos`](./microsToNanos.md)
+- [`secondsToNanos`](./secondsToNanos.md)
+- [`emptyTable`](../../table-operations/create/emptyTable.md)
+- [`update`](../../table-operations/select/update.md)
+- [Javadoc](/core/javadoc/io/deephaven/time/DateTimeUtils.html#millisToNanos(long))

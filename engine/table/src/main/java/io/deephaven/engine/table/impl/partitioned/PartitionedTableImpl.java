@@ -691,8 +691,9 @@ public class PartitionedTableImpl extends LivenessArtifact implements Partitione
             final ColumnSource<Table> constituentColumnSource = parent.getColumnSource(constituentColumnName);
             try (final RowSequence prevRows = usePrev ? parent.getRowSet().copyPrev() : null) {
                 final RowSequence rowsToCheck = usePrev ? prevRows : parent.getRowSet();
-                validateConstituents(constituentDefinition, constituentColumnSource, rowsToCheck,
-                        parent.isRefreshing());
+                final ColumnSource<Table> sourceToCheck =
+                        usePrev ? constituentColumnSource.getPrevSource() : constituentColumnSource;
+                validateConstituents(constituentDefinition, sourceToCheck, rowsToCheck, parent.isRefreshing());
             }
             final QueryTable child = parent.getSubTable(
                     parent.getRowSet(), parent.getModifiedColumnSetForUpdates(), parent.getAttributes());
@@ -720,20 +721,23 @@ public class PartitionedTableImpl extends LivenessArtifact implements Partitione
             final boolean refreshingParent) {
         try (final ChunkSource.GetContext getContext = constituentSource.makeGetContext(DEFAULT_CHUNK_SIZE);
                 final RowSequence.Iterator rowsIterator = rowsToValidate.getRowSequenceIterator()) {
-            final RowSequence sliceRows = rowsIterator.getNextRowSequenceWithLength(DEFAULT_CHUNK_SIZE);
-            final ObjectChunk<Table, ? extends Values> sliceConstituents =
-                    constituentSource.getChunk(getContext, sliceRows).asObjectChunk();
-            final int sliceSize = sliceConstituents.size();
-            for (int sci = 0; sci < sliceSize; ++sci) {
-                final Table constituent = sliceConstituents.get(sci);
-                if (constituent == null) {
-                    throw new IllegalStateException("Encountered null constituent");
+            while (rowsIterator.hasMore()) {
+                final RowSequence sliceRows = rowsIterator.getNextRowSequenceWithLength(DEFAULT_CHUNK_SIZE);
+                final ObjectChunk<Table, ? extends Values> sliceConstituents =
+                        constituentSource.getChunk(getContext, sliceRows).asObjectChunk();
+                final int sliceSize = sliceConstituents.size();
+                for (int sci = 0; sci < sliceSize; ++sci) {
+                    final Table constituent = sliceConstituents.get(sci);
+                    if (constituent == null) {
+                        throw new IllegalStateException("Encountered null constituent");
+                    }
+                    if (!refreshingParent && constituent.isRefreshing()) {
+                        throw new IllegalStateException(
+                                "Constituents may not be refreshing if the underlying table is static");
+                    }
+                    constituentDefinition.checkMutualCompatibility(constituent.getDefinition(), "expected",
+                            "constituent");
                 }
-                if (!refreshingParent && constituent.isRefreshing()) {
-                    throw new IllegalStateException(
-                            "Constituents may not be refreshing if the underlying table is static");
-                }
-                constituentDefinition.checkMutualCompatibility(constituent.getDefinition(), "expected", "constituent");
             }
         }
     }

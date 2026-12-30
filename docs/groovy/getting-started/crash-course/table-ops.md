@@ -206,7 +206,7 @@ t = emptyTable(100).update(
 
 ### Group and ungroup data
 
-[`groupBy`](../../reference/table-operations/group-and-aggregate/groupBy.md) groups table data into [array columns](../../how-to-guides/work-with-arrays.md). You can group an entire table.
+[`groupBy`](../../reference/table-operations/group-and-aggregate/groupBy.md) groups table data into [vector](../../conceptual/arrays-vs-vectors.md) columns. You can group an entire table.
 
 ```groovy test-set=2
 tGrouped = t.groupBy()
@@ -219,7 +219,7 @@ tGroupedByGroup = t.groupBy("Group")
 tGroupedByMultiple = t.groupBy("Group", "Letter")
 ```
 
-[`ungroup`](../../reference/table-operations/group-and-aggregate/ungroup.md) expands array columns back into separate rows. It reverses [`groupBy`](../../reference/table-operations/group-and-aggregate/groupBy.md), except that rows come back in group order and any key columns come first.
+[`ungroup`](../../reference/table-operations/group-and-aggregate/ungroup.md) expands [vector](../../conceptual/arrays-vs-vectors.md) columns back into separate rows. It reverses [`groupBy`](../../reference/table-operations/group-and-aggregate/groupBy.md), except that rows come back in group order and any key columns come first.
 
 ```groovy test-set=2 order=tUngrouped,tUngrouped2,tUngrouped3
 tUngrouped = tGrouped.ungroup()

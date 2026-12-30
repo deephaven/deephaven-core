@@ -2,72 +2,74 @@
 title: to_j_local_date
 ---
 
-`to_j_local_date` converts a date-time value into a Java `LocalDate`, which is a date without a time or time zone.
+`to_j_local_date` converts a date-time value to a Java `LocalDate`, which is a date without a time or time zone.
 
 > [!IMPORTANT]
-> In query strings, users should choose the built-in function [`toLocalDate`](https://deephaven.io/core/javadoc/io/deephaven/time/DateTimeUtils.html#toLocalDate(java.time.Instant,java.time.ZoneId)) instead of `to_j_local_date`. For more information, see:
+> In [query strings](../../../how-to-guides/query-string-overview.md), use the built-in functions [`parseLocalDate`](/core/javadoc/io/deephaven/time/DateTimeUtils.html#parseLocalDate(java.lang.String)) and [`toLocalDate`](/core/javadoc/io/deephaven/time/DateTimeUtils.html#toLocalDate(java.time.Instant,java.time.ZoneId)) instead of `to_j_local_date`. For more information, see:
 >
 > - [Time in Deephaven](../../../conceptual/time-in-deephaven.md)
-> - [Java/Python boundary crossings](../../../conceptual/python-java-boundary.md)
+> - [The Python-Java boundary](../../../conceptual/python-java-boundary.md)
 > - [Auto-imported functions](../../query-language/query-library/auto-imported/index.md)
 
 ## Syntax
 
 ```python syntax
 to_j_local_date(
-  dt: LocalDate | str | datetime.date | datetime.time | datetime.datetime | numpy.datetime64 | pandas.Timestamp | None
-  ) -> LocalDate
+    dt: LocalDate | str | datetime.date | datetime.datetime | numpy.datetime64 | pandas.Timestamp | None,
+) -> LocalDate | None
 ```
 
 ## Parameters
 
 <ParamTable>
-<Param name="dt" type="LocalDate | str | datetime.date | datetime.time | datetime.datetime | numpy.datetime64 | pandas.Timestamp | None">
+<Param name="dt" type="LocalDate | str | datetime.date | datetime.datetime | numpy.datetime64 | pandas.Timestamp | None">
 
-The date-time value to convert to a Java LocalDate.
+The date-time value to convert. If `None` or a null value such as `pandas.NaT` is provided, `None` is returned.
 
-A string in the form of `[-]PTnHnMnS`, with `n` being numeric values; e.g., `PT1H` for one hour, `PT1M` for one minute, or `-PT1M5.5S` for negative one minute and 5.5 seconds.
+- A `str` uses the format `yyyy-MM-dd`. For example, `2024-10-12` is October 12, 2024.
+- A [`datetime.date`](https://docs.python.org/3/library/datetime.html#datetime.date) converts directly.
+- A [`datetime.datetime`](https://docs.python.org/3/library/datetime.html#datetime.datetime) or [`pandas.Timestamp`](https://pandas.pydata.org/docs/reference/api/pandas.Timestamp.html) keeps its date as written. The time and time zone are discarded.
+- A [`numpy.datetime64`](https://numpy.org/doc/stable/reference/arrays.scalars.html#numpy.datetime64) keeps its date. A value with nanosecond units raises a `TypeError`, so convert it to microseconds first with `astype("datetime64[us]")`.
 
 </Param>
 </ParamTable>
 
 ## Returns
 
-Returns a `LocalDate`.
+A `LocalDate`, or `None` if the input is null. A value that cannot be parsed or converted raises a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError). An unsupported type raises a `TypeError`.
 
 ## Examples
 
-```python
-from deephaven.time import to_j_local_date, dh_today
+The following example converts the current date from [`dh_today`](./dh_today.md).
 
-ld = to_j_local_date(dh_today())
-print(ld)
+```python order=:log
+from deephaven.time import dh_today, to_j_local_date
+
+print(to_j_local_date(dh_today()))
 ```
 
-```python order=null
+The following example converts a string, a Python `date`, a Python `datetime`, a NumPy `datetime64`, and a pandas `Timestamp`.
+
+```python order=:log
 from deephaven.time import to_j_local_date
+import datetime
 import numpy as np
 import pandas as pd
-import datetime
 
-dt_date = datetime.date(2024, 9, 2)
-dt_dt = datetime.datetime(2024, 9, 2)
-np_dt64 = np.datetime64(12, "h")
-pd_dt = pd.Timestamp("2024-11-11")
-
-dt_date_ld = to_j_local_date(dt_date)
-dt_dt_ld = to_j_local_date(dt_dt)
-np_dt64_ld = to_j_local_date(np_dt64)
-pd_dt_ld = to_j_local_date(pd_dt)
-date_str_ld = to_j_local_date("2024-10-12")
-
-print(dt_date_ld)
-print(dt_dt_ld)
-print(np_dt64_ld)
-print(pd_dt_ld)
-print(date_str_ld)
+print(to_j_local_date("2024-10-12"))
+print(to_j_local_date(datetime.date(2024, 9, 2)))
+print(to_j_local_date(datetime.datetime(2024, 9, 3, 11, 30)))
+print(to_j_local_date(np.datetime64("2024-09-04")))
+print(to_j_local_date(pd.Timestamp("2024-11-11")))
 ```
 
-## Related Documentation
+## Related documentation
 
+- [Time in Deephaven](../../../conceptual/time-in-deephaven.md)
+- [The Python-Java boundary and how it affects query efficiency](../../../conceptual/python-java-boundary.md)
+- [An overview of query strings](../../../how-to-guides/query-string-overview.md)
+- [Auto-imported functions](../../query-language/query-library/auto-imported/index.md)
+- [`dh_today`](./dh_today.md)
+- [`to_date`](./to_date.md)
+- [`to_j_local_time`](./to_j_local_time.md)
 - [Pydoc](/core/pydoc/code/deephaven.time.html#deephaven.time.to_j_local_date)
