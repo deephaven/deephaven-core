@@ -101,8 +101,17 @@ public class ReplicateOperators {
                         replicatedOutputPath(TASK,
                                 "engine/table/src/main/java/io/deephaven/engine/table/impl/by/FloatChunkedAddOnlyMinMaxOperator.java"));
         List<String> lines = FileUtils.readLines(floatAddOnlyMinMaxFile, Charset.defaultCharset());
+        lines = ReplicationUtils.replaceRegion(lines, "extra fields", Collections.singletonList(
+                "    private final boolean ignoreNaN;"));
+        lines = ReplicationUtils.replaceRegion(lines, "extra constructor params", Collections.singletonList(
+                "            boolean ignoreNaN,"));
+        lines = ReplicationUtils.replaceRegion(lines, "extra constructor initialization", Collections.singletonList(
+                "        this.ignoreNaN = ignoreNaN;"));
         lines = ReplicationUtils.replaceRegion(lines, "extra chunk value test", Collections.singletonList("" +
                 "            if (Float.isNaN(candidate)) {\n" +
+                "                if (ignoreNaN) {\n" +
+                "                    continue;\n" +
+                "                }\n" +
                 "                chunkNonNull.set(1);\n" +
                 "                return Float.NaN;\n" +
                 "            }"));
@@ -131,8 +140,17 @@ public class ReplicateOperators {
                         replicatedOutputPath(TASK,
                                 "engine/table/src/main/java/io/deephaven/engine/table/impl/by/DoubleChunkedAddOnlyMinMaxOperator.java"));
         List<String> lines = FileUtils.readLines(floatAddOnlyMinMaxFile, Charset.defaultCharset());
+        lines = ReplicationUtils.replaceRegion(lines, "extra fields", Collections.singletonList(
+                "    private final boolean ignoreNaN;"));
+        lines = ReplicationUtils.replaceRegion(lines, "extra constructor params", Collections.singletonList(
+                "            boolean ignoreNaN,"));
+        lines = ReplicationUtils.replaceRegion(lines, "extra constructor initialization", Collections.singletonList(
+                "        this.ignoreNaN = ignoreNaN;"));
         lines = ReplicationUtils.replaceRegion(lines, "extra chunk value test", Collections.singletonList("" +
                 "            if (Double.isNaN(candidate)) {\n" +
+                "                if (ignoreNaN) {\n" +
+                "                    continue;\n" +
+                "                }\n" +
                 "                chunkNonNull.set(1);\n" +
                 "                return Double.NaN;\n" +
                 "            }"));

@@ -50,6 +50,11 @@ public class FloatStaticPercentileOperator extends StaticPercentileOperator {
      * accumulates nothing more.
      */
     private static final float[] NAN_RECEIVED = new float[0];
+    /**
+     * Whether NaN values are left out of the arrays, as null values are. When true, no destination holds
+     * {@link #NAN_RECEIVED}.
+     */
+    private final boolean ignoreNaN;
     // endregion nanFields
 
     /**
@@ -58,10 +63,15 @@ public class FloatStaticPercentileOperator extends StaticPercentileOperator {
      * @param name the name of the result column
      * @param expectedSize the number of values a destination's array grows to when its first array fills
      */
-    FloatStaticPercentileOperator(final double percentile, final boolean averageEvenlyDivided, final String name,
+    FloatStaticPercentileOperator(
+            // region extraConstructorParams
+            final boolean ignoreNaN,
+            // endregion extraConstructorParams
+            final double percentile, final boolean averageEvenlyDivided, final String name,
             final long expectedSize) {
         super(percentile, name, expectedSize);
         // region resultConstructor
+        this.ignoreNaN = ignoreNaN;
         this.averageEvenlyDivided = averageEvenlyDivided;
         result = new FloatArraySource();
         // endregion resultConstructor
@@ -124,6 +134,9 @@ public class FloatStaticPercentileOperator extends StaticPercentileOperator {
             final float value = typedValues.get(ii);
             // region appendValue
             if (Float.isNaN(value)) {
+                if (ignoreNaN) {
+                    continue;
+                }
                 arrays.getAndSetUnsafe(destination, NAN_RECEIVED);
                 return;
             } else if (value != NULL_FLOAT) {

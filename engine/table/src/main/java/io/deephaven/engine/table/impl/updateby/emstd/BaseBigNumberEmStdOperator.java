@@ -20,6 +20,7 @@ import io.deephaven.engine.table.impl.sources.SparseArrayColumnSource;
 import io.deephaven.engine.table.impl.sources.WritableRedirectedColumnSource;
 import io.deephaven.engine.table.impl.updateby.UpdateByOperator;
 import io.deephaven.engine.table.impl.updateby.internal.BaseObjectUpdateByOperator;
+import io.deephaven.engine.table.impl.util.ChunkUtils;
 import io.deephaven.engine.table.impl.util.RowRedirection;
 import io.deephaven.util.SafeCloseable;
 import org.jetbrains.annotations.NotNull;
@@ -161,7 +162,7 @@ public abstract class BaseBigNumberEmStdOperator<T> extends BaseObjectUpdateByOp
                 // region create-dense
                 maybeEmaInnerSource = new ObjectArraySource<>(BigDecimal.class);
                 // endregion create-dense
-                emaSource = WritableRedirectedColumnSource.maybeRedirect(rowRedirection, maybeInnerSource, 0);
+                emaSource = WritableRedirectedColumnSource.maybeRedirect(rowRedirection, maybeEmaInnerSource, 0);
             } else {
                 maybeEmaInnerSource = null;
                 // region create-sparse
@@ -235,6 +236,15 @@ public abstract class BaseBigNumberEmStdOperator<T> extends BaseObjectUpdateByOp
             } else {
                 ((WritableSourceWithPrepareForParallelPopulation) emaSource).prepareForParallelPopulation(changedRows);
             }
+        }
+    }
+
+    @Override
+    public void clearOutputRows(final RowSet toClear) {
+        super.clearOutputRows(toClear);
+        // release the averages of the removed rows along with the output values
+        if (emaSource != null) {
+            ChunkUtils.fillWithNullValue(rowRedirection != null ? maybeEmaInnerSource : emaSource, toClear);
         }
     }
 

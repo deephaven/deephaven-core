@@ -60,13 +60,15 @@ public abstract class StaticPercentileOperator implements IterativeChunkedAggreg
      *        when false, an Object result is the first value received among those that compare equal to it
      * @param percentile the percentile to compute
      * @param averageEvenlyDivided see {@link io.deephaven.api.agg.spec.AggSpecPercentile#averageEvenlyDivided()}
+     * @param ignoreNaN true to leave NaN values out of the arrays, as null values are; false for any NaN value to make
+     *        the result NaN. Only applies to float and double values.
      * @param name the name of the result column
      * @param expectedSize the number of values a destination's array grows to when its first array fills, such as the
      *        table size when every row belongs to one group; the array still grows past it as needed
      * @return the operator
      */
     public static IterativeChunkedAggregationOperator make(final Class<?> type, final boolean equalsConsistent,
-            final double percentile, final boolean averageEvenlyDivided, final String name,
+            final double percentile, final boolean averageEvenlyDivided, final boolean ignoreNaN, final String name,
             final long expectedSize) {
         if (type == char.class) {
             return new CharStaticPercentileOperator(percentile, averageEvenlyDivided, name, expectedSize);
@@ -84,10 +86,12 @@ public abstract class StaticPercentileOperator implements IterativeChunkedAggreg
             return new LongStaticPercentileOperator(percentile, averageEvenlyDivided, name, expectedSize);
         }
         if (type == float.class) {
-            return new FloatStaticPercentileOperator(percentile, averageEvenlyDivided, name, expectedSize);
+            return new FloatStaticPercentileOperator(ignoreNaN, percentile, averageEvenlyDivided, name,
+                    expectedSize);
         }
         if (type == double.class) {
-            return new DoubleStaticPercentileOperator(percentile, averageEvenlyDivided, name, expectedSize);
+            return new DoubleStaticPercentileOperator(ignoreNaN, percentile, averageEvenlyDivided, name,
+                    expectedSize);
         }
         if (type == Instant.class) {
             return new InstantStaticPercentileOperator(percentile, name, expectedSize);

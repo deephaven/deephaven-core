@@ -2,7 +2,7 @@
 title: medianBy
 ---
 
-`medianBy` groups a table by the key columns — the columns named in `groupByColumns`, sometimes called grouping columns or group-by columns — and returns the median of each non-key column for each group. It ignores null values. In a `float` or `double` column, a group that contains a `NaN` value produces `NaN`.
+`medianBy` groups a table by the key columns — the columns named in `groupByColumns`, sometimes called grouping columns or group-by columns — and returns the median of each non-key column for each group. It ignores null values. In a `float` or `double` column, a group that contains a `NaN` value produces `NaN` by default. When the [`AggregationProcessor.percentileIgnoreNaN`](../../../how-to-guides/configuration/configuration-properties.md#aggregations) configuration property is `true`, `medianBy` ignores `NaN` values as well.
 
 ## Syntax
 
@@ -115,6 +115,7 @@ The `A`/`M` group contains two values, 55 and 50, so its median is their average
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [How to perform multi-aggregations](../../../how-to-guides/combined-aggregations.md)
 - [How to perform single aggregations](../../../how-to-guides/dedicated-aggregations.md)
+- [Configuration properties reference](../../../how-to-guides/configuration/configuration-properties.md)
 - [`aggBy`](./aggBy.md)
 - [`AggMed`](./AggMed.md)
 - [`intCol`](../create/intCol.md)
