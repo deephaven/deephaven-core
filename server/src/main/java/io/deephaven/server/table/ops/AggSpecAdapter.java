@@ -154,12 +154,25 @@ class AggSpecAdapter {
         return AggSpec.formula(formula.getFormula(), formula.getParamToken());
     }
 
+    private static io.deephaven.api.agg.spec.AggSpecMax adapt(AggSpecMax max) {
+        return max.hasIgnoreNan() ? AggSpec.max(max.getIgnoreNan()) : AggSpec.max();
+    }
+
+    private static io.deephaven.api.agg.spec.AggSpecMin adapt(AggSpecMin min) {
+        return min.hasIgnoreNan() ? AggSpec.min(min.getIgnoreNan()) : AggSpec.min();
+    }
+
     private static io.deephaven.api.agg.spec.AggSpecMedian adapt(AggSpecMedian median) {
-        return AggSpec.median(median.getAverageEvenlyDivided());
+        return median.hasIgnoreNan()
+                ? AggSpec.median(median.getAverageEvenlyDivided(), median.getIgnoreNan())
+                : AggSpec.median(median.getAverageEvenlyDivided());
     }
 
     private static io.deephaven.api.agg.spec.AggSpecPercentile adapt(AggSpecPercentile percentile) {
-        return AggSpec.percentile(percentile.getPercentile(), percentile.getAverageEvenlyDivided());
+        return percentile.hasIgnoreNan()
+                ? AggSpec.percentile(percentile.getPercentile(), percentile.getAverageEvenlyDivided(),
+                        percentile.getIgnoreNan())
+                : AggSpec.percentile(percentile.getPercentile(), percentile.getAverageEvenlyDivided());
     }
 
     private static SortColumn adapt(AggSpecSortedColumn sortedColumn) {
@@ -387,7 +400,7 @@ class AggSpecAdapter {
                     AggSpecMax.class,
                     io.deephaven.api.agg.spec.AggSpecMax.class,
                     GrpcErrorHelper::checkHasNoUnknownFieldsRecursive,
-                    AggSpec::max);
+                    AggSpecAdapter::adapt);
         }
 
         @Override
@@ -407,7 +420,7 @@ class AggSpecAdapter {
                     AggSpecMin.class,
                     io.deephaven.api.agg.spec.AggSpecMin.class,
                     GrpcErrorHelper::checkHasNoUnknownFieldsRecursive,
-                    AggSpec::min);
+                    AggSpecAdapter::adapt);
         }
 
         @Override

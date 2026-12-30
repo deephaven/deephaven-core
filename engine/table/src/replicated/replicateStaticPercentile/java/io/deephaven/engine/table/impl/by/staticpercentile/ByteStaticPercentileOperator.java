@@ -52,7 +52,10 @@ public class ByteStaticPercentileOperator extends StaticPercentileOperator {
      * @param name the name of the result column
      * @param expectedSize the number of values a destination's array grows to when its first array fills
      */
-    ByteStaticPercentileOperator(final double percentile, final boolean averageEvenlyDivided, final String name,
+    ByteStaticPercentileOperator(
+            // region extraConstructorParams
+            // endregion extraConstructorParams
+            final double percentile, final boolean averageEvenlyDivided, final String name,
             final long expectedSize) {
         super(percentile, name, expectedSize);
         // region resultConstructor

@@ -39,8 +39,6 @@ The family of data types that the columns of the resulting DataFrame use. The de
 - `"pyarrow"` uses [PyArrow](../../how-to-guides/pyarrow.md)-backed pandas data types for primitive numeric, `char`, Boolean, string, and `Instant` and `ZonedDateTime` ([date-time](../query-language/types/date-time.md)) columns.
 - `None` builds each column from a NumPy array. Unless `conv_null` is `False`, primitive numeric, `char`, Boolean, and string columns still get pandas nullable data types.
 
-`"pyarrow"` requires pandas 2.0.0 or later. With an older version of pandas, `to_pandas` raises a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError).
-
 For how nulls appear and when columns become `category` columns, see [Column data types and nulls](#column-data-types-and-nulls).
 
 </Param>

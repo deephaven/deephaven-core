@@ -6,6 +6,7 @@ package io.deephaven.function;
 
 import io.deephaven.util.annotations.UserInvocationPermitted;
 import io.deephaven.vector.*;
+import io.deephaven.util.compare.*;
 import io.deephaven.util.datastructures.LongSizedDataStructure;
 import io.deephaven.util.QueryConstants;
 
@@ -185,6 +186,7 @@ public class BinSearch {
 
     <#list primitiveTypes as pt>
     <#if pt.valueType.isNumber || pt.valueType.isChar >
+    <#assign comparisons = pt.vector?replace("Vector", "Comparisons")>
 
     //////////////////////////// ${pt.primitive} ////////////////////////////
 
@@ -192,6 +194,10 @@ public class BinSearch {
     /**
      * Performs a binary search to find a key.
      *
+    <#if pt.valueType.isFloat>
+     * NaN values are equal to each other and greater than all other values, and 0.0 and -0.0 are equal.
+     *
+    </#if>
      * @param values sorted values to search.  Null values are not supported.
      * @param key key to search for.  Null keys are not supported.
      * @param choiceWhenEquals algorithm used to resolve ties when performing a binary search.
@@ -208,6 +214,10 @@ public class BinSearch {
     /**
      * Performs a binary search to find a key.
      *
+    <#if pt.valueType.isFloat>
+     * NaN values are equal to each other and greater than all other values, and 0.0 and -0.0 are equal.
+     *
+    </#if>
      * @param values sorted values to search.  Null values are not supported.
      * @param key key to search for.  Null keys are not supported.
      * @param choiceWhenEquals algorithm used to resolve ties when performing a binary search.
@@ -229,6 +239,10 @@ public class BinSearch {
     /**
      * Performs a binary search to find a key.
      *
+    <#if pt.valueType.isFloat>
+     * NaN values are equal to each other and greater than all other values, and 0.0 and -0.0 are equal.
+     *
+    </#if>
      * @param values sorted values to search.  Null values are not supported.
      * @param key key to search for.  Null keys are not supported.
      * @param choiceWhenEquals algorithm used to resolve ties when performing a binary search.
@@ -245,6 +259,10 @@ public class BinSearch {
     /**
      * Performs a binary search to find a key.
      *
+    <#if pt.valueType.isFloat>
+     * NaN values are equal to each other and greater than all other values, and 0.0 and -0.0 are equal.
+     *
+    </#if>
      * @param values sorted values to search.  Null values are not supported.
      * @param key key to search for.  Null keys are not supported.
      * @param choiceWhenEquals algorithm used to resolve ties when performing a binary search.
@@ -273,9 +291,9 @@ public class BinSearch {
                 throw new RuntimeException("Can't have a null in the array!");
             }
 
-            if (midVal < key)
+            if (${comparisons}.lt(midVal, key))
                 low = mid + 1;
-            else if (midVal > key)
+            else if (${comparisons}.gt(midVal, key))
                 high = mid - 1;
             else
                 return mid; // key found
@@ -295,10 +313,10 @@ public class BinSearch {
         final ${pt.primitive} highVal = array.get(high);
 
         if (highestOrLowest) {
-            if (high >= low && key == highVal && highVal != ${pt.null}) {
+            if (high >= low && ${comparisons}.eq(key, highVal) && highVal != ${pt.null}) {
                 return high;
             }
-        } else if (low <= high && key == lowVal && lowVal != ${pt.null}) {
+        } else if (low <= high && ${comparisons}.eq(key, lowVal) && lowVal != ${pt.null}) {
             return low;
         }
 
@@ -318,17 +336,17 @@ public class BinSearch {
                 throw new RuntimeException("Can't have a null in the array!");
             }
 
-            if (key > midVal) {
+            if (${comparisons}.gt(key, midVal)) {
                 low = mid + 1;
                 if (low <= high) {
-                    if (!highestOrLowest && key == array.get(low)) {
+                    if (!highestOrLowest && ${comparisons}.eq(key, array.get(low))) {
                         return low;
                     }
                 }
-            } else if (key < midVal) {
+            } else if (${comparisons}.lt(key, midVal)) {
                 high = mid - 1;
                 if (high >= low) {
-                    if (highestOrLowest && key == array.get(high)) {
+                    if (highestOrLowest && ${comparisons}.eq(key, array.get(high))) {
                         return high;
                     }
                 }

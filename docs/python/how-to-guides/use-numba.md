@@ -11,7 +11,7 @@ A [Python function](./python-functions.md) in a [query string](./query-string-ov
 > [!NOTE]
 > Numba is an optional package, and whether you already have it depends on how you run Deephaven:
 >
-> - Since 41.3, the `deephaven-core` and `deephaven-server` pip packages don't install it.
+> - Since 41.3, the `deephaven-core` and `deephaven-server` pip packages don't install it. Starting in version 44.0, you can install it with the `numba` extra: `pip install "deephaven-core[numba]"`.
 > - The `ghcr.io/deephaven/server` Docker images include it from version 43.0. The 41.3 through 42.x images don't.
 >
 > Each example on this page runs `pip install numba` first, which does nothing if Numba is already installed. For the fastest [query string](./query-string-overview.md) calls, install Numba before Deephaven starts, as [Use Numba functions in query strings](#use-numba-functions-in-query-strings) explains.

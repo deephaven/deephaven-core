@@ -3,6 +3,7 @@
 //
 package io.deephaven.engine.table.impl.updateby;
 
+import io.deephaven.api.ColumnName;
 import io.deephaven.api.updateby.BadDataBehavior;
 import io.deephaven.api.updateby.OperationControl;
 import io.deephaven.api.updateby.UpdateByControl;
@@ -17,13 +18,18 @@ import io.deephaven.engine.rowset.RowSet;
 import io.deephaven.engine.rowset.RowSetFactory;
 import io.deephaven.engine.table.PartitionedTable;
 import io.deephaven.engine.table.Table;
+import io.deephaven.engine.table.impl.MatchPair;
 import io.deephaven.engine.table.impl.QueryTable;
 import io.deephaven.engine.table.impl.TableDefaults;
 import io.deephaven.engine.table.impl.locations.TableDataException;
+import io.deephaven.engine.table.impl.updateby.emstd.BigDecimalEmStdOperator;
 import io.deephaven.engine.table.impl.util.ColumnHolder;
+import io.deephaven.engine.table.impl.util.WritableRowRedirection;
 import io.deephaven.engine.table.vectors.ColumnVectors;
 import io.deephaven.engine.testutil.ControlledUpdateGraph;
 import io.deephaven.engine.testutil.EvalNugget;
+import io.deephaven.engine.testutil.EvalNuggetInterface;
+import io.deephaven.engine.testutil.QueryTableTestBase;
 import io.deephaven.engine.testutil.TstUtils;
 import io.deephaven.engine.testutil.generator.CharGenerator;
 import io.deephaven.engine.testutil.generator.SortedInstantGenerator;
@@ -51,6 +57,7 @@ import static io.deephaven.function.Basic.isNull;
 import static io.deephaven.time.DateTimeUtils.*;
 import static io.deephaven.util.QueryConstants.*;
 import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.fail;
 import static org.junit.Assert.assertThrows;
 
@@ -915,6 +922,165 @@ public class TestEmStd extends BaseUpdateByTest {
                 throw t;
             }
         }
+    }
+
+    /**
+     * Verify the redirected output against known values. The standard deviation and the internal moving average must
+     * not share storage.
+     */
+    @Test
+    public void testRedirectedValues() {
+        final UpdateByControl control = UpdateByControl.builder().useRedirection(true).build();
+        final double[] input = {1, 5, 2, 9};
+        // From an independent calculation, with one_minus_alpha = 1.0 - math.exp(-1.0 / 2)
+        final double[] expected = {Double.NaN, 1.954077658809664, 1.5474445868190867, 3.46587016864847};
+
+        final QueryTable table = testRefreshingTable(doubleCol("X", input));
+        final Table result = table.updateBy(control, UpdateByOperation.EmStd(2, "O = X"));
+        assertArrayEquals(expected, ColumnVectors.ofDouble(result, "O").toArray(), 1e-6);
+
+        final BigDecimal[] bdExpected = convert(expected);
+        // the first BigDecimal output is null rather than NaN
+        bdExpected[0] = null;
+
+        final QueryTable bdTable = testRefreshingTable(col("X", convert(input)));
+        final Table bdResult = bdTable.updateBy(control, UpdateByOperation.EmStd(2, "O = X"));
+        assertBDArrayEquals(bdExpected, ColumnVectors.ofObject(bdResult, "O", BigDecimal.class).toArray());
+    }
+
+    @Test
+    public void testZeroKeyRedirectedMatchesNonRedirected() {
+        doTestRedirectedMatchesNonRedirected(false);
+    }
+
+    @Test
+    public void testBucketedRedirectedMatchesNonRedirected() {
+        doTestRedirectedMatchesNonRedirected(true);
+    }
+
+    /**
+     * Compare redirected output with non-redirected output from the same source, initially and after each update. An
+     * {@link EvalNugget} recomputes with the same control, so an error common to every redirected result goes
+     * unnoticed.
+     */
+    private void doTestRedirectedMatchesNonRedirected(final boolean bucketed) {
+        final CreateResult tickResult = createTestTable(DYNAMIC_TABLE_SIZE, bucketed, false, true, 0x31313131,
+                new String[] {"charCol"}, new TestDataGenerator[] {
+                        new CharGenerator('A', 'z', 0.1)});
+        final CreateResult timeResult = createTestTable(DYNAMIC_TABLE_SIZE, bucketed, false, true, 0x31313131,
+                new String[] {"ts", "charCol"}, new TestDataGenerator[] {
+                        new SortedInstantGenerator(
+                                parseInstant("2022-03-09T09:00:00.000 NY"),
+                                parseInstant("2022-03-09T16:30:00.000 NY")),
+                        new CharGenerator('A', 'z', 0.1)});
+        // updates do not preserve the timestamp order
+        final Table timeSorted = timeResult.t.sort("ts");
+
+        final OperationControl skipControl = OperationControl.builder()
+                .onNullValue(BadDataBehavior.SKIP)
+                .onNanValue(BadDataBehavior.SKIP).build();
+
+        final OperationControl resetControl = OperationControl.builder()
+                .onNullValue(BadDataBehavior.RESET)
+                .onNanValue(BadDataBehavior.RESET).build();
+
+        final EvalNuggetInterface[] tickComparators = {
+                compareRedirected(tickResult.t, bucketed, UpdateByOperation.EmStd(skipControl, 100, columns)),
+                compareRedirected(tickResult.t, bucketed, UpdateByOperation.EmStd(resetControl, 100, columns)),
+        };
+        final EvalNuggetInterface[] timeComparators = {
+                compareRedirected(timeSorted, bucketed,
+                        UpdateByOperation.EmStd(skipControl, "ts", 10 * MINUTE, columns)),
+                compareRedirected(timeSorted, bucketed,
+                        UpdateByOperation.EmStd(resetControl, "ts", 10 * MINUTE, columns)),
+        };
+
+        final Random random = new Random(0xB177B177);
+        for (int ii = 0; ii < DYNAMIC_UPDATE_STEPS; ii++) {
+            final String step = "step " + ii;
+            simulateShiftAwareStep(step, DYNAMIC_UPDATE_SIZE, random, tickResult.t, tickResult.infos, tickComparators);
+            simulateShiftAwareStep(step, DYNAMIC_UPDATE_SIZE, random, timeResult.t, timeResult.infos, timeComparators);
+        }
+    }
+
+    /**
+     * Create a comparator of the redirected and non-redirected results of {@code operation}. The comparator's
+     * constructor validates the initial results.
+     */
+    private static EvalNuggetInterface compareRedirected(
+            final Table source,
+            final boolean bucketed,
+            final UpdateByOperation operation) {
+        final List<ColumnName> groupBy = bucketed ? List.of(ColumnName.of("Sym")) : List.of();
+        final UpdateByControl redirected = UpdateByControl.builder().useRedirection(true).build();
+        final UpdateByControl nonRedirected = UpdateByControl.builder().useRedirection(false).build();
+        return new QueryTableTestBase.TableComparator(
+                source.updateBy(redirected, List.of(operation), groupBy), "redirected",
+                source.updateBy(nonRedirected, List.of(operation), groupBy), "non-redirected");
+    }
+
+    /**
+     * Exposes the internal moving averages, which no result column shows.
+     */
+    private static class InspectableEmStdOperator extends BigDecimalEmStdOperator {
+        private InspectableEmStdOperator() {
+            super(new MatchPair("O", "X"), new String[] {"X"}, OperationControl.builder().build(), null, 2,
+                    mathContextDefault);
+        }
+
+        private void set(final long outerKey, final BigDecimal value) {
+            outputSource.set(outerKey, value);
+            emaSource.set(outerKey, value.negate());
+        }
+
+        private void assertOutputAndAverage(final long outerKey, final BigDecimal expected) {
+            assertEquals(expected, outputSource.get(outerKey));
+            assertEquals(expected == null ? null : expected.negate(), emaSource.get(outerKey));
+        }
+    }
+
+    @Test
+    public void testClearOutputRows() {
+        doTestClearOutputRows(false);
+    }
+
+    @Test
+    public void testClearOutputRowsRedirected() {
+        doTestClearOutputRows(true);
+    }
+
+    /**
+     * Clearing removed rows must release the {@link BigDecimal} averages as well as the {@link BigDecimal} outputs.
+     */
+    private void doTestClearOutputRows(final boolean redirected) {
+        final QueryTable source = testRefreshingTable(i(10, 20, 30, 40).toTracking(),
+                col("X", convert(new double[] {1, 5, 2, 9})));
+
+        final WritableRowRedirection rowRedirection;
+        if (redirected) {
+            rowRedirection = WritableRowRedirection.FACTORY.createRowRedirection(4);
+            for (int ii = 0; ii < 4; ++ii) {
+                rowRedirection.put(10 * (ii + 1), ii);
+            }
+        } else {
+            rowRedirection = null;
+        }
+
+        final InspectableEmStdOperator operator = new InspectableEmStdOperator();
+        operator.initializeSources(source, rowRedirection);
+        try (final RowSet changedRows = redirected ? i(0, 1, 2, 3) : i(10, 20, 30, 40);
+                final RowSet toClear = redirected ? i(1, 2) : i(20, 30)) {
+            operator.prepareForParallelPopulation(changedRows);
+            for (int key = 10; key <= 40; key += 10) {
+                operator.set(key, BigDecimal.valueOf(key));
+            }
+            operator.clearOutputRows(toClear);
+        }
+
+        operator.assertOutputAndAverage(10, BigDecimal.valueOf(10));
+        operator.assertOutputAndAverage(20, null);
+        operator.assertOutputAndAverage(30, null);
+        operator.assertOutputAndAverage(40, BigDecimal.valueOf(40));
     }
     // endregion
 
