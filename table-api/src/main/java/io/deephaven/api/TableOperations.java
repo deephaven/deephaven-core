@@ -27,8 +27,8 @@ public interface TableOperations<TOPS extends TableOperations<TOPS, TABLE>, TABL
 
     /**
      * Returns a table containing the first {@code size} rows of this table, or all rows if it has fewer. On a blink
-     * table, the result keeps the first {@code size} rows added since the operation started, so it can contain rows
-     * that are no longer in this table.
+     * table, the result keeps the first {@code size} rows, counting the rows in this table when the operation starts
+     * and then the rows added later, so it can contain rows that are no longer in this table.
      *
      * @param size the number of rows; must be non-negative
      * @return a new table containing the first {@code size} rows

@@ -175,7 +175,8 @@ def to_np_busdaycalendar(
     """Creates a numpy business day calendar from a Java BusinessCalendar.
 
     When include_partial is True, partial holidays in the business calendar are interpreted as full holidays in the
-    numpy business day calendar. When it is False, they are treated as business days.
+    numpy business day calendar. When it is False, they are treated as business days, unless they fall on a weekend
+    day of the business calendar.
 
     Args:
         cal (BusinessCalendar): the Java BusinessCalendar
