@@ -140,7 +140,6 @@ stopPublishingGroup = KafkaTools.produceFromTable(options)
 In the following example, `topicColumn` sends each message to the topic named in the `Topic` column: even values of `X` go to `even-topic`, and odd values go to `odd-topic`. Because every row has a topic, no default topic is set. Because `publishInitial` is `false`, `produceFromTable` publishes only rows added after the call. No `valueSpec` is set, so it defaults to [`KafkaTools.Produce.IGNORE`](/core/javadoc/io/deephaven/kafka/KafkaTools.Produce.html#IGNORE), which writes no message value.
 
 ```groovy docker-config=kafka test-set=1 ticking-table order=null
-import io.deephaven.api.ColumnName
 import io.deephaven.kafka.KafkaPublishOptions
 import io.deephaven.kafka.KafkaTools
 

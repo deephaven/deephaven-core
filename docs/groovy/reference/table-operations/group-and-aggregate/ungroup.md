@@ -97,8 +97,6 @@ result = source.ungroup(true)
 This example passes the columns to expand as a list of [`ColumnName`](/core/javadoc/io/deephaven/api/ColumnName.html) objects. The `ungroup(nullFill, columnsToUngroup)` overload is the only one that accepts a collection.
 
 ```groovy order=result
-import io.deephaven.api.ColumnName
-
 source = emptyTable(1).update("X = new int[]{1, 2, 3}", "Z = new int[]{4, 5}", "W = new int[]{7, 8, 9}")
 
 result = source.ungroup(false, ColumnName.from("X", "W"))
