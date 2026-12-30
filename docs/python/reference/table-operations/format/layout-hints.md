@@ -68,7 +68,7 @@ A new table with layout instructions for the UI. Each call replaces any layout h
 
 ## When to use `layout_hints`
 
-`layout_hints` attaches the layout to the table itself, so it applies wherever the table is displayed. To set column order, visibility, freezing, and groups for a single [`deephaven.ui`](/core/ui/docs/) table component instead, use that component's [column order and visibility](/core/ui/docs/components/table/#column-order-and-visibility) and [column group](/core/ui/docs/components/table/#grouping-columns) options.
+`layout_hints` attaches the layout to the table itself. The UI applies it when it displays the table directly, but a [`deephaven.ui`](/core/ui/docs/) [table component](/core/ui/docs/components/table/) ignores it. To set column order, visibility, freezing, and groups for that component, use its [column order and visibility](/core/ui/docs/components/table/#column-order-and-visibility) and [column group](/core/ui/docs/components/table/#grouping-columns) options.
 
 ## Examples
 

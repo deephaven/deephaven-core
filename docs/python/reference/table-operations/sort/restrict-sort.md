@@ -26,7 +26,13 @@ A new table that only allows sorting on the columns specified in the `cols` argu
 
 ## Derived tables
 
-Tables derived from a `restrict_sort_to` result with operations such as [`where`](../filter/where.md), [`update`](../select/update.md), [`select`](../select/select.md), [`view`](../select/view.md), and [`rename_columns`](../select/rename-columns.md) keep the restriction. In the derived table:
+Whether a table derived from a `restrict_sort_to` result keeps the restriction depends on the operation:
+
+- [`where`](../filter/where.md), [`update`](../select/update.md), and [`rename_columns`](../select/rename-columns.md) keep the restriction.
+- [`select`](../select/select.md) and [`view`](../select/view.md) keep the restriction only when they rename or compute at least one column. When they only list existing columns, or when [`select`](../select/select.md) is called with no arguments, the result can be sorted on any column.
+- [`drop_columns`](../select/drop-columns.md) and [`head`](../filter/head.md) remove the restriction, so the result can be sorted on any column.
+
+In a derived table that keeps the restriction:
 
 - A sortable column renamed with [`rename_columns`](../select/rename-columns.md) stays sortable under its new name.
 - A column that [`update`](../select/update.md), [`select`](../select/select.md), or [`view`](../select/view.md) adds or replaces with a computed formula, such as `"Total = Price * 2"`, is not sortable.
@@ -85,6 +91,8 @@ price_sorted_cleared = result.clear_sorting_restrictions().sort(order_by=["Price
 
 - [Create a new table](../../../how-to-guides/new-and-empty-table.md#new_table)
 - [Sort table data](../../../how-to-guides/sort.md)
+- [`drop_columns`](../select/drop-columns.md)
+- [`head`](../filter/head.md)
 - [`int_col`](../create/intCol.md)
 - [`new_table`](../create/newTable.md)
 - [`rename_columns`](../select/rename-columns.md)
