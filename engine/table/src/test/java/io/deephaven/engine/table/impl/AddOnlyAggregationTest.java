@@ -371,6 +371,17 @@ public class AddOnlyAggregationTest {
     }
 
     @Test
+    public void testIgnoreNaN() {
+        for (final boolean ignoreNaN : new boolean[] {false, true}) {
+            testKeyedAndUnkeyed(List.of(
+                    AggMin(ignoreNaN, "MnD=Double1", "MnF=Float1", "MnU=UniqD", "MnL=Long1"),
+                    AggMax(ignoreNaN, "MxD=Double1", "MxF=Float1", "MxU=UniqD", "MxL=Long1"),
+                    AggMed(true, ignoreNaN, "MD=Double1", "MF=Float1", "MU=UniqD", "ML=Long1"),
+                    AggPct(0.25, false, ignoreNaN, "PD=Double1", "PF=Float1", "PU=UniqD", "PL=Long1")));
+        }
+    }
+
+    @Test
     public void testFreeze() {
         doOperatorTest(table -> table.aggBy(List.of(AggFreeze("FD=Double1", "FL=Long1", "FS=Sym", "FB=Bool1")), "Row"),
                 true);

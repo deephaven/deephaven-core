@@ -30,6 +30,8 @@ class ByteChunkedAddOnlyMinMaxOperator implements IterativeChunkedAggregationOpe
     // endregion actualResult
     private final boolean minimum;
     private final String name;
+    // region extra fields
+    // endregion extra fields
 
     ByteChunkedAddOnlyMinMaxOperator(
             // region extra constructor params
@@ -37,6 +39,8 @@ class ByteChunkedAddOnlyMinMaxOperator implements IterativeChunkedAggregationOpe
             boolean minimum, String name) {
         this.minimum = minimum;
         this.name = name;
+        // region extra constructor initialization
+        // endregion extra constructor initialization
         // region resultColumn initialization
         this.resultColumn = new ByteArraySource();
         // endregion resultColumn initialization

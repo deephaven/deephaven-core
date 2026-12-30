@@ -7,7 +7,7 @@ title: median
 ## Syntax
 
 ```
-median(cols: Union[str, list[str]], average_evenly_divided = True) -> Aggregation
+median(cols: Union[str, list[str]], average_evenly_divided = True, ignore_nan: Optional[bool] = None) -> Aggregation
 ```
 
 ## Parameters
@@ -29,6 +29,17 @@ When the group size is an even number, whether to average the two middle values 
 - When set to `True`, the two middle values are averaged. The default is `True`.
 - When set to `False`, the smaller value is used.\
   This flag is only valid for numeric types.
+
+</Param>
+<Param name="ignore_nan" type="Optional[bool]" optional>
+
+Whether to ignore NaN values. Only applies to floating-point columns.
+
+- When set to `True`, NaN values are treated like null values. NaN values are left out of the group, and a group with only null and NaN values returns null.
+- When set to `False`, a group that contains any NaN value returns NaN.
+- When set to `None`, the [`AggregationProcessor.percentileIgnoreNaN`](../../../how-to-guides/configuration/configuration-properties.md#aggregations) configuration property decides. The property is `false` unless the server configuration changes it. The default is `None`.
+
+A result that averages negative infinity and positive infinity is NaN even when NaN values are ignored.
 
 </Param>
 </ParamTable>
@@ -138,10 +149,36 @@ result = source.agg_by(
 result1 = source.agg_by([agg.median(cols=["MedNumber = Number"])], by=["X"])
 ```
 
+This example demonstrates the effect of the `ignore_nan` parameter. Group `A` mixes NaN with other values, group `B` has no NaN values, and group `C` has only NaN values. `KeepNaN` holds the median `Number` with `ignore_nan` set to `False`, and `IgnoreNaN` holds the median `Number` with `ignore_nan` set to `True`.
+
+```python order=source,result
+from deephaven import new_table
+from deephaven.column import string_col, double_col
+from deephaven.constants import NAN_DOUBLE
+from deephaven import agg as agg
+
+source = new_table(
+    [
+        string_col("X", ["A", "A", "A", "B", "B", "C"]),
+        double_col("Number", [1.0, NAN_DOUBLE, 3.0, 4.0, 6.0, NAN_DOUBLE]),
+    ]
+)
+
+result = source.agg_by(
+    [
+        agg.median(cols=["KeepNaN = Number"], ignore_nan=False),
+        agg.median(cols=["IgnoreNaN = Number"], ignore_nan=True),
+    ],
+    by=["X"],
+)
+```
+
 ## Related documentation
 
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [How to create multiple summary statistics for groups](../../../how-to-guides/combined-aggregations.md)
+- [Null, NaN, and infinity values](../../../how-to-guides/null-inf-nan.md)
+- [Configuration properties reference](../../../how-to-guides/configuration/configuration-properties.md)
 - [`agg_by`](./aggBy.md)
 - [`median_by`](./medianBy.md)
 - [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/agg/Aggregation.html#AggMed(java.lang.String...))

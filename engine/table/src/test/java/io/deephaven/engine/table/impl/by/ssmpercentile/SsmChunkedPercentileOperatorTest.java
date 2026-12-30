@@ -60,7 +60,9 @@ public class SsmChunkedPercentileOperatorTest {
                 AggMed(true, pairs("MedAvg")),
                 AggMed(false, pairs("Med")),
                 AggPct(0.1, true, pairs("P10Avg")),
-                AggPct(0.9, false, pairs("P90")));
+                AggPct(0.9, false, pairs("P90")),
+                AggMed(true, true, pairs("MedAvgNoNaN")),
+                AggPct(0.9, false, true, pairs("P90NoNaN")));
     }
 
     private static String[] pairs(final String prefix) {

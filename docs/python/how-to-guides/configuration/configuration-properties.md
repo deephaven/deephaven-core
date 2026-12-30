@@ -188,6 +188,15 @@ These properties configure the query engine behavior.
 | `PeriodicUpdateGraph.targetCycleDurationMillis` | Target cycle duration for the update graph in milliseconds             | `1000`                |
 | `grpc.maxInboundMessageSize`                    | Maximum inbound gRPC message size in bytes (increase for large tables) | `104857600` (100 MiB) |
 
+### Aggregations
+
+These properties set how aggregations treat NaN values when the aggregation does not explicitly set `ignore_nan`. When a property is `false`, a group that contains any NaN value returns NaN. When a property is `true`, NaN values are treated like null values. A value set on an individual aggregation overrides the property. See [Null, NaN, and infinity values](../null-inf-nan.md#aggregations) for examples.
+
+| Property                                   | Description                                                                                                                                                                                                                                                                                                                                                                                | Default |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
+| `AggregationProcessor.minMaxIgnoreNaN`     | Whether minimum and maximum aggregations ignore NaN values, including [`agg.min_`](../../reference/table-operations/group-and-aggregate/AggMin.md), [`agg.max_`](../../reference/table-operations/group-and-aggregate/AggMax.md), [`min_by`](../../reference/table-operations/group-and-aggregate/minBy.md), and [`max_by`](../../reference/table-operations/group-and-aggregate/maxBy.md) | `false` |
+| `AggregationProcessor.percentileIgnoreNaN` | Whether median and percentile aggregations ignore NaN values, including [`agg.median`](../../reference/table-operations/group-and-aggregate/AggMed.md), [`agg.pct`](../../reference/table-operations/group-and-aggregate/AggPct.md), and [`median_by`](../../reference/table-operations/group-and-aggregate/medianBy.md)                                                                   | `false` |
+
 ### Parquet reads
 
 When a query reads only a few scattered rows of a Parquet page, Deephaven decodes just those rows and caches their values, rather than decoding and caching the whole page. Array, vector, and nested columns, and single-row reads, always use whole pages, and a contiguous range of rows counts as dense. These properties tune this behavior.
@@ -324,6 +333,7 @@ http.add.header.Strict-Transport-Security.enabled=true
 - [Deephaven configuration files](./config-file.md)
 - [Configure the Docker application](./docker-application.md)
 - [Configure the production application](./configure-production-application.md)
+- [Null, NaN, and infinity values](../null-inf-nan.md)
 - [Pre-shared key authentication](../authentication/auth-psk.md)
 - [Anonymous authentication](../authentication/auth-anon.md)
 - [Formula validation configuration](/core/groovy/docs/conceptual/formula-validation-configuration)

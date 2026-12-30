@@ -942,6 +942,12 @@ message AggSpec {
     // Whether to average the highest low-bucket value and lowest high-bucket value, when the low-bucket and high-bucket
     // are of equal size. Only applies to numeric types.
     bool average_evenly_divided = 1;
+
+    // Whether to ignore NaN input values. When true, NaN is treated like null: NaN values are left out of the group, and
+    // the result for a group whose values are all null or NaN is null. When false, the result for a group that contains
+    // any NaN value is NaN. When not set, the server uses the default from the
+    // AggregationProcessor.percentileIgnoreNaN configuration property. Only applies to float and double types.
+    optional bool ignore_nan = 2;
   }
 
   message AggSpecPercentile {
@@ -951,6 +957,12 @@ message AggSpec {
     // Whether to average the highest low-bucket value and lowest high-bucket value, when the low-bucket and high-bucket
     // are of equal size. Only applies to numeric types.
     bool average_evenly_divided = 2;
+
+    // Whether to ignore NaN input values. When true, NaN is treated like null: NaN values are left out of the group, and
+    // the result for a group whose values are all null or NaN is null. When false, the result for a group that contains
+    // any NaN value is NaN. When not set, the server uses the default from the
+    // AggregationProcessor.percentileIgnoreNaN configuration property. Only applies to float and double types.
+    optional bool ignore_nan = 3;
   }
 
   message AggSpecSorted {
@@ -1026,11 +1038,19 @@ message AggSpec {
   }
 
   message AggSpecMax {
-
+    // Whether to ignore NaN input values. When true, NaN is treated like null: NaN values are left out of the group, and
+    // the result for a group whose values are all null or NaN is null. When false, the result for a group that contains
+    // any NaN value is NaN. When not set, the server uses the default from the
+    // AggregationProcessor.minMaxIgnoreNaN configuration property. Only applies to float and double types.
+    optional bool ignore_nan = 1;
   }
 
   message AggSpecMin {
-
+    // Whether to ignore NaN input values. When true, NaN is treated like null: NaN values are left out of the group, and
+    // the result for a group whose values are all null or NaN is null. When false, the result for a group that contains
+    // any NaN value is NaN. When not set, the server uses the default from the
+    // AggregationProcessor.minMaxIgnoreNaN configuration property. Only applies to float and double types.
+    optional bool ignore_nan = 1;
   }
 
   message AggSpecStd {

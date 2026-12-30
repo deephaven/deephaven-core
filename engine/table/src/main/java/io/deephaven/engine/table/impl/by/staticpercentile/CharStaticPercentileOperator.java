@@ -47,7 +47,10 @@ public class CharStaticPercentileOperator extends StaticPercentileOperator {
      * @param averageEvenlyDivided see {@link io.deephaven.api.agg.spec.AggSpecPercentile#averageEvenlyDivided()}
      * @param name the name of the result column
      */
-    CharStaticPercentileOperator(final double percentile, final boolean averageEvenlyDivided, final String name) {
+    CharStaticPercentileOperator(
+            // region extraConstructorParams
+            // endregion extraConstructorParams
+            final double percentile, final boolean averageEvenlyDivided, final String name) {
         super(percentile, name);
         // region resultConstructor
         result = new CharacterArraySource();
