@@ -19,7 +19,7 @@ result = source.rollup(
 <ParamTable>
 <Param name="aggs" type="list[Aggregation]">
 
-A list of aggregations. If `None` or empty, no aggregations are performed.
+A list of aggregations. If `None` or empty, the rollup builds the hierarchy without computing any aggregated values.
 
 The following aggregations are supported:
 
@@ -175,6 +175,9 @@ The sum for the root row reads every row of the source table. The engine reports
 ### Formula reaggregation
 
 Formula reaggregation limits the size of input vectors while the engine evaluates changes to a rollup. The formula must apply at every level of the rollup and return the same type at each level.
+
+> [!WARNING]
+> On a ticking table, a rollup with a reaggregating formula and at least one group-by column fails when an existing group changes. Use reaggregating formulas only on static tables.
 
 ```python order=reaggregated_sum,source
 from deephaven import new_table

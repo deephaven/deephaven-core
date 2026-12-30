@@ -29,7 +29,7 @@ result = source.update(col)
 
 ## Methods
 
-A `Selectable` has the three methods of [`ConcurrencyControl`](./ConcurrencyControl.md).
+A `Selectable` inherits three methods from [`ConcurrencyControl`](./ConcurrencyControl.md).
 
 ### `with_serial`
 
@@ -64,7 +64,7 @@ from deephaven.concurrency_control import Barrier
 barrier = Barrier()
 ```
 
-[`with_declared_barriers`](./ConcurrencyControl.md#with_declared_barriers) marks the column that goes first, and [`with_respected_barriers`](./ConcurrencyControl.md#with_respected_barriers) marks a column that waits for it. One column declares a given Barrier, and any number can respect it. All of them belong to the same [`select`](../../table-operations/select/select.md) or [`update`](../../table-operations/select/update.md) call, with the declaring column first. [Barrier](./Barrier.md) has worked examples.
+[`with_declared_barriers`](./ConcurrencyControl.md#with_declared_barriers) marks the column that goes first, and [`with_respected_barriers`](./ConcurrencyControl.md#with_respected_barriers) marks a column that waits for it. One column declares a given Barrier, and any number can respect it. All of them belong to the same [`select`](../../table-operations/select/select.md) or [`update`](../../table-operations/select/update.md) call, with the declaring column first. For complete examples, see [Barrier](./Barrier.md).
 
 ## Table operations that accept a Selectable
 

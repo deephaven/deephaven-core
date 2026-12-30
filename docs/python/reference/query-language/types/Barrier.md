@@ -10,19 +10,19 @@ Most queries need no Barrier. When one column uses another column's result, Deep
 
 Deephaven cannot see a dependency that goes through something outside the table, such as a cache that one column fills and another reads. It can run those two columns at the same time. Declare a Barrier on the column that fills the cache, and respect it on the column that reads it. The [example below](#example-what-a-barrier-changes) shows the difference.
 
-## Create a Barrier
-
-Create a Barrier with its constructor:
+## Use a Barrier
 
 ```python syntax
 from deephaven.concurrency_control import Barrier
+from deephaven.table import Selectable
 
 barrier = Barrier()
+fill = Selectable.parse("A = fill_cache(X)").with_declared_barriers(barrier)
+read = Selectable.parse("B = read_cache(X)").with_respected_barriers(barrier)
+result = source.update([fill, read])
 ```
 
-Create one for each ordering constraint. A Barrier has exactly one declaring expression, so one object cannot order two independent pairs.
-
-## Use a Barrier
+Each Barrier is an object that you create with its constructor. Create one for each ordering constraint. A Barrier has exactly one declaring expression, so one object cannot order two independent pairs.
 
 This page calls a [`Selectable`](./Selectable.md) or a [`Filter`](./Filter.md) an _expression_. Both implement [`ConcurrencyControl`](./ConcurrencyControl.md), which provides two methods:
 
@@ -30,6 +30,19 @@ This page calls a [`Selectable`](./Selectable.md) or a [`Filter`](./Filter.md) a
 - [`with_respected_barriers`](./ConcurrencyControl.md#with_respected_barriers): this expression waits until the expressions that declare these Barriers finish.
 
 Use a `Selectable` with [`select`](../../table-operations/select/select.md) or [`update`](../../table-operations/select/update.md), and a `Filter` with [`where`](../../table-operations/filter/where.md).
+
+Filters use Barriers the same way. [`Filter`](./Filter.md#with_declared_barriers-and-with_respected_barriers) has an example.
+
+## Rules
+
+- One expression declares a given Barrier. A second declaration is an error.
+- The declaring and respecting expressions are arguments of the same [`select`](../../table-operations/select/select.md), [`update`](../../table-operations/select/update.md), or [`where`](../../table-operations/filter/where.md) call.
+- The declaring expression comes first, left to right. The engine raises an error if a Barrier is respected before it is declared, or never declared.
+- A constant-valued [`Selectable`](./Selectable.md) cannot declare or respect a Barrier. A [`Filter`](./Filter.md) has no such restriction.
+
+A constant-valued `Selectable` is a literal, or literals joined by binary operators and optionally parenthesized, such as `A = 1` or `A = 1 + 2`. The engine never evaluates a constant per row, so it has nothing to order. An expression that calls a method, such as `counter.incrementAndGet()`, is not constant.
+
+## Examples
 
 ### Example: what a Barrier changes
 
@@ -66,35 +79,6 @@ result = (
 With the Barrier, every row of `B` holds `6000000`, so `MinB` and `MaxB` are equal.
 
 Without the two Barrier calls, `A` and `B` are independent, so `B` can read the counter while `A` is still counting. `MinB` and `MaxB` can then differ, and the values change with hardware and scheduling.
-
-### Example: coordinate two filters
-
-[`Filter`](./Filter.md) objects use Barriers in [`where`](../../table-operations/filter/where.md) in the same way. In this example, `filter_a` counts the rows it examines, and `filter_b` keeps rows only when the count has reached 10.
-
-This example shows only the syntax: for this small in-memory table, the result is the same without the Barrier. With other data sources, Deephaven can move a later filter ahead of an earlier one, for example through [predicate pushdown](../../../how-to-guides/predicate-pushdown.md). The Barrier keeps `filter_b` after `filter_a`.
-
-```python order=result
-import jpy
-from deephaven import empty_table
-from deephaven.concurrency_control import Barrier
-from deephaven.filters import Filter
-
-AtomicInteger = jpy.get_type("java.util.concurrent.atomic.AtomicInteger")
-
-counter = AtomicInteger(0)
-barrier = Barrier()
-
-# Filter A: counts the rows it examines and declares the Barrier
-filter_a = Filter.from_("counter.incrementAndGet() > 0").with_declared_barriers(barrier)
-
-# Filter B: respects the Barrier, so it runs after A has examined every row
-filter_b = Filter.from_("counter.get() == 10").with_respected_barriers(barrier)
-
-source = empty_table(10).update("Key = i")
-result = source.where([filter_a, filter_b])
-```
-
-Because `filter_a` examines all ten rows first, `filter_b` sees a count of 10, and `result` keeps all ten rows.
 
 ### Multiple Barriers
 
@@ -150,18 +134,9 @@ result = (
 
 `MinC` and `MaxC` are both 12000000, and `MinD` and `MaxD` are both 6000000.
 
-## Rules
-
-- One expression declares a given Barrier. A second declaration is an error.
-- The declaring and respecting expressions are arguments of the same [`select`](../../table-operations/select/select.md), [`update`](../../table-operations/select/update.md), or [`where`](../../table-operations/filter/where.md) call.
-- The declaring expression comes first, left to right. The engine raises an error if a Barrier is respected before it is declared, or never declared.
-- A constant-valued [`Selectable`](./Selectable.md) cannot declare or respect a Barrier. A [`Filter`](./Filter.md) has no such restriction.
-
-A constant-valued `Selectable` is a literal, or literals joined by binary operators and optionally parenthesized, such as `A = 1` or `A = 1 + 2`. The engine never evaluates a constant per row, so it has nothing to order. An expression that calls a method, such as `counter.incrementAndGet()`, is not constant.
-
 ## Barriers and serial execution
 
-A Barrier orders expressions against each other, not the rows inside one. [`with_serial`](./ConcurrencyControl.md#with_serial) orders the rows inside one. [`with_serial` versus Barriers](./ConcurrencyControl.md#with_serial-versus-barriers) describes when you need each.
+A Barrier controls which expression runs first. [`with_serial`](./ConcurrencyControl.md#with_serial) controls the order of rows within a single expression. [`with_serial` versus Barriers](./ConcurrencyControl.md#with_serial-versus-barriers) describes when you need each.
 
 ## Implicit Barriers
 

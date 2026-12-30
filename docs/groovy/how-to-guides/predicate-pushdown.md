@@ -33,7 +33,7 @@ Filters are prioritized for pushdown in the following order (from highest to low
 - Filtering regions with [dictionary encoding](#dictionary-encoding).
 
 > [!IMPORTANT]
-> Where multiple filters have the same pushdown priority, the user-supplied order will generally be maintained. Stateful filters and filter [Barriers](../conceptual/query-engine/parallelization.md#barriers) are always respected during pushdown operations.
+> Where multiple filters have the same pushdown priority, the user-supplied order will generally be maintained. Serial filters and filter [Barriers](../conceptual/query-engine/parallelization.md#barriers) are always respected. [Filter on partitioning columns](#filter-on-partitioning-columns) describes when a stateful filter that is not serial can run early.
 
 ## Single value columns and regions
 
@@ -176,6 +176,24 @@ Filtering the dictionary costs time proportional to the number of unique diction
 
 If desired, you can [disable](#disabling-predicate-pushdown-features) the use of dictionary encoding during pushdown operations:
 
+## Filter on partitioning columns
+
+Partition filtering is separate from the priorities above: it happens before pushdown.
+
+A partitioned source, such as a directory of [Parquet](./data-import-export/parquet-import.md) files or an [Iceberg](./data-import-export/iceberg.md) table, has partitioning columns whose values identify each partition. Deephaven can apply a filter that uses only partitioning columns to whole partitions before it reads any data. It evaluates the filter once per data file instead of once per row, and runs it ahead of the other filters, so whole partitions are skipped.
+
+Deephaven applies such a filter this way even when [stateless by default](../conceptual/query-table-configuration.md#stateless-by-default) is turned off. For example, with stateless by default turned off, `Date = today()` is [stateful](../reference/table-operations/filter/where.md#control-filter-evaluation-order), but Deephaven still evaluates it early, before it reads any data.
+
+Deephaven does not apply a filter on partitioning columns this way in these cases:
+
+- The filter is marked serial with [`withSerial`](../reference/query-language/types/Filter.md#withserial), or any filter before it in the argument list is. From the first serial filter on, Deephaven evaluates that filter and every later one on the table's rows instead of on whole partitions.
+- The filter respects a [Barrier](../reference/query-language/types/Barrier.md) declared by a filter that is not applied this way.
+- The filter is a refreshing filter, whose results can change after the first evaluation, such as [`whereIn`](../reference/table-operations/filter/where-in.md) with a ticking set table. A formula that calls a time function, such as `Date = today()`, isn't a refreshing filter.
+
+In these cases Deephaven does not use that filter to skip partitions. It evaluates the filter on the rows of the partitions that other filters on partitioning columns leave in. On a large partitioned source, that can be much slower. Mark a filter on partitioning columns serial only when the order in which it is evaluated matters.
+
+Row variables and column arrays have a wider effect. If any filter in a [`where`](../reference/table-operations/filter/where.md) call uses [row variables](../reference/query-language/variables/special-variables.md) such as `i`, `ii`, or `k`, or [column arrays](../conceptual/arrays-vs-vectors.md), Deephaven applies every filter in that call to the table's rows, so none of them skips partitions. To keep skipping partitions, filter on the partitioning columns in an earlier `where` call. The row variables then number only the rows that remain.
+
 ## Disabling predicate pushdown features
 
 Under certain circumstances, you may want to disable specific predicate pushdown features. These settings are global and will affect all pushdown operations across the Deephaven engine. The following properties affect pushdown:
@@ -199,6 +217,11 @@ For more information, see the [Query table configuration](../conceptual/query-ta
 
 ## Related documentation
 
+- [`whereIn`](../reference/table-operations/filter/where-in.md)
+- [Arrays versus vectors](../conceptual/arrays-vs-vectors.md)
+- [Special variables](../reference/query-language/variables/special-variables.md)
+- [Barrier](../reference/query-language/types/Barrier.md)
+- [`where`](../reference/table-operations/filter/where.md)
 - [Filter table data](./use-filters.md)
 - [Export to Parquet](./data-import-export/parquet-export.md)
 - [Import to Parquet](./data-import-export/parquet-import.md)

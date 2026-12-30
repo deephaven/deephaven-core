@@ -38,7 +38,7 @@ col = Selectable.parse("ID = get_and_increment_counter()").with_serial()
 result = empty_table(10).update(col)
 ```
 
-A serial [`Filter`](./Filter.md) has a cost. Later filters cannot run first to remove rows, so the serial filter can check more rows. It also cannot be split across cores, use [predicate pushdown](../../../how-to-guides/predicate-pushdown.md), or skip [partitions](../../table-operations/filter/where.md#filter-on-partitioning-columns).
+A serial [`Filter`](./Filter.md) has a cost. Later filters cannot run first to remove rows, so the serial filter can check more rows. It also cannot be split across cores, use [predicate pushdown](../../../how-to-guides/predicate-pushdown.md), or skip [partitions](../../../how-to-guides/predicate-pushdown.md#filter-on-partitioning-columns).
 
 ### `with_declared_barriers`
 
@@ -65,7 +65,7 @@ Every [Barrier](./Barrier.md) follows these rules:
 - The declaring expression comes first, left to right. Otherwise the call raises an error.
 - A constant-valued [`Selectable`](./Selectable.md) cannot declare or respect a Barrier. A [`Filter`](./Filter.md) has no such restriction.
 
-[Barrier](./Barrier.md) has worked examples.
+For complete examples, see [Barrier](./Barrier.md).
 
 ## `with_serial` versus Barriers
 

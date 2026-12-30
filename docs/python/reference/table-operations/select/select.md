@@ -5,7 +5,7 @@ slug: ./select
 
 The `select` method creates a new [in-memory](../../../how-to-guides/use-select-view-update.md#store-new-columns-in-memory-or-calculate-them-on-demand) table that includes one column for each argument. Any columns not specified in the arguments do not appear in the resulting table.
 
-`select` evaluates the requested columns and [stores them in memory](../../../how-to-guides/use-select-view-update.md#store-new-columns-in-memory-or-calculate-them-on-demand). It reuses columns that are already in memory.
+`select` evaluates the requested columns and [stores them in memory](../../../how-to-guides/use-select-view-update.md#store-new-columns-in-memory-or-calculate-them-on-demand). It usually reuses columns that are already in memory. It copies vector columns, such as those that [`group_by`](../group-and-aggregate/groupBy.md) creates. When a static table is sparse, such as after a filter that keeps few rows, it copies the remaining rows into compact storage.
 
 > [!NOTE]
 > `select` accepts [formula strings](../../../how-to-guides/formulas.md) and [`Selectable`](../../query-language/types/Selectable.md) objects. [`view`](./view.md) accepts only [formula strings](../../../how-to-guides/formulas.md). Both methods return a table with one column for each argument. `select` stores those columns [in memory](../../../how-to-guides/use-select-view-update.md#store-new-columns-in-memory-or-calculate-them-on-demand), while [`view`](./view.md) stores formulas and recalculates cells on access.
@@ -46,7 +46,7 @@ A new [in-memory](../../../how-to-guides/use-select-view-update.md#store-new-col
 
 ## Examples
 
-In the following example, `select` has zero arguments, so all columns are selected. Columns that are already [in memory](../../../how-to-guides/use-select-view-update.md#store-new-columns-in-memory-or-calculate-them-on-demand) are reused. Deephaven evaluates and stores any other column.
+In the following example, `select` has zero arguments, so all columns are selected. The source columns are already [in memory](../../../how-to-guides/use-select-view-update.md#store-new-columns-in-memory-or-calculate-them-on-demand), so `select` reuses them. If the source had formula columns, Deephaven would evaluate and store them.
 
 ```python order=source,result
 from deephaven import new_table
@@ -128,6 +128,7 @@ result = source.select(Selectable.parse("X = B * 2").with_serial())
 
 ## Related documentation
 
+- [`group_by`](../group-and-aggregate/groupBy.md)
 - [Choose the right selection method for your query](../../../how-to-guides/use-select-view-update.md#choose-the-right-column-selection-method)
 - [Create a new table](../../../how-to-guides/new-and-empty-table.md#new_table)
 - [Formulas](../../../how-to-guides/formulas.md)

@@ -18,7 +18,7 @@ source.rollup(aggregations, includeConstituents, groupByColumns...)
 <ParamTable>
 <Param name="aggregations" type="Collection<? extends Aggregation>">
 
-A collection of aggregations. The collection can be empty, in which case the rollup builds the hierarchy without computing any aggregated values.
+A collection of aggregations. If the collection is empty, the rollup builds the hierarchy without computing any aggregated values.
 
 The following aggregations are supported:
 
@@ -93,7 +93,7 @@ aggList = [Aggregation.of(AggSpec.avg(), "bmi", "expenses")]
 insuranceRollup = insurance.rollup(aggList, false, "region", "age")
 ```
 
-Similar to the previous example, this example creates a rollup table from a source table of insurance expense data and then filters it with [`withFilter`](/core/javadoc/io/deephaven/engine/table/hierarchical/RollupTable.html#withFilter(io.deephaven.api.filter.Filter)). The filter uses only the group-by column `age`, so Deephaven applies it to the lowest aggregated level and reaggregates. A filter can use group-by and constituent columns, but not columns that are inputs to an aggregation, and not column arrays. `withFilter` takes a single `Filter`, so `Filter.and` combines the filters from `Filter.from`.
+Similar to the previous example, this example creates a rollup table from a source table of insurance expense data and then filters it with [`withFilter`](/core/javadoc/io/deephaven/engine/table/hierarchical/RollupTable.html#withFilter(io.deephaven.api.filter.Filter)). The filter uses only the group-by column `age`, so Deephaven applies it to the lowest aggregated level and reaggregates. A filter can use group-by and constituent columns, but not columns that are inputs to an aggregation, and not [row variables](../../query-language/variables/special-variables.md) or [column arrays](../../../conceptual/arrays-vs-vectors.md). `withFilter` takes a single `Filter`, so `Filter.and` combines the filters from `Filter.from`.
 
 ```groovy order=insurance,insuranceRollup
 import static io.deephaven.csv.CsvTools.readCsv
@@ -146,6 +146,9 @@ The sum for the root row reads every row of the source table. The engine reports
 ### Formula reaggregation
 
 Formula reaggregation limits the size of input vectors while the engine evaluates changes to a rollup. The formula must apply at every level of the rollup and return the same type at each level.
+
+> [!WARNING]
+> On a ticking table, a rollup with a reaggregating formula and at least one group-by column fails when an existing group changes. Use reaggregating formulas only on static tables.
 
 ```groovy order=reaggregatedSum,source
 source = newTable(

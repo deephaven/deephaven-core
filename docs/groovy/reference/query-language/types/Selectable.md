@@ -48,7 +48,7 @@ result = source.update([col])
 
 ## Methods
 
-A `Selectable` has the three methods of [`ConcurrencyControl`](./ConcurrencyControl.md).
+A `Selectable` inherits three methods from [`ConcurrencyControl`](./ConcurrencyControl.md).
 
 ### `withSerial`
 
@@ -74,11 +74,11 @@ A [Barrier](./Barrier.md) is an object shared between columns. Any Java object c
 barrier = new Object()
 ```
 
-[`withDeclaredBarriers`](./ConcurrencyControl.md#withdeclaredbarriers) marks the column that goes first, and [`withRespectedBarriers`](./ConcurrencyControl.md#withrespectedbarriers) marks a column that waits for it. One column declares a given Barrier, and any number can respect it. All of them belong to the same [`select`](../../table-operations/select/select.md) or [`update`](../../table-operations/select/update.md) call, with the declaring column first. [Barrier](./Barrier.md) has worked examples.
+[`withDeclaredBarriers`](./ConcurrencyControl.md#withdeclaredbarriers) marks the column that goes first, and [`withRespectedBarriers`](./ConcurrencyControl.md#withrespectedbarriers) marks a column that waits for it. One column declares a given Barrier, and any number can respect it. All of them belong to the same [`select`](../../table-operations/select/select.md) or [`update`](../../table-operations/select/update.md) call, with the declaring column first. For complete examples, see [Barrier](./Barrier.md).
 
 ## Table operations that accept a Selectable
 
-[`select`](../../table-operations/select/select.md), [`update`](../../table-operations/select/update.md), [`view`](../../table-operations/select/view.md), [`updateView`](../../table-operations/select/update-view.md), and [`lazyUpdate`](../../table-operations/select/lazy-update.md) accept `Selectable` objects to define columns. [`selectDistinct`](../../table-operations/select/select-distinct.md) also accepts them, to define key columns.
+[`select`](../../table-operations/select/select.md), [`update`](../../table-operations/select/update.md), [`view`](../../table-operations/select/view.md), [`updateView`](../../table-operations/select/update-view.md), and [`lazyUpdate`](../../table-operations/select/lazy-update.md) accept `Selectable` objects to define columns. [`selectDistinct`](../../table-operations/select/select-distinct.md) also accepts them, to define key columns, and follows the same rules as `view` and `updateView` in the table below.
 
 | Method                                                                   | [`select`](../../table-operations/select/select.md) and [`update`](../../table-operations/select/update.md) | [`view`](../../table-operations/select/view.md) and [`updateView`](../../table-operations/select/update-view.md) | [`lazyUpdate`](../../table-operations/select/lazy-update.md) |
 | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
