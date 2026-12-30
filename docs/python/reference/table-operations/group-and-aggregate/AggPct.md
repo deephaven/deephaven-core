@@ -5,12 +5,12 @@ title: pct
 `agg.pct` returns an aggregation that computes the requested percentile of each input column. Pass the aggregation to [`agg_by`](./aggBy.md), which computes one percentile for each [aggregation group](../../../conceptual/aggregations.md#what-is-an-aggregation): the set of rows that share the same values in the key columns named in its `by` argument. When you pass no key columns, the whole table is one group.
 
 - **Null values:** `agg.pct` ignores null values. A group with no non-null values produces null.
-- **NaN values:** a `NaN` in a `float` or `double` group makes that group's result `NaN`.
+- **NaN values:** by default, a `NaN` in a `float` or `double` group makes that group's result `NaN`. To ignore NaN values, set [`ignore_nan`](#parameters) to `True`.
 
 ## Syntax
 
 ```python syntax
-pct(percentile: float, cols: str | Sequence[str] | None = None, average_evenly_divided: bool = False) -> Aggregation
+pct(percentile: float, cols: str | Sequence[str] | None = None, average_evenly_divided: bool = False, ignore_nan: bool | None = None) -> Aggregation
 ```
 
 ## Parameters
@@ -38,6 +38,17 @@ Whether to average the two values on either side of the percentile's position. T
 - When set to `True`, the percentile's position rounds down instead of to the nearest value, and the result is the value at that position. The exception is when exactly half of the group's values fall at or below that position. Then the result is the average of that value and the next one. For example, for any percentile below 1.0, a group of two values returns their average.
 
 The flag applies only to `int`, `long`, `float`, and `double` columns. Other column types always use the `False` behavior. For those four types, setting the flag to `True` makes the result column a `double`, or a `float` for `float` columns.
+
+</Param>
+<Param name="ignore_nan" type="bool | None" optional>
+
+Whether to ignore NaN values. Only applies to floating-point columns.
+
+- When set to `True`, NaN values are treated like null values. NaN values are left out of the group, and a group with only null and NaN values returns null.
+- When set to `False`, a group that contains any NaN value returns NaN.
+- When set to `None`, the [`AggregationProcessor.percentileIgnoreNaN`](../../../how-to-guides/configuration/configuration-properties.md#aggregations) configuration property decides. The property is `false` unless the server configuration changes it. The default is `None`.
+
+A result that averages negative infinity and positive infinity is NaN even when NaN values are ignored.
 
 </Param>
 </ParamTable>
@@ -143,16 +154,43 @@ In `result_averaged`, each group's position rounds down instead of to the neares
 
 The `MedNumber` column is the same in both tables, because the [`agg.median`](./AggMed.md) call does not change. By default, [`agg.median`](./AggMed.md) averages the two middle values of an even-sized group, which is the same calculation as `agg.pct(percentile=0.5, average_evenly_divided=True)`. At any percentile, `agg.pct` with `average_evenly_divided=True` averages only when the rounded-down position leaves exactly half of the group's values at or below it. At 0.5 that is every even-sized group. At 0.97 in this example, it is only group `C`.
 
+This example demonstrates the effect of the `ignore_nan` parameter. Group `A` mixes NaN with other values, group `B` has no NaN values, and group `C` has only NaN values. `KeepNaN` holds the 50th percentile `Number` with `ignore_nan` set to `False`, and `IgnoreNaN` holds the 50th percentile `Number` with `ignore_nan` set to `True`.
+
+```python order=source,result
+from deephaven import new_table
+from deephaven.column import string_col, double_col
+from deephaven.constants import NAN_DOUBLE
+from deephaven import agg as agg
+
+source = new_table(
+    [
+        string_col("X", ["A", "A", "A", "B", "B", "C"]),
+        double_col("Number", [1.0, NAN_DOUBLE, 3.0, 4.0, 6.0, NAN_DOUBLE]),
+    ]
+)
+
+result = source.agg_by(
+    [
+        agg.pct(percentile=0.5, cols=["KeepNaN = Number"], ignore_nan=False),
+        agg.pct(percentile=0.5, cols=["IgnoreNaN = Number"], ignore_nan=True),
+    ],
+    by=["X"],
+)
+```
+
 ## Related documentation
 
 - [Aggregations in Deephaven](../../../conceptual/aggregations.md)
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [How to create multiple summary statistics for groups](../../../how-to-guides/combined-aggregations.md)
+- [Null, NaN, and infinity values](../../../how-to-guides/null-inf-nan.md)
+- [Configuration properties reference](../../../how-to-guides/configuration/configuration-properties.md)
 - [`agg_all_by`](./AggAllBy.md)
 - [`agg_by`](./aggBy.md)
 - [`agg.avg`](./AggAvg.md)
 - [`agg.median`](./AggMed.md)
 - [`agg.sum_`](./AggSum.md)
+- [`double_col`](../create/doubleCol.md)
 - [`int_col`](../create/intCol.md)
 - [`median_by`](./medianBy.md)
 - [`new_table`](../create/newTable.md)

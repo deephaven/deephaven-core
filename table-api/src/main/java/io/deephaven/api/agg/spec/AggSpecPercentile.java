@@ -3,23 +3,25 @@
 //
 package io.deephaven.api.agg.spec;
 
-import io.deephaven.annotations.SimpleStyle;
+import io.deephaven.annotations.BuildableStyle;
 import org.immutables.value.Value.Check;
 import org.immutables.value.Value.Immutable;
-import org.immutables.value.Value.Parameter;
+
+import java.util.Optional;
 
 /**
  * Specifier for a column aggregation that produces a percentile value from the input column's values for each group.
  * Only works for numeric or {@link Comparable} input types.
  */
 @Immutable
-@SimpleStyle
+@BuildableStyle
 public abstract class AggSpecPercentile extends AggSpecBase {
 
     public static final boolean AVERAGE_EVENLY_DIVIDED = false;
 
     /**
-     * Create a new AggSpecPercentile with {@code averageEvenlyDivided} of {@value AVERAGE_EVENLY_DIVIDED}.
+     * Create a new AggSpecPercentile with {@code averageEvenlyDivided} of {@value AVERAGE_EVENLY_DIVIDED} and
+     * {@link #ignoreNaN()} not specified.
      *
      * @param percentile the percentile
      * @return the agg spec
@@ -29,21 +31,41 @@ public abstract class AggSpecPercentile extends AggSpecBase {
     }
 
     /**
-     * Create a new AggSpecPercentile.
+     * Create a new AggSpecPercentile with {@link #ignoreNaN()} not specified.
      *
      * @param percentile the percentile
      * @param averageEvenlyDivided see {@link #averageEvenlyDivided()}
      * @return the agg spec
      */
     public static AggSpecPercentile of(double percentile, boolean averageEvenlyDivided) {
-        return ImmutableAggSpecPercentile.of(percentile, averageEvenlyDivided);
+        return ImmutableAggSpecPercentile.builder()
+                .percentile(percentile)
+                .averageEvenlyDivided(averageEvenlyDivided)
+                .build();
+    }
+
+    /**
+     * Create a new AggSpecPercentile.
+     *
+     * @param percentile the percentile
+     * @param averageEvenlyDivided see {@link #averageEvenlyDivided()}
+     * @param ignoreNaN see {@link #ignoreNaN()}
+     * @return the agg spec
+     */
+    public static AggSpecPercentile of(double percentile, boolean averageEvenlyDivided, boolean ignoreNaN) {
+        return ImmutableAggSpecPercentile.builder()
+                .percentile(percentile)
+                .averageEvenlyDivided(averageEvenlyDivided)
+                .ignoreNaN(ignoreNaN)
+                .build();
     }
 
     @Override
     public final String description() {
-        return String.format("%.2f percentile%s",
+        return String.format("%.2f percentile%s%s",
                 percentile(),
-                averageEvenlyDivided() ? " (averaging when evenly divided)" : "");
+                averageEvenlyDivided() ? " (averaging when evenly divided)" : "",
+                ignoreNaNDescription(ignoreNaN()));
     }
 
     /**
@@ -51,7 +73,6 @@ public abstract class AggSpecPercentile extends AggSpecBase {
      *
      * @return The percentile to calculate
      */
-    @Parameter
     public abstract double percentile();
 
     /**
@@ -60,8 +81,18 @@ public abstract class AggSpecPercentile extends AggSpecBase {
      *
      * @return Whether to average the two result candidates for evenly-divided input sets of numeric types
      */
-    @Parameter
     public abstract boolean averageEvenlyDivided();
+
+    /**
+     * Whether to ignore NaN input values. When {@code true}, NaN is treated like {@code null}: NaN values are left out
+     * of the group, and the result for a group whose values are all {@code null} or NaN is {@code null}. When
+     * {@code false}, the result for a group that contains any NaN value is NaN. When not specified, the engine uses the
+     * default from the {@code AggregationProcessor.percentileIgnoreNaN} configuration property. Only applies to
+     * {@code float} and {@code double} input columns.
+     *
+     * @return Whether to ignore NaN input values, if specified
+     */
+    public abstract Optional<Boolean> ignoreNaN();
 
     @Override
     public final <V extends Visitor> V walk(V visitor) {

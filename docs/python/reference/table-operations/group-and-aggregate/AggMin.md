@@ -7,7 +7,7 @@ title: "min_"
 - **Column types:** each input column must be numeric or hold values with a natural order (a Java `Comparable` type), such as a string or timestamp column.
 - **String order:** strings compare character by character by Unicode value, the same order [`sort`](../sort/sort.md) uses, so ASCII uppercase letters come before lowercase letters.
 - **Null values:** `agg.min_` ignores null values. A group whose values are all null has a null minimum.
-- **NaN values:** a `NaN` in a `float` or `double` column makes that group's minimum `NaN`.
+- **NaN values:** by default, a `NaN` in a `float` or `double` column makes that group's minimum `NaN`. To ignore NaN values, set [`ignore_nan`](#parameters) to `True`.
 
 > [!NOTE]
 > The trailing underscore keeps `min_` from shadowing the Python built-in function `min`.
@@ -15,7 +15,7 @@ title: "min_"
 ## Syntax
 
 ```python syntax
-min_(cols: str | Sequence[str] | None = None) -> Aggregation
+min_(cols: str | Sequence[str] | None = None, ignore_nan: bool | None = None) -> Aggregation
 ```
 
 ## Parameters
@@ -28,6 +28,15 @@ The input column(s) for the calculations. Leave it out only when you pass this a
 - `"X"` or `["X"]` outputs the minimum value in the `X` column for each group.
 - `["Y = X"]` outputs the minimum value in the `X` column for each group and renames it to `Y`.
 - `["X", "A = B"]` outputs, for each group, the minimum value in the `X` column and the minimum value in the `B` column renamed to `A`.
+
+</Param>
+<Param name="ignore_nan" type="bool | None" optional>
+
+Whether to ignore NaN values. Only applies to floating-point columns.
+
+- When set to `True`, NaN values are treated like null values. NaN values are left out of the group, and a group with only null and NaN values returns null.
+- When set to `False`, a group that contains any NaN value returns NaN.
+- When set to `None`, the [`AggregationProcessor.minMaxIgnoreNaN`](../../../how-to-guides/configuration/configuration-properties.md#aggregations) configuration property decides. The property is `false` unless the server configuration changes it. The default is `None`.
 
 </Param>
 </ParamTable>
@@ -138,7 +147,31 @@ source = new_table(
 result = source.agg_by([agg.min_(cols=["Name", "Price"])], by=["X"])
 ```
 
-Uppercase `Banana` sorts before lowercase `apple`, so it is the minimum `Name` for `A`. The null `Price` is skipped, so the minimum `Price` for `A` is `1.5`, and the `NaN` makes the minimum `Price` for `B` `NaN`.
+Uppercase `Banana` sorts before lowercase `apple`, so it is the minimum `Name` for `A`. The null `Price` is skipped, so the minimum `Price` for `A` is `1.5`. By default, a `NaN` makes the minimum `NaN`, so the minimum `Price` for `B` is `NaN`.
+
+This example demonstrates the effect of the `ignore_nan` parameter. Group `A` mixes NaN with other values, group `B` has no NaN values, and group `C` has only NaN values. `KeepNaN` holds the minimum `Number` with `ignore_nan` set to `False`, and `IgnoreNaN` holds the minimum `Number` with `ignore_nan` set to `True`.
+
+```python order=source,result
+from deephaven import new_table
+from deephaven.column import string_col, double_col
+from deephaven.constants import NAN_DOUBLE
+from deephaven import agg as agg
+
+source = new_table(
+    [
+        string_col("X", ["A", "A", "A", "B", "B", "C"]),
+        double_col("Number", [1.0, NAN_DOUBLE, 3.0, 4.0, 6.0, NAN_DOUBLE]),
+    ]
+)
+
+result = source.agg_by(
+    [
+        agg.min_(cols=["KeepNaN = Number"], ignore_nan=False),
+        agg.min_(cols=["IgnoreNaN = Number"], ignore_nan=True),
+    ],
+    by=["X"],
+)
+```
 
 In this example, `agg.min_` returns the minimum `Number`, and [`agg.max_`](./AggMax.md) returns the maximum `Number`, as grouped by `X`.
 
@@ -166,6 +199,8 @@ result = source.agg_by(
 - [Aggregations in Deephaven](../../../conceptual/aggregations.md)
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [How to create multiple summary statistics for groups](../../../how-to-guides/combined-aggregations.md)
+- [Null, NaN, and infinity values](../../../how-to-guides/null-inf-nan.md)
+- [Configuration properties reference](../../../how-to-guides/configuration/configuration-properties.md)
 - [`agg.avg`](./AggAvg.md)
 - [`agg.max_`](./AggMax.md)
 - [`agg.sum_`](./AggSum.md)

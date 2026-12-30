@@ -9,6 +9,7 @@ title: AggMed
 ```groovy syntax
 AggMed(average, pairs...)
 AggMed(pairs...)
+AggMed(average, ignoreNaN, pairs...)
 ```
 
 ## Parameters
@@ -33,6 +34,19 @@ The source column(s) for the calculations. To compute the median of every column
 - `"X", "A = B"` outputs the median value in the `X` column for each group and the median value in the `B` column, renamed to `A`.
 
 </Param>
+<Param name="ignoreNaN" type="boolean" optional>
+
+Whether to ignore NaN values. Only applies to floating-point columns.
+
+- When set to `true`, NaN values are treated like null values. NaN values are left out of the group, and a group with only null and NaN values returns null.
+- When set to `false`, a group that contains any NaN value returns NaN.
+- When no value is given, the [`AggregationProcessor.percentileIgnoreNaN`](../../../how-to-guides/configuration/configuration-properties.md#aggregations) configuration property decides. The property is `false` unless the server configuration changes it.
+
+To set `ignoreNaN`, also give a value for `average`. A single `boolean` argument always sets `average`.
+
+A result that averages negative infinity and positive infinity is NaN even when NaN values are ignored.
+
+</Param>
 </ParamTable>
 
 > [!CAUTION]
@@ -43,7 +57,7 @@ The source column(s) for the calculations. To compute the median of every column
 An aggregation that computes the median value of each input column for each group.
 
 - **Null values:** `AggMed` ignores null values. A group whose values are all null has a null median.
-- **NaN values:** a `NaN` in a `float` or `double` column makes that group's median `NaN`.
+- **NaN values:** by default, a `NaN` in a `float` or `double` column makes that group's median `NaN`. To ignore NaN values, set [`ignoreNaN`](#parameters) to `true`.
 
 When the source table is refreshing, the result updates as rows are added, removed, or modified. On a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables), the result covers every row received since the operation started.
 
@@ -132,12 +146,32 @@ Groups `B` and `C` have an even number of values, so the two tables differ for t
 
 Group `A` has three values, so both tables give it the middle value, `50`.
 
+This example demonstrates the effect of the `ignoreNaN` parameter. Group `A` mixes NaN with other values, group `B` has no NaN values, and group `C` has only NaN values. `KeepNaN` holds the median `Number` with `ignoreNaN` set to `false`, and `IgnoreNaN` holds the median `Number` with `ignoreNaN` set to `true`.
+
+```groovy order=source,result
+import static io.deephaven.api.agg.Aggregation.AggMed
+
+source = newTable(
+    stringCol("X", "A", "A", "A", "B", "B", "C"),
+    doubleCol("Number", 1.0, NAN_DOUBLE, 3.0, 4.0, 6.0, NAN_DOUBLE),
+)
+
+result = source.aggBy([
+    // average = true, ignoreNaN = false
+    AggMed(true, false, "KeepNaN = Number"),
+    // average = true, ignoreNaN = true
+    AggMed(true, true, "IgnoreNaN = Number"),
+], "X")
+```
+
 ## Related documentation
 
 - [Aggregations in Deephaven](../../../conceptual/aggregations.md)
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [How to create multiple summary statistics for groups](../../../how-to-guides/combined-aggregations.md)
 - [How to create a rollup table](../../../how-to-guides/rollup-table.md)
+- [Null, NaN, and infinity values](../../../how-to-guides/null-inf-nan.md)
+- [Configuration properties reference](../../../how-to-guides/configuration/configuration-properties.md)
 - [`aggAllBy`](./AggAllBy.md)
 - [`aggBy`](./aggBy.md)
 - [`AggApproxPct`](./AggApproxPct.md)
@@ -145,10 +179,12 @@ Group `A` has three values, so both tables give it the middle value, `50`.
 - [`AggMax`](./AggMax.md)
 - [`AggPct`](./AggPct.md)
 - [`AggSum`](./AggSum.md)
+- [`doubleCol`](../create/doubleCol.md)
 - [`intCol`](../create/intCol.md)
 - [`medianBy`](./medianBy.md)
 - [`newTable`](../create/newTable.md)
 - [`stringCol`](../create/stringCol.md)
 - [`AggMed(String...)` Javadoc](/core/javadoc/io/deephaven/api/agg/Aggregation.html#AggMed(java.lang.String...))
 - [`AggMed(boolean, String...)` Javadoc](/core/javadoc/io/deephaven/api/agg/Aggregation.html#AggMed(boolean,java.lang.String...))
+- [`AggMed(boolean, boolean, String...)` Javadoc](/core/javadoc/io/deephaven/api/agg/Aggregation.html#AggMed(boolean,boolean,java.lang.String...))
 - [`AggSpecMedian` Javadoc](/core/javadoc/io/deephaven/api/agg/spec/AggSpecMedian.html)

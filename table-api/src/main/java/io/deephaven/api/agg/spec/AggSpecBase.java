@@ -9,8 +9,16 @@ import io.deephaven.api.agg.ColumnAggregations;
 import io.deephaven.api.Pair;
 
 import java.util.Collection;
+import java.util.Optional;
 
 public abstract class AggSpecBase implements AggSpec {
+
+    /**
+     * @return the text to append to a description for {@code ignoreNaN}, which is blank when the option is unset
+     */
+    static String ignoreNaNDescription(Optional<Boolean> ignoreNaN) {
+        return ignoreNaN.map(ignore -> ignore ? " (ignoring NaN)" : " (not ignoring NaN)").orElse("");
+    }
 
     @Override
     public final ColumnAggregation aggregation(Pair pair) {

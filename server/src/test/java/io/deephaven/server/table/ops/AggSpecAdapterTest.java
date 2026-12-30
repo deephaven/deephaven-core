@@ -7,7 +7,11 @@ import com.google.protobuf.UnknownFieldSet;
 import com.google.protobuf.UnknownFieldSet.Field;
 import io.deephaven.proto.backplane.grpc.AggSpec;
 import io.deephaven.proto.backplane.grpc.AggSpec.AggSpecAvg;
+import io.deephaven.proto.backplane.grpc.AggSpec.AggSpecMax;
+import io.deephaven.proto.backplane.grpc.AggSpec.AggSpecMedian;
+import io.deephaven.proto.backplane.grpc.AggSpec.AggSpecMin;
 import io.deephaven.proto.backplane.grpc.AggSpec.AggSpecNonUniqueSentinel;
+import io.deephaven.proto.backplane.grpc.AggSpec.AggSpecPercentile;
 import io.deephaven.proto.backplane.grpc.AggSpec.AggSpecUnique;
 import io.deephaven.proto.backplane.grpc.AggSpec.TypeCase;
 import io.deephaven.proto.backplane.grpc.NullValue;
@@ -115,5 +119,41 @@ public class AggSpecAdapterTest {
     @Test
     public void validateNullSentinel() {
         AggSpecAdapter.validate(NULL_SENTINEL);
+    }
+
+    @Test
+    public void ignoreNaNUnset() {
+        checkAdapt(AggSpec.newBuilder().setMin(AggSpecMin.getDefaultInstance()),
+                io.deephaven.api.agg.spec.AggSpec.min());
+        checkAdapt(AggSpec.newBuilder().setMax(AggSpecMax.getDefaultInstance()),
+                io.deephaven.api.agg.spec.AggSpec.max());
+        checkAdapt(AggSpec.newBuilder().setMedian(AggSpecMedian.newBuilder().setAverageEvenlyDivided(true)),
+                io.deephaven.api.agg.spec.AggSpec.median(true));
+        checkAdapt(AggSpec.newBuilder().setPercentile(AggSpecPercentile.newBuilder().setPercentile(0.25)),
+                io.deephaven.api.agg.spec.AggSpec.percentile(0.25, false));
+    }
+
+    @Test
+    public void ignoreNaNSet() {
+        for (final boolean ignoreNaN : new boolean[] {false, true}) {
+            checkAdapt(AggSpec.newBuilder().setMin(AggSpecMin.newBuilder().setIgnoreNan(ignoreNaN)),
+                    io.deephaven.api.agg.spec.AggSpec.min(ignoreNaN));
+            checkAdapt(AggSpec.newBuilder().setMax(AggSpecMax.newBuilder().setIgnoreNan(ignoreNaN)),
+                    io.deephaven.api.agg.spec.AggSpec.max(ignoreNaN));
+            checkAdapt(AggSpec.newBuilder().setMedian(AggSpecMedian.newBuilder()
+                    .setAverageEvenlyDivided(true)
+                    .setIgnoreNan(ignoreNaN)),
+                    io.deephaven.api.agg.spec.AggSpec.median(true, ignoreNaN));
+            checkAdapt(AggSpec.newBuilder().setPercentile(AggSpecPercentile.newBuilder()
+                    .setPercentile(0.25)
+                    .setIgnoreNan(ignoreNaN)),
+                    io.deephaven.api.agg.spec.AggSpec.percentile(0.25, false, ignoreNaN));
+        }
+    }
+
+    private static void checkAdapt(AggSpec.Builder grpcSpec, io.deephaven.api.agg.spec.AggSpec expected) {
+        final AggSpec spec = grpcSpec.build();
+        AggSpecAdapter.validate(spec);
+        assertThat(AggSpecAdapter.adapt(spec)).isEqualTo(expected);
     }
 }

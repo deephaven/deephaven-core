@@ -5,15 +5,17 @@ title: AggPct
 `AggPct` returns an aggregation that computes the requested percentile of each input column. Pass the aggregation to [`aggBy`](./aggBy.md), which computes one percentile for each [aggregation group](../../../conceptual/aggregations.md#what-is-an-aggregation): the set of rows that share the same values in the key columns you pass to it. When you pass no key columns, the whole table is one group.
 
 - **Null values:** `AggPct` ignores null values. A group with no non-null values produces null.
-- **NaN values:** a `NaN` in a `float` or `double` group makes that group's result `NaN`.
+- **NaN values:** by default, a `NaN` in a `float` or `double` group makes that group's result `NaN`. To ignore NaN values, set [`ignoreNaN`](#parameters) to `true`.
 
 ## Syntax
 
 ```groovy syntax
 AggPct(percentile, average, pairs...)
 AggPct(percentile, pairs...)
+AggPct(percentile, average, ignoreNaN, pairs...)
 AggPct(inputColumn, average, percentileOutputs...)
 AggPct(inputColumn, percentileOutputs...)
+AggPct(inputColumn, average, ignoreNaN, percentileOutputs...)
 ```
 
 ## Parameters
@@ -52,6 +54,19 @@ The input column name. Used with `percentileOutputs` to compute several percenti
 <Param name="percentileOutputs" type="PercentileOutput...">
 
 The percentile and output column name for each percentile to compute from `inputColumn`. Create each one with [`PctOut(double, String)`](/core/javadoc/io/deephaven/api/agg/Aggregation.html#PctOut(double,java.lang.String)). Each percentile must be from 0.0 to 1.0, inclusive. [`PctOut`](/core/javadoc/io/deephaven/api/agg/Aggregation.html#PctOut(double,java.lang.String)) throws an `IllegalArgumentException` otherwise.
+
+</Param>
+<Param name="ignoreNaN" type="boolean" optional>
+
+Whether to ignore NaN values. Only applies to floating-point columns.
+
+- When set to `true`, NaN values are treated like null values. NaN values are left out of the group, and a group with only null and NaN values returns null.
+- When set to `false`, a group that contains any NaN value returns NaN.
+- When no value is given, the [`AggregationProcessor.percentileIgnoreNaN`](../../../how-to-guides/configuration/configuration-properties.md#aggregations) configuration property decides. The property is `false` unless the server configuration changes it.
+
+To set `ignoreNaN`, also give a value for `average`. A single `boolean` argument always sets `average`.
+
+A result that averages negative infinity and positive infinity is NaN even when NaN values are ignored.
 
 </Param>
 </ParamTable>
@@ -139,17 +154,38 @@ In `resultAveraged`, each group's position rounds down instead of to the nearest
 
 The `MedNumber` column is the same in both tables, because the [`AggMed`](./AggMed.md) call does not change. By default, [`AggMed`](./AggMed.md) averages the two middle values of an even-sized group, which is the same calculation as `AggPct(0.5, true, ...)`. At any percentile, `AggPct` with `average` set to `true` averages only when the rounded-down position leaves exactly half of the group's values at or below it. At 0.5 that is every even-sized group. At 0.97 in this example, it is only group `C`.
 
+This example demonstrates the effect of the `ignoreNaN` parameter. Group `A` mixes NaN with other values, group `B` has no NaN values, and group `C` has only NaN values. `KeepNaN` holds the 50th percentile `Number` with `ignoreNaN` set to `false`, and `IgnoreNaN` holds the 50th percentile `Number` with `ignoreNaN` set to `true`.
+
+```groovy order=source,result
+import static io.deephaven.api.agg.Aggregation.AggPct
+
+source = newTable(
+    stringCol("X", "A", "A", "A", "B", "B", "C"),
+    doubleCol("Number", 1.0, NAN_DOUBLE, 3.0, 4.0, 6.0, NAN_DOUBLE),
+)
+
+result = source.aggBy([
+    // average = false, ignoreNaN = false
+    AggPct(0.5, false, false, "KeepNaN = Number"),
+    // average = false, ignoreNaN = true
+    AggPct(0.5, false, true, "IgnoreNaN = Number"),
+], "X")
+```
+
 ## Related documentation
 
 - [Aggregations in Deephaven](../../../conceptual/aggregations.md)
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [How to create multiple summary statistics for groups](../../../how-to-guides/combined-aggregations.md)
+- [Null, NaN, and infinity values](../../../how-to-guides/null-inf-nan.md)
+- [Configuration properties reference](../../../how-to-guides/configuration/configuration-properties.md)
 - [`aggAllBy`](./AggAllBy.md)
 - [`aggBy`](./aggBy.md)
 - [`AggApproxPct`](./AggApproxPct.md)
 - [`AggAvg`](./AggAvg.md)
 - [`AggMed`](./AggMed.md)
 - [`AggSum`](./AggSum.md)
+- [`doubleCol`](../create/doubleCol.md)
 - [`intCol`](../create/intCol.md)
 - [`medianBy`](./medianBy.md)
 - [`newTable`](../create/newTable.md)
@@ -159,6 +195,8 @@ The `MedNumber` column is the same in both tables, because the [`AggMed`](./AggM
 - [`AggPct(double, boolean, String...)` Javadoc](/core/javadoc/io/deephaven/api/agg/Aggregation.html#AggPct(double,boolean,java.lang.String...))
 - [`AggPct(String, PercentileOutput...)` Javadoc](/core/javadoc/io/deephaven/api/agg/Aggregation.html#AggPct(java.lang.String,io.deephaven.api.agg.util.PercentileOutput...))
 - [`AggPct(String, boolean, PercentileOutput...)` Javadoc](/core/javadoc/io/deephaven/api/agg/Aggregation.html#AggPct(java.lang.String,boolean,io.deephaven.api.agg.util.PercentileOutput...))
+- [`AggPct(double, boolean, boolean, String...)` Javadoc](/core/javadoc/io/deephaven/api/agg/Aggregation.html#AggPct(double,boolean,boolean,java.lang.String...))
+- [`AggPct(String, boolean, boolean, PercentileOutput...)` Javadoc](/core/javadoc/io/deephaven/api/agg/Aggregation.html#AggPct(java.lang.String,boolean,boolean,io.deephaven.api.agg.util.PercentileOutput...))
 - [`PctOut` Javadoc](/core/javadoc/io/deephaven/api/agg/Aggregation.html#PctOut(double,java.lang.String))
 - [`AggSpec.percentile` Javadoc](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#percentile(double))
 - [`AggSpecPercentile` Javadoc](/core/javadoc/io/deephaven/api/agg/spec/AggSpecPercentile.html)

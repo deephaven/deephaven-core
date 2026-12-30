@@ -21,7 +21,7 @@ import static io.deephaven.replication.ReplicationUtils.replaceRegion;
 /**
  * Replicates CharStaticPercentileOperator to the other primitive types. Int, long, float and double results may average
  * the two middle values, which their StaticPercentileAverage helpers (replicated from the long and float helpers)
- * compute; float and double groups that contain NaN produce NaN.
+ * compute; float and double groups that contain NaN produce NaN, unless the operator ignores NaN.
  */
 public class ReplicateStaticPercentile {
     private static final String TASK = "replicateStaticPercentile";
@@ -73,7 +73,8 @@ public class ReplicateStaticPercentile {
 
     /**
      * Float and double results have the value type whether or not they are averaged, so one result column serves both.
-     * A group that receives a NaN produces NaN, so its values are released and it accumulates nothing more.
+     * Unless the operator ignores NaN, a group that receives a NaN produces NaN, so its values are released and it
+     * accumulates nothing more.
      *
      * @param path the replicated operator
      * @param type the capitalized name of the value type, Float or Double
@@ -85,7 +86,10 @@ public class ReplicateStaticPercentile {
         final String nullValue = "NULL_" + type.toUpperCase();
         lines = replaceRegion(lines, "averageFields", List.of(
                 "    private final boolean averageEvenlyDivided;"));
+        lines = replaceRegion(lines, "extraConstructorParams", List.of(
+                "            final boolean ignoreNaN,"));
         lines = replaceRegion(lines, "resultConstructor", List.of(
+                "        this.ignoreNaN = ignoreNaN;",
                 "        this.averageEvenlyDivided = averageEvenlyDivided;",
                 "        result = new " + type + "ArraySource();"));
         lines = replaceRegion(lines, "averagedResult", averagedResult("result", nullValue, type));
@@ -94,13 +98,21 @@ public class ReplicateStaticPercentile {
                 "     * Stands in for the array of a destination that has received a NaN value; its result is NaN, and it",
                 "     * accumulates nothing more.",
                 "     */",
-                "    private static final " + primitive + "[] NAN_RECEIVED = new " + primitive + "[0];"));
+                "    private static final " + primitive + "[] NAN_RECEIVED = new " + primitive + "[0];",
+                "    /**",
+                "     * Whether NaN values are left out of the arrays, as null values are. When true, no destination holds",
+                "     * {@link #NAN_RECEIVED}.",
+                "     */",
+                "    private final boolean ignoreNaN;"));
         lines = replaceRegion(lines, "skipDestination", List.of(
                 "        if (array == NAN_RECEIVED) {",
                 "            return;",
                 "        }"));
         lines = replaceRegion(lines, "appendValue", List.of(
                 "            if (" + type + ".isNaN(value)) {",
+                "                if (ignoreNaN) {",
+                "                    continue;",
+                "                }",
                 "                arrays.getAndSetUnsafe(destination, NAN_RECEIVED);",
                 "                return;",
                 "            } else if (value != " + nullValue + ") {",
