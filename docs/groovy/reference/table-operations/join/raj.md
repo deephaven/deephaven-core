@@ -20,7 +20,7 @@ Match columns can be of any data type, with two restrictions:
 
 Null values in exact match columns match each other. Custom objects used as keys in exact match columns must implement consistent `equals` and `hashCode` methods.
 
-In the last match column, null sorts before every other value, and `NaN` sorts after every other value. This ordering can produce unexpected matches. A right table row with a `NaN` value matches when no other value qualifies, and a left table row with a null value matches the smallest right table value. To avoid these matches, filter out rows with null or `NaN` values in the last match column before the join.
+In the last match column, null sorts before every other value, and `NaN` sorts after every other value. This ordering can produce unexpected matches. A right table row with a `NaN` value matches when no other value qualifies, and a left table row with a null value matches the smallest right table value. With `<` instead of `<=`, null does not match null, and `NaN` does not match `NaN`. To avoid these matches, filter out rows with null or `NaN` values in the last match column before the join.
 
 When several right table rows have equal values in every match column and all qualify as the closest match, `raj` uses the first of those rows in the right table.
 

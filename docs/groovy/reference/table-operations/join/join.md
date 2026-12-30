@@ -143,7 +143,7 @@ result = leftRenamed.join(right, "DeptNumber = DeptID", "DeptName")
 
 The match columns and columns to add can also be passed as collections of [`JoinMatch`](/core/javadoc/io/deephaven/api/JoinMatch.html) and [`JoinAddition`](/core/javadoc/io/deephaven/api/JoinAddition.html) objects. This form is useful when code builds the column pairs or reuses them across joins. The following example performs the join on `DeptNumber` and `DeptID` from the previous example:
 
-```groovy test-set=1 order=result
+```groovy test-set=1 order=null
 result = leftRenamed.join(right, JoinMatch.from("DeptNumber = DeptID"), JoinAddition.from("DeptName"))
 ```
 
