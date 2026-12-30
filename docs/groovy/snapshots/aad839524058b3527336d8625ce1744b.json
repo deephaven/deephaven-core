@@ -1,0 +1,1 @@
+{"file":"reference/table-operations/metadata/numColumns.md","objects":{"source":{"type":"Table","data":{"columns":[{"name":"Name","type":"java.lang.String"},{"name":"Value","type":"int"},{"name":"Price","type":"double"}],"rows":[[{"value":"A"},{"value":"1"},{"value":"2.5000"}],[{"value":"B"},{"value":"2"},{"value":"3.7500"}]]}},":log":{"type":"Log","data":"3\n"}}}

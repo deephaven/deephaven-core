@@ -137,32 +137,28 @@ class _ParsedParam:
                     else:
                         self.arg_converter = effective_type
 
-                        # Optional typehint on primitive types requires checking for DH nulls
+                        # Optional typehint on primitive types requires checking for nulls
                         if "N" in self.encoded_types:
-                            if null_value := _PRIMITIVE_DTYPE_NULL_MAP.get(
+                            # Non-primitive types are not in the map, and jpy passes their nulls as None
+                            null_value = _PRIMITIVE_DTYPE_NULL_MAP.get(
                                 dtypes.from_np_dtype(_code_np_dtype(arg_type_str))
-                            ):
-                                if effective_type in {int, float, bool}:
-                                    self.arg_converter = partial(
-                                        lambda nv, x: None if x == nv else x, null_value
-                                    )
-                                else:
-                                    self.arg_converter = partial(
-                                        lambda nv, x: (
-                                            None if x == nv else effective_type(x)
-                                        ),
-                                        null_value,
-                                    )
+                            )
+                            if effective_type in {int, float, bool}:
+                                self.arg_converter = partial(
+                                    lambda nv, x: None if x == nv else x, null_value
+                                )
+                            else:
+                                self.arg_converter = partial(
+                                    lambda nv, t, x: None if x == nv else t(x),
+                                    null_value,
+                                    effective_type,
+                                )
 
                         # JPY does the conversion for these types
                         if self.arg_converter in {int, float, bool}:
                             self.arg_converter = None
 
-                        if (
-                            self.arg_converter
-                            and isinstance(self.arg_converter, type)
-                            and issubclass(self.arg_converter, np.generic)
-                        ):
+                        if issubclass(effective_type, np.generic):
                             # because numpy scalar types are significantly slower than Python built-in scalar types,
                             # we'll continue to find a Python scalar type that can be used to convert the argument
                             continue

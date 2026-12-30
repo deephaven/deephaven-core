@@ -411,7 +411,9 @@ def dh_null_to_nan(np_array: np.ndarray, type_promotion: bool = False) -> np.nda
         raise DHError(message="The given np_array argument is not a numpy array.")
 
     dtype = dtypes.from_np_dtype(np_array.dtype)
-    if dh_null := _PRIMITIVE_DTYPE_NULL_MAP.get(dtype):
+    # Boolean arrays are read as bytes below, so they use the byte null
+    null_dtype = dtypes.byte if dtype is dtypes.bool_ else dtype
+    if dh_null := _PRIMITIVE_DTYPE_NULL_MAP.get(null_dtype):
         if dtype in (dtypes.float32, dtypes.float64):
             np_array = np.copy(np_array)
             np_array[np_array == dh_null] = np.nan

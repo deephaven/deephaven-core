@@ -39,6 +39,7 @@ dependencies {
     testRuntimeOnly libs.junit.platform.launcher
 
     testImplementation libs.awssdk.s3.transfer.manager
+    testImplementation platform(libs.netty.bom)
     testImplementation libs.testcontainers
     testImplementation libs.testcontainers.junit.jupiter
 

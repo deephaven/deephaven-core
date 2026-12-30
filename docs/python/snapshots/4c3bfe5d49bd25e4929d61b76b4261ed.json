@@ -1,0 +1,1 @@
+{"file":"reference/client-api/session/fetch-table.md","objects":{":log":{"type":"Log","data":"pyarrow.Table\nX: int32\nY: int32\n----\nX: [[0,1,2,3,4,5,6,7,8,9]]\nY: [[0,2,4,6,8,10,12,14,16,18]]\n"}}}
