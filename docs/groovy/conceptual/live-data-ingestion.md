@@ -60,7 +60,7 @@ A [`TablePublisher`](../reference/table-operations/create/TablePublisher.md) is 
 
 The following example stands in for a sensor feed. A background thread adds one reading per second for a minute:
 
-```groovy ticking-table test-set=1 order=null
+```groovy ticking-table test-set=1 order=null reset
 import io.deephaven.engine.table.ColumnDefinition
 import io.deephaven.engine.table.TableDefinition
 import io.deephaven.stream.TablePublisher
