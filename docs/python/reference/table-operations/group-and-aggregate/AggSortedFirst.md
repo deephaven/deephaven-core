@@ -15,7 +15,7 @@ sorted_first(order_by: str, cols: str | Sequence[str] | None = None) -> Aggregat
 <ParamTable>
 <Param name="order_by" type="str">
 
-The column to sort by, in ascending order. Null values sort first, so a row with a null sort value is selected. See the [sort order rules](../../../how-to-guides/sort.md#sort-order-rules).
+The column to sort by, in ascending order. Null values sort first, so a row with a null sort value is selected. See the [sort order rules](../../../how-to-guides/sort.md#sort-order-rules). The sort column cannot be an array column, such as `int[]`.
 
 </Param>
 <Param name="cols" type="str | Sequence[str] | None" optional>

@@ -48,7 +48,7 @@ When the source table is refreshing, the result updates as rows are added, remov
 
 ## When to use `agg.weighted_avg`
 
-Use `agg.weighted_avg` in [`agg_by`](./aggBy.md) to compute weighted averages of selected columns, rename the output, or compute weighted averages alongside other [aggregations](../../../how-to-guides/combined-aggregations.md) for the same groups. When the weighted average is the only aggregation you need and you want it for every column except the key columns and the weight column, use [`weighted_avg_by`](./weighted-avg-by.md), which needs no aggregation object. `agg.weighted_avg` also works as one of the aggregations passed to [`rollup`](../create/rollup.md).
+Use `agg.weighted_avg` in [`agg_by`](./aggBy.md) to compute weighted averages of selected columns, rename the output, or compute weighted averages alongside other [aggregations](../../../how-to-guides/combined-aggregations.md) for the same groups. When the weighted average is the only aggregation you need and you want it for every column except the key columns and the weight column, use [`weighted_avg_by`](./weighted-avg-by.md), which needs no aggregation object. `agg.weighted_avg` also works as one of the aggregations passed to [`rollup`](../create/rollup.md). In a rollup, a parent row shows `NaN` if one of its child groups has positive and negative weights that add up to zero, even when the total weight of the parent row is not zero.
 
 ## Examples
 

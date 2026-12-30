@@ -16,12 +16,12 @@ AggSortedLast(sortColumns, pairs...)
 <ParamTable>
 <Param name="sortColumn" type="String">
 
-The column to sort by, in ascending order. `NaN` values sort last, so a row with a `NaN` sort value is selected. See the [sort order rules](../../../how-to-guides/sort.md#sort-order-rules).
+The column to sort by, in ascending order. `NaN` values sort last, so a row with a `NaN` sort value is selected. See the [sort order rules](../../../how-to-guides/sort.md#sort-order-rules). The sort column cannot be an array column, such as `int[]`.
 
 </Param>
 <Param name="sortColumns" type="Collection<? extends String>">
 
-The sort column names. The aggregation sorts each group by these columns in ascending order, in the order given. `NaN` values sort last.
+The sort column names. The aggregation sorts each group by these columns in ascending order, in the order given. `NaN` values sort last. None of them can be an array column.
 
 </Param>
 <Param name="pairs" type="String...">

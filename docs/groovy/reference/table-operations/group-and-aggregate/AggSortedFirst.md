@@ -16,12 +16,12 @@ AggSortedFirst(sortColumns, pairs...)
 <ParamTable>
 <Param name="sortColumn" type="String">
 
-The column to sort by, in ascending order. Null values sort first, so a row with a null sort value is selected. See the [sort order rules](../../../how-to-guides/sort.md#sort-order-rules).
+The column to sort by, in ascending order. Null values sort first, so a row with a null sort value is selected. See the [sort order rules](../../../how-to-guides/sort.md#sort-order-rules). The sort column cannot be an array column, such as `int[]`.
 
 </Param>
 <Param name="sortColumns" type="Collection<? extends String>">
 
-The columns to sort by, applied in the order given. Each sort is ascending, and null values sort first.
+The columns to sort by, applied in the order given. Each sort is ascending, and null values sort first. None of them can be an array column.
 
 </Param>
 <Param name="pairs" type="String...">
