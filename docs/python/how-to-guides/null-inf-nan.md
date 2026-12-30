@@ -198,7 +198,7 @@ result = source.agg_by(
 
 The [`min_by`](../reference/table-operations/group-and-aggregate/minBy.md), [`max_by`](../reference/table-operations/group-and-aggregate/maxBy.md), and [`median_by`](../reference/table-operations/group-and-aggregate/medianBy.md) methods have no `ignore_nan` parameter. Use [`agg_all_by`](../reference/table-operations/group-and-aggregate/AggAllBy.md) instead, with an aggregation such as [`agg.max_(ignore_nan=True)`](../reference/table-operations/group-and-aggregate/AggMax.md).
 
-To change the default for every aggregation that doesn't set `ignore_nan`, use the [aggregation configuration properties](./configuration/configuration-properties.md#aggregations).
+To change the default for every minimum, maximum, median, and percentile aggregation that doesn't set `ignore_nan`, use the [aggregation configuration properties](./configuration/configuration-properties.md#aggregations).
 
 > [!NOTE]
 > A median or percentile that averages negative infinity and positive infinity is NaN, even when `ignore_nan` is `True`.

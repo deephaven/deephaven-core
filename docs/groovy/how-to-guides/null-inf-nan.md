@@ -173,7 +173,7 @@ result = source.aggBy([
 
 The [`minBy`](../reference/table-operations/group-and-aggregate/minBy.md), [`maxBy`](../reference/table-operations/group-and-aggregate/maxBy.md), and [`medianBy`](../reference/table-operations/group-and-aggregate/medianBy.md) methods have no `ignoreNaN` parameter. Use [`aggAllBy`](../reference/table-operations/group-and-aggregate/AggAllBy.md) instead, with an aggregation such as [`AggSpec.max(true)`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#max(boolean)).
 
-To change the default for every aggregation that doesn't set `ignoreNaN`, use the [aggregation configuration properties](./configuration/configuration-properties.md#aggregations).
+To change the default for every minimum, maximum, median, and percentile aggregation that doesn't set `ignoreNaN`, use the [aggregation configuration properties](./configuration/configuration-properties.md#aggregations).
 
 > [!NOTE]
 > A median or percentile that averages negative infinity and positive infinity is NaN, even when `ignoreNaN` is `true`.
