@@ -518,6 +518,8 @@ Deephaven provides two approaches for building custom user interfaces:
 
 - **[`web-client-ui`](https://github.com/deephaven/web-client-ui)**: JavaScript/TypeScript components for building custom web applications with full control over the front end.
 
+For how a scripted UI runs, stays current with live data, and becomes an application, see [How scripted UIs and applications work](./scripting-ui-applications.md).
+
 ## The whole is greater than…
 
 Deephaven is the result of evolution. Its architecture grew out of requests and feedback from sophisticated users and many years of R&D by a dedicated development team. Compelling problem sets deserve prolonged attention, and servicing real-time app-dev and data science use cases certainly qualifies.
@@ -533,6 +535,7 @@ Deephaven Community Core is modular by design. Modularity follows modern best pr
 - [Table update model](./table-update-model.md)
 - [Periodic Update Graph](./periodic-update-graph-configuration.md)
 - [Table types](./table-types.md)
+- [How scripted UIs and applications work](./scripting-ui-applications.md)
 - [What is Barrage?](./what-is-barrage.md)
 - [Core API design](./deephaven-core-api.md)
 - [Parallelizing queries](./query-engine/parallelization.md)

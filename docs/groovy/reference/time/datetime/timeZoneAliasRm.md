@@ -2,12 +2,15 @@
 title: timeZoneAliasRm
 ---
 
-The `timeZoneAliasAdd` method removes a time zone alias.
+`timeZoneAliasRm` removes a time zone alias. It can remove an alias added with [`timeZoneAliasAdd`](./timeZoneAliasAdd.md) or a default alias, such as `ET`. To learn more, see [Time zones and aliases](../../../conceptual/time-in-deephaven.md#time-zones-and-aliases).
+
+> [!WARNING]
+> Do not use this method in a table operation. It changes a setting for the whole server, and table operations should _never_ change server-wide settings.
 
 ## Syntax
 
-```
-timeZoneAliasRm(alias, timeZone)
+```groovy syntax
+timeZoneAliasRm(alias)
 ```
 
 ## Parameters
@@ -15,26 +18,28 @@ timeZoneAliasRm(alias, timeZone)
 <ParamTable>
 <Param name="alias" type="String">
 
-The new alias name.
-
-</Param>
-<Param name="timeZone" type="String">
-
-The [ZoneId](https://docs.oracle.com/en/java/javase/17/docs//api/java.base/java/time/ZoneId.html) name.
+The alias to remove.
 
 </Param>
 </ParamTable>
 
+## Returns
+
+`true` if the alias was removed, or `false` if it did not exist.
+
 ## Examples
 
-```groovy reset
-timeZoneAliasRm("ET")
+The following example removes the default alias `ET`. After that, [`parseTimeZoneQuiet`](./parseTimeZoneQuiet.md) returns `null` because `ET` is no longer a time zone name.
+
+```groovy order=:log reset
+println timeZoneAliasRm("ET")
 
 println parseTimeZoneQuiet("ET")
 ```
 
-## Related Documentation
+## Related documentation
 
 - [Time in Deephaven](../../../conceptual/time-in-deephaven.md)
 - [`parseTimeZoneQuiet`](./parseTimeZoneQuiet.md)
-- [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/time/DateTimeUtils.html#timeZoneAliasRm(java.lang.String))
+- [`timeZoneAliasAdd`](./timeZoneAliasAdd.md)
+- [Javadoc](/core/javadoc/io/deephaven/time/DateTimeUtils.html#timeZoneAliasRm(java.lang.String))
