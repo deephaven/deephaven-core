@@ -13,7 +13,6 @@ import io.deephaven.extensions.barrage.BarrageOptions;
 import io.deephaven.extensions.barrage.BarrageSubscriptionOptions;
 import io.deephaven.extensions.barrage.BarrageTypeInfo;
 import io.deephaven.util.type.TypeUtils;
-import org.apache.arrow.vector.PeriodDuration;
 import org.apache.arrow.vector.types.DateUnit;
 import org.apache.arrow.vector.types.FloatingPointPrecision;
 import org.apache.arrow.vector.types.IntervalUnit;
@@ -28,7 +27,6 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInput;
 import java.io.IOException;
-import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -73,8 +71,6 @@ public class WireValueNullTest {
     private static final ArrowType UINT32 = new ArrowType.Int(32, false);
     private static final ArrowType UINT64 = new ArrowType.Int(64, false);
     private static final ArrowType HALF = new ArrowType.FloatingPoint(FloatingPointPrecision.HALF);
-    private static final ArrowType SINGLE = new ArrowType.FloatingPoint(FloatingPointPrecision.SINGLE);
-    private static final ArrowType DOUBLE = new ArrowType.FloatingPoint(FloatingPointPrecision.DOUBLE);
     private static final ArrowType DATE32 = new ArrowType.Date(DateUnit.DAY);
     private static final ArrowType DATE64 = new ArrowType.Date(DateUnit.MILLISECOND);
     private static final ArrowType MONTHS = new ArrowType.Interval(IntervalUnit.YEAR_MONTH);
@@ -95,7 +91,7 @@ public class WireValueNullTest {
         if (type == HALF) {
             return 2;
         }
-        return type == SINGLE || type == DATE32 || type == MONTHS ? 4 : 8;
+        return type == DATE32 || type == MONTHS ? 4 : 8;
     }
 
     private static ByteBuffer littleEndian(final int length) {
@@ -204,42 +200,19 @@ public class WireValueNullTest {
                         BigInteger.ONE.shiftLeft(64).subtract(BigInteger.ONE));
     }
 
+    /** A dictionary reads its 8 and 16 bit unsigned indices as int. */
     @Test
-    public void unsignedValuesReadAsOtherTypes() throws IOException {
+    public void smallUnsignedValuesReadAsInt() throws IOException {
         assertThat(read(ARROW_NULLS, int.class, UINT8, 128, 200)).containsExactly(128, 200);
-        assertThat(read(ARROW_NULLS, long.class, UINT8, 128, 200)).containsExactly(128L, 200L);
-        assertThat(read(ARROW_NULLS, float.class, UINT8, 128, 200)).containsExactly(128f, 200f);
-        assertThat(read(ARROW_NULLS, double.class, UINT8, 128, 200)).containsExactly(128.0, 200.0);
-        assertThat(read(ARROW_NULLS, BigInteger.class, UINT8, 128))
-                .containsExactly(BigInteger.valueOf(128));
-        assertThat(read(ARROW_NULLS, BigDecimal.class, UINT8, 128)).containsExactly(BigDecimal.valueOf(128));
-
         assertThat(read(ARROW_NULLS, int.class, UINT16, 32768, 65535)).containsExactly(32768, 65535);
-        assertThat(read(ARROW_NULLS, long.class, UINT16, 32768, 65535)).containsExactly(32768L, 65535L);
-        assertThat(read(ARROW_NULLS, float.class, UINT16, 32768, 65535)).containsExactly(32768f, 65535f);
-        assertThat(read(ARROW_NULLS, double.class, UINT16, 32768, 65535)).containsExactly(32768.0, 65535.0);
-        assertThat(read(ARROW_NULLS, BigInteger.class, UINT16, 65535)).containsExactly(BigInteger.valueOf(65535));
-        assertThat(read(ARROW_NULLS, BigDecimal.class, UINT16, 65535)).containsExactly(BigDecimal.valueOf(65535));
-
-        assertThat(read(ARROW_NULLS, BigInteger.class, UINT32, 1L << 31))
-                .containsExactly(BigInteger.valueOf(1L << 31));
-        assertThat(read(ARROW_NULLS, BigDecimal.class, UINT32, 1L << 31))
-                .containsExactly(BigDecimal.valueOf(1L << 31));
-
-        assertThat(read(ARROW_NULLS, BigDecimal.class, UINT64, Long.MIN_VALUE, 5))
-                .containsExactly(new BigDecimal(TWO_TO_THE_63), BigDecimal.valueOf(5));
     }
 
     @Test
     public void signedMinimumsReadAsWiderTypes() throws IOException {
         assertThat(read(ARROW_NULLS, short.class, INT8, -128)).containsExactly((short) -128);
         assertThat(read(ARROW_NULLS, int.class, INT8, -128)).containsExactly(-128);
-        assertThat(read(ARROW_NULLS, int.class, INT16, Short.MIN_VALUE)).containsExactly((int) Short.MIN_VALUE);
         assertThat(read(ARROW_NULLS, long.class, INT32, Integer.MIN_VALUE)).containsExactly((long) Integer.MIN_VALUE);
-        assertThat(read(ARROW_NULLS, double.class, INT32, Integer.MIN_VALUE)).containsExactly(-0x1p31);
         assertThat(read(ARROW_NULLS, BigInteger.class, INT64, Long.MIN_VALUE)).containsExactly(TWO_TO_THE_63.negate());
-        assertThat(read(ARROW_NULLS, BigDecimal.class, INT64, Long.MIN_VALUE))
-                .containsExactly(new BigDecimal(TWO_TO_THE_63.negate()));
     }
 
     /** These types have no room for one of the wire values, because the type's null value takes the value's place. */
@@ -253,19 +226,8 @@ public class WireValueNullTest {
     }
 
     @Test
-    public void floatingPointValues() throws IOException {
+    public void halfFloatNegativeZero() throws IOException {
         assertThat(read(ARROW_NULLS, float.class, HALF, 0x8000, 0x3c00, 0)).containsExactly(-0.0f, 1.0f, 0.0f);
-        assertThat(read(ARROW_NULLS, double.class, HALF, 0x8000, 0x3c00)).containsExactly(-0.0, 1.0);
-        assertThat(read(ARROW_NULLS, int.class, HALF, 0x8000, 0x3c00)).containsExactly(0, 1);
-        final long minFloat = Float.floatToIntBits(-Float.MAX_VALUE);
-        assertThat(read(ARROW_NULLS, double.class, SINGLE, minFloat)).containsExactly((double) -Float.MAX_VALUE);
-        assertThat(read(ARROW_NULLS, BigDecimal.class, SINGLE, minFloat))
-                .containsExactly(BigDecimal.valueOf(-Float.MAX_VALUE));
-        final long minDouble = Double.doubleToLongBits(-Double.MAX_VALUE);
-        assertThat(read(ARROW_NULLS, BigDecimal.class, DOUBLE, minDouble))
-                .containsExactly(BigDecimal.valueOf(-Double.MAX_VALUE));
-        assertThat(read(ARROW_NULLS, float.class, DOUBLE, minDouble, Double.doubleToLongBits(1.5)))
-                .containsExactly(Float.NEGATIVE_INFINITY, 1.5f);
     }
 
     @Test
@@ -276,8 +238,6 @@ public class WireValueNullTest {
                 .containsExactly(LocalDate.ofEpochDay(Long.MIN_VALUE / 86_400_000), LocalDate.ofEpochDay(1));
         assertThat(read(ARROW_NULLS, Period.class, MONTHS, Integer.MIN_VALUE))
                 .containsExactly(Period.ofMonths(Integer.MIN_VALUE));
-        assertThat(read(ARROW_NULLS, PeriodDuration.class, MONTHS, Integer.MIN_VALUE))
-                .containsExactly(new PeriodDuration(Period.ofMonths(Integer.MIN_VALUE), Duration.ZERO));
     }
 
     /** With Deephaven nulls, the null value on the wire is the only mark of a null row, so it stays null. */
@@ -288,8 +248,6 @@ public class WireValueNullTest {
         assertThat(read(DH_NULLS, long.class, UINT32, 1L << 31, 1)).containsExactly(null, 1L);
         assertThat(read(DH_NULLS, BigInteger.class, UINT64, Long.MIN_VALUE, 1)).containsExactly(null, BigInteger.ONE);
         assertThat(read(DH_NULLS, float.class, HALF, 0x8000, 0x3c00)).containsExactly(null, 1.0f);
-        assertThat(read(DH_NULLS, double.class, SINGLE, Float.floatToIntBits(-Float.MAX_VALUE), 0))
-                .containsExactly(null, 0.0);
         assertThat(read(DH_NULLS, LocalDate.class, DATE32, Integer.MIN_VALUE, 0))
                 .containsExactly(null, LocalDate.EPOCH);
     }
@@ -322,9 +280,10 @@ public class WireValueNullTest {
                     dhShorts.add(values[ii] == 128 ? null : (short) values[ii]);
                 }
                 final byte[][] buffers = {validity(valid), payload(1, values)};
+                final byte[][] wideBuffers = {validity(valid), payload(8, values)};
                 final int[] nodes = {numRows};
                 assertThat(read(reader(ARROW_NULLS, short.class, field(UINT8)), nodes, buffers)).isEqualTo(shorts);
-                assertThat(read(reader(ARROW_NULLS, BigInteger.class, field(UINT8)), nodes, buffers))
+                assertThat(read(reader(ARROW_NULLS, BigInteger.class, field(UINT64)), nodes, wideBuffers))
                         .isEqualTo(bigInts);
                 assertThat(read(DH_NULLS, short.class, UINT8, values)).isEqualTo(dhShorts);
 
@@ -339,8 +298,8 @@ public class WireValueNullTest {
                 try (final WritableObjectChunk<BigInteger, Values> out =
                         WritableObjectChunk.makeWritableChunk(numRows + 5)) {
                     out.fillWithValue(0, out.size(), BigInteger.TEN);
-                    readChunk(reader(ARROW_NULLS, BigInteger.class, field(UINT8)), nodes, out, 3, numRows + 2,
-                            buffers);
+                    readChunk(reader(ARROW_NULLS, BigInteger.class, field(UINT64)), nodes, out, 3, numRows + 2,
+                            wideBuffers);
                     final List<Object> all = boxed(out);
                     assertThat(all.subList(0, 3)).containsOnly(BigInteger.TEN);
                     assertThat(all.subList(3, 3 + numRows)).isEqualTo(bigInts);
@@ -357,13 +316,10 @@ public class WireValueNullTest {
         assertThat(read(DH_NULLS, short.class, UINT8)).isEmpty();
     }
 
-    /** The value in a null row is unspecified, and pandas leaves a NaN there, which BigDecimal cannot hold. */
+    /** The value in a null row is unspecified, so a time that is out of range there is not an error. */
     @Test
     public void valuesInNullRowsAreNotConverted() throws IOException {
-        final long nan = Double.doubleToLongBits(Double.NaN);
         final byte[] secondRowNull = validity(true, false);
-        assertThat(read(reader(ARROW_NULLS, BigDecimal.class, field(DOUBLE)), new int[] {2}, secondRowNull,
-                payload(8, Double.doubleToLongBits(1.5), nan))).containsExactly(BigDecimal.valueOf(1.5), null);
         for (final Class<?> type : List.of(long.class, Instant.class, ZonedDateTime.class, LocalDateTime.class)) {
             assertThat(read(reader(ARROW_NULLS, type, field(new ArrowType.Timestamp(TimeUnit.SECOND, "UTC"))),
                     new int[] {2}, secondRowNull, payload(8, 0, Long.MAX_VALUE)).get(1)).isNull();

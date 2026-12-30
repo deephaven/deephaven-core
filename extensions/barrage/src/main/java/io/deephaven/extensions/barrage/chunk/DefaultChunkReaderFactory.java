@@ -68,6 +68,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import static io.deephaven.extensions.barrage.chunk.FactoryHelper.factorForTimeUnit;
+import static io.deephaven.extensions.barrage.chunk.FactoryHelper.maskIfOverflow;
 import static io.deephaven.extensions.barrage.chunk.FactoryHelper.toNanos;
 
 /**
@@ -749,26 +750,27 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
         final ArrowType.FloatingPoint fpType = (ArrowType.FloatingPoint) typeInfo.arrowField().getType();
         switch (fpType.getPrecision()) {
             case HALF:
-                return toByteChunk(new ShortChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final short value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, (byte) Float16.toFloat(value));
+                return ByteChunkReader.transformFrom(new ShortChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        final short value = src.get(ii);
+                        dst.set(dstOffset + ii, value == QueryConstants.NULL_SHORT
+                                ? QueryConstants.NULL_BYTE
+                                : QueryLanguageFunctionUtils.byteCast(Float16.toFloat(value)));
                     }
                 });
 
             case SINGLE:
-                return toByteChunk(new FloatChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final float value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, (byte) value);
+                return ByteChunkReader.transformFrom(new FloatChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        final float value = src.get(ii);
+                        dst.set(dstOffset + ii, QueryLanguageFunctionUtils.byteCast(value));
                     }
                 });
-
             case DOUBLE:
-                return toByteChunk(new DoubleChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final double value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, (byte) value);
+                return ByteChunkReader.transformFrom(new DoubleChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        final double value = src.get(ii);
+                        dst.set(dstOffset + ii, QueryLanguageFunctionUtils.byteCast(value));
                     }
                 });
 
@@ -785,26 +787,27 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
         final ArrowType.FloatingPoint fpType = (ArrowType.FloatingPoint) typeInfo.arrowField().getType();
         switch (fpType.getPrecision()) {
             case HALF:
-                return toCharChunk(new ShortChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final short value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, (char) Float16.toFloat(value));
+                return CharChunkReader.transformFrom(new ShortChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        final short value = src.get(ii);
+                        dst.set(dstOffset + ii, value == QueryConstants.NULL_SHORT
+                                ? QueryConstants.NULL_CHAR
+                                : QueryLanguageFunctionUtils.charCast(Float16.toFloat(value)));
                     }
                 });
 
             case SINGLE:
-                return toCharChunk(new FloatChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final float value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, (char) value);
+                return CharChunkReader.transformFrom(new FloatChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        final float value = src.get(ii);
+                        dst.set(dstOffset + ii, QueryLanguageFunctionUtils.charCast(value));
                     }
                 });
-
             case DOUBLE:
-                return toCharChunk(new DoubleChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final double value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, (char) value);
+                return CharChunkReader.transformFrom(new DoubleChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        final double value = src.get(ii);
+                        dst.set(dstOffset + ii, QueryLanguageFunctionUtils.charCast(value));
                     }
                 });
 
@@ -821,26 +824,27 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
         final ArrowType.FloatingPoint fpType = (ArrowType.FloatingPoint) typeInfo.arrowField().getType();
         switch (fpType.getPrecision()) {
             case HALF:
-                return toShortChunk(new ShortChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final short value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, (short) Float16.toFloat(value));
+                return ShortChunkReader.transformFrom(new ShortChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        final short value = src.get(ii);
+                        dst.set(dstOffset + ii, value == QueryConstants.NULL_SHORT
+                                ? QueryConstants.NULL_SHORT
+                                : QueryLanguageFunctionUtils.shortCast(Float16.toFloat(value)));
                     }
                 });
 
             case SINGLE:
-                return toShortChunk(new FloatChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final float value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, (short) value);
+                return ShortChunkReader.transformFrom(new FloatChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        final float value = src.get(ii);
+                        dst.set(dstOffset + ii, QueryLanguageFunctionUtils.shortCast(value));
                     }
                 });
-
             case DOUBLE:
-                return toShortChunk(new DoubleChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final double value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, (short) value);
+                return ShortChunkReader.transformFrom(new DoubleChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        final double value = src.get(ii);
+                        dst.set(dstOffset + ii, QueryLanguageFunctionUtils.shortCast(value));
                     }
                 });
 
@@ -857,26 +861,27 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
         final ArrowType.FloatingPoint fpType = (ArrowType.FloatingPoint) typeInfo.arrowField().getType();
         switch (fpType.getPrecision()) {
             case HALF:
-                return toIntChunk(new ShortChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final short value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, (int) Float16.toFloat(value));
+                return IntChunkReader.transformFrom(new ShortChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        final short value = src.get(ii);
+                        dst.set(dstOffset + ii, value == QueryConstants.NULL_SHORT
+                                ? QueryConstants.NULL_INT
+                                : QueryLanguageFunctionUtils.intCast(Float16.toFloat(value)));
                     }
                 });
 
             case SINGLE:
-                return toIntChunk(new FloatChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final float value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, (int) value);
+                return IntChunkReader.transformFrom(new FloatChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        final float value = src.get(ii);
+                        dst.set(dstOffset + ii, QueryLanguageFunctionUtils.intCast(value));
                     }
                 });
-
             case DOUBLE:
-                return toIntChunk(new DoubleChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final double value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, (int) value);
+                return IntChunkReader.transformFrom(new DoubleChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        final double value = src.get(ii);
+                        dst.set(dstOffset + ii, QueryLanguageFunctionUtils.intCast(value));
                     }
                 });
 
@@ -893,26 +898,27 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
         final ArrowType.FloatingPoint fpType = (ArrowType.FloatingPoint) typeInfo.arrowField().getType();
         switch (fpType.getPrecision()) {
             case HALF:
-                return toLongChunk(new ShortChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final short value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, (long) Float16.toFloat(value));
+                return LongChunkReader.transformFrom(new ShortChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        final short value = src.get(ii);
+                        dst.set(dstOffset + ii, value == QueryConstants.NULL_SHORT
+                                ? QueryConstants.NULL_LONG
+                                : QueryLanguageFunctionUtils.longCast(Float16.toFloat(value)));
                     }
                 });
 
             case SINGLE:
-                return toLongChunk(new FloatChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final float value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, (long) value);
+                return LongChunkReader.transformFrom(new FloatChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        final float value = src.get(ii);
+                        dst.set(dstOffset + ii, QueryLanguageFunctionUtils.longCast(value));
                     }
                 });
-
             case DOUBLE:
-                return toLongChunk(new DoubleChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final double value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, (long) value);
+                return LongChunkReader.transformFrom(new DoubleChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        final double value = src.get(ii);
+                        dst.set(dstOffset + ii, QueryLanguageFunctionUtils.longCast(value));
                     }
                 });
 
@@ -929,26 +935,31 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
         final ArrowType.FloatingPoint fpType = (ArrowType.FloatingPoint) typeInfo.arrowField().getType();
         switch (fpType.getPrecision()) {
             case HALF:
-                return toObjectChunk(new ShortChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final short value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, BigDecimal.valueOf(Float16.toFloat(value)).toBigInteger());
+                return transformToObject(new ShortChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        final short value = src.get(ii);
+                        dst.set(dstOffset + ii, value == QueryConstants.NULL_SHORT
+                                ? null
+                                : BigDecimal.valueOf(Float16.toFloat(value)).toBigInteger());
                     }
                 });
 
             case SINGLE:
-                return toObjectChunk(new FloatChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final float value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, BigDecimal.valueOf(value).toBigInteger());
+                return transformToObject(new FloatChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        final float value = src.get(ii);
+                        dst.set(dstOffset + ii, value == QueryConstants.NULL_FLOAT
+                                ? null
+                                : BigDecimal.valueOf(value).toBigInteger());
                     }
                 });
-
             case DOUBLE:
-                return toObjectChunk(new DoubleChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final double value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, BigDecimal.valueOf(value).toBigInteger());
+                return transformToObject(new DoubleChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        final double value = src.get(ii);
+                        dst.set(dstOffset + ii, value == QueryConstants.NULL_DOUBLE
+                                ? null
+                                : BigDecimal.valueOf(value).toBigInteger());
                     }
                 });
 
@@ -976,10 +987,10 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
                 return new FloatChunkReader(options);
 
             case DOUBLE:
-                return toFloatChunk(new DoubleChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final double value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, (float) value);
+                return FloatChunkReader.transformFrom(new DoubleChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        final double value = src.get(ii);
+                        dst.set(dstOffset + ii, QueryLanguageFunctionUtils.floatCast(value));
                     }
                 });
 
@@ -996,18 +1007,20 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
         final ArrowType.FloatingPoint fpType = (ArrowType.FloatingPoint) typeInfo.arrowField().getType();
         switch (fpType.getPrecision()) {
             case HALF:
-                return toDoubleChunk(new ShortChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final short value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, Float16.toFloat(value));
+                return DoubleChunkReader.transformFrom(new ShortChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        final short value = src.get(ii);
+                        dst.set(dstOffset + ii, value == QueryConstants.NULL_SHORT
+                                ? QueryConstants.NULL_DOUBLE
+                                : Float16.toFloat(value));
                     }
                 });
 
             case SINGLE:
-                return toDoubleChunk(new FloatChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final float value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, value);
+                return DoubleChunkReader.transformFrom(new FloatChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        final float value = src.get(ii);
+                        dst.set(dstOffset + ii, QueryLanguageFunctionUtils.doubleCast(value));
                     }
                 });
 
@@ -1027,29 +1040,34 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
         final ArrowType.FloatingPoint fpType = (ArrowType.FloatingPoint) typeInfo.arrowField().getType();
         switch (fpType.getPrecision()) {
             case HALF:
-                return toObjectChunk(new ShortChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final short value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, BigDecimal.valueOf(Float16.toFloat(value)));
+                return transformToObject(new ShortChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        final short value = src.get(ii);
+                        dst.set(dstOffset + ii, value == QueryConstants.NULL_SHORT
+                                ? null
+                                : BigDecimal.valueOf(Float16.toFloat(value)));
                     }
                 });
 
             case SINGLE:
-                return toObjectChunk(new FloatChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final float value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, BigDecimal.valueOf(value));
+                return transformToObject(new FloatChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        final float value = src.get(ii);
+                        dst.set(dstOffset + ii, value == QueryConstants.NULL_FLOAT
+                                ? null
+                                : BigDecimal.valueOf(value));
                     }
                 });
 
             case DOUBLE:
-                return toObjectChunk(new DoubleChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final double value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, BigDecimal.valueOf(value));
+                return transformToObject(new DoubleChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        final double value = src.get(ii);
+                        dst.set(dstOffset + ii, value == QueryConstants.NULL_DOUBLE
+                                ? null
+                                : BigDecimal.valueOf(value));
                     }
                 });
-
             default:
                 throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT,
                         "Unexpected floating point precision: " + fpType.getPrecision());
@@ -1358,35 +1376,35 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
             case 16:
                 // note chars/shorts may overflow; but user has asked for this
                 if (unsigned) {
-                    return toByteChunk(new CharChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                        for (int ii = 0; ii < length; ++ii) {
-                            final char value = src.get(srcOffset + ii);
-                            dst.set(dstOffset + ii, (byte) value);
-                        }
-                    });
+                    return ByteChunkReader.transformFrom(new CharChunkReader(options),
+                            (src, dst, dstOffset) -> {
+                                for (int ii = 0; ii < src.size(); ++ii) {
+                                    dst.set(dstOffset + ii, QueryLanguageFunctionUtils.byteCast(src.get(ii)));
+                                }
+                            });
                 }
-                return toByteChunk(new ShortChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final short value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, (byte) value);
-                    }
-                });
+                return ByteChunkReader.transformFrom(new ShortChunkReader(options),
+                        (src, dst, dstOffset) -> {
+                            for (int ii = 0; ii < src.size(); ++ii) {
+                                dst.set(dstOffset + ii, QueryLanguageFunctionUtils.byteCast(src.get(ii)));
+                            }
+                        });
             case 32:
                 // note ints may overflow; but user has asked for this
-                return toByteChunk(new IntChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final int value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, (byte) value);
-                    }
-                });
+                return ByteChunkReader.transformFrom(new IntChunkReader(options),
+                        (src, dst, dstOffset) -> {
+                            for (int ii = 0; ii < src.size(); ++ii) {
+                                dst.set(dstOffset + ii, QueryLanguageFunctionUtils.byteCast(src.get(ii)));
+                            }
+                        });
             case 64:
                 // note longs may overflow; but user has asked for this
-                return toByteChunk(new LongChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final long value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, (byte) value);
-                    }
-                });
+                return ByteChunkReader.transformFrom(new LongChunkReader(options),
+                        (src, dst, dstOffset) -> {
+                            for (int ii = 0; ii < src.size(); ++ii) {
+                                dst.set(dstOffset + ii, QueryLanguageFunctionUtils.byteCast(src.get(ii)));
+                            }
+                        });
             default:
                 throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, "Unexpected bit width: " + bitWidth);
         }
@@ -1411,30 +1429,30 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
                 });
             case 16:
                 if (unsigned) {
-                    return toShortChunk(new CharChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                        for (int ii = 0; ii < length; ++ii) {
-                            final char value = src.get(srcOffset + ii);
-                            dst.set(dstOffset + ii, (short) value);
-                        }
-                    });
+                    return ShortChunkReader.transformFrom(new CharChunkReader(options),
+                            (src, dst, dstOffset) -> {
+                                for (int ii = 0; ii < src.size(); ++ii) {
+                                    dst.set(dstOffset + ii, QueryLanguageFunctionUtils.shortCast(src.get(ii)));
+                                }
+                            });
                 }
                 return new ShortChunkReader(options);
             case 32:
                 // note ints may overflow; but user has asked for this
-                return toShortChunk(new IntChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final int value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, (short) value);
-                    }
-                });
+                return ShortChunkReader.transformFrom(new IntChunkReader(options),
+                        (src, dst, dstOffset) -> {
+                            for (int ii = 0; ii < src.size(); ++ii) {
+                                dst.set(dstOffset + ii, QueryLanguageFunctionUtils.shortCast(src.get(ii)));
+                            }
+                        });
             case 64:
                 // note longs may overflow; but user has asked for this
-                return toShortChunk(new LongChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final long value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, (short) value);
-                    }
-                });
+                return ShortChunkReader.transformFrom(new LongChunkReader(options),
+                        (src, dst, dstOffset) -> {
+                            for (int ii = 0; ii < src.size(); ++ii) {
+                                dst.set(dstOffset + ii, QueryLanguageFunctionUtils.shortCast(src.get(ii)));
+                            }
+                        });
             default:
                 throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, "Unexpected bit width: " + bitWidth);
         }
@@ -1466,23 +1484,24 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
                         }
                     });
                 }
-                return toIntChunk(new ShortChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final short value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, value);
-                    }
-                });
+                return IntChunkReader.transformFrom(new ShortChunkReader(options),
+                        (src, dst, dstOffset) -> {
+                            for (int ii = 0; ii < src.size(); ++ii) {
+                                dst.set(dstOffset + ii, maskIfOverflow(unsigned, Short.BYTES,
+                                        QueryLanguageFunctionUtils.intCast(src.get(ii))));
+                            }
+                        });
             case 32:
                 // note unsigned int may overflow; but user has asked for this
                 return new IntChunkReader(options);
             case 64:
                 // note longs may overflow; but user has asked for this
-                return toIntChunk(new LongChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final long value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, (int) value);
-                    }
-                });
+                return IntChunkReader.transformFrom(new LongChunkReader(options),
+                        (src, dst, dstOffset) -> {
+                            for (int ii = 0; ii < src.size(); ++ii) {
+                                dst.set(dstOffset + ii, QueryLanguageFunctionUtils.intCast(src.get(ii)));
+                            }
+                        });
             default:
                 throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, "Unexpected bit width: " + bitWidth);
         }
@@ -1498,28 +1517,29 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
 
         switch (bitWidth) {
             case 8:
-                final int byteMask = unsigned ? 0xFF : -1;
-                return toLongChunk(new ByteChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final byte value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, value & byteMask);
-                    }
-                });
+                return LongChunkReader.transformFrom(new ByteChunkReader(options),
+                        (src, dst, dstOffset) -> {
+                            for (int ii = 0; ii < src.size(); ++ii) {
+                                dst.set(dstOffset + ii, maskIfOverflow(unsigned, Byte.BYTES,
+                                        QueryLanguageFunctionUtils.longCast(src.get(ii))));
+                            }
+                        });
             case 16:
                 if (unsigned) {
-                    return toLongChunk(new CharChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                        for (int ii = 0; ii < length; ++ii) {
-                            final char value = src.get(srcOffset + ii);
-                            dst.set(dstOffset + ii, value);
-                        }
-                    });
+                    return LongChunkReader.transformFrom(new CharChunkReader(options),
+                            (src, dst, dstOffset) -> {
+                                for (int ii = 0; ii < src.size(); ++ii) {
+                                    dst.set(dstOffset + ii, QueryLanguageFunctionUtils.longCast(src.get(ii)));
+                                }
+                            });
                 }
-                return toLongChunk(new ShortChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final short value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, value);
-                    }
-                });
+                return LongChunkReader.transformFrom(new ShortChunkReader(options),
+                        (src, dst, dstOffset) -> {
+                            for (int ii = 0; ii < src.size(); ++ii) {
+                                dst.set(dstOffset + ii, maskIfOverflow(unsigned, Short.BYTES,
+                                        QueryLanguageFunctionUtils.longCast(src.get(ii))));
+                            }
+                        });
             case 32:
                 final long intMask = unsigned ? 0xFFFFFFFFL : -1L;
                 return toLongChunk(new IntChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
@@ -1546,34 +1566,31 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
 
         switch (bitWidth) {
             case 8:
-                final int byteMask = unsigned ? 0xFF : -1;
-                return toObjectChunk(new ByteChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final byte value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, BigInteger.valueOf(value & byteMask));
+                return transformToObject(new ByteChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        dst.set(dstOffset + ii, toBigInt(maskIfOverflow(
+                                unsigned, Byte.BYTES, QueryLanguageFunctionUtils.longCast(src.get(ii)))));
                     }
                 });
             case 16:
                 if (unsigned) {
-                    return toObjectChunk(new CharChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                        for (int ii = 0; ii < length; ++ii) {
-                            final char value = src.get(srcOffset + ii);
-                            dst.set(dstOffset + ii, BigInteger.valueOf(value));
+                    return transformToObject(new CharChunkReader(options), (src, dst, dstOffset) -> {
+                        for (int ii = 0; ii < src.size(); ++ii) {
+                            dst.set(dstOffset + ii, toBigInt(QueryLanguageFunctionUtils.longCast(src.get(ii))));
                         }
                     });
                 }
-                return toObjectChunk(new ShortChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final short value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, BigInteger.valueOf(value));
+                return transformToObject(new ShortChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        dst.set(dstOffset + ii, toBigInt(maskIfOverflow(
+                                false, Short.BYTES, QueryLanguageFunctionUtils.longCast(src.get(ii)))));
                     }
                 });
             case 32:
-                final long intMask = unsigned ? 0xFFFFFFFFL : -1L;
-                return toObjectChunk(new IntChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final int value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, BigInteger.valueOf(value & intMask));
+                return transformToObject(new IntChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        dst.set(dstOffset + ii, toBigInt(maskIfOverflow(
+                                unsigned, Integer.BYTES, QueryLanguageFunctionUtils.longCast(src.get(ii)))));
                     }
                 });
             case 64:
@@ -1602,65 +1619,58 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
             final BarrageOptions options) {
         final ArrowType.Int intType = (ArrowType.Int) arrowType;
         final int bitWidth = intType.getBitWidth();
-        final boolean unsigned = !intType.getIsSigned();
+        final boolean signed = intType.getIsSigned();
 
         switch (bitWidth) {
             case 8:
-                final int byteMask = unsigned ? 0xFF : -1;
-                return toFloatChunk(new ByteChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final byte value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, value & byteMask);
-                    }
-                });
+                return FloatChunkReader.transformFrom(new ByteChunkReader(options),
+                        (src, dst, dstOffset) -> {
+                            for (int ii = 0; ii < src.size(); ++ii) {
+                                dst.set(dstOffset + ii, floatCast(src.isNull(ii), src.get(ii)));
+                            }
+                        });
             case 16:
-                if (unsigned) {
-                    return toFloatChunk(new CharChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                        for (int ii = 0; ii < length; ++ii) {
-                            final char value = src.get(srcOffset + ii);
-                            dst.set(dstOffset + ii, value);
-                        }
-                    });
+                if (!signed) {
+                    return FloatChunkReader.transformFrom(new CharChunkReader(options),
+                            (src, dst, dstOffset) -> {
+                                for (int ii = 0; ii < src.size(); ++ii) {
+                                    dst.set(dstOffset + ii, floatCast(src.isNull(ii), src.get(ii)));
+                                }
+                            });
                 }
-                return toFloatChunk(new ShortChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final short value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, value);
-                    }
-                });
+                return FloatChunkReader.transformFrom(new ShortChunkReader(options),
+                        (src, dst, dstOffset) -> {
+                            for (int ii = 0; ii < src.size(); ++ii) {
+                                dst.set(dstOffset + ii, floatCast(src.isNull(ii), src.get(ii)));
+                            }
+                        });
             case 32:
-                if (unsigned) {
-                    // the bits are read as a signed value, so an upper-half value is negative, and 2^31 is null
-                    return FloatChunkReader.transformFrom(new IntChunkReader(options), (src, dst, dstOffset) -> {
-                        for (int ii = 0; ii < src.size(); ++ii) {
-                            dst.set(dstOffset + ii, QueryLanguageFunctionUtils.floatCast(src.get(ii)));
-                        }
-                    });
-                }
-                return toFloatChunk(new IntChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final int value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, value);
-                    }
-                });
+                return FloatChunkReader.transformFrom(new IntChunkReader(options),
+                        (src, dst, dstOffset) -> {
+                            for (int ii = 0; ii < src.size(); ++ii) {
+                                dst.set(dstOffset + ii, floatCast(src.isNull(ii), src.get(ii)));
+                            }
+                        });
             case 64:
-                if (unsigned) {
-                    // the bits are read as a signed value, so an upper-half value is negative, and 2^63 is null
-                    return FloatChunkReader.transformFrom(new LongChunkReader(options), (src, dst, dstOffset) -> {
-                        for (int ii = 0; ii < src.size(); ++ii) {
-                            dst.set(dstOffset + ii, QueryLanguageFunctionUtils.floatCast(src.get(ii)));
-                        }
-                    });
-                }
-                return toFloatChunk(new LongChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final long value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, value);
-                    }
-                });
+                return FloatChunkReader.transformFrom(new LongChunkReader(options),
+                        (src, dst, dstOffset) -> {
+                            for (int ii = 0; ii < src.size(); ++ii) {
+                                dst.set(dstOffset + ii, floatCast(src.isNull(ii), src.get(ii)));
+                            }
+                        });
             default:
                 throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, "Unexpected bit width: " + bitWidth);
         }
+    }
+
+    private static float floatCast(
+            boolean isNull,
+            long value) {
+        if (isNull) {
+            // note that we widen the value coming into this method without proper null handling
+            return QueryConstants.NULL_FLOAT;
+        }
+        return QueryLanguageFunctionUtils.floatCast(value);
     }
 
     private static ChunkReader<WritableDoubleChunk<Values>> intToDouble(
@@ -1669,65 +1679,58 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
             final BarrageOptions options) {
         final ArrowType.Int intType = (ArrowType.Int) arrowType;
         final int bitWidth = intType.getBitWidth();
-        final boolean unsigned = !intType.getIsSigned();
+        final boolean signed = intType.getIsSigned();
 
         switch (bitWidth) {
             case 8:
-                final int byteMask = unsigned ? 0xFF : -1;
-                return toDoubleChunk(new ByteChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final byte value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, value & byteMask);
-                    }
-                });
+                return DoubleChunkReader.transformFrom(new ByteChunkReader(options),
+                        (src, dst, dstOffset) -> {
+                            for (int ii = 0; ii < src.size(); ++ii) {
+                                dst.set(dstOffset + ii, doubleCast(src.isNull(ii), src.get(ii)));
+                            }
+                        });
             case 16:
-                if (unsigned) {
-                    return toDoubleChunk(new CharChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                        for (int ii = 0; ii < length; ++ii) {
-                            final char value = src.get(srcOffset + ii);
-                            dst.set(dstOffset + ii, value);
-                        }
-                    });
+                if (!signed) {
+                    return DoubleChunkReader.transformFrom(new CharChunkReader(options),
+                            (src, dst, dstOffset) -> {
+                                for (int ii = 0; ii < src.size(); ++ii) {
+                                    dst.set(dstOffset + ii, doubleCast(src.isNull(ii), src.get(ii)));
+                                }
+                            });
                 }
-                return toDoubleChunk(new ShortChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final short value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, value);
-                    }
-                });
+                return DoubleChunkReader.transformFrom(new ShortChunkReader(options),
+                        (src, dst, dstOffset) -> {
+                            for (int ii = 0; ii < src.size(); ++ii) {
+                                dst.set(dstOffset + ii, doubleCast(src.isNull(ii), src.get(ii)));
+                            }
+                        });
             case 32:
-                if (unsigned) {
-                    // the bits are read as a signed value, so an upper-half value is negative, and 2^31 is null
-                    return DoubleChunkReader.transformFrom(new IntChunkReader(options), (src, dst, dstOffset) -> {
-                        for (int ii = 0; ii < src.size(); ++ii) {
-                            dst.set(dstOffset + ii, QueryLanguageFunctionUtils.doubleCast(src.get(ii)));
-                        }
-                    });
-                }
-                return toDoubleChunk(new IntChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final int value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, value);
-                    }
-                });
+                return DoubleChunkReader.transformFrom(new IntChunkReader(options),
+                        (src, dst, dstOffset) -> {
+                            for (int ii = 0; ii < src.size(); ++ii) {
+                                dst.set(dstOffset + ii, doubleCast(src.isNull(ii), src.get(ii)));
+                            }
+                        });
             case 64:
-                if (unsigned) {
-                    // the bits are read as a signed value, so an upper-half value is negative, and 2^63 is null
-                    return DoubleChunkReader.transformFrom(new LongChunkReader(options), (src, dst, dstOffset) -> {
-                        for (int ii = 0; ii < src.size(); ++ii) {
-                            dst.set(dstOffset + ii, QueryLanguageFunctionUtils.doubleCast(src.get(ii)));
-                        }
-                    });
-                }
-                return toDoubleChunk(new LongChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final long value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, value);
-                    }
-                });
+                return DoubleChunkReader.transformFrom(new LongChunkReader(options),
+                        (src, dst, dstOffset) -> {
+                            for (int ii = 0; ii < src.size(); ++ii) {
+                                dst.set(dstOffset + ii, doubleCast(src.isNull(ii), src.get(ii)));
+                            }
+                        });
             default:
                 throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, "Unexpected bit width: " + bitWidth);
         }
+    }
+
+    private static double doubleCast(
+            boolean isNull,
+            long value) {
+        if (isNull) {
+            // note that we widen the value coming into this method without proper null handling
+            return QueryConstants.NULL_DOUBLE;
+        }
+        return QueryLanguageFunctionUtils.doubleCast(value);
     }
 
     private static ChunkReader<WritableObjectChunk<BigDecimal, Values>> intToBigDecimal(
@@ -1740,49 +1743,37 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
 
         switch (bitWidth) {
             case 8:
-                final int byteMask = unsigned ? 0xFF : -1;
-                return toObjectChunk(new ByteChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final byte value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, BigDecimal.valueOf(value & byteMask));
+                return transformToObject(new ByteChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        dst.set(dstOffset + ii, toBigDecimal(maskIfOverflow(
+                                unsigned, Byte.BYTES, QueryLanguageFunctionUtils.longCast(src.get(ii)))));
                     }
                 });
             case 16:
                 if (unsigned) {
-                    return toObjectChunk(new CharChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                        for (int ii = 0; ii < length; ++ii) {
-                            final char value = src.get(srcOffset + ii);
-                            dst.set(dstOffset + ii, BigDecimal.valueOf(value));
+                    return transformToObject(new CharChunkReader(options), (src, dst, dstOffset) -> {
+                        for (int ii = 0; ii < src.size(); ++ii) {
+                            dst.set(dstOffset + ii, toBigDecimal(QueryLanguageFunctionUtils.longCast(src.get(ii))));
                         }
                     });
                 }
-                return toObjectChunk(new ShortChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final short value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, BigDecimal.valueOf(value));
+                return transformToObject(new ShortChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        dst.set(dstOffset + ii, toBigDecimal(maskIfOverflow(
+                                unsigned, Short.BYTES, QueryLanguageFunctionUtils.longCast(src.get(ii)))));
                     }
                 });
             case 32:
-                final long intMask = unsigned ? 0xFFFFFFFFL : -1L;
-                return toObjectChunk(new IntChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final int value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, BigDecimal.valueOf(value & intMask));
+                return transformToObject(new IntChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        dst.set(dstOffset + ii, toBigDecimal(maskIfOverflow(
+                                unsigned, Integer.BYTES, QueryLanguageFunctionUtils.longCast(src.get(ii)))));
                     }
                 });
             case 64:
-                if (unsigned) {
-                    return toObjectChunk(new LongChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                        for (int ii = 0; ii < length; ++ii) {
-                            final long value = src.get(srcOffset + ii);
-                            dst.set(dstOffset + ii, new BigDecimal(unsignedToBigInteger(value)));
-                        }
-                    });
-                }
-                return toObjectChunk(new LongChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final long value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, BigDecimal.valueOf(value));
+                return transformToObject(new LongChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        dst.set(dstOffset + ii, toBigDecimal(unsigned, src.get(ii)));
                     }
                 });
             default:
@@ -1800,46 +1791,39 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
 
         switch (bitWidth) {
             case 8:
-                if (unsigned) {
-                    // the bits are read as a signed value, so 128 is null and 255 becomes 65535, the null char
-                    return CharChunkReader.transformFrom(new ByteChunkReader(options), (src, dst, dstOffset) -> {
-                        for (int ii = 0; ii < src.size(); ++ii) {
-                            dst.set(dstOffset + ii, QueryLanguageFunctionUtils.charCast(src.get(ii)));
-                        }
-                    });
-                }
-                return toCharChunk(new ByteChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final byte value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, (char) value);
-                    }
-                });
+                return CharChunkReader.transformFrom(new ByteChunkReader(options),
+                        (src, dst, dstOffset) -> {
+                            for (int ii = 0; ii < src.size(); ++ii) {
+                                dst.set(dstOffset + ii, QueryLanguageFunctionUtils.charCast(src.get(ii)));
+                            }
+                        });
             case 16:
                 if (unsigned) {
                     return new CharChunkReader(options);
+                } else {
+                    return CharChunkReader.transformFrom(new ShortChunkReader(options),
+                            (src, dst, dstOffset) -> {
+                                for (int ii = 0; ii < src.size(); ++ii) {
+                                    dst.set(dstOffset + ii, QueryLanguageFunctionUtils.charCast(src.get(ii)));
+                                }
+                            });
                 }
-                return toCharChunk(new ShortChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final short value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, (char) value);
-                    }
-                });
             case 32:
-                // note ints may overflow; but user has asked for this
-                return toCharChunk(new IntChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final int value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, (char) value);
-                    }
-                });
+                // note int mappings to char will overflow; but user has asked for this
+                return CharChunkReader.transformFrom(new IntChunkReader(options),
+                        (src, dst, dstOffset) -> {
+                            for (int ii = 0; ii < src.size(); ++ii) {
+                                dst.set(dstOffset + ii, QueryLanguageFunctionUtils.charCast(src.get(ii)));
+                            }
+                        });
             case 64:
-                // note longs may overflow; but user has asked for this
-                return toCharChunk(new LongChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final long value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, (char) value);
-                    }
-                });
+                // note long mappings to short will overflow; but user has asked for this
+                return CharChunkReader.transformFrom(new LongChunkReader(options),
+                        (src, dst, dstOffset) -> {
+                            for (int ii = 0; ii < src.size(); ++ii) {
+                                dst.set(dstOffset + ii, QueryLanguageFunctionUtils.charCast(src.get(ii)));
+                            }
+                        });
             default:
                 throw Exceptions.statusRuntimeException(Code.INVALID_ARGUMENT, "Unexpected bit width: " + bitWidth);
         }
@@ -2030,10 +2014,12 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
         final ArrowType.Interval intervalType = (ArrowType.Interval) arrowType;
         switch (intervalType.getUnit()) {
             case YEAR_MONTH:
-                return toObjectChunk(new IntChunkReader(options), (src, srcOffset, dst, dstOffset, length) -> {
-                    for (int ii = 0; ii < length; ++ii) {
-                        final int value = src.get(srcOffset + ii);
-                        dst.set(dstOffset + ii, new PeriodDuration(Period.ofMonths(value), Duration.ZERO));
+                return transformToObject(new IntChunkReader(options), (src, dst, dstOffset) -> {
+                    for (int ii = 0; ii < src.size(); ++ii) {
+                        final int value = src.get(ii);
+                        dst.set(dstOffset + ii, value == QueryConstants.NULL_INT
+                                ? null
+                                : new PeriodDuration(Period.ofMonths(value), Duration.ZERO));
                     }
                 });
             case DAY_TIME:
@@ -2055,27 +2041,35 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
         }
     }
 
+    private static BigInteger toBigInt(final long value) {
+        return value == QueryConstants.NULL_LONG ? null : BigInteger.valueOf(value);
+    }
+
     private static BigInteger unsignedToBigInteger(final long value) {
         final BigInteger signed = BigInteger.valueOf(value);
         return value < 0 ? signed.add(TWO_TO_THE_64) : signed;
     }
 
+    private static BigDecimal toBigDecimal(final long value) {
+        return value == QueryConstants.NULL_LONG ? null : BigDecimal.valueOf(value);
+    }
+
+    private static BigDecimal toBigDecimal(final boolean unsigned, final long value) {
+        if (!unsigned) {
+            return toBigDecimal(value);
+        }
+        if (value == QueryConstants.NULL_LONG) {
+            return null;
+        }
+        BigDecimal rv = BigDecimal.valueOf(value);
+        if (value < 0) {
+            rv = rv.add(new BigDecimal(BigInteger.ONE.shiftLeft(64)));
+        }
+        return rv;
+    }
+
     // The helpers below convert the wire values before the null rows are set, so a value that has the bits of the wire
     // type's null value is not read as null.
-
-    private static <WIRE extends WritableChunk<Values>> ChunkReader<WritableByteChunk<Values>> toByteChunk(
-            final WireValueReader<WIRE> wireReader,
-            final WireValueConvertingChunkReader.Converter<WIRE, WritableByteChunk<Values>> converter) {
-        return new WireValueConvertingChunkReader<>(wireReader, WritableByteChunk::makeWritableChunk,
-                WritableChunk::asWritableByteChunk, true, converter);
-    }
-
-    private static <WIRE extends WritableChunk<Values>> ChunkReader<WritableCharChunk<Values>> toCharChunk(
-            final WireValueReader<WIRE> wireReader,
-            final WireValueConvertingChunkReader.Converter<WIRE, WritableCharChunk<Values>> converter) {
-        return new WireValueConvertingChunkReader<>(wireReader, WritableCharChunk::makeWritableChunk,
-                WritableChunk::asWritableCharChunk, true, converter);
-    }
 
     private static <WIRE extends WritableChunk<Values>> ChunkReader<WritableShortChunk<Values>> toShortChunk(
             final WireValueReader<WIRE> wireReader,
@@ -2105,17 +2099,10 @@ public class DefaultChunkReaderFactory implements ChunkReader.Factory {
                 WritableChunk::asWritableFloatChunk, true, converter);
     }
 
-    private static <WIRE extends WritableChunk<Values>> ChunkReader<WritableDoubleChunk<Values>> toDoubleChunk(
-            final WireValueReader<WIRE> wireReader,
-            final WireValueConvertingChunkReader.Converter<WIRE, WritableDoubleChunk<Values>> converter) {
-        return new WireValueConvertingChunkReader<>(wireReader, WritableDoubleChunk::makeWritableChunk,
-                WritableChunk::asWritableDoubleChunk, true, converter);
-    }
-
     private static <T, WIRE extends WritableChunk<Values>> ChunkReader<WritableObjectChunk<T, Values>> toObjectChunk(
             final WireValueReader<WIRE> wireReader,
             final WireValueConvertingChunkReader.Converter<WIRE, WritableObjectChunk<T, Values>> converter) {
-        // skips the null rows: converting one would allocate for nothing, and can throw, as BigDecimal does for a NaN
+        // skips the null rows, because converting one would allocate for nothing
         return new WireValueConvertingChunkReader<>(wireReader, WritableObjectChunk::makeWritableChunk,
                 WritableChunk::asWritableObjectChunk, false, converter);
     }
