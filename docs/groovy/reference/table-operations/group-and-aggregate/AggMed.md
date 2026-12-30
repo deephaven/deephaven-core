@@ -9,6 +9,7 @@ title: AggMed
 ```
 AggMed(average, pairs...)
 AggMed(pairs...)
+AggMed(average, ignoreNaN, pairs...)
 ```
 
 ## Parameters
@@ -27,6 +28,19 @@ The source column(s) for the calculations.
 
 Whether to average the two middle values for even-sized result sets of numeric types. If no value is given, the default behavior is to average the two center values.
 See [AggSpecMedian](https://deephaven.io/core/javadoc/io/deephaven/api/agg/spec/AggSpecMedian.html#averageEvenlyDivided()).
+
+</Param>
+<Param name="ignoreNaN" type="boolean">
+
+Whether to ignore NaN values. Only applies to floating-point columns.
+
+- When set to `true`, NaN values are treated like null values. NaN values are left out of the group, and a group with only null and NaN values returns null.
+- When set to `false`, a group that contains any NaN value returns NaN.
+- When no value is given, the [`AggregationProcessor.percentileIgnoreNaN`](../../../how-to-guides/configuration/configuration-properties.md#aggregations) configuration property decides. The property is `false` unless the server configuration changes it.
+
+To set `ignoreNaN`, also give a value for `average`. A single `boolean` argument always sets `average`.
+
+A result that averages negative infinity and positive infinity is NaN even when NaN values are ignored.
 
 </Param>
 </ParamTable>
@@ -97,12 +111,32 @@ source = newTable(
 result = source.aggBy([AggMed("MedNumber = Number"),AggMax("MaxNumber = Number")], "X")
 ```
 
+This example demonstrates the effect of the `ignoreNaN` parameter. Group `A` mixes NaN with other values, group `B` has no NaN values, and group `C` has only NaN values. `KeepNaN` holds the median `Number` with `ignoreNaN` set to `false`, and `IgnoreNaN` holds the median `Number` with `ignoreNaN` set to `true`.
+
+```groovy order=source,result
+import static io.deephaven.api.agg.Aggregation.AggMed
+
+source = newTable(
+    stringCol("X", "A", "A", "A", "B", "B", "C"),
+    doubleCol("Number", 1.0, NAN_DOUBLE, 3.0, 4.0, 6.0, NAN_DOUBLE),
+)
+
+result = source.aggBy([
+    // average = true, ignoreNaN = false
+    AggMed(true, false, "KeepNaN = Number"),
+    // average = true, ignoreNaN = true
+    AggMed(true, true, "IgnoreNaN = Number"),
+], "X")
+```
+
 <!--TODO: https://github.com/deephaven/deephaven.io/issues/2460 add code examples -->
 
 ## Related documentation
 
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [How to create multiple summary statistics for groups](../../../how-to-guides/combined-aggregations.md)
+- [Null, NaN, and infinity values](../../../how-to-guides/null-inf-nan.md)
+- [Configuration properties reference](../../../how-to-guides/configuration/configuration-properties.md)
 - [`aggBy`](./aggBy.md)
 - [`medianBy`](./medianBy.md)
 - [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/agg/Aggregation.html#AggMed(java.lang.String...))

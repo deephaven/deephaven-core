@@ -2,7 +2,7 @@
 title: minBy
 ---
 
-`minBy` returns the minimum value for each group. Null values are ignored.
+`minBy` returns the minimum value for each group. Null values are ignored. In a `float` or `double` column, a group that contains a `NaN` value produces `NaN` by default. When the [`AggregationProcessor.minMaxIgnoreNaN`](../../../how-to-guides/configuration/configuration-properties.md#aggregations) configuration property is `true`, `minBy` ignores `NaN` values as well.
 
 ## Syntax
 
@@ -89,6 +89,7 @@ result = source.minBy("X", "Y")
 
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [How to perform dedicated aggregations](../../../how-to-guides/dedicated-aggregations.md)
+- [Configuration properties reference](../../../how-to-guides/configuration/configuration-properties.md)
 - [`aggBy`](./aggBy.md)
 - [`AggMin`](./AggMin.md)
 - [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/TableOperations.html#minBy(java.lang.String...))

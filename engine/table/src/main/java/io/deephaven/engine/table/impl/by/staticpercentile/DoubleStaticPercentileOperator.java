@@ -50,6 +50,11 @@ public class DoubleStaticPercentileOperator extends StaticPercentileOperator {
      * accumulates nothing more.
      */
     private static final double[] NAN_RECEIVED = new double[0];
+    /**
+     * Whether NaN values are left out of the arrays, as null values are. When true, no destination holds
+     * {@link #NAN_RECEIVED}.
+     */
+    private final boolean ignoreNaN;
     // endregion nanFields
 
     /**
@@ -57,9 +62,14 @@ public class DoubleStaticPercentileOperator extends StaticPercentileOperator {
      * @param averageEvenlyDivided see {@link io.deephaven.api.agg.spec.AggSpecPercentile#averageEvenlyDivided()}
      * @param name the name of the result column
      */
-    DoubleStaticPercentileOperator(final double percentile, final boolean averageEvenlyDivided, final String name) {
+    DoubleStaticPercentileOperator(
+            // region extraConstructorParams
+            final boolean ignoreNaN,
+            // endregion extraConstructorParams
+            final double percentile, final boolean averageEvenlyDivided, final String name) {
         super(percentile, name);
         // region resultConstructor
+        this.ignoreNaN = ignoreNaN;
         this.averageEvenlyDivided = averageEvenlyDivided;
         result = new DoubleArraySource();
         // endregion resultConstructor
@@ -122,6 +132,9 @@ public class DoubleStaticPercentileOperator extends StaticPercentileOperator {
             final double value = typedValues.get(ii);
             // region appendValue
             if (Double.isNaN(value)) {
+                if (ignoreNaN) {
+                    continue;
+                }
                 arrays.getAndSetUnsafe(destination, NAN_RECEIVED);
                 return;
             } else if (value != NULL_DOUBLE) {

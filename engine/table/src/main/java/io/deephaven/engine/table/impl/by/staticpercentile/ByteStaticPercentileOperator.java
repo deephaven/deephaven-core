@@ -51,7 +51,10 @@ public class ByteStaticPercentileOperator extends StaticPercentileOperator {
      * @param averageEvenlyDivided see {@link io.deephaven.api.agg.spec.AggSpecPercentile#averageEvenlyDivided()}
      * @param name the name of the result column
      */
-    ByteStaticPercentileOperator(final double percentile, final boolean averageEvenlyDivided, final String name) {
+    ByteStaticPercentileOperator(
+            // region extraConstructorParams
+            // endregion extraConstructorParams
+            final double percentile, final boolean averageEvenlyDivided, final String name) {
         super(percentile, name);
         // region resultConstructor
         result = new ByteArraySource();

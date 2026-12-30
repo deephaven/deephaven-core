@@ -2,7 +2,7 @@
 title: maxBy
 ---
 
-`maxBy` returns the maximum value for each group. Null values are ignored.
+`maxBy` returns the maximum value for each group. Null values are ignored. In a `float` or `double` column, a group that contains a `NaN` value produces `NaN` by default. When the [`AggregationProcessor.minMaxIgnoreNaN`](../../../how-to-guides/configuration/configuration-properties.md#aggregations) configuration property is `true`, `maxBy` ignores `NaN` values as well.
 
 ## Syntax
 
@@ -89,6 +89,7 @@ result = source.maxBy("X", "Y")
 
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [How to perform dedicated aggregations](../../../how-to-guides/dedicated-aggregations.md)
+- [Configuration properties reference](../../../how-to-guides/configuration/configuration-properties.md)
 - [`aggBy`](./aggBy.md)
 - [`AggMax`](./AggMax.md)
 - [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/TableOperations.html#maxBy(java.lang.String...))

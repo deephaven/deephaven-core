@@ -1617,6 +1617,39 @@ class TableTestCase(BaseTestCase):
                 cols=["ua = a", "ub = b"], include_nulls=True, non_unique_sentinel=None
             )
 
+    def test_agg_ignore_nan(self):
+        # Key 0 mixes NaN with values, key 1 is all NaN, key 2 mixes null with values, key 3 mixes NaN with null
+        test_table = empty_table(12).update(
+            [
+                "Key = i % 4",
+                "D = Key == 1 || (Key == 0 && i < 4) || (Key == 3 && i < 4) ? NAN_DOUBLE "
+                "    : Key == 3 || (Key == 2 && i < 4) ? NULL_DOUBLE : (double)i",
+                "F = (float)D",
+            ]
+        )
+        no_nan_table = test_table.update(
+            ["D = isNaN(D) ? NULL_DOUBLE : D", "F = isNaN(F) ? NULL_FLOAT : F"]
+        )
+
+        for make_agg in (
+            min_,
+            max_,
+            median,
+            lambda cols=None, **kwargs: pct(0.25, cols, **kwargs),
+        ):
+            default = test_table.agg_by(make_agg(["D", "F"]), "Key")
+            keep_nan = test_table.agg_by(make_agg(["D", "F"], ignore_nan=False), "Key")
+            ignore_nan = test_table.agg_by(make_agg(["D", "F"], ignore_nan=True), "Key")
+            expected = no_nan_table.agg_by(make_agg(["D", "F"]), "Key")
+
+            self.assertTrue(table_equals(keep_nan, default))
+            self.assertEqual(keep_nan.where("isNaN(D) && isNaN(F)").size, 3)
+            self.assertTrue(table_equals(ignore_nan, expected))
+            self.assertEqual(ignore_nan.where("isNull(D) && isNull(F)").size, 2)
+
+            all_by = test_table.agg_all_by(make_agg(ignore_nan=True), "Key")
+            self.assertTrue(table_equals(all_by, expected))
+
     def test_has_columns(self):
         t = empty_table(1).update(["A=i", "B=i", "C=i"])
         self.assertTrue(t.has_columns("B"))

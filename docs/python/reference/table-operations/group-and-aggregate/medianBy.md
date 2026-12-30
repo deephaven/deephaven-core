@@ -2,7 +2,7 @@
 title: median_by
 ---
 
-`median_by` returns the median value for each group. Null values are ignored.
+`median_by` returns the median value for each group. Null values are ignored. In a `float` or `double` column, a group that contains a `NaN` value produces `NaN` by default. When the [`AggregationProcessor.percentileIgnoreNaN`](../../../how-to-guides/configuration/configuration-properties.md#aggregations) configuration property is `true`, `median_by` ignores `NaN` values as well.
 
 ## Syntax
 
@@ -85,6 +85,7 @@ result = source.median_by(by=["X", "Y"])
 
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [How to perform dedicated aggregations](../../../how-to-guides/dedicated-aggregations.md)
+- [Configuration properties reference](../../../how-to-guides/configuration/configuration-properties.md)
 - [`agg_by`](./aggBy.md)
 - [`agg.median`](./AggMed.md)
 - [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/TableOperations.html#medianBy(java.lang.String...))

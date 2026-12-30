@@ -55,7 +55,10 @@ public class IntStaticPercentileOperator extends StaticPercentileOperator {
      * @param averageEvenlyDivided see {@link io.deephaven.api.agg.spec.AggSpecPercentile#averageEvenlyDivided()}
      * @param name the name of the result column
      */
-    IntStaticPercentileOperator(final double percentile, final boolean averageEvenlyDivided, final String name) {
+    IntStaticPercentileOperator(
+            // region extraConstructorParams
+            // endregion extraConstructorParams
+            final double percentile, final boolean averageEvenlyDivided, final String name) {
         super(percentile, name);
         // region resultConstructor
         this.averageEvenlyDivided = averageEvenlyDivided;

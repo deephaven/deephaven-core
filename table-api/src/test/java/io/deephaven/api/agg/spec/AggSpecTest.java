@@ -33,6 +33,42 @@ public class AggSpecTest {
                 .isEqualTo(expected);
     }
 
+    @Test
+    void ignoreNaNUnspecified() {
+        assertThat(AggSpec.min().ignoreNaN()).isEmpty();
+        assertThat(AggSpec.max().ignoreNaN()).isEmpty();
+        assertThat(AggSpec.median().ignoreNaN()).isEmpty();
+        assertThat(AggSpec.median(false).ignoreNaN()).isEmpty();
+        assertThat(AggSpec.percentile(0.5).ignoreNaN()).isEmpty();
+        assertThat(AggSpec.percentile(0.5, true).ignoreNaN()).isEmpty();
+        assertThat(AggSpec.min()).isEqualTo(AggSpec.min());
+        assertThat(AggSpec.max()).isEqualTo(AggSpec.max());
+        assertThat(AggSpec.min().description()).isEqualTo("min");
+        assertThat(AggSpec.max().description()).isEqualTo("max");
+        assertThat(AggSpec.median(false).description()).isEqualTo("median");
+        assertThat(AggSpec.percentile(0.5).description()).isEqualTo("0.50 percentile");
+    }
+
+    @Test
+    void ignoreNaNSpecified() {
+        for (final boolean ignoreNaN : new boolean[] {false, true}) {
+            final String suffix = ignoreNaN ? " (ignoring NaN)" : " (not ignoring NaN)";
+            assertThat(AggSpec.min(ignoreNaN).ignoreNaN()).contains(ignoreNaN);
+            assertThat(AggSpec.max(ignoreNaN).ignoreNaN()).contains(ignoreNaN);
+            assertThat(AggSpec.median(true, ignoreNaN).ignoreNaN()).contains(ignoreNaN);
+            assertThat(AggSpec.percentile(0.5, true, ignoreNaN).ignoreNaN()).contains(ignoreNaN);
+            assertThat(AggSpec.min(ignoreNaN)).isNotEqualTo(AggSpec.min()).isNotEqualTo(AggSpec.min(!ignoreNaN));
+            assertThat(AggSpec.max(ignoreNaN)).isNotEqualTo(AggSpec.max()).isNotEqualTo(AggSpec.max(!ignoreNaN));
+            assertThat(AggSpec.median(true, ignoreNaN)).isNotEqualTo(AggSpec.median(true));
+            assertThat(AggSpec.percentile(0.5, true, ignoreNaN)).isNotEqualTo(AggSpec.percentile(0.5, true));
+            assertThat(AggSpec.min(ignoreNaN).description()).isEqualTo("min" + suffix);
+            assertThat(AggSpec.max(ignoreNaN).description()).isEqualTo("max" + suffix);
+            assertThat(AggSpec.median(false, ignoreNaN).description()).isEqualTo("median" + suffix);
+            assertThat(AggSpec.percentile(0.5, false, ignoreNaN).description())
+                    .isEqualTo("0.50 percentile" + suffix);
+        }
+    }
+
     private static class CountingVisitor implements AggSpec.Visitor {
         private int count = 0;
 
