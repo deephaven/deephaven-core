@@ -332,8 +332,8 @@ def median(
         cols (str | Sequence[str] | None): the column(s) to aggregate, can be renaming expressions, i.e. "new_col = col";
             default is None, only valid when used in Table agg_all_by operation
         average_evenly_divided (bool): when the group size is an even number, whether to average the two middle values
-            for the output value. When set to True, average the two middle values. When set to False, use the smaller
-            value. The default is True. This flag is only valid for numeric types.
+            for the output value. When set to True, average the two middle values. When set to False, use the higher
+            of the two middle values. The default is True. This flag is only valid for numeric types.
         ignore_nan (bool | None): whether to ignore NaN values. When set to True, NaN values are treated like null: NaN
             values are left out of the group, and a group with only null and NaN values produces null. When set to
             False, a group that contains any NaN value produces NaN. The default is None, which uses the value of
@@ -366,7 +366,8 @@ def pct(
             default is None, only valid when used in Table agg_all_by operation
         average_evenly_divided (bool): when the percentile splits the group into two halves, whether to average the two
             middle values for the output value. When set to True, average the two middle values. When set to False, use
-            the smaller value. The default is False. This flag is only valid for numeric types.
+            the value nearest the percentile's position in the sorted group, rounding up at the halfway point. The
+            default is False. This flag is only valid for numeric types.
         ignore_nan (bool | None): whether to ignore NaN values. When set to True, NaN values are treated like null: NaN
             values are left out of the group, and a group with only null and NaN values produces null. When set to
             False, a group that contains any NaN value produces NaN. The default is None, which uses the value of

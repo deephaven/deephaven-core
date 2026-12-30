@@ -181,6 +181,8 @@ public class AggAllBySessionTest extends TableSpecTestBase {
         public void visit(AggSpecMedian median) {
             out.add(AggSpecMedian.of(false));
             out.add(AggSpecMedian.of(true));
+            out.add(AggSpecMedian.of(false, false));
+            out.add(AggSpecMedian.of(false, true));
             out.add(AggSpecMedian.of(true, false));
             out.add(AggSpecMedian.of(true, true));
         }
@@ -196,6 +198,8 @@ public class AggAllBySessionTest extends TableSpecTestBase {
         public void visit(AggSpecPercentile pct) {
             out.add(AggSpecPercentile.of(0.25, false));
             out.add(AggSpecPercentile.of(0.25, true));
+            out.add(AggSpecPercentile.of(0.25, false, false));
+            out.add(AggSpecPercentile.of(0.25, false, true));
             out.add(AggSpecPercentile.of(0.25, true, false));
             out.add(AggSpecPercentile.of(0.25, true, true));
         }

@@ -586,7 +586,7 @@ public class AggregationProcessor implements AggregationContextFactory {
             final Class<?> type = rawInputSource.getType();
             final ColumnSource<?> inputSource = maybeReinterpretInstantAsLong(rawInputSource);
             // only float and double can be NaN; clear the flag for other types so min and max always share sets
-            final boolean typeIgnoresNaN = ignoreNaN && isFloat(type);
+            final boolean newOperatorIgnoresNaN = ignoreNaN && isFloat(type);
 
             final int size = inputSources.size();
             for (int ii = 0; ii < size; ii++) {
@@ -597,7 +597,7 @@ public class AggregationProcessor implements AggregationContextFactory {
                 // a secondary operator reads the sets of the existing operator, so both must agree on whether the sets
                 // hold NaN values
                 if (operator instanceof SsmChunkedMinMaxOperator
-                        && ((SsmChunkedMinMaxOperator) operator).ignoresNaN() == typeIgnoresNaN) {
+                        && ((SsmChunkedMinMaxOperator) operator).ignoresNaN() == newOperatorIgnoresNaN) {
                     final Collection<? extends ColumnSource<?>> resultColumns = operator.getResultColumns().values();
                     Assert.eq(1, "1", resultColumns.size(), "SsmChunkedMinMaxOperator.resultColumns.size()");
                     final Class<?> existingOperatorType = resultColumns.iterator().next().getType();
@@ -608,7 +608,7 @@ public class AggregationProcessor implements AggregationContextFactory {
                     }
                 }
             }
-            addOperator(makeMinOrMaxOperator(type, resultName, isMin, typeIgnoresNaN, isAddOnly || isBlink),
+            addOperator(makeMinOrMaxOperator(type, resultName, isMin, newOperatorIgnoresNaN, isAddOnly || isBlink),
                     inputSource,
                     inputName);
         }

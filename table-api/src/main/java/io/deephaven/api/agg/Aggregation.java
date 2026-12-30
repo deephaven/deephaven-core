@@ -445,7 +445,7 @@ public interface Aggregation {
     /**
      * Create a {@link io.deephaven.api.agg.spec.AggSpecMedian median} aggregation for the supplied column name pairs.
      * For numeric types, if there are an even number of values the result will be an average of the two middle values
-     * if {@code average} is {@code true}, else the result will be the lower of the two middle values.
+     * if {@code average} is {@code true}, else the result will be the higher of the two middle values.
      *
      * <p>
      * A single boolean argument is always {@code average}. To specify whether to ignore NaN values, use
@@ -463,7 +463,7 @@ public interface Aggregation {
     /**
      * Create a {@link io.deephaven.api.agg.spec.AggSpecMedian median} aggregation for the supplied column name pairs.
      * For numeric types, if there are an even number of values the result will be an average of the two middle values
-     * if {@code average} is {@code true}, else the result will be the lower of the two middle values. If
+     * if {@code average} is {@code true}, else the result will be the higher of the two middle values. If
      * {@code ignoreNaN} is {@code true}, NaN values are treated like {@code null} values; if {@code false}, the result
      * for a group that contains any NaN value is NaN.
      *
