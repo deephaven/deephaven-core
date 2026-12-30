@@ -15,7 +15,7 @@ sorted_last(order_by: str, cols: str | Sequence[str] | None = None) -> Aggregati
 <ParamTable>
 <Param name="order_by" type="str">
 
-The column to sort by.
+The column to sort by, in ascending order. `NaN` values sort last, so a row with a `NaN` sort value is selected. See the [sort order rules](../../../how-to-guides/sort.md#sort-order-rules).
 
 </Param>
 <Param name="cols" type="str | Sequence[str] | None" optional>
@@ -40,7 +40,7 @@ When the source table is refreshing, the result updates as rows are added, remov
 
 ## When to use `agg.sorted_last`
 
-For each group, `agg.sorted_last` returns the same value as a [`sort`](../sort/sort.md) operation followed by [`agg.last`](./AggLast.md), except on a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables). There, `sort` orders only the rows of the current update cycle, while `agg.sorted_last` compares every row received since the operation started. Use `agg.sorted_last` when the sort should apply only to this aggregation, for example to combine it with [other aggregations](../../../how-to-guides/combined-aggregations.md) in a single [`agg_by`](./aggBy.md) call, as the last example shows. `agg.sorted_last` also works as one of the aggregations passed to [`rollup`](../create/rollup.md), except on a blink table.
+For each group, `agg.sorted_last` returns the same value as a [`sort`](../sort/sort.md) operation followed by [`agg.last`](./AggLast.md), except on a [blink table](../../../conceptual/table-types.md#specialized-semantics-for-blink-tables). There, `sort` orders only the rows of the current update cycle, while `agg.sorted_last` compares every row received since the operation started. Use `agg.sorted_last` when the sort should apply only to this aggregation, for example to combine it with [other aggregations](../../../how-to-guides/combined-aggregations.md) in a single [`agg_by`](./aggBy.md) call, as the last example shows. `agg.sorted_last` also works as one of the aggregations passed to [`rollup`](../create/rollup.md), except on a blink table. In a rollup, if the `order_by` column is not a key column, also include it in `cols` under its own name, for example `agg.sorted_last(order_by="Z", cols=["X", "Z"])`. Otherwise, the rollup can raise an error.
 
 ## Examples
 
@@ -148,6 +148,7 @@ result = source.agg_by(
 - [Deephaven's table types](../../../conceptual/table-types.md)
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [How to create multiple summary statistics for groups](../../../how-to-guides/combined-aggregations.md)
+- [Sort table data](../../../how-to-guides/sort.md)
 - [`agg_by`](./aggBy.md)
 - [`agg_all_by`](./AggAllBy.md)
 - [`agg.avg`](./AggAvg.md)

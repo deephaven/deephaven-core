@@ -35,7 +35,7 @@ The source column(s) for the calculations. Leave it out only when you pass this 
 Whether to average the two values on either side of the percentile's position. The percentile's position is `percentile * (n - 1)`, where `n` is the number of non-null values in the group, and positions count from 0 in ascending order. `agg.pct` does not interpolate: the result is always a value from the group, or the average of two adjacent values when `average_evenly_divided` is `True`.
 
 - When set to `False`, the result is the value nearest the percentile's position in the sorted group, rounding up at the halfway point, with no averaging. This is the default.
-- When set to `True`, the percentile's position rounds down instead of to the nearest value. When exactly half of the group's values fall at or below that position, the result is the average of the two values on either side of it. For example, for any percentile below 1.0, a group of two values returns their average.
+- When set to `True`, the percentile's position rounds down instead of to the nearest value, and the result is the value at that position. The exception is when exactly half of the group's values fall at or below that position. Then the result is the average of that value and the next one. For example, for any percentile below 1.0, a group of two values returns their average.
 
 The flag applies only to `int`, `long`, `float`, and `double` columns. Other column types always use the `False` behavior. For those four types, setting the flag to `True` makes the result column a `double`, or a `float` for `float` columns.
 

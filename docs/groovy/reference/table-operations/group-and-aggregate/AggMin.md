@@ -86,7 +86,7 @@ source = newTable(
 result = source.aggBy([AggMin("Y", "Number")], "X")
 ```
 
-In this example, `AggMin` returns the minimum `Number` as grouped by `X` and `Y`. The `Y` values differ from the earlier examples so that some `X` and `Y` pairs repeat.
+In this example, `AggMin` returns the minimum `Number` as grouped by `X` and `Y`.
 
 ```groovy order=source,result
 import static io.deephaven.api.agg.Aggregation.AggMin

@@ -101,7 +101,7 @@ source = new_table(
 result = source.agg_by([agg.min_(cols=["Y", "Number"])], by=["X"])
 ```
 
-In this example, `agg.min_` returns the minimum `Number` as grouped by `X` and `Y`. The `Y` values differ from the earlier examples so that some `X` and `Y` pairs repeat.
+In this example, `agg.min_` returns the minimum `Number` as grouped by `X` and `Y`.
 
 ```python order=source,result
 from deephaven import new_table

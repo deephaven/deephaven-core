@@ -43,7 +43,7 @@ Whether a null counts as a distinct value when determining uniqueness. When `Tru
 
 The value to output when a group contains more than one distinct value. The default is `None`, which outputs `null`. When `include_nulls` is `True`, pass a value other than `None`. If you don't, `agg.unique` raises a [`DHError`](/core/pydoc/code/deephaven.dherror.html#deephaven.dherror.DHError).
 
-The sentinel must be compatible with the type of the aggregated column. For example, use a string for a `String` column, and a number within the range of the column's type for a numeric column.
+The sentinel must be compatible with the type of the aggregated column. For example, use a string for a `String` column, and a number within the range of the column's type for a numeric column. Write an integer below -128 or above 127 as a float, such as `300.0` instead of `300`. Otherwise, `agg.unique` returns the wrong sentinel without raising an error.
 
 </Param>
 </ParamTable>

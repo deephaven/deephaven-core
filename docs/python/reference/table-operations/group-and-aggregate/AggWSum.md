@@ -20,7 +20,7 @@ The weight column for the calculation. It must be numeric (`byte`, `short`, `int
 </Param>
 <Param name="cols" type="str | Sequence[str] | None" optional>
 
-The source column(s) for the calculations. The source columns must be numeric (`byte`, `short`, `int`, `long`, `float`, or `double`) or `char`. A column of any other type raises an error. Leave it out only when you pass this aggregation to [`agg_all_by`](./AggAllBy.md), which applies it to every column except the key columns and the weight column `wcol`.
+The source column(s) for the calculations. The source columns must be numeric (`byte`, `short`, `int`, `long`, `float`, or `double`) or `char`. A column of any other type raises an error. Leave out `cols` only when you pass this aggregation to [`agg_all_by`](./AggAllBy.md), which applies it to every column except the key columns and the weight column `wcol`.
 
 - `["X"]` outputs the weighted sum of values in the `X` column for each group.
 - `["Y = X"]` outputs the weighted sum of values in the `X` column for each group and renames it to `Y`.
