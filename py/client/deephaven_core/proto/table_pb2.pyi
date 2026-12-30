@@ -2345,20 +2345,30 @@ class AggSpec(_message.Message):
         DESCRIPTOR: _descriptor.Descriptor
 
         AVERAGE_EVENLY_DIVIDED_FIELD_NUMBER: _builtins.int
+        IGNORE_NAN_FIELD_NUMBER: _builtins.int
         average_evenly_divided: _builtins.bool
         """Whether to average the highest low-bucket value and lowest high-bucket value, when the low-bucket and high-bucket
         are of equal size. Only applies to numeric types.
+        """
+        ignore_nan: _builtins.bool
+        """Whether to ignore NaN input values. When true, NaN is treated like null: NaN values are left out of the group, and
+        the result for a group whose values are all null or NaN is null. When false, the result for a group that contains
+        any NaN value is NaN. When not set, the server uses the default from the
+        AggregationProcessor.percentileIgnoreNaN configuration property. Only applies to float and double types.
         """
         def __init__(
             self,
             *,
             average_evenly_divided: _builtins.bool = ...,
+            ignore_nan: _builtins.bool | None = ...,
         ) -> None: ...
-        _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+        _HasFieldArgType: _TypeAlias = _typing.Literal["_ignore_nan", b"_ignore_nan", "ignore_nan", b"ignore_nan"]  # noqa: Y015
         def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-        _ClearFieldArgType: _TypeAlias = _typing.Literal["average_evenly_divided", b"average_evenly_divided"]  # noqa: Y015
+        _ClearFieldArgType: _TypeAlias = _typing.Literal["_ignore_nan", b"_ignore_nan", "average_evenly_divided", b"average_evenly_divided", "ignore_nan", b"ignore_nan"]  # noqa: Y015
         def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
-        def WhichOneof(self, oneof_group: _Never) -> None: ...
+        _WhichOneofReturnType__ignore_nan: _TypeAlias = _typing.Literal["ignore_nan"]  # noqa: Y015
+        _WhichOneofArgType__ignore_nan: _TypeAlias = _typing.Literal["_ignore_nan", b"_ignore_nan"]  # noqa: Y015
+        def WhichOneof(self, oneof_group: _WhichOneofArgType__ignore_nan) -> _WhichOneofReturnType__ignore_nan | None: ...
 
     @_typing.final
     class AggSpecPercentile(_message.Message):
@@ -2366,23 +2376,33 @@ class AggSpec(_message.Message):
 
         PERCENTILE_FIELD_NUMBER: _builtins.int
         AVERAGE_EVENLY_DIVIDED_FIELD_NUMBER: _builtins.int
+        IGNORE_NAN_FIELD_NUMBER: _builtins.int
         percentile: _builtins.float
         """The percentile to calculate. Must be in the range [0.0, 1.0]."""
         average_evenly_divided: _builtins.bool
         """Whether to average the highest low-bucket value and lowest high-bucket value, when the low-bucket and high-bucket
         are of equal size. Only applies to numeric types.
         """
+        ignore_nan: _builtins.bool
+        """Whether to ignore NaN input values. When true, NaN is treated like null: NaN values are left out of the group, and
+        the result for a group whose values are all null or NaN is null. When false, the result for a group that contains
+        any NaN value is NaN. When not set, the server uses the default from the
+        AggregationProcessor.percentileIgnoreNaN configuration property. Only applies to float and double types.
+        """
         def __init__(
             self,
             *,
             percentile: _builtins.float = ...,
             average_evenly_divided: _builtins.bool = ...,
+            ignore_nan: _builtins.bool | None = ...,
         ) -> None: ...
-        _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+        _HasFieldArgType: _TypeAlias = _typing.Literal["_ignore_nan", b"_ignore_nan", "ignore_nan", b"ignore_nan"]  # noqa: Y015
         def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-        _ClearFieldArgType: _TypeAlias = _typing.Literal["average_evenly_divided", b"average_evenly_divided", "percentile", b"percentile"]  # noqa: Y015
+        _ClearFieldArgType: _TypeAlias = _typing.Literal["_ignore_nan", b"_ignore_nan", "average_evenly_divided", b"average_evenly_divided", "ignore_nan", b"ignore_nan", "percentile", b"percentile"]  # noqa: Y015
         def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
-        def WhichOneof(self, oneof_group: _Never) -> None: ...
+        _WhichOneofReturnType__ignore_nan: _TypeAlias = _typing.Literal["ignore_nan"]  # noqa: Y015
+        _WhichOneofArgType__ignore_nan: _TypeAlias = _typing.Literal["_ignore_nan", b"_ignore_nan"]  # noqa: Y015
+        def WhichOneof(self, oneof_group: _WhichOneofArgType__ignore_nan) -> _WhichOneofReturnType__ignore_nan | None: ...
 
     @_typing.final
     class AggSpecSorted(_message.Message):
@@ -2619,27 +2639,49 @@ class AggSpec(_message.Message):
     class AggSpecMax(_message.Message):
         DESCRIPTOR: _descriptor.Descriptor
 
+        IGNORE_NAN_FIELD_NUMBER: _builtins.int
+        ignore_nan: _builtins.bool
+        """Whether to ignore NaN input values. When true, NaN is treated like null: NaN values are left out of the group, and
+        the result for a group whose values are all null or NaN is null. When false, the result for a group that contains
+        any NaN value is NaN. When not set, the server uses the default from the
+        AggregationProcessor.minMaxIgnoreNaN configuration property. Only applies to float and double types.
+        """
         def __init__(
             self,
+            *,
+            ignore_nan: _builtins.bool | None = ...,
         ) -> None: ...
-        _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+        _HasFieldArgType: _TypeAlias = _typing.Literal["_ignore_nan", b"_ignore_nan", "ignore_nan", b"ignore_nan"]  # noqa: Y015
         def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-        _ClearFieldArgType: _TypeAlias = _Never  # noqa: Y015
+        _ClearFieldArgType: _TypeAlias = _typing.Literal["_ignore_nan", b"_ignore_nan", "ignore_nan", b"ignore_nan"]  # noqa: Y015
         def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
-        def WhichOneof(self, oneof_group: _Never) -> None: ...
+        _WhichOneofReturnType__ignore_nan: _TypeAlias = _typing.Literal["ignore_nan"]  # noqa: Y015
+        _WhichOneofArgType__ignore_nan: _TypeAlias = _typing.Literal["_ignore_nan", b"_ignore_nan"]  # noqa: Y015
+        def WhichOneof(self, oneof_group: _WhichOneofArgType__ignore_nan) -> _WhichOneofReturnType__ignore_nan | None: ...
 
     @_typing.final
     class AggSpecMin(_message.Message):
         DESCRIPTOR: _descriptor.Descriptor
 
+        IGNORE_NAN_FIELD_NUMBER: _builtins.int
+        ignore_nan: _builtins.bool
+        """Whether to ignore NaN input values. When true, NaN is treated like null: NaN values are left out of the group, and
+        the result for a group whose values are all null or NaN is null. When false, the result for a group that contains
+        any NaN value is NaN. When not set, the server uses the default from the
+        AggregationProcessor.minMaxIgnoreNaN configuration property. Only applies to float and double types.
+        """
         def __init__(
             self,
+            *,
+            ignore_nan: _builtins.bool | None = ...,
         ) -> None: ...
-        _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+        _HasFieldArgType: _TypeAlias = _typing.Literal["_ignore_nan", b"_ignore_nan", "ignore_nan", b"ignore_nan"]  # noqa: Y015
         def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-        _ClearFieldArgType: _TypeAlias = _Never  # noqa: Y015
+        _ClearFieldArgType: _TypeAlias = _typing.Literal["_ignore_nan", b"_ignore_nan", "ignore_nan", b"ignore_nan"]  # noqa: Y015
         def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
-        def WhichOneof(self, oneof_group: _Never) -> None: ...
+        _WhichOneofReturnType__ignore_nan: _TypeAlias = _typing.Literal["ignore_nan"]  # noqa: Y015
+        _WhichOneofArgType__ignore_nan: _TypeAlias = _typing.Literal["_ignore_nan", b"_ignore_nan"]  # noqa: Y015
+        def WhichOneof(self, oneof_group: _WhichOneofArgType__ignore_nan) -> _WhichOneofReturnType__ignore_nan | None: ...
 
     @_typing.final
     class AggSpecStd(_message.Message):

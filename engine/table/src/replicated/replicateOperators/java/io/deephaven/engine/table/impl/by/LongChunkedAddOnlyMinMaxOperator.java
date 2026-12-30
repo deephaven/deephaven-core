@@ -35,6 +35,8 @@ class LongChunkedAddOnlyMinMaxOperator implements IterativeChunkedAggregationOpe
     // endregion actualResult
     private final boolean minimum;
     private final String name;
+    // region extra fields
+    // endregion extra fields
 
     LongChunkedAddOnlyMinMaxOperator(
             // region extra constructor params
@@ -43,6 +45,8 @@ class LongChunkedAddOnlyMinMaxOperator implements IterativeChunkedAggregationOpe
             boolean minimum, String name) {
         this.minimum = minimum;
         this.name = name;
+        // region extra constructor initialization
+        // endregion extra constructor initialization
         // region resultColumn initialization
         if (type == Instant.class) {
             actualResult = new InstantArraySource();

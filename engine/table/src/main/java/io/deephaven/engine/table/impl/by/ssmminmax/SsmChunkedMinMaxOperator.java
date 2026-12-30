@@ -37,6 +37,7 @@ public class SsmChunkedMinMaxOperator implements IterativeChunkedAggregationOper
     private final Supplier<SegmentedSortedMultiSet.RemoveContext> removeContextFactory;
     private final ChunkType chunkType;
     private final SetResult setResult;
+    private final boolean ignoreNaN;
 
     /**
      * @param type the data type of the values
@@ -45,6 +46,8 @@ public class SsmChunkedMinMaxOperator implements IterativeChunkedAggregationOper
      *        EqualsConsistentObject set and compact kernel that test Object equality with {@code equals}; other chunk
      *        types ignore it
      * @param minimum true for the minimum, false for the maximum
+     * @param ignoreNaN true to leave NaN values out of the sets, as null values are; false for any NaN value to make
+     *        the result NaN. Only applies to float and double values.
      * @param name the name of the result column
      */
     public SsmChunkedMinMaxOperator(
@@ -52,8 +55,9 @@ public class SsmChunkedMinMaxOperator implements IterativeChunkedAggregationOper
             Class<?> type,
             boolean equalsConsistent,
             // endregion extra constructor params
-            boolean minimum, String name) {
+            boolean minimum, boolean ignoreNaN, String name) {
         this.name = name;
+        this.ignoreNaN = ignoreNaN;
         this.ssms = new ObjectArraySource<>(SegmentedSortedMultiSet.class);
         // region resultColumn initialization
         this.resultColumn = ArrayBackedColumnSource.getMemoryColumnSource(0, type);
@@ -118,9 +122,9 @@ public class SsmChunkedMinMaxOperator implements IterativeChunkedAggregationOper
         context.lengthCopy.setSize(length.size());
         context.lengthCopy.copyFromChunk(length, 0, 0, length.size());
 
-        // Count NaN, but not NULL values
+        // Never count NULL values; count NaN values unless the operator ignores NaN
         compactAndCountKernel.compactAndCount(context.valueCopy, context.counts, startPositions, context.lengthCopy,
-                false, true);
+                false, !ignoreNaN);
 
         for (int ii = 0; ii < startPositions.size(); ++ii) {
             final int runLength = context.lengthCopy.get(ii);
@@ -155,9 +159,9 @@ public class SsmChunkedMinMaxOperator implements IterativeChunkedAggregationOper
         context.lengthCopy.setSize(length.size());
         context.lengthCopy.copyFromChunk(length, 0, 0, length.size());
 
-        // Count NaN, but not NULL values
+        // Never count NULL values; count NaN values unless the operator ignores NaN
         compactAndCountKernel.compactAndCount(context.valueCopy, context.counts, startPositions, context.lengthCopy,
-                false, true);
+                false, !ignoreNaN);
 
         final SegmentedSortedMultiSet.RemoveContext removeContext = removeContextFactory.get();
         for (int ii = 0; ii < startPositions.size(); ++ii) {
@@ -195,9 +199,9 @@ public class SsmChunkedMinMaxOperator implements IterativeChunkedAggregationOper
         context.lengthCopy.setSize(length.size());
         context.lengthCopy.copyFromChunk(length, 0, 0, length.size());
 
-        // Count NaN, but not NULL values
+        // Never count NULL values; count NaN values unless the operator ignores NaN
         compactAndCountKernel.compactAndCount(context.valueCopy, context.counts, startPositions, context.lengthCopy,
-                false, true);
+                false, !ignoreNaN);
 
         final SegmentedSortedMultiSet.RemoveContext removeContext = removeContextFactory.get();
         context.ssmsToMaybeClear.fillWithValue(0, destinations.size(), false);
@@ -226,9 +230,9 @@ public class SsmChunkedMinMaxOperator implements IterativeChunkedAggregationOper
         context.lengthCopy.setSize(length.size());
         context.lengthCopy.copyFromChunk(length, 0, 0, length.size());
 
-        // Count NaN, but not NULL values
+        // Never count NULL values; count NaN values unless the operator ignores NaN
         compactAndCountKernel.compactAndCount(context.valueCopy, context.counts, startPositions, context.lengthCopy,
-                false, true);
+                false, !ignoreNaN);
         for (int ii = 0; ii < startPositions.size(); ++ii) {
             final int runLength = context.lengthCopy.get(ii);
             final int startPosition = startPositions.get(ii);
@@ -261,8 +265,8 @@ public class SsmChunkedMinMaxOperator implements IterativeChunkedAggregationOper
 
         context.valueCopy.setSize(values.size());
         context.valueCopy.copyFromChunk(values, 0, 0, values.size());
-        // Count NaN, but not NULL values
-        compactAndCountKernel.compactAndCount(context.valueCopy, context.counts, false, true);
+        // Never count NULL values; count NaN values unless the operator ignores NaN
+        compactAndCountKernel.compactAndCount(context.valueCopy, context.counts, false, !ignoreNaN);
         final SegmentedSortedMultiSet ssm = ssmForSlot(destination);
         if (context.valueCopy.size() > 0) {
             ssm.insert(context.valueCopy, context.counts);
@@ -277,8 +281,8 @@ public class SsmChunkedMinMaxOperator implements IterativeChunkedAggregationOper
 
         context.valueCopy.setSize(values.size());
         context.valueCopy.copyFromChunk(values, 0, 0, values.size());
-        // Count NaN, but not NULL values
-        compactAndCountKernel.compactAndCount(context.valueCopy, context.counts, false, true);
+        // Never count NULL values; count NaN values unless the operator ignores NaN
+        compactAndCountKernel.compactAndCount(context.valueCopy, context.counts, false, !ignoreNaN);
         if (context.valueCopy.size() == 0) {
             return false;
         }
@@ -297,8 +301,8 @@ public class SsmChunkedMinMaxOperator implements IterativeChunkedAggregationOper
 
         context.valueCopy.setSize(preValues.size());
         context.valueCopy.copyFromChunk(preValues, 0, 0, preValues.size());
-        // Count NaN, but not NULL values
-        compactAndCountKernel.compactAndCount(context.valueCopy, context.counts, false, true);
+        // Never count NULL values; count NaN values unless the operator ignores NaN
+        compactAndCountKernel.compactAndCount(context.valueCopy, context.counts, false, !ignoreNaN);
         SegmentedSortedMultiSet ssm = null;
         if (context.valueCopy.size() > 0) {
             ssm = ssmForSlot(destination);
@@ -307,8 +311,8 @@ public class SsmChunkedMinMaxOperator implements IterativeChunkedAggregationOper
 
         context.valueCopy.setSize(postValues.size());
         context.valueCopy.copyFromChunk(postValues, 0, 0, postValues.size());
-        // Count NaN, but not NULL values
-        compactAndCountKernel.compactAndCount(context.valueCopy, context.counts, false, true);
+        // Never count NULL values; count NaN values unless the operator ignores NaN
+        compactAndCountKernel.compactAndCount(context.valueCopy, context.counts, false, !ignoreNaN);
         if (context.valueCopy.size() > 0) {
             if (ssm == null) {
                 ssm = ssmForSlot(destination);
@@ -408,6 +412,13 @@ public class SsmChunkedMinMaxOperator implements IterativeChunkedAggregationOper
             countResettable.close();
             ssmsToMaybeClear.close();
         }
+    }
+
+    /**
+     * @return whether the sets of this operator, which any secondary operator shares, leave out NaN values
+     */
+    public boolean ignoresNaN() {
+        return ignoreNaN;
     }
 
     public IterativeChunkedAggregationOperator makeSecondaryOperator(boolean isMinimum, String resultName) {

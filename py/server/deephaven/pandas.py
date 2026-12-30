@@ -33,7 +33,6 @@ _NULL_BOOLEAN_AS_BYTE = jpy.get_type(
     "io.deephaven.util.BooleanUtils"
 ).NULL_BOOLEAN_AS_BYTE
 _JColumnVectors = jpy.get_type("io.deephaven.engine.table.vectors.ColumnVectors")
-_is_dtype_backend_supported = pd.__version__ >= "2.0.0"
 
 
 def _column_to_series(
@@ -170,14 +169,13 @@ def to_pandas(
         dtype_backend (Literal[None, "pyarrow", "numpy_nullable"]): which dtype backend to use. "numpy_nullable" and
             "pyarrow" convert the table through pyarrow. "numpy_nullable" uses pandas nullable dtypes for the numeric,
             boolean, and string types that have one. "pyarrow" uses pd.ArrowDtype for numeric, boolean, string, and
-            timestamp types, and requires pandas 2.0.0 or later. Other types use pyarrow's default conversion.
-            Deephaven nulls become pd.NA in the columns that use these dtypes. Columns that use pyarrow's default
-            conversion get its missing-value marker instead, such as NaT for timestamp columns with "numpy_nullable".
-            None reads the column data into NumPy-backed Series; when conv_null is True, boolean, char, numeric, and
-            string columns then use pandas nullable dtypes so that Deephaven nulls become pd.NA. Default is
-            "numpy_nullable". With None and conv_null True, or with "numpy_nullable" on pandas 3.0.0 or later, a NaN
-            in a float or double column also becomes pd.NA, unless pandas' future.distinguish_nan_and_na option is
-            on. Use "pyarrow" to keep NaN and null apart.
+            timestamp types. Other types use pyarrow's default conversion. Deephaven nulls become pd.NA in the columns
+            that use these dtypes. Columns that use pyarrow's default conversion get its missing-value marker instead,
+            such as NaT for timestamp columns with "numpy_nullable". None reads the column data into NumPy-backed
+            Series; when conv_null is True, boolean, char, numeric, and string columns then use pandas nullable dtypes
+            so that Deephaven nulls become pd.NA. Default is "numpy_nullable". With None and conv_null True, or with
+            "numpy_nullable" on pandas 3.0.0 or later, a NaN in a float or double column also becomes pd.NA, unless
+            pandas' future.distinguish_nan_and_na option is on. Use "pyarrow" to keep NaN and null apart.
         conv_null (bool): when dtype_backend is set to None, whether to check for Deephaven nulls in the data and
             automatically replace them with pd.NA. default is True.
 
@@ -188,12 +186,6 @@ def to_pandas(
         DHError
     """
     try:
-        if dtype_backend == "pyarrow" and not _is_dtype_backend_supported:
-            raise DHError(
-                message=f"the dtype_backend ({dtype_backend}) option is only available for pandas 2.0.0 and "
-                f"above. {pd.__version__} is being used."
-            )
-
         if dtype_backend is not None and not conv_null:
             raise DHError(
                 message="conv_null can't be turned off when dtype_backend is either numpy_nullable or "
@@ -301,13 +293,12 @@ def to_table(
 ) -> Table:
     """Creates a new table from a pandas DataFrame.
 
-    Column names are converted in one of two ways. With pandas 2.0.0 or later, when a selected column has a
-    pd.ArrowDtype, the table is created through pyarrow, which removes characters that aren't allowed in column
-    names: "Shades.1" becomes "Shades1". Otherwise, including when the only pyarrow-backed columns are
-    pd.StringDtype("pyarrow") columns, or if that conversion fails, each run of characters other than letters,
-    digits, and underscores becomes a single underscore, and such characters at the start or end of a name are
-    removed: "Shades.1" becomes "Shades_1". This second conversion changes nothing else, so a name such as "123" or
-    the reserved word "in" is still rejected.
+    Column names are converted in one of two ways. When a selected column has a pd.ArrowDtype, the table is created
+    through pyarrow, which removes characters that aren't allowed in column names: "Shades.1" becomes "Shades1".
+    Otherwise, including when the only pyarrow-backed columns are pd.StringDtype("pyarrow") columns, or if that
+    conversion fails, each run of characters other than letters, digits, and underscores becomes a single underscore,
+    and such characters at the start or end of a name are removed: "Shades.1" becomes "Shades_1". This second
+    conversion changes nothing else, so a name such as "123" or the reserved word "in" is still rejected.
 
     In a pandas nullable column, each value where isna() is True becomes a Deephaven null. In a Float32 or Float64
     column, that includes None, and np.nan unless pandas' future.distinguish_nan_and_na option is on. Any other NaN
@@ -344,9 +335,7 @@ def to_table(
 
     # if any arrow backed column is present, create a pyarrow table first, then upload to DH, if error occurs, fall
     # back to the numpy-array based approach
-    if _is_dtype_backend_supported and any(
-        isinstance(converted_df[col].dtype, pd.ArrowDtype) for col in cols
-    ):
+    if any(isinstance(converted_df[col].dtype, pd.ArrowDtype) for col in cols):
         try:
             pa_table = pa.Table.from_pandas(df=converted_df, columns=cols)
             dh_table = arrow.to_table(pa_table)
