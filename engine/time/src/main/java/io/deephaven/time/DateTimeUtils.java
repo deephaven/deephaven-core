@@ -660,7 +660,10 @@ public class DateTimeUtils {
         if (millis == NULL_LONG) {
             return NULL_LONG;
         }
-        return millis * 1000L;
+        if (Math.abs(millis) > Long.MAX_VALUE / 1_000L) {
+            throw new DateTimeOverflowException("Converting " + millis + " millis to micros would overflow");
+        }
+        return millis * 1_000L;
     }
 
     /**
@@ -675,7 +678,10 @@ public class DateTimeUtils {
         if (seconds == NULL_LONG) {
             return NULL_LONG;
         }
-        return seconds * 1_000_000;
+        if (Math.abs(seconds) > Long.MAX_VALUE / 1_000_000L) {
+            throw new DateTimeOverflowException("Converting " + seconds + " seconds to micros would overflow");
+        }
+        return seconds * 1_000_000L;
     }
 
     /**
@@ -722,7 +728,9 @@ public class DateTimeUtils {
         if (seconds == NULL_LONG) {
             return NULL_LONG;
         }
-
+        if (Math.abs(seconds) > Long.MAX_VALUE / 1_000L) {
+            throw new DateTimeOverflowException("Converting " + seconds + " seconds to millis would overflow");
+        }
         return seconds * 1_000L;
     }
 

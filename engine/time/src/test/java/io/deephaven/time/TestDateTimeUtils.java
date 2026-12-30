@@ -1378,6 +1378,14 @@ public class TestDateTimeUtils {
         final long v = 1234567890;
         assertEquals(v * 1_000L, DateTimeUtils.millisToMicros(v));
         assertEquals(NULL_LONG, DateTimeUtils.millisToMicros(NULL_LONG));
+
+        final long max = Long.MAX_VALUE / 1_000L;
+        assertEquals(max * 1_000L, DateTimeUtils.millisToMicros(max));
+        assertEquals(-max * 1_000L, DateTimeUtils.millisToMicros(-max));
+        for (final long overflowing : new long[] {max + 1, -max - 1, Long.MAX_VALUE, -Long.MAX_VALUE}) {
+            assertThrows(DateTimeUtils.DateTimeOverflowException.class,
+                    () -> DateTimeUtils.millisToMicros(overflowing));
+        }
     }
 
     @Test
@@ -1455,6 +1463,14 @@ public class TestDateTimeUtils {
         final long v = 1234567890;
         assertEquals(v * 1_000_000L, DateTimeUtils.secondsToMicros(v));
         assertEquals(NULL_LONG, DateTimeUtils.secondsToMicros(NULL_LONG));
+
+        final long max = Long.MAX_VALUE / 1_000_000L;
+        assertEquals(max * 1_000_000L, DateTimeUtils.secondsToMicros(max));
+        assertEquals(-max * 1_000_000L, DateTimeUtils.secondsToMicros(-max));
+        for (final long overflowing : new long[] {max + 1, -max - 1, Long.MAX_VALUE, -Long.MAX_VALUE}) {
+            assertThrows(DateTimeUtils.DateTimeOverflowException.class,
+                    () -> DateTimeUtils.secondsToMicros(overflowing));
+        }
     }
 
     @Test
@@ -1462,6 +1478,14 @@ public class TestDateTimeUtils {
         final long v = 1234567890;
         assertEquals(v * 1_000L, DateTimeUtils.secondsToMillis(v));
         assertEquals(NULL_LONG, DateTimeUtils.secondsToMillis(NULL_LONG));
+
+        final long max = Long.MAX_VALUE / 1_000L;
+        assertEquals(max * 1_000L, DateTimeUtils.secondsToMillis(max));
+        assertEquals(-max * 1_000L, DateTimeUtils.secondsToMillis(-max));
+        for (final long overflowing : new long[] {max + 1, -max - 1, Long.MAX_VALUE, -Long.MAX_VALUE}) {
+            assertThrows(DateTimeUtils.DateTimeOverflowException.class,
+                    () -> DateTimeUtils.secondsToMillis(overflowing));
+        }
     }
 
     @Test
