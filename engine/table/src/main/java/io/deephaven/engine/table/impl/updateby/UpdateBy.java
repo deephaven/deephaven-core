@@ -823,12 +823,15 @@ public abstract class UpdateBy {
             final int taskCount =
                     Math.toIntExact((inputRowSet.size() + PARALLEL_CACHE_BATCH_SIZE - 1) / PARALLEL_CACHE_BATCH_SIZE);
 
+            // a small input never fills a full chunk, and the input's contexts may allocate many chunks of this size
+            final int chunkSize = (int) Math.min(inputRowSet.size(), PARALLEL_CACHE_CHUNK_SIZE);
+
             final class BatchThreadContext implements JobScheduler.JobThreadContext {
                 final RowSequence.Iterator rsIt = inputRowSet.getRowSequenceIterator();
                 final ChunkSink.FillFromContext ffc =
-                        outputSource.makeFillFromContext(PARALLEL_CACHE_CHUNK_SIZE);
+                        outputSource.makeFillFromContext(chunkSize);
                 final ChunkSource.GetContext gc =
-                        inputSource.makeGetContext(PARALLEL_CACHE_CHUNK_SIZE);
+                        inputSource.makeGetContext(chunkSize);
 
                 @Override
                 public void close() {
@@ -845,13 +848,13 @@ public abstract class UpdateBy {
                         int remaining = PARALLEL_CACHE_BATCH_SIZE;
                         while (ctx.rsIt.hasMore() && remaining > 0) {
                             final RowSequence chunkOk = ctx.rsIt
-                                    .getNextRowSequenceWithLength(Math.min(remaining, PARALLEL_CACHE_CHUNK_SIZE));
+                                    .getNextRowSequenceWithLength(Math.min(remaining, chunkSize));
                             final Chunk<? extends Values> values = inputSource.getChunk(ctx.gc, chunkOk);
                             outputSource.fillFromChunk(ctx.ffc, values, chunkOk);
 
                             // reduce by the attempted stride, if this is the final block the iterator will
                             // be exhausted and hasMore() will return false
-                            remaining -= PARALLEL_CACHE_CHUNK_SIZE;
+                            remaining -= chunkSize;
                         }
                     }, () -> {
                         // assign this now
