@@ -1209,6 +1209,26 @@ public class TestDateTimeUtils {
     }
 
     @Test
+    public void testParseTimePrecisionDurations() {
+        for (final String prefix : new String[] {"PT", "pt", "Pt", "pT", "-PT", "PT-", "-pt-"}) {
+            for (final String hours : new String[] {"1", "11", "100"}) {
+                final String root = prefix + hours;
+                checkTimePrecision(ChronoField.MINUTE_OF_HOUR, root + ":30");
+                checkTimePrecision(ChronoField.SECOND_OF_MINUTE, root + ":30:15");
+                checkTimePrecision(ChronoField.MILLI_OF_SECOND, root + ":30:15.123456789");
+                checkTimePrecision(ChronoField.MILLI_OF_SECOND, root + ":30.5");
+            }
+        }
+        assertNull(DateTimeUtils.parseTimePrecisionQuiet("pt1"));
+    }
+
+    private static void checkTimePrecision(final ChronoField expected, final String duration) {
+        assertNotNull(DateTimeUtils.parseDuration(duration));
+        assertEquals(expected, DateTimeUtils.parseTimePrecision(duration));
+        assertEquals(expected, DateTimeUtils.parseTimePrecisionQuiet(duration));
+    }
+
+    @Test
     public void testParseTimePrecisionQuiet() {
         assertEquals(ChronoField.DAY_OF_MONTH, DateTimeUtils.parseTimePrecisionQuiet("2021-02-03"));
         assertEquals(ChronoField.HOUR_OF_DAY, DateTimeUtils.parseTimePrecisionQuiet("2021-02-03T11"));

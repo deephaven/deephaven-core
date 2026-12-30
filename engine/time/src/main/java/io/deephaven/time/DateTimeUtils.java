@@ -4997,8 +4997,12 @@ public class DateTimeUtils {
                 }
             }
 
-            if (TIME_DURATION_PATTERN.matcher(s).matches()) {
-                return parseTimePrecision(s.replace("PT", ""));
+            final Matcher tdMatcher = TIME_DURATION_PATTERN.matcher(s);
+            if (tdMatcher.matches()) {
+                if (tdMatcher.group("nanos") != null) {
+                    return DateGroupId.Fraction.field;
+                }
+                return tdMatcher.group("second") != null ? DateGroupId.Seconds.field : DateGroupId.Minutes.field;
             }
 
             throw new RuntimeException("Time precision does not match expected pattern");
