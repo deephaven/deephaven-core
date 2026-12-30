@@ -30,7 +30,7 @@ With a single matched column, `whereNotIn` matches values the same way as the [`
 
 When `columnsToMatch` names more than one column, `whereNotIn` excludes a source row only if its values for all of the matched columns appear together in a single row of the filter table.
 
-Each pair of matched columns must have the same data type.
+Each pair of matched columns must have the same data type. An [`Instant`](../../query-language/types/date-time.md#instant) column can also match a `long` column that holds nanoseconds since the epoch.
 
 </Param>
 <Param name="columnsToMatch" type="Collection<? extends JoinMatch>">
@@ -111,6 +111,7 @@ result = source.whereNotIn(filterTable, "Color = Colors")
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [Data indexes](../../../how-to-guides/data-indexes.md)
 - [Filter table data](../../../how-to-guides/use-filters.md)
+- [Date-time types](../../query-language/types/date-time.md)
 - [`intCol`](../create/intCol.md)
 - [`newTable`](../create/newTable.md)
 - [`not in`](../../query-language/match-filters/not-in.md)

@@ -29,7 +29,7 @@ With a single matched column, `where_in` matches values the same way as the [`in
 
 When `cols` names more than one column, `where_in` keeps a source row only if its values for all of the matched columns appear together in a single row of the filter table.
 
-Each pair of matched columns must have the same data type.
+Each pair of matched columns must have the same data type. An [`Instant`](../../query-language/types/date-time.md#instant) column can also match a `long` column that holds nanoseconds since the epoch.
 
 </Param>
 </ParamTable>
@@ -132,6 +132,7 @@ result = source.where_in(filter_table=filter_table, cols=["Color = Colors"])
 - [Filter table data](../../../how-to-guides/use-filters.md)
 - [When should I use `where_in` or `natural_join`?](../../community-questions/wherein-vs-naturaljoin.md)
 - [`in`](../../query-language/match-filters/in.md)
+- [Date-time types](../../query-language/types/date-time.md)
 - [`int_col`](../create/intCol.md)
 - [`natural_join`](../join/natural-join.md)
 - [`new_table`](../create/newTable.md)

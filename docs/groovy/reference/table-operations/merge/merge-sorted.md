@@ -16,7 +16,7 @@ mergeSorted(String keyColumn, Collection<Table> tables)
 <ParamTable>
 <Param name="keyColumn" type="String">
 
-The key column. Every source table must already be sorted by it, and `mergeSorted` interleaves rows by its values.
+The key column. Every source table must already be sorted by it, and `mergeSorted` interleaves rows by its values. It cannot be an array column, such as `int[]`. To combine tables in the order of an array column, use [`merge`](./merge.md) followed by [`sort`](../sort/sort.md).
 
 </Param>
 <Param name="tables" type="Table... | Collection<Table>">

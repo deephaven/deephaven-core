@@ -30,9 +30,9 @@ Each group name passed to [`columnGroup`](./columnGroup.md) must not match a col
 
 [`setSearchBarAccess`](/core/javadoc/io/deephaven/engine/util/LayoutHintBuilder.html#setSearchBarAccess(io.deephaven.engine.util.LayoutHintBuilder.SearchDisplayModes)) sets whether users can open the table's [search bar](../../../how-to-guides/user-interface/filters.md#search-bar). It takes a [`LayoutHintBuilder.SearchDisplayModes`](/core/javadoc/io/deephaven/engine/util/LayoutHintBuilder.SearchDisplayModes.html) value:
 
-- `LayoutHintBuilder.SearchDisplayModes.Show`: The **Search Bar** option is available in the **Table Options** menu, regardless of user or system settings.
-- `LayoutHintBuilder.SearchDisplayModes.Hide`: The **Search Bar** option is not available, regardless of user or system settings.
-- `LayoutHintBuilder.SearchDisplayModes.Default`: User and system settings decide whether the option is available.
+- [`LayoutHintBuilder.SearchDisplayModes.Show`](/core/javadoc/io/deephaven/engine/util/LayoutHintBuilder.SearchDisplayModes.html#Show): The **Search Bar** option is available in the **Table Options** menu, regardless of user or system settings.
+- [`LayoutHintBuilder.SearchDisplayModes.Hide`](/core/javadoc/io/deephaven/engine/util/LayoutHintBuilder.SearchDisplayModes.html#Hide): The **Search Bar** option is not available, regardless of user or system settings.
+- [`LayoutHintBuilder.SearchDisplayModes.Default`](/core/javadoc/io/deephaven/engine/util/LayoutHintBuilder.SearchDisplayModes.html#Default): User and system settings decide whether the option is available.
 
 For the builder methods not listed here, see the [`LayoutHintBuilder` Javadoc](/core/javadoc/io/deephaven/engine/util/LayoutHintBuilder.html).
 

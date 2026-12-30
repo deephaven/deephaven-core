@@ -25,7 +25,7 @@ Source tables to be merged.
 </Param>
 <Param name="order_by" type="str">
 
-The key column. Every source table must already be sorted by it, and `merge_sorted` interleaves rows by its values.
+The key column. Every source table must already be sorted by it, and `merge_sorted` interleaves rows by its values. It cannot be an array column, such as `int[]`. To combine tables in the order of an array column, use [`merge`](./merge.md) followed by [`sort`](../sort/sort.md).
 
 </Param>
 </ParamTable>

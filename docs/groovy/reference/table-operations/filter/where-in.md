@@ -30,7 +30,7 @@ With a single matched column, `whereIn` matches values the same way as the [`in`
 
 When `columnsToMatch` names more than one column, `whereIn` keeps a source row only if its values for all of the matched columns appear together in a single row of the filter table.
 
-Each pair of matched columns must have the same data type.
+Each pair of matched columns must have the same data type. An [`Instant`](../../query-language/types/date-time.md#instant) column can also match a `long` column that holds nanoseconds since the epoch.
 
 </Param>
 <Param name="columnsToMatch" type="Collection<? extends JoinMatch>">
@@ -115,6 +115,7 @@ result = source.whereIn(filterTable, "Color = Colors")
 - [Filter table data](../../../how-to-guides/use-filters.md)
 - [When should I use `whereIn` or `naturalJoin`?](../../community-questions/wherein-vs-naturaljoin.md)
 - [`in`](../../query-language/match-filters/in.md)
+- [Date-time types](../../query-language/types/date-time.md)
 - [`intCol`](../create/intCol.md)
 - [`naturalJoin`](../join/natural-join.md)
 - [`newTable`](../create/newTable.md)
