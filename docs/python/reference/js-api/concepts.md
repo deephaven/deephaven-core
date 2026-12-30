@@ -14,7 +14,7 @@ The JS API provides [`Table`](/core/client-api/javascript/classes/dh.Table.html)
 - [`applyFilter`](/core/client-api/javascript/classes/dh.Table.html#applyfilter) changes the filters.
 - [`applyCustomColumns`](/core/client-api/javascript/classes/dh.Table.html#applycustomcolumns) changes the columns.
 
-If one of these changes fails on the server, the table reverts to its previous working configuration and emits a `"requestfailed"` event.
+If one of these changes fails on the server, the table reverts to its previous working configuration and emits a `"requestfailed"` event. The exception is a failed [`applyFilter`](/core/client-api/javascript/classes/dh.Table.html#applyfilter) on a sorted table: the table reverts, but no event fires.
 
 ## Read table data
 
@@ -34,8 +34,8 @@ Both kinds of subscription fire an `"updated"` event each time their data change
 Both kinds of subscription also fire these events:
 
 - `"requestfailed"`: a request failed. Usually the server has ended the subscription with an error: the subscription is closed and receives no more data, so create a new one. The exception is a new [viewport subscription](#viewport-subscriptions) whose options name a column the table does not have. That subscription stays open, and a later [`update`](/core/client-api/javascript/classes/dh.TableViewportSubscription.html#update) with columns that exist starts it.
-- `"disconnect"`: the connection to the server was lost. No `"updated"` events fire until the connection is back, and the subscription is re-sent automatically.
-- `"reconnect"`: the connection is back and the subscription has been re-sent. Data follows in `"updated"` events.
+- `"disconnect"`: the connection to the server was lost. No `"updated"` events fire until the connection is back, and the subscription is re-sent automatically. If the server shuts down normally, the subscription closes without firing any event. Only its [`Table`](/core/client-api/javascript/classes/dh.Table.html) fires `"disconnect"`.
+- `"reconnect"`: the connection is back and the subscription has been re-sent. Data follows in `"updated"` events. The exception is a restarted server: no data follows, even after you log in again. Log in, fetch the [`Table`](/core/client-api/javascript/classes/dh.Table.html) again, and create a new subscription.
 - `"reconnectfailed"`: the subscription could not be re-established after a reconnect. The subscription is closed, so create a new one from a live table.
 
 A subscription reads the table as it was when the subscription was created. When the [table's sort, filter, or columns change](#tables), neither a [viewport subscription](#viewport-subscriptions) nor a [full-table subscription](#full-table-subscriptions) closes or changes automatically. To view the table's new configuration, close the old subscription and create a new one.
