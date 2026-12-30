@@ -182,7 +182,7 @@ The engine uses all available processors by default, in two ways:
 - Tables that don't depend on each other update at the same time.
 - Some operations split their own work across threads.
 
-A formula or filter is _stateful_ if it depends on the order in which its rows are evaluated, or if it changes something outside itself. A stateful formula or filter can give wrong results when several threads run it at once, so you have to tell the engine to run it serially, one row after another. That's slower, so avoid stateful formulas and filters where you can. [Parallelizing queries](./query-engine/parallelization.md) explains the rules, and [partitioned tables](../how-to-guides/partitioned-tables.md) let you divide the work yourself.
+A formula or filter is _stateful_ if it depends on the order in which its rows are evaluated, or if it changes something outside itself. A stateful formula or filter can give wrong results when several threads run it at once, so you have to tell the engine to run it serially, one row after another. If two formulas in the same [`update`](../reference/table-operations/select/update.md) use the same outside state, also add a _barrier_, which makes one formula finish before the other starts. Both are slower, so avoid stateful formulas and filters where you can. [Parallelizing queries](./query-engine/parallelization.md) explains the rules, and [partitioned tables](../how-to-guides/partitioned-tables.md) let you divide the work yourself.
 
 ### Update less often
 
