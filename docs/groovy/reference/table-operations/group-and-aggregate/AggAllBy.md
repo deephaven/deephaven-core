@@ -39,7 +39,7 @@ The key column names. An empty collection aggregates all rows into a single grou
 
 ## Returns
 
-A new table with one row per group. It holds the key columns and one column for each other source column. Each of those columns keeps its source name and holds that column's aggregated value. For [`AggSpec.wavg`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#wavg(java.lang.String)) or [`AggSpec.wsum`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#wsum(java.lang.String)), the result leaves out the weight column.
+A new table with one row per group. It holds the key columns and one column for each other source column. Each of those columns keeps its source name and holds that column's aggregated value. For [`AggSpec.wavg`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#wavg(java.lang.String)) or [`AggSpec.wsum`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#wsum(java.lang.String)), the result leaves out the weight column. Most aggregations also leave out the hidden columns that hold [table formatting](../../../how-to-guides/format-columns.md). The exceptions, which keep them, are [`AggSpec.distinct`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#distinct()), [`AggSpec.first`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#first()), [`AggSpec.freeze`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#freeze()), [`AggSpec.last`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#last()), [`AggSpec.max`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#max()), [`AggSpec.min`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#min()), [`AggSpec.sortedFirst`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#sortedFirst(java.lang.String...)), [`AggSpec.sortedLast`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#sortedLast(java.lang.String...)), and [`AggSpec.unique`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#unique()).
 
 `aggAllBy` throws an `IllegalArgumentException` if:
 
@@ -52,37 +52,37 @@ A new table with one row per group. It holds the key columns and one column for 
 
 The following [`AggSpec`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html) factory methods create a spec that `aggAllBy` accepts:
 
-- [`AggSpec.absSum()`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#absSum())
+- [`AggSpec.absSum`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#absSum())
 - [`AggSpec.approximatePercentile(percentile)`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#approximatePercentile(double))
 - [`AggSpec.approximatePercentile(percentile, compression)`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#approximatePercentile(double,double))
-- [`AggSpec.avg()`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#avg())
-- [`AggSpec.countDistinct()`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#countDistinct())
+- [`AggSpec.avg`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#avg())
+- [`AggSpec.countDistinct`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#countDistinct())
 - [`AggSpec.countDistinct(countNulls)`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#countDistinct(boolean))
-- [`AggSpec.distinct()`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#distinct())
+- [`AggSpec.distinct`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#distinct())
 - [`AggSpec.distinct(includeNulls)`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#distinct(boolean))
-- [`AggSpec.first()`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#first())
+- [`AggSpec.first`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#first())
 - [`AggSpec.formula(formula, paramToken)`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#formula(java.lang.String,java.lang.String)) (deprecated)
-- [`AggSpec.freeze()`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#freeze()) (each group can have only one row)
-- [`AggSpec.group()`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#group())
-- [`AggSpec.last()`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#last())
-- [`AggSpec.max()`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#max())
-- [`AggSpec.median()`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#median())
+- [`AggSpec.freeze`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#freeze()) (each group can have only one row)
+- [`AggSpec.group`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#group())
+- [`AggSpec.last`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#last())
+- [`AggSpec.max`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#max())
+- [`AggSpec.median`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#median())
 - [`AggSpec.median(averageEvenlyDivided)`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#median(boolean))
-- [`AggSpec.min()`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#min())
+- [`AggSpec.min`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#min())
 - [`AggSpec.percentile(percentile)`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#percentile(double))
 - [`AggSpec.percentile(percentile, averageEvenlyDivided)`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#percentile(double,boolean))
 - [`AggSpec.sortedFirst(columns...)`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#sortedFirst(java.lang.String...))
 - [`AggSpec.sortedFirst(columns)`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#sortedFirst(java.util.Collection))
 - [`AggSpec.sortedLast(columns...)`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#sortedLast(java.lang.String...))
 - [`AggSpec.sortedLast(columns)`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#sortedLast(java.util.Collection))
-- [`AggSpec.std()`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#std())
-- [`AggSpec.sum()`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#sum())
-- [`AggSpec.tDigest()`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#tDigest())
+- [`AggSpec.std`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#std())
+- [`AggSpec.sum`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#sum())
+- [`AggSpec.tDigest`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#tDigest())
 - [`AggSpec.tDigest(compression)`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#tDigest(double))
-- [`AggSpec.unique()`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#unique())
+- [`AggSpec.unique`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#unique())
 - [`AggSpec.unique(includeNulls, nonUniqueSentinel)`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#unique(boolean,java.lang.Object)) with an `Object` sentinel
 - [`AggSpec.unique(includeNulls, nonUniqueSentinel)`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#unique(boolean,io.deephaven.api.object.UnionObject)) with a [`UnionObject`](/core/javadoc/io/deephaven/api/object/UnionObject.html) sentinel
-- [`AggSpec.var()`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#var())
+- [`AggSpec.var`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#var())
 - [`AggSpec.wavg(weightColumn)`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#wavg(java.lang.String))
 - [`AggSpec.wsum(weightColumn)`](/core/javadoc/io/deephaven/api/agg/spec/AggSpec.html#wsum(java.lang.String))
 
@@ -131,6 +131,7 @@ result = source.aggAllBy(AggSpec.percentile(0.99))
 - [Aggregations in Deephaven](../../../conceptual/aggregations.md)
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [How to create multiple summary statistics for groups](../../../how-to-guides/combined-aggregations.md)
+- [Apply color formatting to columns](../../../how-to-guides/format-columns.md)
 - [`newTable`](../create/newTable.md)
 - [`stringCol`](../create/stringCol.md)
 - [`intCol`](../create/intCol.md)

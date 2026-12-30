@@ -36,7 +36,7 @@ The key column name or names. Set to `None` by default, which aggregates all row
 
 ## Returns
 
-A new table with one row per group. It holds the key columns and one column for each other source column. Each of those columns keeps its source name and holds that column's aggregated value. With [`agg.weighted_avg`](./AggWAvg.md) or [`agg.weighted_sum`](./AggWSum.md), the result leaves out the weight column.
+A new table with one row per group. It holds the key columns and one column for each other source column. Each of those columns keeps its source name and holds that column's aggregated value. With [`agg.weighted_avg`](./AggWAvg.md) or [`agg.weighted_sum`](./AggWSum.md), the result leaves out the weight column. Most aggregations also leave out the hidden columns that hold [table formatting](../../../how-to-guides/format-columns.md). The exceptions, which keep them, are [`agg.distinct`](./AggDistinct.md), [`agg.first`](./AggFirst.md), [`agg.last`](./AggLast.md), [`agg.max_`](./AggMax.md), [`agg.min_`](./AggMin.md), [`agg.sorted_first`](./AggSortedFirst.md), [`agg.sorted_last`](./AggSortedLast.md), and [`agg.unique`](./AggUnique.md).
 
 `agg_all_by` raises an error if:
 
@@ -250,6 +250,7 @@ result = source.agg_all_by(agg=agg.pct(0.99))
 - [Aggregations in Deephaven](../../../conceptual/aggregations.md)
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [How to create multiple summary statistics for groups](../../../how-to-guides/combined-aggregations.md)
+- [Apply color formatting to columns](../../../how-to-guides/format-columns.md)
 - [`new_table`](../create/newTable.md)
 - [`string_col`](../create/stringCol.md)
 - [`int_col`](../create/intCol.md)
