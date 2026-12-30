@@ -9,8 +9,10 @@ title: AggPct
 ```
 AggPct(percentile, average, pairs...)
 AggPct(percentile, pairs...)
+AggPct(percentile, average, ignoreNaN, pairs...)
 AggPct(inputColumn, average, percentileOutputs...)
 AggPct(inputColumn, percentileOutputs...)
+AggPct(inputColumn, average, ignoreNaN, percentileOutputs...)
 ```
 
 ## Parameters
@@ -34,12 +36,26 @@ The input/output column name pairs.
 </Param>
 <Param name="average" type="boolean">
 
-Whether to average the two middle values for even-sized result sets of numeric types. See [AggSpecMedian](https://deephaven.io/core/javadoc/io/deephaven/api/agg/spec/AggSpecMedian.html#averageEvenlyDivided()).
+Whether to average the two middle values for even-sized result sets of numeric types. If no value is given, the default behavior is not to average the two middle values.
+See [AggSpecPercentile](https://deephaven.io/core/javadoc/io/deephaven/api/agg/spec/AggSpecPercentile.html#averageEvenlyDivided()).
 
 </Param>
 <Param name="percentileOutputs" type="PercentileOutput...">
 
 The percentile/output column name pairs for the component aggregations. See [PctOut(double, String)](https://deephaven.io/core/javadoc/io/deephaven/api/agg/Aggregation.html#PctOut(double,java.lang.String))
+
+</Param>
+<Param name="ignoreNaN" type="boolean">
+
+Whether to ignore NaN values. Only applies to floating-point columns.
+
+- When set to `true`, NaN values are treated like null values. NaN values are left out of the group, and a group with only null and NaN values returns null.
+- When set to `false`, a group that contains any NaN value returns NaN.
+- When no value is given, the [`AggregationProcessor.percentileIgnoreNaN`](../../../how-to-guides/configuration/configuration-properties.md#aggregations) configuration property decides. The property is `false` unless the server configuration changes it.
+
+To set `ignoreNaN`, also give a value for `average`. A single `boolean` argument always sets `average`.
+
+A result that averages negative infinity and positive infinity is NaN even when NaN values are ignored.
 
 </Param>
 </ParamTable>
@@ -97,11 +113,31 @@ source = newTable(
 result = source.aggBy([AggPct(0.97, "Pct97Number = Number"),AggMed("MedNumber = Number")], "X")
 ```
 
+This example demonstrates the effect of the `ignoreNaN` parameter. Group `A` mixes NaN with other values, group `B` has no NaN values, and group `C` has only NaN values. `KeepNaN` holds the 50th percentile `Number` with `ignoreNaN` set to `false`, and `IgnoreNaN` holds the 50th percentile `Number` with `ignoreNaN` set to `true`.
+
+```groovy order=source,result
+import static io.deephaven.api.agg.Aggregation.AggPct
+
+source = newTable(
+    stringCol("X", "A", "A", "A", "B", "B", "C"),
+    doubleCol("Number", 1.0, NAN_DOUBLE, 3.0, 4.0, 6.0, NAN_DOUBLE),
+)
+
+result = source.aggBy([
+    // average = false, ignoreNaN = false
+    AggPct(0.5, false, false, "KeepNaN = Number"),
+    // average = false, ignoreNaN = true
+    AggPct(0.5, false, true, "IgnoreNaN = Number"),
+], "X")
+```
+
 <!--TODO: https://github.com/deephaven/deephaven.io/issues/2460 add code examples -->
 
 ## Related documentation
 
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [How to create multiple summary statistics for groups](../../../how-to-guides/combined-aggregations.md)
+- [Null, NaN, and infinity values](../../../how-to-guides/null-inf-nan.md)
+- [Configuration properties reference](../../../how-to-guides/configuration/configuration-properties.md)
 - [`aggBy`](./aggBy.md)
 - [Javadoc](https://deephaven.io/core/javadoc/io/deephaven/api/agg/Aggregation.html#AggPct(double,java.lang.String...))

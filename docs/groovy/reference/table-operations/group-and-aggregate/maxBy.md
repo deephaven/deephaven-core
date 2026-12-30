@@ -5,7 +5,7 @@ title: maxBy
 `maxBy` groups the table by the key columns — the columns named in `groupByColumns`, sometimes called grouping columns or group-by columns — and returns the maximum value of each non-key column for each group. With no key columns, it returns the maximum value of each column.
 
 - **Column types:** every non-key column must be numeric or `Comparable`, such as a string or timestamp column. Strings compare in [sort](../sort/sort.md) order, where uppercase letters come before lowercase letters.
-- **Null and NaN values:** `maxBy` ignores null values. In a `float` or `double` column, a group that contains a `NaN` value produces `NaN`.
+- **Null and NaN values:** `maxBy` ignores null values. In a `float` or `double` column, a group that contains a `NaN` value produces `NaN` by default. When the [`AggregationProcessor.minMaxIgnoreNaN`](../../../how-to-guides/configuration/configuration-properties.md#aggregations) configuration property is `true`, `maxBy` ignores `NaN` values as well.
 
 ## Syntax
 
@@ -98,6 +98,7 @@ result = source.maxBy("X", "Y")
 - [How to create static tables](../../../how-to-guides/new-and-empty-table.md)
 - [How to perform multi-aggregations](../../../how-to-guides/combined-aggregations.md)
 - [How to perform single aggregations](../../../how-to-guides/dedicated-aggregations.md)
+- [Configuration properties reference](../../../how-to-guides/configuration/configuration-properties.md)
 - [`aggBy`](./aggBy.md)
 - [`AggMax`](./AggMax.md)
 - [`intCol`](../create/intCol.md)

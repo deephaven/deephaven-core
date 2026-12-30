@@ -29,6 +29,8 @@ class ObjectChunkedAddOnlyMinMaxOperator implements IterativeChunkedAggregationO
     // endregion actualResult
     private final boolean minimum;
     private final String name;
+    // region extra fields
+    // endregion extra fields
 
     ObjectChunkedAddOnlyMinMaxOperator(
             // region extra constructor params
@@ -37,6 +39,8 @@ class ObjectChunkedAddOnlyMinMaxOperator implements IterativeChunkedAggregationO
             boolean minimum, String name) {
         this.minimum = minimum;
         this.name = name;
+        // region extra constructor initialization
+        // endregion extra constructor initialization
         // region resultColumn initialization
         resultColumn = new ObjectArraySource<>(type);
         // endregion resultColumn initialization
