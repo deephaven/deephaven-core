@@ -36,7 +36,7 @@ The names of the index's key column(s), as a collection such as a Groovy list.
 
 ## Returns
 
-`true` if the table had a [usable](./getDataIndex.md#returns) [`DataIndex`](/core/javadoc/io/deephaven/engine/table/DataIndex.html) for the key column(s), and the call either stopped keeping that index for the table or removed it. This happens in two cases:
+`true` if the table had a [`DataIndex`](/core/javadoc/io/deephaven/engine/table/DataIndex.html) for the key column(s) that was still valid and [live](./getDataIndex.md#how-long-the-index-is-kept), and the call either stopped keeping that index for the table or removed it. This happens in two cases:
 
 - [`getOrCreateDataIndex`](./getOrCreateDataIndex.md) kept the index for the table. The table no longer keeps it.
 - No table kept the index. The call removes it.

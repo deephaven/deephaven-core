@@ -35,7 +35,7 @@ The names of the index's key column(s).
 
 ## Returns
 
-`True` if the table had a [usable](./data-index.md#returns) [`DataIndex`](/core/pydoc/code/deephaven.experimental.data_index.html#deephaven.experimental.data_index.DataIndex) for the key column(s), and the call either stopped keeping that index for the table or removed it. This happens in two cases:
+`True` if the table had a [`DataIndex`](/core/pydoc/code/deephaven.experimental.data_index.html#deephaven.experimental.data_index.DataIndex) for the key column(s) that was still valid and [live](../../conceptual/liveness-scope-concept.md), and the call either stopped keeping that index for the table or removed it. This happens in two cases:
 
 - [`data_index`](./data-index.md) kept the index for the table. The table no longer keeps it.
 - No table kept the index. The call removes it.

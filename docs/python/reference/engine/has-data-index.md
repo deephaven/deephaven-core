@@ -27,7 +27,7 @@ The names of the key column(s) to check.
 
 ## Returns
 
-`True` if the table has a [usable](./data-index.md#returns) [`DataIndex`](/core/pydoc/code/deephaven.experimental.data_index.html#deephaven.experimental.data_index.DataIndex) whose key columns are exactly `key_cols`, in any order; `False` otherwise, including when `key_cols` is empty.
+`True` if the table has a [`DataIndex`](/core/pydoc/code/deephaven.experimental.data_index.html#deephaven.experimental.data_index.DataIndex) whose key columns are exactly `key_cols`, in any order, and that index is still valid and [live](../../conceptual/liveness-scope-concept.md); `False` otherwise, including when `key_cols` is empty. Inside a [table listener](../../how-to-guides/table-listeners-python.md), the result can be `True` even though [`data_index`](./data-index.md#returns) returns `None`, because the index has not finished updating for the current update cycle.
 
 A table can have a data index that [`data_index`](./data-index.md) did not create for it. Deephaven creates one for each [partitioning column](../../how-to-guides/data-indexes.md#partitioning-columns-as-data-indexes), registers [indexes saved with Parquet files](../../how-to-guides/data-indexes.md#persist-data-indexes-with-parquet), and some derived tables [inherit their parent's indexes](../../how-to-guides/data-indexes.md#data-index-inheritance).
 
@@ -63,6 +63,7 @@ print(f"Index exists on Key1, Key2: {has_data_index(source, ['Key1', 'Key2'])}")
 - [Liveness scopes](../../conceptual/liveness-scope-concept.md)
 - [Table types](../../conceptual/table-types.md)
 - [Data indexes](../../how-to-guides/data-indexes.md)
+- [Listen to ticking tables](../../how-to-guides/table-listeners-python.md)
 - [`data_index`](./data-index.md)
 - [`empty_table`](../table-operations/create/emptyTable.md)
 - [`remove_data_index`](./remove-data-index.md)

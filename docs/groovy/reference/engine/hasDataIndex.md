@@ -31,7 +31,7 @@ The name(s) of the key column(s) to check, as a collection such as a Groovy list
 
 ## Returns
 
-Returns `true` if the table has a [usable](./getDataIndex.md#returns) [data index](../../how-to-guides/data-indexes.md) whose key columns are exactly `keyColumnNames`, in any order; `false` otherwise, including when no key column names are given.
+Returns `true` if the table has a [data index](../../how-to-guides/data-indexes.md) whose key columns are exactly `keyColumnNames`, in any order, and that index is still valid and [live](./getDataIndex.md#how-long-the-index-is-kept); `false` otherwise, including when no key column names are given. Inside a [table listener](../../how-to-guides/table-listeners-groovy.md), the result can be `true` even though [`getDataIndex`](./getDataIndex.md#returns) returns `null`, because the index has not finished updating for the current update cycle.
 
 A table can have a data index that [`getOrCreateDataIndex`](./getOrCreateDataIndex.md) did not create for it. Deephaven creates one for each [partitioning column](../../how-to-guides/data-indexes.md#partitioning-columns-as-data-indexes), registers [indexes saved with Parquet files](../../how-to-guides/data-indexes.md#persist-data-indexes-with-parquet), and some derived tables [inherit their parent's indexes](../../how-to-guides/data-indexes.md#data-index-inheritance).
 
@@ -72,6 +72,7 @@ println "Index exists on Key1, Key2: ${hasIndexOnKey1Key2}" // Output: false
 - [Liveness scopes](../../conceptual/liveness-scope-concept.md)
 - [Table types](../../conceptual/table-types.md)
 - [Data indexes](../../how-to-guides/data-indexes.md)
+- [Listen to ticking tables](../../how-to-guides/table-listeners-groovy.md)
 - [`emptyTable`](../table-operations/create/emptyTable.md)
 - [`getDataIndex`](./getDataIndex.md)
 - [`getOrCreateDataIndex`](./getOrCreateDataIndex.md)
