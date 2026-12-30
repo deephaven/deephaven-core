@@ -1614,6 +1614,38 @@ public class TestDateTimeUtils {
     }
 
     @Test
+    public void testEpochNanosRange() {
+        for (final long nanos : new long[] {
+                Long.MIN_VALUE, Long.MIN_VALUE + 1, -9_223_372_036_000_000_001L, -9_223_372_036_000_000_000L,
+                -1_000_000_001L, -1_000_000_000L, -999_999_999L, -1, 0, 1,
+                9_223_372_035_999_999_999L, 9_223_372_036_000_000_000L, Long.MAX_VALUE - 1, Long.MAX_VALUE}) {
+            final Instant instant = Instant.ofEpochSecond(0, nanos);
+            assertEquals(nanos, DateTimeUtils.epochNanos(instant));
+            assertEquals(nanos, DateTimeUtils.epochNanos(instant.atZone(TZ_JP)));
+        }
+
+        for (final Instant instant : new Instant[] {
+                Instant.ofEpochSecond(0, Long.MIN_VALUE).minusNanos(1),
+                Instant.ofEpochSecond(-9_223_372_037L),
+                Instant.parse("1600-01-01T00:00:00Z"),
+                Instant.MIN,
+                Instant.ofEpochSecond(0, Long.MAX_VALUE).plusNanos(1),
+                Instant.parse("2300-01-01T00:00:00Z"),
+                Instant.MAX}) {
+            assertThrows(DateTimeUtils.DateTimeOverflowException.class, () -> DateTimeUtils.epochNanos(instant));
+            assertThrows(DateTimeUtils.DateTimeOverflowException.class, () -> DateTimeUtils.epochMicros(instant));
+        }
+
+        final ZonedDateTime early = ZonedDateTime.of(1600, 1, 1, 0, 0, 0, 0, TZ_JP);
+        assertThrows(DateTimeUtils.DateTimeOverflowException.class, () -> DateTimeUtils.epochNanos(early));
+        assertThrows(DateTimeUtils.DateTimeOverflowException.class, () -> DateTimeUtils.epochMicros(early));
+        assertThrows(DateTimeUtils.DateTimeOverflowException.class, () -> DateTimeUtils.epochMillis(early));
+
+        assertThrows(RuntimeException.class, () -> DateTimeUtils.parseEpochNanos("1600-01-01T00:00:00 ET"));
+        assertEquals(NULL_LONG, DateTimeUtils.parseEpochNanosQuiet("1600-01-01T00:00:00 ET"));
+    }
+
+    @Test
     public void testEpochMicros() {
         final long nanos = 123456789123456789L;
         final long micros = DateTimeUtils.nanosToMicros(nanos);
@@ -3433,7 +3465,7 @@ public class TestDateTimeUtils {
 
         // Outside the range representable as epoch nanoseconds in a long (roughly 1678 through 2262). The nano-of-
         // second is well defined for these, so they must not be routed through an epoch-nanos conversion, which
-        // wraps silently below the range and throws above it.
+        // throws for them.
         final Instant early = LocalDateTime.parse("1600-06-15T12:30:00.123456789").toInstant(ZoneOffset.UTC);
         assertEquals(123456789 % DateTimeUtils.MILLI, DateTimeUtils.nanosOfMilli(early));
         assertEquals(123456789 % DateTimeUtils.MILLI, DateTimeUtils.nanosOfMilli(early.atZone(TZ_JP)));

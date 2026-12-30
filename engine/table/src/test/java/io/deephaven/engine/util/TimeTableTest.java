@@ -309,9 +309,9 @@ public class TimeTableTest extends RefreshingTableTestCase {
     }
 
     /**
-     * An {@link Instant} far enough before the epoch makes {@link DateTimeUtils#epochNanos(Instant)} wrap around, here
-     * to exactly 0, the timestamp of row 0. The pushdown matches no row for such a value, as a scan of the
-     * {@link Instant} column does.
+     * {@link DateTimeUtils#epochNanos(Instant)} rejects an {@link Instant} too far before the epoch. This one is a
+     * multiple of 2^64 nanoseconds from the timestamp of row 0, so unchecked arithmetic would convert it to that
+     * timestamp. The pushdown matches no row for such a value, as a scan of the {@link Instant} column does.
      */
     @Test
     public void testTimestampPushdownUnderflowingInstant() {
@@ -320,7 +320,8 @@ public class TimeTableTest extends RefreshingTableTestCase {
         tick(0);
         tick(100);
         final Instant underflowing = Instant.ofEpochSecond(-18446744074L, 290448384L);
-        Assert.assertEquals(0, DateTimeUtils.epochNanos(underflowing));
+        Assert.assertThrows(DateTimeUtils.DateTimeOverflowException.class,
+                () -> DateTimeUtils.epochNanos(underflowing));
         final RowSet selection = timeTable.getRowSet();
 
         assertExactMatch(RowSetFactory.empty(),

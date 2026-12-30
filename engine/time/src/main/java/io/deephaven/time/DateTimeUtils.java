@@ -244,7 +244,6 @@ public class DateTimeUtils {
          * @param message the error message
          * @param cause the cause of the overflow
          */
-        @SuppressWarnings("unused")
         private DateTimeOverflowException(@NotNull final String message, @NotNull final Throwable cause) {
             super(message, cause);
         }
@@ -284,12 +283,16 @@ public class DateTimeUtils {
     }
 
     private static long safeComputeNanos(final long epochSecond, final long nanoOfSecond) {
-        if (epochSecond >= MAX_CONVERTIBLE_SECONDS) {
+        try {
+            if (epochSecond < 0 && nanoOfSecond > 0) {
+                // The start of the earliest representable second is itself out of range, so count back from its end.
+                return Math.addExact(Math.multiplyExact(epochSecond + 1, SECOND), nanoOfSecond - SECOND);
+            }
+            return Math.addExact(Math.multiplyExact(epochSecond, SECOND), nanoOfSecond);
+        } catch (ArithmeticException ex) {
             throw new DateTimeOverflowException("Numeric overflow detected during conversion of " + epochSecond
-                    + " to nanoseconds");
+                    + " to nanoseconds", ex);
         }
-
-        return epochSecond * 1_000_000_000L + nanoOfSecond;
     }
 
     // endregion
