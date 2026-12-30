@@ -112,6 +112,10 @@
                 "path": "conceptual/dag.md"
               },
               {
+                "label": "Live data ingestion",
+                "path": "conceptual/live-data-ingestion.md"
+              },
+              {
                 "label": "Initialization and updates",
                 "path": "how-to-guides/initialization-and-updates.md"
               },
@@ -2845,7 +2849,7 @@
                     "path": "reference/query-language/query-library/auto-imported/java.md"
                   },
                   {
-                    "label": "Data types",
+                    "label": "Auto-imported data types",
                     "path": "reference/query-language/query-library/auto-imported/data-types.md"
                   }
                 ]

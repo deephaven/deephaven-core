@@ -301,8 +301,12 @@ public abstract class AbstractConditionFilter extends WhereFilterImpl implements
             @NotNull final RowSet fullSet,
             @NotNull final Table table,
             final boolean usePrev) {
-        if (usePrev && params.length > 0) {
-            throw new PreviousFilteringNotSupported("Previous filter with parameters not supported.");
+        if (usePrev && !Arrays.stream(params).allMatch(p -> DhFormulaColumn.isImmutableValue(p.getValue()))) {
+            throw new PreviousFilteringNotSupported(
+                    "Previous filter with mutable query-scope variables not supported.");
+        }
+        if (usePrev && !usedColumnArrays.isEmpty()) {
+            throw new PreviousFilteringNotSupported("Previous filter with column arrays not supported.");
         }
 
         final Filter filter;

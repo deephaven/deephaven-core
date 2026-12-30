@@ -6,6 +6,7 @@ package io.deephaven.engine.table.impl;
 import io.deephaven.api.SortSpec;
 import io.deephaven.base.verify.Assert;
 import io.deephaven.chunk.LongChunk;
+import io.deephaven.configuration.Configuration;
 import io.deephaven.engine.liveness.LivenessScope;
 import io.deephaven.engine.liveness.LivenessScopeStack;
 import io.deephaven.engine.table.ChunkSource;
@@ -42,6 +43,100 @@ import static io.deephaven.engine.table.impl.SortHelpers.AllowSymbolTable.ALLOW_
 import static io.deephaven.engine.table.impl.SortHelpers.AllowSymbolTable.DISALLOW_SYMBOL_TABLE;
 
 public class SortOperation implements QueryTable.MemoizableOperation<QueryTable> {
+    /**
+     * Rows per run of a refreshing sort's initial layout; zero or less lays the rows out in one dense run. Runs that
+     * fill whole blocks of the sort's row redirection keep its memory proportional to the rows, and the free keys
+     * between runs absorb inserts without shifting the rest of the result.
+     * <p>
+     * Why the default is 1,024: the row redirection keeps its values in a {@code LongSparseArraySource}, which stores
+     * them in blocks of 1,024 keys and allocates a block only when one of its keys is first written. With the default
+     * stride every run starts on a block boundary, so each run lies in exactly one block. The free keys between runs
+     * lie in blocks that are never allocated, so they cost no memory.
+     * <p>
+     * Setting this to zero brings back the old layout (one dense run) but not the old behavior, because bounded spread
+     * mode is still on, and it does poorly on a dense run: an insert shifts every row between it and the end of the
+     * run, and the run is still mostly dense afterwards, so the next insert pays the same price again.
+     * <p>
+     * To get the old behavior back, change three settings together:
+     * <ul>
+     * <li>this one to 0</li>
+     * <li>{@link SortListener#REBALANCE_BOUNDED_SPREAD} to false</li>
+     * <li>{@link SortListener#REBALANCE_SPREAD_WINDOW} to 0</li>
+     * </ul>
+     * <p>
+     * Not final only so that tests and benchmarks can change it. Production code must not assign it.
+     */
+    static int INITIAL_LAYOUT_RUN_SIZE = Configuration.getInstance()
+            .getIntegerWithDefault("QueryTable.intradaySort.initialLayout.runSize", 1024);
+    /**
+     * Keys from the start of one run of a refreshing sort's initial layout to the start of the next; a stride smaller
+     * than the run size lays the runs out without gaps.
+     * <p>
+     * Not final only so that tests and benchmarks can change it. Production code must not assign it.
+     */
+    static int INITIAL_LAYOUT_STRIDE = Configuration.getInstance()
+            .getIntegerWithDefault("QueryTable.intradaySort.initialLayout.stride", 16384);
+    /**
+     * Rows per sub-run of a refreshing sort's initial layout. Sub-runs leave free keys inside each run. By default a
+     * sub-run of 28 rows starts every 32 keys ({@link #INITIAL_LAYOUT_SUB_RUN_STRIDE}).
+     * <p>
+     * The initial layout is where a refreshing sort puts its rows when it is first created. Two pairs of settings shape
+     * it. Each pair is a size and a stride: the size is how many consecutive keys hold rows, and the stride is how many
+     * keys lie between the start of one and the start of the next.
+     * <ol>
+     * <li>Runs: {@link #INITIAL_LAYOUT_RUN_SIZE} (1,024) and {@link #INITIAL_LAYOUT_STRIDE} (16,384). A run of 1,024
+     * keys starts every 16,384 keys. Rows are placed only in runs. The other 15,360 keys of each stride start out free,
+     * as room for later inserts.</li>
+     * <li>Sub-runs: this setting (28) and {@link #INITIAL_LAYOUT_SUB_RUN_STRIDE} (32). Inside each run, a sub-run
+     * starts every sub-run stride keys, and only the keys of sub-runs hold rows.</li>
+     * </ol>
+     * Without sub-runs, every key of a run holds a row, so a run holds 1,024 rows:
+     *
+     * <pre>
+     * | run: 1,024 keys, 1,024 rows | 15,360 free keys ................ | next run ...
+     * </pre>
+     *
+     * With the default sub-run size of 28 and sub-run stride of 32, a run is 32 sub-runs of 28 rows, each followed by 4
+     * free keys. The run is still 1,024 keys long, and now holds 896 rows:
+     *
+     * <pre>
+     * | 28 rows, 4 free | 28 rows, 4 free | ... 32 sub-runs in all ... | 15,360 free keys ... | next run ...
+     * </pre>
+     *
+     * The free keys make the first inserts into a run cheap. A row inserted into a full run has no free key near it, so
+     * every row between it and the end of the run has to move. With sub-runs, only the rows between it and the end of
+     * its own sub-run move. The price is memory: runs that hold fewer rows mean more runs, 14% more at 28 in 32.
+     * <p>
+     * Sub-runs are not spread mode. Spread mode acts later, when rows are inserted into a crowded area, and rewrites
+     * the rows there as {@link SortListener#REBALANCE_RANGE_SIZE} rows followed by
+     * {@link SortListener#REBALANCE_GAP_SIZE} free keys (64 and 64). Sub-runs shape only the layout the sort starts
+     * with, and do not change what spread mode does.
+     * <p>
+     * Sub-runs are on only when {@code 0 < sub-run size < sub-run stride <= run size}. Otherwise every run is filled
+     * completely. That rule means:
+     * <ul>
+     * <li>Either setting zero or less: off. Setting only one of the two does nothing.</li>
+     * <li>A size equal to or larger than the stride: off, because there would be no free keys between sub-runs.</li>
+     * <li>A stride larger than the run size: off, because a run has no room for the pattern. This includes a layout
+     * without runs ({@link #INITIAL_LAYOUT_RUN_SIZE} zero or less).</li>
+     * </ul>
+     * When the sub-run stride does not divide the run size evenly, the last sub-run of each run is cut short. With a
+     * run size of 1,000, a sub-run size of 112 and a sub-run stride of 128, a run is 7 sub-runs of 112 rows and 16 free
+     * keys, and then 104 keys that all hold rows.
+     * <p>
+     * Not final only so that tests and benchmarks can change it. Production code must not assign it.
+     */
+    static int INITIAL_LAYOUT_SUB_RUN_SIZE = Configuration.getInstance()
+            .getIntegerWithDefault("QueryTable.intradaySort.initialLayout.subRunSize", 28);
+    /**
+     * Keys from the start of one sub-run of a refreshing sort's initial layout to the start of the next, within a run.
+     * See {@link #INITIAL_LAYOUT_SUB_RUN_SIZE}, which explains sub-runs and when they are on.
+     * <p>
+     * Not final only so that tests and benchmarks can change it. Production code must not assign it.
+     */
+    static int INITIAL_LAYOUT_SUB_RUN_STRIDE = Configuration.getInstance()
+            .getIntegerWithDefault("QueryTable.intradaySort.initialLayout.subRunStride", 32);
+
     static final Map<String, Object> IDENTITY_REDIRECTION_ATTRIBUTES;
     // The "+" sign is not valid in a column, therefore we can be sure that this is a proper sentinel value.
     static final String IDENTITY_REDIRECTION_VALUE = "+IDENTITY_REDIRECTION";
@@ -387,16 +482,48 @@ public class SortOperation implements QueryTable.MemoizableOperation<QueryTable>
 
             sortMapping = SortHelpers.createSortRowRedirection();
 
-            // Center the keys around middleKeyToUse
-            final long offset = SortListener.REBALANCE_MIDPOINT - sortedKeys.length / 2;
-            final TrackingRowSet resultRowSet = (sortedKeys.length == 0
-                    ? RowSetFactory.empty()
-                    : RowSetFactory.fromRange(offset, offset + sortedKeys.length - 1)).toTracking();
+            // Runs of rowsPerRun rows start every stride keys, and the layout is centered around the rebalance
+            // midpoint.
+            // The first run starts at the first multiple of the stride at or after the centered position, and at least
+            // one stride above key 0, leaving keys in front of it for inserts.
+            final int runKeys =
+                    INITIAL_LAYOUT_RUN_SIZE <= 0 ? Math.max(1, sortedKeys.length) : INITIAL_LAYOUT_RUN_SIZE;
+            // Inside a run, a sub-run of subRunSize rows starts every subRunStride keys. When sub-runs are off, the
+            // whole run is treated as one sub-run with a row on every key, so the arithmetic below covers both cases.
+            final boolean useSubRuns = 0 < INITIAL_LAYOUT_SUB_RUN_SIZE
+                    && INITIAL_LAYOUT_SUB_RUN_SIZE < INITIAL_LAYOUT_SUB_RUN_STRIDE
+                    && INITIAL_LAYOUT_SUB_RUN_STRIDE <= INITIAL_LAYOUT_RUN_SIZE;
+            final int subRunStride = useSubRuns ? INITIAL_LAYOUT_SUB_RUN_STRIDE : runKeys;
+            final int subRunSize = useSubRuns ? INITIAL_LAYOUT_SUB_RUN_SIZE : runKeys;
+            // When the run is not a whole number of sub-run strides, its last sub-run is cut short: it holds as many
+            // rows as fit in the keys that are left, up to subRunSize.
+            final int rowsPerRun = runKeys / subRunStride * subRunSize + Math.min(subRunSize, runKeys % subRunStride);
+            final long stride = Math.max(runKeys, INITIAL_LAYOUT_STRIDE);
+            final long runCount = ((long) sortedKeys.length + rowsPerRun - 1) / rowsPerRun;
+            final long lastRunRows = sortedKeys.length - (runCount - 1) * rowsPerRun;
+            final long keySpan = runCount == 0 ? 0
+                    : (runCount - 1) * stride + ((lastRunRows - 1) / subRunSize) * subRunStride
+                            + (lastRunRows - 1) % subRunSize + 1;
+            final long unalignedOffset = SortListener.REBALANCE_MIDPOINT - keySpan / 2;
+            final long offset = Math.max(stride, unalignedOffset + Math.floorMod(-unalignedOffset, stride));
+            final RowSetBuilderSequential resultBuilder = RowSetFactory.builderSequential();
+            for (long run = 0; run < runCount; ++run) {
+                final long runStart = offset + run * stride;
+                final long runRows = Math.min(rowsPerRun, sortedKeys.length - run * rowsPerRun);
+                for (long placed = 0; placed < runRows; placed += subRunSize) {
+                    final long subRunStart = runStart + placed / subRunSize * subRunStride;
+                    resultBuilder.appendRange(subRunStart, subRunStart + Math.min(subRunSize, runRows - placed) - 1);
+                }
+            }
+            final TrackingRowSet resultRowSet = resultBuilder.build().toTracking();
 
             final NullableLongLongMap.ScalarAccess reverseLookupAccess =
                     new NullableLongLongMap.ScalarAccess(reverseLookup);
-            for (int i = 0; i < sortedKeys.length; i++) {
-                reverseLookupAccess.put(sortedKeys[i], i + offset);
+            for (int ii = 0; ii < sortedKeys.length; ii++) {
+                final int inRun = ii % rowsPerRun;
+                reverseLookupAccess.put(sortedKeys[ii],
+                        offset + (ii / rowsPerRun) * stride + (long) (inRun / subRunSize) * subRunStride
+                                + inRun % subRunSize);
             }
 
             // fillFromChunk may convert the provided RowSequence to a KeyRanges (or RowKeys) chunk that is owned by
