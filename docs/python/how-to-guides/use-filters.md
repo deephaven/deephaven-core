@@ -236,6 +236,7 @@ The [`IncrementalReleaseFilter` Javadoc](https://docs.deephaven.io/core/javadoc/
 
 ## Related documentation
 
+- [Run stateful formulas and filters safely](./performance/run-stateful-queries-safely.md)
 - [Filters in query strings](./filters.md)
 - [Formulas in query strings](./formulas.md)
 - [Operators in query strings](./operators.md)

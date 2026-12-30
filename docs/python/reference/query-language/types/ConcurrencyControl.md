@@ -82,6 +82,7 @@ A serial column does not wait for other serial columns unless [implicit Barriers
 
 ## Related documentation
 
+- [Run stateful formulas and filters safely](../../../how-to-guides/performance/run-stateful-queries-safely.md)
 - [Parallelization](../../../conceptual/query-engine/parallelization.md)
 - [Query table configuration](../../../conceptual/query-table-configuration.md)
 - [Formulas](../../../how-to-guides/formulas.md)

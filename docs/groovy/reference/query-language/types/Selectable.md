@@ -6,12 +6,7 @@ A [`Selectable`](/core/javadoc/io/deephaven/api/Selectable.html) is a column def
 
 ## When to use a Selectable
 
-Most formulas need no `Selectable` object. A [formula string](../../../how-to-guides/formulas.md) is enough unless the formula depends on row order, changes state that is not thread-safe, or must wait for another column's side effects. In those cases, create a `Selectable` and add the control that fits:
-
-- [`withSerial`](./ConcurrencyControl.md#withserial): the column never runs concurrently with itself, and it evaluates its rows one at a time in row set order. [On a ticking table](./ConcurrencyControl.md#withserial), each update processes modified rows before added rows. Use it for an unsynchronized counter or for file writes.
-- [Barriers](./Barrier.md): one column finishes before another starts. A Barrier does not stop a column's own rows from running in [parallel](../../../conceptual/query-engine/parallelization.md).
-
-When one column writes shared state that another reads, declare a Barrier on the writer and respect it on the reader. Also mark the writer serial unless its updates are thread-safe.
+Most formulas need no `Selectable` object, because a [formula string](../../../how-to-guides/formulas.md) is enough. Create a `Selectable` when a formula needs [`withSerial`](./ConcurrencyControl.md#withserial) or a [Barrier](./Barrier.md), for example because it modifies shared state. [Run stateful formulas and filters safely](../../../how-to-guides/performance/run-stateful-queries-safely.md) shows how to choose.
 
 ## Create a Selectable
 
@@ -90,6 +85,7 @@ The error for [`withSerial`](./ConcurrencyControl.md#withserial) applies while [
 
 ## Related documentation
 
+- [Run stateful formulas and filters safely](../../../how-to-guides/performance/run-stateful-queries-safely.md)
 - [Parallelization](../../../conceptual/query-engine/parallelization.md)
 - [Query table configuration](../../../conceptual/query-table-configuration.md)
 - [Formulas](../../../how-to-guides/formulas.md)

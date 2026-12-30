@@ -2,27 +2,28 @@
 title: Run stateful formulas and filters safely
 ---
 
-<!-- DRAFT for DOC-2007. Follow-up to PR #7457; do not publish until #7457 merges and the examples have snapshots. -->
-
-A formula or filter is **stateful** when its result depends on state that changes while the query runs, such as a counter, a running total, or a log file, or on the order in which rows are processed. Deephaven runs formulas and filters in parallel by default, so a stateful formula or filter can return wrong results, or results that change from run to run. This guide shows how to tell whether a query needs attention, how to make a formula or filter safe with [`with_serial`](../../reference/query-language/types/ConcurrencyControl.md#with_serial), and how to order two columns or two filters with a [Barrier](../../reference/query-language/types/Barrier.md).
+A formula or filter is **stateful** when it changes something outside itself, such as a counter or a log file, or when its result depends on state that changes while the query runs or on the order in which rows are processed. Deephaven runs formulas and filters in parallel by default, so a stateful formula or filter can return wrong results, or results that change from run to run. This guide shows how to tell whether a query needs attention, how to make a formula or filter safe with [`with_serial`](../../reference/query-language/types/ConcurrencyControl.md#with_serial), and how to order two columns or two filters with a [Barrier](../../reference/query-language/types/Barrier.md).
 
 ## Decide what a formula or filter needs
 
-Most formulas and filters need nothing. A formula or filter is **stateless** when each row's result depends only on that row's input values and nothing else. Keep a stateless formula or filter as a plain string, such as `"Total = Price * Quantity"` or `"Price > 100"`.
+Most formulas and filters need nothing. A formula or filter is **stateless** when each row's result depends only on that row's input values and it changes nothing outside itself. Keep a stateless formula or filter as a plain string, such as `"Total = Price * Quantity"` or `"Price > 100"`.
 
-Use this table to choose when a formula or filter is stateful:
+Find what your formula or filter does:
 
-| The formula or filter...                                                                         | Use                                                                                   |
-| ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
-| Uses only the current row's values and has no side effects                                       | A plain string                                                                        |
-| Modifies shared state, writes a file, or depends on the order of rows                            | [`with_serial`](#run-a-formula-in-row-order)                                          |
-| Must wait until another column or filter has processed all of its rows                           | A [Barrier](#order-two-columns-with-a-barrier)                                        |
-| Modifies shared state that another column or filter also uses, and must wait for that expression | `with_serial` on each expression, plus a [Barrier](#order-two-columns-with-a-barrier) |
+| The formula or filter...                                                  | Use                                                                        |
+| ------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Uses only the current row's values and has no side effects                | A plain string                                                             |
+| Changes state that nothing else uses, or depends on the order of rows     | [`with_serial`](#run-a-formula-in-row-order)                               |
+| Reads what another column or filter in the same call finishes writing     | A [Barrier](#order-two-columns-with-a-barrier)                             |
+| Changes state that another column or filter in the same call also changes | `with_serial` on each, plus a [Barrier](#order-two-columns-with-a-barrier) |
+| Shares state with another table                                           | Thread-safe code, such as a lock                                           |
 
-To check a formula, ask three questions. Does it modify a variable that other rows also use? Does it write to a file or another external resource? Does its result for one row depend on what happened for earlier rows? A "yes" to any of them means the formula is stateful. [Prefer stateless functions](#prefer-stateless-functions) shows the difference with an example.
+A formula is stateful if it changes a variable that other rows use, writes to a file or another external resource, or gives a result that depends on earlier rows. [Prefer stateless functions](#prefer-stateless-functions) shows the difference with an example.
+
+Put stateful formulas in [`select`](../../reference/table-operations/select/select.md) or [`update`](../../reference/table-operations/select/update.md), not [`view`](../../reference/table-operations/select/view.md), [`update_view`](../../reference/table-operations/select/update-view.md), or [`lazy_update`](../../reference/table-operations/select/lazy-update.md).
 
 > [!NOTE]
-> A formula or filter that calls a Python function runs in parallel only on a [free-threaded](../../conceptual/query-engine/parallelization.md#python-formulas-and-free-threading) Python build. On a build that is not free-threaded, Python callbacks never race. Mark them serial anyway, so the query stays correct when the build changes.
+> On any Python build, two columns that share state can run at the same time. See [Python formulas and free-threading](../../conceptual/query-engine/parallelization.md#python-formulas-and-free-threading).
 
 ## Prefer stateless functions
 
@@ -43,7 +44,7 @@ t_stateless = empty_table(10).update("X = get_element_stateless(ii)")
 
 `get_element_stateless` is stateless because it reads `my_list` but never changes it. It could be evaluated in any order and give the same result.
 
-A stateful function modifies objects outside its local scope: it doesn't leave the world as it found it. Its result can also depend on execution order. The engine assumes functions in query strings are stateless, so it may evaluate rows in any order, including in parallel.
+A stateful function changes something outside itself, or depends on the order of calls. Deephaven assumes that functions in query strings are stateless, so it can call them in any order and in parallel.
 
 To make the engine evaluate a query string in row order, wrap it with [`Selectable.parse`](/core/pydoc/code/deephaven.table.html#deephaven.table.Selectable) and call [`with_serial`](../../reference/query-language/types/ConcurrencyControl.md#with_serial) on the result. In the following example, the `update` call that uses a stateful function produces the same table as `t_stateless` because the query string is marked serial.
 
@@ -75,11 +76,11 @@ Queries should use stateless functions whenever possible because:
 
 - They minimize side effects when called.
 - Their result does not depend on the order of evaluation, so you don't need [`with_serial`](../../reference/query-language/types/ConcurrencyControl.md#with_serial).
-- The engine is free to choose the execution order, including evaluating them in parallel where it supports it.
+- The engine is free to choose the execution order, including evaluating them in parallel.
 
 ## Run a formula in row order
 
-[`with_serial`](../../reference/query-language/types/ConcurrencyControl.md#with_serial) makes Deephaven evaluate a column's rows one at a time, in row order. Use it for a formula that assigns IDs from a counter, accumulates a running total, or writes to a file.
+[`with_serial`](../../reference/query-language/types/ConcurrencyControl.md#with_serial) makes Deephaven evaluate a column's rows one at a time, in row order. Use it for a formula that assigns IDs from a counter, accumulates a running total, or writes to a file. Serial counters and totals suit static data. On a ticking table, don't rely on them or on row order across updates. For a running total, use [`cum_sum`](../../reference/table-operations/update-by-operations/cum-sum.md) with [`update_by`](../../reference/table-operations/update-by-operations/updateBy.md).
 
 The following example assigns each row an ID from a shared counter. The counter is a Java `AtomicInteger` rather than a Python object, so the example behaves the same on every Python build. The table has 6,000,000 rows, which is large enough for Deephaven to split a column across threads. The last column counts rows whose ID does not match their row position:
 
@@ -103,7 +104,7 @@ result = (
 )
 ```
 
-With `with_serial`, `OutOfOrder` is 0, because each row receives the ID that matches its position. Without it, almost every row receives a different ID, and the count changes from run to run. In one run it was 5,902,534.
+With `with_serial`, `OutOfOrder` is 0, because each row receives the ID that matches its position. Without it, many rows can receive a different ID, and the count can change from run to run.
 
 ## Run a filter in row order
 
@@ -131,11 +132,11 @@ result = (
 )
 ```
 
-With `with_serial`, the filter keeps rows 0 through 99, so `LastX` is 99. Without it, the filter still keeps 100 rows, but they come from anywhere in the table. In two runs, `LastX` was 2,625,023 and 1,125,054.
+With `with_serial`, the filter keeps rows 0 through 99, so `LastX` is 99. Without it, the filter can keep different rows.
 
 ## Order two columns with a Barrier
 
-A serial column still runs at the same time as other columns. A [Barrier](../../reference/query-language/types/Barrier.md) makes one column finish all of its rows before another column starts. Use one when a column reads state that another column writes, such as a cache or a running total.
+A serial column can still run at the same time as other columns. A [Barrier](../../reference/query-language/types/Barrier.md) makes one column finish all of its rows before another column starts. Use one when a column reads state that another column writes, such as a cache or a running total.
 
 The following example counts rows in column `A` and reads the finished count in column `B`:
 
@@ -168,14 +169,13 @@ A Barrier orders columns relative to each other and does not make a column seria
 
 ## Order two filters with a Barrier
 
-Filters use Barriers the same way as columns. Deephaven usually runs filters in the order given, but it can reorder them, for example to run a cheap filter first when a data source can answer it ([predicate pushdown](../predicate-pushdown.md)). Declare a Barrier on the filter that must run first, and respect it on the filter that must wait. [Barrier](../../reference/query-language/types/Barrier.md) shows a filter example.
+Filters use Barriers the same way as columns. Deephaven can reorder filters, but a serial filter [keeps its place](../../reference/table-operations/filter/where.md#control-filter-evaluation-order). To make one filter that is not serial run before another, declare a Barrier on it and respect that Barrier on the other. [Barrier](../../reference/query-language/types/Barrier.md) shows a filter example.
 
 ## Troubleshoot unexpected results
 
-- **The results differ from run to run.** A stateful formula or filter is running in parallel. Mark it with `with_serial`, or order it with a Barrier.
-- **A fix makes no visible difference on a small table.** Deephaven splits a column across threads only when it processes 4,194,304 rows or more. Test with a table above that size, or see [Query table configuration](../../conceptual/query-table-configuration.md#parallel-processing-with-select) for the property.
+- **The results differ from run to run.** A stateful formula or filter may be running in parallel. Use the [table above](#decide-what-a-formula-or-filter-needs) to choose a fix.
+- **A fix makes no visible difference on a small table.** Deephaven splits a column or filter across threads only when there are enough rows. Test with a large table. The thresholds are set for [`where`](../../conceptual/query-table-configuration.md#parallel-processing-with-where) and for [`select` and `update`](../../conceptual/query-table-configuration.md#parallel-processing-with-select-and-update).
 - **A Barrier raises an error.** Each Barrier needs exactly one declaring expression in the same `select`, `update`, or `where` call, placed before every expression that respects it. [Barrier](../../reference/query-language/types/Barrier.md) lists the rules.
-- **The Python function never races.** Python callbacks are evaluated in parallel only on a free-threaded Python build, so a race may appear only after a Python upgrade.
 
 ## Related documentation
 

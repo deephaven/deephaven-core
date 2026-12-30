@@ -194,6 +194,7 @@ The table operations that take formulas, such as [`update`](../reference/table-o
 
 ## Related documentation
 
+- [Run stateful formulas and filters safely](./performance/run-stateful-queries-safely.md)
 - [Deephaven's table types](../conceptual/table-types.md)
 - [Query strings](./query-string-overview.md)
 - [Select and update columns](./use-select-view-update.md)

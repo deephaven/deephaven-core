@@ -142,6 +142,7 @@ A column is serial if you mark it with [`withSerial`](./ConcurrencyControl.md#wi
 
 ## Related documentation
 
+- [Run stateful formulas and filters safely](../../../how-to-guides/performance/run-stateful-queries-safely.md)
 - [Parallelization](../../../conceptual/query-engine/parallelization.md)
 - [Query table configuration](../../../conceptual/query-table-configuration.md)
 - [Predicate pushdown](../../../how-to-guides/predicate-pushdown.md)
